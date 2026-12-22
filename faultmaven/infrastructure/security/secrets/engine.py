@@ -58,7 +58,7 @@ import heapq
 import re
 from dataclasses import dataclass
 from itertools import accumulate
-from typing import Optional
+from typing import Iterable, Optional
 
 from faultmaven.infrastructure.security.secrets import (
     clock,
@@ -82,10 +82,16 @@ LINE = Shape(
 #: Every shape reader, in priority order; a pass reads a record with these,
 #: then the line reader.
 READERS: tuple[Shape, ...] = SHAPES + NETWORK
-#: Every reader's literal triggers.
-_LITERALS = frozenset(
-    w for r in READERS + (LINE,) if isinstance(r.trigger, tuple) for w in r.trigger
-)
+#: Each literal trigger, and which readers it is one of; those read by an
+#: expression are asked every time.
+_WANTS: dict[str, list[int]] = {}
+_ASKED: list[int] = []
+for _i, _r in enumerate(READERS + (LINE,)):
+    if isinstance(_r.trigger, tuple):
+        for _w in _r.trigger:
+            _WANTS.setdefault(_w, []).append(_i)
+    else:
+        _ASKED.append(_i)
 #: Where a key block can start, in its trigger's record (lower case).
 _BLOCK_START = "-----begin"
 #: The settle rounds a record may take (main's ``_MAX_MASKED_ROUNDS``): a
@@ -327,8 +333,13 @@ class _Pass:
         regions: bool = True,
         memo: Optional[dict] = None,
         upto: Optional[int] = None,
+        among: Iterable[str] = _WANTS,
     ) -> None:
         self.text = text
+        self.low = keys.lower(text)
+        #: The literal triggers in it, of those that may be (``among``: a part
+        #: of a text holds no other than the text).
+        self.here = {w for w in among if w in self.low}
         #: What the structure and line readers read: a CRLF line end shown as
         #: a blank and a line break, offset for offset, so one grammar reads
         #: both line ends.
@@ -361,7 +372,6 @@ class _Pass:
 
     def _read(self) -> None:
         text, records = self.text, self.records
-        self.low = keys.lower(text)
         block_end: dict[int, int] = {}
         carry: list[tuple[int, int, int, str]] = []  # spans reaching on
         later: list[tuple[int, int, int, str]] = []  # a heap: those past here
@@ -484,13 +494,16 @@ class _Pass:
 
     def _descend(self, content: str, shapes: bool) -> list[tuple[int, int, str]]:
         """The whole pass over a string's content, one level deeper, when the
-        content can yield a span (``_may_yield``)."""
+        content can yield a span (``_may_yield``); ``shapes``: it was decoded,
+        and the raw text's shape readers did not read it."""
         atoms = marks.atoms(content)
         if not _may_yield(marks.stand_in(content, atoms), shapes):
             return []
         # The shapes are read again where one may stand, though the raw text's
         # reader found them: where a span ends, a key may start.
-        return _Pass(content, atoms, self.depth + 1, shapes or _shaped(content)).spans()
+        among = _WANTS if shapes else self.here  # decoded: any
+        shapes = shapes or _shaped(content)
+        return _Pass(content, atoms, self.depth + 1, shapes, among=among).spans()
 
     def _flat(self, content: str) -> list[tuple[int, int, str]]:
         """The shapes and the line reader over ``content``, a text of its
@@ -498,7 +511,9 @@ class _Pass:
         atoms = marks.atoms(content)
         if not _may_yield(marks.stand_in(content, atoms), True):
             return []
-        one = _Pass(content, atoms, self.depth + 1, True, False, self.memo)
+        one = _Pass(
+            content, atoms, self.depth + 1, True, False, self.memo, among=self.here
+        )
         return one.spans()
 
     def _line(self, r: int) -> list[tuple[int, int, int, str]]:
@@ -595,12 +610,15 @@ class _Pass:
             return r, a, b
 
         triggered: dict[int, list] = {}
-        here = {w for w in _LITERALS if w in low}
-        for priority, reader in enumerate(self.readers):
+        here = self.here
+        if len(self.readers) == 1:
+            asked = [0]
+        else:
+            asked = sorted({i for w in here for i in _WANTS[w]}.union(_ASKED))
+        for priority in asked:
+            reader = self.readers[priority]
             hit: dict[int, set[tuple[int, int]]] = {}
             if isinstance(reader.trigger, tuple):
-                if here.isdisjoint(reader.trigger):
-                    continue
                 for literal in here.intersection(reader.trigger):
                     at = low.find(literal, lo, hi)
                     while at != -1:

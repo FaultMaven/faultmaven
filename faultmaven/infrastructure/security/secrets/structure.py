@@ -1423,7 +1423,11 @@ class _Walker:
 
     def walk(self, node: Node) -> None:
         clock.check()
-        if isinstance(node, Mapping):
+        if isinstance(node, Scalar):
+            self._string(node)
+        elif not self.r._yields(node.start, node.end):
+            return  # nothing under it does
+        elif isinstance(node, Mapping):
             self._mapping(node)
         elif isinstance(node, Numbers):
             return
@@ -1432,8 +1436,6 @@ class _Walker:
                 self._command(node)
             for item in node.items:
                 self.walk(item)
-        else:
-            self._string(node)
 
     def _command(self, node: Sequence) -> None:
         """A list of scalars as a command's words (``["mysql", "-pX"]``)."""
@@ -1470,8 +1472,8 @@ class _Walker:
 
     def _mapping(self, node: Mapping) -> None:
         named: dict[str, list[Node]] = {}
-        for k, v in node.pairs:
-            name = self.key(k)
+        texts = [self.key(k) for k, _ in node.pairs]
+        for name, (_, v) in zip(texts, node.pairs):
             if name is not None:
                 named.setdefault(name.lower() if name.isascii() else name, []).append(v)
         done: set[int] = set()
@@ -1488,7 +1490,7 @@ class _Walker:
             if infos and not isinstance(value, Mapping):
                 self.value(value, infos[0])
                 done.add(id(value))
-        for k, v in node.pairs:
+        for name, (k, v) in zip(texts, node.pairs):
             n = len(self.spans)
             if not isinstance(k, Scalar):
                 self.walk(k)  # `{{"password": "x"}}`: a mapping as a key
@@ -1515,8 +1517,9 @@ class _Walker:
                 continue
             # A key a secret was read in names none: it holds a mark on the
             # next pass (`redis AUTH <password> rejected: WRONGPASS`).
-            held = any(kind not in _ADDRESSES for *_, kind in self.spans[n:])
-            name = None if held else self.key(k)
+            if len(self.spans) > n:
+                if any(kind not in _ADDRESSES for *_, kind in self.spans[n:]):
+                    name = None
             if secret and name in SECRET_DATA and isinstance(v, Mapping):
                 self._secret_data(v)
                 continue

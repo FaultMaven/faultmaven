@@ -522,6 +522,11 @@ class _Row:
         return states[-1]
 
     @property
+    def quoted(self) -> bool:
+        """Whether a quote on the line may open a string (``string_at``)."""
+        return bool(self._quote_runs)
+
+    @property
     def closes(self) -> dict[int, int]:
         """Each `[` or `{` its matching bracket closes, to just past the
         close: a closer of the wrong kind clears what is open. Quotes are
@@ -718,6 +723,7 @@ class Lines:
         self.before: list[tuple[int, int, int, str]] = []
         self.beside: list[tuple[int, int, int, str]] = []
         self._past = [0, 0, 0]
+        self._unquoted = (0, 0)  # a line no quote opens a string on
         self._run_ends: list[tuple[int, int]] = []  # YAML keys of this line
         self._run_starts: list[int] = []  # their starts, for a bisect
         self._synced = 0  # the spans ``_read_here`` has merged
@@ -779,9 +785,16 @@ class Lines:
         """Whether a value read on this line holds ``at``: to the quote test
         that byte is a mark's edge, as pass 2 sees it (rule 5). The line's
         spans are kept merged, sorted by start."""
-        if self._synced != len(self.spans):
-            self._merge()
-        starts = self._read_starts
+        starts, spans = self._read_starts, self.spans
+        since, n = self._synced, len(spans)
+        if since != n:
+            ends = self._read_ends
+            if since + 1 == n and (not ends or spans[since][0] > ends[-1]):
+                starts.append(spans[since][0])  # one more, past the others
+                ends.append(spans[since][1])
+                self._synced = n
+            else:
+                self._merge()
         if not starts:
             return False
         i = bisect.bisect_right(starts, at)
@@ -791,10 +804,6 @@ class Lines:
         """Merge the spans read since the last time into the line's."""
         starts, ends, spans = self._read_starts, self._read_ends, self.spans
         since, self._synced = self._synced, len(spans)
-        if since + 1 == len(spans) and not (ends and spans[-1][0] <= ends[-1]):
-            starts.append(spans[-1][0])  # one more, past the others
-            ends.append(spans[-1][1])
-            return
         for x, y, _ in spans[since:]:
             if not ends or x > ends[-1]:
                 starts.append(x)
@@ -1504,7 +1513,11 @@ class Lines:
         text = self.text
         if v >= b:
             return None  # `name=` at the end of the text
-        quote = self._string_of(key_start) if key_start > 0 else ""
+        quote = ""
+        if key_start > 0:
+            x, y = self._unquoted
+            if not x <= key_start < y or text[key_start - 1] in "\"'`":
+                quote = self._string_of(key_start)
         if quote and text.startswith(quote, v) and _NESTED.match(text, v + 1, b):
             # `msg="password="x9" was refused"`: a string in it, its quotes
             # not escaped. `"password=" + x` closes there.
@@ -1607,7 +1620,11 @@ class Lines:
             return ""  # a quoted key
         if text[k - 1] in "\"'`" and not self._read_here(k - 1):
             return text[k - 1]
-        return self._brackets(k).string_at(k, self._read_here)
+        row = self._brackets(k)
+        quote = row.string_at(k, self._read_here)
+        if not row.quoted:
+            self._unquoted = row.a, row.b
+        return quote
 
     def _unit_end(self, v: int, b: int) -> int:
         """Where a reference opening the value at ``v`` ends (``v`` if none):
