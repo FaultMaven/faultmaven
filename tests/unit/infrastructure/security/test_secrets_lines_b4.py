@@ -38,6 +38,11 @@ def _read(text: str) -> list[str]:
         ("auth password:hunter2 rejected", ["hunter2 rejected"]),
         ("password: hunter2 # rotated", ["hunter2"]),
         ("password == Hunter2x9", []),
+        # A collection only opened is on the lines below; quoted, a value.
+        ("password: {", []),
+        ("password=[[ ", []),
+        ('password: "{"', ["{"]),
+        ("password: {9Xq2w", ["{9Xq2w"]),
         ("url=http://x/?a=1&token=abc123&b=2", ["abc123"]),
     ],
 )

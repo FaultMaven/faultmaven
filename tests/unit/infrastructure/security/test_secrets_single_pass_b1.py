@@ -8,6 +8,7 @@ pin the rules each part states, with a positive control for each.
 from __future__ import annotations
 
 import dataclasses
+import random
 import re
 
 import pytest
@@ -520,3 +521,45 @@ def test_withheld_lines_are_trimmed_to_their_content():
         Span(text.index("x"), text.index("y") + 1, "WITHHELD"),
         Span(text.index("z"), text.index("z") + 1, "WITHHELD"),
     ]
+
+
+# ------------------------------------------------------------------ the cut (B5)
+def _cut_by_records(text: str, atoms: list, cap: int) -> int:
+    charge = 0
+    for a, b in engine._records(text):
+        charge += sum(engine._weigh(text[x:y]) for x, y in marks.runs(atoms, a, b))
+        if charge > cap:
+            return a
+    return len(text)
+
+
+def test_the_cut_is_the_record_the_charge_passes_the_cap_in():
+    pieces = ["\n", "\n\n", " \t\n", "\r\n", "password: x", "k: v\n", "[1,2]", "{"]
+    pieces += ["[REDACTED]", "<PASSWORD_0123456789abcdef>", "\0", "token=ab", "x"]
+    for seed in range(600):
+        r = random.Random(seed)
+        text = "".join(r.choice(pieces) for _ in range(r.randrange(1, 40)))
+        atoms, whole = marks.atoms(text), engine.steps(text)
+        for cap in {0, max(whole - 1, 0), whole, whole // 2, whole // 3}:
+            want = _cut_by_records(text, atoms, cap)
+            assert engine._withheld_from(text, atoms, cap) == want, (text, cap)
+
+
+def test_the_cut_weighs_few_stretches(monkeypatch):
+    # Weighing every record took 19 s on 4 MB of blank lines.
+    calls, real = [], engine._weigh
+    monkeypatch.setattr(engine, "_weigh", lambda t: calls.append(len(t)) or real(t))
+    text = "\n" * 200_000 + "[{" * 100
+    assert engine._withheld_from(text, [], 1_010_000) == 200_000
+    assert len(calls) < 40 and sum(calls) < 5 * len(text)
+
+
+@pytest.mark.parametrize("opener, closer", ["[]", "{}"])
+@pytest.mark.parametrize("gap", ["", " ", "\n", "\r\n"])
+@pytest.mark.parametrize("depth", [32, 33, 34, 70])
+def test_openers_past_the_depth_bound_hide_nothing(opener, closer, gap, depth):
+    # The secret after the run is read whether or not its starts are skipped.
+    text = gap.join(opener * depth) + gap + '"password": "q8w9x"' + closer * depth
+    at = text.index("q8w9x")
+    covered = {k for s in find_secrets(text) for k in range(s.start, s.end)}
+    assert set(range(at, at + 5)) <= covered

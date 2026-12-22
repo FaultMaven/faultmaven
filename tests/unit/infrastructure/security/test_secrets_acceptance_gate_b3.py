@@ -45,6 +45,8 @@ OWNED_LATER = {
 #: tagged out of it shows here.
 GATE = frozenset(
     {
+        "b5-k1-1",
+        "b5-k1-2",
         "2025-1",
         "2025-2",
         "2025-3",

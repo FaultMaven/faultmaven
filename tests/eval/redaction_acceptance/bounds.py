@@ -227,6 +227,18 @@ PLAN7: dict[str, Shape] = {
     # making a gap; short records; marks alone, which are charged nothing.
     "spans-dense-line": (lambda n: "10.1.2.3 " * n, 64),
     "short-records-blank": (lambda n: "\n" * n, 512),
+    # Many short records before the one the cap cuts at (B5 finding 1): the
+    # cut is found by halves, never by weighing each record.
+    "blank-lines-over-cap": (lambda n: "\n" * (100 * n) + "[{" * n, 64),
+    "short-lines-over-cap": (lambda n: "a\n" * (50 * n) + "[{" * n, 64),
+    # One short document or bracket a line: what a start costs, whichever way
+    # it ends.
+    "json-short-docs": (lambda n: '{"a":1}\n' * n, 128),
+    "json-pair-lines": (lambda n: "[1,2],\n" * n, 128),
+    "json-word-lists": (lambda n: "[x]\n" * n, 128),
+    "json-openers-by-line": (lambda n: "[\n" * n, 128),
+    "json-mixed-openers-by-line": (lambda n: "[{\n" * n, 128),
+    "json-closers-by-line": (lambda n: "](\n" * n, 128),
     "short-records-letter": (lambda n: "a\n" * n, 256),
     "atoms-only": (lambda n: "[ip]" * n, 128),
     "trigger-hit-runs": (lambda n: "[ip]10." * n, 128),

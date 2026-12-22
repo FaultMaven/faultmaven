@@ -75,6 +75,7 @@ region holds is the line reader's (``lines``).
 from __future__ import annotations
 
 import bisect
+import json
 import re
 from dataclasses import dataclass, field
 from itertools import accumulate
@@ -157,8 +158,15 @@ _KEY_VALUE = re.compile(rf"[ \t]*+(?:-[ \t]++)?({_KEY})[ \t]*+:[ \t]++(?=\S)")
 #: What a one-line flow run needs to yield a span: a key or a string.
 _FLOW_WORTH = re.compile(r"""[:"']""")
 _BLANK = re.compile(r"[ \t\r]*+$")
+#: A run of blank lines, each with its line break.
+_BLANK_LINES = re.compile(r"(?:[ \t\r]*+\n)++")
 
 _WS = re.compile(r"[ \t\r\n]*+")
+#: A one-line list holding no collection, string or pair.
+_BARE_LIST = re.compile(r"""\[[^\[\]{}"':\n]*+\]""")
+#: Opening brackets with only blanks between them, more than any start may
+#: nest: the depth bound, the start itself and one more.
+_OPENERS = re.compile(rf"(?:[\[{{][ \t\r\n]*+){{{MAX_DEPTH + 2},}}+")
 _STRING = re.compile(r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"')
 #: A string's run before whatever stops it.
 _OPEN_STRING = re.compile(r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+')
@@ -449,6 +457,41 @@ class _Json:
         return None
 
 
+def _refused(name: str) -> None:
+    raise ValueError(name)  # `NaN` and `Infinity` are not JSON
+
+
+#: The C decoder, its numbers not converted (``bool``: any cheap callable).
+_DECODER = json.JSONDecoder(parse_int=bool, parse_float=bool, parse_constant=_refused)
+
+
+def _past_the_depth(s: str, start: int, end: int, opens: bool) -> int:
+    """Where the search goes on in ``s[start:end]``, opening brackets with
+    only blanks between them, once no start has more than the depth bound
+    after it: each start before that fails, whatever follows the run, and
+    yields nothing. One reaching a `{` that opens on a bracket fails there,
+    and so does each start up to it; one that does not fails past the bound,
+    where the search goes on (``_Deep``). The run's last line may hold more
+    than brackets, and the first line the run opens is a flow collection's
+    own (``_flow``) unless one was looked for at ``start`` (``opens``): a
+    start on either is the search's."""
+    openers = [m.start() for m in _BRACKET.finditer(s, start, end)]
+    at, last = 0, len(openers) - 1
+    edge = (s.rfind if opens else s.find)("\n", start, openers[-1])
+    braces = iter([i for i, x in enumerate(openers[:-1]) if s[x] == "{"])
+    brace = next(braces, None)
+    while last - at > MAX_DEPTH:
+        while brace is not None and brace < at:
+            brace = next(braces, None)
+        if brace is not None and brace - at <= MAX_DEPTH:
+            at = brace + 1
+        else:
+            at += MAX_DEPTH + 1
+        if edge >= 0 and openers[at] > edge:
+            break
+    return openers[at]
+
+
 def _worth(node: Node) -> bool:
     """A JSON region: a mapping with a pair, or a list holding a string or
     a container."""
@@ -656,14 +699,21 @@ class Regions:
         n, i, resume = len(lines), 0, -1
         while i < n and lines[i][0] < upto:
             a, b = lines[i]
+            if resume < 0 and (blank := _BLANK_LINES.match(stand, a)) is not None:
+                # Blank lines before a stretch start nothing: passed at once.
+                i = _line_of(lines, blank.end(), i)
+                continue
             if resume < 0 and YAML_LINE.match(stand, a, b):
                 j = i + 1
-                while j < n and (
-                    YAML_LINE.match(stand, *lines[j]) or _BLANK.match(stand, *lines[j])
-                ):
-                    j += 1
-                while j - 1 > i and _BLANK.match(stand, *lines[j - 1]):
-                    j -= 1
+                k = j
+                while k < n:
+                    if YAML_LINE.match(stand, *lines[k]):
+                        j = k = k + 1
+                        continue
+                    blank = _BLANK_LINES.match(stand, lines[k][0])
+                    if blank is None:
+                        break
+                    k = _line_of(lines, blank.end(), k)
                 if any(_OPENS.match(stand, *lines[k]) for k in range(i, j)):
                     left = self._yaml(i, j)
                     for lo, hi in _stretches(left):
@@ -712,6 +762,29 @@ class Regions:
                 while lines[k][1] < start:
                     k += 1
                 opens = _LEAD.match(self.stand, lines[k][0]).end() == start  # type: ignore[union-attr]
+            bare = _BARE_LIST.match(scanner.s, i, scanner.hi)
+            if bare is not None and not self._yields(start, base + bare.end()):
+                # A list of plain words or numbers that can yield nothing is
+                # no region (``_worth``), on one line or, as a flow, over more.
+                if opens and k >= self.flowed:
+                    self.flowed = k + 1
+                at = base + bare.end()
+                continue
+            if opens and scanner is whole:
+                end = self._idle_document(start, min(lines[k][1], stop))
+                if end:
+                    self.owned.append((start, end))
+                    at = end
+                    continue
+            run = _OPENERS.match(scanner.s, i, scanner.hi)
+            if run is not None and (
+                scanner.s[i] == "{"
+                or (JSON_START.match(scanner.s, i) and not self._mark_opens(start))
+            ):
+                at = base + _past_the_depth(scanner.s, i, run.end(), opens)
+                if opens:
+                    at = self._flow(k, at)
+                continue
             got = None
             if JSON_START.match(scanner.s, i) and not self._mark_opens(start):
                 scanner.reach, parsed = i + 1, len(scanner.done)
@@ -745,6 +818,27 @@ class Regions:
                 return at
             if scanner is not whole:
                 scanner = self._scanner(at, whole)
+
+    def _idle_document(self, start: int, end: int) -> int:
+        """Where the JSON document at ``start`` ends, when it ends on its
+        line (``[start, end)``) and the line can yield nothing (``_yields``):
+        its extent is all there is to know, and the C decoder gives it. 0
+        when that is not so, or it is not a region (``_worth``)."""
+        if self._yields(start, end) or self._mark_opens(start):
+            return 0
+        line = self.stand[start:end]
+        try:
+            value, size = _DECODER.raw_decode(line)
+        except (ValueError, RecursionError):
+            return 0
+        if line.count("[", 0, size) + line.count("{", 0, size) > MAX_DEPTH:
+            return 0  # it may nest past the bound
+        if isinstance(value, dict):
+            return start + size if value else 0
+        held = isinstance(value, list) and any(
+            isinstance(item, (str, list, dict)) for item in value
+        )
+        return start + size if held else 0
 
     def _scanner(self, at: int, whole: _Json) -> _Json:
         """The scanner a search goes on with from ``at``: ``whole``, over the
@@ -1162,11 +1256,8 @@ def _closing(s: str, whole: bool) -> Optional[int]:
 
 def _lines(text: str) -> list[tuple[int, int]]:
     """Each line as ``(start, end)``, its line break left out."""
-    out, at = [], 0
-    for line in text.split("\n"):
-        out.append((at, at + len(line)))
-        at += len(line) + 1
-    return out
+    after = list(accumulate([len(line) + 1 for line in text.split("\n")]))
+    return list(zip([0] + after[:-1], [b - 1 for b in after]))
 
 
 def _line_of(lines: list[tuple[int, int]], at: int, least: int) -> int:
@@ -1281,7 +1372,9 @@ class _Walker:
                 self.value(value, infos[0])
                 done.add(id(value))
         for k, v in node.pairs:
-            if isinstance(k, Scalar) and _KEY_PAIR.search(self.source(k)):
+            if not isinstance(k, Scalar):
+                self.walk(k)  # `{{"password": "x"}}`: a mapping as a key
+            elif _KEY_PAIR.search(self.source(k)):
                 self._string(k)  # a key holding a pair is a string too
             if id(v) in done:
                 continue

@@ -176,6 +176,9 @@ PREFIX = re.compile(
 _LEAD = re.compile(r"[ \t]*+(?:-[ \t]++)?")
 _BLANKS = re.compile(r"[ \t]*+")
 _DASHES = re.compile(r"(?:-(?:[ \t]++|$))*+")
+#: What only opens a collection, to its line's end: its content is on the
+#: lines after it, so it is no value.
+_ONLY_OPENS = re.compile(r"[\[{][\[{ \t]*+\r?$", re.MULTILINE)
 _BARE = re.compile(r"[ \t]*+[^\s]++[ \t\r]*+$")
 NAME_KEYS = ("name",)
 #: What makes a line worth a full read besides a keyed trigger
@@ -1339,6 +1342,8 @@ class Lines:
 
     def _judged(self, a: int, b: int, info: Key) -> None:
         text = self.text
+        if text[a] in "[{" and _ONLY_OPENS.match(text, a) is not None:
+            return
         value = text[a:b]
         memo = len(value) <= EXEMPT_MEMO_LENGTH
         asked = value, info.path_guard, info.count  # all the verdict reads

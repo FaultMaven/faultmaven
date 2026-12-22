@@ -108,7 +108,7 @@ class Span:
 
 def _records(text: str) -> list[tuple[int, int]]:
     """Each line as ``(start, end)``, its line break included."""
-    ends = list(accumulate(len(line) + 1 for line in text.split("\n")))
+    ends = list(accumulate([len(line) + 1 for line in text.split("\n")]))
     ends[-1] -= 1  # the last line has no line break
     if len(ends) > 1 and ends[-1] == ends[-2]:
         ends.pop()  # nor a line after a final line break
@@ -217,15 +217,44 @@ def steps(text: str) -> int:
 
 def _withheld_from(text: str, atoms: list[tuple[int, int]], cap: int) -> int:
     """The offset of the first record withheld at ``cap`` (the text's end:
-    none)."""
+    none): the record the charge of the text before its end first passes the
+    cap in. The charge only grows from record to record and no trigger word
+    crosses a line break, so the record is found by halves split at a line
+    break, each half weighed once: about twice the text, however many records
+    it has."""
     if _weigh(text) <= cap:
         return len(text)  # the atoms charged too: at most this
-    charge = 0
-    for a, b in _records(text):
-        charge += sum(_weigh(text[x:y]) for x, y in marks.runs(atoms, a, b))
-        if charge > cap:
-            return a
-    return len(text)
+    if not atoms:
+        stood, weigh = text, _weigh
+    else:
+        # An atom is charged nothing: each of its characters is shown as a
+        # NUL, whose weight is taken off again (one of the text's own is a
+        # blank here, which weighs the same).
+        shown, parts, at = text.replace("\0", " "), [], 0
+        for a, b in atoms:
+            parts += [shown[at:a], "\0" * (b - a)]
+            at = b
+        stood = "".join(parts) + shown[at:]
+
+        def weigh(part: str) -> int:
+            return _weigh(part) - CHAR_WEIGHT * part.count("\0")
+
+    if weigh(stood) <= cap:
+        return len(text)
+    lo, hi, left = 0, len(text), cap
+    while True:
+        # The charge of ``[lo, hi)`` passes what is ``left`` of the cap.
+        middle = (lo + hi) // 2
+        cut = stood.find("\n", middle, hi - 1) + 1
+        if not cut:
+            cut = stood.rfind("\n", lo, middle) + 1
+        if not cut:
+            return lo  # one record
+        charge = weigh(stood[lo:cut])
+        if charge > left:
+            hi = cut
+        else:
+            lo, left = cut, left - charge
 
 
 class _Pass:
