@@ -127,6 +127,8 @@ _NAMES = "|".join([_MYSQL.pattern, "stats auth", *map(re.escape, CLIENTS)])
 _CLIENT = re.compile(
     rf"(?:(?<![A-Za-z_.\-])|(?<=-----))(?!vault)(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])"
 )
+#: The same with what follows not asked: a mark may stand there (``spots``).
+_CLIENT_START = re.compile(rf"(?:(?<![A-Za-z_.\-])|(?<=-----))(?:{_NAMES})")
 #: What a client's line holds when it gives a secret, by how its name starts
 #: (lower-cased): its own flag, alone or in a cluster, or a subcommand.
 _GIVES = tuple(
@@ -183,6 +185,8 @@ _MATTERS = re.compile(
     )
     + r")(?:\.exe)?(?![^\s\"'`\\$;|&<>(){])"
 )
+#: An `auth` in lower case that may count: quoted, or typed at a prompt.
+_LOWER_AUTH = re.compile(r"(?<=[\"'> \t])auth(?=[\"' \t])")
 #: The same typed at redis-cli's prompt, in any case.
 _TYPED_AUTH = re.compile(r"(?::\d{1,5}|\bredis)(?:\[\d++\])?>[ \t]*+auth[ \t]")
 #: A flag the key rule may read, and what must follow it to give a word.
@@ -242,8 +246,12 @@ def spots(text: str, low: str, names: tuple[str, ...]) -> list[int]:
     """Where a client's word, an ``auth`` or a flag that names a secret
     starts, in order: a line holding none is not ``commanded``, whatever marks
     stand in it."""
-    words = re.compile("|".join(names + ("auth",)))
-    found = [m.start() for m in words.finditer(low)]
+    whole = [(0, len(text))]
+    # Each from its literal: an expression that opens on a lookbehind is tried
+    # at every character.
+    asked = [(_CLIENT_START, w, low) for w in names]
+    asked += [(_LOGIN, "login", low), (_AUTH, "AUTH", text), (_LOWER_AUTH, "auth", low)]
+    found = [m.start() for r, w, s in asked for m in _each(r, w, s, whole)]
     if "-" in text:
         flags = _FLAG_WORD.finditer(text)
         found += [m.start() for m in flags if flag_info(m.group()) is not None]

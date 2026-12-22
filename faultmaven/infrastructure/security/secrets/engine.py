@@ -666,6 +666,8 @@ class _Pass:
     def _token(self, reader: Shape, priority: int, runs) -> list:
         out = []
         for a, b in runs:
+            if reader.holds and self.text.find(reader.holds, a, b) < 0:
+                continue
             for m in reader.regex.finditer(self.text, a, b):
                 start, end = reader.extent(m)
                 if start < end:

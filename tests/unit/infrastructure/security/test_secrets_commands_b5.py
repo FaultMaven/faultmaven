@@ -321,3 +321,20 @@ def test_a_pair_that_can_yield_nothing_is_what_the_walk_makes_of_it(monkeypatch)
     got = [find_secrets(t) for t in texts]
     monkeypatch.setattr(structure.Regions, "_yields", lambda *_: True)
     assert [find_secrets(t) for t in texts] == got
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: 1\n# mysql -h db \\\n#   -pZx81Qq77vB\nb: 2\n",
+        "a:\n  # curl -s \\\n  #   -u bob:Zx81Qq77vB \\\n  #   host/path\n  b: 2\n",
+        "a: 1 # vault \\\n# login Zx81Qq77vB\n",
+        "a: 1\n# mysql -h db \\\n#   -pZx81Qq77vB",
+    ],
+)
+def test_a_command_commented_out_over_lines_is_read_in_a_yaml_region(text):
+    assert _found(text) == ["Zx81Qq77vB"]
+
+
+def test_a_comment_is_joined_to_no_line_that_is_none():
+    assert _found("a: 1 # a path \\\npassword: Zx81Qq77vB\n") == ["Zx81Qq77vB"]

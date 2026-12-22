@@ -41,6 +41,9 @@ class Shape:
     #: ``"record"``: a match lies on its trigger's line, or (``"two"``) on it
     #: and the next; ``"block"``: from its trigger's line on (a key block).
     window: str = "record"
+    #: A character every match holds after its trigger: a stretch without it
+    #: is not searched. A URL's expression is tried at every character.
+    holds: str = ""
 
     def extent(self, m: "re.Match[str]") -> tuple[int, int]:
         """The secret in a match of ``regex``."""
@@ -148,6 +151,7 @@ SHAPES: tuple[Shape, ...] = (
         ),
         _on(*URL_SEPARATORS),
         "userinfo",
+        holds="@",
     ),
     # Any other URL that carries `user:password@`. A scheme follows a glued
     # run of `+.-` that stays visible, never a digit, nor the letter of a
@@ -169,6 +173,7 @@ SHAPES: tuple[Shape, ...] = (
         ),
         _on(*URL_SEPARATORS),
         "userinfo",
+        holds="@",
     ),
     # Provider tokens with a fixed prefix.
     Shape(

@@ -1379,6 +1379,8 @@ _LEND_WORDS = keys.TRIGGER_WORDS + line_reader.EXTRA_TRIGGERS + commands.TRIGGER
 #: Where a YAML comment may start: `#` at a line start, after a blank, or (as
 #: libyaml reads it) after a flow collection.
 _HASH = re.compile(r"(?:^|(?<=[ \t\]}]))#", re.MULTILINE)
+#: A line that is a comment.
+_COMMENT = re.compile(r"[ \t]*+#")
 
 
 def _scalars(nodes: list):
@@ -1699,7 +1701,7 @@ class _Walker:
     def comments(self, a: int, b: int, nodes: list) -> None:
         """The comments of a YAML region (libyaml drops them): ``#`` at a
         line start or after a blank, outside every scalar, to the line end,
-        each lent to the line reader."""
+        each lent to the line reader; those a `\\` joins, as one."""
         text = self.r.text
         hit = _HASH.search(text, a, b)
         if hit is None:
@@ -1712,6 +1714,12 @@ class _Walker:
             end = text.find("\n", at, b)
             end = b if end < 0 else end
             if k < 0 or scalars[k][1] <= at:
+                # A command commented out may go on over the next comments.
+                while commands.continues(text, end + 1) and (
+                    _COMMENT.match(text, end + 1, b) is not None
+                ):
+                    end = text.find("\n", end + 1, b)
+                    end = b if end < 0 else end
                 self.lend(at, end)
             hit = _HASH.search(text, end, b)
 
