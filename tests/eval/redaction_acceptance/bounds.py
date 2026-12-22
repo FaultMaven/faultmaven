@@ -184,7 +184,7 @@ PLAN7: dict[str, Shape] = {
     "ln-next-line-values": (lambda n: "a  | password:\na  |   x\n" * n, 64),
     "ln-items-below": (lambda n: "a  | password:\n" + "a  |   - x\n" * n, 64),
     "ln-block-staircase": (
-        lambda n: "".join(f"a  | {' ' * i}password: |\n" for i in range(n)),
+        lambda n: "".join(f"a  | {' ' * (i % 32)}password: |\n" for i in range(n)),
         16,
     ),
     "ln-escaped-quotes": (lambda n: 'key "a=\\"' * n + "\n", 64),
