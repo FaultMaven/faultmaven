@@ -146,6 +146,11 @@ YAML_LINE = re.compile(
 #: A line that opens a YAML collection: a key or a list item. A run with no
 #: such line holds no collection and is not composed.
 _OPENS = re.compile(rf"[ \t]*+(?:-[ \t]++)?(?:{_KEY}[ \t]*+:(?:[ \t]|$)|-(?:[ \t]|$))")
+#: A list item that is one plain or quoted scalar, valid in any list.
+_PLAIN_ITEM = re.compile(
+    r""" *+-[ ]++(?:"[^"\\\n]*+"|'[^'\n]*+'|(?:\w|[./$+=~]|-(?=[\w-]))[^\n:#]*+)[ \r]*+$""",
+    re.MULTILINE,
+)
 #: A line that is YAML by its flow collection alone.
 FLOW_LINE = re.compile(rf"[ \t]*+(?:-[ \t]++)?(?:{_KEY}[ \t]*+:[ \t]++)?[\[{{]")
 #: Where a JSON value may start: an object opening on a key or its end, a
@@ -1010,7 +1015,9 @@ class Regions:
         k, the lines before k are composed once more, line k is left, and the
         lines after it are composed as blocks, each once, a block ending
         before a line no more indented than line ``i`` or less indented than
-        its own first. Returns the lines no region took; ``idle`` (none) when
+        its own first; plain items at one column (``_PLAIN_ITEM``) are one
+        block: no one of them fails the others, and together they may be a
+        command's words. Returns the lines no region took; ``idle`` (none) when
         nothing in the lines can yield."""
         if not LIBYAML:
             return list(range(i, j))
@@ -1034,6 +1041,13 @@ class Regions:
         k = bad + 1
         while k < j:
             m, own = k + 1, _indent(stand, *lines[k])
+            if _PLAIN_ITEM.match(stand, *lines[k]):
+                while (
+                    m < j
+                    and _indent(stand, *lines[m]) == own
+                    and _PLAIN_ITEM.match(stand, *lines[m])
+                ):
+                    m += 1
             while m < j and (
                 _BLANK.match(stand, *lines[m])
                 or _TAB_LED.match(stand, lines[m][0])  # its block's, not a line's
@@ -1330,8 +1344,9 @@ def _indent(text: str, a: int, b: int) -> int:
 _LEND_WORDS = keys.TRIGGER_WORDS + line_reader.EXTRA_TRIGGERS + commands.TRIGGERS
 
 
-#: Where a YAML comment may start: `#` at a line start or after a blank.
-_HASH = re.compile(r"(?:^|(?<=[ \t]))#", re.MULTILINE)
+#: Where a YAML comment may start: `#` at a line start, after a blank, or (as
+#: libyaml reads it) after a flow collection.
+_HASH = re.compile(r"(?:^|(?<=[ \t\]}]))#", re.MULTILINE)
 
 
 def _scalars(nodes: list):
@@ -1467,8 +1482,21 @@ class _Walker:
                 self.walk(k)  # `{{"password": "x"}}`: a mapping as a key
             elif " " in (src := self.source(k)) and self.r.commanded():
                 # A command is a string, the `:` its own (`curl -u KEY: x`).
-                colon = k.style == "plain" and self.r.text[k.end : k.end + 1] == ":"
-                self._string(Scalar(k.start, k.end + 1, "plain") if colon else k)
+                # Its last word is no word of one when it is a key itself
+                # (`AUTH password: x`).
+                end = k.end
+                if k.style == "plain":
+                    last = src.rfind(" ")
+                    if key_info(src[last + 1 :]) is not None:
+                        end = k.start + last
+                    elif self.r.text[end : end + 1] == ":":
+                        end += 1
+                self._string(Scalar(k.start, end, k.style))
+                # The `:` stays: without it the next pass sees no mapping.
+                self.spans[n:] = [
+                    (x, k.end if y == k.end + 1 else y, kind)
+                    for x, y, kind in self.spans[n:]
+                ]
             elif _KEY_PAIR.search(src):
                 self._string(k)  # a key holding a pair is a string
             if id(v) in done:

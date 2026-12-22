@@ -158,6 +158,7 @@ _REDIS_PROMPT = re.compile(r"(?:[^\s>]*:\d{1,5}|redis)(?:\[\d++\])?")
 #: (`/etc/x:12:`, `/etc/x:`).
 _PATH = re.compile(r"(?:\.{1,2}|~)?/(?:(?!:\d+:)[^\s:]|:(?!$))++")
 _ASSIGN = re.compile(r"[^\s\"'=\-][^\s\"'=]*+=")
+_SIGNED = re.compile(r"([A-Za-z_][\w.\-]*+)=|([\w.\-]*+):$")
 #: A word that is no password in `redis AUTH failed`: letters of one case.
 _WORDLIKE = re.compile(r"[A-Za-z]?[a-z]*+[.,:;)]*+|[A-Z]++[.,:;)]*+")
 #: A mark, in a word's content.
@@ -371,6 +372,8 @@ class Judge:
             if not w.marked and w.lead.startswith("-"):
                 return None
             how, kind = self.expects
+            if _paired(w.content()):
+                return None
             if how == SAID and not w.quoted:
                 if w.content().rstrip(".,;:!?)") in _SAID:
                     return None
@@ -438,7 +441,7 @@ class Judge:
         and is a mark on the next pass."""
         self.fresh, self.heard, lead = False, False, w.lead
         if valued:
-            self.expects = None
+            self.expects, self.skip = None, False
             if not lead.startswith("-") or w.pieces[0][1] < 0:
                 self.said, self.first = "", False
                 self.count += 1
@@ -576,11 +579,21 @@ class Judge:
         if self.auth is not None and 1 <= len(self.auth) <= 2:
             w = self.auth[-1]
             got = self._part(w, 0, SPACED, "PASSWORD")
-            # One with a mark in it (`-p"<mark>"`) was another flag's word.
-            if got is not None and MARK not in w.content():
+            # One with a mark in it (`-p"<mark>"`) was another flag's word, and
+            # a sentence goes on after a `:` (`AUTH failed: …`).
+            said = MARK in w.content() or w.content().endswith(":")
+            if got is not None and not said:
                 out.append((w, got))
         self.reset()
         return out
+
+
+def _paired(word: str) -> bool:
+    """Whether ``word`` is a pair of a secret's key and its value, or that key
+    and its `:`: the pair is read, not the word (`--token PASSWORD=x`)."""
+    m = _SIGNED.match(word)
+    name = (m.group(1) or m.group(2)) if m is not None else None
+    return name == "" or key_info(name) is not None
 
 
 def client_name(word: str) -> str:
@@ -932,7 +945,7 @@ class Shell:
         lines = self.lines
         lines._read_here(w.start)
         i = bisect.bisect_left(lines._read_ends, w.start + 1)
-        if i >= len(lines._read_starts) or lines._read_starts[i] >= max(w.end, 1):
+        if i >= len(lines._read_starts) or lines._read_starts[i] > w.end:
             return False
         x, y = lines._read_starts[i], lines._read_ends[i]
         return (x, -y) not in w.pieces

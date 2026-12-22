@@ -132,6 +132,10 @@ def after_mark(value: str, mark: str) -> bool:
     return value.lstrip(" \t()[]{}<>,;\"'`\\").startswith(mark)
 
 
+#: A bracket alone opens what is on the next lines.
+_OPENERS = ("[", "{", "(")
+
+
 def exempt(
     value: str, *, path_guard: bool = False, sql: bool = False, count: bool = False
 ) -> bool:
@@ -141,7 +145,7 @@ def exempt(
         if LITERAL.fullmatch(v) or MARK_LIKE.fullmatch(v):
             return True
         return count and v.isdecimal()  # a count of tokens, no token
-    if not v or EMPTY.fullmatch(v):
+    if not v or v in _OPENERS or EMPTY.fullmatch(v):
         return True
     if marks.is_written(v) or MARK_LIKE.fullmatch(v):
         return True

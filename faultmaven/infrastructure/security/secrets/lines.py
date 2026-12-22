@@ -1415,7 +1415,9 @@ class Lines:
         if key_start > 0 and (quote := self._string_of(key_start)):
             # The pair stands in a string (`echo "TOKEN=…" >> f`): its value
             # never crosses the quote that closes it (R1).
+            # A quote a value read before holds opens none, as on pass 2.
             opens = text[key_start - 1] == quote
+            opens = opens and not self._read_here(key_start - 1)
             b = min(b, self._close_quote(quote, v, None if opens else _FOLLOW))
             if v >= b:
                 return None
@@ -1622,6 +1624,8 @@ class Lines:
         if ahead._block_after(lead) == lead:
             return
         end = nb
+        if commands.continues(text, nb + 1):
+            end = text.rfind("\\", lead, nb)  # it joins the next record
         while end > lead and text[end - 1] in _TRAIL:
             end -= 1
         quoted = self._quoted(lead, nb)
