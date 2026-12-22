@@ -30,6 +30,46 @@ PASSED_B3 = rowset.ROWS_DIR / "passed_b3.txt"
 #: tagged out of it shows here.
 GATE = frozenset(
     {
+        "b4-r4-l1-lim-1",
+        "pr3518-r1-2-1",
+        "b4-r5-d1-1",
+        "b4-r5-d1-2",
+        "b4-r5-h2-1",
+        "b4-r5-h3-1",
+        "b4-r5-h3-2",
+        "b4-r5-h3-3",
+        "b4-r5-h3-4",
+        "b4-r5-h3-5",
+        "b4-r5-h7-1",
+        "b4-r5-h8-1",
+        "b4-r5-h8-2",
+        "b4-r5-h8-3",
+        "b4-r5-h8-4",
+        "b4-r5-h8-5",
+        "b4-r5-h8-6",
+        "b4-r5-k1-1",
+        "b4-r5-k1-2",
+        "b4-r5-k1-3",
+        "b4-r5-m3-1",
+        "b4-r5-m4-1",
+        "b4-r5-m4-2",
+        "b4-r5-m4-3",
+        "b4-r5-m4-4",
+        "b4-r5-q1-1",
+        "b4-r5-q1-2",
+        "b4-r5-q1-3",
+        "b4-r5-q1-4",
+        "b4-r5-q1-5",
+        "b4-r5-q2-1",
+        "b4-r5-w1-1",
+        "b4-r5-w1-2",
+        "b4-r5-w1-3",
+        "b4-r5-w2-1",
+        "b4-r5-w2-2",
+        "b4-r5-w2-3",
+        "b4-r5-w2-4",
+        "b4-r5-w2-5",
+        "b4-r5-w2-6",
         "3174-1",
         "3174-10",
         "3174-11",
@@ -214,7 +254,7 @@ TAGGED_SINCE_B3 = {"3260-13", "3260-14", "3260-16", "rc4-1"}
 #: not read a value as its first word when that word is a reference (Fable
 #: round 2, B.4: the verdict would turn on the parse); B5's command clause
 #: owns `export X=${X} in the entrypoint`.
-OWNED_LATER = {"C-1980neg-121": "B5"}
+OWNED_LATER = {"C-1980neg-121": "B5", "C-1980neg-92": "B5"}
 
 
 @functools.cache

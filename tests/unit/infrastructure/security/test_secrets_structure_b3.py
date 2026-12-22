@@ -197,9 +197,9 @@ def test_descent_stops_at_its_depth(monkeypatch):
     calls: list[str] = []
     real = engine._Pass._descend
 
-    def spy(self, content, shapes, budget):
+    def spy(self, content, shapes):
         calls.append(content)
-        return real(self, content, shapes, budget)
+        return real(self, content, shapes)
 
     monkeypatch.setattr(engine._Pass, "_descend", spy)
     assert _values(_nest(structure.DESCENT)) == ["q9w8e7r6"]
@@ -220,9 +220,9 @@ def test_a_mark_s_bracket_opens_no_descent(monkeypatch):
     calls: list[str] = []
     real = engine._Pass._descend
 
-    def spy(self, content, shapes, budget):
+    def spy(self, content, shapes):
         calls.append(content)
-        return real(self, content, shapes, budget)
+        return real(self, content, shapes)
 
     monkeypatch.setattr(engine._Pass, "_descend", spy)
     # `token_ttl` names no secret, but it makes the region one that can
@@ -309,38 +309,9 @@ def test_a_written_mark_parses_as_the_text_it_replaced():
 
 
 # ------------------------------------------------------------------ the charge
-def test_a_composed_run_is_charged_its_work(monkeypatch):
-    text = "token_ttl: 1\nb: 2\n"
-    with_yaml = engine.steps(text)
-    monkeypatch.setattr(structure, "LIBYAML", False)
-    without = engine.steps(text)
-    # The yield test of the run, one compose and its parse events, then the
-    # walker's mapping and its four nodes and the test of each value it lends
-    # the line reader; less the line reader's reading of the one line holding
-    # its trigger, which the region now owns.
-    run = len("token_ttl: 1\nb: 2")
-    events = len(list(guarded_events("token_ttl: 1\nb: 2", structure.MAX_DEPTH)))
-    assert with_yaml - without == (
-        structure.YIELD_STEPS * run
-        + structure.COMPOSE_STEPS
-        + structure.YAML_STEPS * run
-        + structure.EVENT_STEPS * events
-        + 5 * structure.NODE_STEPS
-        + 2 * structure.LEND_TEST_STEPS * len("1")
-        - lines.CHAR_STEPS * len("token_ttl: 1")
-    )
-
-
-def test_every_record_is_charged_its_classification():
-    # Two more records, and two more characters (their line breaks).
-    assert engine.steps("a\nb\nc") - engine.steps("abc") == 2 * (
-        structure.LINE_STEPS + engine.TRIGGER_STEPS
-    )
-
-
-def test_an_attempt_reading_into_withheld_records_withholds_its_own():
-    # A JSON value opening on line 1 and closing past the cap: a second pass
-    # sees the withheld lines as marks, so the first may not parse it.
+def test_a_value_running_into_withheld_records_reads_as_on_the_next_pass():
+    # A JSON value opening on line 1 and closing past the cap: the withheld
+    # records are marks to the first pass as they are to the second.
     text = (
         '{"a": [\n'
         + "".join(f'  "{i:04d}",\n' for i in range(40))
@@ -348,8 +319,29 @@ def test_an_attempt_reading_into_withheld_records_withholds_its_own():
     )
     whole = engine.steps(text)
     for cap in (whole // 4, whole // 2, 3 * whole // 4):
-        spans = find_secrets(text, cap=cap)
-        assert spans and spans[0].start == 0 and spans[0].type == "WITHHELD", cap
+        spans = [(s.start, s.end, s.type) for s in find_secrets(text, cap=cap)]
+        assert spans and spans[-1][2] == "WITHHELD", cap
+        once = apply(text, spans, STYLES["bare"])
+        assert find_secrets(once, cap=cap) == []
+
+
+def test_a_pair_in_a_mapping_s_key_is_read():
+    # A quoted key is a string too: `main` reads the pair in it.
+    assert _values("'x password=\"Hunter2xQ9\" b': 1\n")[0] == "Hunter2xQ9"
+    assert _values("{\"msg: a password='Hunter2xQ9' b\": 3}")[0] == "Hunter2xQ9"
+
+
+def test_an_empty_block_scalar_is_not_read_again():
+    # M2: its node's extent is its header; there is nothing in it.
+    assert _values("x_key: >\nplain text\n") == []
+
+
+def test_a_key_after_a_shape_in_a_lent_string_is_read():
+    # O1: a shape's span is a mark's edge to a key, in a region as outside.
+    assert _values('{"msg": "10.1.2.3api key=plainword9"}') == [
+        "10.1.2.3",
+        "plainword9",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -371,46 +363,6 @@ def test_a_url_after_a_line_escape_starts_at_its_scheme(escape):
 def test_a_url_after_any_other_backslash_is_read(escape):
     text = escape + "https://u:pw@h"
     assert "https://u:pw@" in _values(text)[0]
-
-
-def _regions(text: str, budget: int, one=None) -> structure.Regions:
-    one = one or engine._Pass(text, engine.CAP)
-    regions = structure.Regions(
-        text,
-        structure.marks.stand_in(text, one.atoms),
-        one.index,
-        0,
-        lambda content, shapes, allowed: ([], 0),
-        lambda content, allowed: ([], 0),
-        lambda pos: budget,
-    )
-    regions.read(len(text))
-    return regions
-
-
-def test_the_walk_stops_where_the_budget_does(monkeypatch):
-    # The compose is afforded; the walk of its 2,000 pairs is not, and it
-    # stops there instead of finishing and being charged after.
-    text = "token_ttl: b\n" * 2000
-    events = len(list(guarded_events(text, structure.MAX_DEPTH)))
-    compose = (
-        structure.YIELD_STEPS * len(text)
-        + structure.COMPOSE_STEPS
-        + structure.YAML_STEPS * len(text)
-        + structure.EVENT_STEPS * events
-    )
-    one = engine._Pass(text, engine.CAP)
-    walked = []
-    real = structure._Walker.key
-    monkeypatch.setattr(
-        structure._Walker, "key", lambda self, k: walked.append(k) or real(self, k)
-    )
-    regions = _regions(text, compose + 10 * structure.NODE_STEPS, one)
-    assert regions.spent and regions.spent_at == 0
-    assert len(walked) <= 11
-    walked.clear()
-    assert _regions(text, 10 * compose, one).spent is False
-    assert len(walked) > 2000
 
 
 @pytest.mark.parametrize(
@@ -517,26 +469,16 @@ def test_a_json_value_with_nothing_to_read_is_no_region(monkeypatch):
     assert walked
 
 
-def test_a_region_starting_past_the_stop_is_not_returned():
-    text = "a: 1\n" + '{"password": "hunter2abc"}\n'
-    whole = engine._Pass(text, engine.CAP)
-    assert [r[3] for r in whole.regions()] == ["PASSWORD"]
-    whole.stopped = 1  # as if the cap had stopped at the second record
-    assert whole.regions() == []
-
-
-def test_a_chain_past_the_depth_bound_is_read_in_linear_steps():
-    def nest(n):
-        return '{"a":' * n + '"password=x"' + "}" * n
-
-    # Per character, no dearer than a chain under the bound (each bracket in
-    # one attempt; retrying from each one cost 15 times as much).
-    under, past = nest(30), nest(4096)
-    assert engine.steps(past) / len(past) <= engine.steps(under) / len(under)
-
-
 @pytest.mark.parametrize(
     "line", ["-----BEGIN PRIVATE KEY-----", "--- a/config.yaml", "---", "--- !tag"]
 )
 def test_a_dash_run_line_is_no_yaml_line(line):
     assert structure.YAML_LINE.match(line) is None
+
+
+def test_the_structure_gate_measures_what_yaml_owns():
+    # H6: it calls the readers directly, so it breaks where they change.
+    from tests.eval.redaction_acceptance import structure_gate
+
+    share = structure_gate.yaml_share(["token_ttl: 1\nb:\n  c: 2\n\nplain text\n"])
+    assert share["run_bytes"] == share["owned_bytes"] > 0

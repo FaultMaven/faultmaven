@@ -3,7 +3,7 @@
 
 A written mark is an ATOM: one opaque token to every reader. No reader reads
 inside it, a shape that starts, ends, lies inside or spans one is dropped,
-and the step counter charges it nothing. That is what makes a second pass
+and a call is charged nothing for it. That is what makes a second pass
 over a first pass's output change nothing.
 
 The six styles the consumers write, case-sensitive, as written:
@@ -149,8 +149,9 @@ def stand_in(text: str, atoms: list[tuple[int, int]]) -> str:
     parses as the text before it held one (plan 7 §2.2, step 1)."""
     if not atoms:
         return text
-    return WRITTEN_RE.sub(_ones, text)
-
-
-def _ones(m: "re.Match[str]") -> str:
-    return "1" * (m.end() - m.start())
+    parts, at = [], 0
+    for a, b in atoms:
+        parts += [text[at:a], "1" * (b - a)]
+        at = b
+    parts.append(text[at:])
+    return "".join(parts)

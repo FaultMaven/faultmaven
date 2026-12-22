@@ -52,6 +52,8 @@ EXCLUDED: dict[tuple[str, str], str] = {
         "I-3514-con-56",
         "app[1]",
     ): "a syslog record prefix, then the value on the next line (LN)",
+    ("b4-r5-w1-3", "password"): "the opening of a reference, not the whole value",
+    ("b4-r5-m3-1", "key"): "its key is the pair `api key`, not `key`",
 }
 
 #: A key, an optional closing quote, a separator and an optional opening

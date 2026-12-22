@@ -94,10 +94,11 @@ def yaml_share(texts: Iterable[str]) -> dict:
     total = run_bytes = owned = runs = 0
     real = structure.Regions._composed
 
-    def composed(self, a, b, docs, i, j, left):
+    def composed(self, a, b, docs, i, j):
+        nonlocal owned
         if any(not isinstance(n, structure.Scalar) for n in docs):
-            self.owned += b - a
-        return real(self, a, b, docs, i, j, left)
+            owned += b - a
+        return real(self, a, b, docs, i, j)
 
     structure.Regions._composed = composed
     try:
@@ -108,11 +109,10 @@ def yaml_share(texts: Iterable[str]) -> dict:
                 t,
                 marks.AtomIndex([]),
                 0,
-                lambda content, shapes, allowed: ([], 0),
-                lambda content, allowed: ([], 0),
-                lambda pos: 1 << 62,
+                lambda content, shapes: [],
+                lambda content: [],
+                lambda content: False,
             )
-            regions.owned = 0
             lines, n, i = regions.lines, len(regions.lines), 0
             while i < n:
                 if structure.YAML_LINE.match(t, *lines[i]):
@@ -130,7 +130,6 @@ def yaml_share(texts: Iterable[str]) -> dict:
                 else:
                     i += 1
             regions.read(len(t))
-            owned += regions.owned
     finally:
         structure.Regions._composed = real
     return dict(

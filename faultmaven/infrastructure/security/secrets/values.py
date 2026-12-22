@@ -70,7 +70,7 @@ LITERALS = ("null", "~", "true", "false")
 #: reader owns.
 SQL_BIND_FORMS: dict[str, str] = {
     "question": r"\?",
-    "named": r":[A-Za-z_]\w*",
+    "named": r":(?:[a-z_][a-z0-9_]*|[A-Z_][A-Z0-9_]*)",  # `:Winter26x` is a value
     "percent": r"%s",
 }
 #: Empty containers written as text.
@@ -99,7 +99,9 @@ def unquoted(value: str) -> str:
     return value
 
 
-def exempt(value: str, *, path_guard: bool = False, sql: bool = False) -> bool:
+def exempt(
+    value: str, *, path_guard: bool = False, sql: bool = False, count: bool = False
+) -> bool:
     """Whether ``value``, whole, is not a secret's characters."""
     v = unquoted(value.strip()).strip()
     if not v or EMPTY.fullmatch(v):
@@ -110,6 +112,8 @@ def exempt(value: str, *, path_guard: bool = False, sql: bool = False) -> bool:
         return True
     if sql and SQL_BIND.fullmatch(v):
         return True
+    if count and v.isdecimal():
+        return True  # a count of tokens, no token
     return path_guard and PATH_START.match(v) is not None
 
 
@@ -119,6 +123,8 @@ def judge(
     """The type of the secret ``value`` holds under ``key``, else None: the
     key rule, then the value rule."""
     info = key_info(key, query=query)
-    if info is None or exempt(value, path_guard=info.path_guard, sql=sql):
+    if info is None or exempt(
+        value, path_guard=info.path_guard, sql=sql, count=info.count
+    ):
         return None
     return info.type

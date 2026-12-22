@@ -102,7 +102,7 @@ DESCRIPTORS = frozenset("""
     """.split())
 #: Words that, right before a secret word, make the key name something else:
 #: the name of a secret object (`existingSecret`, `imagePullSecrets`), a
-#: count (`failed_password`, an LLM's `input_token`), a flag (MySQL's
+#: count (`failed_password`), a flag (MySQL's
 #: `using password: YES`), a sudoers tag
 #: (`NOPASSWD`, glued), or a pagination cursor (`NextToken`,
 #: `nextPageToken`, `continuation_token`).
@@ -117,11 +117,11 @@ NOT_BEFORE: frozenset[tuple[str, str]] = frozenset(
         ("page", "token"),
         ("continuation", "token"),
         ("using", "password"),
-        ("reset", "password"),
-        ("input", "token"),
-        ("output", "token"),
     }
 )
+#: Words before `token` that make a number under it a count (an LLM's
+#: `input_token: 1234`); any other value is the token.
+COUNTED = frozenset({"input", "output"})
 #: nginx's upstream directives (`proxy_pass`), always written in lower case;
 #: an upper-case `PROXY_PASS` variable is a proxy's password.
 NGINX_UPSTREAMS = frozenset({"proxy", "fastcgi", "uwsgi", "scgi", "grpc"})
@@ -157,10 +157,12 @@ _WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
 @dataclass(frozen=True, slots=True)
 class Key:
     """What a key names: the ``type`` of the secret, and whether its value
-    is a working directory when it is a path (``path_guard``)."""
+    is a working directory when it is a path (``path_guard``) or a count
+    when it is a number (``count``)."""
 
     type: str
     path_guard: bool = False
+    count: bool = False
 
 
 def rebuild() -> None:
@@ -329,7 +331,11 @@ def _key_info(key: str, query: bool) -> Key | None:
             return None
         if kind == "PASSWORD" and any(w in PASSWORD_DESCRIPTORS for w in after):
             return None
-        return Key(kind, path_guard=len(ws) == 1 and ws[0] in PATH_GUARDED)
+        return Key(
+            kind,
+            path_guard=len(ws) == 1 and ws[0] in PATH_GUARDED,
+            count=bool(i) and word == "token" and ws[i - 1] in COUNTED,
+        )
     return None
 
 

@@ -36,6 +36,9 @@ OWNED_LATER = {
     # B4 dropped the first-word reading (Fable round 2, B.4): B5's command
     # clause owns it.
     "C-1980neg-121": "B5",
+    # `reset_password` names a password again (B4 round 5, M4): the same
+    # first-word reading.
+    "C-1980neg-92": "B5",
 }
 
 #: The untagged gate rows, by id: the gate is pinned, so a row re-parted or

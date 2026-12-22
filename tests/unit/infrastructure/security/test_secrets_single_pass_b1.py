@@ -213,7 +213,7 @@ def _log(lines: int) -> str:
 
 def test_past_the_cap_each_record_is_withheld_whole():
     text = "  first line\nsecond line\n\n  third line  \n[REDACTED]\n"
-    line = engine.TRIGGER_STEPS * 13 + structure.LINE_STEPS
+    line = engine.steps("  first line\n")
     spans = find_secrets(text, cap=line)  # line 1 fits
     assert spans == [Span(13, 24, "WITHHELD"), Span(28, 38, "WITHHELD")]
 
@@ -245,12 +245,29 @@ def test_an_atom_is_charged_nothing():
     assert engine.steps(f"a {mark} b") == engine.steps("a  b")
 
 
-def test_steps_grow_linearly_and_count_the_work():
+def test_a_call_is_charged_for_its_text_alone():
     assert engine.steps(_log(400)) == 4 * engine.steps(_log(100))
-    # Each record is classified by the structure readers.
-    assert engine.steps("abc") == 3 * engine.TRIGGER_STEPS + structure.LINE_STEPS
-    # A window charges its atom-free characters once more per shape.
-    assert engine.steps(f"t {GHP}") > len(f"t {GHP}") * engine.TRIGGER_STEPS
+    # Known before a reader runs, so it is the same whatever a parser does.
+    assert engine.steps("abc") == 3 * engine.CHAR_WEIGHT
+    assert engine.steps('a: [b, {"token": 1}]\n') == (
+        21 * engine.CHAR_WEIGHT
+        + engine.LINE_WEIGHT
+        + engine.COMMA_WEIGHT
+        + 2 * engine.COLON_WEIGHT
+        + 2 * engine.BRACKET_WEIGHT
+        + engine.TRIGGER_WEIGHT
+    )
+
+
+def test_a_mark_over_any_stretch_only_lowers_the_charge():
+    # Rule 5 by construction: a mark parts the text, it never joins it (a
+    # `to` and a `ken` around one are no trigger).
+    text = 'a: [b, {"token": 1}]\npassword: x, api_key=[y]\n'
+    whole = engine.steps(text)
+    for a in range(len(text)):
+        for b in range(a + 1, len(text) + 1):
+            assert engine.steps(text[:a] + "[REDACTED]" + text[b:]) < whole
+    assert engine.steps("to[REDACTED]ken") == 5 * engine.CHAR_WEIGHT
 
 
 def test_the_cap_is_four_times_the_largest_realistic_text():
@@ -344,22 +361,19 @@ def test_every_run_of_a_line_is_read(mark):
     assert [t for t, _ in _spans(text)] == [GHP, other]
 
 
-def test_a_key_block_is_charged_its_characters():
-    short = _PEM.format(middle="\n".join(["b3BlbnNzaC1rZXk"] * 5))
-    long = _PEM.format(middle="\n".join(["b3BlbnNzaC1rZXk"] * 10))
-    extra = len(long) - len(short)
-    assert engine.steps(long) - engine.steps(short) >= extra * (
-        engine.TRIGGER_STEPS + 1
-    )
-
-
-def test_the_trigger_searches_stop_at_the_cap(monkeypatch):
+def test_no_reader_sees_a_withheld_record(monkeypatch):
+    # The withheld tail is marks to every reader from the start.
     seen = []
-    lower = keys.lower
-    monkeypatch.setattr(keys, "lower", lambda t: seen.append(len(t)) or lower(t))
-    text = "plain words on a line\n" * 1000
-    find_secrets(text, cap=engine.TRIGGER_STEPS * 100)
-    assert seen and max(seen) <= 100
+    real = engine._Pass.__init__
+
+    def spy(self, text, atoms, *args, **kwargs):
+        seen.append((text, atoms))
+        real(self, text, atoms, *args, **kwargs)
+
+    monkeypatch.setattr(engine._Pass, "__init__", spy)
+    text = "plain\n" + "password: x9\n" * 3
+    find_secrets(text, cap=engine.steps("plain\n"))
+    assert [atoms for _, atoms in seen] == [[(6, 18), (19, 31), (32, 44)]]
 
 
 def test_a_trigger_after_one_inside_a_mark_still_opens_a_window():
@@ -480,25 +494,22 @@ def test_the_trigger_search_is_linear_in_hits():
     )
 
 
-@pytest.mark.parametrize("shift", [-9, -1, 0, 1, 9])
-def test_a_trigger_at_a_search_chunk_edge_is_found(shift):
-    pad = "x" * (engine._CHUNK + shift - 1) + "\n"
-    text = pad + "at 10.1.2.3 and " + _MAILCHIMP + "\n"
-    assert [s.type for s in find_secrets(text)] == ["IP_ADDRESS", "API_KEY"]
-
-
-def test_a_capped_walk_leaves_the_rest_unsearched(monkeypatch):
-    text = "a 10.1.2.3 b\n" * (4 * engine._CHUNK // 13)
-    cap = engine.steps(text) // 8
-    searched = []
-    real = engine._Pass._triggered
-    monkeypatch.setattr(
-        engine._Pass,
-        "_triggered",
-        lambda self, lo, hi: searched.append(hi - lo) or real(self, lo, hi),
-    )
-    find_secrets(text, cap=cap)
-    assert sum(searched) <= len(text) // 2
+def test_a_crlf_text_is_read_as_its_lf_twin():
+    # H8: the readers see one line-end grammar; offsets are the text's own.
+    for text in (
+        "password:\n  Hunter2xQ9\n",
+        'client_secret:\n  "Qz9Lm22kd81x"\n',
+        "password:\n  - Hunter2xQ9\n  - Second9xQ\n",
+        "password: |\n  Hunter2xQ9\n  two9Xq\nx: 1\n",
+        'password: "Hunt\\\n  er2xQ9"\nx: 1\n',
+        "a \\\n  password=Hunter2xQ9 \\\n  -v\n",
+        _PEM.format(middle="b3BlbnNzaC1rZXk"),
+        "kind: Secret\nstringData:\n  dsn: Zx81kd92LqPm77\n",
+    ):
+        want = [text[s.start : s.end] for s in find_secrets(text)]
+        crlf = text.replace("\n", "\r\n")
+        got = [crlf[s.start : s.end] for s in find_secrets(crlf)]
+        assert want and [g.replace("\r\n", "\n") for g in got] == want
 
 
 def test_withheld_lines_are_trimmed_to_their_content():

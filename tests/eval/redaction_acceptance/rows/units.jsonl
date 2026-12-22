@@ -137,7 +137,7 @@
 {"kind": "value", "row": "3178-azure-0", "key": "EndpointSuffix", "value": "core.windows.net", "query": false, "secret": false, "tag": null}
 {"kind": "value", "row": "pr3510-r1-1-1", "key": "token", "value": "hunter2", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "pr3517-d2-4-1", "key": "stream", "value": "stderr", "query": false, "secret": false, "tag": null}
-{"kind": "value", "row": "pr3518-r1-2-1", "key": "password", "value": "x} retrying in 5s for realm prod", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "pr3518-r1-2-1", "key": "password", "value": "x", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "pr3518-r1-2-2", "key": "password", "value": "\\ was rejected", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "pr3518-r1-2-3", "key": "password", "value": "x: not a value", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "pr3518-r1-2-4", "key": "password", "value": "- item text here", "query": false, "secret": true, "tag": null}
@@ -159,6 +159,21 @@
 {"kind": "value", "row": "b4-r4-l3-1", "key": "REDACTED]_password", "value": "hunter2Xy9", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "b4-r4-l4-1", "key": "password", "value": "#Hunter2!", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "b4-r4-l5-1", "key": "password", "value": "it's9Xq2", "query": true, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-h2-1", "key": "token", "value": "Zx81kd92LqPm77", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-h3-1", "key": "token", "value": "9f8e7d6c5b4a3210", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-h3-2", "key": "api_key", "value": "Zx81kd92LqPm77", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-h3-3", "key": "password", "value": "Zx81kd92LqPm77", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-h3-4", "key": "password", "value": ":Winter2026x", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-h3-5", "key": "secret", "value": "select x from y", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-h3-5", "key": "password", "value": "Hunter2xQ9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-q1-2", "key": "secret", "value": "other_col", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-q2-1", "key": "token", "value": "a;b", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-m4-2", "key": "token", "value": "0a1b2c3d4e5f", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-m4-3", "key": "reset_password", "value": "NewPass123x", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-m4-4", "key": "input_token", "value": "abc123def456ghi", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b4-r5-m4-4", "key": "output_token", "value": "88", "query": false, "secret": false, "tag": null}
+{"kind": "value", "row": "b4-r5-m4-lim-1", "key": "password", "value": "8080", "query": false, "secret": true, "tag": "B4-M4: at most 5 digits glued to `key:` are a port or a line number"}
+{"kind": "value", "row": "b4-r5-m4-lim-2", "key": "password", "value": "12h30m", "query": false, "secret": true, "tag": "B4-M4: a time, date or duration glued to `key:` is one, not a value"}
 {"kind": "value", "row": "C-corpus-3", "key": "password", "value": "16 bytes", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-12", "key": "password", "value": "{{ .Values.a }}-{{ .Values.b }}", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-20", "key": "password", "value": "set in vault, not here", "query": false, "secret": true, "tag": null}

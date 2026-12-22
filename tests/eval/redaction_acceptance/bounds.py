@@ -133,10 +133,10 @@ PLAN7: dict[str, Shape] = {
     "marks-run": (lambda n: "password: " + "[REDACTED]" * n + "x\n", 64),
     # Stage B4's line reader: a pair, statement, tag or reference per few
     # characters of one line; short triggered lines; rule 3a's culprits.
-    "ln-sql-heads": (lambda n: "SELECT " * n + "\n", 64),
-    # A secret key's unclosed reference: its close is searched each time, at
-    # most ``SPAN_MAX`` (2,048) characters, and charged; a key naming nothing
-    # never reaches the search. Measured from past that window (512 × 7).
+    # Each line holds a trigger word, or no reader would open it.
+    "ln-sql-heads": (lambda n: "SELECT " * n + "password=x\n", 64),
+    "ln-sql-clauses": (lambda n: "UPDATE t SET a=1, password=f('x') " * n + "\n", 64),
+    # A secret key's unclosed reference: its close is asked for each time.
     "ln-unclosed-units": (lambda n: "pw=${a " * n + "\n", 512),
     # YAML-run keys holding a pair each: one bisect a value, not a scan.
     "ln-yaml-run-keys": (lambda n: "a=password:b: v " * n + "\n", 64),
@@ -148,13 +148,49 @@ PLAN7: dict[str, Shape] = {
     "ln-open-tags": (lambda n: "<password>" * n + "\n", 64),
     "ln-open-quotes": (lambda n: 'password: "' * n + "\n", 64),
     "ln-glued-keys": (lambda n: "x.password:" * n + "\n", 64),
-    "ln-grant-run": (lambda n: "GRANT x " * n + "\n", 64),
+    "ln-grant-run": (lambda n: "GRANT x " * n + "IDENTIFIED BY 'x'\n", 64),
+    "ln-grant-to-run": (lambda n: "GRANT x TO y " * n + "IDENTIFIED BY 'x'\n", 64),
+    "ln-create-run": (lambda n: "CREATE USER a IDENTIFIED " * n + "\n", 64),
+    # A trigger word and what glues to it, with no separator (the pre-check
+    # measures each run once).
+    "ln-trigger-commas": (lambda n: "pass," * n, 512),
+    "ln-trigger-pipes": (lambda n: "key|" * n, 512),
+    "ln-trigger-semis": (lambda n: "token;" * n, 512),
+    "ln-trigger-quotes": (lambda n: "'pass" * n, 512),
+    # Forms that lost a window: a unit, an element, an opener never closed.
+    "ln-units-in-quotes": (lambda n: "'password=$( '" * n, 64),
+    "ln-elements-unclosed": (lambda n: "<password>x " * n, 64),
+    "ln-element-then-text": (lambda n: "<password>" + "x y\n" * n, 256),
+    "ln-elements-nested": (lambda n: "<secret><b>" * n + "password=x", 64),
+    "ln-comments-unclosed": (lambda n: "<password><!-- " * n, 64),
+    "ln-dollar-tags": (lambda n: "password=$a$ " * n, 64),
+    "json-false-start-keyed": (lambda n: " [ password" * n, 64),
+    "json-false-key-starts": (lambda n: '{"password":' * n, 64),
+    # Rule 3a past its rounds: many breaking values in one value or run.
+    "rule3a-json-many": (
+        lambda n: '{"a":1,' + '"password": @x9,' * n + '"b":2}',
+        16,
+    ),
+    "rule3a-yaml-many": (
+        lambda n: "".join(f"password{i}: @x{i}\n" for i in range(n)) + "b: 1\n",
+        16,
+    ),
+    # A pair in a quoted key, in a quoted key.
+    "ln-quoted-key-pairs": (lambda n: "'a \"password=x\" b': " * n, 64),
+    "yaml-empty-blocks": (lambda n: "x_key: >\nplain text\n" * n, 32),
     "ln-xml-attrs": (lambda n: "<a name='password' " * n + "\n", 64),
     "ln-name-pairs": (lambda n: "name: DB_PASSWORD " * n + "\n", 64),
-    "ln-escaped-quotes": (lambda n: '"a=\\"' * n + "\n", 64),
+    # The same behind a container log's gutter, where no YAML run stands.
+    "ln-next-line-values": (lambda n: "a  | password:\na  |   x\n" * n, 64),
+    "ln-items-below": (lambda n: "a  | password:\n" + "a  |   - x\n" * n, 64),
+    "ln-block-staircase": (
+        lambda n: "".join(f"a  | {' ' * i}password: |\n" for i in range(n)),
+        16,
+    ),
+    "ln-escaped-quotes": (lambda n: 'key "a=\\"' * n + "\n", 64),
     "ln-short-triggered": (lambda n: "<password>a\n" * n, 64),
     "ln-short-keyed": (lambda n: "pw=x\n" * n, 64),
-    "ln-next-line-values": (lambda n: "password:\n  x\n" * n, 64),
+    "yaml-next-line-values": (lambda n: "password:\n  x\n" * n, 64),
     "ln-dml-binds": (lambda n: "UPDATE t SET password = ? WHERE id = ?\n" * n, 32),
     "ln-rule3a-breakers": (lambda n: "a:\n" + "  password: @x\n" * n, 32),
     "ln-json-rule3a": (
@@ -174,13 +210,13 @@ PLAN7: dict[str, Shape] = {
     # the last answer kept.
     "ln-clause-identified": (lambda n: "identified by 'x'\n" * n, 32),
     "ln-clause-password": (lambda n: "with password 'x'\n" * n, 32),
-    # S-L1: lines below a key (a block scalar's, a list's), at most
-    # ``XML_LINES`` a key, whatever the indentation.
-    "ln-block-staircase": (
+    # S-L1: lines below a key (a block scalar's, a list's), whatever the
+    # indentation: each line is one block's.
+    "yaml-block-staircase": (
         lambda n: "".join(" " * (i % 32) + "password: |\n" for i in range(n)),
         32,
     ),
-    "ln-items-below": (lambda n: "password:\n" + "  - x\n" * n, 64),
+    "yaml-items-below": (lambda n: "password:\n" + "  - x\n" * n, 64),
     # The cap's per-step cost (B1 review F4): many spans on one line, each
     # making a gap; short records; marks alone, which are charged nothing.
     "spans-dense-line": (lambda n: "10.1.2.3 " * n, 64),
@@ -254,6 +290,8 @@ def run(engine: Engine, shapes: dict[str, Shape]) -> list[dict]:
     return out
 
 
+#: How far a realistic class's charge per second may stand from their median.
+REALISTIC_SPREAD = 4.0
 #: The time a text the counter barely charges (mostly marks) may take, per
 #: MB: the 1 MB floor (D8).
 UNCHARGED_S_PER_MB = 2.0
@@ -268,32 +306,49 @@ def _best(fn: Callable[[str], object], text: str, reps: int = 3) -> float:
     return best
 
 
-def per_step(engine: Engine, shapes: dict[str, Shape], size: int = 1 << 18) -> dict:
-    """Each shape's time per step at about ``size`` characters, against the
-    realistic 1 MB texts' (``large.py``): the counter bounds time only as far
-    as this ratio does, so a shape's time at the cap is the cap's realistic
-    time times its ratio. A shape that costs no steps is reported by time per
-    MB (atoms are charged nothing), as is one costing under a step a
-    character."""
+def _at_size(engine: Engine, fn: Callable[[int], str], small: int) -> str:
+    """The shape where the cap matters: grown until it is charged a quarter of
+    the cap, or is 1 MB long."""
+    n = small
+    while True:
+        text = fn(n)
+        if len(text) >= 1_000_000 or engine.steps(text) >= engine.cap // 4:
+            return text
+        n *= 2
+
+
+def per_step(engine: Engine, shapes: dict[str, Shape]) -> dict:
+    """Each shape's time per unit charged, against the realistic 1 MB texts'
+    median (``large.py``): the counter bounds time only as far as this ratio
+    does, so a shape's time at the cap is the cap's realistic time times its
+    ratio. A shape charged under one unit a character is mostly marks (charged
+    nothing): it is judged by time per MB. ``realistic`` is the other side: a
+    class charged far more than its time would be withheld while cheap."""
     from tests.eval.redaction_acceptance import large
 
-    realistic = [r.text for r in large.rows() if len(r.text) >= 1_000_000]
-    base = statistics.median(_best(engine.find, t) / engine.steps(t) for t in realistic)
+    costs = {
+        r.extra["fmt"]: engine.steps(r.text) / _best(engine.find, r.text)
+        for r in large.rows(sizes_kb=(1024,))
+    }
+    base = statistics.median(costs.values())
     out = {}
     for name, (fn, small) in shapes.items():
-        n = small
-        while len(fn(n)) < size and n < (1 << 24):
-            n *= 2
-        text = fn(n)
-        seconds, count = _best(engine.find, text), engine.steps(text)
-        # Under one step a character, the text is mostly marks, which are
-        # charged nothing: judged by time per MB, not per step.
+        text = _at_size(engine, fn, small)
+        count = engine.steps(text)
+        reps = 3 if count < engine.cap // 20 else 1
+        seconds = _best(engine.find, text, reps)
+        if count >= len(text) and seconds / count * base > 8:
+            seconds = min(seconds, _best(engine.find, text))  # near: again
         out[name] = (
-            dict(ratio=round(seconds / count / base, 1))
+            dict(ratio=round(seconds / count * base, 1))
             if count >= len(text)
             else dict(uncharged_s_per_mb=round(seconds / len(text) * 1e6, 2))
         )
-    return dict(base_ns_per_step=round(base * 1e9, 1), shapes=out)
+    return dict(
+        base_ns_per_step=round(1e9 / base, 1),
+        shapes=out,
+        realistic={k: round(v / base, 2) for k, v in costs.items()},
+    )
 
 
 #: Texts timed past the cap (``--at-cap``): what a call costs once the cap
@@ -342,6 +397,10 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="only time texts past the cap (AT_CAP) and print the seconds",
     )
+    ap.add_argument(
+        "--shard", default="0/1", metavar="I/N", help="every Nth shape, from the Ith"
+    )
+    ap.add_argument("--skip-growth", action="store_true", help="judge --per-step alone")
     args = ap.parse_args(argv)
     if args.at_cap:
         print(json.dumps(at_cap(load(args.engine))))
@@ -349,7 +408,9 @@ def main(argv: list[str] | None = None) -> int:
     shapes = dict(PLAN7) if args.plan7_only else {**main_shapes(), **PLAN7}
     if args.only:
         shapes = {k: v for k, v in shapes.items() if args.only in k}
-    results = run(load(args.engine), shapes)
+    shard, shards = map(int, args.shard.split("/"))
+    shapes = dict(list(shapes.items())[shard::shards])
+    results = [] if args.skip_growth else run(load(args.engine), shapes)
     for r in results:
         if r["verdict"] != "linear":
             print(json.dumps(r))
@@ -366,6 +427,10 @@ def main(argv: list[str] | None = None) -> int:
             for k, v in report["shapes"].items()
             if v.get("ratio", 0) > args.per_step
             or v.get("uncharged_s_per_mb", 0) > UNCHARGED_S_PER_MB
+        ] + [
+            k
+            for k, v in report["realistic"].items()
+            if not 1 / REALISTIC_SPREAD <= v <= REALISTIC_SPREAD
         ]
         worst = sorted(report["shapes"].items(), key=lambda kv: -kv[1].get("ratio", 0))[
             :8
@@ -389,6 +454,7 @@ def main(argv: list[str] | None = None) -> int:
                     over=over,
                     worst=dict(worst),
                     uncharged=uncharged,
+                    realistic=report["realistic"],
                 )
             )
         )

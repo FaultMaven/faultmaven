@@ -12,7 +12,7 @@ import pytest
 
 from faultmaven.infrastructure.security.secrets import engine, lines, structure
 from faultmaven.infrastructure.security.secrets.engine import find_secrets
-from tests.eval.redaction_acceptance import properties, rowset
+from tests.eval.redaction_acceptance import bounds, properties, rowset
 from tests.eval.redaction_acceptance.engines import load
 
 pytestmark = pytest.mark.unit
@@ -23,8 +23,7 @@ def _values(text: str) -> list[str]:
 
 
 def _read(text: str) -> list[str]:
-    spans, _ = lines.read_text(text, [])
-    return [text[a:b] for a, b, _ in spans]
+    return [text[a:b] for a, b, _ in lines.read_text(text, [])]
 
 
 # ------------------------------------------------------------------ pairs
@@ -72,7 +71,10 @@ def test_a_reference_opening_a_value_is_one_unit():
 @pytest.mark.parametrize(
     "text",
     [
-        "reset_password=true for 14 accounts in the batch",
+        "reset_password=true",
+        "input_token: 1234 output_token: 88",
+        "password:8080",
+        "token:12:30:45",
         "Access denied for user 'root'@'h' (using password: YES)",
         'echo "TOKEN=${{ secrets.DEPLOY_TOKEN }}" >> "$GITHUB_ENV"',
         "--- PASS: TestLogin (0.00s)",
@@ -212,6 +214,95 @@ def test_a_setter_call():
     assert _read('os.environ.setdefault("API_TOKEN", "tok9x8y7")') == ["tok9x8y7"]
 
 
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("<password>\n  Hunter2x9\n</password>", ["Hunter2x9"]),
+        ("<password><![CDATA[Hunter<2x9]]></password>", ["Hunter<2x9"]),
+        # A `<` that opens no tag is text; a comment is skipped, not a veto.
+        ("<password>Hunter<2x9</password>", ["Hunter<2x9"]),
+        ("<password><!-- old --> Hunter2x9</password>", ["<!-- old --> Hunter2x9"]),
+        # One element that holds only text is its parent's value.
+        ("<secret><value>Hunter2x9</value></secret>", ["Hunter2x9"]),
+        (
+            "<credentials><password>Hunter2x9</password><user>bob</user></credentials>",
+            ["Hunter2x9"],
+        ),
+        # Any other tag before the close: no value (a named limit).
+        ("<password>Hunter2x9\n<user>bob</user>", []),
+        # A `<` a value holds vetoes nothing, on either pass (W1).
+        ('<password>k token="a<b" </password>', ['k token="a<b"']),
+    ],
+)
+def test_an_element_s_value(text, want):
+    assert _values(text) == want
+
+
+def test_an_element_has_no_window():
+    # A limit counted in characters moves when a mark is written before it.
+    filler = "line of text\n" * 2000
+    text = f"<password>{filler}Hunter2x9</password>"
+    assert _values(text) == [f"{filler}Hunter2x9"]
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        (
+            "UPDATE u SET password = crypt('Hunter2x9', gen_salt('bf')) WHERE id = 1",
+            ["Hunter2x9", "bf"],
+        ),
+        (
+            "UPDATE u SET password = md5('Hunter2x9'), secret = other_col WHERE id = 1",
+            ["Hunter2x9", "other_col"],
+        ),
+        (
+            "UPDATE u SET password = E'Hunt\\'2x9' WHERE token = N'Zx81kd92LqPm77'",
+            ["Hunt\\'2x9", "Zx81kd92LqPm77"],
+        ),
+        ("UPDATE u SET password = $q$Hunter2x9$q$ WHERE id = 1", ["Hunter2x9"]),
+        # A bind is a name in one case, as `main` judges it.
+        ("update cfg set password=:Winter2026x", [":Winter2026x"]),
+        ("update cfg set password=:new_password", []),
+        # A `;` or a head a value holds ends and starts nothing.
+        ("update t set token='a;b', password=?", ["a;b"]),
+        (
+            "secret=select x from y password: Hunter2x9",
+            ["select x from y", "Hunter2x9"],
+        ),
+        # A pair outside the clause's grammar is read as on any line.
+        ("update t set x=1; export password=?Hunter2x9", ["?Hunter2x9"]),
+        (
+            'psql -c "update u set password=Hunter2x9 where id=1" token=abc123def',
+            ["Hunter2x9", "abc123def"],
+        ),
+    ],
+)
+def test_a_dml_statement_owns_no_bytes(text, want):
+    assert _values(text) == want
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        ("password:12345678", ["12345678"]),
+        ("password:12345abcQ", ["12345abcQ"]),
+        ("token:10.0.0.1:8080 ok", ["10.0.0.1:8080"]),
+        ("reset_password=NewPass123x", ["NewPass123x"]),
+        ("input_token=abc123def456ghi", ["abc123def456ghi"]),
+        ("postgres://app:pw-17@db:5432/orders", ["postgres://app:pw-17@"]),
+    ],
+)
+def test_a_glued_or_counted_value(text, want):
+    assert _values(text) == want
+
+
+def test_a_bracket_a_value_holds_closes_nothing():
+    # `[` is in the first value: on the next pass it is a mark's.
+    text = "token=<![CDATA[token=]]>"
+    assert properties.run(load("secrets"), [("t", text)], {"idempotent"}) == []
+
+
 # ------------------------------------------------------------------ regions
 def test_a_comment_in_a_parsed_block_is_read():
     text = "db:\n  host: h\n  # password: Hunter2x9Q\n  user: app\n"
@@ -268,11 +359,23 @@ def test_rule_3a_keeps_the_stood_in_text_for_the_split():
     assert _values(text) == ["@abc12345", "s3cretvalue"]
 
 
-def test_a_culprit_read_the_budget_cuts_short_fails_closed():
-    # Under a cap that cuts the culprit read, the pass is withheld rather
-    # than charged less than the read it skipped (rule 5).
+def test_a_culprit_read_is_stable_under_any_cap():
     text = 'api-1  | {"level":"error","password":"fake-pass-50","msg":"dial tcp'
     assert properties.run(load("secrets"), [("t", text)], {"cap_stable"}) == []
+
+
+@pytest.mark.parametrize("count", [4, 5, 9])
+def test_rule_3a_past_its_rounds_stands_every_value_in(count):
+    # No give-up: what follows the values is read as it is after four.
+    values = [f"@brk{i}Xq9" for i in range(count)]
+    text = (
+        "service: billing\n"
+        + "".join(f"password{i}: {v}\n" for i, v in enumerate(values))
+        + "image: registry/billing:1.4.2\nnotes: plain\n"
+    )
+    assert _values(text) == values
+    pairs = ", ".join(f'"password{i}": {v}' for i, v in enumerate(values))
+    assert _values('{"a": 1, ' + pairs + ', "b": "plain"}') == values
 
 
 # ------------------------------------------------------------------ cost
@@ -287,15 +390,18 @@ _HOSTILE = [
     "<a name='password' " * 20_000,
     "a=password:b: v " * 20_000,
     "pw=${a " * 5_000,
+    "pass," * 20_000,
+    "'pass" * 20_000,
+    "'password=$( '" * 10_000,
+    "<password>x " * 20_000,
+    "UPDATE t SET a=1, password=f('x') " * 5_000,
 ]
 
 
 @pytest.mark.parametrize("text", _HOSTILE)
 def test_a_hostile_line_is_read_in_linear_time(text):
     small = text[: len(text) // 4]
-    # The steps are exact; the time is the best of three, so a busy worker
-    # does not read as a quadratic one.
-    assert engine.steps(text) <= 5 * engine.steps(small)
+    # The best of three, so a busy worker does not read as a quadratic one.
     quarter, whole = _best(small), _best(text)
     # Four times the text, well under sixteen times the time.
     assert whole < 8 * quarter + 0.05
@@ -313,9 +419,8 @@ def _best(text: str) -> float:
 # ------------------------------------------------------------------ pre-check
 def test_the_pre_check_skips_no_line_a_full_read_finds_a_span_on():
     # A line is read in full only when a trigger can start a key, or a SQL
-    # word, a `<`, a `(` or a name/value word is on it; the skip moves no
-    # step. On every committed non-blind row, reading every line in full
-    # finds what the pre-checked read finds, at the same steps.
+    # word, a `<`, a `(` or a name/value word is on it; On every committed non-blind row, reading every line in full
+    # finds what the pre-checked read finds.
     def always(self, a, b):
         original(self, a, b)
         return True
@@ -330,4 +435,19 @@ def test_the_pre_check_skips_no_line_a_full_read_finds_a_span_on():
             full = lines.read_text(r.text, [])
         finally:
             lines.Lines._may_yield = original
-        assert (sorted(checked[0]), checked[1]) == (sorted(full[0]), full[1]), r.id
+        assert sorted(checked) == sorted(full), r.id
+
+
+def test_every_line_reader_bound_reaches_the_line_reader(monkeypatch):
+    # H6: a hostile text with no trigger word ends before the reader it is
+    # named for, and bounds nothing.
+    seen = []
+    real = lines.Lines._read_line
+    monkeypatch.setattr(
+        lines.Lines, "_read_line", lambda self, *a: seen.append(1) or real(self, *a)
+    )
+    for name, (fn, _) in bounds.PLAN7.items():
+        if name.startswith("ln-"):
+            seen.clear()
+            load("secrets").find(fn(64))
+            assert seen, name
