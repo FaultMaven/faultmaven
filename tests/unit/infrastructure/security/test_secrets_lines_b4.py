@@ -291,10 +291,11 @@ def test_a_dml_statement_owns_no_bytes(text, want):
     [
         ("password:12345678", ["12345678"]),
         ("password:12345abcQ", ["12345abcQ"]),
-        ("token:10.0.0.1:8080 ok", ["10.0.0.1:8080"]),
+        # Each its own mark, so an address reads alike wherever it stands (CR).
+        ("token:10.0.0.1:8080 ok", ["10.0.0.1", ":8080"]),
         ("reset_password=NewPass123x", ["NewPass123x"]),
         ("input_token=abc123def456ghi", ["abc123def456ghi"]),
-        ("postgres://app:pw-17@db:5432/orders", ["postgres://app:pw-17@"]),
+        ("postgres://app:pw-17@db:5432/orders", ["pw-17"]),
     ],
 )
 def test_a_glued_or_counted_value(text, want):
@@ -330,7 +331,7 @@ def test_a_region_s_bytes_are_read_by_it_alone():
         ),
         (
             '{"url": "postgres://user:pa"ss@host/db", "password": "hunter2abc"}',
-            ['postgres://user:pa"ss@', "hunter2abc"],
+            ['pa"ss', "hunter2abc"],
         ),
         (
             "a:\n  password: @hunter2x9\n  token: `abcd1234\n  secret: |\n"

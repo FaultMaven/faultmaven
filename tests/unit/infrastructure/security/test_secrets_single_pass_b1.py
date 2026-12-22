@@ -71,7 +71,7 @@ def test_a_shape_spanning_an_atom_is_dropped():
     text = "https://[REDACTED:aws_access_key]:[REDACTED:password]@db.example.com"
     assert find_secrets(text) == []
     plain = "https://ak:Pw9xQz@db.example.com"  # pragma: allowlist secret
-    assert _spans(plain) == [(plain[:18], "CREDENTIAL_URL")]
+    assert _spans(plain) == [("Pw9xQz", "CREDENTIAL_URL")]
 
 
 _PEM = (
@@ -133,18 +133,22 @@ def test_a_second_pass_changes_nothing(style, text):
 @pytest.mark.parametrize(
     "text, covered",
     [
-        # The span is the scheme, separator and userinfo (main's extent), so
-        # a key written as the user is covered too; the host stays visible.
-        ("https://u:ab/cd@h", "https://u:ab/cd@"),
-        ("see https://0f3a9c:X@acme.example.com/x", "https://0f3a9c:X@"),
-        ("redis://:hunter2@cache:6379", "redis://:hunter2@"),
-        (_DSN, _DSN[9:27]),
-        ("postgres://u:p@ss/w0rd@h", "postgres://u:p@ss/w0rd@"),
-        ("postgres://app:fake-pw58'@db:5432/shop", "postgres://app:fake-pw58'@"),
-        ('{"u":"https:\\/\\/u:Pr0dPassw0rd@h"}', "https:\\/\\/u:Pr0dPassw0rd@"),
+        # The span is the password: the scheme, the user and the host stay
+        # visible (B5). A user that is itself a key is covered with it, and
+        # so is a userinfo with no password.
+        ("https://u:ab/cd@h", "ab/cd"),
+        ("see https://0f3a9c:X@acme.example.com/x", "X"),
+        ("https://0f3a9c0f3a9c0f3a:X@acme.example.com/x", "0f3a9c0f3a9c0f3a:X"),
+        ("https://svc-payments-prod-eu-1:Pw9@h", "Pw9"),
+        ("redis://:hunter2@cache:6379", "hunter2"),
+        ("redis://hunter2@cache:6379", "hunter2"),
+        (_DSN, "pw"),
+        ("postgres://u:p@ss/w0rd@h", "p@ss/w0rd"),
+        ("postgres://app:fake-pw58'@db:5432/shop", "fake-pw58'"),
+        ('{"u":"https:\\/\\/u:Pr0dPassw0rd@h"}', "Pr0dPassw0rd"),
     ],
 )
-def test_a_url_userinfo_is_read_with_its_scheme(text, covered):
+def test_a_url_s_password_is_read(text, covered):
     assert [t for t, _ in _spans(text)] == [covered]
 
 
@@ -252,8 +256,9 @@ def test_a_call_is_charged_for_its_text_alone():
     assert engine.steps("abc") == 3 * engine.CHAR_WEIGHT
     assert engine.steps('a: [b, {"token": 1}]\n') == (
         21 * engine.CHAR_WEIGHT
-        + engine.LINE_WEIGHT
         + engine.COMMA_WEIGHT
+        + 2 * engine.QUOTE_WEIGHT
+        + 3 * engine.WORD_WEIGHT
         + 2 * engine.COLON_WEIGHT
         + 2 * engine.BRACKET_WEIGHT
         + engine.TRIGGER_WEIGHT
@@ -319,6 +324,7 @@ _EXEMPLARS = (
     + _fill(27),  # pragma: allowlist secret
     "Authorization: Bearer " + "abc123def456",  # pragma: allowlist secret
     "Authorization: Basic " + "dXNlcjpwYXNzd29yZA==",  # pragma: allowlist secret
+    "Authorization: " + "abc123def456",
     "k8s_secret_" + "0a" * 16,
     "apikey" + "0a" * 16,
     "10.1.2.3",
@@ -550,7 +556,8 @@ def test_the_cut_weighs_few_stretches(monkeypatch):
     calls, real = [], engine._weigh
     monkeypatch.setattr(engine, "_weigh", lambda t: calls.append(len(t)) or real(t))
     text = "\n" * 200_000 + "[{" * 100
-    assert engine._withheld_from(text, [], 1_010_000) == 200_000
+    cap = engine.steps("\n" * 200_000) + 50 * engine.BRACKET_WEIGHT
+    assert engine._withheld_from(text, [], cap) == 200_000
     assert len(calls) < 40 and sum(calls) < 5 * len(text)
 
 

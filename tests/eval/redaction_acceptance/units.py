@@ -46,6 +46,8 @@ RULES = rowset.ROWS_DIR / "rules.jsonl"
 OWNED_ELSEWHERE = frozenset({"AV", "ST", "SH", "CR"})
 #: Cuts the pattern takes that are no key and value, by (row id, key).
 EXCLUDED: dict[tuple[str, str], str] = {
+    ("C-1980neg-54", "password"): "`using password` names a flag, not a password",
+    ("C-1980neg-55", "password"): "`using password` names a flag, not a password",
     ("C-corpus-134", "admin"): "HAProxy `stats auth user:password`: a username",
     ("C-corpus-141", "admin"): "`curl -u user:password`: a username (AV)",
     (

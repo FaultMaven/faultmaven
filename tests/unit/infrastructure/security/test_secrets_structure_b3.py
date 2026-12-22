@@ -357,13 +357,13 @@ def test_the_hostile_structure_shapes_grow_linearly(shape):
 def test_a_url_after_a_line_escape_starts_at_its_scheme(escape):
     # The scheme never takes the letter of a `\n`, `\t` or `\r` escape.
     text = "x" + escape + "postgres://app:pw9@db/a"
-    assert _spans(text) == [("postgres://app:pw9@", "DATABASE_URL")]
+    assert _spans(text) == [("pw9", "DATABASE_URL")]
 
 
 @pytest.mark.parametrize("escape", ["\\b", "\\e", "\\u0020"])
 def test_a_url_after_any_other_backslash_is_read(escape):
     text = escape + "https://u:pw@h"
-    assert "https://u:pw@" in _values(text)[0]
+    assert _values(text) == ["pw"]
 
 
 @pytest.mark.parametrize(

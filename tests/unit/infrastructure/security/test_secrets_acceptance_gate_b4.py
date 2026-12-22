@@ -293,11 +293,6 @@ GATE = frozenset(
 #: Rows that passed at B3 and are tagged now: the R13 named limits and
 #: rc4-1, each tagged before B4.
 TAGGED_SINCE_B3 = {"3260-13", "3260-14", "3260-16", "rc4-1"}
-#: Rows that passed at B3 and fail now, by the stage that owns them: B4 does
-#: not read a value as its first word when that word is a reference (Fable
-#: round 2, B.4: the verdict would turn on the parse); B5's command clause
-#: owns `export X=${X} in the entrypoint`.
-OWNED_LATER = {"C-1980neg-121": "B5", "C-1980neg-92": "B5"}
 
 
 @functools.cache
@@ -342,7 +337,7 @@ def test_no_row_that_passed_at_b3_fails():
     rows = [r for r in rowset.load() if r.id in passed and not r.tag]
     assert passed <= {r.id for r in rowset.load()}
     failed = {x["id"] for x in score.score(_engine(), rows) if x["ok"] is not True}
-    assert failed == set(OWNED_LATER)
+    assert failed == set()
 
 
 @pytest.mark.parametrize(

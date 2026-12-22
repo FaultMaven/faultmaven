@@ -97,6 +97,7 @@ COLON_WEIGHT = 45
 DASH_WEIGHT = 55  # one that opens a word: a flag, a list's item
 BRACKET_WEIGHT = 65
 CLIENT_WEIGHT = 65  # a word that names a client; its words are charged too
+JOIN_WEIGHT = 80  # a `\` that joins two records: neither is read by its text
 DOLLAR_WEIGHT = 100
 TRIGGER_WEIGHT = 320
 #: The whole-call cap: four times the charge of the largest realistic text in
@@ -211,6 +212,7 @@ def _weigh(text: str) -> int:
         + COLON_WEIGHT * text.count(":")
         + BRACKET_WEIGHT * (text.count("[") + text.count("{"))
         + CLIENT_WEIGHT * sum(map(low.count, _CLIENT_WORDS))
+        + JOIN_WEIGHT * sum(map(text.count, _JOINS))
         + DOLLAR_WEIGHT * text.count("$")
         + TRIGGER_WEIGHT * sum(map(low.count, _WEIGHED_WORDS))
     )
@@ -225,6 +227,7 @@ _WEIGHED_WORDS = tuple(w for w in _COUNTED if w not in commands.TRIGGERS)
 #: Where a word starts after a blank; an atom (shown as NULs) is none.
 _WORD_START = re.compile(r"[ \t](?=[^\s\0])")
 _DASHES = (" -", '"-', "'-")
+_JOINS = ("\\\n", "\\ \n", "\\\r\n")
 
 
 def _nulless(text: str) -> str:
@@ -530,9 +533,8 @@ class _Pass:
                 for priority in sorted(by_run.get(run, ())):
                     reader = self.readers[priority]
                     piece = text[a:b] if piece is None else piece
-                    group = "secret" if reader.span == "secret" else 0
                     for m in clock.each(reader.regex.finditer(piece)):
-                        s, e = m.span(group)
+                        s, e = reader.extent(m)
                         if s < e:
                             new.append((a + s, -(a + e), priority, reader.type))
             if not new:
@@ -590,11 +592,10 @@ class _Pass:
         return triggered
 
     def _token(self, reader: Shape, priority: int, runs) -> list:
-        group = "secret" if reader.span == "secret" else 0
         out = []
         for a, b in runs:
             for m in reader.regex.finditer(self.text, a, b):
-                start, end = m.span(group)
+                start, end = reader.extent(m)
                 if start < end:
                     out.append((start, -end, priority, reader.type))
         return out

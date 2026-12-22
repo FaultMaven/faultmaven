@@ -1268,6 +1268,8 @@ class Lines:
         if m is None or m.group("k") is None or self._blocked(y, m.start("sep")):
             return []
         plain, sep = m.group("k", "sep")
+        if "@" in plain:
+            return []  # what a URL's user left of its host (`pw9@db:5432`)
         key = _subscript_word(plain) if plain.endswith("]") or "#" in plain else plain
         value = m.end()
         while value < b and text[value] in " \t":

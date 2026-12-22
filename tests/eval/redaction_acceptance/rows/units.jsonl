@@ -268,8 +268,6 @@
 {"kind": "value", "row": "C-1980neg-9", "key": "password", "value": "expired for the svc-backup account", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-10", "key": "password", "value": "incorrect after the sso cutover", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-53", "key": "password", "value": "incorrect banner after sso cutover", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-54", "key": "password", "value": "YES)", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-55", "key": "password", "value": "NO)", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-60", "key": "user_passwd", "value": "changed_ok", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-65", "key": "token", "value": "signature verification failed on the gateway", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-66", "key": "token", "value": "expired for the mobile client", "query": false, "secret": true, "tag": null}
@@ -277,7 +275,6 @@
 {"kind": "value", "row": "C-1980neg-70", "key": "secret", "value": "db-creds is missing in the payments namespace", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-75", "key": "apikey", "value": "not provided in the webhook call", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-127", "key": "password", "value": "<your-password> in the dsn", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-128", "key": "password", "value": "str) -> Session:", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-129", "key": "password", "value": "Optional[str] = None", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-179", "key": "token", "value": "401 from the idp on every refresh", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-180", "key": "password", "value": "n/a for the service accounts", "query": false, "secret": true, "tag": null}

@@ -5,8 +5,7 @@ property on the engine as built.
 The gate rows are the grammar rows whose parts include ST and lie within
 what B1-B3 build. Every untagged one must pass; a tagged one (a named limit)
 is scored and listed, never counted as passed. No row that passed at B2
-(``rows/passed_b2.txt``) fails, unless it is tagged, or listed with the stage
-that owns it (``OWNED_LATER``). A pass here discharges no row: B5 re-runs
+(``rows/passed_b2.txt``) fails, unless it is tagged. A pass here discharges no row: B5 re-runs
 every row on the whole engine.
 """
 
@@ -25,22 +24,6 @@ pytestmark = pytest.mark.unit
 BUILT = {"ST"}
 WITHIN = BUILT | {"MK", "SH", "NW", "BD", "S", "KY", "VL"}
 PASSED_B2 = rowset.ROWS_DIR / "passed_b2.txt"
-#: Rows that passed at B2 and fail now, by the stage that owns them: the
-#: structure reader now gives the keyed span, and the shape-split rule
-#: inside it is CR's (B5).
-OWNED_LATER = {
-    "pr3518-d2-3-1": "B5",
-    "pr3518-d2-3-2": "B5",
-    "pr3518-d2-3-3": "B5",
-    "pr3518-d2-3-4": "B5",
-    # B4 dropped the first-word reading (Fable round 2, B.4): B5's command
-    # clause owns it.
-    "C-1980neg-121": "B5",
-    # `reset_password` names a password again (B4 round 5, M4): the same
-    # first-word reading.
-    "C-1980neg-92": "B5",
-}
-
 #: The untagged gate rows, by id: the gate is pinned, so a row re-parted or
 #: tagged out of it shows here.
 GATE = frozenset(
@@ -212,7 +195,7 @@ def test_no_row_that_passed_at_b2_fails():
     rows = [r for r in rowset.load() if r.id in passed and not r.tag]
     assert passed <= {r.id for r in rowset.load()}
     failed = {x["id"] for x in score.score(_engine(), rows) if x["ok"] is not True}
-    assert failed == set(OWNED_LATER)
+    assert failed == set()
 
 
 @pytest.mark.parametrize(

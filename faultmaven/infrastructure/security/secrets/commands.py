@@ -763,8 +763,10 @@ class Shell:
         return w
 
     def _redirects(self, at: int) -> bool:
-        """`>&`, `<&` and `&>`: no end of a command."""
-        return self.text[at - 1 : at] in (">", "<") or self.text[at + 1 : at + 2] == ">"
+        """`>&`, `<&` and `&>`: no end of a command. A mark's `>` is none."""
+        if self.text[at + 1 : at + 2] == ">":
+            return True
+        return self.text[at - 1 : at] in (">", "<") and self._past(at - 1) < at
 
     def _lex(self, f: _Frame, w: Word) -> None:
         """Read ``w`` from its start to its end."""
