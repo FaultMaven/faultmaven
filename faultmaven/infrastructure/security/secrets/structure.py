@@ -148,7 +148,7 @@ YAML_LINE = re.compile(
 _OPENS = re.compile(rf"[ \t]*+(?:-[ \t]++)?(?:{_KEY}[ \t]*+:(?:[ \t]|$)|-(?:[ \t]|$))")
 #: A list item that is one plain or quoted scalar, valid in any list.
 _PLAIN_ITEM = re.compile(
-    r""" *+-[ ]++(?:"[^"\\\n]*+"|'[^'\n]*+'|(?:\w|[./$+=~]|-(?=[\w-]))[^\n:#]*+)[ \r]*+$""",
+    r""" *+-[ ]++(?:"[^"\\\n]*+"|'[^'\n]*+'|(?:\w|[./$+=~]|-(?=[\w-]))(?:[^\n:#]|:(?=\S))*+)[ \r]*+$""",
     re.MULTILINE,
 )
 #: A line that is YAML by its flow collection alone.

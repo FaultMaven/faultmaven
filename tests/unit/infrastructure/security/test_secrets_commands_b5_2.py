@@ -1,0 +1,155 @@
+"""Stage B5's command reader, by property: a mark where a prompt, a schedule
+or a log prefix holds one; lists written as JSON, YAML and prose; the first
+word of a value; what a tool's own ``-p`` means; cuts inside a joined line."""
+
+from __future__ import annotations
+
+import itertools
+
+import pytest
+
+from faultmaven.infrastructure.security.secrets import engine, structure
+from faultmaven.infrastructure.security.secrets.engine import find_secrets
+from tests.eval.redaction_acceptance.styles import STYLES, apply
+
+pytestmark = [pytest.mark.unit, pytest.mark.security]
+
+
+def _values(text: str) -> list[str]:
+    return [text[s.start : s.end] for s in find_secrets(text)]
+
+
+def _redacted(text: str, mark) -> str:
+    return apply(text, [(s.start, s.end, s.type) for s in find_secrets(text)], mark)
+
+
+#: What stands before a command, each with a place for an address or a mark.
+_LEADS = (
+    "user@{x}:~$ ",
+    "[root@{x} ~]# ",
+    "root@{x}:/srv# ",
+    "{x}:6379> ",
+    "{x}:6379[2]> ",
+    "*/5 * * * * HOST={x} ",
+    "Dec 22 10:00:00 {x} sh[12]: ",
+    "2026-12-22T10:00:00Z {x} INFO cmd: ",
+    "+ ",
+    "$ ",
+)
+_COMMANDS = (
+    ("mysql -uroot -phunter2abc", ["hunter2abc"]),
+    ("redis-cli -a hunter2abc PING", ["hunter2abc"]),
+    ("mysql -uroot -p$DB_PASS", []),
+    ("mysql -uroot -p", []),
+    ("tool --password hunter2abc run", ["hunter2abc"]),
+    ("tool --password ${DB_PASS} run", []),
+)
+
+
+@pytest.mark.parametrize(
+    "lead, command, want",
+    [(lead, *command) for lead in _LEADS for command in _COMMANDS]
+    # `AUTH` is a redis session's word, not a shell's.
+    + [(lead, "AUTH hunter2abc", ["hunter2abc"]) for lead in _LEADS if "6379" in lead],
+)
+def test_a_lead_says_the_same_with_an_address_or_its_mark(lead, command, want):
+    text = lead.format(x="10.1.2.3") + command
+    secrets = [v for v in _values(text) if v != "10.1.2.3"]
+    assert secrets == want
+    for mark in STYLES.values():
+        once = _redacted(text, mark)
+        assert _values(once) == [], once
+        held = lead.format(x=mark("IP_ADDRESS", "10.1.2.3")) + command
+        assert _values(held) == want, held
+
+
+@pytest.mark.parametrize(
+    "words, want",
+    [
+        (["mysql", "-uroot", "-phunter2abc"], ["hunter2abc"]),
+        (["redis-cli", "-a", "hunter2abc"], ["hunter2abc"]),
+        (["curl", "-u", "bob:hunter2abc", "x.example"], ["hunter2abc"]),
+        (["tool", "--password", "hunter2abc"], ["hunter2abc"]),
+        (["tool", "--password=hunter2abc"], ["hunter2abc"]),
+        (["mysql", "-uroot", "-p"], []),
+        (["ssh", "-p", "2222", "db1"], []),
+        (["docker", "run", "-p", "8080:80", "nginx"], []),
+    ],
+)
+def test_a_list_reads_alike_however_it_is_written(words, want):
+    quoted = ", ".join(f'"{w}"' for w in words)
+    written = {
+        "json": f'{{"args": [{quoted}]}}',
+        "json, unclosed": f'{{"args": [{quoted}], "x": ',
+        "flow yaml": f"args: [{quoted}]\n",
+        "block yaml": "args:\n" + "".join(f"  - {w}\n" for w in words),
+        "block, after an error": "a: }\n" + "".join(f"- {w}\n" for w in words),
+        "prose": f"it ran [{quoted}] and failed",
+        "a line": " ".join(words),
+    }
+    got = {how: _values(text) for how, text in written.items()}
+    assert got == dict.fromkeys(written, want)
+
+
+#: The first word of a value under a secret key, then more words.
+_FIRST = ("hunter2abc", "$DB_PASS", "true", "required", "<PASSWORD_0123456789abcdef>")
+_REST = ("", " mysql -uroot", " ./run.sh", " psql", " and more words")
+
+
+@pytest.mark.parametrize("key", ["PASSWORD=", "export DB_PASSWORD=", "password: "])
+@pytest.mark.parametrize("first, rest", itertools.product(_FIRST, _REST))
+def test_a_first_word_is_read_once(key, first, rest):
+    text = key + first + rest
+    if first == "hunter2abc":
+        assert any(v.startswith(first) for v in _values(text))
+        if key.endswith("=") and rest and "more" not in rest:
+            assert _values(text) == [first]
+    for mark in STYLES.values():
+        once = _redacted(text, mark)
+        assert _redacted(once, mark) == once
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ls -p /srv/data",
+        "cp -p a.conf b.conf",
+        "nmap -p 22,80,443 10.example",
+        "ssh -p 2222 admin@db1",
+        "kubectl logs -p web-7d9f",
+        "docker run -p 8080:80 nginx",
+        "podman run -p 127.0.0.1:5432:5432/tcp pg".replace("127.0.0.1:", ""),
+        "mkdir -p /var/lib/app",
+        "tool --ask-password now",
+        "tool --password-stdin < f",
+        "tool --no-password db",
+    ],
+)
+def test_a_flag_that_is_no_password_is_left(text):
+    assert _values(text) == []
+
+
+@pytest.mark.parametrize("mark", STYLES.values(), ids=STYLES)
+def test_a_cap_that_cuts_a_joined_line_leaves_nothing_clear(mark):
+    text = "x = 1\nmysql -h db \\\n  -uroot \\\n  -phunter2abc \\\n  shop\ny = 2\n"
+    whole = engine.steps(text)
+    for cap in range(1, whole + 1, 7):
+        spans = [(s.start, s.end, s.type) for s in find_secrets(text, cap)]
+        once = apply(text, spans, mark)
+        assert "hunter2abc" not in once, cap
+        again = [(s.start, s.end, s.type) for s in find_secrets(once, cap)]
+        assert apply(once, again, mark) == once, cap
+
+
+@pytest.mark.parametrize(
+    "numbers", ["1, 2, 3", "12", "-1.5, 2e3", "1,2,3,4,5,6,7,8", "0.1 , 0.2"]
+)
+@pytest.mark.parametrize(
+    "around", ['{{"password": [{n}]}}', '{{"tokens": [{n}], "a": 1}}', '{{"x": [{n}]}}']
+)
+def test_a_list_of_numbers_reads_as_its_items_do(numbers, around, monkeypatch):
+    text = around.format(n=numbers)
+    short = _values(text)
+    never = structure.re.compile(r"(?!)")
+    monkeypatch.setattr(structure, "_NUMBERS", never)
+    assert _values(text) == short
