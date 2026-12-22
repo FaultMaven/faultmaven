@@ -705,17 +705,33 @@ def _union(found: list[tuple[int, int, int, str]]) -> list[Span]:
 def find_secrets(
     text: str, cap: int = CAP, deadline: Optional[float] = None
 ) -> list[Span]:
-    """Every credential and network-identifier span in ``text``, in order.
-    Past ``deadline`` (``time.monotonic``'s) the text is withheld whole, in one
-    span; a second pass over that finds nothing."""
+    """Every credential and network-identifier span in ``text``, in order."""
+    return read(text, cap, deadline).spans
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What a call found, and the limit (``"cap"`` or ``"deadline"``) that
+    made it withhold text it did not read, else None."""
+
+    spans: list[Span]
+    limit: Optional[str]
+
+
+def read(text: str, cap: int = CAP, deadline: Optional[float] = None) -> Reading:
+    """``find_secrets``, and whether it read the whole text. Past ``deadline``
+    (``time.monotonic``'s) every record is withheld, around the marks in it,
+    rather than an error raised that a caller could drop; the same text may
+    be read in time on another call."""
     try:
         with clock.until(deadline):
-            return _found(text, cap)
+            return _read(text, cap)
     except clock.Expired:
-        return [Span(*w) for w in _withheld(text, marks.atoms(text), 0, len(text))]
+        tail = _tail(text, marks.atoms(text), 0)
+        return Reading([Span(*w) for w in tail], "deadline")
 
 
-def _found(text: str, cap: int) -> list[Span]:
+def _read(text: str, cap: int) -> Reading:
     atoms = marks.atoms(text)
     upto = _withheld_from(text, atoms, cap)
     tail = _tail(text, atoms, upto)
@@ -731,7 +747,7 @@ def _found(text: str, cap: int) -> list[Span]:
             (a, -b, last, kind)
             for a, b, kind in _withheld(text, atoms, *one.records[r])
         ]
-    return _union(_split(text, found))
+    return Reading(_union(_split(text, found)), "cap" if tail else None)
 
 
 def reached_cap(text: str) -> bool:

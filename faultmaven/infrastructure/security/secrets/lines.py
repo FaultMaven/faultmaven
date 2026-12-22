@@ -113,6 +113,8 @@ _KEYSEP_AFTER_MARK = re.compile(
 _MARK_SEP = re.compile(KEYSEP.pattern[KEYSEP.pattern.index("[ \\t]*+(?P<sep>") :])
 #: ``KEYSEP`` and the blanks after the separator: where the value starts.
 _KEYSEP_VALUE = re.compile(KEYSEP.pattern + r"[ \t]*+")
+#: What stands before a flag an argument parser complains about.
+_FLAG_SAID = re.compile(r"\bargument (?:-\w/)?-*$")
 #: A YAML node property before a value: skipped when text follows it.
 #: Neither an anchor nor a tag holds a flow indicator (`&x9, "k"`), and one
 #: holding a separator is text a key may stand in.
@@ -948,6 +950,8 @@ class Lines:
                     continue  # a test runner's `PASS: test_login`
             if p.key == "xmlns":
                 continue  # `<ns:password xmlns:ns="…">` is one tag
+            if p.sep == ":" and _FLAG_SAID.search(text, max(lo, start - 16), start):
+                continue  # `argument --password: expected one argument`
             info = key_info(p.key, query=p.query)
             phrase = (
                 _phrase(text, lo, p, self.edges)

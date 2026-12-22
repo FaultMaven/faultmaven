@@ -152,6 +152,8 @@ _LEADING = re.compile(
     r"[$#%>+@\-]++|(?:[^\s]*+(?<=[$#%>])|\[[^\s]*@[^\s]*+)|[\d*][\d*,/\-]*+|@[a-z]+"
     r"|RUN|CMD|ENTRYPOINT"
 )
+#: redis-cli's prompt, up to its `>`: what follows is typed into it.
+_REDIS_PROMPT = re.compile(r"(?:[^\s>]*:\d{1,5}|redis)(?:\[\d++\])?")
 #: A path that starts a line is a command, unless it names a place in a text
 #: (`/etc/x:12:`, `/etc/x:`).
 _PATH = re.compile(r"(?:\.{1,2}|~)?/(?:(?!:\d+:)[^\s:]|:(?!$))++")
@@ -494,6 +496,10 @@ class Judge:
     def _starts(self, w: Word, lead: str, name: str) -> bool:
         """The command's first word, or what stands before it: whether the
         word says nothing more."""
+        if w.text[w.end : w.end + 1] == ">" and _REDIS_PROMPT.fullmatch(w.content()):
+            self.first = False
+            self._client("redis-cli")
+            return True
         if not name and (_LEADING.fullmatch(lead) or lead.endswith(":")):
             return True
         if _ASSIGN.match(lead) is not None:

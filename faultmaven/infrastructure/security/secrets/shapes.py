@@ -53,6 +53,14 @@ _I = re.IGNORECASE
 ESCAPED_CONTROL = r"(?-i:\\[ntr])"
 ESCAPE_BOUNDARY = rf"(?<={ESCAPED_CONTROL})|(?<=%[0-9A-Fa-f]{{2}})"
 
+_AUTHORIZATION = rf"(?:(?<![A-Za-z0-9_-])|{ESCAPE_BOUNDARY})(?:proxy-)?authorization"
+#: What stands between a header's name and its value: a sign, or, where the
+#: two are a name and a value of their own, what leads to the second.
+_PAIR_SEP = (
+    r"\\?[\"']?(?:[ \t]*+[:=]|[ \t\r\n,]{1,64}+\\?[\"']?value\\?[\"']?[ \t]*+[:=])"
+    r"[ \t]*+\\?[\"']?"
+)
+
 # --- private keys ------------------------------------------------------------
 
 _PEM_BEGIN = r"-----BEGIN[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
@@ -330,19 +338,33 @@ SHAPES: tuple[Shape, ...] = (
         _on("bearer"),
         "secret",
     ),
-    # `Authorization: Basic <base64 user:password>`.
+    # `Authorization: Basic <base64 user:password>`, and the other schemes a
+    # credential follows; the same written as a name and its value (`name:
+    # Authorization`, `value: …`).
     Shape(
         "BASIC_AUTH",
         re.compile(
-            rf"(?:(?<![A-Za-z0-9_-])|{ESCAPE_BOUNDARY})(?:proxy-)?authorization"
-            # nginx's `proxy_set_header Authorization "Basic …"` has no sign.
-            r"(?:[\"']?[ \t]*+[:=][ \t]*+[\"']?|[ \t]++[\"'])basic[ \t]++(?P<secret>"
-            r"(?=[A-Za-z0-9+/]*(?:[0-9+/]|(?-i:[a-z][A-Z])))"
-            r"[A-Za-z0-9+/]{8,}={0,2})",
+            rf"{_AUTHORIZATION}(?:{_PAIR_SEP}|[ \t]++[\"'])"
+            r"(?:basic|token|api-?key)[ \t]++(?P<secret>"
+            r"(?=[A-Za-z0-9+/._~-]*(?:[0-9+/]|(?-i:[a-z][A-Z])))"
+            r"[A-Za-z0-9+/._~-]{8,}+=*+)",
             _I,
         ),
         _on("authorization"),
         "secret",
+        window="two",
+    ),
+    # The same with no scheme: a value that is one word to its end.
+    Shape(
+        "BASIC_AUTH",
+        re.compile(
+            rf"{_AUTHORIZATION}{_PAIR_SEP}(?P<secret>(?=[A-Za-z0-9+/_~-]*[0-9])"
+            r"[A-Za-z0-9+/_~-]{8,}+=*+)(?=\\?[\"']|[ \t]*+(?:[\r\n},]|$))",
+            _I | re.MULTILINE,
+        ),
+        _on("authorization"),
+        "secret",
+        window="two",
     ),
     Shape(
         "K8S_SECRET",
