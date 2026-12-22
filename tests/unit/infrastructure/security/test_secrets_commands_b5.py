@@ -3,7 +3,7 @@ list and a redis session, read in step with the line reader."""
 
 import pytest
 
-from faultmaven.infrastructure.security.secrets import clock, engine
+from faultmaven.infrastructure.security.secrets import clock, commands, engine
 from faultmaven.infrastructure.security.secrets.engine import find_secrets
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from tests.eval.redaction_acceptance import command_texts
@@ -191,3 +191,49 @@ def test_the_deadline_is_the_call_s_own():
 
 def test_a_call_cut_by_the_cap_says_so():
     assert engine.read(_TEXT, cap=engine.steps(_TEXT) // 2).limit == "cap"
+
+
+#: Text no YAML or JSON reader takes: the lines after it are the line reader's.
+_BROKEN = "{: broken\n"
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        # What stands before a flag that names a secret: any mark or break.
+        ("app \\\n-password x9Secret\n", ["x9Secret"]),
+        ("x $(-password x9Secret ) y", ["x9Secret"]),
+        # A client's line is a command's only when that client's own flag or
+        # subcommand is on it: an argument list has them on other lines.
+        (_BROKEN + "- mysqladmin\n- ping\n- -phunter2\n", ["hunter2"]),
+        (_BROKEN + "- vault\n- login\n- hvs9Xq2\n", ["hvs9Xq2"]),
+        (_BROKEN + "- docker\n- login\n- -p\n- hunter2\n", ["hunter2"]),
+        (_BROKEN + '  "vault",\n  "login",\n  "hvs9Xq2",\n', ["hvs9Xq2"]),
+        (_BROKEN + "- a\n- login\n- hunter2\n", []),
+        ("vault \\\n  login hvs9Xq2\n", ["hvs9Xq2"]),
+        ("mysql -h 10.0.0.5 -phunter2 db", ["hunter2"]),
+        # `htpasswd` counts its words from the first, its flags anywhere.
+        ("htpasswd f -b bob hunter2", ["hunter2"]),
+        # Words with nothing to them are passed, never what follows them.
+        ("mysql one two three four -phunter2 five six", ["hunter2"]),
+        ('sh -c "one two three" "mysql one two -phunter2"', ["hunter2"]),
+        ("vault kv get one two password=x9Secret three", ["x9Secret"]),
+    ],
+)
+def test_a_line_is_read_as_a_command_wherever_its_secret_stands(text, want):
+    assert _found(text) == want
+
+
+def test_a_line_naming_a_client_it_gives_nothing_makes_no_command(monkeypatch):
+    # `vault` is a namespace in most logs, `curl` a probe: reading every word
+    # of such a line took most of the time of a paste.
+    def refuse(*_):
+        raise AssertionError("read as a command")
+
+    monkeypatch.setattr(commands.Shell, "__init__", refuse)
+    for text in (
+        '{"ns": "vault", "msg": "token renewed"}\nvault-0 auth/x/login: token ok\n',
+        "curl -fsS -o /dev/null https://10.0.0.5/healthz && echo key\n",
+        "mysql server has gone away; key buffer 8\n",
+    ):
+        find_secrets(text)

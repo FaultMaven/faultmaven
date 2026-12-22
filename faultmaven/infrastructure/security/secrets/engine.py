@@ -82,6 +82,10 @@ LINE = Shape(
 #: Every shape reader, in priority order; a pass reads a record with these,
 #: then the line reader.
 READERS: tuple[Shape, ...] = SHAPES + NETWORK
+#: Every reader's literal triggers.
+_LITERALS = frozenset(
+    w for r in READERS + (LINE,) if isinstance(r.trigger, tuple) for w in r.trigger
+)
 #: Where a key block can start, in its trigger's record (lower case).
 _BLOCK_START = "-----begin"
 #: The settle rounds a record may take (main's ``_MAX_MASKED_ROUNDS``): a
@@ -232,6 +236,21 @@ _COUNTED = tuple(
 )
 _CLIENT_WORDS = tuple(w for w in _COUNTED if w in commands.TRIGGERS)
 _WEIGHED_WORDS = tuple(w for w in _COUNTED if w not in commands.TRIGGERS)
+#: More than any one character can be charged: every weight, a word's shared by
+#: its letters. A text shorter than the cap over it is under the cap unweighed.
+_MOST = (
+    CHAR_WEIGHT
+    + COMMA_WEIGHT
+    + QUOTE_WEIGHT
+    + WORD_WEIGHT
+    + DASH_WEIGHT
+    + COLON_WEIGHT
+    + BRACKET_WEIGHT
+    + JOIN_WEIGHT
+    + DOLLAR_WEIGHT
+    + sum(-(-CLIENT_WEIGHT // len(w)) for w in _CLIENT_WORDS)
+    + sum(-(-TRIGGER_WEIGHT // len(w)) for w in _WEIGHED_WORDS)
+)
 #: Where a word starts after a blank; an atom (shown as NULs) is none.
 _WORD_START = re.compile(r"[ \t](?=[^\s\0])")
 _DASHES = (" -", '"-', "'-")
@@ -257,6 +276,8 @@ def _withheld_from(text: str, atoms: list[tuple[int, int]], cap: int) -> int:
     crosses a line break, so the record is found by halves split at a line
     break, each half weighed once: about twice the text, however many records
     it has."""
+    if len(text) * _MOST <= cap:
+        return len(text)
     text = _nulless(text)
     if _weigh(text) <= cap:
         return len(text)  # the atoms charged too: at most this
@@ -574,10 +595,13 @@ class _Pass:
             return r, a, b
 
         triggered: dict[int, list] = {}
+        here = {w for w in _LITERALS if w in low}
         for priority, reader in enumerate(self.readers):
             hit: dict[int, set[tuple[int, int]]] = {}
             if isinstance(reader.trigger, tuple):
-                for literal in reader.trigger:
+                if here.isdisjoint(reader.trigger):
+                    continue
+                for literal in here.intersection(reader.trigger):
                     at = low.find(literal, lo, hi)
                     while at != -1:
                         r, a, b = run_at(at)

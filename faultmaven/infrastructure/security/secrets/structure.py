@@ -655,6 +655,7 @@ class Regions:
         self.stood: list[tuple[int, int]] = []
         self.commands: Optional[bool] = None  # ``commanded``'s answer
         self._occ: Optional[tuple[list[int], list[int]]] = None  # ``may_read``
+        self._nothing = (0, -1)  # ``_yields``' last stretch that yields nothing
         #: Rule 3a's reads of line ranges, kept (``_values``): per range, its
         #: spans, their starts and the furthest end so far.
         self._reads: dict[tuple[int, int], tuple[Spans, list[int], list[int]]] = {}
@@ -710,9 +711,9 @@ class Regions:
         """Whether the text names a client, or a flag that names a secret."""
         if self.commands is None:
             text = self.text
-            self.commands = commands.flagged(text, 0, len(text)) or commands.named(
-                text, keys.lower(text), 0, len(text)
-            )
+            low = keys.lower(text)
+            names = commands.names_in(low)
+            self.commands = commands.commanded(text, low, [(0, len(text))], names)
         return self.commands
 
     def may_read(self, a: int, b: int) -> bool:
@@ -742,7 +743,18 @@ class Regions:
         key the key rule reads (a pair's name and a Secret's `kind`
         included), which holds one of its trigger words, or through an
         escape that may decode into one (a backslash)."""
-        return self.stand.find("\\", a, b) >= 0 or self.may_read(a, b)
+        lo, hi = self._nothing
+        if lo <= a and b <= hi:
+            return False
+        if self.stand.find("\\", a, b) >= 0 or self.may_read(a, b):
+            return True
+        # On to the next backslash or trigger word: nothing before it yields.
+        starts, _ = self._occ  # type: ignore[misc]
+        i = bisect.bisect_left(starts, a)
+        hi = starts[i] if i < len(starts) else len(self.stand)
+        slash = self.stand.find("\\", a, hi)
+        self._nothing = a, max(b, hi if slash < 0 else slash)
+        return False
 
     # -- finding
     def read(self, upto: int) -> None:

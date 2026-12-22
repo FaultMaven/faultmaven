@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from typing import TYPE_CHECKING, Callable, Iterable, Optional
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Optional
 
 from faultmaven.infrastructure.security.secrets import clock, keys, values
 from faultmaven.infrastructure.security.secrets.keys import key_info
@@ -106,7 +106,7 @@ _BEFORE = frozenset(("sudo", "env", "exec", "nohup", "time"))
 _KNOWN = _BEFORE | _OWNERS | _REGISTRIES | {"export", "psql"}
 #: The words that name a client in a text: what the engine's record walk and
 #: the readers' gates look for (``sshpass``, ``htpasswd`` and ``AUTH`` hold a
-#: word of the key rule's).
+#: word of the key rule's; ``vault`` gives a secret after its ``login`` only).
 TRIGGERS = (
     "mysql",
     "mariadb",
@@ -117,7 +117,6 @@ TRIGGERS = (
     "smbclient",
     "rpcclient",
     "rabbitmqctl",
-    "vault",
     "login",
     "stats auth",
 )
@@ -126,16 +125,46 @@ _NAMES = "|".join([_MYSQL.pattern, "stats auth", *map(re.escape, CLIENTS)])
 #: A client's name as a whole word, in a lower-cased line. A key block's last
 #: line is a mark on the next pass, and a word starts after it.
 _CLIENT = re.compile(
-    rf"(?:(?<![A-Za-z_.\-])|(?<=-----))(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])"
+    rf"(?:(?<![A-Za-z_.\-])|(?<=-----))(?!vault)(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])"
 )
-_REGISTRY = re.compile(rf"(?<![\w.\-])(?:{'|'.join(sorted(_REGISTRIES))})(?![\w.\-])")
-_AUTH = re.compile(
-    r"(?:(?<![\w.\-])|(?<=-----))AUTH(?=[\"']?[ \t,\\])|\"(?i:auth)\" \""
+#: What a client's line holds when it gives a secret, by how its name starts
+#: (lower-cased): its own flag, alone or in a cluster, or a subcommand.
+_GIVES = tuple(
+    (name, re.compile(given))
+    for name, given in (
+        ("mysql", "-p"),
+        ("mariadb", "-p"),
+        ("mongo", "-p"),
+        ("sshpass", "-p"),
+        ("ldap", "-w"),
+        ("redis-cli", "-a|auth"),
+        ("curl", "-[a-z]*u"),
+        ("smbclient", "-u"),
+        ("rpcclient", "-u"),
+        ("htpasswd", "-[a-z]*[bn]"),
+        ("rabbitmqctl", "_user|_password"),
+        ("stats auth", ""),
+    )
+)
+#: `login` as a word: what `vault` and the registries give one by.
+_LOGIN = re.compile(r"(?<![\w./\-])login(?![\w./:\-])")
+_REGISTRY = re.compile(
+    rf"(?<![\w.\-])(?:{'|'.join(sorted(_REGISTRIES))}|vault(?:\.exe)?)(?![\w.\-])"
+)
+_AUTH = re.compile(r"(?:(?<![\w.\-])|(?<=-----))AUTH(?=[\"']?[ \t,\\])")
+#: What matters to a judge at rest (``Judge.resting``) or to the lexer: a word
+#: with none of it is passed (``Shell._pass``). A name is one where
+#: ``client_name`` can read it: a whole word, or a path's last part.
+_MATTERS = re.compile(
+    r"[\"'`\\$;|&<>(){\r\n]|--|(?<![^\s\"'`(])-"
+    rf"|(?<![\w.\-])(?:auth|{_NAMES}|"
+    + "|".join(
+        sorted({"run", "create", "exec", *_REGISTRIES, *(w for _, w in _POSITIONAL)})
+    )
+    + r")(?:\.exe)?(?![^\s\"'`\\$;|&<>(){])"
 )
 #: The same typed at redis-cli's prompt, in any case.
 _TYPED_AUTH = re.compile(r"(?::\d{1,5}|\bredis)(?:\[\d++\])?>[ \t]*+auth[ \t]")
-#: Where a flag can stand: tried before ``_FLAG``.
-_DASHES = ("--", " -", '"-', "'-", "\t-")
 #: A flag the key rule may read, and what must follow it to give a word.
 _FLAG = re.compile(
     r"-(?:(?<![\w\-]-)-?|-(?<=\w--))[A-Za-z][\w\-]*+(?=[\"']?(?:[ \t\r\n,\\]|$))"
@@ -148,13 +177,15 @@ _SAID = frozenset(
 )
 #: What may make the line a command line.
 _FIRST = re.compile(
-    rf"(?<![\w.\-])(?:{'|'.join(sorted(_KNOWN))}|{_NAMES})(?![\w./:@\-])"
+    rf"(?<![\w.\-])(?:{'|'.join(sorted(_KNOWN))}|{_NAMES})(?:\.exe)?"
+    r"(?![\w./:@\-])"
     r"|(?<![^\s;&|(\"'`=])(?:\.{1,2}|~)?/[\w.]"
     r"|[$%][ \t]",
 )
 #: A flag naming no secret though its words do: it asks for one, or turns one
 #: off (``ask-``, ``no-``), or says where one is read from.
 _NO_VALUE = re.compile(r"(?:ask|no|skip)-|.*-(?:stdin|prompt|process)$", re.IGNORECASE)
+_CLUSTER_U = re.compile("-[A-Za-z]+u")
 _FLAG_NAME = re.compile(r"-{1,2}[A-Za-z][\w\-]*+")
 _PORTS = re.compile(r"(?:\[[\da-f:]*\]:)?[\d.:\-]*\d(?:/(?:tcp|udp|sctp))?")
 #: ssh's options that take a word.
@@ -183,28 +214,63 @@ _HAS_WORD = re.compile(r"\w")
 _MARKED = re.compile(r"\0|[^\0]++")
 
 
-def named(text: str, low: str, a: int, b: int) -> bool:
-    """Whether the line names a client (``low``: the text lower-cased)."""
-    for w in _NAMED:
-        if low.find(w, a, b) >= 0:
-            break
-    else:
-        w = ""
-    if w:
-        if _CLIENT.search(low, a, b) is not None:
+def names_in(low: str) -> tuple[str, ...]:
+    """The words that name a client in the lower-cased text."""
+    return tuple(w for w in _NAMED if w in low)
+
+
+def commanded(
+    text: str, low: str, runs: list[tuple[int, int]], names: tuple[str, ...]
+) -> bool:
+    """Whether a line, read in ``runs`` around its marks, names a client and
+    holds what that one is given a secret by, or a flag that names a secret
+    (``low``: the text lower-cased, ``names``: the clients' words in it)."""
+    for a, b in runs:
+        if flagged(text, a, b) or _asks(text, low, a, b):
             return True
-        if low.find("login", a, b) >= 0 and _REGISTRY.search(low, a, b) is not None:
+    return bool(names) and _given(low, runs, names)
+
+
+def _given(low: str, runs: list[tuple[int, int]], names: tuple[str, ...]) -> bool:
+    # Every client's name starts with one of those words.
+    named = {m.group() for w in names for m in _each(_CLIENT, w, low, runs)}
+    for start, given in _GIVES if named else ():
+        if any(name.startswith(start) for name in named):
+            if any(given.search(low, a, b) is not None for a, b in runs):
+                return True
+    for a, b in runs if "login" in names else ():
+        if _LOGIN.search(low, a, b) and _REGISTRY.search(low, a, b):
             return True
+    return False
+
+
+def _each(
+    regex: re.Pattern[str], word: str, text: str, runs: list[tuple[int, int]]
+) -> Iterator[re.Match[str]]:
+    """The matches of ``regex``, which starts with ``word``, in ``runs``."""
+    for a, b in runs:
+        at = text.find(word, a, b)
+        while at >= 0:
+            m = regex.match(text, at, b)
+            if m is not None:
+                yield m
+            at = text.find(word, at + 1, b)
+
+
+def _asks(text: str, low: str, a: int, b: int) -> bool:
+    """Whether an ``AUTH`` stands where a secret follows it."""
     if low.find("auth", a, b) < 0:
         return False
     if low.find(">", a, b) >= 0 and _TYPED_AUTH.search(low, a, b) is not None:
         return True
-    return _AUTH.search(text, a, b) is not None
+    if low.find('"auth" "', a, b) >= 0:
+        return True
+    return any(True for _ in _each(_AUTH, "AUTH", text, [(a, b)]))
 
 
 def flagged(text: str, a: int, b: int) -> bool:
     """Whether the line holds a flag that names a secret and ends a word."""
-    if not (text.startswith("-", a) or any(text.find(d, a, b) >= 0 for d in _DASHES)):
+    if text.find("-", a, b) < 0:
         return False
     return any(flag_info(m.group()) is not None for m in _FLAG.finditer(text, a, b))
 
@@ -388,6 +454,21 @@ class Judge:
         self.typed = False  # at redis-cli's prompt
         self.skip = False  # the next word is an option's
         self.fresh = False  # the word before is a client
+
+    def resting(self) -> bool:
+        """Whether a word that is no flag and no name changes nothing here but
+        the word before (``said``). `htpasswd` counts its words from the
+        first."""
+        return not (self.first or self.fresh or self.skip or self.target) and (
+            self.idle() and self.client != "htpasswd"
+        )
+
+    def idle(self) -> bool:
+        """Whether no word is looked for: a line none of whose words matter
+        (``_MATTERS``) gives nothing."""
+        return not (
+            self.expects is not None or self.auth is not None or self.heard or self.want
+        )
 
     # -- values
     def value(self, w: Word) -> Optional[Value]:
@@ -587,7 +668,7 @@ class Judge:
         if len(w.pieces) != 1:
             return
         how = self.flags.get(lead)
-        if how is None and self.client == "curl" and re.fullmatch("-[A-Za-z]+u", lead):
+        if how is None and self.client == "curl" and _CLUSTER_U.fullmatch(lead):
             how = USER_PASS  # `-sSu`
         if how is not None:
             if how != GLUED:
@@ -638,7 +719,7 @@ def client_name(word: str) -> str:
     word = word.lstrip("@(!`").rstrip("\"'")
     if len(word) > 256:
         return ""
-    base = re.split(r"[/\\]", word)[-1]
+    base = word[max(word.rfind("/"), word.rfind("\\")) + 1 :]
     if base[-4:].lower() == ".exe":
         base = base[:-4].lower()
     if _MYSQL.fullmatch(base.lower()):
@@ -646,6 +727,16 @@ def client_name(word: str) -> str:
     if base in CLIENTS or base in _REGISTRIES:
         return base
     return ""
+
+
+def names(element: str) -> bool:
+    """Whether a list's element is a client's name, or ``logs_in``."""
+    return bool(client_name(element.strip("\"'"))) or logs_in(element)
+
+
+def logs_in(element: str) -> bool:
+    """Whether a list's element is the `login` a client takes a secret after."""
+    return element.strip("\"'") == "login"
 
 
 def starts_command(w: Word) -> bool:
@@ -685,12 +776,13 @@ def continues(text: str, at: int) -> bool:
 class _Frame:
     """A command line being read: a line, a string or a ``$(…)`` in one."""
 
-    __slots__ = ("at", "end", "escaped", "judge", "word")
+    __slots__ = ("at", "end", "escaped", "judge", "word", "passed")
 
     def __init__(self, at: int, end: int, escaped: bool, judge: Judge) -> None:
         self.at, self.end, self.escaped = at, end, escaped
         self.judge = judge
         self.word: Optional[Word] = None  # read, not yet taken
+        self.passed = -1  # where ``Shell._pass`` was last tried
 
 
 class Shell:
@@ -710,6 +802,8 @@ class Shell:
         #: A stretch with none of those in it, and the spans read when it was
         #: found.
         self._open = (0, 0, -1)
+        #: Where ``_MATTERS`` was last looked for, and found.
+        self._matters = (0, -1)
 
     def hold(self, spans: list[tuple[int, int]]) -> None:
         """A record is read next: the shapes' spans on it, and the values
@@ -969,6 +1063,18 @@ class Shell:
             if w is not None and self._changed(w):
                 w = f.word = None  # a pair's value was read in it
             if w is None:
+                if (
+                    len(self.frames) > 1
+                    and f.end <= min(upto, to)
+                    and f.judge.idle()
+                    and self._matter(f.at) >= f.end
+                ):
+                    self.frames.pop()  # a string that gives nothing
+                    g = self.frames[-1]
+                    g.at = max(g.at, f.end)
+                    continue
+                if f.judge.resting():
+                    self._pass(f, min(upto, to))
                 w = self._word(f)
                 if w is None:
                     if f.end >= self.b and len(self.frames) == 1 and to < self.b:
@@ -994,6 +1100,33 @@ class Shell:
                 if i < 0 or upto >= w.inner[i][1]:
                     return  # the pair in it is read first
             self._taken(f, w, w.inner)
+
+    def _matter(self, at: int) -> int:
+        """Where what matters next (``_MATTERS``) from ``at`` on starts."""
+        since, hit = self._matters
+        if not since <= at <= hit:
+            m = _MATTERS.search(self.lines._low(), at, self.b)
+            hit = self.b if m is None else m.start()
+            self._matters = at, hit
+        return hit
+
+    def _pass(self, f: _Frame, limit: int) -> None:
+        """Pass the words before the next that matters (``_MATTERS``), whole
+        ones only: the judge at rest keeps the last. Tried once at a place."""
+        at, text = f.at, self.text
+        if f.passed == at:
+            return
+        f.passed = at
+        stop = min(self._matter(at), limit, f.end)
+        if stop - at < 2 or (stop := min(stop, self._clear(at))) <= at:
+            return
+        blank = max(text.rfind(" ", at, stop), text.rfind("\t", at, stop))
+        words = text[at:blank].rstrip(" \t") if blank > at else ""
+        if not words.strip(" \t"):
+            return
+        last = words[max(words.rfind(" "), words.rfind("\t")) + 1 :]
+        f.at = blank
+        f.judge.said = last.rstrip(":").lower() if len(last) < 16 else ""
 
     def _changed(self, w: Word) -> bool:
         """Whether a value was read in ``w`` since it was."""

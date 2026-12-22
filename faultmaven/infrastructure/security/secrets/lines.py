@@ -485,9 +485,17 @@ class _Row:
         none, as on the next pass."""
         text, states = self.text, self._strings
         if self._quote_runs is None:
-            found = _QUOTE_RUN.finditer(text, self.a, self.b)
-            self._quote_runs = [m.span() for m in found]
+            # One quote a `\\` escapes opens and closes nothing, held or not.
+            self._quote_runs = [
+                (x, y)
+                for x, y in map(
+                    re.Match.span, _QUOTE_RUN.finditer(text, self.a, self.b)
+                )
+                if y - x > 1 or x == self.a or text[x - 1] != "\\"
+            ]
         runs = self._quote_runs
+        if not runs:
+            return ""
         while len(states) > 1 and runs[len(states) - 2][0] >= k:
             states.pop()
         while len(states) <= len(runs) and runs[len(states) - 1][0] < k:
@@ -496,7 +504,7 @@ class _Row:
             if held(y - 1):
                 states.append(opened)
                 continue
-            if held(x):
+            if y - x > 1 and held(x):
                 first = y - 1
                 while not held(first - 1):
                     first -= 1
@@ -730,6 +738,9 @@ class Lines:
         #: The logical line last asked for, and its words (none: no command).
         self._logical = (0, -1)
         self._shell: Optional[commands.Shell] = None
+        self._joins: Optional[bool] = None  # any two records are joined
+        #: The words that name a client in the text (``commands.names_in``).
+        self._clients: Optional[tuple[str, ...]] = None
         self._argued = (0, 0)  # the last value read as a command's word
         self._items_to = 0  # the list items before it are read
         self.marks = self
@@ -768,8 +779,23 @@ class Lines:
         """Whether a value read on this line holds ``at``: to the quote test
         that byte is a mark's edge, as pass 2 sees it (rule 5). The line's
         spans are kept merged, sorted by start."""
-        starts, ends = self._read_starts, self._read_ends
-        for x, y, _ in self.spans[self._synced :]:
+        if self._synced != len(self.spans):
+            self._merge()
+        starts = self._read_starts
+        if not starts:
+            return False
+        i = bisect.bisect_right(starts, at)
+        return i > 0 and at < self._read_ends[i - 1]
+
+    def _merge(self) -> None:
+        """Merge the spans read since the last time into the line's."""
+        starts, ends, spans = self._read_starts, self._read_ends, self.spans
+        since, self._synced = self._synced, len(spans)
+        if since + 1 == len(spans) and not (ends and spans[-1][0] <= ends[-1]):
+            starts.append(spans[-1][0])  # one more, past the others
+            ends.append(spans[-1][1])
+            return
+        for x, y, _ in spans[since:]:
             if not ends or x > ends[-1]:
                 starts.append(x)
                 ends.append(y)
@@ -783,9 +809,6 @@ class Lines:
                 y = max(y, ends[j])
                 j += 1
             starts[i:j], ends[i:j] = [x], [y]
-        self._synced = len(self.spans)
-        i = bisect.bisect_right(starts, at)
-        return i > 0 and at < ends[i - 1]
 
     def _blocked(self, a: int, b: int) -> bool:
         return self._block_after(a) < b
@@ -891,9 +914,7 @@ class Lines:
         for _, y, _ in self.spans[self._reached :]:
             self._reach = max(self._reach, y)
         self._reached = len(self.spans)
-        joined = commands.continues(self.text, a) or commands.continues(
-            self.text, b + 1
-        )
+        joined = self._continues(a) or self._continues(b + 1)
         memo = not (self.edges or joined) and self._reach <= a
         memo = memo and not self._blocked(a, b)
         if memo:
@@ -936,6 +957,7 @@ class Lines:
             if _CLAUSE_LEAD.match(text, a, b) is not None:
                 read = a, self._sql_before(a, b)
         file_flag = text.find(_FILE_FLAG, a, b) >= 0
+        argument = text.find("argument ", a, b) >= 0  # ``_FLAG_SAID``
         passwords = self._url_passwords(a, b)
         leads: Optional[bool] = None  # it may be a command line; asked once
         if shell is not None:
@@ -967,7 +989,11 @@ class Lines:
                 continue  # `https://x-access-token:…@h`: a URL's user
             if p.key == "xmlns":
                 continue  # `<ns:password xmlns:ns="…">` is one tag
-            if p.sep == ":" and _FLAG_SAID.search(text, max(lo, start - 16), start):
+            if (
+                argument
+                and p.sep == ":"
+                and _FLAG_SAID.search(text, max(lo, start - 16), start)
+            ):
                 continue  # `argument --password: expected one argument`
             info = key_info(p.key, query=p.query)
             phrase = (
@@ -998,7 +1024,9 @@ class Lines:
                 if p.sep in ("=", ":="):
                     flag = self._is_flag(p, lo, a)
                     if leads is None:
-                        leads = shell is None and commands.may_lead(text, a, b)
+                        leads = shell is None and commands.may_lead(
+                            text, *self._logical
+                        )
                     if shell is None and (leads or flag):
                         shell = self._shell_for(a, b, True)
                         shell.hold(self._shaped_spans(a, b))
@@ -1034,7 +1062,7 @@ class Lines:
             return False
         if k <= a or text[k - 1] not in " \t":
             return False
-        return bool(text[lo:k].strip(" \t-")) or commands.continues(text, a)
+        return bool(text[lo:k].strip(" \t-")) or self._continues(a)
 
     def _shell_for(
         self, a: int, b: int, asked: bool = False
@@ -1046,10 +1074,10 @@ class Lines:
         x, y = self._logical
         if not x <= a < y + (x == y):
             x, y = a, b
-            while commands.continues(text, x):
+            while self._continues(x):
                 x = text.rfind("\n", 0, x - 1) + 1
             # On to the first record withheld, if one is: it is a mark there.
-            while y < self.upto and commands.continues(text, y + 1):
+            while y < self.upto and self._continues(y + 1):
                 y = text.find("\n", y + 1)
                 y = len(text) if y < 0 else y
             self._logical, self._shell = (x, y), None
@@ -1058,14 +1086,22 @@ class Lines:
             self._shell = commands.Shell(self, x + _prefix(text, x, y), y, self._argue)
         return self._shell
 
+    def _continues(self, at: int) -> bool:
+        """Whether the record at ``at`` is joined to the one before it."""
+        if self._joins is None:
+            self._joins = commands.JOIN.search(self.text) is not None
+        return self._joins and commands.continues(self.text, at)
+
     def _commanded(self, a: int, b: int) -> bool:
         """Whether ``[a, b)`` names a client, or a flag that names a secret,
         outside every mark and region."""
         text, low = self.text, self._low()
-        return any(
-            commands.named(text, low, s, e) or commands.flagged(text, s, e)
-            for s, e in (self._runs(a, b) if self.blocked else ((a, b),))
-        )
+        if self._clients is None:
+            self._clients = commands.names_in(low)
+        if any(low.find(w, a, b) >= 0 for w in self._clients) and self._names(a, b):
+            return True  # its flags are on the lines below
+        runs = self._runs(a, b) if self.blocked else [(a, b)]
+        return commands.commanded(text, low, runs, self._clients)
 
     def _argue(self, a: int, b: int, kind: str) -> None:
         """A command's word ``text[a:b]``, or a part of one, is a secret."""
@@ -1127,6 +1163,12 @@ class Lines:
             elements.append(("".join(content), at + [e]))
         self.spans += commands.arguments(text, elements, self.marks._runs)
 
+    def _names(self, a: int, b: int) -> bool:
+        """Whether the line is an element of a list, one a line, that is a
+        client's name or the `login` of one."""
+        m = _ITEM.match(self.text, a + _prefix(self.text, a, b), b)
+        return m is not None and commands.names(m.group(2))
+
     def _items_run(self, a: int, b: int, lo: int, limit: int) -> None:
         """The list the line is an element of, one element a line (`- mysql`,
         or `"mysql",`), from this line on, as a command's words."""
@@ -1134,6 +1176,14 @@ class Lines:
         first = _ITEM.match(text, lo, b)
         if a < self._items_to or first is None:
             return
+        if commands.logs_in(first.group(2)):
+            # The client it logs in to, no trigger itself, is above it.
+            while a > self._items_to:
+                top = text.rfind("\n", 0, a - 1) + 1
+                m = _ITEM.match(text, top + _prefix(text, top, a - 1), a - 1)
+                if m is None or m.group(1) != first.group(1):
+                    break
+                a = top
         self._ahead, items = True, []
         for la, lb, nlo in self._below(a, limit):
             m = _ITEM.match(text, nlo, lb)
@@ -1498,7 +1548,7 @@ class Lines:
             if first in "\"'" and text.find(first, v + 1, b) < 0 and v + 1 < b:
                 v += 1  # a quote never closed on the line is a delimiter
         end = b
-        status = values.STATUS.match(text, v, b)
+        status = values.STATUS.match(text, v, b) if first in "tfn" else None
         if status is not None:
             return v, status.end(1)
         if first.isdigit() and text[v - 1 : v] == ":":
@@ -1544,7 +1594,7 @@ class Lines:
             end -= 1
         if end > v and text[end - 1] == "\\":
             eol = _BLANKS.match(text, end).end()  # type: ignore[union-attr]
-            if eol >= len(text) or commands.continues(text, eol + 1):
+            if eol >= len(text) or self._continues(eol + 1):
                 end -= 1  # it joins the next record: a delimiter
                 while end > v and text[end - 1] in _TRAIL:
                     end -= 1
@@ -1557,10 +1607,7 @@ class Lines:
             return ""  # a quoted key
         if text[k - 1] in "\"'`" and not self._read_here(k - 1):
             return text[k - 1]
-        row = self._brackets(k)
-        if self._find('"', row.a) >= k and self._find("'", row.a) >= k:
-            return ""
-        return row.string_at(k, self._read_here)
+        return self._brackets(k).string_at(k, self._read_here)
 
     def _unit_end(self, v: int, b: int) -> int:
         """Where a reference opening the value at ``v`` ends (``v`` if none):
@@ -1593,7 +1640,11 @@ class Lines:
 
     def _judged(self, a: int, b: int, info: Key) -> None:
         text = self.text
-        if text[a] in "[{" and _ONLY_OPENS.match(text, a) is not None:
+        if (
+            text[a] in "[{"
+            and text[b - 1] in "[{ \t"
+            and _ONLY_OPENS.match(text, a) is not None
+        ):
             return
         value = text[a:b]
         memo = len(value) <= EXEMPT_MEMO_LENGTH
@@ -1671,7 +1722,7 @@ class Lines:
         if ahead._block_after(lead) == lead:
             return
         end = nb
-        if commands.continues(text, nb + 1):
+        if self._continues(nb + 1):
             end = text.rfind("\\", lead, nb)  # it joins the next record
         while end > lead and text[end - 1] in _TRAIL:
             end -= 1
