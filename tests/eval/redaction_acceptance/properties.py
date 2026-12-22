@@ -137,6 +137,11 @@ def atoms_in_readers(engine: Engine) -> list[Failure]:
 
 # ------------------------------------------------------------------ ownership invariance
 _BREAKERS = tuple(f"{c}Brk9xQ" for c in "@%&*!|>{[\"'`") + ("Brk: 9xQ",)
+#: The breakers that open a quote they never close: a raw one turns every
+#: line after it into the string's text, which no bounded second parse
+#: undoes (B4's named limit N3).
+QUOTE_BREAKERS = tuple(b for b in _BREAKERS if b[0] in "\"'`")
+OTHER_BREAKERS = tuple(b for b in _BREAKERS if b not in QUOTE_BREAKERS)
 
 
 _OPENS_NEXT = (":", "\\", "|", ">", "|-", ">-", "|+", ">+", ",", "[", "{", "(")
@@ -158,6 +163,7 @@ def _insertions(text: str) -> list[int]:
         starts[i]
         for i in range(1, len(lines))
         if lines[i].strip()
+        and not lines[i].startswith("\t")
         and len(lines[i]) - len(lines[i].lstrip(" ")) == base
         and not lines[i].lstrip().startswith(("-", "}", "]", ")"))
         and not lines[i - 1].rstrip().endswith(_OPENS_NEXT)
@@ -208,8 +214,10 @@ def _ownership(
                             if not (at <= k < at + shift)
                         }
                     )
-                if spans[0] != spans[1]:
-                    diff = sorted(spans[0] ^ spans[1])
+                diff = sorted(
+                    _unexcused(text, spans[0] ^ spans[1], spans[0] & spans[1])
+                )
+                if diff:
                     k = diff[0]
                     which = "only raw" if k in spans[0] else "only redacted"
                     fails.append(
@@ -222,6 +230,30 @@ def _ownership(
                     )
                     break
     return fails
+
+
+def _unexcused(text: str, diff: set[int], both: set[int]) -> set[int]:
+    """The bytes two owners decide differently, less a value's trailing run
+    of `,` and `;`, wholly in ``diff``, after a byte ``both`` owners cover: a
+    parsed block mapping's value holds it, the line reader's does not (plan
+    rule 3; both are right)."""
+    out = set()
+    for k in diff:
+        if text[k] in ",;":
+            a = b = k
+            while a > 0 and text[a - 1] in ",;":
+                a -= 1
+            while b < len(text) and text[b] in ",;":
+                b += 1
+            if (
+                a > 0
+                and a - 1 in both
+                and (b == len(text) or text[b] in " \t\r\n")
+                and all(x in diff for x in range(a, b))
+            ):
+                continue
+        out.add(k)
+    return out
 
 
 _NEIGHBOUR_BODY = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"  # pragma: allowlist secret
@@ -239,11 +271,13 @@ def ownership_redacted_neighbour(engine: Engine, cases) -> list[Failure]:
     return _ownership(engine, cases, pairs, "ownership_redacted_neighbour")
 
 
-def ownership_breaking_neighbour(engine: Engine, cases) -> list[Failure]:
+def ownership_breaking_neighbour(
+    engine: Engine, cases, breakers: tuple[str, ...] = _BREAKERS
+) -> list[Failure]:
     def pairs(indent: str) -> list[tuple[str, str]]:
         return [
             (f"{indent}password: {b}", f"{indent}password: {mark('PASSWORD', b)}")
-            for b in _BREAKERS
+            for b in breakers
             for mark in STYLES.values()
         ]
 
@@ -323,11 +357,17 @@ def _yaml_structure(text: str) -> set[int] | None:
         n = stack.pop()
         if isinstance(n, yaml.ScalarNode):
             a, b = n.start_mark.index, n.end_mark.index
-            if n.style in ("'", '"'):
+            # One after a tag or anchor counts with it, as a plain one does:
+            # the property may be a password's first word (A5).
+            if n.style in ("'", '"') and text[a] not in "&!":
                 a, b = a + 1, b - 1
             inside.update(range(a, b))
         elif isinstance(n, yaml.MappingNode):
             for k, v in n.value:
+                if isinstance(k, yaml.ScalarNode) and k.style is None:
+                    key = text[k.start_mark.index : k.end_mark.index]
+                    if any(key.count(q) % 2 for q in "\"'"):
+                        return None  # a string opens in it: no YAML key
                 stack += [k, v]
         else:
             stack += list(n.value)
@@ -534,7 +574,9 @@ def cap_stable(engine: Engine, cases) -> list[Failure]:
         if engine.steps is not None:
             # A cut inside every multi-record text, whatever the step unit.
             whole = engine.steps(text)
-            caps += [whole // 4, whole // 2, 3 * whole // 4]
+            # Pass 1's own steps too: a pass 2 charged more than pass 1
+            # (rule 5) withholds there and nowhere below it.
+            caps += [whole // 4, whole // 2, 3 * whole // 4, whole]
         for cap in caps:
             for name, mark in STYLES.items():
                 once = apply(text, find(text, cap), mark)
@@ -545,21 +587,12 @@ def cap_stable(engine: Engine, cases) -> list[Failure]:
 
 
 # ------------------------------------------------------------------ gate
-#: The limit that excuses a row from idempotency until B4 builds rule 3a.
-RULE_3A_LIMIT = "B4: rule 3a"
-
-
 def committed_row_failures(engine: Engine, prop: str) -> list[Failure]:
-    """``prop`` over every committed row but those tagged for rule 3a (stage
-    B3's gate pins them as the only rows it excuses)."""
+    """``prop`` over every committed row (rule 3a's rows included since B4
+    built it)."""
     from tests.eval.redaction_acceptance import rowset
 
-    cases = [
-        (r.id, r.text)
-        for r in rowset.load()
-        if r.text
-        and not (r.tag and str(r.tag.get("limit", "")).startswith(RULE_3A_LIMIT))
-    ]
+    cases = [(r.id, r.text) for r in rowset.load() if r.text]
     return run(engine, cases, {prop})
 
 

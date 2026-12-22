@@ -9,17 +9,34 @@ find the same regions. Lines are taken in order:
   or blank line after it. A run holding a key or a list item (``_OPENS``)
   is composed: by libyaml only (D11), behind the whole
   ``refuse_unbounded_yaml`` guard (no anchor or alias, nesting at most
-  ``MAX_DEPTH``); a refused run is left whole. On an error at line k, the
-  lines before k are composed once more, line k is left, and the lines
-  after k are composed as blocks, each once, a block ending before a line
-  no more indented than the run's first or less indented than its own
-  first: each line is composed at most three times.
+  ``MAX_DEPTH``); a refused run is left whole, but for an anchor or alias,
+  which takes rule 3a as an error does (a secret key's value written
+  ``&Brk9xQ`` is stood in). A run is read only where a region in it can
+  yield (q5, ``_yields``): a run whose stand-in holds no word the line
+  reader or the key rule reads, and no escape, is neither composed nor
+  searched for JSON, on every pass alike.
+- On an error, rule 3a (D17, ``_stood_in``): every reader but these (the
+  shapes and the line reader, ``flat``) reads the line holding each of the
+  error's marks and the line before it, as a text of its own; each value it
+  finds holding a mark (``start <= mark < end``) is stood in as a written
+  mark is, and the run composed again, while each failure gives a new value
+  (``STAND_IN_ROUNDS`` at most; past that the pass is withheld from the
+  run's first line on). Failing that, on the text as stood in (the values
+  stood in stay spans), at line k the lines before k are composed once
+  more, line k is left, and the lines after k are composed as blocks, each
+  once, a block ending before a line no more indented than the run's first
+  or less indented than its own first: each line is composed at most three
+  times.
 - Every other stretch of lines, and every line no YAML region took, is
   searched for JSON: at each ``JSON_START``, one value is parsed with each
   position's result kept, so no position is parsed twice. A mapping with a
   pair, or a list holding a string or a container, is a region; the search
-  goes on from its end. A line that opens with ``{`` or ``[`` (after
-  blanks) and starts no JSON is composed as a one-line YAML flow run.
+  goes on from its end. A value that fails where it can yield takes rule 3a
+  at the character the scanner stopped on (``_json_stood_in``). A line that
+  opens with ``{`` or ``[`` (after blanks) and starts no JSON is composed as
+  a one-line YAML flow run.
+- A region owns its extent (``owned``): the line reader reads no byte of
+  it, but the scalars and comments the walker lends it.
 - Each attempt records how far it read; the engine withholds from the
   record an attempt starts in when it read into withheld records, so a
   second pass, which sees atoms there, never parses what the first did not.
@@ -45,23 +62,35 @@ The tree walker reads each region once:
   escapes are read again as text of their own: its content, decoded
   (``decode``) when it holds escapes, by the whole pass at the next depth,
   with the shapes too when it was decoded; spans are mapped back through
-  the decoder's offsets. At most ``DESCENT`` deep.
+  the decoder's offsets. At most ``DESCENT`` deep;
+- every other scalar no key reads, and each comment of a YAML region
+  (``#`` at a line start or after a blank, outside every scalar), is lent to
+  the line reader (``lines``) as a text of its own, when its stand-in holds
+  a word that reader needs.
 
 A string array (an argv) is the argv rule's (B5); a value on a line no
-region holds is the line reader's (B4).
+region holds is the line reader's (``lines``).
 """
 
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass, field
+from itertools import accumulate
 from typing import Callable, Optional, Union
 
 import yaml
 
-from faultmaven.infrastructure.security.secrets import marks, values
+from faultmaven.infrastructure.security.secrets import keys, marks, values
+from faultmaven.infrastructure.security.secrets import lines as line_reader
 from faultmaven.infrastructure.security.secrets.keys import Key, key_info, words
-from faultmaven.utils.yaml_scan import UnboundedYaml, YamlTooDeep, guarded_events
+from faultmaven.utils.yaml_scan import (
+    UnboundedYaml,
+    YamlAliasFound,
+    YamlTooDeep,
+    guarded_events,
+)
 
 #: YAML regions only through libyaml (D11): without it, YAML is left to the
 #: line reader.
@@ -112,10 +141,19 @@ _OPENS = re.compile(rf"[ \t]*+(?:-[ \t]++)?(?:{_KEY}[ \t]*+:(?:[ \t]|$)|-(?:[ \t
 #: A line that is YAML by its flow collection alone.
 FLOW_LINE = re.compile(rf"[ \t]*+(?:-[ \t]++)?(?:{_KEY}[ \t]*+:[ \t]++)?[\[{{]")
 #: Where a JSON value may start: an object opening on a key or its end, a
-#: list on a value or its end.
-JSON_START = re.compile(r'\{(?=[ \t\r\n]*+["}])|\[(?=[ \t\r\n]*+["{\[\]0-9tfn-])')
+#: list on a value or its end. A `[` glued after a word or a closing bracket
+#: is a subscript (`os.environ["K"]`), not a list.
+JSON_START = re.compile(
+    r'\{(?=[ \t\r\n]*+["}])|(?<![\w\])])\[(?=[ \t\r\n]*+["{\[\]0-9tfn-])'
+)
 _BRACKET = re.compile(r"[\[{]")
+#: An empty YAML value's line going on in `#` glued to a non-blank.
+_GLUED_HASH = re.compile(r"[ \t]++#([^ \t\r\n][^\n]*?)[ \t\r]*+(?=\n|$)")
 _LEAD = re.compile(r"[ \t]*+")
+#: A k8s Secret's kind line: its `data` values are secrets by region.
+_SECRET_KIND = re.compile(r"""^[ \t]*+kind:[ \t]*+(["']?)Secret\1[ \t\r]*+$""", re.M)
+#: A YAML key at a line's start and its separator: rule 3a's quiet value.
+_KEY_VALUE = re.compile(rf"[ \t]*+(?:-[ \t]++)?({_KEY})[ \t]*+:[ \t]++(?=\S)")
 #: What a one-line flow run needs to yield a span: a key or a string.
 _FLOW_WORTH = re.compile(r"""[:"']""")
 _BLANK = re.compile(r"[ \t\r]*+$")
@@ -126,28 +164,25 @@ _STRING = re.compile(r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*
 _OPEN_STRING = re.compile(r'"(?:[^"\\\x00-\x1f]++|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+')
 _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*+)(?:\.[0-9]++)?(?:[eE][+-]?[0-9]++)?")
 _LITERAL = re.compile(r"true|false|null")
+#: The scalars a list opens on, each with its comma: a list that fails right
+#: after them (a log's `[1, x`) is refused without a frame an item.
+_LIST_LEAD = re.compile(
+    rf"(?:(?:{_STRING.pattern}|{_NUMBER.pattern}|true|false|null)"
+    r"[ \t\r\n]*+,[ \t\r\n]*+)*+"
+)
+_VALUE_FIRST = frozenset('"[{-0123456789tfn')
+#: The characters a number or a literal can start with.
+_SCALAR_FIRST = frozenset("-0123456789tfn")
 
-#: The charges, derived from the work (plan 7 §3 BD): each unit's measured
-#: time over the engine's time per step on texts no region holds (3.0-3.4
-#: ns, the 1 MB pg-dump, TOML, OpenAPI and access-log texts with the
-#: structure readers off), rounded up. Measured 2026-12-20: a line
-#: classified 2.2 us; a libyaml compose 16-21 us, then 3.0 us an event (the
-#: guard and the tree: flow, block, sequence, kubectl and Argo YAML all fit
-#: it within 10 %; libyaml's own scan is a few ns a character); a JSON
-#: start tried 15 us, plus 155-178 ns a scanner unit (a character read)
-#: and 2.6 us a value it opens (``CALL_UNITS`` units); a node walked 2.5 us
-#: (the key and value rules included); a string's content read again
-#: 45-60 us before its own charge (a pass's fixed work: the trigger
-#: searches).
-LINE_STEPS = 640
-COMPOSE_STEPS = 6_144
-YAML_STEPS = 8
-EVENT_STEPS = 1_024
-JSON_ATTEMPT_STEPS = 4_800
-JSON_STEPS = 64
-CALL_UNITS = 16
-NODE_STEPS = 768
-DESCENT_STEPS = 16_384
+#: Rule 3a's compositions of one run (scans of one JSON value) with the
+#: values its errors name stood in; past them every value the flat read
+#: finds in it is.
+STAND_IN_ROUNDS = 4
+#: The least text a JSON value is scanned again over once a value in it is
+#: stood in; widened fourfold until the value ends in it.
+JSON_WINDOW = 4096
+#: The type of a span the pass withholds: never a value rule 3a stands in.
+WITHHELD = "WITHHELD"
 
 
 @dataclass(slots=True)
@@ -177,13 +212,13 @@ class Sequence:
 
 
 Node = Union[Scalar, Mapping, Sequence]
-#: ``descend(content, shapes, budget) -> (spans, steps)``: the whole pass over
-#: a string's content at the next depth.
-Descend = Callable[[str, bool, int], "tuple[list[tuple[int, int, str]], int]"]
-
-
-class _No(Exception):
-    """No JSON value at this position."""
+#: ``descend(content, shapes) -> spans``: the whole pass over a string's
+#: content at the next depth.
+Spans = list[tuple[int, int, str]]
+Descend = Callable[[str, bool], Spans]
+#: ``flat(content) -> spans``: the shapes and the line reader over a text of
+#: its own (rule 3a's culprit read).
+Flat = Callable[[str], Spans]
 
 
 class _Deep(Exception):
@@ -191,6 +226,7 @@ class _Deep(Exception):
 
     def __init__(self, at: int) -> None:
         self.at = at
+        self.scanner: Optional["_Json"] = None  # when not the caller's
 
 
 class _TooDeep(yaml.YAMLError):
@@ -199,10 +235,6 @@ class _TooDeep(yaml.YAMLError):
     def __init__(self, mark) -> None:
         super().__init__("too deep")
         self.problem_mark = mark
-
-
-class _Spent(Exception):
-    """The budget given to the readers is spent."""
 
 
 # ------------------------------------------------------------------ decoding
@@ -265,40 +297,40 @@ def decode(raw: str) -> Optional[tuple[str, list[int]]]:
 
 # ------------------------------------------------------------------ JSON
 class _Json:
-    """One JSON value per start, each position's result kept: a value is
-    context-free, so a position that failed (or parsed) once does so from
-    any start, and no position is parsed twice."""
+    """JSON values in ``s``, the text's characters from ``base`` on, each
+    position's result kept: a value is context-free, so a position that
+    failed (or parsed) once does so from any start, and no position is
+    parsed twice. Positions here are ``s``'s; the nodes' are the text's."""
 
-    __slots__ = ("s", "hi", "memo", "work", "limit", "reach", "done")
+    __slots__ = ("s", "base", "hi", "stop", "memo", "reach", "done")
 
-    def __init__(self, s: str, hi: int, limit: int) -> None:
-        self.s, self.hi, self.limit = s, hi, limit
+    def __init__(self, s: str, base: int, hi: int, stop: int) -> None:
+        self.s, self.base, self.hi = s, base, hi
+        self.stop = stop  # where the text a value may run on to ends
         self.memo: dict[int, Optional[tuple[Node, int]]] = {}
-        self.work = 0
         self.reach = 0  # the furthest character read
         self.done: list[Node] = []  # values parsed, in the order they ended
 
-    def value(self, i: int, depth: int) -> tuple[Node, int]:
-        hit = self.memo.get(i, self)
-        if hit is not self:
-            self.work += 1
-            if hit is None:
-                raise _No
-            self.reach = max(self.reach, hit[1])  # type: ignore[index]
+    def value(self, i: int, depth: int) -> Optional[tuple[Node, int]]:
+        """The value at ``i`` and where it ends, or None."""
+        memo = self.memo
+        hit = memo.get(i, memo)
+        if hit is not memo:
+            if hit is not None and hit[1] > self.reach:  # type: ignore[index]
+                self.reach = hit[1]  # type: ignore[index]
             return hit  # type: ignore[return-value]
-        self.work += CALL_UNITS
-        if self.work > self.limit:
-            raise _Spent
         if depth > MAX_DEPTH:
             raise _Deep(i)
-        try:
-            got = self._value(i, depth)
-        except _No:
-            self.memo[i] = None
-            raise
-        self.memo[i] = got
-        self.done.append(got[0])
+        got = self._value(i, depth)
+        memo[i] = got
+        if got is not None:
+            self.done.append(got[0])
         return got
+
+    def cut(self) -> bool:
+        """Whether a read ran to the end of a window short of the text's:
+        what it found is the window's, not the text's."""
+        return self.reach >= self.hi and self.base + self.hi < self.stop
 
     def outermost(self, since: int) -> list[Node]:
         """The values parsed since ``done[since]`` that no other one holds,
@@ -310,84 +342,99 @@ class _Json:
         return out[::-1]
 
     def _ws(self, i: int) -> int:
-        end = _WS.match(self.s, i, self.hi).end()  # type: ignore[union-attr]
-        self.work += end - i
-        self.reach = max(self.reach, end + 1)
+        if i < self.hi and self.s[i] not in " \t\r\n":
+            end = i  # no blank: the common case, without the expression
+        else:
+            end = _WS.match(self.s, i, self.hi).end()  # type: ignore[union-attr]
+        if end >= self.reach:
+            self.reach = end + 1
         return end
 
     def _token(self, regex: "re.Pattern[str]", i: int) -> int:
+        """Where the token at ``i`` ends, or -1 when none is there."""
         m = regex.match(self.s, i, self.hi)
         if m is None:
             # Read up to the character that failed it: a string's whole
             # opening run (strings from distinct quotes never overlap).
             m = _OPEN_STRING.match(self.s, i, self.hi) if regex is _STRING else None
             end = min((m.end() if m else i) + 1, self.hi)
-            self.work += end - i
-            self.reach = max(self.reach, end)
-            raise _No
-        self.work += m.end() - i
-        self.reach = max(self.reach, m.end())
-        if self.work > self.limit:
-            raise _Spent
-        return m.end()
+            if end > self.reach:
+                self.reach = end
+            return -1
+        end = m.end()
+        if end > self.reach:
+            self.reach = end
+        return end
 
-    def _value(self, i: int, depth: int) -> tuple[Node, int]:
-        s, i = self.s, self._ws(i)
-        c = s[i : i + 1] if i < self.hi else ""
+    def _value(self, i: int, depth: int) -> Optional[tuple[Node, int]]:
+        s, hi, base, i = self.s, self.hi, self.base, self._ws(i)
+        c = s[i] if i < hi else ""
         if c == "{":
-            node = Mapping(i, i)
+            node = Mapping(base + i, 0)
             i = self._ws(i + 1)
             if s[i : i + 1] == "}":
-                self.work += 1
-                node.end = i + 1
+                node.end = base + i + 1
                 return node, i + 1
             while True:
                 i = self._ws(i)
                 end = self._token(_STRING, i)
-                key = Scalar(i + 1, end - 1, "json")
+                if end < 0:
+                    return None
+                key = Scalar(base + i + 1, base + end - 1, "json")
                 i = self._ws(end)
                 if s[i : i + 1] != ":":
-                    raise _No
-                value, i = self.value(i + 1, depth + 1)
+                    return None
+                got = self.value(i + 1, depth + 1)
+                if got is None:
+                    return None
+                value, i = got
                 node.pairs.append((key, value))
                 i = self._ws(i)
                 c = s[i : i + 1]
-                self.work += 1
                 if c == "}":
-                    node.end = i + 1
+                    node.end = base + i + 1
                     return node, i + 1
-                if c != "," or i >= self.hi:
-                    raise _No
+                if c != "," or i >= hi:
+                    return None
                 i += 1
         if c == "[":
-            seq = Sequence(i, i)
+            seq = Sequence(base + i, 0)
             i = self._ws(i + 1)
             if s[i : i + 1] == "]":
-                self.work += 1
-                seq.end = i + 1
+                seq.end = base + i + 1
                 return seq, i + 1
+            lead = _LIST_LEAD.match(s, i, hi).end()  # type: ignore[union-attr]
+            if lead >= hi or s[lead] not in _VALUE_FIRST:
+                self.reach = max(self.reach, lead + 1)
+                return None
             while True:
-                item, i = self.value(i, depth + 1)
+                got = self.value(i, depth + 1)
+                if got is None:
+                    return None
+                item, i = got
                 seq.items.append(item)
                 i = self._ws(i)
                 c = s[i : i + 1]
-                self.work += 1
                 if c == "]":
-                    seq.end = i + 1
+                    seq.end = base + i + 1
                     return seq, i + 1
-                if c != "," or i >= self.hi:
-                    raise _No
+                if c != "," or i >= hi:
+                    return None
                 i += 1
         if c == '"':
             end = self._token(_STRING, i)
-            return Scalar(i + 1, end - 1, "json"), end
-        for regex in (_NUMBER, _LITERAL):
-            m = regex.match(s, i, self.hi)
-            if m is not None:
-                self.work += m.end() - i
-                self.reach = max(self.reach, m.end())
-                return Scalar(i, m.end(), "plain"), m.end()
-        raise _No
+            if end < 0:
+                return None
+            return Scalar(base + i + 1, base + end - 1, "json"), end
+        if c in _SCALAR_FIRST:
+            for regex in (_NUMBER, _LITERAL):
+                m = regex.match(s, i, hi)
+                if m is not None:
+                    end = m.end()
+                    if end > self.reach:
+                        self.reach = end
+                    return Scalar(base + i, base + end, "plain"), end
+        return None
 
 
 def _worth(node: Node) -> bool:
@@ -403,13 +450,9 @@ def _worth(node: Node) -> bool:
 
 
 # ------------------------------------------------------------------ YAML
-def _yaml_tree(
-    chunk: str, base: int, events: Optional[list[int]] = None, limit: int = -1
-) -> list[Node]:
+def _yaml_tree(chunk: str, base: int) -> list[Node]:
     """The documents of ``chunk`` as trees, built from the parse events the
-    guard passes (one parse); positions are shifted by ``base``. ``events``
-    counts the events read; past ``limit`` of them, ``_Spent``."""
-    seen = events if events is not None else [0]
+    guard passes (one parse); positions are shifted by ``base``."""
     docs: list[Node] = []
     stack: list[Node] = []
     keyed: list[bool] = []  # whether the open mapping waits for a value
@@ -438,9 +481,6 @@ def _yaml_tree(
             raise _TooDeep(ev.end_mark if ev is not None else None) from None
         if ev is None:
             break
-        seen[0] += 1
-        if seen[0] == limit:
-            raise _Spent(base)
         kind = type(ev)
         if kind is yaml.ScalarEvent:
             add(_scalar(chunk, ev, base))
@@ -465,7 +505,10 @@ def _scalar(chunk: str, ev, base: int) -> Scalar:
     if tag is not None:
         a = tag.end()
     if style in ("'", '"'):
-        a, b = a + 1, b - 1
+        # Its opening quote may be on the line under its tag's, which may
+        # hold a quote itself (`!it's`).
+        a = _PROPERTIES.match(chunk, a, b).end()  # type: ignore[union-attr]
+        a, b = chunk.index(style, a, b) + 1, b - 1
     elif style in ("|", ">"):
         nl = chunk.find("\n", a, b)
         a = b if nl < 0 else nl + 1
@@ -476,18 +519,20 @@ def _scalar(chunk: str, ev, base: int) -> Scalar:
     return Scalar(base + a, base + b, style)
 
 
+#: What a YAML collection is written with, one of these at least.
+_COLLECTION = re.compile(r"[\[{]|:(?=\s|$)|(?<!\S)[-?](?=\s|$)")
+_TAB_LED = re.compile(r"[ \t]*+(?:(?<=\t)\S|\r?\n)")
+_TABS = re.compile(r"(?:\t[ \t]*+)?")
 #: A YAML tag before a node's content (`!!str hunter2`).
-_TAG = re.compile(r"![^\s]*+[ \t]++")
+_TAG = re.compile(r"![^\s]*+[ \t]++(?!\n)")
+#: Every tag, anchor and comment before a node's content.
+_PROPERTIES = re.compile(r"(?:(?:[!&]\S*+|#[^\n]*+)\s++)*+")
 
 
 class Regions:
-    """The regions of ``text`` (its stand-in ``stand``), in order, each with
-    the spans its tree gives and the steps it cost: ``found`` holds
-    ``(start, reach, spans, steps)``: where each attempt started and how far
-    it read, failed attempts included (no spans).
-    ``budget(pos)`` is what the cap leaves at ``pos`` for these readers
-    before their own charge; once an attempt cannot be afforded, reading
-    stops (``spent``): the pass withholds from there."""
+    """The regions of ``text`` (its stand-in ``stand``), in order:
+    ``found`` holds the spans their trees give and the values rule 3a stood
+    in, ``owned`` the extents of the regions that stand."""
 
     def __init__(
         self,
@@ -496,37 +541,105 @@ class Regions:
         index: marks.AtomIndex,
         depth: int,
         descend: Descend,
-        budget: Callable[[int], int],
+        flat: Flat,
+        shaped: Callable[[str], bool],
     ) -> None:
         self.text, self.index = text, index
         self.stand = _UNREADABLE.sub("_", stand)
-        self.atoms = index.atoms
-        self.depth, self.descend, self.budget = depth, descend, budget
-        self.found: list[tuple[int, int, list[tuple[int, int, str]], int]] = []
-        self.total = 0
+        self.depth, self.descend, self.flat = depth, descend, flat
+        self.shaped = shaped
+        self.found: Spans = []
         self.lines = _lines(stand)
-        self.spent = False
-        self.spent_at = len(text)
         self.flowed = 0  # lines before it were in a multi-line flow attempt
+        #: The extents of the regions that stand: every byte in one is read
+        #: by the tree walker, but those it lends to the line reader.
+        self.owned: list[tuple[int, int]] = []
+        #: The values rule 3a stood in, sorted and disjoint: each a span, and
+        #: from then on what a written mark is to every reader here
+        #: (``shown``, ``holds``, ``runs``), as the next pass sees it.
+        self.stood: list[tuple[int, int]] = []
+        self._occ: Optional[tuple[list[int], list[int]]] = None  # ``may_read``
+        #: Rule 3a's reads of line ranges, kept (``_values``): per range, its
+        #: spans, their starts and the furthest end so far.
+        self._reads: dict[tuple[int, int], tuple[Spans, list[int], list[int]]] = {}
+        #: A lent scalar's spans by its content, which is all they depend on
+        #: (``_Walker.lend``): a document repeats few values.
+        self.lent: dict[str, Spans] = {}
 
-    def allow(self, pos: int, extra: int = 0) -> int:
-        """Steps left at ``pos`` after ``extra`` more."""
-        return self.budget(pos) - self.total - extra
+    # -- the text as the parsers see it
+    def _stood_from(self, a: int) -> int:
+        """The index of the first stood-in value ending after ``a``."""
+        i = bisect.bisect_right(self.stood, (a, a))
+        return i - 1 if i and self.stood[i - 1][1] > a else i
 
-    def _add(self, start: int, reach: int, spans: list, steps: int) -> None:
-        """One attempt from ``start`` that read the text to ``reach``."""
-        self.found.append((start, reach, spans, steps))
-        self.total += steps
+    def shown(self, a: int, b: int, also: tuple = ()) -> str:
+        """The stand-in's ``[a, b)``, each stood-in value (and each of
+        ``also``) a run of ``1``."""
+        out = self.stand[a:b]
+        i = self._stood_from(a) if self.stood else 0
+        ranges = list(also)
+        while i < len(self.stood) and self.stood[i][0] < b:
+            ranges.append(self.stood[i])
+            i += 1
+        if not ranges:
+            return out
+        parts, at = [], a
+        for x, y in sorted(ranges):
+            x, y = max(x, at), min(y, b)
+            if x < y:
+                parts += [self.stand[at:x], "1" * (y - x)]
+                at = y
+        parts.append(self.stand[at:b])
+        return "".join(parts)
+
+    def holds(self, a: int, b: int) -> bool:
+        """Whether a written mark or a stood-in value meets ``[a, b)``."""
+        if self.index.holds(a, b):
+            return True
+        if not self.stood:
+            return False
+        i = self._stood_from(a)
+        return i < len(self.stood) and self.stood[i][0] < b
+
+    def runs(self, a: int, b: int) -> list[tuple[int, int]]:
+        """The runs of ``[a, b)`` no mark or stood-in value meets."""
+        out = marks.runs(self.index.atoms, a, b)
+        if self.stood:
+            out = [r for x, y in out for r in marks.runs(self.stood, x, y)]
+        return out
+
+    def may_read(self, a: int, b: int) -> bool:
+        """``lines.may_read`` of the stand-in's ``[a, b)``: every trigger
+        word's every place in it is found once; one a stood-in value meets is
+        not counted (its run of ``1`` holds none)."""
+        if self._occ is None:
+            low = keys.lower(self.stand)
+            occ = []
+            for w in _LEND_WORDS:
+                n, at = len(w), low.find(w)
+                while at >= 0:
+                    occ.append((at, at + n))
+                    at = low.find(w, at + 1)
+            occ.sort()
+            self._occ = [x for x, _ in occ], [y for _, y in occ]
+        starts, ends = self._occ
+        i = bisect.bisect_left(starts, a)
+        while i < len(starts) and starts[i] < b:
+            if ends[i] <= b and not (self.stood and self.holds(starts[i], ends[i])):
+                return True
+            i += 1
+        return False
+
+    def _yields(self, a: int, b: int) -> bool:
+        """Whether a region in ``[a, b)`` can yield a span (q5): only under a
+        key the key rule reads (a pair's name and a Secret's `kind`
+        included), which holds one of its trigger words, or through an
+        escape that may decode into one (a backslash)."""
+        return self.stand.find("\\", a, b) >= 0 or self.may_read(a, b)
 
     # -- finding
     def read(self, upto: int) -> None:
         """Find and read every region starting before ``upto``."""
-        try:
-            self._read(upto)
-        except _Spent as spent:
-            self.spent, self.spent_at = True, spent.args[0]
-
-    def _read(self, upto: int) -> None:
         lines, stand = self.lines, self.stand
         n, i, resume = len(lines), 0, -1
         while i < n and lines[i][0] < upto:
@@ -569,58 +682,138 @@ class Regions:
         line that opens with a flow collection that is not JSON is tried as
         one-line YAML. Returns where the search ended: past ``stop`` when a
         region ran past it."""
-        stand, lines, at, k = self.stand, self.lines, lo, flow
-        scanner = _Json(stand, hi, 0)
+        lines, at, k = self.lines, lo, flow
+        whole = scanner = _Json(self.stand, 0, hi, hi)
         while True:
-            m = _BRACKET.search(stand, at, stop)
+            base = scanner.base
+            until = min(stop, base + scanner.hi)
+            m = _BRACKET.search(scanner.s, at - base, until - base)
             if m is None:
-                return max(at, stop)
-            start = m.start()
+                if until >= stop:
+                    return max(at, stop)
+                at, scanner = until, self._scanner(until, whole)
+                continue
+            i = m.start()
+            start = base + i
             opens = False
             if flow >= 0:
                 while lines[k][1] < start:
                     k += 1
-                opens = _LEAD.match(stand, lines[k][0]).end() == start  # type: ignore[union-attr]
-            if not JSON_START.match(stand, start):
-                at = self._flow(k, start + 1) if opens else start + 1
-                continue
-            allowed = self.allow(start, JSON_ATTEMPT_STEPS)
-            if allowed <= 0:
-                raise _Spent(start)
-            scanner.limit = scanner.work + allowed // JSON_STEPS
-            before, scanner.reach = scanner.work, start + 1
-            node: Optional[Node] = None
-            at, parsed = start + 1, len(scanner.done)
-            try:
-                node, end = scanner.value(start, 0)
-            except _Spent:
-                raise _Spent(start) from None
-            except _Deep as deep:
-                # The values parsed before the deep one are read; the search
-                # goes on past it, so no character is in more than one such
-                # attempt.
-                at = max(at, deep.at)
-                read = [n for n in scanner.outermost(parsed) if _worth(n)]
-                if read:
-                    self._region(
-                        start,
-                        scanner.reach,
-                        read,
-                        self._json_steps(start, scanner, before),
-                    )
+                opens = _LEAD.match(self.stand, lines[k][0]).end() == start  # type: ignore[union-attr]
+            got = None
+            if JSON_START.match(scanner.s, i) and not self._mark_opens(start):
+                scanner.reach, parsed = i + 1, len(scanner.done)
+                try:
+                    got = scanner.value(i, 0)
+                    if scanner is not whole and scanner.cut():
+                        got, scanner = self._scan(start, hi, 4 * scanner.hi)
+                    if got is None:
+                        got, scanner = self._json_stood_in(start, scanner, whole)
+                except _Deep as deep:
+                    # The values parsed before the deep one are read; the
+                    # search goes on past it, so no character is in more than
+                    # one such attempt.
+                    if deep.scanner is not None:
+                        scanner, parsed = deep.scanner, 0
+                    at = max(start + 1, scanner.base + deep.at)
+                    read = [n for n in scanner.outermost(parsed) if _worth(n)]
+                    if read:
+                        self._json_region(start, scanner.base + scanner.reach, read)
+                    elif opens:
+                        at = self._flow(k, at)
                     continue
-            except _No:
-                pass
-            if node is None or not _worth(node):
-                self._attempt(start, scanner, before)
-                at = self._flow(k, at) if opens else at
+            if got is None or not _worth(got[0]):
+                at = self._flow(k, start + 1) if opens else start + 1
+                if at >= scanner.base + scanner.hi:
+                    scanner = self._scanner(at, whole)
                 continue
-            self._region(
-                start, scanner.reach, [node], self._json_steps(start, scanner, before)
-            )
-            at = end
+            self._json_region(start, scanner.base + scanner.reach, [got[0]])
+            at = scanner.base + got[1]
             if at > stop:
                 return at
+            if scanner is not whole:
+                scanner = self._scanner(at, whole)
+
+    def _scanner(self, at: int, whole: _Json) -> _Json:
+        """The scanner a search goes on with from ``at``: ``whole``, over the
+        stand-in as built, once no stood-in value is ahead."""
+        ahead = self.stood[-1][1] - at if self.stood else 0
+        if ahead <= 0:
+            return whole
+        end = min(at + ahead + JSON_WINDOW, whole.stop)
+        return _Json(self.shown(at, end), at, end - at, whole.stop)
+
+    def _scan(self, start: int, hi: int, size: int):
+        """The JSON value at ``start`` in the text as stood in, read in a
+        window of ``size`` characters, widened until the value ends in it."""
+        while True:
+            end = min(start + size, hi)
+            scanner = _Json(self.shown(start, end), start, end - start, hi)
+            try:
+                got = scanner.value(0, 0)
+            except _Deep as deep:
+                deep.scanner = scanner
+                raise
+            if not scanner.cut():
+                return got, scanner
+            size *= 4
+
+    def _json_stood_in(self, start: int, scanner: _Json, whole: _Json):
+        """Rule 3a for a JSON value that failed where the scanner stopped:
+        every reader's values holding the stop (``_stop_values``) are stood
+        in and the value scanned again from ``start``, while each failure
+        gives one. Past ``STAND_IN_ROUNDS``, every value the flat read finds
+        from ``start`` on, to twice as far as the scan got is stood in, so the
+        rounds after it read a length that doubles. Returns the value, if
+        any, and the scanner the search goes on with."""
+        rounds = 0
+        while True:
+            stop = scanner.base + min(scanner.reach, scanner.hi) - 1
+            if not self._yields(start, stop + 1):
+                return None, scanner
+            new = self._stop_values(start, stop)
+            if not new:
+                return None, scanner
+            rounds += 1
+            kept = len(self.found)
+            if rounds > STAND_IN_ROUNDS:
+                far = self.lines[
+                    _line_of(self.lines, min(2 * stop - start, whole.stop), 0)
+                ][1]
+                # Read from its line's start, as ``_stop_values`` does: from
+                # ``start`` on, the key a value is under may be cut off.
+                lo = self.lines[_line_of(self.lines, start, 0)][0]
+                new += [v for v in self._values(lo, far) if v[0] >= start]
+                new = sorted(set(new))
+            self._stand_in(new)
+            if self.holds(start, start + 1) or self._mark_opens(start):
+                return None, self._scanner(start, whole)
+            got, scanner = self._scan(
+                start, whole.stop, 2 * (stop - start) + JSON_WINDOW
+            )
+            if got is not None:
+                self._restore(scanner.base + got[1], kept)
+                return got, scanner
+            if scanner.base + scanner.reach - 1 <= stop:
+                return None, scanner  # no farther: what stops it is no value
+
+    def _stop_values(self, start: int, stop: int) -> Spans:
+        """Rule 3a's values holding a JSON scan's ``stop``, read on its line
+        and the line before when the value started there."""
+        lines = self.lines
+        k = _line_of(lines, stop, 0) if len(lines) > 1 else 0
+        a, b = lines[k]
+        lo = lines[k - 1][0] if k and lines[k - 1][1] >= start else a
+        return self._values_at(lo, b, [stop])
+
+    def _mark_opens(self, start: int) -> bool:
+        """S-M4: a written mark first in a `[` (its stand-in a run of `1`, a
+        number to the scanner) opens no JSON list: pass 1 and pass 2 must
+        not differ on a value a mark wrote."""
+        if self.stand[start] != "[" or not (self.index.atoms or self.stood):
+            return False
+        j = _WS.match(self.stand, start + 1).end()  # type: ignore[union-attr]
+        return j < len(self.stand) and self.holds(j, j + 1)
 
     def _flow(self, k: int, at: int) -> int:
         """Line ``k`` opens with a flow collection that is no JSON region:
@@ -632,107 +825,253 @@ class Regions:
         search goes on."""
         lines, stand = self.lines, self.stand
         a, b = lines[k]
-        if _FLOW_WORTH.search(stand, a, b) and not self._yaml(k, k + 1):
+        # A line that cannot yield alone may still open a collection that
+        # can: it is tried over its lines.
+        if _FLOW_WORTH.search(stand, a, b) and not self._yaml(k, k + 1, idle=[k]):
             return b
         if k < self.flowed:
             return at
-        m = _closing(stand, lines, k)
+        m = self._closes_on(k)
         self.flowed = m
         if k + 1 < m < len(lines) and _FLOW_WORTH.search(stand, a, lines[m - 1][1]):
             if not self._once(k, m):
                 return lines[m - 1][1]
         return at
 
-    def _attempt(self, start: int, scanner: _Json, before: int) -> None:
-        self._add(start, scanner.reach, [], self._json_steps(start, scanner, before))
+    def _closes_on(self, k: int) -> int:
+        """One past the line on which the brackets opened on line ``k``
+        close; ``len(lines)`` when they never do."""
+        a, n, size = self.lines[k][0], len(self.stand), JSON_WINDOW
+        while True:
+            end = min(a + size, n)
+            close = _closing(self.shown(a, end), end == n)
+            if close is not None:
+                break
+            size *= 4
+        return len(self.lines) if close < 0 else _line_of(self.lines, a + close, k) + 1
 
-    def _json_steps(self, start: int, scanner: _Json, before: int) -> int:
-        """An attempt's charge: the characters the scanner read, less the
-        atoms in what it read (an atom is charged nothing, rule 5)."""
-        work = scanner.work - before
-        if self.atoms:
-            work -= scanner.reach - start - self._free(start, scanner.reach)
-        return JSON_ATTEMPT_STEPS + JSON_STEPS * max(work, 0)
-
-    def _yaml(self, i: int, j: int) -> list[int]:
-        """Compose lines ``[i, j)``; on an error at line k, the lines before
-        k are composed once more, line k is left, and the lines after it are
-        composed as blocks, each once, a block ending before a line no more
-        indented than line ``i`` or less indented than its own first: each
-        line is composed at most three times.
-        Returns the lines no region took."""
+    def _yaml(self, i: int, j: int, idle: Optional[list[int]] = None) -> list[int]:
+        """Compose lines ``[i, j)`` (``_compose_run``); on an error at line
+        k, the lines before k are composed once more, line k is left, and the
+        lines after it are composed as blocks, each once, a block ending
+        before a line no more indented than line ``i`` or less indented than
+        its own first. Returns the lines no region took; ``idle`` (none) when
+        nothing in the lines can yield."""
         if not LIBYAML:
             return list(range(i, j))
         lines, stand = self.lines, self.stand
         a, b = lines[i][0], lines[j - 1][1]
-        try:
-            docs = self._compose(a, b)
-        except UnboundedYaml:
-            return list(range(i, j))
-        except yaml.YAMLError as err:
-            mark = getattr(err, "problem_mark", None) or getattr(
-                err, "context_mark", None
-            )
-            bad = _line_of(lines, a + mark.index, i) if mark is not None else j - 1
-            bad = min(max(bad, i), j - 1)
-            left = self._once(i, bad) if bad > i else []
-            left.append(bad)
-            base = _indent(stand, *lines[i])
-            k = bad + 1
-            while k < j:
-                m, own = k + 1, _indent(stand, *lines[k])
-                while m < j and (
-                    _BLANK.match(stand, *lines[m])
-                    or base < _indent(stand, *lines[m]) >= own
-                ):
-                    m += 1
-                left.extend(self._once(k, m))
-                k = m
-            return left
-        left: list[int] = []
-        self._composed(a, b, docs, i, j, left)
+        if not self._yields(a, b):
+            # Nothing in the run can yield: neither composed nor searched for
+            # JSON, on any pass.
+            return [] if idle is None else idle
+        docs, err = self._compose_run(i, j)
+        if err is None:
+            return self._composed(a, b, docs, i, j)
+        if isinstance(err, UnboundedYaml):
+            return list(range(i, j))  # refused: the run is left whole
+        mark = getattr(err, "problem_mark", None) or getattr(err, "context_mark", None)
+        bad = _line_of(lines, a + mark.index, i) if mark is not None else j - 1
+        bad = min(max(bad, i), j - 1)
+        left = self._once(i, bad) if bad > i else []
+        left.append(bad)
+        base = _indent(stand, *lines[i])
+        k = bad + 1
+        while k < j:
+            m, own = k + 1, _indent(stand, *lines[k])
+            while m < j and (
+                _BLANK.match(stand, *lines[m])
+                or _TAB_LED.match(stand, lines[m][0])  # its block's, not a line's
+                or base < _indent(stand, *lines[m]) >= own
+            ):
+                m += 1
+            left.extend(self._once(k, m))
+            k = m
         return left
 
-    def _compose(self, a: int, b: int) -> list:
-        """The documents of ``stand[a:b]``, charged whether or not it parses."""
-        steps = COMPOSE_STEPS + YAML_STEPS * self._free(a, b)
-        allowed = self.allow(a, steps)
-        if allowed <= 0:
-            raise _Spent(a)
-        events = [0]
+    def _compose_run(self, i: int, j: int):
+        """The documents of lines ``[i, j)`` or the error they fail with, by
+        rule 3a (D17): on an error, every reader reads the line holding each
+        of its marks and the line before it (``_values_at``); each value
+        found there holding a mark is stood in and the lines composed again,
+        while each failure gives a new value. Past ``STAND_IN_ROUNDS``, every
+        value the flat read finds in the run is stood in at once: whether it
+        then composes or is split, the next pass, which reads marks there,
+        does the same. An anchor or alias is refused (an alias bomb), but one
+        a key the line reader reads holds as its value (`password: &Brk9xQ`)
+        is stood in as any value is.
+
+        S-M5: when no reader's value holds a mark and the run holds a k8s
+        Secret's kind, the value of the key on the mark's line is shown stood
+        in, and read as text by the walk (``_quiet``): it is no span until
+        the region says so, and the split reads the run without it."""
+        lines, a, b = self.lines, self.lines[i][0], self.lines[j - 1][1]
+        quiet: tuple = ()
+        rounds = 0
+        while True:
+            docs, err = self._compose(a, b, quiet)
+            if err is None or (
+                isinstance(err, UnboundedYaml) and not isinstance(err, YamlAliasFound)
+            ):
+                return docs, err
+            # A tab before a value is where the parse stops: the value it
+            # indents is the one there.
+            at = [
+                _TABS.match(self.stand, a + m.index, b).end()  # type: ignore[union-attr]
+                for m in (
+                    getattr(err, "problem_mark", None),
+                    getattr(err, "context_mark", None),
+                )
+                if m is not None and a + m.index < b
+            ]
+            near = {_line_of(lines, p, i) - d for p in at for d in (0, 1)}
+            if at and self.stand[at[0] - 1 : at[0]] == "\t":
+                # Tabs indent a whole block: every line from its header on,
+                # each held by the value it stands in.
+                k, head = _line_of(lines, at[0], i), _line_of(lines, min(at), i)
+                least = _indent(self.stand, *lines[head])
+                while k + 1 < j and (
+                    _TAB_LED.match(self.stand, lines[k + 1][0])
+                    or _indent(self.stand, *lines[k + 1]) > least
+                ):
+                    k += 1
+                block = range(head, k + 1)
+                near |= set(block)
+                at += [_LEAD.match(self.stand, lines[x][0]).end() for x in block[1:]]  # type: ignore[union-attr]
+            new: Spans = []
+            for lo, hi in _stretches(sorted(near & set(range(i, j)))):
+                # Adjacent lines are read together.
+                new += self._values_at(lines[lo][0], lines[hi - 1][1], at)
+            if new:
+                rounds += 1
+                if rounds > STAND_IN_ROUNDS:
+                    new += self._values(a, b)
+                self._stand_in(new)
+            elif not quiet and not isinstance(err, UnboundedYaml):
+                quiet = self._quiet(i, j, at)
+                if not quiet:
+                    return docs, err
+            else:
+                return self._compose(a, b) if quiet else (docs, err)
+
+    def _quiet(self, i: int, j: int, at: list[int]) -> tuple:
+        """Rule 3a by region (M5): on each line of ``[i, j)`` holding an error
+        mark, the value a YAML key the key rule does not read holds, when the
+        mark is in it and it holds no word or escape a reader needs (so no
+        read of it is lost)."""
+        lines, stand, out = self.lines, self.stand, set()
+        if _SECRET_KIND.search(stand, lines[i][0], lines[j - 1][1]) is None:
+            return ()  # only a k8s Secret's data is secret by its region
+        for p in at:
+            la, lb = lines[_line_of(lines, p, i)]
+            m = _KEY_VALUE.match(stand, la, lb)
+            if m is None or key_info(m.group(1).strip("\"'")) is not None:
+                continue  # a key the rule reads: the flat read judged it
+            vs, ve = m.end(), lb
+            while ve > vs and stand[ve - 1] in " \t\r\n":
+                ve -= 1
+            if vs <= p < ve and not self.holds(vs, ve) and not self._yields(vs, ve):
+                out.add((vs, ve))
+        return tuple(sorted(out))
+
+    def _flat_read(self, lo: int, hi: int) -> tuple[Spans, list[int], list[int]]:
+        """Every reader's spans (the shapes, the line reader) over
+        ``text[lo:hi]`` read as a text of its own, once a range: sorted, with
+        their starts and the furthest end up to each."""
+        read = self._reads.get((lo, hi))
+        if read is None:
+            found = sorted(
+                (lo + x, lo + y, kind)
+                for x, y, kind in self.flat(self.text[lo:hi])
+                if kind != WITHHELD
+            )
+            reach = list(accumulate((y for _, y, _ in found), max))
+            read = self._reads[(lo, hi)] = found, [x for x, _, _ in found], reach
+        return read
+
+    def _values(self, lo: int, hi: int) -> Spans:
+        """Rule 3a's values in ``[lo, hi)``, each meeting no mark."""
+        return [v for v in self._flat_read(lo, hi)[0] if not self.holds(v[0], v[1])]
+
+    def _values_at(self, lo: int, hi: int, at: list[int]) -> Spans:
+        """Those holding a position of ``at`` (``start <= p < end``), found
+        by a bisect: most stops are held by none."""
+        found, starts, reach = self._flat_read(lo, hi)
+        out = set()
+        for p in at:
+            i = bisect.bisect_right(starts, p) - 1
+            while i >= 0 and reach[i] > p:
+                x, y, _ = found[i]
+                if y > p and not self.holds(x, y):
+                    out.add(found[i])
+                i -= 1
+        return sorted(out)
+
+    def _restore(self, end: int, since: int) -> None:
+        """Take back the values the last round stood in past ``end``, where
+        the value it made parse ends: they are the next reader's, as on the
+        next pass, which needs no round here."""
+        if not any(x >= end for x, _, _ in self.found[since:]):
+            return
+        self.found[since:] = [v for v in self.found[since:] if v[0] < end]
+        while self.stood and self.stood[-1][0] >= end:
+            self.stood.pop()
+
+    def _stand_in(self, new: Spans) -> None:
+        """Stand ``new`` in, for good: each is a span whatever the parse then
+        does (the next pass reads a mark there)."""
+        self.found += new
+        one: list[tuple[int, int]] = []
+        for x, y, _ in sorted(new):  # those that meet are one value
+            if one and x < one[-1][1]:
+                one[-1] = (one[-1][0], max(one[-1][1], y))
+            else:
+                one.append((x, y))
+        for value in one:
+            bisect.insort(self.stood, value)
+
+    def _compose(self, a: int, b: int, also: tuple = ()):
+        """The documents of ``[a, b)`` as stood in, or the error."""
         try:
-            return _yaml_tree(self.stand[a:b], a, events, allowed // EVENT_STEPS + 1)
-        except (ValueError, RecursionError) as err:  # pragma: no cover - guarded
-            raise UnboundedYaml from err
-        finally:
-            self._add(a, b, [], steps + EVENT_STEPS * events[0])
+            return _yaml_tree(self.shown(a, b, also), a), None
+        except yaml.YAMLError as err:
+            return [], err
+        except (ValueError, RecursionError):  # pragma: no cover - guarded
+            return [], UnboundedYaml()
 
     def _once(self, i: int, j: int) -> list[int]:
         """Compose lines ``[i, j)`` with no further split."""
         a, b = self.lines[i][0], self.lines[j - 1][1]
-        try:
-            docs = self._compose(a, b)
-        except yaml.YAMLError:
+        if not self._yields(a, b):
+            return []
+        if _COLLECTION.search(self.stand, a, b) is None:
+            return list(range(i, j))  # a text or an error, whichever: left
+        docs, err = self._compose(a, b)
+        return list(range(i, j)) if err else self._composed(a, b, docs, i, j)
+
+    def _composed(self, a: int, b: int, docs: list, i: int, j: int) -> list[int]:
+        """The lines a composed run leaves: none when it holds a collection
+        (it is a region), all when it is text."""
+        if all(isinstance(n, Scalar) for n in docs):
             return list(range(i, j))
-        left: list[int] = []
-        self._composed(a, b, docs, i, j, left)
-        return left
-
-    def _composed(self, a: int, b: int, docs: list, i: int, j: int, left: list) -> None:
-        if any(not isinstance(n, Scalar) for n in docs):
-            self._region(a, b, docs, 0)
-        else:
-            left.extend(range(i, j))
-
-    def _free(self, a: int, b: int) -> int:
-        return self.index.free(a, b)
+        self.owned.append((a, b))
+        walker = _Walker(self)
+        for node in docs:
+            walker.walk(node)
+        walker.comments(a, b, docs)
+        self.found += walker.spans
+        return []
 
     # -- reading
-    def _region(self, start: int, reach: int, nodes: list, steps: int) -> None:
-        walker = _Walker(self, start, self.allow(start, steps))
-        for node in nodes:
-            walker.walk(node)
-        self._add(start, reach, walker.spans, steps + walker.steps)
+    def _json_region(self, start: int, reach: int, nodes: list) -> None:
+        """A JSON region is walked only when it can yield (q5); either way it
+        is a region."""
+        self.owned.extend((n.start, n.end) for n in nodes)
+        if self._yields(start, reach):
+            walker = _Walker(self)
+            for node in nodes:
+                walker.walk(node)
+            self.found += walker.spans
 
 
 #: Around a plain YAML value, what is not the value: after a double-quoted
@@ -789,19 +1128,24 @@ _FLOW_TOKEN = re.compile(
 )
 
 
-def _closing(stand: str, lines: list[tuple[int, int]], k: int) -> int:
-    """One past the line on which the brackets opened on line ``k`` close;
-    ``len(lines)`` when they never do."""
+def _closing(s: str, whole: bool) -> Optional[int]:
+    """Where the first bracket of ``s`` closes; -1 when it never does; None
+    when ``s``, not the ``whole`` rest of the text, ends too early to say."""
     depth = 0
-    for m in _FLOW_TOKEN.finditer(stand, lines[k][0]):
-        c = m.group()[0]
+    for m in _FLOW_TOKEN.finditer(s):
+        got = m.group()
+        c = got[0]
+        if not whole and c in "[{,:" and got[-1] not in "\"'":
+            # An opening quote left unmatched may close past ``s``.
+            if m.end() >= len(s) or s[m.end()] in "\"'":
+                return None
         if c in "[{":
             depth += 1
         elif c in "]}":
             depth -= 1
             if depth <= 0:
-                return _line_of(lines, m.start(), k) + 1
-    return len(lines)
+                return m.start()
+    return -1 if whole else None
 
 
 def _lines(text: str) -> list[tuple[int, int]]:
@@ -816,15 +1160,42 @@ def _lines(text: str) -> list[tuple[int, int]]:
 def _line_of(lines: list[tuple[int, int]], at: int, least: int) -> int:
     """The line at or after ``least`` holding ``at`` (its line break counts
     as its own)."""
-    k = least
-    while k < len(lines) - 1 and lines[k][1] < at:
-        k += 1
-    return k
+    return bisect.bisect_left(
+        lines, at, least, max(len(lines) - 1, least), key=_line_end
+    )
+
+
+def _line_end(line: tuple[int, int]) -> int:
+    return line[1]
 
 
 def _indent(text: str, a: int, b: int) -> int:
     """The blanks a line starts with."""
     return len(text[a:b]) - len(text[a:b].lstrip(" \t"))
+
+
+#: The line reader's trigger words (``Regions.may_read``).
+_LEND_WORDS = keys.TRIGGER_WORDS + line_reader.EXTRA_TRIGGERS
+
+
+#: Where a YAML comment may start: `#` at a line start or after a blank.
+_HASH = re.compile(r"(?:^|(?<=[ \t]))#", re.MULTILINE)
+
+
+def _scalars(nodes: list):
+    """Every scalar's extent in ``nodes``, keys included."""
+    stack = list(nodes)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Scalar):
+            yield node.start, node.end
+        elif isinstance(node, Mapping):
+            for k, v in node.pairs:
+                stack.append(k)
+                if v is not None:
+                    stack.append(v)
+        elif isinstance(node, Sequence):
+            stack.extend(node.items)
 
 
 def _stretches(indices: list[int]) -> list[tuple[int, int]]:
@@ -838,26 +1209,22 @@ def _stretches(indices: list[int]) -> list[tuple[int, int]]:
     return out
 
 
+#: A pair written inside a mapping's key (`"x password=v": 1`).
+_KEY_PAIR = re.compile(r"[\w\"'\]][ \t]*+[=:]")
+
+
 class _Walker:
     """One region's tree, read once."""
 
-    def __init__(self, regions: Regions, start: int, limit: int) -> None:
+    def __init__(self, regions: Regions) -> None:
         self.r = regions
         self.spans: list[tuple[int, int, str]] = []
-        self.steps = 0
-        self.start = start
-        self.limit = limit  # past it, the budget is spent mid-walk
-
-    def charge(self, steps: int) -> None:
-        self.steps += steps
-        if self.steps > self.limit:
-            raise _Spent(self.start)
 
     def source(self, node: Scalar) -> str:
         return self.r.text[node.start : node.end]
 
     def _holds_atom(self, node: Scalar) -> bool:
-        return self.r.index.holds(node.start, node.end)
+        return self.r.holds(node.start, node.end)
 
     def key(self, node: Node) -> Optional[str]:
         """A key's text, decoded; None for a key that is not a scalar or
@@ -873,7 +1240,6 @@ class _Walker:
         return src
 
     def walk(self, node: Node) -> None:
-        self.charge(NODE_STEPS)
         if isinstance(node, Mapping):
             self._mapping(node)
         elif isinstance(node, Sequence):
@@ -883,29 +1249,28 @@ class _Walker:
             self._string(node)
 
     def _mapping(self, node: Mapping) -> None:
-        named: dict[str, Node] = {}
+        named: dict[str, list[Node]] = {}
         for k, v in node.pairs:
-            self.charge(NODE_STEPS)  # the pair, charged before it is read
             name = self.key(k)
             if name is not None:
-                named.setdefault(name.lower() if name.isascii() else name, v)
+                named.setdefault(name.lower() if name.isascii() else name, []).append(v)
         done: set[int] = set()
-        kind = named.get("kind")
+        kind = named.get("kind", (None,))[0]
         secret = isinstance(kind, Scalar) and self.source(kind) == "Secret"
-        for nk in NAME_KEYS:
-            name_node = named.get(nk)
-            if isinstance(name_node, Scalar):
-                for vk in VALUE_KEYS:
-                    value = named.get(vk)
-                    info = key_info(self.key(name_node))
-                    if (
-                        value is not None
-                        and info is not None
-                        and not isinstance(value, Mapping)
-                    ):
-                        self.value(value, info)
-                        done.add(id(value))
+        # A repeated `name` or `value` hides no secret: each counts.
+        infos = [
+            info
+            for nk in NAME_KEYS
+            for v in named.get(nk, ())
+            if isinstance(v, Scalar) and (info := key_info(self.key(v))) is not None
+        ]
+        for value in [v for vk in VALUE_KEYS for v in named.get(vk, ())]:
+            if infos and not isinstance(value, Mapping):
+                self.value(value, infos[0])
+                done.add(id(value))
         for k, v in node.pairs:
+            if isinstance(k, Scalar) and _KEY_PAIR.search(self.source(k)):
+                self._string(k)  # a key holding a pair is a string too
             if id(v) in done:
                 continue
             name = self.key(k)
@@ -913,6 +1278,8 @@ class _Walker:
                 self._secret_data(v)
                 continue
             info = key_info(name) if name not in (None, VERDICT) else None
+            if info is not None:
+                v = self._braced(v)
             if info is not None and not isinstance(v, Mapping):
                 said = words(name)  # type: ignore[arg-type]
                 if said == ["secrets"] and self._is(v, INHERIT):
@@ -922,9 +1289,19 @@ class _Walker:
             else:
                 self.walk(v)
 
+    def _braced(self, node: Node) -> Node:
+        """`{9Xq2w}` holds no pair: its text is the value, its braces
+        delimiters, as the line reader reads it."""
+        if isinstance(node, Mapping) and len(node.pairs) == 1:
+            k, v = node.pairs[0]
+            if isinstance(k, Scalar) and isinstance(v, Scalar):
+                if v.start == v.end and self.r.text[node.start] == "{":
+                    if ":" not in self.r.text[k.end : node.end]:
+                        return k
+        return node
+
     def _secret_data(self, node: Mapping) -> None:
         for k, v in node.pairs:
-            self.charge(NODE_STEPS)
             name = self.key(k)
             info = key_info(name) if name is not None else None
             # No public word is a key the rule reads (a test pins it), so a
@@ -949,12 +1326,10 @@ class _Walker:
     ) -> None:
         """The value under a key naming a secret: a scalar is judged whole;
         each element of a list is a value; a mapping is walked."""
-        self.charge(NODE_STEPS)
         if not isinstance(node, Scalar):
             # A list or mapping written as a whole mark-like text (`[FILTERED]`)
             # is judged by its text, as it is unparsed (rule 3).
             src = self.r.text[node.start : node.end].strip()
-            self.charge(self.r.index.free(node.start, node.end))
             if values.exempt(src):
                 return
             if isinstance(node, Mapping):
@@ -967,27 +1342,111 @@ class _Walker:
                     and item.style == "plain"
                     and _NAME.fullmatch(self.source(item))
                 ):
-                    self.charge(NODE_STEPS)
                     continue  # a list under `secrets` names secrets
                 self.value(item, info)
             return
         node = _unwrapped(self.r.text, node, member)
+        if node.start == node.end and node.style == "plain":
+            # S-L6b: `key: #x9`: libyaml reads a comment and an empty value;
+            # the text glued after the `#` is the value, as the line reader
+            # reads it (the `#` is the comment's mark, a delimiter).
+            glued = _GLUED_HASH.match(self.r.text, node.start)
+            if glued is not None:
+                node = Scalar(glued.start(1), glued.end(1), "plain")
+        if node.style not in ("|", ">"):
+            node = self._with_property(node, info)
         src = self.source(node)
-        self.charge(self.r.index.free(node.start, node.end))
         lead = marks.WRITTEN_RE.match(src)
-        if lead is not None or values.exempt(src, path_guard=info.path_guard):
+        if lead is not None or values.exempt(
+            src, path_guard=info.path_guard, count=info.count
+        ):
             return  # R13: a value that starts with a written mark is that mark
-        for a, b in marks.runs(self.r.atoms, node.start, node.end):
+        for a, b in self.r.runs(node.start, node.end):
             piece = self.r.text[a:b]
             stripped = piece.strip()
             if stripped:
                 a += len(piece) - len(piece.lstrip())
                 self.spans.append((a, a + len(stripped), info.type))
 
+    def _with_property(self, node: Scalar, info: Key) -> Scalar:
+        """The value with a node property before it that may be its first
+        word, as the line reader reads it (``lines.property_is_text``)."""
+        text, quote = self.r.text, int(node.style != "plain")
+        start = end = node.start - quote
+        if text[max(start - 1, 0) : start] not in (" ", "\t", "\n"):
+            return node  # no word before it: not looked for (one-line JSON)
+        while end > 0 and text[end - 1] in " \t\n":
+            end -= 1
+        at = end
+        while at > 0 and text[at - 1] not in " \t\n":
+            at -= 1
+        if at < end < start and text[at] in "&!":
+            src = self.source(node)
+            # One that ends its line is the key's value there (``lines``).
+            word = "\n" in text[end:start] or line_reader.property_is_text(
+                text, at, start
+            )
+            if (
+                word
+                and marks.WRITTEN_RE.match(src) is None
+                and not values.is_reference(src)
+            ):
+                return Scalar(at, node.end + quote, "plain")
+        return node
+
+    def lend(self, a: int, b: int) -> None:
+        """The line reader over ``text[a:b]`` as a text of its own (a lent
+        scalar's content or a comment), when its stand-in holds a word that
+        can make it find a span."""
+        if not self.r.may_read(a, b):
+            return
+        content = self.r.text[a:b]
+        found = self.r.lent.get(content)
+        if found is None:
+            found = self._lent(content)
+            if (
+                len(content) <= line_reader.EXEMPT_MEMO_LENGTH
+                and len(self.r.lent) < line_reader.MEMO_LINES
+            ):
+                self.r.lent[content] = found
+        self.spans.extend((a + s, a + e, kind) for s, e, kind in found)
+
+    def _lent(self, content: str) -> Spans:
+        if self.r.shaped(content):
+            # A shape's span may end where a key starts (`10.1.2.3api_key=`).
+            return self.r.flat(content)
+        if content and "<" not in content and "[" not in content:
+            if line_reader.cannot_yield(content):
+                return []
+        return line_reader.read_text(content, marks.atoms(content))
+
+    def comments(self, a: int, b: int, nodes: list) -> None:
+        """The comments of a YAML region (libyaml drops them): ``#`` at a
+        line start or after a blank, outside every scalar, to the line end,
+        each lent to the line reader."""
+        text = self.r.text
+        hit = _HASH.search(text, a, b)
+        if hit is None:
+            return
+        scalars = sorted(_scalars(nodes))
+        starts = [s for s, _ in scalars]
+        while hit is not None:
+            at = hit.end() - 1
+            k = bisect.bisect_right(starts, at) - 1
+            end = text.find("\n", at, b)
+            end = b if end < 0 else end
+            if k < 0 or scalars[k][1] <= at:
+                self.lend(at, end)
+            hit = _HASH.search(text, end, b)
+
     def _string(self, node: Scalar) -> None:
         """A string's content read again as text, when it may hold a region
-        or holds escapes."""
+        or holds escapes; any other scalar no key reads is lent to the line
+        reader."""
+        if node.start >= node.end:
+            return  # an empty scalar, a block with no line of its own (M2)
         if node.style not in ("json", '"', "'", "|", ">") or self.r.depth >= DESCENT:
+            self.lend(node.start, node.end)
             return
         start = node.start
         if node.style in ("|", ">"):
@@ -1002,17 +1461,15 @@ class _Walker:
             if got is not None:
                 content, offs = got
         # Judged on the stand-in: a written mark's bracket opens nothing.
-        stood = self.r.stand[start : node.end]
+        stood = self.r.shown(start, node.end)
         if (
             offs is None
             and node.style not in ("|", ">")
             and not any(c in stood for c in "{[\n")
         ):
+            self.lend(node.start, node.end)
             return
-        allowed = self.r.allow(self.start, self.steps)
-        found, steps = self.r.descend(content, offs is not None, allowed)
-        self.charge(steps)
-        for a, b, kind in found:
+        for a, b, kind in self.r.descend(content, offs is not None):
             if offs is not None:
                 a, b = offs[a], offs[b]
             self.spans.append((start + a, start + b, kind))

@@ -1,0 +1,33 @@
+# ownership_breaking_neighbour at B4, by named limit (structure_gate.py):
+# N3, a breaker opening a quote it never closes; N6, a tag on a key's line
+# above a block. The blind tier is not read here. A row newly failing or newly passing either fails the gate.
+N3 C-1980neg-134
+N3 C-corpus-8
+N3 I-3512-48
+N3 b3-review-m4-5
+N3 b4-r4-m5-1
+N3 b4-r4-m5-lim-1
+N3 b4-r4-m5-lim-2
+N3 pr3499-d2-F4-1
+N3 pr3510-d1-A-3
+N3 pr3517-d1-C-1
+N3 pr3518-d1-A-4
+N3 pr3518-d2-1-1
+N3 pr3518-d2-2-1
+N3 pr3518-d2-2-2
+N3 pr3518-d2-2-3
+N3 rc1-01
+N3 rc1-02
+N3 rc1-03
+N3 rc1-04
+N3 rc1-05
+N3 rc1-06
+N6 I-3180-75
+N3 b4-r5-h8-4
+N3 b4-r5-w1-2
+N3 b4-r6-7-1
+N3 b4-r7-i2-1
+N3 b4-r7-i2-2
+N3 b4-r7-n1-1
+N3 b4-r7-n1-2
+N3 b4-r7-n1-4

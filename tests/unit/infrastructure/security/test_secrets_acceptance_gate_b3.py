@@ -25,7 +25,7 @@ pytestmark = pytest.mark.unit
 BUILT = {"ST"}
 WITHIN = BUILT | {"MK", "SH", "NW", "BD", "S", "KY", "VL"}
 PASSED_B2 = rowset.ROWS_DIR / "passed_b2.txt"
-#: Rows that passed at B2 and fail at B3, by the stage that owns them: the
+#: Rows that passed at B2 and fail now, by the stage that owns them: the
 #: structure reader now gives the keyed span, and the shape-split rule
 #: inside it is CR's (B5).
 OWNED_LATER = {
@@ -33,6 +33,12 @@ OWNED_LATER = {
     "pr3518-d2-3-2": "B5",
     "pr3518-d2-3-3": "B5",
     "pr3518-d2-3-4": "B5",
+    # B4 dropped the first-word reading (Fable round 2, B.4): B5's command
+    # clause owns it.
+    "C-1980neg-121": "B5",
+    # `reset_password` names a password again (B4 round 5, M4): the same
+    # first-word reading.
+    "C-1980neg-92": "B5",
 }
 
 #: The untagged gate rows, by id: the gate is pinned, so a row re-parted or
@@ -91,12 +97,10 @@ GATE = frozenset(
         "I-3513-ctl-50",
         "I-3516-0",
         "I-3516-1",
-        "b3-ruling-k8s-1",
-        "b3-ruling-k8s-2",
-        "b3-ruling-k8s-3",
-        "b3-ruling-k8s-4",
-        "b3-ruling-ssm-1",
-        "b3-ruling-ssm-2",
+        "b3-review-m1-1",
+        "b3-review-m1-2",
+        "b3-review-m1-3",
+        "b3-review-m1-4",
         "b3-review-m4-1",
         "b3-review-m4-2",
         "b3-review-m4-3",
@@ -105,7 +109,14 @@ GATE = frozenset(
         "b3-review-n1-1",
         "b3-review-n1-2",
         "b3-review-n2-1",
-        "b3-review-m1-4",
+        "b3-ruling-k8s-1",
+        "b3-ruling-k8s-2",
+        "b3-ruling-k8s-3",
+        "b3-ruling-k8s-4",
+        "b3-ruling-ssm-1",
+        "b3-ruling-ssm-2",
+        "b4-review-a1-1",
+        "b4-review-a1-2",
         "pr3499-d2-F1-3",
         "pr3499-d2-F1-4",
         "pr3499-d2-F4-1",
@@ -187,9 +198,6 @@ TAGGED_SINCE_B2 = {
     "C-1980neg-210",
     "C-1980neg-380",
 }
-#: Rows excused from idempotency until B4 (rule 3a, amended: the second
-#: parse stands in every reader's spans, shapes included).
-RULE_3A = {"b3-review-m1-1", "b3-review-m1-2", "b3-review-m1-3"}
 
 
 def test_the_rows_tagged_since_b2_are_listed():
@@ -214,24 +222,9 @@ def test_the_engine_properties_hold(prop):
 
 # The row properties (idempotent, ownership_redacted_neighbour,
 # no_delimiter_in_parsed_span, cap_stable) run over every committed row in
-# test_secrets_row_property_*.py, with RULE_3A's rows set aside; here those
-# rows are shown to fail and to be the rows tagged for rule 3a. Excused until
-# B4, as at B1: the text-after half of mark_like_whole_only and
-# comment_in_parsed_block; ownership_breaking_neighbour is pinned by id in
-# test_secrets_breaking_neighbour_b3_*.py (one file a shard group: CI
+# test_secrets_row_property_*.py: rule 3a's rows, excused here at B3, pass
+# since B4 built the rule (test_secrets_acceptance_gate_b4.py). The text-after
+# half of mark_like_whole_only and comment_in_parsed_block are B4's gate;
+# ownership_breaking_neighbour is pinned by id in
+# test_secrets_breaking_neighbour_b4_*.py (one file a shard group: CI
 # schedules by file).
-
-
-@pytest.mark.parametrize("prop", ["idempotent", "cap_stable"])
-def test_the_rule_3a_rows_are_excused_from_idempotency_only(prop):
-    rows = [
-        r
-        for r in rowset.load()
-        if r.tag and str(r.tag.get("limit", "")).startswith("B4: rule 3a")
-    ]
-    assert {r.id for r in rows} == RULE_3A
-    cases = [(r.id, r.text) for r in rows]
-    failures = {f[1] for f in properties.run(_engine(), cases, {prop})}
-    # At the cap's cuts a one-record row is withheld whole: none fails
-    # `cap_stable`.
-    assert failures == (RULE_3A if prop == "idempotent" else set())

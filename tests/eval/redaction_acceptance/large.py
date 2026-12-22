@@ -2,10 +2,11 @@
 
 Deterministic and synthetic, so nothing large is committed: ``kubectl get -o
 yaml`` with ``last-applied-configuration``, Helm-values ConfigMaps, Argo CD
-Applications, a pg_dump, an OpenAPI document, a many-section TOML file and an
-address-dense access log, each from 10 KB to 1 MB. Each text plants a few
-credentials in its own syntax and labels the values next to them that must
-stay clear, so a text is also a row (tier ``large``). None may reach an
+Applications, a pg_dump, an OpenAPI document, a many-section TOML file, an
+address-dense access log, two JSON-lines logs, a CSV export, a base64 blob
+and a table of addresses, each from 10 KB to 1 MB. A text plants credentials
+in its own syntax and may label values next to them that must stay clear, so
+it is also a row (tier ``large``). None may reach an
 engine's whole-call cap; ``timegate.py`` times the 1 MB ones.
 
     python -m tests.eval.redaction_acceptance.large --list
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import json
 import random
+import string
 from typing import Callable, Iterator
 
 from tests.eval.redaction_acceptance.rowset import Row
@@ -24,6 +26,9 @@ _WORDS = (
     "orders payments ledger catalog search inventory gateway billing users sessions "
     "notify audit export import report worker scheduler cache metrics tracing"
 ).split()
+
+
+_B64 = string.ascii_letters + string.digits + "+/"
 
 
 class _Text:
@@ -350,6 +355,86 @@ def json_lines_log(size_kb: int, rng: random.Random) -> _Text:
     return t
 
 
+def json_lines_keyed(size_kb: int, rng: random.Random) -> _Text:
+    """A JSON-lines audit log dense in trigger words: every record holds keys
+    that name no secret but hold a word that could (`token_count`,
+    `password_changed_at`), as an auth service's log does."""
+    t = _Text()
+    i, every = 0, max(1, (size_kb * 1024 // 260) // _plant_every(size_kb))
+    while t.size < size_kb * 1024:
+        line = json.dumps(
+            {
+                "ts": f"2026-12-20T10:{i // 60 % 60:02d}:{i % 60:02d}Z",
+                "event": rng.choice(("login", "refresh", "logout")),
+                "token_count": rng.randrange(9000),
+                "password_changed_at": "2026-11-02",
+                "secret_version": rng.randrange(40),
+                "auth_method": rng.choice(("sso", "local")),
+                "user": f"u{i}",
+                "service": rng.choice(_WORDS),
+            }
+        )
+        if i % every == 0:
+            t.add(line[:-1] + ', "access_token": "')
+            t.label("secrets", _secret(rng, 32))
+            t.add('"}\n')
+        else:
+            t.add(line + "\n")
+        i += 1
+    return t
+
+
+def csv_export(size_kb: int, rng: random.Random) -> _Text:
+    """A metrics export: 20 integer columns a row, and `key=value` notes."""
+    t = _Text()
+    t.add(",".join(f"c{k}" for k in range(20)) + "\n")
+    i, every = 0, max(1, (size_kb * 1024 // 100) // _plant_every(size_kb))
+    while t.size < size_kb * 1024:
+        t.add(",".join(str(rng.randrange(10_000)) for _ in range(20)))
+        if i % every == 0:
+            t.add(",password=")
+            t.label("secrets", _secret(rng, 24))
+        t.add("\n")
+        i += 1
+    return t
+
+
+def base64_blob(size_kb: int, rng: random.Random) -> _Text:
+    """MIME-wrapped base64 (an attachment, a certificate bundle), a keyed
+    line every so often."""
+    t = _Text()
+    alphabet = _B64
+    i, every = 0, max(1, (size_kb * 1024 // 77) // _plant_every(size_kb))
+    while t.size < size_kb * 1024:
+        t.add("".join(rng.choices(alphabet, k=76)) + "\n")
+        if i % every == 0:
+            t.add("\npassword: ")
+            t.label("secrets", _secret(rng, 24))
+            t.add("\n\n")
+        i += 1
+    return t
+
+
+def address_table(size_kb: int, rng: random.Random) -> _Text:
+    """Interface rows of a clock, a MAC and an IPv6 address: colons that
+    separate no pair, a keyed line every so often."""
+    t = _Text()
+
+    def octets(n: int, width: int) -> str:
+        return ":".join(f"{rng.getrandbits(4 * width):0{width}x}" for _ in range(n))
+
+    i, every = 0, max(1, (size_kb * 1024 // 80) // _plant_every(size_kb))
+    while t.size < size_kb * 1024:
+        t.add(f"{i % 24:02d}:{i % 60:02d}:{i * 7 % 60:02d} eth{i % 9} ")
+        t.add(f"{octets(6, 2)} {octets(8, 4)} up\n")
+        if i % every == 0:
+            t.add("password: ")
+            t.label("secrets", _secret(rng, 24))
+            t.add("\n")
+        i += 1
+    return t
+
+
 GENERATORS: dict[str, Callable[[int, random.Random], _Text]] = {
     "kubectl-get-yaml": kubectl_get_yaml,
     "helm-values-configmap": helm_values_configmap,
@@ -359,6 +444,10 @@ GENERATORS: dict[str, Callable[[int, random.Random], _Text]] = {
     "toml-sections": many_section_toml,
     "access-log": access_log,
     "json-lines-log": json_lines_log,
+    "json-lines-keyed": json_lines_keyed,
+    "csv-export": csv_export,
+    "base64-blob": base64_blob,
+    "address-table": address_table,
 }
 
 

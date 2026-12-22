@@ -98,12 +98,14 @@ GLUED_PAIRS: dict[str, str] = {
 DESCRIPTORS = frozenset("""
     ttl ref accessor name arn policies policy type file path id count limit
     budget mode hint length rate expiration expires expiry header url uri
-    endpoint version filter store interval requests exception error
+    endpoint version filter store interval requests exception error attempts
     """.split())
 #: Words that, right before a secret word, make the key name something else:
 #: the name of a secret object (`existingSecret`, `imagePullSecrets`), a
-#: count (`failed_password`), a sudoers tag (`NOPASSWD`, glued), or a
-#: pagination cursor (`NextToken`, `nextPageToken`, `continuation_token`).
+#: count (`failed_password`), a flag (MySQL's
+#: `using password: YES`), a sudoers tag
+#: (`NOPASSWD`, glued), or a pagination cursor (`NextToken`,
+#: `nextPageToken`, `continuation_token`).
 NOT_BEFORE: frozenset[tuple[str, str]] = frozenset(
     {
         ("existing", "secret"),
@@ -114,8 +116,12 @@ NOT_BEFORE: frozenset[tuple[str, str]] = frozenset(
         ("next", "token"),
         ("page", "token"),
         ("continuation", "token"),
+        ("using", "password"),
     }
 )
+#: Words before `token` that make a number under it a count (an LLM's
+#: `input_token: 1234`); any other value is the token.
+COUNTED = frozenset({"input", "output"})
 #: nginx's upstream directives (`proxy_pass`), always written in lower case;
 #: an upper-case `PROXY_PASS` variable is a proxy's password.
 NGINX_UPSTREAMS = frozenset({"proxy", "fastcgi", "uwsgi", "scgi", "grpc"})
@@ -151,10 +157,12 @@ _WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
 @dataclass(frozen=True, slots=True)
 class Key:
     """What a key names: the ``type`` of the secret, and whether its value
-    is a working directory when it is a path (``path_guard``)."""
+    is a working directory when it is a path (``path_guard``) or a count
+    when it is a number (``count``)."""
 
     type: str
     path_guard: bool = False
+    count: bool = False
 
 
 def rebuild() -> None:
@@ -163,7 +171,25 @@ def rebuild() -> None:
     global _TRIGGER, _GLUED, _PAIR_SECONDS
     triggers = set(WORDS) | set(WEAK) | set(GLUED_PAIRS) | set(QUERY)
     triggers |= {second for _, second in PAIRS} | {SECRET_ID[0]}
-    _TRIGGER = re.compile("|".join(sorted(map(re.escape, triggers))) or "(?!)")
+    # (d) A word another trigger starts is found by that trigger at the same
+    # place (the first alternative wins, and the shorter sorts first), so
+    # only the words no other starts are searched for, by first letter.
+    global TRIGGER_WORDS
+    TRIGGER_WORDS = tuple(
+        w
+        for w in sorted(triggers)
+        if not any(w != v and w.startswith(v) for v in triggers)
+    )
+    by_first: dict[str, list[str]] = {}
+    for w in TRIGGER_WORDS:
+        by_first.setdefault(w[0], []).append(re.escape(w[1:]))
+    _TRIGGER = re.compile(
+        "|".join(
+            re.escape(c) + (f"(?:{'|'.join(r)})" if len(r) > 1 else r[0])
+            for c, r in by_first.items()
+        )
+        or "(?!)"
+    )
     _GLUED = {}
     for table in (WORDS, GLUED_PAIRS):
         for word, kind in table.items():
@@ -176,13 +202,35 @@ def rebuild() -> None:
 
 _CACHE: dict[tuple[str, bool], Key | None] = {}
 _TRIGGER: re.Pattern[str]
+TRIGGER_WORDS: tuple[str, ...] = ()
 _GLUED: dict[int, dict[str, str]]
 _PAIR_SECONDS: dict[str, list[tuple[str, str]]]
 
 
+#: The non-ASCII letters `re.IGNORECASE` folds onto an ASCII one that
+#: `str.lower()` does not: dotless i and long s, which it leaves alone, and
+#: dotted capital I, the one character it lengthens. Mapped so a trigger is
+#: found wherever its case-blind shape can match, at the text's offsets.
+_IGNORECASE_ASCII_FOLDS = {0x131: "i", 0x17F: "s"}
+
+
+def lower(text: str) -> str:
+    """``text`` lower-cased for the trigger searches, offset for offset."""
+    view = text.replace("\u0130", "i").lower()
+    if "\u0131" in view or "\u017f" in view:
+        view = view.translate(_IGNORECASE_ASCII_FOLDS)
+    return view
+
+
+def trigger_pattern() -> str:
+    """The expression ``may_name_secret`` searches for."""
+    return _TRIGGER.pattern
+
+
 def may_name_secret(low: str) -> bool:
-    """Whether any key in the lower-cased ``low`` could name a secret: every
-    key the rule reads holds one of its words (the variables included)."""
+    """Whether any key in ``low`` (``lower``'s text) could name a secret:
+    every key the rule reads holds one of its words (the variables
+    included)."""
     return _TRIGGER.search(low) is not None
 
 
@@ -283,7 +331,11 @@ def _key_info(key: str, query: bool) -> Key | None:
             return None
         if kind == "PASSWORD" and any(w in PASSWORD_DESCRIPTORS for w in after):
             return None
-        return Key(kind, path_guard=len(ws) == 1 and ws[0] in PATH_GUARDED)
+        return Key(
+            kind,
+            path_guard=len(ws) == 1 and ws[0] in PATH_GUARDED,
+            count=bool(i) and word == "token" and ws[i - 1] in COUNTED,
+        )
     return None
 
 
