@@ -562,6 +562,9 @@ class Regions:
         #: Rule 3a's reads of line ranges, kept (``_values``): per range, its
         #: spans, their starts and the furthest end so far.
         self._reads: dict[tuple[int, int], tuple[Spans, list[int], list[int]]] = {}
+        #: A lent scalar's spans by its content, which is all they depend on
+        #: (``_Walker.lend``): a document repeats few values.
+        self.lent: dict[str, Spans] = {}
 
     # -- the text as the parsers see it
     def _stood_from(self, a: int) -> int:
@@ -1370,6 +1373,8 @@ class _Walker:
         word, as the line reader reads it (``lines.property_is_text``)."""
         text, quote = self.r.text, int(node.style != "plain")
         start = end = node.start - quote
+        if text[max(start - 1, 0) : start] not in (" ", "\t", "\n"):
+            return node  # no word before it: not looked for (one-line JSON)
         while end > 0 and text[end - 1] in " \t\n":
             end -= 1
         at = end
@@ -1396,16 +1401,24 @@ class _Walker:
         if not self.r.may_read(a, b):
             return
         content = self.r.text[a:b]
+        found = self.r.lent.get(content)
+        if found is None:
+            found = self._lent(content)
+            if (
+                len(content) <= line_reader.EXEMPT_MEMO_LENGTH
+                and len(self.r.lent) < line_reader.MEMO_LINES
+            ):
+                self.r.lent[content] = found
+        self.spans.extend((a + s, a + e, kind) for s, e, kind in found)
+
+    def _lent(self, content: str) -> Spans:
         if self.r.shaped(content):
             # A shape's span may end where a key starts (`10.1.2.3api_key=`).
-            found = self.r.flat(content)
-            self.spans.extend((a + s, a + e, kind) for s, e, kind in found)
-            return
+            return self.r.flat(content)
         if content and "<" not in content and "[" not in content:
             if line_reader.cannot_yield(content):
-                return
-        found = line_reader.read_text(content, marks.atoms(content))
-        self.spans.extend((a + s, a + e, kind) for s, e, kind in found)
+                return []
+        return line_reader.read_text(content, marks.atoms(content))
 
     def comments(self, a: int, b: int, nodes: list) -> None:
         """The comments of a YAML region (libyaml drops them): ``#`` at a

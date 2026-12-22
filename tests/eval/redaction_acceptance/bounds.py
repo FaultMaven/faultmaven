@@ -391,6 +391,7 @@ VOCABULARY = (
     "|&token=|api key|credentials|secrets:\n|kind: Secret\n|data:\n|key|Bearer "
     '|Authorization: |&x1 |!w2 |name=token |value=v |[x]|<e name="password"| value="x"/>'
     '|<p name="db.secret">|</p>|<add password=|<a |/>|\'a: b\'|\'{"a": "b"}\'|{{ x }}'
+    '|{"name":"DB_PASSWORD","value":"v"},|"token":"a1",|[1,2,|a,|"b",|{a:b},|password: ['
     '|xmlns:a="u" |<ns:password |key[0]=|secret: \\|\n|it\'s |aaaaaaaaaaaa|Zq9|\tv\n'
 ).split("|") + ["|", "|\n", "ghp_" + "a1" * 18, "-----BEGIN PRIVATE " + "KEY-----"]
 #: How many of a search's texts, those that grew most, are judged for growth.

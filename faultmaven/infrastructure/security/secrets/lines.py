@@ -343,7 +343,8 @@ SETTER = re.compile(
 #: The lines whose reading is kept by text (``Lines.line``).
 MEMO_LINES = 4096
 #: A value judged under a key is judged once a call by its text (a value
-#: repeated through a log is common), up to this long.
+#: repeated through a log is common), up to this long; so is a structure's
+#: scalar the line reader reads (``structure._Walker.lend``).
 EXEMPT_MEMO_LENGTH = 256
 
 
@@ -1174,15 +1175,15 @@ class Lines:
             # A query value ends at `&`, `#`, a blank, `"`, `<` or `>`, and at
             # a `'` that closes a string the URL sits in (a blank, the line
             # end, a closer or another quote after it): `it's9Xq2` is one.
-            end = v
-            while end < b:
+            end, stop = v, min(b, self._block_after(v))
+            while end < stop:
                 c = text[end]
                 if c in '&# \t"<>':
                     break
                 if c == "'" and (end + 1 >= b or text[end + 1] in _QUOTE_CLOSES):
                     break
                 end += 1
-            return v, min(end, self._block_after(v))
+            return v, end
         first = text[v]
         if first in "\"'`\\":
             quoted = self._quoted(v, b)
@@ -1436,7 +1437,9 @@ class Lines:
             got = self._extent(p.value_start, b, key_starts, False)
             if got is None:
                 continue
-            info = key_info(text[got[0] : got[1]])
+            # Its end says what it names (``keys.MAX_KEY`` a segment): many
+            # names may each read to the line's end.
+            info = key_info(text[max(got[0], got[1] - 4 * keys.MAX_KEY) : got[1]])
             if info is None:
                 continue
             if after[i] >= 0:

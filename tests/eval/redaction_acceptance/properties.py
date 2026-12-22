@@ -357,11 +357,17 @@ def _yaml_structure(text: str) -> set[int] | None:
         n = stack.pop()
         if isinstance(n, yaml.ScalarNode):
             a, b = n.start_mark.index, n.end_mark.index
-            if n.style in ("'", '"'):
+            # One after a tag or anchor counts with it, as a plain one does:
+            # the property may be a password's first word (A5).
+            if n.style in ("'", '"') and text[a] not in "&!":
                 a, b = a + 1, b - 1
             inside.update(range(a, b))
         elif isinstance(n, yaml.MappingNode):
             for k, v in n.value:
+                if isinstance(k, yaml.ScalarNode) and k.style is None:
+                    key = text[k.start_mark.index : k.end_mark.index]
+                    if any(key.count(q) % 2 for q in "\"'"):
+                        return None  # a string opens in it: no YAML key
                 stack += [k, v]
         else:
             stack += list(n.value)
