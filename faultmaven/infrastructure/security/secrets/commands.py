@@ -166,9 +166,8 @@ _MATTERS = re.compile(
 #: The same typed at redis-cli's prompt, in any case.
 _TYPED_AUTH = re.compile(r"(?::\d{1,5}|\bredis)(?:\[\d++\])?>[ \t]*+auth[ \t]")
 #: A flag the key rule may read, and what must follow it to give a word.
-_FLAG = re.compile(
-    r"-(?:(?<![\w\-]-)-?|-(?<=\w--))[A-Za-z][\w\-]*+(?=[\"']?(?:[ \t\r\n,\\]|$))"
-)
+_FLAG_WORD = re.compile(r"-(?:(?<![\w\-]-)-?|-(?<=\w--))[A-Za-z][\w\-]*+")
+_FLAG = re.compile(_FLAG_WORD.pattern + r"(?=[\"']?(?:[ \t\r\n,\\]|$))")
 #: A word after a flag that a sentence about the flag goes on with (`the
 #: --password flag is deprecated`, `--token expired`): no value.
 _SAID = frozenset(
@@ -217,6 +216,16 @@ _MARKED = re.compile(r"\0|[^\0]++")
 def names_in(low: str) -> tuple[str, ...]:
     """The words that name a client in the lower-cased text."""
     return tuple(w for w in _NAMED if w in low)
+
+
+def may_command(text: str, low: str, names: tuple[str, ...]) -> bool:
+    """Whether any line of the text could be ``commanded``, whatever marks
+    stand in it."""
+    return (
+        bool(names)
+        or "auth" in low
+        or any(flag_info(m.group()) is not None for m in _FLAG_WORD.finditer(text))
+    )
 
 
 def commanded(

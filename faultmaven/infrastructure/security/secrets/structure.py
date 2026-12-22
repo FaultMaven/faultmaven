@@ -1178,6 +1178,10 @@ class Regions:
         """Those holding a position of ``at`` (``start <= p < end``), found
         by a bisect: most stops are held by none."""
         found, starts, reach = self._flat_read(lo, hi)
+        if len(at) == 1:
+            i = bisect.bisect_right(starts, at[0]) - 1
+            if i < 0 or reach[i] <= at[0]:
+                return []
         out = set()
         for p in at:
             i = bisect.bisect_right(starts, p) - 1

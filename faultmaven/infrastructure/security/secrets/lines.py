@@ -559,6 +559,9 @@ class _Row:
                     after[i] = after[place[self.closes[at[i]] - 1] + 1]
             self._after = at, after
         at, after = self._after
+        close = after[bisect.bisect_left(at, v)]
+        if close < 0:
+            return None  # nothing after ``v`` closes one opened before it
         # ``_open[i]`` is what is open after ``i`` brackets, innermost first
         # (a linked list). A value may start before the last one asked for (a
         # YAML key's value is read before those of the pairs inside the key):
@@ -580,8 +583,7 @@ class _Row:
                     match = opened and self.text[opened[0]] == _OPENER[c]
                     opened = opened[1] if match else None
             states.append(opened)
-        close = after[len(states) - 1]
-        if close < 0 or not opened:
+        if not opened:
             return None
         return close if self.text[opened[0]] == _OPENER[self.text[close]] else None
 
@@ -745,7 +747,7 @@ class Lines:
         self._logical = (0, -1)
         self._shell: Optional[commands.Shell] = None
         self._joins: Optional[bool] = None  # any two records are joined
-        self._any: Optional[bool] = None  # any line is a command's, unblocked
+        self._may = True  # ``commands.may_command``'s answer, once asked
         #: The words that name a client in the text (``commands.names_in``).
         self._clients: Optional[tuple[str, ...]] = None
         self._argued = (0, 0)  # the last value read as a command's word
@@ -1108,14 +1110,13 @@ class Lines:
         text, low = self.text, self._low()
         if self._clients is None:
             self._clients = commands.names_in(low)
+            self._may = commands.may_command(text, low, self._clients)
+        if not self._may:
+            return False
         if any(low.find(w, a, b) >= 0 for w in self._clients) and self._names(a, b):
             return True  # its flags are on the lines below
-        if self.blocked:
-            return commands.commanded(text, low, self._runs(a, b), self._clients)
-        if self._any is None:
-            whole = [(0, len(text))]
-            self._any = commands.commanded(text, low, whole, self._clients)
-        return self._any and commands.commanded(text, low, [(a, b)], self._clients)
+        runs = self._runs(a, b) if self.blocked else [(a, b)]
+        return commands.commanded(text, low, runs, self._clients)
 
     def _argue(self, a: int, b: int, kind: str) -> None:
         """A command's word ``text[a:b]``, or a part of one, is a secret."""
