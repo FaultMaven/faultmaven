@@ -569,7 +569,9 @@ def test_the_cut_is_the_record_the_charge_passes_the_cap_in():
 def test_the_cut_weighs_few_stretches(monkeypatch):
     # Weighing every record took 19 s on 4 MB of blank lines.
     calls, real = [], engine._weigh
-    monkeypatch.setattr(engine, "_weigh", lambda t: calls.append(len(t)) or real(t))
+    monkeypatch.setattr(
+        engine, "_weigh", lambda t, **how: calls.append(len(t)) or real(t, **how)
+    )
     text = "\n" * 200_000 + "[{" * 100
     cap = engine.steps("\n" * 200_000) + 50 * engine.BRACKET_WEIGHT
     assert engine._withheld_from(text, [], cap) == 200_000

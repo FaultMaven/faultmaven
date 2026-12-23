@@ -290,7 +290,11 @@ def _given(low: str, runs: list[tuple[int, int]], names: tuple[str, ...]) -> boo
     if "login" not in names:
         return False
     # A registry's takes `-p X`, vault's the word after it.
-    found = [m.start() for a, b in runs if (m := _LOGIN.search(low, a, b))]
+    found = [
+        m.start()
+        for a, b in runs
+        if low.find("login", a, b) >= 0 and (m := _LOGIN.search(low, a, b))
+    ]
     if not found:
         return False
     if any(low.find("-p", a, b) >= 0 for a, b in runs):

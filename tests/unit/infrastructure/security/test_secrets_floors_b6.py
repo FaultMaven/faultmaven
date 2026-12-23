@@ -16,6 +16,7 @@ import pytest
 from faultmaven.infrastructure.security.secrets import (
     code,
     commands,
+    engine,
     forms,
     lines,
     values,
@@ -313,3 +314,53 @@ B6_SHAPES = (
 def test_a_b6_shape_is_read_in_linear_time(shape):
     fn, small = bounds.PLAN7[shape]
     assert_linear_growth(find_secrets, fn, small=small, label=shape)
+
+
+def _words(seed: int, of: list[str], most: int = 30) -> str:
+    r = random.Random(seed)
+    return "".join(r.choice(of) for _ in range(r.randint(1, most)))
+
+
+def test_no_character_is_charged_more_than_the_bound():
+    # ``_MOST`` lets a short text through unweighed, so it may never be low.
+    signs = list(" \t\n$:'\"=,;|<>()[]{}&\\") + [*engine._DASHES, *engine._JOINS]
+    of = signs + [*engine._COUNTED, *engine._TOKEN_WORDS]
+    texts = [w * n for w in of for n in (1, 40)]
+    texts += [_words(seed, of) for seed in range(3000)]
+    for text in texts:
+        charge = engine._weigh(text)
+        assert charge <= engine._weigh(text, most=True)
+        assert charge <= engine._MOST * len(text), text
+
+
+def test_a_text_is_searched_only_for_what_stands_in_it(monkeypatch):
+    """What a text cannot hold is asked once and never of its lines: with every
+    question answered "it may", each text reads the same."""
+    texts = [
+        r.text
+        for r in rowset.load(("review", "issue", "corpus"))
+        if r.consumer == "grammar" and r.text and len(r.text) < 4000
+    ]
+    of = [*forms.SAID, *forms.TRIGGERS, *lines._HINT.words, " ", "\t", "  ", "\n"]
+    of += ["username u ", "enable ", "ENV K ", " | ", "****", "xxxxxxxx", " = ", ": "]
+    of += [OPAQUE, f'"{OPAQUE}"', "Hunter2pass", " is ", " to ", "set(", "-----\n"]
+    texts += [_words(seed, of) for seed in range(1500)]
+    read = [find_secrets(t) for t in texts]
+    assert sum(map(bool, read)) > 500
+
+    asked = forms.Standing.__init__
+
+    def every(self, low, here=None):
+        asked(self, low, here)
+        self.said = list(forms.SAID)
+        self.words = self.opens = self.under = self.any = True
+
+    monkeypatch.setattr(forms.Standing, "__init__", every)
+    monkeypatch.setattr(lines._Hint, "standing", lambda self, low, here: self.words)
+    monkeypatch.setattr(lines.Lines, "_masked", True)
+    monkeypatch.setattr(engine._Pass, "_asked", lambda self: engine._ASKED)
+    monkeypatch.setattr(
+        engine, "_standing", lambda low, among: {w for w in among if w in low}
+    )
+    for text, spans in zip(texts, read):
+        assert find_secrets(text) == spans, text

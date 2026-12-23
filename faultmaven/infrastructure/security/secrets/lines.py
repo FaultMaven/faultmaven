@@ -88,7 +88,8 @@ from faultmaven.infrastructure.security.secrets.keys import Key, key_info
 
 #: The words besides the key rule's that make a line worth reading: a SQL
 #: statement's ``IDENTIFIED BY``, and the close of a `<name>`'s `<value>`.
-EXTRA_TRIGGERS = ("identified", "</value", *forms.TRIGGERS)
+_KEYED_TRIGGERS = ("identified", "</value")
+EXTRA_TRIGGERS = (*_KEYED_TRIGGERS, *forms.TRIGGERS)
 
 _KEY_CHARS = r"\w.\-/@$"
 _SUBSCRIPT = r"""\[(?:"[^"\n\]]*+"|'[^'\n\]]*+'|[\w.\-]*+)\]"""
@@ -150,8 +151,10 @@ _FOLLOW = re.compile(r"""[ \t,;)\]}"'`]|:(?=[ \t]|$)|$""")
 _COMMENT = re.compile(r"[ \t]#")
 #: The trigger words, then the rest of a key (a phrase key's second word
 #: included: `api key`) and its separator (``Lines._may_yield``).
+#: Not the forms' own (``forms.TRIGGERS``), read whatever this finds: one that
+#: starts with a blank or a `:` stops the scan at every one on the line.
 _LINE_TRIGGER = re.compile(
-    "|".join([keys.trigger_pattern(), *map(re.escape, EXTRA_TRIGGERS)])
+    "|".join([keys.trigger_pattern(), *map(re.escape, _KEYED_TRIGGERS)])
 )
 #: What follows a trigger's run of key characters (``_KEY_RUN``) when it is
 #: a plain key's end: one more word (a phrase key), a subscript or an index,
@@ -234,22 +237,35 @@ _SQL_WORD = r"(?<![\w$])(?:" + "|".join(SQL_HINTS) + ")"
 #: head: its statement is looked for on the lines before (``Lines._sql``).
 _CLAUSE_WORDS = ("identified", "password")
 _CLAUSE_WORD = r"(?<![\w$])(?:identified|password[ \t]++(?:['$]|for[ \t]))"
-_SETTER_WORDS = ("setenv", "putenv", "setenvironmentvariable", "setdefault")
+_SETTER_WORDS = ("setenv", "putenv", "setdefault")  # `setEnvironmentVariable` too
+
+
+#: Those of a hint's words the engine looks for in every text.
+_WANTED = frozenset(EXTRA_TRIGGERS)
 
 
 class _Hint:
     """A search for one of ``words`` by ``regex``, which matches only where
     one of them stands: each word is found first (a substring search is a
-    fraction of a regex's scan of a long line), the regex only after."""
+    fraction of a regex's scan of a long line), the regex only after.
+    ``standing`` gives those a text holds at all: a line is searched for these
+    only."""
 
     __slots__ = ("words", "regex")
 
     def __init__(self, words: tuple[str, ...], pattern: str) -> None:
         self.words, self.regex = words, re.compile(pattern)
 
-    def search(self, low: str, a: int = 0, b: Optional[int] = None):
-        b = len(low) if b is None else b
-        for w in self.words:
+    def standing(self, low: str, here: Optional[Collection[str]]) -> tuple[str, ...]:
+        """``here``: the engine's trigger words in the text, if it looked."""
+        if here is None:
+            return tuple([w for w in self.words if w in low])
+        return tuple(
+            [w for w in self.words if (w in here if w in _WANTED else w in low)]
+        )
+
+    def search(self, low: str, a: int, b: int, words: tuple[str, ...]):
+        for w in words:
             if low.find(w, a, b) >= 0:
                 return self.regex.search(low, a, b)
         return None
@@ -834,6 +850,10 @@ class Lines:
     _led: Optional[bool] = None  # ``commands.may_lead`` of it, once asked
     _shell: Optional[commands.Shell] = None
     _above: Optional[forms.Above] = None
+    #: What stands anywhere in the text, once: a line is searched for no other.
+    _standing: Optional[forms.Standing] = None
+    _masked: Optional[bool] = None  # a run of a mask's characters
+    _hints: Optional[tuple[tuple[str, ...], tuple[str, ...]]] = None  # ``_hinted``
     _joins: Optional[bool] = None  # any two records are joined
     #: The words that name a client in the text (``commands.names_in``).
     _clients: Optional[tuple[str, ...]] = None
@@ -1104,10 +1124,10 @@ class Lines:
             self._read_here(a)  # merges the values read last
         above = list(zip(self._read_starts, self._read_ends)) if shell else []
         self._synced, self._read_starts, self._read_ends = len(self.spans), [], []
-        lo = a + _prefix(text, a, b)
         if shell is None and not self._may_yield(a, b):
-            self._forms(a, lo, b)
+            self._forms(a, -1, b)
             return
+        lo = a + _prefix(text, a, b)
         if _COMMENT_LINE.match(text, lo, b):
             limit = b
         pairs = self._pairs(lo, b)
@@ -1286,7 +1306,8 @@ class Lines:
     def _continues(self, at: int) -> bool:
         """Whether the record at ``at`` is joined to the one before it."""
         if self._joins is None:
-            self._joins = commands.JOIN.search(self.text) is not None
+            text = self.text
+            self._joins = "\\" in text and commands.JOIN.search(text) is not None
         return self._joins and commands.continues(self.text, at)
 
     def _commanded(self, a: int, b: int) -> bool:
@@ -1420,7 +1441,16 @@ class Lines:
 
     def _sql_hint(self, a: int, b: int) -> bool:
         """The line holds a SQL word: its statements are looked for."""
-        return _SQL_HINT.search(self._low(), a, b) is not None
+        words = self._hinted()[1]
+        return _SQL_HINT.search(self._low(), a, b, words) is not None
+
+    def _hinted(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The words of ``_HINT`` that stand in the text, and of ``_SQL_HINT``,
+        all of them words of the first."""
+        if self._hints is None:
+            words = _HINT.standing(self._low(), self.here)
+            self._hints = words, tuple([w for w in words if w in _SQL_HINT.words])
+        return self._hints
 
     def _low(self) -> str:
         """The text lower-cased offset for offset (``keys.lower``), once."""
@@ -1435,17 +1465,18 @@ class Lines:
         with (SQL, a tag, a setter, a name/value pair)."""
         text = self.text
         low = self._low()
+        hints = self._hinted()[0]
         if self.edges:
             # What a shape's span leaves of a word may be a key.
             return (
                 _LINE_TRIGGER.search(low, a, b) is not None
-                or _HINT.search(low, a, b) is not None
+                or _HINT.search(low, a, b, hints) is not None
             )
         # (c1') Only the bytes no mark or region holds are searched: a word
         # or `<` on a blocked byte starts no form of this reader's.
         runs = ((a, b),) if self._block_after(a) >= b else self._runs(a, b)
         for x0, y0 in runs:
-            if _HINT.search(low, x0, y0) is not None:
+            if _HINT.search(low, x0, y0, hints) is not None:
                 return True
         # Each run of key characters, each non-blank stretch and each stretch
         # to a next quote is measured once, however many triggers it holds.
@@ -1692,7 +1723,12 @@ class Lines:
         maybe, declared = None, False
         if c in code.FIRST and not p.query:
             maybe = code.MAYBE.match(text, v, b)
-        if maybe is not None and p.sep == ":" and self._block_after(v) != v:
+        if (
+            maybe is not None
+            and p.sep == ":"
+            and code.TYPE.match(text, v, b) is not None
+            and self._block_after(v) != v
+        ):
             after = code.typed(text, v, b)
             if after is not None:
                 if after >= b or text[after - 1] not in "= \t":
@@ -1701,7 +1737,9 @@ class Lines:
                 c = text[v]
                 maybe = code.MAYBE.match(text, v, b)
         if maybe is not None and (
-            maybe.end("name") < 0 or self._may_be_name(p, maybe.group("name"))
+            maybe.end("name") < 0
+            or (p.sep == "=" or text[p.key_start] in "\"'")
+            and self._may_be_name(p, maybe.group("name"))
         ):
             end = self._code(p, info, v, b, lo, declared)
             if end is not None:
@@ -1715,7 +1753,7 @@ class Lines:
             return v, v
         if p.sep == "=" and not p.query and got[0] == v:
             got = v, self._in_call(p.key_start, v, got[1])
-        if p.sep == ":" and c.isalpha() and text[v - 1] == " " and got[0] == v:
+        if p.sep == ":" and text[v - 1] == " " and c.isalpha() and got[0] == v:
             if values.message(text[v : got[1]], info):
                 return got
         if self.marks._block_after(got[0]) != got[0]:
@@ -1723,7 +1761,11 @@ class Lines:
             # quoted string is one value, whatever region its content holds
             # (`T='{"id": "…"}'`); an unquoted one ends at a region.
             self.marks._judged(got[0], got[1], info)
-        if text.startswith("$(", got[0]) and values.is_reference(text[got[0] : got[1]]):
+        if (
+            (c == "$" or got[0] != v)
+            and text.startswith("$(", got[0])
+            and values.is_reference(text[got[0] : got[1]])
+        ):
             # The command is no secret; what it is given may be one
             # (`TOKEN=$(curl -d password=x …)`): its pairs are read.
             return got[0], got[0]
@@ -1742,10 +1784,10 @@ class Lines:
         return end
 
     def _may_be_name(self, p: _Pair, name: str) -> bool:
-        """Whether a value that is one name may be code: a secret's, as a
-        call's argument or under a quoted key."""
+        """Whether a value that is one name, under a quoted key or after a `=`,
+        may be code: a secret's, there or as a call's argument."""
         if self.text[p.key_start] not in "\"'" and (
-            p.sep != "=" or not self._brackets(p.key_start).calls
+            not self._brackets(p.key_start).calls
         ):
             return False
         return name in code.NOTHING or key_info(name) is not None
@@ -1869,7 +1911,11 @@ class Lines:
                 v += 1  # a quote never closed on the line is a delimiter
                 first = text[v]
         end = b
-        status = values.STATUS.match(text, v, b)
+        if self._masked is None:
+            self._masked = any([m in text for m in values.MASKS])
+        status = None
+        if self._masked or first in "tfn":
+            status = values.STATUS.match(text, v, b)
         if status is not None:
             return v, status.end()
         if first.isdigit() and text[v - 1 : v] == ":":
@@ -2510,9 +2556,15 @@ class Lines:
         return parts[0] if parts else (p.value_start, p.value_start)
 
     def _forms(self, a: int, lo: int, b: int) -> None:
-        """The forms with no separator (``forms``)."""
-        for x, y, kind in forms.read(self.text, self._low(), lo, b, self.here):
-            self._formed(x, y, kind)
+        """The forms with no separator (``forms``); ``lo``: where the line's
+        prefix ends, -1 when it is not known."""
+        may = self._standing or self._may_form()
+        if may.any:
+            lo = a + _prefix(self.text, a, b) if lo < 0 else lo
+            for x, y, kind in forms.read(self.text, self._low(), lo, b, may):
+                self._formed(x, y, kind)
+        if not may.under:
+            return
         if self._above is None:
             self._above = forms.Above(self.text)
         found = self._above.read(a, b)  # `token | x` is a log's prefix too
@@ -2520,6 +2572,11 @@ class Lines:
             self._ahead = True  # the lines above decide it: no memo
             for x, y, kind in found:
                 self._formed(x, y, kind)
+
+    def _may_form(self) -> forms.Standing:
+        if self._standing is None:
+            self._standing = forms.Standing(self._low(), self.here)
+        return self._standing
 
     def _formed(self, x: int, y: int, kind: str) -> None:
         # A mark that starts it is that mark (R13); a pair's value is read once.
@@ -2763,9 +2820,11 @@ def cannot_yield(content: str) -> bool:
                 return False
         if lines._may_yield(at, end):
             return False
-        lo = at + _prefix(content, at, end)
-        if any(True for _ in forms.read(content, lines._low(), lo, end, None)):
-            return False
+        may = lines._standing or lines._may_form()
+        if may.any:
+            lo = at + _prefix(content, at, end)
+            if forms.read(content, lines._low(), lo, end, may):
+                return False
         at = end + 1
     return True
 

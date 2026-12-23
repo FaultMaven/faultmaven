@@ -63,7 +63,7 @@ _NAMED_TYPE = (
     rf"(?:(?:Optional|List|list|Union|Final|Annotated)\[[\w ,.|]*+(?:\[[\w ,.|]*+\][\w ,.|]*+)*+\]|{_TYPES}\b(?:\[\])?+\??+)"
     r"(?:[ \t]*+\|[ \t]*+(?:None|null|undefined|str|string|bytes))*+"
 )
-_TYPE = re.compile(_NAMED_TYPE)
+TYPE = re.compile(_NAMED_TYPE)
 _TYPE_ENDS = re.compile(
     r"[ \t]*+(?:=[ \t]*+(?:None|null|undefined)(?=[ \t\r]*+(?:[,;)#]|$))"
     r"|(?P<set>=(?!=)[ \t]*+)|[,;)])"
@@ -139,7 +139,7 @@ def _own(name: str, key: str) -> bool:
 def typed(text: str, v: int, b: int) -> Optional[int]:
     """Where a value after a type starts (``str = "x"``), the line's end when
     the type is all there is, or None when ``v`` starts no type."""
-    m = _TYPE.match(text, v, b)
+    m = TYPE.match(text, v, b)
     if m is None:
         return None
     end = _TYPE_ENDS.match(text, m.end(), b)

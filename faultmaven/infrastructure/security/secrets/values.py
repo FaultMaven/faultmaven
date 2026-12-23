@@ -62,6 +62,7 @@ _SAID_WORDS = "|".join(
 #: A run of mask characters, a token's prefix before it (`ghp_****`) and at
 #: most four of the value's last characters after it, which the tool chose to
 #: show.
+MASKS = ("****", "••••", "xxxxxxxx", "XXXXXXXX")  # one stands in each
 MASK_RUN = (
     r"(?:(?:[A-Za-z][A-Za-z0-9]{0,9}+[-_]){1,3}+|A[KS]IA)?+"
     r"(?:\*{4,}+|•{4,}+|x{8,}+|X{8,}+)[A-Za-z0-9]{0,4}+"

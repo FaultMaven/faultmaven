@@ -669,7 +669,9 @@ class Regions:
         self.text, self.index = text, index
         #: The engine's trigger words in the text (None: not looked for).
         self.here = here
-        self.stand = _UNREADABLE.sub("_", stand)
+        if not stand.replace("\n", "").replace("\t", "").isprintable():
+            stand = _UNREADABLE.sub("_", stand)  # it finds none that prints
+        self.stand = stand
         self.depth, self.descend, self.flat = depth, descend, flat
         self.shaped = shaped
         self.found: Spans = []
@@ -1888,7 +1890,7 @@ class _Walker:
         line start or after a blank, outside every scalar, to the line end,
         each lent to the line reader; those a `\\` joins, as one."""
         text = self.r.text
-        hit = _HASH.search(text, a, b)
+        hit = _HASH.search(text, a, b) if text.find("#", a, b) >= 0 else None
         if hit is None:
             return
         scalars = sorted(_scalars(nodes))

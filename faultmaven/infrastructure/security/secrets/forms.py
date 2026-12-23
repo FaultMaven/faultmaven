@@ -60,6 +60,8 @@ _SAID = {
     )
     for w in SAID
 }
+#: What can stand after the word in one of them: a blank, a quote, its plural.
+_AFTER = frozenset(" \t\"'`s")
 _QUOTED = {q: re.compile(rf"{q}([^{q}\n]{{1,256}}+){q}(?![\w=:])") for q in "\"'`"}
 _BARE = re.compile(r"[\w+/=.~%\-]{20,512}+(?=[,;:!?)]?(?:\s|$)|[\"'])")
 #: What a rotation calls a secret by, when it shows the secret itself.
@@ -149,28 +151,94 @@ _KEYSTORE = re.compile(
 )
 
 
-def read(
-    text: str, low: str, lo: int, b: int, here: Optional[Collection[str]]
-) -> Iterator[Found]:
+class Standing:
+    """Which forms can stand on a line of a text (``low``: lower-cased), by the
+    words none stands without: asked once a text, so a line is searched only
+    for those. ``here``: the literal triggers in it, when they are known; most
+    forms hold one, and without it are not looked for."""
+
+    __slots__ = ("said", "words", "opens", "under", "any")
+
+    def __init__(self, low: str, here: Optional[Collection[str]] = None) -> None:
+        has = low.__contains__ if here is None else here.__contains__
+        passes, secret, key = has("pass"), has("secret"), has("key")
+        blank = low.replace("\t", " ") if "\t" in low else low
+        self.said: list[str] = []
+        self.opens = has(":5432:") or has(":*:")
+        #: What only the lines above one say (``Above``).
+        self.under = "|" in low or "  " in blank or passes and "password " in blank
+        if " " in blank:  # else one word: a pair's, or a call
+            # Its expression, tried over the whole text: none crosses a line.
+            for word in SAID:
+                stem = "pass" if word[:4] == "pass" else "pw" if word == "pwd" else word
+                if has(stem) and _SAID[word].search(low):
+                    self.said.append(word)
+            #: A directive (``DIRECTIVES``), or `ENV`: its first word, and a blank.
+            self.opens = (
+                self.opens
+                or "env " in blank
+                or ">" in low
+                and ("user " in blank or "setuser " in blank)
+                or (passes or secret)
+                and ("username " in blank or "enable " in blank)
+                or passes
+                and (
+                    "login " in blank or "neighbor " in blank or "requirepass " in blank
+                )
+                or key
+                and "-server " in blank
+                or has("auth")
+                and "masterauth " in blank
+                or has("pw")
+                and "rootpw " in blank
+                or has("snmp-server community")
+            )
+        #: The rest, each searched for on the line by a word of its own.
+        self.words = (
+            has("cookie")
+            or has("curl")
+            or "(" in low
+            and "set" in low
+            or passes
+            and ("--password-stdin" in low or "storepass" in low or "keypass" in low)
+        )
+        self.any = self.opens or self.words or bool(self.said)
+
+
+def read(text: str, low: str, lo: int, b: int, may: Standing) -> list[Found]:
     """The secrets on the line whose text is ``[lo, b)``; ``low`` is the text
-    lower-cased, ``here`` the literal triggers anywhere in it, if they are
-    known."""
-    yield from said(text, low, lo, b)
-    if (here is None or "cookie" in here) and low.find("cookie", lo, b) >= 0:
+    lower-cased, ``may`` the forms that can stand in it."""
+    out: list[Found] = []
+    for word in may.said:
+        at = low.find(word, lo, b)
+        while at >= 0:
+            if low[at + len(word) : at + len(word) + 1] in _AFTER:
+                out.extend(said(text, low, word, lo, at, b))
+                break
+            at = low.find(word, at + 1, b)  # `token=x`, `key_id`: no sentence's
+    if may.words:
+        out.extend(_worded(text, low, lo, b))
+    if may.opens:
+        while lo < b and text[lo] in " \t":
+            lo += 1
+        m = _DIRECTIVE.match(text, lo, b)
+        if m is not None:
+            out.extend(directives(text, m, b))
+        elif (m := _ENV.match(text, lo, b)) is not None:
+            info = key_info(m.group(1))
+            if info is not None:
+                out.append((m.end(), b, info.type))
+    return out
+
+
+def _worded(text: str, low: str, lo: int, b: int) -> Iterator[Found]:
+    """The forms each found by a word of its own."""
+    if low.find("cookie", lo, b) >= 0:
         yield from cookies(text, low, lo, b, _COOKIE)
-    if (here is None or "curl" in here) and low.find("curl", lo, b) >= 0:
+    if low.find("curl", lo, b) >= 0:
         yield from cookies(text, low, lo, b, _COOKIE_FLAG)
     if low.find("set", lo, b) >= 0 and low.find("(", lo, b) >= 0:
         yield from setters(text, lo, b)
-    while lo < b and text[lo] in " \t":
-        lo += 1
-    m = _DIRECTIVE.match(text, lo, b)
-    if m is not None:
-        yield from directives(text, m, b)
-    elif (m := _ENV.match(text, lo, b)) is not None:
-        info = key_info(m.group(1))
-        if info is not None:
-            yield m.end(), b, info.type
     if low.find("--password-stdin", lo, b) >= 0:
         m = _PIPED.search(text, lo, b)
         if m is not None:
@@ -281,33 +349,31 @@ def setters(text: str, a: int, b: int) -> Iterator[Found]:
             yield *m.span(m.lastindex or 0), info.type
 
 
-def said(text: str, low: str, a: int, b: int) -> Iterator[Found]:
-    """What a sentence says a secret is."""
-    for word, kind in SAID.items():
-        at = low.find(word, a, b)
-        if at < 0:
+def said(text: str, low: str, word: str, a: int, at: int, b: int) -> Iterator[Found]:
+    """What a sentence says the secret it calls ``word`` is; the first stands at
+    ``at``, on the line ``[a, b)``."""
+    kind = SAID[word]
+    for m in clock.each(_SAID[word].finditer(low, at, b)):
+        links = m.group("links")
+        if word == "key" and not _names_a_key(low, a, m.start()):
             continue
-        for m in clock.each(_SAID[word].finditer(low, at, b)):
-            links = m.group("links")
-            if word == "key" and not _names_a_key(low, a, m.start()):
-                continue
-            if links.split()[:1] == ["to"] and not m.group("did"):
-                continue  # `password to "production"`: where, not what
-            told = (
-                bool(links)
-                or _ROTATED.match(low, max(a, m.start() - 4), m.start()) is not None
-            )
-            got = _said(text, m.end(), b, kind, told)
-            if got is None:
-                continue
-            yield *got, kind
-            if links.endswith("from"):
-                after = got[1] + (text[got[1] : got[1] + 1] in ('"', "'", "`"))
-                then = _THEN.match(text, after, b)
-                if then is not None:
-                    got = _said(text, then.end(), b, kind, True)
-                    if got is not None:
-                        yield *got, kind
+        if links.split()[:1] == ["to"] and not m.group("did"):
+            continue  # `password to "production"`: where, not what
+        told = (
+            bool(links)
+            or _ROTATED.match(low, max(a, m.start() - 4), m.start()) is not None
+        )
+        got = _said(text, m.end(), b, kind, told)
+        if got is None:
+            continue
+        yield *got, kind
+        if links.endswith("from"):
+            after = got[1] + (text[got[1] : got[1] + 1] in ('"', "'", "`"))
+            then = _THEN.match(text, after, b)
+            if then is not None:
+                got = _said(text, then.end(), b, kind, True)
+                if got is not None:
+                    yield *got, kind
 
 
 def _names_a_key(low: str, a: int, at: int) -> bool:

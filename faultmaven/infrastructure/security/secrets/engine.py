@@ -102,13 +102,35 @@ for _w in sorted(_WANTS, key=lambda w: (len(w), w)):
     _s = next((s for s in ("gh", "k_live_", "k_test_", "sq0") if s in _w), "")
     _s = _s or next((s for s in _STEMS if s in _w), _w)
     _STEMS[_s] = _STEMS.get(_s, ()) + (_w,)
+#: The stems by the rarest character each holds, which a search finds sooner
+#: than a word: with none in a text, none of its stems is there.
+_COMMON = "etaoinsrlhdcum-pg_yf.bv:w0/k12=x3j456789q\"' ><*\\z"
+
+
+def _by_rarest(words: Iterable[str]) -> list[tuple[str, tuple[str, ...]]]:
+    out: dict[str, tuple[str, ...]] = {}
+    for w in words:
+        c = max(w, key=_COMMON.index)
+        out[c] = out.get(c, ()) + (w,)
+    return list(out.items())
+
+
+_STEMS_BY = _by_rarest(_STEMS)
 
 
 def _standing(low: str, among: Collection[str]) -> set[str]:
     """Those of the triggers ``among`` that stand in ``low``."""
     if len(among) < len(_STEMS):
         return {w for w in among if w in low}
-    found = {w for s, of in _STEMS.items() if s in low for w in of if w in low}
+    found = {
+        w
+        for c, stems in _STEMS_BY
+        if c in low
+        for s in stems
+        if s in low
+        for w in _STEMS[s]
+        if w in low
+    }
     return found if among is _WANTS else found.intersection(among)
 
 
@@ -212,9 +234,10 @@ _ANY_TRIGGER = re.compile(
 )
 
 
-def _shaped(content: str) -> bool:
-    """Whether a shape's trigger stands in ``content``."""
-    return _ANY_TRIGGER.search(keys.lower(content)) is not None
+#: The literal triggers a shape is looked for by.
+_SHAPE_WORDS = frozenset(
+    w for r in READERS if isinstance(r.trigger, tuple) for w in r.trigger
+)
 
 
 def _end_of(found: list[tuple[int, int, int, str]]) -> int:
@@ -257,29 +280,52 @@ def _minus(runs, cover) -> list[tuple[int, int]]:
     return out
 
 
-def _weigh(text: str) -> int:
-    """The charge of ``text``, a stretch no atom meets."""
+def _count(low: str, by: list[tuple[str, tuple[str, ...]]]) -> int:
+    """How often the words ``by`` their rarest character stand in ``low``. A
+    text that is cheap to read holds few characters' kinds, and is as cheap to
+    weigh: weighing it must not cost more than reading it."""
+    return sum([low.count(w) for c, words in by if c in low for w in words])
+
+
+#: What each sign is charged (a `-` that opens a word and a `\\` that joins two
+#: records are pairs: ``_DASHES``, ``_JOINS``).
+_SIGNS = {
+    "\n": LINE_WEIGHT,
+    ",": COMMA_WEIGHT,
+    '"': QUOTE_WEIGHT,
+    "'": APOSTROPHE_WEIGHT,
+    "<": ANGLE_WEIGHT,
+    **dict.fromkeys(">|;&", PARTING_WEIGHT),
+    "=": EQUALS_WEIGHT,
+    ":": COLON_WEIGHT,
+    **dict.fromkeys("[{", BRACKET_WEIGHT),
+    "(": PAREN_WEIGHT,
+    **dict.fromkeys("]}", CLOSER_WEIGHT),
+    "$": DOLLAR_WEIGHT,
+}
+
+
+def _weigh(text: str, most: bool = False) -> int:
+    """The charge of ``text``, a stretch no atom meets; ``most``: no less than
+    it, every blank counted as one a word follows, for a fraction of the time."""
     low = keys.lower(text)
+    if most:
+        words = text.count(" ") + text.count("\t")
+    else:
+        words = len(_WORD_START.findall(text))
+    charge = CHAR_WEIGHT * len(text) + WORD_WEIGHT * words
+    for sign, weight in _SIGNS.items():
+        if sign in text:
+            charge += weight * text.count(sign)
+    if "-" in text:
+        charge += DASH_WEIGHT * sum(map(text.count, _DASHES))
+    if "\\" in text:
+        charge += JOIN_WEIGHT * sum(map(text.count, _JOINS))
     return (
-        CHAR_WEIGHT * len(text)
-        + LINE_WEIGHT * text.count("\n")
-        + COMMA_WEIGHT * text.count(",")
-        + QUOTE_WEIGHT * text.count('"')
-        + APOSTROPHE_WEIGHT * text.count("'")
-        + WORD_WEIGHT * len(_WORD_START.findall(text))
-        + ANGLE_WEIGHT * text.count("<")
-        + PARTING_WEIGHT * sum(map(text.count, ">|;&"))
-        + EQUALS_WEIGHT * text.count("=")
-        + DASH_WEIGHT * sum(map(text.count, _DASHES))
-        + COLON_WEIGHT * text.count(":")
-        + BRACKET_WEIGHT * (text.count("[") + text.count("{"))
-        + PAREN_WEIGHT * text.count("(")
-        + CLOSER_WEIGHT * (text.count("]") + text.count("}"))
-        + CLIENT_WEIGHT * sum(map(low.count, _CLIENT_WORDS))
-        + JOIN_WEIGHT * sum(map(text.count, _JOINS))
-        + DOLLAR_WEIGHT * text.count("$")
-        + TRIGGER_WEIGHT * sum(map(low.count, _WEIGHED_WORDS))
-        + TOKEN_WEIGHT * sum(map(low.count, _TOKEN_WORDS))
+        charge
+        + CLIENT_WEIGHT * _count(low, _CLIENTS_BY)
+        + TRIGGER_WEIGHT * _count(low, _WEIGHED_BY)
+        + TOKEN_WEIGHT * _count(low, _TOKENS_BY)
     )
 
 
@@ -293,28 +339,21 @@ _COUNTED = _least(LINE.trigger)
 _TOKEN_WORDS = _least(set(_WANTS).difference(LINE.trigger))
 _CLIENT_WORDS = tuple(w for w in _COUNTED if w in commands.TRIGGERS)
 _WEIGHED_WORDS = tuple(w for w in _COUNTED if w not in commands.TRIGGERS)
-#: More than any one character can be charged: every weight, a word's shared by
-#: its letters. A text shorter than the cap over it is under the cap unweighed.
+_CLIENTS_BY, _WEIGHED_BY = _by_rarest(_CLIENT_WORDS), _by_rarest(_WEIGHED_WORDS)
+_TOKENS_BY = _by_rarest(_TOKEN_WORDS)
+#: The most the character one starts at can be charged: it is one sign (a blank
+#: or a quote may open a dash's), and one word of each list at most starts there
+#: (none holds another: ``_least``). A text shorter than the cap over it is
+#: under the cap unweighed.
 _MOST = (
     CHAR_WEIGHT
-    + LINE_WEIGHT
-    + COMMA_WEIGHT
-    + QUOTE_WEIGHT
-    + APOSTROPHE_WEIGHT
-    + WORD_WEIGHT
-    + ANGLE_WEIGHT
-    + PARTING_WEIGHT
-    + EQUALS_WEIGHT
-    + DASH_WEIGHT
-    + COLON_WEIGHT
-    + BRACKET_WEIGHT
-    + PAREN_WEIGHT
-    + CLOSER_WEIGHT
-    + JOIN_WEIGHT
-    + DOLLAR_WEIGHT
-    + sum(-(-CLIENT_WEIGHT // len(w)) for w in _CLIENT_WORDS)
-    + sum(-(-TRIGGER_WEIGHT // len(w)) for w in _WEIGHED_WORDS)
-    + sum(-(-TOKEN_WEIGHT // len(w)) for w in _TOKEN_WORDS)
+    + max(
+        JOIN_WEIGHT,
+        DASH_WEIGHT + max(WORD_WEIGHT, QUOTE_WEIGHT, APOSTROPHE_WEIGHT),
+        *_SIGNS.values(),
+    )
+    + max(CLIENT_WEIGHT, TRIGGER_WEIGHT)
+    + TOKEN_WEIGHT
 )
 #: Where a word starts after a blank; an atom (shown as NULs) is none.
 _WORD_START = re.compile(r"[ \t](?=[^\s\0])")
@@ -344,7 +383,7 @@ def _withheld_from(text: str, atoms: list[tuple[int, int]], cap: int) -> int:
     if len(text) * _MOST <= cap:
         return len(text)
     text = _nulless(text)
-    if _weigh(text) <= cap:
+    if _weigh(text, most=True) <= cap or _weigh(text) <= cap:
         return len(text)  # the atoms charged too: at most this
     if not atoms:
         stood, weigh = text, _weigh
@@ -422,6 +461,8 @@ class _Pass:
         #: Where the secret parts of shapes that are a mask or a reference start.
         self.cleared: set[int] = set()
         self.unsettled: list[int] = []  # records withheld for not settling
+        self._matched: Optional[list[int]] = None  # ``_asked``'s, once
+        self._shapes_by: Optional[tuple[str, ...]] = None  # ``_shaped``'s
         self.regional: list[tuple[int, int, int, str]] = []  # region spans
         # Rule 3a's reading of the lines a parse failed on is flat: the
         # shapes and the line reader, no structure reader (``_flat``).
@@ -432,6 +473,8 @@ class _Pass:
         if regions and ("\\" in text or not self.here.isdisjoint(LINE.trigger)):
             self._structure()
         self.lines = lines.Lines(self.view, self.blocked, atoms, self.memo, self.here)
+        if self.view is text:
+            self.lines._lowered = self.low
         self.lines.before = self.found
         self.lines.shapes = self.shapes
         self.lines.cleared = self.cleared
@@ -544,7 +587,7 @@ class _Pass:
             self.depth,
             self._descend,
             self._flat,
-            _shaped,
+            self._shaped,
             self.here,
         )
         clock.check()
@@ -561,6 +604,24 @@ class _Pass:
             out.extend(_withheld(self.text, self.atoms, *self.records[r]))
         return out
 
+    def _shaped(self, content: str) -> bool:
+        """Whether a shape's trigger stands in ``content``, a part of the text:
+        one of those that stand in it."""
+        if self._shapes_by is None:
+            self._shapes_by = tuple(self.here & _SHAPE_WORDS)
+        if not self._shapes_by and not self._asked():
+            return False
+        low = keys.lower(content)
+        return any([w in low for w in self._shapes_by]) or any(
+            READERS[i].trigger.search(low) for i in self._asked()
+        )
+
+    def _asked(self) -> list[int]:
+        """The readers triggered by an expression that matches in the text."""
+        if self._matched is None:
+            self._matched = [i for i in _ASKED if READERS[i].trigger.search(self.low)]
+        return self._matched
+
     def _descend(self, content: str, shapes: bool) -> list[tuple[int, int, str]]:
         """The whole pass over a string's content, one level deeper, when the
         content can yield a span (``_may_yield``); ``shapes``: it was decoded,
@@ -571,7 +632,7 @@ class _Pass:
         # The shapes are read again where one may stand, though the raw text's
         # reader found them: where a span ends, a key may start.
         among = _WANTS if shapes else self.here  # decoded: any
-        shapes = shapes or _shaped(content)
+        shapes = shapes or self._shaped(content)
         return _Pass(content, atoms, self.depth + 1, shapes, among=among).spans()
 
     def _flat(self, content: str) -> list[tuple[int, int, str]]:
@@ -694,7 +755,7 @@ class _Pass:
         if len(self.readers) == 1:
             asked = [0]
         else:
-            asked = sorted({i for w in here for i in _WANTS[w]}.union(_ASKED))
+            asked = sorted({i for w in here for i in _WANTS[w]}.union(self._asked()))
         for priority in asked:
             reader = self.readers[priority]
             if reader.window == "line" and not atoms:
