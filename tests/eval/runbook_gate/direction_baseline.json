@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "7ef71a057f45aafdf23f4c966175d6857496fcc5 fix(deps): bump litellm and transformers past today's advisories (#3525)",
+ "base": "0b2da4bca9a97253f9fa19c2c06095e7fb64fd4d feat(security): build the single-pass secret finder's stage B4 (line reader, rule 3a) (#3524)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "032e3617f710f9fe927bde2f322c35573c267a70c663d3c070ba274d63539f48",
+ "gate_source": "60b22504c383c33e839381d2f4222475c14adb2f3690b4756f7d877ec2ff98cc",
  "per_context": {
   "atslash": {
    "16": 255,
