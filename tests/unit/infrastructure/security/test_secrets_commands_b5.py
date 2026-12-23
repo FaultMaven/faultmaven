@@ -15,6 +15,7 @@ from faultmaven.infrastructure.security.secrets import (
 from faultmaven.infrastructure.security.secrets.engine import find_secrets
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from tests.eval.redaction_acceptance import command_texts
+from tests.eval.redaction_acceptance.styles import STYLES, apply
 from tests.wallclock.growth import assert_linear_growth
 
 pytestmark = pytest.mark.unit
@@ -443,3 +444,38 @@ def test_a_value_is_no_word_an_argument_parser_said():
     # is that word is a mark on the next pass, and hides nothing after it.
     assert _found("password=argument password:hunter2x") == ["argument", "hunter2x"]
     assert _found("error: argument --password: expected one argument") == []
+
+
+_PEM = "-----BEGIN PRIVATE " + "KEY-----\nMIIE\n-----END PRIVATE " + "KEY-----"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param('"\tpasswd="h""', id="doubled quote"),
+        pytest.param('"sudo \\"pass= \\")\\""', id="escaped quote never opened"),
+        pytest.param(f'pw:"{_PEM}"d', id="text glued to a key block's quote"),
+        pytest.param(f" {_PEM}\n  i\nn:\napiKey:\n  h", id="broken YAML past a block"),
+        pytest.param("token:>\rghp_a1e5F6g7H8i9J0k1L2m3", id="lone return past `>`"),
+        pytest.param("mysql $( -passwd d)", id="a flag the client has not"),
+    ],
+)
+def test_a_named_limit_of_the_second_pass(text):
+    """What is left of 201,000 random command texts (378, 0.19%): broken text
+    a second pass reads more in. No row and no local text is one. A case that
+    starts to pass is fixed: take it out."""
+    once = apply(
+        text,
+        [(s.start, s.end, s.type) for s in find_secrets(text)],
+        STYLES["placeholder"],
+    )
+    assert find_secrets(once)
+
+
+@pytest.mark.parametrize("lead", ["", "key: ", "key: |\n  ", "keys:\n- ", "note:\n"])
+@pytest.mark.parametrize(
+    "after", ["password:\n  {}\n", "password: {}\n", "\npassword:\n- {}\n"]
+)
+def test_a_key_past_a_whole_key_block_is_read_at_once(lead, after):
+    text = lead + _PEM + "\n" + after.format("Zx81Qq77vB")
+    assert "Zx81Qq77vB" in _found(text)
