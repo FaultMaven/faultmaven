@@ -408,7 +408,7 @@ pyjwt==2.15.1
     # via faultmaven (pyproject.toml)
 pylogrus==0.4.0
     # via faultmaven (pyproject.toml)
-pypdf==6.21.4
+pypdf==7.4.2
     # via faultmaven (pyproject.toml)
 pypika==0.51.1
     # via chromadb

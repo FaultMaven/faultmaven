@@ -305,6 +305,24 @@ async def test_corruption_pypdf_reports_as_a_limit_stays_file_corrupt(
     assert [m for m in _warnings(caplog) if "read as corruption" in m]
 
 
+async def test_a_limit_on_rebuilding_a_broken_xref_is_corruption(tmp_path, caplog):
+    """pypdf 7 bounds the rebuild it falls back to once the xref table cannot
+    be read: a broken file, which splitting would not help."""
+    path = _pdf(tmp_path, _stream(_TEXT))
+    path.write_bytes(re.sub(rb"\nxref\s+0 ", b"\nxref\n(x) ", path.read_bytes()))
+
+    with (
+        apply_configuration(maximum_declared_stream_length=100),
+        caplog.at_level(logging.WARNING),
+    ):
+        result = await DocumentPreprocessor().preprocess(
+            path, "application/pdf", conversion_id="conv_test", principal="u1"
+        )
+
+    assert result.error_code == ConversionErrorCode.FILE_CORRUPT
+    assert [m for m in _warnings(caplog) if "read as corruption" in m]
+
+
 @pytest.mark.parametrize(
     "name, body, content_type, code",
     [
