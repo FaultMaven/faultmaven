@@ -321,6 +321,7 @@ PLAN7: dict[str, Shape] = {
     "piped-passwords": (lambda n: "echo abcd --password-stdin" * n, 32),
     "setters": (lambda n: 'setPassword("' * n, 64),
     "directive-keys": (lambda n: "requirepass a%:\n" * n, 64),
+    "title-marks": (lambda n: "password: =" + "[password]" * n, 64),
     "queries": (lambda n: "sig=a&key=b&" * n, 64),
     "messages": (lambda n: "no such token: not found here now " * n, 32),
 }
@@ -409,6 +410,13 @@ def _best(fn: Callable[[str], object], text: str, reps: int = 3) -> float:
     return best
 
 
+def _charged(engine: Engine, text: str) -> int:
+    """What the text is charged; 0 when under what as many plain characters
+    are: only written marks, charged nothing, bring a text there."""
+    count = engine.steps(text)
+    return count if count >= engine.steps("a" * len(text)) else 0
+
+
 def _at_size(engine: Engine, fn: Callable[[int], str], small: int) -> str:
     """The shape where the cap matters: grown until it is charged a quarter of
     the cap, or is 1 MB long."""
@@ -424,8 +432,8 @@ def per_step(engine: Engine, shapes: dict[str, Shape]) -> dict:
     """Each shape's time per unit charged, against the realistic 1 MB texts'
     median (``large.py``): the counter bounds time only as far as this ratio
     does, so a shape's time at the cap is the cap's realistic time times its
-    ratio. A shape charged under one unit a character is mostly marks (charged
-    nothing): it is judged by time per MB. ``realistic`` is the other side: a
+    ratio. A shape charged less than plain characters are is mostly marks
+    (charged nothing): it is judged by time per MB. ``realistic`` is the other side: a
     class charged far more than its time would be withheld while cheap."""
     from tests.eval.redaction_acceptance import large
 
@@ -438,14 +446,14 @@ def per_step(engine: Engine, shapes: dict[str, Shape]) -> dict:
     out = {}
     for name, (fn, small) in shapes.items():
         text = _at_size(engine, fn, small)
-        count = engine.steps(text)
+        count, charged = engine.steps(text), _charged(engine, text)
         reps = 3 if count < engine.cap // 20 else 1
         seconds = _best(engine.find, text, reps)
-        if count >= len(text) and seconds / count * base > 8:
+        if charged and seconds / count * base > 8:
             seconds = min(seconds, _best(engine.find, text))  # near: again
         out[name] = (
             dict(ratio=round(seconds / count * base, 1))
-            if count >= len(text)
+            if charged
             else dict(uncharged_s_per_mb=round(seconds / len(text) * 1e6, 2))
         )
         times = min(engine.cap / max(count, 1), LIMIT_BYTES / len(text))
@@ -493,7 +501,7 @@ VOCABULARY = (
     "|<!--|-->|<![CDATA[|]]>|CREATE USER a |ALTER USER a\n|IDENTIFIED BY |PASSWORD |$$|$t$"
     "|'x'|;|UPDATE t SET |WHERE |SELECT |FROM |INSERT INTO |GRANT ALL TO a |,|(|)"
     '|setenv("TOKEN", "|name: |value: |name=password |value=|x|abc|1|#| #|: |=|=>|:='
-    "|>\n|&a |!t |${|$(|{{|}}|://u:p@h|[REDACTED]|<redacted>|\\|\\n|\t|\r\n|?password="
+    "|>\n|&a |!t |${|$(|{{|}}|://u:p@h|[REDACTED]|<redacted>|[password]|\\|\\n|\t|\r\n|?password="
     "|&token=|api key|credentials|secrets:\n|kind: Secret\n|data:\n|key|Bearer "
     '|Authorization: |&x1 |!w2 |name=token |value=v |[x]|<e name="password"| value="x"/>'
     '|<p name="db.secret">|</p>|<add password=|<a |/>|\'a: b\'|\'{"a": "b"}\'|{{ x }}'
@@ -527,18 +535,12 @@ def composed(seed: int, size: int) -> str:
     return head + body + tail
 
 
-def _charged(engine: Engine, text: str) -> int:
-    """What the text is charged; 0 when under a unit a character (marks)."""
-    count = engine.steps(text)
-    return count if count >= len(text) else 0
-
-
 def search(engine: Engine, seeds: range) -> dict:
     """Random compositions (``composed``): the shapes above are past findings,
     and this looks for the next one. Each is timed at two sizes; those that
     grew most are judged by ``measure_growth``, and the dearest per unit
-    charged is reported against the realistic time (a text charged under a
-    unit a character is mostly marks: reported per MB, as ``per_step``)."""
+    charged is reported against the realistic time (one that is mostly marks,
+    ``_charged``, per MB, as ``per_step``)."""
     from tests.eval.redaction_acceptance import large
     from tests.wallclock.growth import measure_growth
 
@@ -580,7 +582,7 @@ def main(argv: list[str] | None = None) -> int:
         metavar="CEILING",
         help="also judge time per step: fail a shape over CEILING times the "
         "realistic texts' (an engine that reports steps), or a text it "
-        "charges under a step a character over UNCHARGED_S_PER_MB",
+        "charges less than plain characters over UNCHARGED_S_PER_MB",
     )
     ap.add_argument(
         "--at-cap",

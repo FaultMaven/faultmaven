@@ -1467,6 +1467,8 @@ def _code(
     src: str, key: str, bare: bool, typed: bool = True
 ) -> Optional[list[tuple[int, int]]]:
     """The literals of a plain scalar written in code, or None (``code``)."""
+    if src[:1] not in code.FIRST and src[:1] not in ("'", '"'):
+        return None
     after = code.typed(src, 0, len(src)) if typed else None
     if after is not None and (after >= len(src) or src[after - 1] not in "= \t"):
         return []

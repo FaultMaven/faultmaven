@@ -302,7 +302,7 @@ def test_held_spans_are_added_where_they_stand():
 
 B6_SHAPES = (
     "cmd-joined-flags cmd-joined-pairs cmd-glued-dashes code-calls"
-    " code-closed-calls code-last-calls command-outputs directive-keys"
+    " code-closed-calls code-last-calls command-outputs directive-keys title-marks"
     " code-alternatives code-arguments mask-runs said-words said-from-to"
     " cookie-pairs table-rows table-rows-ruled netrc-lines piped-passwords"
     " setters queries messages"

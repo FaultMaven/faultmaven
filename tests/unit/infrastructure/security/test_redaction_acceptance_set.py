@@ -82,7 +82,7 @@ _PUBLIC = re.compile(
     r"external-secrets\.io|medium\.com|mongodb\.net|sentry\.io|openai\.com|anthropic\.com|"
     r"sendgrid\.net|stripe\.com|npmjs\.org|pypi\.org|acme\.(?:io|com)|java\.io|javax\.net|"
     r"grafana\.com|prometheus\.io|helm\.sh|azurecr\.io|cloudflare\.com|atlassian\.net|"
-    r"herokuapp\.com|azure\.com|windows\.net|faultmaven\.ai|datadoghq\.eu|sqlalche\.me)$"
+    r"herokuapp\.com|azure\.(?:com|net)|windows\.net|office\.com|faultmaven\.ai|datadoghq\.eu|sqlalche\.me)$"
 )
 
 
