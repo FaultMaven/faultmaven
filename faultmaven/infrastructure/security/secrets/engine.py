@@ -625,6 +625,8 @@ class _Pass:
                 for priority in sorted(by_run.get(run, ())):
                     reader = self.readers[priority]
                     piece = text[a:b] if piece is None else piece
+                    if reader.holds and reader.holds not in piece:
+                        continue
                     for m in clock.each(reader.regex.finditer(piece)):
                         s, e = reader.extent(m)
                         if s < e:

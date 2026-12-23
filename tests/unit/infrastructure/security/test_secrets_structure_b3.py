@@ -346,7 +346,13 @@ def test_a_key_after_a_shape_in_a_lent_string_is_read():
 
 
 @pytest.mark.parametrize(
-    "shape", ["yaml-error-every-line", "json-false-starts", "json-descent-run"]
+    "shape",
+    [
+        "yaml-error-every-line",
+        "json-false-starts",
+        "json-descent-run",
+        "json-stops-on-one-line",
+    ],
 )
 def test_the_hostile_structure_shapes_grow_linearly(shape):
     fn, small = PLAN7[shape]

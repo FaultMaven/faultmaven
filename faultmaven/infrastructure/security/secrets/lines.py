@@ -385,6 +385,9 @@ _ITEM = re.compile(
     r"""("(?:[^"\\\n]|\\.)*+"|'[^'\n]*+'|[^\s"',\[{#][^\s,]*+)(?:[ \t]*+,)?[ \t\r]*+$"""
 )
 
+#: Such a line holding one plain word.
+_LONE = re.compile(r"""[ \t]*+(?:-[ \t]++)?(["']?)[A-Za-z][\w-]*+\1,?[ \t\r]*+""")
+
 
 def _string_at(text: str, v: int, b: int) -> Optional[re.Match]:
     """The string that opens at ``v`` and closes before ``b``, its quotes
@@ -986,9 +989,23 @@ class Lines:
                 return
         n = len(self.spans)
         self._ahead = False
+        if memo and _LONE.fullmatch(key) is not None and self._lone(a, b, limit):
+            return
         self._read_line(a, b, limit)
         if memo and not self._ahead and len(self._memo) < MEMO_LINES:
             self._memo[key] = [(x - a, y - a, kind) for x, y, kind in self.spans[n:]]
+
+    def _lone(self, a: int, b: int, limit: int) -> bool:
+        """Whether the line is a client's name alone, an element of a list
+        written one a line: it holds no value, but its list may (``_items_run``),
+        and that is read."""
+        if not self._commanded(a, b):
+            return False
+        self._line = (a, b)
+        self._run_ends, self._run_starts = [], []
+        self._synced, self._read_starts, self._read_ends = len(self.spans), [], []
+        self._items_run(a, b, a + _prefix(self.text, a, b), limit)
+        return True
 
     def _read_line(self, a: int, b: int, limit: int) -> None:
         text = self.text
@@ -1274,7 +1291,10 @@ class Lines:
         or `"mysql",`), from this line on, as a command's words."""
         text = self.text
         first = _ITEM.match(text, lo, b)
-        if a < self._items_to or first is None:
+        if first is None:
+            return
+        self._ahead = True  # what it gives is its list's to say
+        if a < self._items_to:
             return
         if commands.logs_in(first.group(2)):
             # The client it logs in to, no trigger itself, is above it.
@@ -1284,7 +1304,7 @@ class Lines:
                 if m is None or m.group(1) != first.group(1):
                     break
                 a = top
-        self._ahead, items = True, []
+        items = []
         for la, lb, nlo in self._below(a, limit):
             m = _ITEM.match(text, nlo, lb)
             if m is None or m.group(1) != first.group(1):

@@ -296,6 +296,7 @@ _SIMPLE = {
     "N": "\x85", "_": "\xa0", "L": "\u2028", "P": "\u2029", "\t": "\t",
 }  # fmt: skip
 _HEX = {"x": 2, "u": 4, "U": 8}
+_SLASHES = re.compile(r"\\++")
 
 
 def decode(raw: str) -> Optional[tuple[str, list[int]]]:
@@ -314,6 +315,12 @@ def decode(raw: str) -> Optional[tuple[str, list[int]]]:
         if j == n:
             break
         c = raw[j + 1 : j + 2]
+        if c == "\\":  # a run of them: a pair each, at once
+            pairs = (_SLASHES.match(raw, j).end() - j) // 2  # type: ignore[union-attr]
+            i = j + 2 * pairs
+            out.append("\\" * pairs)
+            offs.extend(range(j, i, 2))
+            continue
         if c in _SIMPLE and c:
             out.append(_SIMPLE[c])
             i = j + 2
@@ -672,6 +679,8 @@ class Regions:
         #: Rule 3a's reads of line ranges, kept (``_values``): per range, its
         #: spans, their starts and the furthest end so far.
         self._reads: dict[tuple[int, int], tuple[Spans, list[int], list[int]]] = {}
+        #: Whether a shape's trigger stands in a range (``_values_at``).
+        self._shapes: dict[tuple[int, int], bool] = {}
         #: A lent scalar's spans by its content, which is all they depend on
         #: (``_Walker.lend``): a document repeats few values.
         self.lent: dict[str, Spans] = {}
@@ -733,6 +742,17 @@ class Regions:
         """``lines.may_read`` of the stand-in's ``[a, b)``: every trigger
         word's every place in it is found once; one a stood-in value meets is
         not counted (its run of ``1`` holds none)."""
+        starts, ends = self._places()
+        i = bisect.bisect_left(starts, a)
+        while i < len(starts) and starts[i] < b:
+            if ends[i] <= b and not (self.stood and self.holds(starts[i], ends[i])):
+                return True
+            i += 1
+        return False
+
+    def _places(self) -> tuple[list[int], list[int]]:
+        """Where each trigger word of the line reader's starts and ends in
+        the stand-in, in order: found once."""
         if self._occ is None:
             low = keys.lower(self.stand)
             occ = []
@@ -744,13 +764,7 @@ class Regions:
                     at = low.find(w, at + 1)
             occ.sort()
             self._occ = [x for x, _ in occ], [y for _, y in occ]
-        starts, ends = self._occ
-        i = bisect.bisect_left(starts, a)
-        while i < len(starts) and starts[i] < b:
-            if ends[i] <= b and not (self.stood and self.holds(starts[i], ends[i])):
-                return True
-            i += 1
-        return False
+        return self._occ
 
     def _yields(self, a: int, b: int) -> bool:
         """Whether a region in ``[a, b)`` can yield a span (q5): only under a
@@ -880,7 +894,7 @@ class Regions:
                 if opens:
                     at = self._flow(k, at)
                 continue
-            got = None
+            got, failed = None, 0
             if starts and not self._mark_opens(start):
                 scanner.reach, parsed = i + 1, len(scanner.done)
                 try:
@@ -889,6 +903,7 @@ class Regions:
                         got, scanner = self._scan(start, hi, 4 * scanner.hi)
                     if got is None:
                         got, scanner = self._json_stood_in(start, scanner, whole)
+                        failed = scanner.base + scanner.reach - 1
                 except _Deep as deep:
                     # The values parsed before the deep one are read; the
                     # search goes on past it, so no character is in more than
@@ -903,7 +918,7 @@ class Regions:
                         at = self._flow(k, at)
                     continue
             if got is None or not _worth(got[0]):
-                at = self._flow(k, start + 1) if opens else start + 1
+                at = self._flow(k, start + 1, failed) if opens else start + 1
                 if at >= scanner.base + scanner.hi:
                     scanner = self._scanner(at, whole)
                 continue
@@ -1016,7 +1031,33 @@ class Regions:
         j = _WS.match(self.stand, start + 1).end()  # type: ignore[union-attr]
         return j < len(self.stand) and self.holds(j, j + 1)
 
-    def _flow(self, k: int, at: int) -> int:
+    def _line_stood_in(self, k: int, stop: int) -> int:
+        """Rule 3a for line ``k``, a JSON document but for one string that a
+        value holding ``stop``, the character after it, broke (a quote in a
+        URL's password): that value is stood in and the line read as JSON, by
+        one scan where YAML takes two parses. YAML gives the same where it
+        reads the line, and refuses some (a tab before it, a `}` after the
+        quote). Where the line ends, or 0: nothing is stood in."""
+        a, b = self.lines[k]
+        if not a < stop < b or self.stand[stop - 1] != '"' or not self._yields(a, b):
+            return 0
+        new = self._values_at(a, b, [stop])
+        if not new or any(x < stop >= y for x, y, _ in self._flat_read(a, b)[0]):
+            return 0
+        start = _LEAD.match(self.stand, a).end()  # type: ignore[union-attr]
+        shown = self.shown(a, b, tuple((x, y) for x, y, _ in new))
+        scanner = _Json(shown, a, b - a, b)
+        try:
+            got = scanner.value(start - a, 0)
+        except _Deep:
+            return 0
+        if got is None or shown[got[1] :].strip(" \t\r"):
+            return 0
+        self._stand_in(new)
+        self._json_region(start, b, [got[0]])
+        return b
+
+    def _flow(self, k: int, at: int, stop: int = 0) -> int:
         """Line ``k`` opens with a flow collection that is no JSON region:
         it is composed as one-line YAML when it may hold a key or a string
         (``_FLOW_WORTH``; a list of plain words, a TOML or INI section,
@@ -1026,6 +1067,8 @@ class Regions:
         search goes on."""
         lines, stand = self.lines, self.stand
         a, b = lines[k]
+        if stop and (end := self._line_stood_in(k, stop)):
+            return end
         # A line that cannot yield alone may still open a collection that
         # can: it is tried over its lines.
         if _FLOW_WORTH.search(stand, a, b) and not self._yaml(k, k + 1, idle=[k]):
@@ -1205,7 +1248,21 @@ class Regions:
 
     def _values_at(self, lo: int, hi: int, at: list[int]) -> Spans:
         """Those holding a position of ``at`` (``start <= p < end``), found
-        by a bisect: most stops are held by none."""
+        by a bisect: most stops are held by none. With no shape in the range
+        and no trigger word before the last of ``at``, none is, and nothing is
+        read: every value of the line reader's starts after a word that names
+        it."""
+        if (lo, hi) not in self._reads:
+            words, _ = self._places()
+            i = bisect.bisect_left(words, lo)
+            if i == len(words) or words[i] >= max(at, default=lo):
+                # Asked once a range: many brackets of one line may stop.
+                shaped = self._shapes.get((lo, hi))
+                if shaped is None:
+                    shaped = self.shaped(self.text[lo:hi])
+                    self._shapes[(lo, hi)] = shaped
+                if not shaped:
+                    return []
         found, starts, reach = self._flat_read(lo, hi)
         if len(at) == 1:
             i = bisect.bisect_right(starts, at[0]) - 1
@@ -1621,7 +1678,16 @@ class _Walker:
             if isinstance(node, Mapping):
                 self.walk(node)
                 return
-            for item in node.items:
+            text, runs = self.r.text, self.r.runs
+            for item in clock.each(node.items):
+                if type(item) is Scalar and item.style == "plain" and not names:
+                    src = text[item.start : item.end]
+                    if src.isalnum() and self._with_property(item, info) is item:
+                        # One word: no mark, quote, comment or join in it.
+                        if not values.exempt(src, count=info.count):
+                            for a, b in runs(item.start, item.end):
+                                self.spans.append((a, b, info.type))
+                        continue
                 if (
                     names
                     and isinstance(item, Scalar)

@@ -174,6 +174,8 @@ PLAN7: dict[str, Shape] = {
     "rule3a-json-backslash-lines": (lambda n: "a [1,\\ b\n" * n, 64),
     "rule3a-json-pair-lines": (lambda n: ('\\"token\\":[1,' * 50 + "\n") * n, 4),
     "ln-unclosed-lists": (lambda n: "password: [" * n + "\n", 64),
+    # Many brackets of one line stop a scan where nothing can yield.
+    "json-stops-on-one-line": (lambda n: "[1,\\ b " * n + "\n", 64),
     "ln-open-tags": (lambda n: "<password>" * n + "\n", 64),
     "ln-open-quotes": (lambda n: 'password: "' * n + "\n", 64),
     "ln-glued-keys": (lambda n: "x.password:" * n + "\n", 64),

@@ -192,3 +192,92 @@ ASKED_ONCE = {
 @pytest.mark.parametrize("text, held", ASKED_ONCE.values(), ids=ASKED_ONCE)
 def test_what_is_asked_once_of_a_line_is_right_for_each_value(text, held):
     assert [text[s.start : s.end] for s in find_secrets(text)] == held
+
+
+#: One JSON line each, broken by a quote in a URL's password: the value is
+#: stood in and the rest of the line is read (rule 3a).
+BROKEN_LINES = {
+    "a command after it": (
+        '{"d": "postgres://u:p"s@h/db", "e": "mysql -pX9q"}',
+        ['p"s', "X9q"],
+    ),
+    "a key after it": (
+        '{"d": "postgres://u:p"s@h/db", "password": "a, b"}',
+        ['p"s', "a, b"],
+    ),
+    "a second broken one after it": (
+        '{"d": "http://u:p"s@h", "e": "http://u:q"r@h", "token": "x7Qp"}',
+        ['p"s', 'q"r', "x7Qp"],
+    ),
+    # Two YAML refuses, whatever is stood in.
+    "a tab before it": (
+        '\t{"d": "postgres://u:p"s@h/db", "e": "mysql -pX9q"}',
+        ['p"s', "X9q"],
+    ),
+    "a brace after the quote": (
+        '{"log": ["https://u:p"}@h/", 1], "e": "mysql -pX9q"}',
+        ['p"}', "X9q"],
+    ),
+    "a key past the document": (
+        '{"d": "http://u:p"s@h"} token: x7Qp',
+        ['p"s', "x7Qp"],
+    ),
+    # A limit (B6): with a sign past it the line is no document, and a
+    # command in one of its strings is not read.
+    "a sign past the document": (
+        '{"d":"redis://:p"s@h","e":"mysql -pX9q"};',
+        ['p"s'],
+    ),
+}
+
+
+@pytest.mark.parametrize("text, held", BROKEN_LINES.values(), ids=BROKEN_LINES)
+def test_a_json_line_a_secret_broke_is_read_past_it(text, held):
+    assert _values(text) == held
+
+
+#: What a shorter way to an answer has to leave as it was.
+SHORTER = {
+    "a shape where a parse failed, a pair after it": (
+        '{k: "redis://:"x7Qp@h","value":hv9Zq2,"name":password}',
+        ['"x7Qp', "hv9Zq2"],
+    ),
+    "a key before the place a parse failed": (
+        "password: [x7Qp\n hv9Zq2",
+        ["[x7Qp", "hv9Zq2"],
+    ),
+    "a client's name, then its flag": ('"mysql",\n"-pX9q",\n', ["X9q"]),
+    "a client's name alone, twice": ('"mysql",\n[\n"mysql",\n"-pX9q",\n', ["X9q"]),
+    "a word joined to a command": ("mysql --password \\\ndocker\n", ["docker"]),
+    "a client's name joined to a flag": ('mysql -p\\\n"mysql"', ["mysql"]),
+    "a list's words": ("password: [12, null, 9Xq2z, x7Qp]", ["12", "9Xq2z", "x7Qp"]),
+    "a list's word after a property": ("password: [ !6x7Qp a]", ["!6x7Qp a"]),
+    "a list's word that joins a line": ("token: [\\\n ,]\n", []),
+    "a list's counts": ("input_token: [4096, 8192]", []),
+    "a list of names": ("secrets: [abc, regcred]", []),
+}
+
+
+@pytest.mark.parametrize("text, held", SHORTER.values(), ids=SHORTER)
+def test_a_shorter_way_gives_the_same_values(text, held):
+    assert _values(text) == held
+
+
+@pytest.mark.parametrize("item", ['"{}",', "'{}',", "- {}", '- "{}"'])
+@pytest.mark.parametrize("client", ["mysql", "/usr/bin/mysql"])
+def test_a_line_inside_one_list_starts_another(item, client):
+    # The same line, inside a list with no secret first: it was kept as one
+    # that gives nothing, and the list it starts was not read.
+    lists = ["curl", client, "-e"], [client, "-px7Qp"]
+    text = "\nother\n".join("\n".join(map(item.format, words)) for words in lists)
+    assert _values(text) == ["x7Qp"]
+
+
+@pytest.mark.parametrize("slashes", range(1, 9))
+def test_a_run_of_backslashes_decodes_pair_by_pair(slashes):
+    raw = "a" + "\\" * slashes + "nb"
+    pairs, odd = divmod(slashes, 2)
+    text = "a" + "\\" * pairs + ("\nb" if odd else "nb")
+    # Each character's place: the `a`, a pair each, then the `n` and the `b`.
+    places = [0, *range(1, 2 * pairs + 1, 2), 2 * pairs + 1, len(raw) - 1]
+    assert structure.decode(raw) == (text, places + [len(raw)])
