@@ -79,7 +79,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from itertools import accumulate
-from typing import Callable, Optional, Union
+from typing import Callable, Collection, Optional, Union
 
 import yaml
 
@@ -160,6 +160,12 @@ JSON_START = re.compile(
     r'\{(?=[ \t\r\n]*+["}])|(?<![\w\])])\[(?=[ \t\r\n]*+["{\[\]0-9tfn-])'
 )
 _BRACKET = re.compile(r"[\[{]")
+#: The same, less a `[` that opens neither JSON nor a line's flow collection.
+#: One with only blanks after it may: a search ends with its lines, and what the
+#: bracket holds may be on the next.
+_MAY_START = re.compile(
+    r"(?m:^[ \t]*+\[)|\{" r'|(?<![\w\])])\[(?=[ \t\r\n]*+(?:["{\[\]0-9tfn-]|\Z))'
+)
 #: An empty YAML value's line going on in `#` glued to a non-blank.
 _GLUED_HASH = re.compile(r"[ \t]++#([^ \t\r\n][^\n]*?)[ \t\r]*+(?=\n|$)")
 _LEAD = re.compile(r"[ \t]*+")
@@ -642,8 +648,11 @@ class Regions:
         descend: Descend,
         flat: Flat,
         shaped: Callable[[str], bool],
+        here: Optional[Collection[str]] = None,
     ) -> None:
         self.text, self.index = text, index
+        #: The engine's trigger words in the text (None: not looked for).
+        self.here = here
         self.stand = _UNREADABLE.sub("_", stand)
         self.depth, self.descend, self.flat = depth, descend, flat
         self.shaped = shaped
@@ -716,7 +725,7 @@ class Regions:
         if self.commands is None:
             text = self.text
             low = keys.lower(text)
-            names = commands.names_in(low)
+            names = commands.names_in(low, self.here)
             self.commands = commands.commanded(text, low, [(0, len(text))], names)
         return self.commands
 
@@ -727,7 +736,8 @@ class Regions:
         if self._occ is None:
             low = keys.lower(self.stand)
             occ = []
-            for w in _LEND_WORDS:
+            words = _LEND_WORDS if self.here is None else self.here
+            for w in _LEND_SET.intersection(words):
                 n, at = len(w), low.find(w)
                 while at >= 0:
                     occ.append((at, at + n))
@@ -848,7 +858,10 @@ class Regions:
                     continue
             starts = JSON_START.match(scanner.s, i) is not None
             if not starts and not opens and scanner.s[i] == "[":
-                at = start + 1  # it opens neither JSON nor a flow line
+                # It opens neither JSON nor a flow line; on to the next that
+                # may, past those that do not either.
+                m = _MAY_START.search(scanner.s, i + 1, until - base)
+                at = until if m is None else base + m.end() - 1
                 continue
             dead = None if opens else _DEAD_LIST.match(scanner.s, i, scanner.hi - 1)
             if dead is not None:
@@ -1374,6 +1387,7 @@ def _indent(text: str, a: int, b: int) -> int:
 
 #: The line reader's trigger words (``Regions.may_read``).
 _LEND_WORDS = keys.TRIGGER_WORDS + line_reader.EXTRA_TRIGGERS + commands.TRIGGERS
+_LEND_SET = frozenset(_LEND_WORDS)
 
 
 #: Where a YAML comment may start: `#` at a line start, after a blank, or (as

@@ -406,7 +406,7 @@ class _Pass:
         # own does not matter: no line is read.
         if regions and ("\\" in text or not self.here.isdisjoint(LINE.trigger)):
             self._structure()
-        self.lines = lines.Lines(self.view, self.blocked, atoms, self.memo)
+        self.lines = lines.Lines(self.view, self.blocked, atoms, self.memo, self.here)
         self.lines.before = self.found
         self.lines.upto = self.upto
         self._read()
@@ -422,8 +422,7 @@ class _Pass:
         triggered = self._triggered(0, self.upto)
         if commands.JOIN.search(self.view) is not None:
             self._joined(triggered)
-        for r in sorted(triggered):
-            clock.check()
+        for r in clock.each(sorted(triggered)):
             hits = triggered[r]
             start, end = records[r]
             if carry:
@@ -518,6 +517,7 @@ class _Pass:
             self._descend,
             self._flat,
             _shaped,
+            self.here,
         )
         clock.check()
         regions.read(self.upto)
@@ -558,7 +558,7 @@ class _Pass:
             # One line with no shape in it: the line reader's alone.
             if here.isdisjoint(LINE.trigger):
                 return []
-            alone = lines.Lines(content, [], [], self.memo)
+            alone = lines.Lines(content, [], [], self.memo, here)
             alone.read(0, len(content))
             return alone.spans
         one = _Pass(content, atoms, self.depth + 1, True, False, self.memo, among=here)
@@ -665,6 +665,18 @@ class _Pass:
             asked = sorted({i for w in here for i in _WANTS[w]}.union(_ASKED))
         for priority in asked:
             reader = self.readers[priority]
+            if reader.window == "line" and not atoms:
+                # It reads whole records: which ones hold a word is all it asks.
+                held = set()
+                for literal in here.intersection(reader.trigger):
+                    at = low.find(literal, lo, hi)
+                    while at != -1:
+                        r = bisect.bisect_right(starts, at) - 1
+                        held.add(r)
+                        at = low.find(literal, records[r][1], hi)
+                for r in held:
+                    triggered.setdefault(r, []).append((priority, []))
+                continue
             hit: dict[int, set[tuple[int, int]]] = {}
             if isinstance(reader.trigger, tuple):
                 for literal in here.intersection(reader.trigger):

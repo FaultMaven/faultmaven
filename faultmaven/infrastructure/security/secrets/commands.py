@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Optional
+from typing import TYPE_CHECKING, Callable, Collection, Iterable, Iterator, Optional
 
 from faultmaven.infrastructure.security.secrets import clock, keys, values
 from faultmaven.infrastructure.security.secrets.keys import key_info
@@ -238,9 +238,14 @@ _HAS_WORD = re.compile(r"\w")
 _MARKED = re.compile(r"\0|[^\0]++")
 
 
-def names_in(low: str) -> tuple[str, ...]:
-    """The words that name a client in the lower-cased text."""
-    return tuple(w for w in _NAMED if w in low)
+def names_in(low: str, here: Optional[Collection[str]] = None) -> tuple[str, ...]:
+    """The words that name a client in the lower-cased text (``here``: every
+    one of the engine's trigger words in it, when they were looked for)."""
+    if here is None:
+        return tuple(w for w in _NAMED if w in low)
+    return tuple(w for w in TRIGGERS if w in here) + tuple(
+        w for w in _NAMED[len(TRIGGERS) :] if w in low
+    )
 
 
 def spots(text: str, low: str, names: tuple[str, ...]) -> list[int]:
@@ -335,7 +340,10 @@ def flag_info(flag: str) -> Optional[keys.Key]:
 
 
 def may_lead(text: str, a: int, b: int) -> bool:
-    """Whether the line may hold a command line's first word."""
+    """Whether the line may hold a command line's first word, and another
+    after it: one plain word is a line no word of which bounds a value."""
+    if _ONE_WORD.fullmatch(text, a, b) is not None:
+        return False
     return _FIRST.search(text, a, b) is not None
 
 
@@ -840,6 +848,8 @@ _PLAIN = re.compile(r"(?:[^\s\"'`\\$;|&<>(){]++|\\(?=[^\s\"'`\\$;|&<>(){]))++")
 #: What may follow a string's closing quote: what may follow a value, and what
 #: ends a shell word.
 FOLLOW = re.compile(r"""[ \t,;)\]}"'`<>|&\\]|:(?=[ \t]|$)|$""", re.MULTILINE)
+#: A line of one such word.
+_ONE_WORD = re.compile(rf"[ \t]*+{_PLAIN.pattern}")
 _PLACEHOLDER = re.compile(r"<[A-Za-z][\w\-]*+>")
 _ENDS = frozenset(";|&\n")
 #: A run of them: one end (`&>` and `&&>` keep their redirection).

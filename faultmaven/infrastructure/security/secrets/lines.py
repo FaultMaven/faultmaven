@@ -72,7 +72,7 @@ from __future__ import annotations
 import bisect
 import re
 from dataclasses import dataclass
-from typing import Callable, Iterator, Optional
+from typing import Callable, Collection, Iterator, Optional
 
 from faultmaven.infrastructure.security.secrets import (
     clock,
@@ -138,6 +138,9 @@ URL_TYPES = frozenset(("DATABASE_URL", "CREDENTIAL_URL"))
 #: A run of one quote, and what stands before one that opens a string.
 _QUOTE_RUN = re.compile(r"""(["'])\1*+""")
 _STRING_START = frozenset(" \t=:([{,;|&\"'`")
+#: What may end a value inside its line, besides a key and a region: a quote or
+#: what escapes one, a comment, a closing bracket.
+_SIGN = re.compile(r"""["'`\\#\]}]""")
 #: What may follow a quoted value's close quote.
 _FOLLOW = re.compile(r"""[ \t,;)\]}"'`]|:(?=[ \t]|$)|$""")
 _COMMENT = re.compile(r"[ \t]#")
@@ -194,9 +197,6 @@ PREFIX = re.compile(
 _LEAD = re.compile(r"[ \t]*+(?:-[ \t]++)?")
 _BLANKS = re.compile(r"[ \t]*+")
 _DASHES = re.compile(r"(?:-(?:[ \t]++|$))*+")
-#: What only opens a collection, to its line's end: its content is on the
-#: lines after it, so it is no value.
-_ONLY_OPENS = re.compile(r"[\[{][\[{ \t]*+\r?$", re.MULTILINE)
 _BARE = re.compile(r"[ \t]*+[^\s]++[ \t\r]*+$")
 NAME_KEYS = ("name",)
 #: What makes a line worth a full read besides a keyed trigger
@@ -461,6 +461,8 @@ class _Row:
         "_tags",
         "_quote_runs",
         "_strings",
+        "_opens_from",
+        "_closer",
     )
 
     def __init__(self, text: str, a: int, b: int) -> None:
@@ -478,6 +480,8 @@ class _Row:
         #: before it.
         self._quote_runs: Optional[list[tuple[int, int]]] = None
         self._strings: list[str] = [""]
+        self._opens_from = -1
+        self._closer: Optional[int] = None
 
     def string_at(self, k: int, held: Callable[[int], bool]) -> str:
         """The quote of the string ``k`` stands in (none: ""). A quote opens
@@ -549,6 +553,25 @@ class _Row:
             self._closes = out
         return self._closes
 
+    @property
+    def opens_from(self) -> int:
+        """Where the brackets and blanks the line ends in start: a value that
+        opens from there on holds nothing else."""
+        if self._opens_from < 0:
+            line = self.text[self.a : self.b]
+            line = line[:-1] if line.endswith("\r") else line
+            self._opens_from = self.a + len(line.rstrip("[{ \t"))
+        return self._opens_from
+
+    @property
+    def closer(self) -> int:
+        """Where the line's last `]` or `}` is (none: -1): no bracket is
+        closed past it."""
+        if self._closer is None:
+            text, a, b = self.text, self.a, self.b
+            self._closer = max(text.rfind("]", a, b), text.rfind("}", a, b))
+        return self._closer
+
     def _openers(self) -> tuple[int, int]:
         """Where the line's first `[` and its first `{` are (none: -1)."""
         if self._firsts is None:
@@ -560,7 +583,7 @@ class _Row:
         """Where the innermost `[` or `{` open at ``v`` closes, if it does.
         A bracket a value read before ``v`` holds opens and closes nothing,
         as on the next pass."""
-        if all(k < 0 or k >= v for k in self._openers()):
+        if self.closer < v or all(k < 0 or k >= v for k in self._openers()):
             return None
         if self._after is None:
             at = [m.start() for m in _BRACKET_CHAR.finditer(self.text, self.a, self.b)]
@@ -709,6 +732,10 @@ class Lines:
     _element: Optional[_Element] = None
     _tag_at = 0
     _unquoted = (0, 0)  # a line no quote opens a string on
+    #: A line none of ``_SIGN`` is on: no string, comment or bracket ends a
+    #: value there, and no value asks.
+    _bare = (0, 0)
+    _signed = (0, -1)  # where the last of them was looked for from, and found
     _synced = 0  # the spans ``_read_here`` has merged
     _ahead = False  # this line's read looked past it
     _lowered: Optional[str] = None  # ``keys.lower(text)``, once
@@ -734,8 +761,11 @@ class Lines:
         blocked: list[tuple[int, int]],
         atoms: Optional[list[tuple[int, int]]] = None,
         memo: Optional[dict[str, list[tuple[int, int, str]]]] = None,
+        here: Optional[Collection[str]] = None,
     ) -> None:
         self.text = text
+        #: The engine's trigger words in the text, if it looked for them.
+        self.here = here
         self.blocked = blocked
         self.starts = [a for a, _ in blocked]
         self.index = marks.AtomIndex(blocked)
@@ -942,7 +972,9 @@ class Lines:
         for _, y, _ in self.spans[self._reached :]:
             self._reach = max(self._reach, y)
         self._reached = len(self.spans)
-        joined = self._continues(a) or self._continues(b + 1)
+        joined = self._joins is not False and (
+            self._continues(a) or self._continues(b + 1)
+        )
         memo = not (self.edges or joined) and self._reach <= a
         memo = memo and not self._blocked(a, b)
         if memo:
@@ -992,8 +1024,13 @@ class Lines:
             self._lists(a, b)
             self._items_run(a, b, lo, limit)
             shell.hold(above + self._shaped_spans(a, b))
-        for p in pairs:
-            clock.check()
+        since, sign = self._signed
+        if not since <= a <= sign:  # the first of them from ``a`` on, kept
+            m = _SIGN.search(text, a)
+            sign = len(text) if m is None else m.start()
+            self._signed = a, sign
+        self._bare = (a, b) if sign >= b else (0, 0)
+        for p in clock.each(pairs):
             start = p.key_start
             if shell is not None:
                 shell.advance(start, b)
@@ -1136,7 +1173,7 @@ class Lines:
         outside every mark and region."""
         text, low = self.text, self._low()
         if self._clients is None:
-            self._clients = commands.names_in(low)
+            self._clients = commands.names_in(low, self.here)
             self._spots = commands.spots(text, low, self._clients)
         shaped = self._shaped_spans(a, b)
         if shaped:
@@ -1362,7 +1399,9 @@ class Lines:
         # parser reads it: read beside the pairs inside it, whose values it
         # ends (``_extent``).
         runs = []
-        for m in clock.each(_YAML_RUN.finditer(text, a, b)):
+        yaml = text.find(": ", a, b) >= 0 or text.find(":\t", a, b) >= 0
+        yaml = yaml or text.endswith(":", a, b)
+        for m in clock.each(_YAML_RUN.finditer(text, a, b)) if yaml else ():
             if _INNER_SEP.search(text, m.start(), m.end(1)) is None:
                 continue
             if self._blocked(m.start(), m.end(1)):
@@ -1501,8 +1540,9 @@ class Lines:
         if c == "#" and p.sep == ":" and text[v - 1] in " \t":
             v += 1  # `key: #x9`: the text after YAML's comment mark is the value
             c = text[v]
-        if c in "[{" and not p.query:
-            close = self._brackets(v).closes.get(v)
+        if c in "[{" and not p.query and not self._bare[0] <= v < self._bare[1]:
+            row = self._brackets(v)
+            close = row.closes.get(v) if row.closer > v else None
             if close is not None and close > b:
                 close = None
             # Closed, with nothing glued after it: `[FILTERED]Hunter2` is one
@@ -1569,7 +1609,9 @@ class Lines:
         if v >= b:
             return None  # `name=` at the end of the text
         quote = ""
-        if key_start > 0:
+        x, y = self._bare
+        bare = x <= key_start and b <= y
+        if key_start > 0 and not bare:
             x, y = self._unquoted
             if not x <= key_start < y or text[key_start - 1] in "\"'`":
                 quote = self._string_of(key_start)
@@ -1639,26 +1681,27 @@ class Lines:
         j = bisect.bisect_right(key_starts, v if unit == v else max(v, unit - 1))
         if j < len(key_starts):
             end = min(end, key_starts[j])
-        since, sharp = self._sharp
-        if not since <= v <= sharp:  # the first `#` from ``v`` on, kept
-            sharp = text.find("#", v)
-            sharp = len(text) if sharp < 0 else sharp
-            self._sharp = v, sharp
-        if sharp < end:
-            since, comment = self._comment
-            if not since <= v <= comment:  # the first comment, kept too
-                c = _COMMENT.search(text, v)
-                comment = len(text) if c is None else c.start()
-                self._comment = v, comment
-            end = min(end, comment)
         if self.owned:
             end = min(end, self._owned_after(v))
-        # A bracket opened before the value on the line closes it: the value
-        # of `{password: x}` ends at the `}`; an unopened closer is the
-        # value's (`Xy7)pQ9zz`).
-        close = self._brackets(v).enclosing(v, self._read_here)
-        if close is not None and close < end:
-            end = close
+        if not bare:
+            since, sharp = self._sharp
+            if not since <= v <= sharp:  # the first `#` from ``v`` on, kept
+                sharp = text.find("#", v)
+                sharp = len(text) if sharp < 0 else sharp
+                self._sharp = v, sharp
+            if sharp < end:
+                since, comment = self._comment
+                if not since <= v <= comment:  # the first comment, kept too
+                    c = _COMMENT.search(text, v)
+                    comment = len(text) if c is None else c.start()
+                    self._comment = v, comment
+                end = min(end, comment)
+            # A bracket opened before the value on the line closes it: the
+            # value of `{password: x}` ends at the `}`; an unopened closer is
+            # the value's (`Xy7)pQ9zz`).
+            close = self._brackets(v).enclosing(v, self._read_here)
+            if close is not None and close < end:
+                end = close
         while end > v and text[end - 1] in _TRAIL:
             end -= 1
         if end > v and text[end - 1] == "\\":
@@ -1716,7 +1759,7 @@ class Lines:
         if (
             text[a] in "[{"
             and text[b - 1] in "[{ \t"
-            and _ONLY_OPENS.match(text, a) is not None
+            and a >= self._brackets(a).opens_from
         ):
             return
         value = text[a:b]

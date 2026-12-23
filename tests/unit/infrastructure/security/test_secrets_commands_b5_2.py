@@ -153,3 +153,42 @@ def test_a_list_of_numbers_reads_as_its_items_do(numbers, around, monkeypatch):
     never = structure.re.compile(r"(?!)")
     monkeypatch.setattr(structure, "_NUMBERS", never)
     assert _values(text) == short
+
+
+#: What the finder asks once of a line or a text, and no more of each value:
+#: each text is one a wrong answer reads otherwise.
+ASKED_ONCE = {
+    "a closing square bracket": ("[x, token: x7Qp][", ["x7Qp"]),
+    "a closing brace": ("{x: 1, token: x7Qp}{", ["x7Qp"]),
+    "a comment": ("password=9Xq2z$   #:;)", ["9Xq2z$"]),
+    "a string that opens before the key": ("\t'curl',\n\t'api_key='", []),
+    "a line that ends in opening brackets": ("PASS={", []),
+    "a key with a separator in it": ("DB_PASS=9Xq2z$:", ["9Xq2z$"]),
+    "a command of words no blank parts": (
+        "(password=x7Qpfoo<kubectl",
+        ["x7Qpfoo"],
+    ),
+    "a key right after a line that holds one": (
+        "TOKEN=x7Qp$\nTOKEN=hv9Zq2time",
+        ["x7Qp$", "hv9Zq2time"],
+    ),
+    "a client's name": ('{"entrypoint": "mysqldump {z} -phunter2"}', ["hunter2"]),
+    "a trigger word under a region": ('{"token": 1}', ["1"]),
+    "a mapping below a bracket that opens nothing": (
+        "x [y\n{kind: Secret, data: {a: aHY5WnEy}}\n",
+        ["aHY5WnEy"],
+    ),
+    "a list whose items are on the lines below": (
+        'x[[\n "a",\n"b"\n]: \n o"ApiKey: 9Xq2z"',
+        ["9Xq2z"],
+    ),
+    "a list below a bracket that opens nothing": (
+        "log [abc x\n[abc,\n {name: api_key,\n value: x7Qp}]\n",
+        ["x7Qp"],
+    ),
+}
+
+
+@pytest.mark.parametrize("text, held", ASKED_ONCE.values(), ids=ASKED_ONCE)
+def test_what_is_asked_once_of_a_line_is_right_for_each_value(text, held):
+    assert [text[s.start : s.end] for s in find_secrets(text)] == held
