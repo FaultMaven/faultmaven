@@ -201,12 +201,13 @@ _SAID = frozenset(
 )
 #: A letter and a digit: no user's name, nor a sentence's word.
 _MIXED = re.compile(r"[A-Za-z][^\s\d]*+\d|\d[^\sA-Za-z]*+[A-Za-z]")
-#: What may make the line a command line.
+#: What may make the line a command line. The signs each starts with are asked
+#: first: a blank is none, and a line may be a run of them.
 _FIRST = re.compile(
-    rf"(?<![\w.\-])(?:{'|'.join(sorted(_KNOWN))}|{_NAMES})(?:\.exe)?"
+    rf"(?=[\w./~$%])(?:(?<![\w.\-])(?:{'|'.join(sorted(_KNOWN))}|{_NAMES})(?:\.exe)?"
     r"(?![\w./:@\-])"
     r"|(?<![^\s;&|(\"'`=])(?:\.{1,2}|~)?/[\w.]"
-    r"|[$%][ \t]",
+    r"|[$%][ \t])",
 )
 #: A flag naming no secret though its words do: it asks for one, or turns one
 #: off (``ask-``, ``no-``), or says where one is read from.

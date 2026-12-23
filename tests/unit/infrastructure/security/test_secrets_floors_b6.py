@@ -333,6 +333,73 @@ def test_no_character_is_charged_more_than_the_bound():
         assert charge <= engine._MOST * len(text), text
 
 
+#: One line of each directive and form, on its own: nothing else in the text
+#: lets it be looked for.
+ALONE = """
+requirepass Zk9vQ2xw
+masterauth Zk9vQ2xw
+rootpw --plaintext Zk9vQ2xw
+user app on >Zk9vQ2xw
+acl setuser app on >Zk9vQ2xw
+username admin password 0 Zk9vQ2xw
+username admin privilege 15 secret 5 Zk9vQ2xw
+enable secret 5 Zk9vQ2xw
+enable password Zk9vQ2xw
+neighbor 10.0.0.1 password 7 Zk9vQ2xw
+tacacs-server key Zk9vQ2xw
+radius-server key 7 Zk9vQ2xw
+snmp-server community Zk9vQ2xw RO
+machine db1 login app password Zk9vQ2xw
+default login app password Zk9vQ2xw
+db1:5432:app:app:Zk9vQ2xw
+*:*:app:app:Zk9vQ2xw
+ENV DB_PASSWORD Zk9vQ2xw
+echo Zk9vQ2xw | docker login --password-stdin
+keytool -list -storepass Zk9vQ2xw
+keytool -list -keypass Zk9vQ2xw
+cf.setPassword("Zk9vQ2xw")
+the password is "Zk9vQ2xw"
+Cookie: sid=Zk9vQ2xw7Rt4bN8sLp3m
+""".strip().splitlines()
+
+
+def _spaced(line: str) -> list[str]:
+    # A value that holds a trigger: the line is read however it is spaced.
+    line = line.replace("Zk9vQ2xw", "Zk9passQ2xw")
+    ways = [line.replace(" ", blank) for blank in ("\t", "  ", " \t", "\t ")]
+    ways += [w.upper() for w in ways if "ENV" not in w and "set" not in w]
+    return [line, *ways, f"\t{line}", f"{line}\r\n", f"x\n{line}\ny"]
+
+
+@pytest.mark.parametrize("line", ALONE)
+def test_a_form_alone_in_a_text_is_read(line):
+    assert any("Zk9vQ2xw" in got for got in _read(line)), line
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "connect to db:5432:password=Zk9vQ2xw",
+        "localhost:5432:password:Zk9vQ2xw",
+        "app:*:password=Zk9vQ2xw",
+        "size on >password=Zk9vQ2xw",
+    ],
+)
+def test_a_forms_word_hides_no_key_after_it(text):
+    # The word was taken for the key's trigger, and the key was not looked at.
+    assert "Zk9vQ2xw" in _read(text)
+
+
+def test_a_form_word_beside_a_pair_changes_nothing():
+    pair = f"x=1 &sig[]={OPAQUE}"
+    assert _read(pair) == _read(f"cookie {pair}") == []
+    # In a cookie the value is the cookie's.
+    text = f"?cookie=&sig[]={OPAQUE}"
+    assert [(text[s.start : s.end], s.type) for s in find_secrets(text)] == [
+        (OPAQUE, "TOKEN")
+    ]
+
+
 def test_a_text_is_searched_only_for_what_stands_in_it(monkeypatch):
     """What a text cannot hold is asked once and never of its lines: with every
     question answered "it may", each text reads the same."""
@@ -345,6 +412,7 @@ def test_a_text_is_searched_only_for_what_stands_in_it(monkeypatch):
     of += ["username u ", "enable ", "ENV K ", " | ", "****", "xxxxxxxx", " = ", ": "]
     of += [OPAQUE, f'"{OPAQUE}"', "Hunter2pass", " is ", " to ", "set(", "-----\n"]
     texts += [_words(seed, of) for seed in range(1500)]
+    texts += [w for line in ALONE for w in _spaced(line)]
     read = [find_secrets(t) for t in texts]
     assert sum(map(bool, read)) > 500
 

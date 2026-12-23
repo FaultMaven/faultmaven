@@ -114,6 +114,7 @@ _DIRECTIVE = re.compile(
 _NAMES = tuple(DIRECTIVES)
 _ACL_MORE = re.compile(r"(?<=[ \t])>(\S++)")
 _GAP = re.compile(r"[ \t]++")
+_LEAD = re.compile(r"[ \t]*+")
 #: What a line is only under the ones above it (``under``): a netrc's
 #: `password X` under its `machine` or `login`, and a row of a table a client
 #: prints, its cells set apart by `|` or by blanks, under a rule line.
@@ -178,7 +179,7 @@ class Standing:
                 self.opens
                 or "env " in blank
                 or ">" in low
-                and ("user " in blank or "setuser " in blank)
+                and "user " in blank  # and `setuser `
                 or (passes or secret)
                 and ("username " in blank or "enable " in blank)
                 or passes
@@ -191,7 +192,7 @@ class Standing:
                 and "masterauth " in blank
                 or has("pw")
                 and "rootpw " in blank
-                or has("snmp-server community")
+                or "snmp-server " in blank
             )
         #: The rest, each searched for on the line by a word of its own.
         self.words = (
@@ -219,8 +220,7 @@ def read(text: str, low: str, lo: int, b: int, may: Standing) -> list[Found]:
     if may.words:
         out.extend(_worded(text, low, lo, b))
     if may.opens:
-        while lo < b and text[lo] in " \t":
-            lo += 1
+        lo = _LEAD.match(text, lo, b).end()  # type: ignore[union-attr]
         m = _DIRECTIVE.match(text, lo, b)
         if m is not None:
             out.extend(directives(text, m, b))
@@ -290,8 +290,7 @@ class Above:
         """What the line ``[start, b)`` holds; None when it is of none of these
         forms."""
         text, lo = self.text, start
-        while lo < b and text[lo] in " \t":
-            lo += 1
+        lo = _LEAD.match(text, lo, b).end()  # type: ignore[union-attr]
         m = _NETRC_LINE.match(text, lo, b)
         if m is not None:
             if self._in_netrc(start):
