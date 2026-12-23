@@ -192,13 +192,15 @@ _LOWER_AUTH = re.compile(r"(?<=[\"'> \t])auth(?=[\"' \t])")
 _TYPED_AUTH = re.compile(r"(?::\d{1,5}|\bredis)(?:\[\d++\])?>[ \t]*+auth[ \t]")
 #: A flag the key rule may read, and what must follow it to give a word.
 _FLAG_WORD = re.compile(r"-(?:(?<![\w\-]-)-?|-(?<=\w--))[A-Za-z][\w\-]*+")
-_FLAG = re.compile(_FLAG_WORD.pattern + r"(?=[\"']?(?:[ \t\r\n,\\]|$))")
+_FLAG_ENDS = re.compile(r"[\"']?(?:[ \t\r\n,\\]|$)")
 #: A word after a flag that a sentence about the flag goes on with (`the
 #: --password flag is deprecated`, `--token expired`): no value.
 _SAID = frozenset(
     "flag option argument parameter value expired required missing "
     "is was are has and or to in on for from with via not if when".split()
 )
+#: A letter and a digit: no user's name, nor a sentence's word.
+_MIXED = re.compile(r"[A-Za-z][^\s\d]*+\d|\d[^\sA-Za-z]*+[A-Za-z]")
 #: What may make the line a command line.
 _FIRST = re.compile(
     rf"(?<![\w.\-])(?:{'|'.join(sorted(_KNOWN))}|{_NAMES})(?:\.exe)?"
@@ -330,7 +332,13 @@ def flagged(text: str, a: int, b: int) -> bool:
     """Whether the line holds a flag that names a secret and ends a word."""
     if text.find("-", a, b) < 0:
         return False
-    return any(flag_info(m.group()) is not None for m in _FLAG.finditer(text, a, b))
+    # The run is taken whole, then what follows it is asked: a flag glued in it
+    # (`--a--a…#`) ends where it does.
+    return any(
+        _FLAG_ENDS.match(text, m.end(), b) is not None
+        and flag_info(m.group()) is not None
+        for m in clock.each(_FLAG_WORD.finditer(text, a, b))
+    )
 
 
 def flag_info(flag: str) -> Optional[keys.Key]:
@@ -362,6 +370,7 @@ class Word:
         "units",
         "since",
         "seen",
+        "stale",
         "quoted",
         "judged",
         "_lead",
@@ -384,6 +393,7 @@ class Word:
         #: read when it was, and how many were asked of since (``_moved``).
         self.units: list[tuple[int, int]] = []
         self.since = self.seen = 0
+        self.stale = len(text) + 1  # from where it is to be read again
         self.quoted = text[start : start + 1] in ('"', "'")
         self.judged = False  # no value, given the words before it
         self._lead: Optional[str] = None
@@ -489,6 +499,7 @@ class Judge:
         "want",
         "count",
         "expects",
+        "info",
         "closed",
         "target",
         "ports",
@@ -513,6 +524,7 @@ class Judge:
         self.flags: dict[str, str] = {}
         self.want = self.count = 0  # the n-th word from here is the secret
         self.expects: Optional[tuple[str, str]] = None  # how, type
+        self.info: Optional[keys.Key] = None  # what the flag before it names
         self.closed = False  # an owner's words
         self.target = ""  # the owner whose target word is still to come
         self.ports = False  # `docker run`
@@ -621,7 +633,12 @@ class Judge:
             k = content.index(MARK, i)
             if w._at[k] not in w.shaped or not _HAS_WORD.search(content, k, j):
                 return None
-        if values.exempt(content[i:j]):
+        info = self.info if how == SAID else None
+        if values.exempt(
+            content[i:j],
+            stored=info is not None and info.stored,
+            look=info.look if info is not None else "",
+        ):
             return None
         if self.ports and _PORTS.fullmatch(content, i, j):
             return None
@@ -668,6 +685,7 @@ class Judge:
         if at > 0 and len(w.pieces) == 1 and _FLAG_NAME.fullmatch(lead, at):
             info = flag_info(lead[at:])  # `me@example.com--password X`
             self.expects = (SAID, info.type) if info is not None else None
+            self.info = info
             return
         if (
             (lead == "AUTH" and self.client == "redis-cli")
@@ -760,7 +778,7 @@ class Judge:
         if _FLAG_NAME.fullmatch(lead):
             info = flag_info(lead)
             if info is not None:
-                self.expects = SAID, info.type
+                self.expects, self.info = (SAID, info.type), info
                 return
         # A name given to a thing is no client (`docker run --name mysql`).
         self.skip = lead == "--name" or (
@@ -779,10 +797,15 @@ class Judge:
         return client_name(lead)
 
     def end(self) -> list[tuple[Word, Value]]:
-        """The command ends: what `AUTH`, given one or two words, was given."""
+        """The command ends: what `AUTH` was given. Of one or two words the
+        last is the password (`AUTH default pw`); and the first is one too when
+        it reads as no name, whatever follows it (`AUTH x9Kq2 # prod`)."""
         out = []
-        if self.auth is not None and 1 <= len(self.auth) <= 2:
-            w = self.auth[-1]
+        given = self.auth or []
+        for i, w in enumerate(given[:2]):
+            last = len(given) <= 2 and i == len(given) - 1
+            if not last and (i or _MIXED.search(w.content()) is None):
+                continue
             got = self._part(w, 0, SPACED, "PASSWORD")
             # One with a mark in it (`-p"<mark>"`) was another flag's word, and
             # a sentence goes on after a `:` (`AUTH failed: …`).
@@ -846,8 +869,8 @@ _SIGNS = re.compile(r"#++|//")
 #: too (`\\n`).
 _PLAIN = re.compile(r"(?:[^\s\"'`\\$;|&<>(){]++|\\(?=[^\s\"'`\\$;|&<>(){]))++")
 #: What may follow a string's closing quote: what may follow a value, and what
-#: ends a shell word.
-FOLLOW = re.compile(r"""[ \t,;)\]}"'`<>|&\\]|:(?=[ \t]|$)|$""", re.MULTILINE)
+#: ends a shell word; a compact JSON key's `:` among them (`"cmd":"mysql …"`).
+FOLLOW = re.compile(r"""[ \t,;)\]}"'`<>|&\\]|:(?=[ \t"\[{]|$)|$""", re.MULTILINE)
 #: A line of one such word.
 _ONE_WORD = re.compile(rf"[ \t]*+{_PLAIN.pattern}")
 _PLACEHOLDER = re.compile(r"<[A-Za-z][\w\-]*+>")
@@ -907,18 +930,45 @@ class Shell:
 
     def hold(self, spans: list[tuple[int, int]]) -> None:
         """A record is read next: the shapes' spans on it, and the values
-        read on the records before it."""
+        read on the records before it. They are added where they stand: one
+        word can run over every record, and all it holds stays."""
         at = self.frames[-1].at if self.frames else self.b
-        held: list[tuple[int, int]] = []
-        for x, y in sorted([h for h in self.held if h[1] > at] + spans):
-            if held and x <= held[-1][1]:
-                held[-1] = held[-1][0], max(held[-1][1], y)
-            else:
-                held.append((x, y))
-        self.held, self.held_starts = held, [x for x, _ in held]
+        held, starts = self.held, self.held_starts
+        i = bisect.bisect_right(starts, at)
+        if i and held[i - 1][1] > at:
+            i -= 1
+        del held[:i], starts[:i]
+        for x, y in spans:
+            i = bisect.bisect_right(starts, x)
+            if i and held[i - 1][1] >= x:
+                i -= 1
+            j = i
+            while j < len(held) and held[j][0] <= y:
+                x, y = min(x, held[j][0]), max(y, held[j][1])
+                j += 1
+            held[i:j], starts[i:j] = [(x, y)], [x]
         self._open = (0, 0, -1)
         for f in self.frames:
-            f.word = None  # read before they were known
+            if f.word is not None:
+                self._learn(f, f.word, spans)
+
+    def _learn(self, f: _Frame, w: Word, spans: list[tuple[int, int]]) -> None:
+        """``w`` was read before ``spans`` were known. From the first of them
+        it does not hold yet as a mark it is to be read again: now when one
+        may move its end, else once it is needed (``_waits``). A command line
+        joined over many records is one word, and each record brings some."""
+        moved = False
+        for x, y in spans:
+            if y <= w.start or x > w.end:
+                continue
+            i = bisect.bisect_left(w.pieces, (x, -y))  # in order, none twice
+            if i == len(w.pieces) or w.pieces[i] != (x, -y):
+                w.stale = min(w.stale, x)
+                moved = moved or self._moves(w, x, y)
+            elif self.lines._block_after(x) > x:
+                w.shaped.add(x)
+        if moved:
+            f.word = self._again(f, w)
 
     # -- opaque bytes
     def _clear(self, at: int) -> int:
@@ -998,6 +1048,7 @@ class Shell:
         f.at = at
         w = Word(text, at)
         w.since = w.seen = len(self.lines.spans)
+        w.stale = len(text) + 1
         self._lex(f, w, at)
         w.judged = self._redirected(at)
         return w
@@ -1081,11 +1132,12 @@ class Shell:
                         at = close + 1
                         continue
                 stop = self.lines._unit_end(at, end)
-                if stop > at and self._next_held(at, stop) == stop:
+                if stop > at and self._past(stop - 1) < stop:
+                    # A mark in it is one character of it, as in a string.
                     if text.startswith("$(", at):
                         w.inner.append((at + 2, stop - 1, f.escaped))
                     w.units.append((at, stop))
-                    w.add(at, stop)
+                    self._around(w, at, stop)
                     at = stop
                     continue
             elif c == "{":
@@ -1143,6 +1195,17 @@ class Shell:
             w.shaped.add(at)
         return past
 
+    def _around(self, w: Word, x: int, close: int) -> None:
+        """``[x, close)`` joins ``w``, around the marks in it."""
+        while x < close:
+            past = self._past(x)
+            if past > x:
+                x = self._mark(w, x, past)
+                continue
+            stop = self._next_held(x, close)
+            w.add(x, stop)
+            x = stop
+
     def _string(self, f: _Frame, w: Word, at: int, shell: bool) -> Optional[int]:
         """The string or back-quoted run opening at ``at`` joins ``w``: where
         it ends, or None when nothing opens or closes it."""
@@ -1156,19 +1219,12 @@ class Shell:
             return None
         if quote == "`":
             w.inner.append((body, close, f.escaped))
+            w.units.append((at, close + 1))
             w.add(at, close + 1)
             return close + 1
         w.strings.append((at, body, close, close + len(quote)))
         escaped = f.escaped or quote == '"'
-        x = body
-        while x < close:  # its content, around the marks in it
-            past = self._past(x)
-            if past > x:
-                x = self._mark(w, x, past)
-                continue
-            stop = self._next_held(x, close)
-            w.add(x, stop)
-            x = stop
+        self._around(w, body, close)
         if (
             quote != "'"
             and text.find("$(", body, close) >= 0
@@ -1188,7 +1244,7 @@ class Shell:
             if f.at >= upto:
                 return
             w = f.word
-            if w is not None and self._changed(w):
+            if w is not None and (w.stale <= w.end or self._changed(w)):
                 if self._waits(w, upto, to):
                     return
                 w = f.word = self._again(f, w)  # a pair's value was read in it
@@ -1274,31 +1330,39 @@ class Shell:
         of characters that mean only themselves does not, nor one inside one
         of its strings. Each value is asked of once, so a word that holds many
         is not read again for each."""
-        text, spans = self.text, self.lines.spans
+        spans = self.lines.spans
         while w.seen < len(spans):
             x, y, _ = spans[w.seen]
-            if y > w.start and x < w.end:
-                i = bisect.bisect_right(w.strings, (x, x, x, x)) - 1
-                _, body, close, after = w.strings[i] if i >= 0 else (0, 0, 0, 0)
-                u = bisect.bisect_left(w.units, (y, 0)) - 1
-                if (u >= 0 and w.units[u][1] > x) or x == after or x <= w.start:
-                    return True
-                if text[x - 1] == "\\" or not (
-                    body <= x and y <= close or _PLAIN.fullmatch(text, x, y)
-                ):
-                    return True
+            if y > w.start and x < w.end and self._moves(w, x, y):
+                return True
             w.seen += 1
         return False
 
+    def _moves(self, w: Word, x: int, y: int) -> bool:
+        """Whether ``[x, y)`` becoming a mark may move the end of ``w``."""
+        i = bisect.bisect_right(w.strings, (x, x, x, x)) - 1
+        _, body, close, after = w.strings[i] if i >= 0 else (0, 0, 0, 0)
+        u = bisect.bisect_left(w.units, (y, 0)) - 1
+        if (u >= 0 and w.units[u][1] > x) or x == after or x <= w.start:
+            return True
+        return self.text[x - 1] == "\\" or not (
+            body <= x and y <= close or _PLAIN.fullmatch(self.text, x, y)
+        )
+
     def _again(self, f: _Frame, w: Word) -> Optional[Word]:
-        """``w`` as the values read in it since leave it: read again from the
-        first of them on, or from where the string or unit holding its start
-        opens. What is before that is as it was."""
-        text, spans, x = self.text, self.lines.spans, w.end
+        """``w`` as the values read in it since leave it."""
+        spans, x = self.lines.spans, min(w.stale, w.end)
+        w.stale = len(self.text) + 1
         for a, b, _ in spans[w.since :]:
             if b > w.start:
                 x = min(x, a)
                 w.shaped.discard(a)
+        return self._reread(f, w, x)
+
+    def _reread(self, f: _Frame, w: Word, x: int) -> Optional[Word]:
+        """``w`` read again from ``x``, or from where the string or unit holding
+        ``x`` opens. What is before that is as it was."""
+        text, spans = self.text, self.lines.spans
         was = -1
         while x != was and x > w.start:
             was = x
@@ -1397,8 +1461,14 @@ class Shell:
             before = ahead.judge
             before.known = True  # an end of the command resets it
             w = self._word(ahead)
-            if w is None or before.known is None:
+            if w is None:
                 return False
+            if before.known is None:
+                # Assignments, then a command of its own (`T=x && curl …`):
+                # a client after a blank. `password=a;b c` is one value.
+                return self.text[w.start - 1] in " \t" and (
+                    client_name(w.lead) or w.lead in _KNOWN
+                )
             ahead.at = w.end
             lead = w.lead
             if _ASSIGN.match(lead) is None and not _LEADING.fullmatch(lead):

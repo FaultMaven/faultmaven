@@ -58,7 +58,7 @@ import heapq
 import re
 from dataclasses import dataclass
 from itertools import accumulate
-from typing import Iterable, Optional
+from typing import Collection, Iterable, Optional
 
 from faultmaven.infrastructure.security.secrets import (
     clock,
@@ -67,6 +67,7 @@ from faultmaven.infrastructure.security.secrets import (
     lines,
     marks,
     structure,
+    values,
 )
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.infrastructure.security.secrets.shapes import SHAPES, Shape
@@ -92,6 +93,23 @@ for _i, _r in enumerate(READERS + (LINE,)):
             _WANTS.setdefault(_w, []).append(_i)
     else:
         _ASKED.append(_i)
+
+
+#: Every trigger, under a stretch of it that is looked for first: another
+#: trigger, or what several begin with, which rules them all out at once.
+_STEMS: dict[str, tuple[str, ...]] = {}
+for _w in sorted(_WANTS, key=lambda w: (len(w), w)):
+    _s = next((s for s in ("gh", "k_live_", "k_test_", "sq0") if s in _w), "")
+    _s = _s or next((s for s in _STEMS if s in _w), _w)
+    _STEMS[_s] = _STEMS.get(_s, ()) + (_w,)
+
+
+def _standing(low: str, among: Collection[str]) -> set[str]:
+    """Those of the triggers ``among`` that stand in ``low``."""
+    if len(among) < len(_STEMS):
+        return {w for w in among if w in low}
+    found = {w for s, of in _STEMS.items() if s in low for w in of if w in low}
+    return found if among is _WANTS else found.intersection(among)
 
 
 def _any_shape(line: str, low: str, here: set[str]) -> bool:
@@ -130,6 +148,7 @@ EQUALS_WEIGHT = 20  # a pair may stand at one
 COLON_WEIGHT = 100
 DASH_WEIGHT = 150  # one that opens a word: a flag, a list's item
 BRACKET_WEIGHT = 32  # one that opens
+PAREN_WEIGHT = 30  # a `(`: a call, or a parenthesis of an expression
 CLOSER_WEIGHT = 14
 CLIENT_WEIGHT = 160  # a word that names a client; its words are charged too
 JOIN_WEIGHT = 250  # a `\` that joins two records: neither is read by its text
@@ -145,7 +164,7 @@ TOKEN_WEIGHT = 68  # what a shape is found by: `whsec_`, `://`
 #: text's is up to the ``--per-step`` ceiling times that, tens of seconds, and
 #: only a ``deadline`` bounds it closer (``bounds.py`` ``AT_LIMIT``). Marks are
 #: charged nothing: text that is all marks is bounded by the caller's size limit.
-CAP = 66_574_134
+CAP = 66_575_652
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +273,7 @@ def _weigh(text: str) -> int:
         + DASH_WEIGHT * sum(map(text.count, _DASHES))
         + COLON_WEIGHT * text.count(":")
         + BRACKET_WEIGHT * (text.count("[") + text.count("{"))
+        + PAREN_WEIGHT * text.count("(")
         + CLOSER_WEIGHT * (text.count("]") + text.count("}"))
         + CLIENT_WEIGHT * sum(map(low.count, _CLIENT_WORDS))
         + JOIN_WEIGHT * sum(map(text.count, _JOINS))
@@ -288,6 +308,7 @@ _MOST = (
     + DASH_WEIGHT
     + COLON_WEIGHT
     + BRACKET_WEIGHT
+    + PAREN_WEIGHT
     + CLOSER_WEIGHT
     + JOIN_WEIGHT
     + DOLLAR_WEIGHT
@@ -371,13 +392,13 @@ class _Pass:
         regions: bool = True,
         memo: Optional[dict] = None,
         upto: Optional[int] = None,
-        among: Iterable[str] = _WANTS,
+        among: Collection[str] = _WANTS,
     ) -> None:
         self.text = text
         self.low = keys.lower(text)
         #: The literal triggers in it, of those that may be (``among``: a part
         #: of a text holds no other than the text).
-        self.here = {w for w in among if w in self.low}
+        self.here = _standing(self.low, among)
         #: What the structure and line readers read: a CRLF line end shown as
         #: a blank and a line break, offset for offset, so one grammar reads
         #: both line ends.
@@ -396,6 +417,10 @@ class _Pass:
         self.starts = [a for a, _ in self.records]
         self.upto = len(text) if upto is None else upto
         self.found: list[tuple[int, int, int, str]] = []
+        #: The spans of the shapes among ``found``.
+        self.shapes: list[tuple[int, int, int, str]] = []
+        #: Where the secret parts of shapes that are a mask or a reference start.
+        self.cleared: set[int] = set()
         self.unsettled: list[int] = []  # records withheld for not settling
         self.regional: list[tuple[int, int, int, str]] = []  # region spans
         # Rule 3a's reading of the lines a parse failed on is flat: the
@@ -408,6 +433,8 @@ class _Pass:
             self._structure()
         self.lines = lines.Lines(self.view, self.blocked, atoms, self.memo, self.here)
         self.lines.before = self.found
+        self.lines.shapes = self.shapes
+        self.lines.cleared = self.cleared
         self.lines.upto = self.upto
         self._read()
 
@@ -483,6 +510,7 @@ class _Pass:
             # into later records) and is withheld whole as well.
             if spans:
                 found.extend(spans)
+                self.shapes.extend(c for c in spans if c[2] < line_only)
                 for c in spans:
                     if -c[1] > end:
                         heapq.heappush(later, c)
@@ -553,7 +581,7 @@ class _Pass:
         if not _may_yield(marks.stand_in(content, atoms), True):
             return []
         low = keys.lower(content)
-        here = {w for w in self.here if w in low}
+        here = _standing(low, self.here)
         if not atoms and "\n" not in content and not _any_shape(content, low, here):
             # One line with no shape in it: the line reader's alone.
             if here.isdisjoint(LINE.trigger):
@@ -629,6 +657,8 @@ class _Pass:
                         continue
                     for m in clock.each(reader.regex.finditer(piece)):
                         s, e = reader.extent(m)
+                        if reader.span != "match" and values.exempt_in_url(piece[s:e]):
+                            continue
                         if s < e:
                             new.append((a + s, -(a + e), priority, reader.type))
             if not new:
@@ -710,7 +740,11 @@ class _Pass:
                 continue
             for m in reader.regex.finditer(self.text, a, b):
                 start, end = reader.extent(m)
-                if start < end:
+                if reader.span != "match" and values.exempt_in_url(
+                    self.text[start:end]
+                ):
+                    self.cleared.add(start)
+                elif start < end:
                     out.append((start, -end, priority, reader.type))
         return out
 

@@ -72,6 +72,8 @@ WORDS: dict[str, str] = {
 WEAK: dict[str, str] = {
     "pass": "PASSWORD",
     "pw": "PASSWORD",
+    "psk": "SECRET",
+    "preshared": "SECRET",
 }
 #: Two words that name a secret together, by the second; the first alone
 #: names none (`api`, `access`), and the second alone none either (`key`).
@@ -85,6 +87,13 @@ PAIRS: dict[tuple[str, str], str] = {
     ("encryption", "key"): "SECRET",
     ("tls", "key"): "PRIVATE_KEY",
 }
+#: The words before `key` that vendors document a credential by. Such a key
+#: names other things too (a routing key of a queue): its value is one only
+#: when it is opaque (``values.opaque``).
+QUALIFIERS = frozenset("""
+    app application routing integration license master consumer client auth
+    account storage shared hmac subscription preshared
+    """.split())
 #: Glued spellings of a pair, read as the pair: main's whole tokens.
 GLUED_PAIRS: dict[str, str] = {
     "apikey": "API_KEY",
@@ -99,7 +108,19 @@ DESCRIPTORS = frozenset("""
     ttl ref accessor name arn policies policy type file path id count limit
     budget mode hint length rate expiration expires expiry header url uri
     endpoint version filter store interval requests exception error attempts
+    dir directory folder cache
+    hasher algorithm rounds iterations
+    encryption
+    timeout lifetime duration seconds secs minutes mins hours days ms millis
+    at date time timestamp age
+    index prefix
+    backend provider
+    field column pattern re regex separator separators
+    required enabled expired invalid failed missing
+    identity
     """.split())
+#: One with another use before the last word (`PASSWORD_AT_REST`).
+LAST_ONLY = "at"
 #: Words that, right before a secret word, make the key name something else:
 #: the name of a secret object (`existingSecret`, `imagePullSecrets`), a
 #: count (`failed_password`), a flag (MySQL's
@@ -117,6 +138,10 @@ NOT_BEFORE: frozenset[tuple[str, str]] = frozenset(
         ("page", "token"),
         ("continuation", "token"),
         ("using", "password"),
+        ("external", "secret"),
+        ("sealed", "secret"),
+        ("amz", "credential"),
+        ("goog", "credential"),
     }
 )
 #: Words before `token` that make a number under it a count (an LLM's
@@ -127,7 +152,7 @@ COUNTED = frozenset({"input", "output"})
 NGINX_UPSTREAMS = frozenset({"proxy", "fastcgi", "uwsgi", "scgi", "grpc"})
 #: Descriptors only after a password word (`passwordKey`: the name of the
 #: key holding it); after `token` or `secret` a key is still the secret's.
-PASSWORD_DESCRIPTORS = frozenset({"key"})
+PASSWORD_DESCRIPTORS = frozenset({"key", "authentication"})
 #: Keys read only as written: the variables whose value is documented as a
 #: password (#3494), though `*_AUTH` names a method (`PG_AUTH=md5`).
 VARIABLES: dict[str, str] = {
@@ -137,7 +162,18 @@ VARIABLES: dict[str, str] = {
     "NOMAD_HTTP_AUTH": "PASSWORD",
 }
 #: Keys read only in a URL query (`?auth=`): elsewhere each names a setting.
-QUERY: dict[str, str] = {"auth": "PASSWORD"}
+QUERY: dict[str, str] = {
+    "auth": "PASSWORD",
+    "sig": "SECRET",
+    "signature": "SECRET",
+    "key": "API_KEY",
+}
+#: Those whose value must be opaque.
+QUERY_OPAQUE = frozenset({"sig", "signature", "key"})
+#: A signed URL's own names for them (`X-Amz-Signature`).
+SIGNERS = (["x", "amz"], ["x", "goog"])
+#: A docker client's `auth`, base64 of a user and a password.
+BASIC = "auth"
 #: The keys whose value is a path when it is the working directory, as
 #: their only word.
 PATH_GUARDED = frozenset({"pwd", "oldpwd"})
@@ -158,18 +194,22 @@ _WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
 class Key:
     """What a key names: the ``type`` of the secret, and whether its value
     is a working directory when it is a path (``path_guard``) or a count
-    when it is a number (``count``)."""
+    when it is a number (``count``), or an entry's name in a store when it is
+    a path of names (``stored``). ``look``: what a value must be to be one
+    (``values.LOOKS``), under a key that says only half."""
 
     type: str
     path_guard: bool = False
     count: bool = False
+    stored: bool = False
+    look: str = ""
 
 
 def rebuild() -> None:
     """Derive the lookups from the lists above, and empty the cache: called
     once here, and again by anything that changes a list."""
     global _TRIGGER, _GLUED, _PAIR_SECONDS
-    triggers = set(WORDS) | set(WEAK) | set(GLUED_PAIRS) | set(QUERY)
+    triggers = set(WORDS) | set(WEAK) | set(GLUED_PAIRS) | {BASIC}
     triggers |= {second for _, second in PAIRS} | {SECRET_ID[0]}
     # (d) A word another trigger starts is found by that trigger at the same
     # place (the first alternative wins, and the shorter sorts first), so
@@ -248,6 +288,8 @@ def _secret_at(ws: list[str], i: int) -> tuple[str, str] | None:
         for first, kind in _PAIR_SECONDS.get(w, ()):
             if ws[i - 1].endswith(first):
                 return kind, w
+        if w == "key" and ws[i - 1] in QUALIFIERS:
+            return "API_KEY", w
     if w in WORDS:
         return WORDS[w], w
     if w in WEAK:
@@ -258,6 +300,13 @@ def _secret_at(ws: list[str], i: int) -> tuple[str, str] | None:
         if w[-length:] in table:
             return table[w[-length:]], w[-length:]
     return None
+
+
+def _half(ws: list[str], i: int) -> bool:
+    """Whether word ``i``, a `key`, is one by its ``QUALIFIERS`` alone."""
+    return ws[i - 1] in QUALIFIERS and not any(
+        ws[i - 1].endswith(first) for first, _ in _PAIR_SECONDS["key"]
+    )
 
 
 def _segments(key: str) -> tuple[str, str]:
@@ -300,6 +349,11 @@ def _key_info(key: str, query: bool) -> Key | None:
     if key in VARIABLES:
         return Key(VARIABLES[key])
     last, before = _segments(key)
+    if query:
+        ws = words(last)
+        if ws and ws[-1] in QUERY and (len(ws) == 1 or ws[:-1] in SIGNERS):
+            look = "opaque" if ws[-1] in QUERY_OPAQUE else ""
+            return Key(QUERY[ws[-1]], look=look)
     if not _TRIGGER.search(last.lower()) or marks.is_written(key):
         return None
     ws = words(last)
@@ -310,10 +364,10 @@ def _key_info(key: str, query: bool) -> Key | None:
             ws = prev[-1:] + ws
     if not ws:
         return None
-    if query and len(ws) == 1 and ws[0] in QUERY:
-        return Key(QUERY[ws[0]])
+    if ws == [BASIC]:
+        return Key("PASSWORD", look="basic")
     if tuple(ws[-2:]) == SECRET_ID:
-        return Key("SECRET")
+        return Key("SECRET", stored=True)
     for i in range(len(ws) - 1, -1, -1):
         found = _secret_at(ws, i)
         if found is None:
@@ -327,7 +381,9 @@ def _key_info(key: str, query: bool) -> Key | None:
         if word == "pass" and nginx:
             return None
         after = ws[i + 1 :]
-        if any(w in DESCRIPTORS for w in after):
+        if any(w in DESCRIPTORS for w in after[:-1] if w != LAST_ONLY):
+            return None
+        if after and after[-1] in DESCRIPTORS:
             return None
         if kind == "PASSWORD" and any(w in PASSWORD_DESCRIPTORS for w in after):
             return None
@@ -335,6 +391,9 @@ def _key_info(key: str, query: bool) -> Key | None:
             kind,
             path_guard=len(ws) == 1 and ws[0] in PATH_GUARDED,
             count=bool(i) and word == "token" and ws[i - 1] in COUNTED,
+            look=(
+                "opaque" if (kind, word) == ("API_KEY", "key") and _half(ws, i) else ""
+            ),
         )
     return None
 

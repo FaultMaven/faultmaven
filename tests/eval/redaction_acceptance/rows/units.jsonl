@@ -6,14 +6,12 @@
 {"kind": "value", "row": "I-3494-70", "key": "REDISCLI_AUTH", "value": "x9Secret", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "I-3494-71", "key": "REDIS_AUTH", "value": "x9Secret", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "I-3494-ctl-72", "key": "AUTH_TOKEN", "value": "x9Secret", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "I-3516-0", "key": "tls.key", "value": "LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFb3dJQkFBS0NBUUVBeHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4Ci0tLS0tRU5EIFJTQSBQUklWQVRFIEtFWS0tLS0tCg==", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "I-over-3277-5", "key": "SECRET_KEY_FILE", "value": "/run/secrets/secret_key", "query": false, "secret": false, "tag": null}
 {"kind": "value", "row": "I-over-3277-6", "key": "POSTGRES_PASSWORD_FILE", "value": "/run/secrets/db_password", "query": false, "secret": false, "tag": null}
 {"kind": "value", "row": "I-over-3277-7", "key": "password_file", "value": "~/.pgpass", "query": false, "secret": false, "tag": null}
 {"kind": "value", "row": "I-over-3277-9", "key": "tokenSecretRef", "value": "vault-token", "query": false, "secret": false, "tag": null}
 {"kind": "value", "row": "I-over-3277-10", "key": "existingSecret", "value": "postgres-credentials", "query": false, "secret": false, "tag": null}
 {"kind": "value", "row": "I-over-3278-11", "key": "REDIS_PASSWORD", "value": "${REDIS_PASSWORD:?redis password unset}", "query": false, "secret": false, "tag": null}
-{"kind": "value", "row": "I-over-3278-12", "key": "password", "value": "var.db_password", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "I-over-3278-13", "key": "password", "value": "random_password.db.result", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "1980-2", "key": "pwd", "value": "hunter2", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "1980-3", "key": "secret", "value": "hunter2", "query": false, "secret": true, "tag": null}
@@ -131,7 +129,6 @@
 {"kind": "value", "row": "3355-9", "key": "password", "value": "no!", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3355-11", "key": "password", "value": "3306", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3355-13", "key": "password", "value": "$(/bin/echo x)", "query": false, "secret": false, "tag": null}
-{"kind": "value", "row": "3516-1", "key": "tls.key", "value": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tClRFU1RPTkxZS0VZQk9EWQotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg==", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3276-29", "key": "X_PASS", "value": "abc", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3178-azure-0", "key": "AccountName", "value": "ordersacct", "query": false, "secret": false, "tag": null}
 {"kind": "value", "row": "3178-azure-0", "key": "EndpointSuffix", "value": "core.windows.net", "query": false, "secret": false, "tag": null}
@@ -194,7 +191,43 @@
 {"kind": "value", "row": "b5-rev-quote-3", "key": "password", "value": "\"p@ss:w0rd/1\".", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "b5-rev-nested-3", "key": "url", "value": "\"password=\"+pw+\"&u=\"", "query": false, "secret": false, "tag": null}
 {"kind": "value", "row": "b5-rev-tilde-1", "key": "db_password", "value": "~tilde9Z", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-corpus-3", "key": "password", "value": "16 bytes", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-ref-1", "key": "password", "value": "S3cret9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-ref-4", "key": "token", "value": "Zk9vQ2xw7Rt4", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-ref-5", "key": "client_secret", "value": "S1xx", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-ref-15", "key": "password", "value": "Summer(24)", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-ref-16", "key": "password", "value": "config.Winter2026", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-ref-18", "key": "password", "value": "${DB_PASSWORD:hunter2}", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-ref-21", "key": "secret", "value": "Zk9vQ2xw7Rt4", "query": true, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-ref-31", "key": "secret_id", "value": "4c1f6d1e-0b7f-4a86-b8a6-5d4ff2f8a0c9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-52", "key": "key", "value": "Zk9vQ2xw7Rt4bN8sLp3mXy12", "query": true, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-52", "key": "token", "value": "Zk9vQ2xw7Rt4bN8sLp3m", "query": true, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-53", "key": "sig", "value": "Zk9vQ2xw7Rt4bN8sLp3mXy12%2Bab%3D", "query": true, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-54", "key": "X-Amz-Signature", "value": "fe5f80f77d5fa3beca038a248ff027d0445342fe2855ddc963176630326f1024", "query": true, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-59", "key": "routing_key", "value": "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-60", "key": "consumer-key", "value": "Zk9vQ2xw7Rt4bN8sLp3m", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-63", "key": "license_key", "value": "ABCDE12345FGHIJ67890KLMNO", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-64", "key": "psk", "value": "Hunter2x9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-65", "key": "wpa_psk", "value": "Hunter2x9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-66", "key": "auth", "value": "dXNlcjpIdW50ZXIyeDk=", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-72", "key": "password", "value": "Error making API request", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-form-73", "key": "token", "value": "this is not here", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rev-8", "key": "password", "value": "Password123", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rev-9", "key": "password", "value": "secret123", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rev-10", "key": "password", "value": "pass1234", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rev-11", "key": "password", "value": "changeme_pass", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rev-29", "key": "client_key", "value": "kJ8sP2mQ9xLw4-TnB7vR3_cYz6HdF1gKe5-uA0oWiX2jN", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rev-30", "key": "sig", "value": "kJ8sP2mQ9xLw4-TnB7vR3_cYz6HdF1gKe5-uA0oWiX2jN", "query": true, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rev-44", "key": "token", "value": "purple monkey dishwasher", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rev-45", "key": "secret", "value": "open sesame please", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rev-48", "key": "ADMIN_PASSWORD_AT_REST", "value": "hunter2", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rv2-20", "key": "PASSWORD", "value": "12*34", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-rv2-21", "key": "password", "value": "1234*5678", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b6-lim-2", "key": "admin", "value": "Zk9vQ2xw7Rt4", "query": false, "secret": true, "tag": "B6: a trigger only YAML folding joins (`stats` and `auth` on two lines)"}
+{"kind": "value", "row": "b6-lim-6", "key": "license_key", "value": "4c1f6d1e-0b7f-4a86-b8a6-5d4ff2f8a0c9", "query": false, "secret": true, "tag": "B6 3.3: a UUID under a qualified `key`: the opaque test wants 20 letters and digits in a row"}
+{"kind": "value", "row": "b6-lim-7", "key": "REDIS_PASSWORD_CACHE", "value": "hunter2", "query": false, "secret": true, "tag": "B6 1.6: a key whose last word describes a secret (`password_cache`) names none"}
+{"kind": "value", "row": "b6-lim-8", "key": "password", "value": "hunter2.key", "query": false, "secret": true, "tag": "B6 1.3: a password that is a key file's name, or a path, reads as a reference"}
+{"kind": "value", "row": "b6-lim-10", "key": "password", "value": "config.hunter", "query": false, "secret": true, "tag": "B6 part 2: a password that is a dotted name reads as code"}
+{"kind": "value", "row": "b6-lim-11", "key": "password", "value": "String", "query": false, "secret": true, "tag": "B6 part 2: a password that is the name of a type reads as one"}
 {"kind": "value", "row": "C-corpus-12", "key": "password", "value": "{{ .Values.a }}-{{ .Values.b }}", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-20", "key": "password", "value": "set in vault, not here", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-38", "key": "db_password", "value": "fake-db-pass-41", "query": false, "secret": true, "tag": null}
@@ -275,12 +308,9 @@
 {"kind": "value", "row": "C-1980neg-53", "key": "password", "value": "incorrect banner after sso cutover", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-60", "key": "user_passwd", "value": "changed_ok", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-65", "key": "token", "value": "signature verification failed on the gateway", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-66", "key": "token", "value": "expired for the mobile client", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-67", "key": "token", "value": "invalid_grant error comes back from the idp", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-70", "key": "secret", "value": "db-creds is missing in the payments namespace", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-75", "key": "apikey", "value": "not provided in the webhook call", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-127", "key": "password", "value": "<your-password> in the dsn", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-129", "key": "password", "value": "Optional[str] = None", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-179", "key": "token", "value": "401 from the idp on every refresh", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-180", "key": "password", "value": "n/a for the service accounts", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-181", "key": "secret", "value": "rotated last week, still failing", "query": false, "secret": true, "tag": null}

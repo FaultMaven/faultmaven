@@ -178,8 +178,6 @@ TAGGED_SINCE_B2 = {
     "3260-16",
     "rc4-1",
     "C-corpus-30",
-    "C-corpus-41",
-    "C-1980neg-74",
     "C-1980neg-210",
     "C-1980neg-380",
 }

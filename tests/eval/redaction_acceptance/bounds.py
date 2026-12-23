@@ -298,6 +298,31 @@ PLAN7: dict[str, Shape] = {
     "argv-items-broken": (lambda n: "a: }\n" + "- mysql\n- -px9\n" * n, 64),
     "header-pairs": (lambda n: "name: Authorization, value: Basic " * n, 32),
     "url-users": (lambda n: "https://a1b2:" * n + "x@h", 64),
+    # Stage B6: one word over many joined records, a flag scan, code, the forms.
+    "cmd-joined-flags": (lambda n: "curl \\\n" + "-u10.0.0.5\\\n" * n + "x", 64),
+    "cmd-joined-pairs": (lambda n: "curl \\\n" + "a=1password=x9\\\n" * n, 64),
+    "cmd-glued-dashes": (lambda n: "mysql " + "--a" * n + "#", 256),
+    "code-calls": (lambda n: "password = " + "a(" * n, 256),
+    "code-closed-calls": (lambda n: "password = " + "f(x." * n + ")" * n, 128),
+    "code-alternatives": (
+        lambda n: "password = " + "(a.b() or " * n + "x" + ")" * n,
+        64,
+    ),
+    "code-last-calls": (lambda n: "f(password=" * n + ")" * n, 256),
+    "command-outputs": (lambda n: "T_TOKEN=$(a) && " * n, 256),
+    "code-arguments": (lambda n: "f(" + "password=x, " * n, 64),
+    "mask-runs": (lambda n: "token: " + "****a " * n, 128),
+    "said-words": (lambda n: "password was " * n, 64),
+    "said-from-to": (lambda n: "password from 'a!' to 'b!' " * n, 32),
+    "cookie-pairs": (lambda n: "cookie: a=b; " * n, 64),
+    "table-rows": (lambda n: "token | ab12x\n" * n, 64),
+    "table-rows-ruled": (lambda n: "a  value\n--  --\n" + "token  ab12x\n" * n, 64),
+    "netrc-lines": (lambda n: "login a\npassword b9\n" * n, 32),
+    "piped-passwords": (lambda n: "echo abcd --password-stdin" * n, 32),
+    "setters": (lambda n: 'setPassword("' * n, 64),
+    "directive-keys": (lambda n: "requirepass a%:\n" * n, 64),
+    "queries": (lambda n: "sig=a&key=b&" * n, 64),
+    "messages": (lambda n: "no such token: not found here now " * n, 32),
 }
 
 
@@ -473,6 +498,7 @@ VOCABULARY = (
     '|Authorization: |&x1 |!w2 |name=token |value=v |[x]|<e name="password"| value="x"/>'
     '|<p name="db.secret">|</p>|<add password=|<a |/>|\'a: b\'|\'{"a": "b"}\'|{{ x }}'
     '|{"name":"DB_PASSWORD","value":"v"},|"token":"a1",|[1,2,|a,|"b",|{a:b},|password: ['
+    '|cookie: |; a=|?sig=|password was |"Zq9!"| on >|setToken("|f(x)| or |token  |--  --\\n'
     '|xmlns:a="u" |<ns:password |key[0]=|secret: \\|\n|it\'s |aaaaaaaaaaaa|Zq9|\tv\n'
 ).split("|") + ["|", "|\n", "ghp_" + "a1" * 18, "-----BEGIN PRIVATE " + "KEY-----"]
 #: How many of a search's texts, those that grew most, are judged for growth.

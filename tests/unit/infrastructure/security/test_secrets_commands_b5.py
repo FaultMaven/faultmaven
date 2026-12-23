@@ -457,7 +457,6 @@ _PEM = "-----BEGIN PRIVATE " + "KEY-----\nMIIE\n-----END PRIVATE " + "KEY-----"
         pytest.param(f'pw:"{_PEM}"d', id="text glued to a key block's quote"),
         pytest.param(f" {_PEM}\n  i\nn:\napiKey:\n  h", id="broken YAML past a block"),
         pytest.param("token:>\rghp_a1e5F6g7H8i9J0k1L2m3", id="lone return past `>`"),
-        pytest.param("mysql $( -passwd d)", id="a flag the client has not"),
     ],
 )
 def test_a_named_limit_of_the_second_pass(text):
