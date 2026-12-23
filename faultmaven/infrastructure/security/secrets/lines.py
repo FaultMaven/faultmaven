@@ -71,6 +71,7 @@ from __future__ import annotations
 
 import bisect
 import re
+import string
 from dataclasses import dataclass
 from typing import Callable, Collection, Iterator, Optional
 
@@ -2323,7 +2324,17 @@ class Lines:
                 self._judged(m.start(4), m.end(4), info)
 
 
-_WORD_BEFORE = re.compile(r"[A-Za-z]++ $")
+_LETTERS = frozenset(string.ascii_letters)
+
+
+def _word_before(text: str, since: int, at: int) -> int:
+    """Where the word that ends one blank before ``at`` starts, looked for
+    back to ``since``; -1 when there is none."""
+    end = at - 1
+    x = end
+    while x > since and text[x - 1] in _LETTERS:
+        x -= 1
+    return x if since <= x < end and text[end] == " " else -1
 
 
 def _phrase(text: str, lo: int, p: _Pair, edges: list[int]) -> str:
@@ -2336,11 +2347,11 @@ def _phrase(text: str, lo: int, p: _Pair, edges: list[int]) -> str:
         or p.key != text[p.key_start : p.key_start + len(p.key)]
     ):
         return p.key
-    m = _WORD_BEFORE.search(text, max(lo, p.key_start - 64), p.key_start)
-    if m is None:
+    at = _word_before(text, max(lo, p.key_start - 64), p.key_start)
+    if at < 0:
         return p.key
-    k = bisect.bisect_left(edges, m.end() - 1) - 1
-    at = max(edges[k], m.start()) if k >= 0 else m.start()
+    k = bisect.bisect_left(edges, p.key_start - 1) - 1
+    at = max(edges[k], at) if k >= 0 else at
     if at > lo and _is_key_char(text[at - 1]) and (k < 0 or edges[k] != at):
         return p.key  # a whole word only: `proxy_pass` gives no `pass`
     return text[at : p.key_start] + p.key
@@ -2567,9 +2578,9 @@ def _keyed(text: str, a: int, x: int, run_end: int, word_end: int, b: int) -> bo
     if key_info(key) is not None:
         return True
     if s - a >= 2 and text[s - 1] == " ":
-        w = _WORD_BEFORE.search(text, max(a, s - 64), s)
-        if w is not None and not (w.start() > a and _is_key_char(text[w.start() - 1])):
-            return key_info(text[w.start() : s] + key) is not None
+        w = _word_before(text, max(a, s - 64), s)
+        if w >= 0 and not (w > a and _is_key_char(text[w - 1])):
+            return key_info(text[w:s] + key) is not None
     return False
 
 

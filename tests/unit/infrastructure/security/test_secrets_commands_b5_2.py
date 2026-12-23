@@ -255,6 +255,11 @@ SHORTER = {
     "a list's word that joins a line": ("token: [\\\n ,]\n", []),
     "a list's counts": ("input_token: [4096, 8192]", []),
     "a list of names": ("secrets: [abc, regcred]", []),
+    # Read with the line below it, where its quote closes, not on its own.
+    "a line where a parse failed": (
+        "} ' secret={: token:}[\n- '",
+        ["{", "token:", "}["],
+    ),
 }
 
 
