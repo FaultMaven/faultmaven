@@ -100,22 +100,23 @@ _TOO_COMPLEX = (
 
 #: pypdf raises ``LimitReachedError`` for a corrupt file as well as for its
 #: budgets, and has no subclass to tell them apart, so corruption is matched by
-#: its message. Of the 57 raise sites in pypdf 6.21.4 these are corruption: a
+#: its message. Of the 77 raise sites in pypdf 7.4.2 these are corruption: a
 #: cycle or a self-reference ("Detected ...": /Pages, /Parent, /Next, a tree,
-#: an outline, an article), an invalid CID width range, and the two recovery
-#: limits, reached only once the /Root or a zlib stream has already failed to
-#: parse. So are the two "Declared ..." sizes, where the file declares more
-#: than it holds: an xref subsection with more entries than the file has room
-#: for, and a stream /Length over pypdf's 75 MB stream limit, which no file
-#: under that size holds (every upload under the default 10 MB cap). In a
-#: larger file FILE_CORRUPT is what main answered anyway. Every other site is
-#: a budget: tokens, depth, entries, sizes read and decompressed output.
-#: Corruption stays FILE_CORRUPT, for the whole document.
+#: an outline, an article), an invalid CID width range, and the limits on
+#: recovery, reached only once the /Root, the xref table or a zlib stream has
+#: already failed to parse. So are the two "Declared ..." sizes, where the
+#: file declares more than it holds: an xref subsection with more entries than
+#: the file has room for, and a stream /Length over pypdf's 75 MB stream
+#: limit, which no file under that size holds (every upload under the default
+#: 10 MB cap). In a larger file FILE_CORRUPT is what main answered anyway.
+#: Every other site is a budget: tokens, depth, entries, sizes read and
+#: decompressed output. Corruption stays FILE_CORRUPT, for the whole document.
 _CORRUPTION_MESSAGES = (
     "Declared ",
     "Detected ",
     "Invalid ",
     "Maximum Root object recovery",
+    "Maximum xref rebuild",
     "Recovery limit reached",
 )
 

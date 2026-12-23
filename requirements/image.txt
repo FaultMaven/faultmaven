@@ -693,7 +693,7 @@ pylogrus==0.4.0
     # via
     #   -c requirements/cloud.txt
     #   faultmaven (pyproject.toml)
-pypdf==6.21.4
+pypdf==7.4.2
     # via
     #   -c requirements/cloud.txt
     #   faultmaven (pyproject.toml)

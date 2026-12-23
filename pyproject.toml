@@ -147,8 +147,8 @@ dependencies = [
     # (GHSA-5hx5-vpf9-5wcv). >=6.21.4: CVE-2026-119203 to CVE-2026-119209
     # (GHSA-5849-834g-hvw5, GHSA-cggf-277g-3q54, GHSA-mfr5-77xh-9j7h,
     # GHSA-42gh-23hr-vphw, GHSA-4vqv-7265-gm2w, GHSA-62m5-6wh8-28x7,
-    # GHSA-x3rh-gjgm-fmqc).
-    "pypdf>=6.21.4",
+    # GHSA-x3rh-gjgm-fmqc). >=7.2.0: CVE-2026-150312 (GHSA-vxwm-8m4v-3m2w).
+    "pypdf>=7.2.0",
     "python-docx>=1.1.2",
 
     # Data processing and analysis
