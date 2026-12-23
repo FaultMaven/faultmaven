@@ -122,13 +122,14 @@ TRIGGERS = (
 )
 _NAMED = TRIGGERS + ("htpasswd", "sshpass")
 _NAMES = "|".join([_MYSQL.pattern, "stats auth", *map(re.escape, CLIENTS)])
-#: A client's name as a whole word, in a lower-cased line. A key block's last
-#: line is a mark on the next pass, and a word starts after it.
+#: Past a key block's last line, a mark on the next pass: a word starts there.
+_PAST_BLOCK = "(?<=-----)"
+#: A client's name as a whole word, in a lower-cased line.
 _CLIENT = re.compile(
-    rf"(?:(?<![A-Za-z_.\-])|(?<=-----))(?!vault)(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])"
+    rf"(?:(?<![A-Za-z_.\-])|{_PAST_BLOCK})(?!vault)(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])"
 )
 #: The same with what follows not asked: a mark may stand there (``spots``).
-_CLIENT_START = re.compile(rf"(?:(?<![A-Za-z_.\-])|(?<=-----))(?:{_NAMES})")
+_CLIENT_START = re.compile(rf"(?:(?<![A-Za-z_.\-])|{_PAST_BLOCK})(?:{_NAMES})")
 #: What a client's line holds when it gives a secret, by how its name starts
 #: (lower-cased): its own flag, alone or in a cluster, or a subcommand.
 _GIVES = tuple(
@@ -173,7 +174,7 @@ _LOGIN_SAID = re.compile(
 _VAULT = re.compile(r"(?<![\w.\-])vault(?:\.exe)?(?![\w.\-])")
 #: A quoted `auth`, a word of its own: what a client's line may give one after.
 _QUOTED_AUTH = re.compile(r"""(["'])auth\1(?=[ \t,\\]|$)""")
-_AUTH = re.compile(r"(?:(?<![\w.\-])|(?<=-----))AUTH(?=[\"']?[ \t,\\])")
+_AUTH = re.compile(rf"(?:(?<![\w.\-])|{_PAST_BLOCK})AUTH(?=[\"']?[ \t,\\])")
 #: What matters to a judge at rest (``Judge.resting``) or to the lexer: a word
 #: with none of it is passed (``Shell._pass``). A name is one where
 #: ``client_name`` can read it: a whole word, or a path's last part.
