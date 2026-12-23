@@ -137,7 +137,7 @@ _HEADER = re.compile(
 )
 #: What every rule line holds, two runs of dashes: where the first stands is
 #: asked once. (A run is tried from its first dash only.)
-_RULED = re.compile(r"--(?<!---)-*+(?:\+-|[ \t]++--)")
+_RULED = re.compile(r"--(?<!-{3})-*+(?:\+-|[ \t]++--)")
 #: A cell that is a count, a time or a switch (`token_num_uses  0`), and no
 #: secret.
 _SETTING = re.compile(r"[0-9]{1,5}+[a-z]?+|on|off|yes|no", re.IGNORECASE)
