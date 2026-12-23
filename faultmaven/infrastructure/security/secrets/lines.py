@@ -1090,7 +1090,8 @@ class Lines:
         memo = memo and not (self.beside or self._since(2, self.shapes, a))
         if memo:
             spans = self._memo.get(key)
-            if spans is not None:
+            # Kept where no line above led it, a table's row says nothing.
+            if spans is not None and self._told_above(a, b) is None:
                 self.spans.extend(
                     spans if not a else [(a + x, a + y, kind) for x, y, kind in spans]
                 )
@@ -1659,101 +1660,120 @@ class Lines:
         text = self.text
         v = p.value_start
         c = text[v] if v < b else ""
-        # A YAML node property (`password: !!str v`) only after a `:`: after
-        # `=` or in a query, `!Winter2026` is the value.
-        if c and c in "&!" and p.sep == ":":
-            prop = _PROPERTY.match(text, v, b)
-            if prop is not None:
-                rest = prop.end()
-                got = None
-                if property_is_text(text, v, rest) and self._block_after(rest) != rest:
-                    got = self._extent(rest, b, key_starts, False, p.key_start)
-                if got is None or values.is_reference(text[got[0] : got[1]]):
-                    v = rest
-                elif got[0] > rest:  # a quoted value: both, to its close quote
-                    end = got[1] + (got[0] - rest)
-                    self.marks._judged(v, end, info)
-                    return v, end
-                c = text[v] if v < b else ""
-        if (
-            not c
-            or c == "\r"
-            or (
-                # S-L6b: `#` after `: ` and before a blank or the line end is a
-                # comment (YAML's), the value empty; glued, `#x9` is the value.
-                c == "#"
-                and p.sep == ":"
-                and text[v - 1] in " \t"
-                and (v + 1 >= b or text[v + 1] in " \t\r")
-            )
-        ):
-            self._next(p, info, lo, b, limit)
-            return b, b
-        if c in "|>" and _BLOCK_HEADER.match(text, v, b) is not None:
-            self._block_below(p, info, lo, b, limit)
-            return b, b
-        if c == "#" and p.sep == ":" and text[v - 1] in " \t":
-            v += 1  # `key: #x9`: the text after YAML's comment mark is the value
-            c = text[v]
-        if c in "[{" and not p.query and not self._bare[0] <= v < self._bare[1]:
-            row = self._brackets(v)
-            close = row.closes.get(v) if row.closer > v else None
-            if close is not None and close > b:
-                close = None
-            # Closed, with nothing glued after it: `[FILTERED]Hunter2` is one
-            # plain value.
-            if close is not None and _FOLLOW.match(text, close, b) is not None:
-                if text.startswith("{{", v) and values.exempt(text[v:close]):
-                    return v, close  # a template, whole
-                if text[v] == "{":
-                    inner = v + 1
-                    while inner < close and text[inner] in " \t":
-                        inner += 1
-                    if KEYSEP.match(text, inner, close) is not None:
-                        return v, v  # a mapping: its pairs are read as pairs
-                    # Else a scalar judged by its text (rule 3): `{9Xq2w}`,
-                    # its braces delimiters, as a parser reads them.
-                    if self._block_after(v) != v:
-                        self._judged(v + 1, close - 1, info)
+        if c not in code.WORD:  # what a sign starts
+            # A YAML node property (`password: !!str v`) only after a `:`: after
+            # `=` or in a query, `!Winter2026` is the value.
+            if c and c in "&!" and p.sep == ":":
+                prop = _PROPERTY.match(text, v, b)
+                if prop is not None:
+                    rest = prop.end()
+                    got = None
+                    if (
+                        property_is_text(text, v, rest)
+                        and self._block_after(rest) != rest
+                    ):
+                        got = self._extent(rest, b, key_starts, False, p.key_start)
+                    if got is None or values.is_reference(text[got[0] : got[1]]):
+                        v = rest
+                    elif got[0] > rest:  # a quoted value: both, to its close quote
+                        end = got[1] + (got[0] - rest)
+                        self.marks._judged(v, end, info)
+                        return v, end
+                    c = text[v] if v < b else ""
+            if (
+                not c
+                or c == "\r"
+                or (
+                    # S-L6b: `#` after `: ` and before a blank or the line end is a
+                    # comment (YAML's), the value empty; glued, `#x9` is the value.
+                    c == "#"
+                    and p.sep == ":"
+                    and text[v - 1] in " \t"
+                    and (v + 1 >= b or text[v + 1] in " \t\r")
+                )
+            ):
+                self._next(p, info, lo, b, limit)
+                return b, b
+            if c in "|>" and _BLOCK_HEADER.match(text, v, b) is not None:
+                self._block_below(p, info, lo, b, limit)
+                return b, b
+            if c == "#" and p.sep == ":" and text[v - 1] in " \t":
+                v += 1  # `key: #x9`: the text after YAML's comment mark is the value
+                c = text[v]
+            if c in "[{" and not p.query and not self._bare[0] <= v < self._bare[1]:
+                row = self._brackets(v)
+                close = row.closes.get(v) if row.closer > v else None
+                if close is not None and close > b:
+                    close = None
+                # Closed, with nothing glued after it: `[FILTERED]Hunter2` is one
+                # plain value.
+                if close is not None and _FOLLOW.match(text, close, b) is not None:
+                    if text.startswith("{{", v) and values.exempt(text[v:close]):
+                        return v, close  # a template, whole
+                    if text[v] == "{":
+                        inner = v + 1
+                        while inner < close and text[inner] in " \t":
+                            inner += 1
+                        if KEYSEP.match(text, inner, close) is not None:
+                            return v, v  # a mapping: its pairs are read as pairs
+                        # Else a scalar judged by its text (rule 3): `{9Xq2w}`,
+                        # its braces delimiters, as a parser reads them.
+                        if self._block_after(v) != v:
+                            self._judged(v + 1, close - 1, info)
+                        return v, close
+                    # A one-line list is read item by item, as the structure
+                    # reader reads a list, whoever owns its bytes.
+                    self.marks._items(p.key, info, v, close)
                     return v, close
-                # A one-line list is read item by item, as the structure
-                # reader reads a list, whoever owns its bytes.
-                self.marks._items(p.key, info, v, close)
-                return v, close
-        maybe, declared = None, False
+        named = p.sep == "=" or text[p.key_start] in "\"'"
+        got = None
+        if c in code.WORD and not named and not p.query:
+            # One word that is all of the value is code only as a type: most
+            # values after a bare `key:` are, and nothing more is asked.
+            got = self._extent(v, b, key_starts, False, p.key_start)
+            if got is not None and (got[1] >= b or text[got[1]] in code.CLOSES):
+                word = text[v : got[1]]
+                if word.isalnum() and word not in code.TYPES:
+                    if self.marks._block_after(v) != v:
+                        self.marks._judged(v, got[1], info)
+                    return got
         if c in code.FIRST and not p.query:
             maybe = code.MAYBE.match(text, v, b)
-        if (
-            maybe is not None
-            and p.sep == ":"
-            and code.TYPE.match(text, v, b) is not None
-            and self._block_after(v) != v
-        ):
-            after = code.typed(text, v, b)
-            if after is not None:
-                if after >= b or text[after - 1] not in "= \t":
-                    return v, after
-                v, declared = after, True  # what the type is set to
-                c = text[v]
-                maybe = code.MAYBE.match(text, v, b)
-        if maybe is not None and (
-            maybe.end("name") < 0
-            or (p.sep == "=" or text[p.key_start] in "\"'")
-            and self._may_be_name(p, maybe.group("name"))
-        ):
-            end = self._code(p, info, v, b, lo, declared)
-            if end is not None:
-                return v, end
-        if c in "{?" and (named := values.NAMED.match(text, v)) is not None:
-            return v, named.end()
-        if c == "$" and values.COMMAND_WORD.match(text, v, b) is not None:
-            return v, v  # its pairs are read (`TOKEN=$(curl -d password=x) && y`)
-        got = self._extent(v, b, key_starts, p.query, p.key_start)
+            if maybe is not None:
+                declared = False
+                if (
+                    p.sep == ":"
+                    and code.TYPE.match(text, v, b) is not None
+                    and self._block_after(v) != v
+                ):
+                    after = code.typed(text, v, b)
+                    if after is not None:
+                        if after >= b or text[after - 1] not in "= \t":
+                            return v, after
+                        v, declared = after, True  # what the type is set to
+                        c, got = text[v], None
+                        maybe = code.MAYBE.match(text, v, b)
+                if maybe is not None and (
+                    maybe.end("name") < 0
+                    or named
+                    and self._may_be_name(p, maybe.group("name"))
+                ):
+                    end = self._code(p, info, v, b, lo, declared)
+                    if end is not None:
+                        return v, end
+        if c not in code.WORD:
+            if c in "{?" and (unit := values.NAMED.match(text, v)) is not None:
+                return v, unit.end()
+            if c == "$" and values.COMMAND_WORD.match(text, v, b) is not None:
+                return v, v  # its pairs are read (`TOKEN=$(curl -d password=x) && y`)
+        if got is None:
+            got = self._extent(v, b, key_starts, p.query, p.key_start)
         if got is None:
             return v, v
-        if p.sep == "=" and not p.query and got[0] == v:
-            got = v, self._in_call(p.key_start, v, got[1])
-        if p.sep == ":" and text[v - 1] == " " and c.isalpha() and got[0] == v:
+        if p.sep == "=":
+            if not p.query and got[0] == v:
+                got = v, self._in_call(p.key_start, v, got[1])
+        elif p.sep == ":" and text[v - 1] == " " and c.isalpha() and got[0] == v:
             if values.message(text[v : got[1]], info):
                 return got
         if self.marks._block_after(got[0]) != got[0]:
@@ -1903,7 +1923,7 @@ class Lines:
                 end += 1
             return v, end
         first = text[v]  # what the value starts with, its open quote aside
-        if first in "\"'`\\":
+        if first not in code.WORD and first in "\"'`\\":
             quoted = self._quoted(v, b)
             if quoted is not None:
                 return quoted
@@ -1930,13 +1950,14 @@ class Lines:
         # the value (`$(vault kv get -field=password …)`).
         # Nor does one inside a string that opens it (`"x9=="+salt`).
         unit = v
-        if text[v] in _UNIT_FIRST:
-            unit = self._unit_end(v, b)
-        elif text[v] in "\"'`\\" and (string := _string_at(text, v, b)):
-            unit = string.end()
+        if first not in code.WORD:
+            if first in _UNIT_FIRST:
+                unit = self._unit_end(v, b)
+            elif first in "\"'`\\" and (string := _string_at(text, v, b)):
+                unit = string.end()
         j = bisect.bisect_right(key_starts, v if unit == v else max(v, unit - 1))
-        if j < len(key_starts):
-            end = min(end, key_starts[j])
+        if j < len(key_starts) and key_starts[j] < end:
+            end = key_starts[j]
         if self.owned:
             end = min(end, self._owned_after(v))
         if not bare:
@@ -2563,15 +2584,20 @@ class Lines:
             lo = a + _prefix(self.text, a, b) if lo < 0 else lo
             for x, y, kind in forms.read(self.text, self._low(), lo, b, may):
                 self._formed(x, y, kind)
-        if not may.under:
-            return
-        if self._above is None:
-            self._above = forms.Above(self.text)
-        found = self._above.read(a, b)  # `token | x` is a log's prefix too
+        found = self._told_above(a, b)  # `token | x` is a log's prefix too
         if found is not None:
             self._ahead = True  # the lines above decide it: no memo
             for x, y, kind in found:
                 self._formed(x, y, kind)
+
+    def _told_above(self, a: int, b: int) -> Optional[list[forms.Found]]:
+        """What the lines above say the line holds; None when they say nothing."""
+        may = self._standing or self._may_form()
+        if not (may.netrc or 0 <= may.ruled < a):
+            return None
+        if self._above is None:
+            self._above = forms.Above(self.text)
+        return self._above.read(a, b, may)
 
     def _may_form(self) -> forms.Standing:
         if self._standing is None:

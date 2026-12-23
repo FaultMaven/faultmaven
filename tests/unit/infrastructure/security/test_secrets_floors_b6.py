@@ -390,6 +390,31 @@ def test_a_forms_word_hides_no_key_after_it(text):
     assert "Zk9vQ2xw" in _read(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "name  value\n-- --\n token  Zk9vQ2xw\nd:",
+        "name|password\n--+--\n token|Zk9vQ2xw\nd:",
+        "g: >\n  name\t\tvalue\n  -- --\n  pass\n token\t\tZk9vQ2xw",
+        "machine\n\tpassword \tZk9vQ2xw\n\tn:",
+        's:\t"machine\\n\tlogin\tb\\n\tpassword \tZk9vQ2xw\\nd:"',
+        'a: "name \\tvalue\\n-- --\\n token \\tZk9vQ2xw\\nd:"',
+        "token \tZk9vQ2xw\na \tvalue\n-- --\ntoken \tZk9vQ2xw",
+        "machine\n login b\npassword Zk9vQ2xw:",
+        'a: "machine\\n password Zk9vQ2xw\\ne:"',
+    ],
+)
+def test_a_line_read_without_the_lines_above_it_is_read_again_under_them(text):
+    # A part of the text is read on its own first, and its lines are kept.
+    assert _read(text)[-1].rstrip(":") == "Zk9vQ2xw"
+
+
+@pytest.mark.parametrize("name", ["str", "bytes", "bool", "SecretStr"])
+def test_one_word_after_a_bare_key_may_be_a_type(name):
+    assert _read(f"def f(password: {name}, x: int):") == []
+    assert _read(f"def f(password: {name}9, x: int):") != []
+
+
 def test_a_form_word_beside_a_pair_changes_nothing():
     pair = f"x=1 &sig[]={OPAQUE}"
     assert _read(pair) == _read(f"cookie {pair}") == []
@@ -421,7 +446,8 @@ def test_a_text_is_searched_only_for_what_stands_in_it(monkeypatch):
     def every(self, low, here=None):
         asked(self, low, here)
         self.said = list(forms.SAID)
-        self.words = self.opens = self.under = self.any = True
+        self.words = self.opens = self.netrc = self.any = True
+        self.ruled = 0
 
     monkeypatch.setattr(forms.Standing, "__init__", every)
     monkeypatch.setattr(lines._Hint, "standing", lambda self, low, here: self.words)

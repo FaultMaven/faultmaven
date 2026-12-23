@@ -135,6 +135,9 @@ _HEADER = re.compile(
     r"(?:values?|setting|data|secret|password|token)(?=[ \t\r]*+(?:\||$)|[ \t]{2})",
     re.IGNORECASE,
 )
+#: What every rule line holds, two runs of dashes: where the first stands is
+#: asked once. (A run is tried from its first dash only.)
+_RULED = re.compile(r"--(?<!---)-*+(?:\+-|[ \t]++--)")
 #: A cell that is a count, a time or a switch (`token_num_uses  0`), and no
 #: secret.
 _SETTING = re.compile(r"[0-9]{1,5}+[a-z]?+|on|off|yes|no", re.IGNORECASE)
@@ -158,7 +161,7 @@ class Standing:
     for those. ``here``: the literal triggers in it, when they are known; most
     forms hold one, and without it are not looked for."""
 
-    __slots__ = ("said", "words", "opens", "under", "any")
+    __slots__ = ("said", "words", "opens", "netrc", "ruled", "any")
 
     def __init__(self, low: str, here: Optional[Collection[str]] = None) -> None:
         has = low.__contains__ if here is None else here.__contains__
@@ -166,8 +169,15 @@ class Standing:
         blank = low.replace("\t", " ") if "\t" in low else low
         self.said: list[str] = []
         self.opens = has(":5432:") or has(":*:")
-        #: What only the lines above one say (``Above``).
-        self.under = "|" in low or "  " in blank or passes and "password " in blank
+        #: What only the lines above one say (``Above``): a netrc's host, and a
+        #: table's rule line, where the first of them stands (-1: none does).
+        self.netrc = (
+            passes and "password " in blank and ("machine" in low or "default" in low)
+        )
+        self.ruled = -1
+        if "--" in low and ("|" in low or "  " in blank):
+            rule = _RULED.search(low)
+            self.ruled = -1 if rule is None else rule.start()
         if " " in blank:  # else one word: a pair's, or a call
             # Its expression, tried over the whole text: none crosses a line.
             for word in SAID:
@@ -286,15 +296,17 @@ class Above:
         #: whether it stands under a rule line. The next goes up no further.
         self.rows = {"| ": (-1, False), "  ": (-1, False)}
 
-    def read(self, start: int, b: int) -> Optional[list[Found]]:
+    def read(self, start: int, b: int, may: Standing) -> Optional[list[Found]]:
         """What the line ``[start, b)`` holds; None when it is of none of these
-        forms."""
+        forms. ``may``: which of them can stand in the text."""
         text, lo = self.text, start
         lo = _LEAD.match(text, lo, b).end()  # type: ignore[union-attr]
-        m = _NETRC_LINE.match(text, lo, b)
-        if m is not None:
-            if self._in_netrc(start):
+        if may.netrc:
+            m = _NETRC_LINE.match(text, lo, b)
+            if m is not None and self._in_netrc(start):
                 return [(*m.span(1), "PASSWORD")]
+        if not 0 <= may.ruled < start:
+            return None  # under no rule line
         bar = _BAR_ROW.match(text, lo, b)
         m = bar or _GAP_ROW.match(text, lo, b)
         if m is None or (info := key_info(m.group(1))) is None:

@@ -109,6 +109,11 @@ FIRST = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$!&*(-0123456789"
 )
 
+#: What a word starts with: a value that does is none of what a sign starts.
+WORD = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789")
+#: What ends one word that is a whole value.
+CLOSES = frozenset(",;)]}")
+
 Literals = list[tuple[int, int]]
 
 
