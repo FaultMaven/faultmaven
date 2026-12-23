@@ -38,6 +38,11 @@ def _read(text: str) -> list[str]:
         ("auth password:hunter2 rejected", ["hunter2 rejected"]),
         ("password: hunter2 # rotated", ["hunter2"]),
         ("password == Hunter2x9", []),
+        # A collection only opened is on the lines below; quoted, a value.
+        ("password: {", []),
+        ("password=[[ ", []),
+        ('password: "{"', ["{"]),
+        ("password: {9Xq2w", ["{9Xq2w"]),
         ("url=http://x/?a=1&token=abc123&b=2", ["abc123"]),
     ],
 )
@@ -286,10 +291,11 @@ def test_a_dml_statement_owns_no_bytes(text, want):
     [
         ("password:12345678", ["12345678"]),
         ("password:12345abcQ", ["12345abcQ"]),
-        ("token:10.0.0.1:8080 ok", ["10.0.0.1:8080"]),
+        # Each its own mark, so an address reads alike wherever it stands (CR).
+        ("token:10.0.0.1:8080 ok", ["10.0.0.1", ":8080"]),
         ("reset_password=NewPass123x", ["NewPass123x"]),
         ("input_token=abc123def456ghi", ["abc123def456ghi"]),
-        ("postgres://app:pw-17@db:5432/orders", ["postgres://app:pw-17@"]),
+        ("postgres://app:pw-17@db:5432/orders", ["pw-17"]),
     ],
 )
 def test_a_glued_or_counted_value(text, want):
@@ -325,7 +331,7 @@ def test_a_region_s_bytes_are_read_by_it_alone():
         ),
         (
             '{"url": "postgres://user:pa"ss@host/db", "password": "hunter2abc"}',
-            ['postgres://user:pa"ss@', "hunter2abc"],
+            ['pa"ss', "hunter2abc"],
         ),
         (
             "a:\n  password: @hunter2x9\n  token: `abcd1234\n  secret: |\n"
@@ -398,6 +404,12 @@ _HOSTILE = [
     ("[app password=p]: ok ", 128),
     ('password:]\\": ', 128),
     ("{url: https://u:p@h/x, password: [a]}, ", 64),
+    # Quotes and keys side by side: the string a key stands in is found once.
+    ("''''' token=x ", 256),
+    ("' password=v ", 256),
+    ("\\' token=x ", 256),
+    ("'a \"b password=v ' ", 256),
+    ("password=v ''", 256),
 ]
 #: The same, after a head or before a tail that makes the unit cost.
 _HOSTILE_IN = [

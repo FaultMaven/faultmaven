@@ -8,6 +8,7 @@ pin the rules each part states, with a positive control for each.
 from __future__ import annotations
 
 import dataclasses
+import random
 import re
 
 import pytest
@@ -70,7 +71,7 @@ def test_a_shape_spanning_an_atom_is_dropped():
     text = "https://[REDACTED:aws_access_key]:[REDACTED:password]@db.example.com"
     assert find_secrets(text) == []
     plain = "https://ak:Pw9xQz@db.example.com"  # pragma: allowlist secret
-    assert _spans(plain) == [(plain[:18], "CREDENTIAL_URL")]
+    assert _spans(plain) == [("Pw9xQz", "CREDENTIAL_URL")]
 
 
 _PEM = (
@@ -132,18 +133,22 @@ def test_a_second_pass_changes_nothing(style, text):
 @pytest.mark.parametrize(
     "text, covered",
     [
-        # The span is the scheme, separator and userinfo (main's extent), so
-        # a key written as the user is covered too; the host stays visible.
-        ("https://u:ab/cd@h", "https://u:ab/cd@"),
-        ("see https://0f3a9c:X@acme.example.com/x", "https://0f3a9c:X@"),
-        ("redis://:hunter2@cache:6379", "redis://:hunter2@"),
-        (_DSN, _DSN[9:27]),
-        ("postgres://u:p@ss/w0rd@h", "postgres://u:p@ss/w0rd@"),
-        ("postgres://app:fake-pw58'@db:5432/shop", "postgres://app:fake-pw58'@"),
-        ('{"u":"https:\\/\\/u:Pr0dPassw0rd@h"}', "https:\\/\\/u:Pr0dPassw0rd@"),
+        # The span is the password: the scheme, the user and the host stay
+        # visible (B5). A user that is itself a key is covered with it, and
+        # so is a userinfo with no password.
+        ("https://u:ab/cd@h", "ab/cd"),
+        ("see https://0f3a9c:X@acme.example.com/x", "X"),
+        ("https://0f3a9c0f3a9c0f3a:X@acme.example.com/x", "0f3a9c0f3a9c0f3a:X"),
+        ("https://svc-payments-prod-eu-1:Pw9@h", "Pw9"),
+        ("redis://:hunter2@cache:6379", "hunter2"),
+        ("redis://hunter2@cache:6379", "hunter2"),
+        (_DSN, "pw"),
+        ("postgres://u:p@ss/w0rd@h", "p@ss/w0rd"),
+        ("postgres://app:fake-pw58'@db:5432/shop", "fake-pw58'"),
+        ('{"u":"https:\\/\\/u:Pr0dPassw0rd@h"}', "Pr0dPassw0rd"),
     ],
 )
-def test_a_url_userinfo_is_read_with_its_scheme(text, covered):
+def test_a_url_s_password_is_read(text, covered):
     assert [t for t, _ in _spans(text)] == [covered]
 
 
@@ -249,10 +254,14 @@ def test_a_call_is_charged_for_its_text_alone():
     assert engine.steps(_log(400)) == 4 * engine.steps(_log(100))
     # Known before a reader runs, so it is the same whatever a parser does.
     assert engine.steps("abc") == 3 * engine.CHAR_WEIGHT
-    assert engine.steps('a: [b, {"token": 1}]\n') == (
-        21 * engine.CHAR_WEIGHT
+    assert engine.steps('a: [b, {"token": 1}]\n<') == (
+        22 * engine.CHAR_WEIGHT
         + engine.LINE_WEIGHT
+        + engine.ANGLE_WEIGHT
+        + 2 * engine.CLOSER_WEIGHT
         + engine.COMMA_WEIGHT
+        + 2 * engine.QUOTE_WEIGHT
+        + 3 * engine.WORD_WEIGHT
         + 2 * engine.COLON_WEIGHT
         + 2 * engine.BRACKET_WEIGHT
         + engine.TRIGGER_WEIGHT
@@ -270,8 +279,8 @@ def test_a_mark_over_any_stretch_only_lowers_the_charge():
     assert engine.steps("to[REDACTED]ken") == 5 * engine.CHAR_WEIGHT
 
 
-def test_the_cap_is_four_times_the_largest_realistic_text():
-    assert engine.CAP == 4 * max(engine.steps(r.text) for r in large.rows())
+def test_the_cap_is_three_times_the_largest_realistic_text():
+    assert engine.CAP == 3 * max(engine.steps(r.text) for r in large.rows())
 
 
 def test_a_realistic_megabyte_does_not_reach_the_cap():
@@ -279,6 +288,13 @@ def test_a_realistic_megabyte_does_not_reach_the_cap():
     assert len(costliest) >= 1_000_000
     assert not engine.reached_cap(costliest)
     assert engine.reached_cap(costliest * 5)
+
+
+@pytest.mark.parametrize("fmt", sorted(large.GENERATORS))
+def test_two_realistic_megabytes_in_one_call_do_not_reach_the_cap(fmt):
+    (row,) = (r for r in large.rows((2048,)) if r.extra["fmt"] == fmt)
+    assert len(row.text) >= 2_000_000
+    assert not engine.reached_cap(row.text)
 
 
 # ------------------------------------------------------------------ readers
@@ -318,6 +334,7 @@ _EXEMPLARS = (
     + _fill(27),  # pragma: allowlist secret
     "Authorization: Bearer " + "abc123def456",  # pragma: allowlist secret
     "Authorization: Basic " + "dXNlcjpwYXNzd29yZA==",  # pragma: allowlist secret
+    "Authorization: " + "abc123def456",
     "k8s_secret_" + "0a" * 16,
     "apikey" + "0a" * 16,
     "10.1.2.3",
@@ -520,3 +537,46 @@ def test_withheld_lines_are_trimmed_to_their_content():
         Span(text.index("x"), text.index("y") + 1, "WITHHELD"),
         Span(text.index("z"), text.index("z") + 1, "WITHHELD"),
     ]
+
+
+# ------------------------------------------------------------------ the cut (B5)
+def _cut_by_records(text: str, atoms: list, cap: int) -> int:
+    charge = 0
+    for a, b in engine._records(text):
+        charge += sum(engine._weigh(text[x:y]) for x, y in marks.runs(atoms, a, b))
+        if charge > cap:
+            return a
+    return len(text)
+
+
+def test_the_cut_is_the_record_the_charge_passes_the_cap_in():
+    pieces = ["\n", "\n\n", " \t\n", "\r\n", "password: x", "k: v\n", "[1,2]", "{"]
+    pieces += ["[REDACTED]", "<PASSWORD_0123456789abcdef>", "\0", "token=ab", "x"]
+    for seed in range(600):
+        r = random.Random(seed)
+        text = "".join(r.choice(pieces) for _ in range(r.randrange(1, 40)))
+        atoms, whole = marks.atoms(text), engine.steps(text)
+        for cap in {0, max(whole - 1, 0), whole, whole // 2, whole // 3}:
+            want = _cut_by_records(text, atoms, cap)
+            assert engine._withheld_from(text, atoms, cap) == want, (text, cap)
+
+
+def test_the_cut_weighs_few_stretches(monkeypatch):
+    # Weighing every record took 19 s on 4 MB of blank lines.
+    calls, real = [], engine._weigh
+    monkeypatch.setattr(engine, "_weigh", lambda t: calls.append(len(t)) or real(t))
+    text = "\n" * 200_000 + "[{" * 100
+    cap = engine.steps("\n" * 200_000) + 50 * engine.BRACKET_WEIGHT
+    assert engine._withheld_from(text, [], cap) == 200_000
+    assert len(calls) < 40 and sum(calls) < 5 * len(text)
+
+
+@pytest.mark.parametrize("opener, closer", ["[]", "{}"])
+@pytest.mark.parametrize("gap", ["", " ", "\n", "\r\n"])
+@pytest.mark.parametrize("depth", [32, 33, 34, 70])
+def test_openers_past_the_depth_bound_hide_nothing(opener, closer, gap, depth):
+    # The secret after the run is read whether or not its starts are skipped.
+    text = gap.join(opener * depth) + gap + '"password": "q8w9x"' + closer * depth
+    at = text.index("q8w9x")
+    covered = {k for s in find_secrets(text) for k in range(s.start, s.end)}
+    assert set(range(at, at + 5)) <= covered

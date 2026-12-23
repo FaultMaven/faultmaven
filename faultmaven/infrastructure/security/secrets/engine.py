@@ -17,7 +17,9 @@
    record's every ``key<sep>value`` pair, and its SQL, XML and code forms,
    on the bytes no structure region owns (``structure``: regions are found
    and read before the record walk, and own their extent but what they
-   lend the line reader).
+   lend the line reader). It takes the words of a command, an argv list or
+   a redis session from ``commands`` in step with its own pairs, so that
+   each byte is one reader's.
 4. settle: each atom-free gap of a record that a span bounds (a span that
    begins or ends in the record, whichever record's reader found it) is read
    again, sliced out, by the readers triggered on the run holding it, until
@@ -27,21 +29,26 @@
    shapes only: R13 (text glued after a mark stays as the first pass left
    it) is about a keyed value's extent.
 5. cap: a call is charged for its text, not for what a reader makes of it:
-   each record costs a weight per character, line break, comma, ``=``, colon,
-   opening bracket and trigger word outside every atom (``_weigh``), known
+   each record costs what its characters, and the signs, words and trigger
+   words among them, are weighed at outside every atom (``_weigh``), known
    before any reader runs. Writing a mark over a span can only lower each
    count, so a second pass is charged no more than the first, whatever either
    parses (§2.3 rule 5). The record at which the charge would pass the cap, and every
    record after it, is withheld: one ``WITHHELD`` span each (D19), an atom
    to every reader of this pass as it is to the next one's. The weights are
    fitted to the readers' measured time, and ``bounds.py --per-step`` holds
-   every hostile shape's time per unit charged to a ceiling.
+   every hostile shape's time per unit charged to a ceiling. A caller may
+   also set a ``deadline`` (``read``, ``clock``): past it, every record is
+   withheld in the same way.
 6. union: leftmost first, the longer first at one start, the earlier shape
    first at one span; a span overlapping the one before it extends it.
 
-Idempotent by construction: a second pass sees each span as an atom, reads
-the same runs between them (the gaps step 4 already read) and opens no window
-inside one.
+A second pass sees each span as an atom, reads the same runs between them (the
+gaps step 4 already read) and opens no window inside one, so it changes
+nothing. For the shapes that holds by construction; the line and the command
+reader keep it by reading a value of theirs as the mark it will be, which
+``properties.py`` and ``command_texts.py`` test. A few texts in 100,000 of the
+random ones, none like a real paste, still read differently.
 """
 
 from __future__ import annotations
@@ -51,9 +58,16 @@ import heapq
 import re
 from dataclasses import dataclass
 from itertools import accumulate
-from typing import Optional
+from typing import Iterable, Optional
 
-from faultmaven.infrastructure.security.secrets import keys, lines, marks, structure
+from faultmaven.infrastructure.security.secrets import (
+    clock,
+    commands,
+    keys,
+    lines,
+    marks,
+    structure,
+)
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.infrastructure.security.secrets.shapes import SHAPES, Shape
 
@@ -62,12 +76,34 @@ from faultmaven.infrastructure.security.secrets.shapes import SHAPES, Shape
 LINE = Shape(
     "LINE",
     re.compile("(?!)"),
-    keys.TRIGGER_WORDS + lines.EXTRA_TRIGGERS,
+    keys.TRIGGER_WORDS + lines.EXTRA_TRIGGERS + commands.TRIGGERS,
     window="line",
 )
 #: Every shape reader, in priority order; a pass reads a record with these,
 #: then the line reader.
 READERS: tuple[Shape, ...] = SHAPES + NETWORK
+#: Each literal trigger, and which readers it is one of; those read by an
+#: expression are asked every time.
+_WANTS: dict[str, list[int]] = {}
+_ASKED: list[int] = []
+for _i, _r in enumerate(READERS + (LINE,)):
+    if isinstance(_r.trigger, tuple):
+        for _w in _r.trigger:
+            _WANTS.setdefault(_w, []).append(_i)
+    else:
+        _ASKED.append(_i)
+
+
+def _any_shape(line: str, low: str, here: set[str]) -> bool:
+    """Whether a shape or a network identifier may stand in ``line``, a text
+    of one line holding no mark (``low``: lower-cased, ``here``: the literal
+    triggers in it)."""
+    asked = {i for w in here for i in _WANTS[w]}
+    asked.update(i for i in _ASKED if READERS[i].trigger.search(low))
+    asked.discard(len(READERS))  # the line reader
+    return any(READERS[i].regex.search(line) for i in asked)
+
+
 #: Where a key block can start, in its trigger's record (lower case).
 _BLOCK_START = "-----begin"
 #: The settle rounds a record may take (main's ``_MAX_MASKED_ROUNDS``): a
@@ -77,26 +113,39 @@ _BLOCK_START = "-----begin"
 #: in at most seven productive rounds.
 SETTLE_ROUNDS = 8
 #: What a text's atom-free characters are charged, by what stands in it. Each
-#: count is of places a literal starts, so writing a mark over any stretch only
-#: lowers it. The weights (tenths of a microsecond, about) are the cover, fitted
-#: over ``bounds.py``'s shapes and ``large.py``'s texts, that keeps both sides
-#: closest: a hostile shape's time per unit charged to the realistic texts', and
-#: each realistic class's to their median (``bounds.py --per-step`` holds both).
-CHAR_WEIGHT = 1
-LINE_WEIGHT = 4
-COMMA_WEIGHT = 5
-EQUALS_WEIGHT = 6
-COLON_WEIGHT = 25
-BRACKET_WEIGHT = 100
-TRIGGER_WEIGHT = 150
-#: The whole-call cap: four times the charge of the largest realistic text in
+#: count is of places a literal (or a word) starts, so writing a mark over any
+#: stretch only lowers it. The weights are the cover, fitted over ``bounds.py``'s
+#: shapes and ``large.py``'s texts, that keeps both sides closest: a hostile
+#: shape's time per unit charged to the realistic texts', and each realistic
+#: class's to their median (``bounds.py --per-step`` holds both).
+CHAR_WEIGHT = 2
+LINE_WEIGHT = 2  # a line break: a run of them is a record each
+COMMA_WEIGHT = 20
+QUOTE_WEIGHT = 8  # a `"`
+APOSTROPHE_WEIGHT = 40
+WORD_WEIGHT = 8  # a blank, then a word
+ANGLE_WEIGHT = 30  # a `<`: a tag may open an element
+PARTING_WEIGHT = 55  # what parts a shell's words: `>`, `|`, `;`, `&`
+EQUALS_WEIGHT = 20  # a pair may stand at one
+COLON_WEIGHT = 100
+DASH_WEIGHT = 150  # one that opens a word: a flag, a list's item
+BRACKET_WEIGHT = 32  # one that opens
+CLOSER_WEIGHT = 14
+CLIENT_WEIGHT = 160  # a word that names a client; its words are charged too
+JOIN_WEIGHT = 250  # a `\` that joins two records: neither is read by its text
+DOLLAR_WEIGHT = 250
+TRIGGER_WEIGHT = 506
+TOKEN_WEIGHT = 68  # what a shape is found by: `whsec_`, `://`
+#: The whole-call cap: three times the charge of the largest realistic text in
 #: the acceptance set (``large.py``, 1 MB), re-derived at each build stage as
-#: readers are added and fixed at B5 (plan 7 §3 BD).
+#: readers are added and fixed at B5 (plan 7 §3 BD, amended:
+#: four times left a hostile text over ``AT_LIMIT``).
 #: ``test_secrets_single_pass_b1.py`` recomputes it. It bounds a call's time at
-#: about four times the slowest realistic megabyte's; a hostile text's at the
-#: ``--per-step`` ceiling times that (the seconds are printed there). Marks are
+#: about three times the slowest realistic megabyte's for such text; a hostile
+#: text's is up to the ``--per-step`` ceiling times that, tens of seconds, and
+#: only a ``deadline`` bounds it closer (``bounds.py`` ``AT_LIMIT``). Marks are
 #: charged nothing: text that is all marks is bounded by the caller's size limit.
-CAP = 25_902_724
+CAP = 66_574_134
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +157,7 @@ class Span:
 
 def _records(text: str) -> list[tuple[int, int]]:
     """Each line as ``(start, end)``, its line break included."""
-    ends = list(accumulate(len(line) + 1 for line in text.split("\n")))
+    ends = list(accumulate([len(line) + 1 for line in text.split("\n")]))
     ends[-1] -= 1  # the last line has no line break
     if len(ends) > 1 and ends[-1] == ends[-2]:
         ends.pop()  # nor a line after a final line break
@@ -196,36 +245,116 @@ def _weigh(text: str) -> int:
         CHAR_WEIGHT * len(text)
         + LINE_WEIGHT * text.count("\n")
         + COMMA_WEIGHT * text.count(",")
+        + QUOTE_WEIGHT * text.count('"')
+        + APOSTROPHE_WEIGHT * text.count("'")
+        + WORD_WEIGHT * len(_WORD_START.findall(text))
+        + ANGLE_WEIGHT * text.count("<")
+        + PARTING_WEIGHT * sum(map(text.count, ">|;&"))
         + EQUALS_WEIGHT * text.count("=")
+        + DASH_WEIGHT * sum(map(text.count, _DASHES))
         + COLON_WEIGHT * text.count(":")
         + BRACKET_WEIGHT * (text.count("[") + text.count("{"))
+        + CLOSER_WEIGHT * (text.count("]") + text.count("}"))
+        + CLIENT_WEIGHT * sum(map(low.count, _CLIENT_WORDS))
+        + JOIN_WEIGHT * sum(map(text.count, _JOINS))
+        + DOLLAR_WEIGHT * text.count("$")
         + TRIGGER_WEIGHT * sum(map(low.count, _WEIGHED_WORDS))
+        + TOKEN_WEIGHT * sum(map(low.count, _TOKEN_WORDS))
     )
 
 
-#: The trigger words a charge counts: those no other one holds.
-_WEIGHED_WORDS = tuple(
-    w for w in LINE.trigger if not any(o != w and o in w for o in LINE.trigger)
+def _least(words: Iterable[str]) -> tuple[str, ...]:
+    """Those of ``words`` a charge counts: the ones no other one is in."""
+    given = sorted(set(words))
+    return tuple(w for w in given if not any(o != w and o in w for o in given))
+
+
+_COUNTED = _least(LINE.trigger)
+_TOKEN_WORDS = _least(set(_WANTS).difference(LINE.trigger))
+_CLIENT_WORDS = tuple(w for w in _COUNTED if w in commands.TRIGGERS)
+_WEIGHED_WORDS = tuple(w for w in _COUNTED if w not in commands.TRIGGERS)
+#: More than any one character can be charged: every weight, a word's shared by
+#: its letters. A text shorter than the cap over it is under the cap unweighed.
+_MOST = (
+    CHAR_WEIGHT
+    + LINE_WEIGHT
+    + COMMA_WEIGHT
+    + QUOTE_WEIGHT
+    + APOSTROPHE_WEIGHT
+    + WORD_WEIGHT
+    + ANGLE_WEIGHT
+    + PARTING_WEIGHT
+    + EQUALS_WEIGHT
+    + DASH_WEIGHT
+    + COLON_WEIGHT
+    + BRACKET_WEIGHT
+    + CLOSER_WEIGHT
+    + JOIN_WEIGHT
+    + DOLLAR_WEIGHT
+    + sum(-(-CLIENT_WEIGHT // len(w)) for w in _CLIENT_WORDS)
+    + sum(-(-TRIGGER_WEIGHT // len(w)) for w in _WEIGHED_WORDS)
+    + sum(-(-TOKEN_WEIGHT // len(w)) for w in _TOKEN_WORDS)
 )
+#: Where a word starts after a blank; an atom (shown as NULs) is none.
+_WORD_START = re.compile(r"[ \t](?=[^\s\0])")
+_DASHES = (" -", '"-', "'-")
+_JOINS = ("\\\n", "\\ \n", "\\\r\n")
+
+
+def _nulless(text: str) -> str:
+    """``text``, its own NULs shown as another control character: a NUL shows
+    an atom's character (``_withheld_from``)."""
+    return text.replace("\0", "\1")
 
 
 def steps(text: str) -> int:
     """What a call on ``text`` is charged."""
-    found = marks.atoms(text)
+    found, text = marks.atoms(text), _nulless(text)
     return sum(_weigh(text[a:b]) for a, b in marks.runs(found, 0, len(text)))
 
 
 def _withheld_from(text: str, atoms: list[tuple[int, int]], cap: int) -> int:
     """The offset of the first record withheld at ``cap`` (the text's end:
-    none)."""
+    none): the record the charge of the text before its end first passes the
+    cap in. The charge only grows from record to record and no trigger word
+    crosses a line break, so the record is found by halves split at a line
+    break, each half weighed once: about twice the text, however many records
+    it has."""
+    if len(text) * _MOST <= cap:
+        return len(text)
+    text = _nulless(text)
     if _weigh(text) <= cap:
         return len(text)  # the atoms charged too: at most this
-    charge = 0
-    for a, b in _records(text):
-        charge += sum(_weigh(text[x:y]) for x, y in marks.runs(atoms, a, b))
-        if charge > cap:
-            return a
-    return len(text)
+    if not atoms:
+        stood, weigh = text, _weigh
+    else:
+        # An atom is charged nothing: each of its characters is shown as a
+        # NUL, whose weight is taken off again.
+        parts, at = [], 0
+        for a, b in atoms:
+            parts += [text[at:a], "\0" * (b - a)]
+            at = b
+        stood = "".join(parts) + text[at:]
+
+        def weigh(part: str) -> int:
+            return _weigh(part) - CHAR_WEIGHT * part.count("\0")
+
+    if weigh(stood) <= cap:
+        return len(text)
+    lo, hi, left = 0, len(text), cap
+    while True:
+        # The charge of ``[lo, hi)`` passes what is ``left`` of the cap.
+        middle = (lo + hi) // 2
+        cut = stood.find("\n", middle, hi - 1) + 1
+        if not cut:
+            cut = stood.rfind("\n", lo, middle) + 1
+        if not cut:
+            return lo  # one record
+        charge = weigh(stood[lo:cut])
+        if charge > left:
+            hi = cut
+        else:
+            lo, left = cut, left - charge
 
 
 class _Pass:
@@ -242,8 +371,13 @@ class _Pass:
         regions: bool = True,
         memo: Optional[dict] = None,
         upto: Optional[int] = None,
+        among: Iterable[str] = _WANTS,
     ) -> None:
         self.text = text
+        self.low = keys.lower(text)
+        #: The literal triggers in it, of those that may be (``among``: a part
+        #: of a text holds no other than the text).
+        self.here = {w for w in among if w in self.low}
         #: What the structure and line readers read: a CRLF line end shown as
         #: a blank and a line break, offset for offset, so one grammar reads
         #: both line ends.
@@ -258,6 +392,7 @@ class _Pass:
         self.atoms = atoms
         self.index = marks.AtomIndex(atoms)
         self.records = _records(text)
+        clock.check()
         self.starts = [a for a, _ in self.records]
         self.upto = len(text) if upto is None else upto
         self.found: list[tuple[int, int, int, str]] = []
@@ -266,15 +401,18 @@ class _Pass:
         # Rule 3a's reading of the lines a parse failed on is flat: the
         # shapes and the line reader, no structure reader (``_flat``).
         self.blocked = atoms
-        if regions:
+        # A region yields a span only by a word the line reader reads, or an
+        # escape that may decode into one; with neither, which bytes regions
+        # own does not matter: no line is read.
+        if regions and ("\\" in text or not self.here.isdisjoint(LINE.trigger)):
             self._structure()
-        self.lines = lines.Lines(self.view, self.blocked, atoms, self.memo)
+        self.lines = lines.Lines(self.view, self.blocked, atoms, self.memo, self.here)
         self.lines.before = self.found
+        self.lines.upto = self.upto
         self._read()
 
     def _read(self) -> None:
         text, records = self.text, self.records
-        self.low = keys.lower(text)
         block_end: dict[int, int] = {}
         carry: list[tuple[int, int, int, str]] = []  # spans reaching on
         later: list[tuple[int, int, int, str]] = []  # a heap: those past here
@@ -282,7 +420,9 @@ class _Pass:
         line_only = len(self.readers) - 1  # the line reader's priority
         n_regional, found = len(regional), self.found
         triggered = self._triggered(0, self.upto)
-        for r in sorted(triggered):
+        if commands.JOIN.search(self.view) is not None:
+            self._joined(triggered)
+        for r in clock.each(sorted(triggered)):
             hits = triggered[r]
             start, end = records[r]
             if carry:
@@ -349,6 +489,23 @@ class _Pass:
             if not settled:
                 self.unsettled.append(r)
 
+    def _joined(self, triggered: dict[int, list]) -> None:
+        """The line reader reads every record of a command line continued
+        over records when it reads one: its words go on from one to the next."""
+        line, view = len(self.readers) - 1, self.view
+        on = commands.continues
+        for r in sorted(r for r, hits in triggered.items() if hits[-1][0] == line):
+            for step in (-1, 1):
+                k = r
+                while on(view, self.records[k][0] if step < 0 else self.records[k][1]):
+                    k += step
+                    if k >= len(self.records) or self.records[k][0] >= self.upto:
+                        break
+                    hits = triggered.setdefault(k, [])
+                    if hits and hits[-1][0] == line:
+                        break  # read, and those past it by its own turn
+                    hits.append((line, []))
+
     def _structure(self) -> None:
         """Find and read the regions (``structure``): their spans, and the
         bytes they own, which the line reader does not read."""
@@ -360,7 +517,9 @@ class _Pass:
             self._descend,
             self._flat,
             _shaped,
+            self.here,
         )
+        clock.check()
         regions.read(self.upto)
         last = len(self.readers)
         self.regional = sorted((a, -b, last, kind) for a, b, kind in regions.found)
@@ -376,13 +535,16 @@ class _Pass:
 
     def _descend(self, content: str, shapes: bool) -> list[tuple[int, int, str]]:
         """The whole pass over a string's content, one level deeper, when the
-        content can yield a span (``_may_yield``)."""
+        content can yield a span (``_may_yield``); ``shapes``: it was decoded,
+        and the raw text's shape readers did not read it."""
         atoms = marks.atoms(content)
         if not _may_yield(marks.stand_in(content, atoms), shapes):
             return []
         # The shapes are read again where one may stand, though the raw text's
         # reader found them: where a span ends, a key may start.
-        return _Pass(content, atoms, self.depth + 1, shapes or _shaped(content)).spans()
+        among = _WANTS if shapes else self.here  # decoded: any
+        shapes = shapes or _shaped(content)
+        return _Pass(content, atoms, self.depth + 1, shapes, among=among).spans()
 
     def _flat(self, content: str) -> list[tuple[int, int, str]]:
         """The shapes and the line reader over ``content``, a text of its
@@ -390,7 +552,16 @@ class _Pass:
         atoms = marks.atoms(content)
         if not _may_yield(marks.stand_in(content, atoms), True):
             return []
-        one = _Pass(content, atoms, self.depth + 1, True, False, self.memo)
+        low = keys.lower(content)
+        here = {w for w in self.here if w in low}
+        if not atoms and "\n" not in content and not _any_shape(content, low, here):
+            # One line with no shape in it: the line reader's alone.
+            if here.isdisjoint(LINE.trigger):
+                return []
+            alone = lines.Lines(content, [], [], self.memo, here)
+            alone.read(0, len(content))
+            return alone.spans
+        one = _Pass(content, atoms, self.depth + 1, True, False, self.memo, among=here)
         return one.spans()
 
     def _line(self, r: int) -> list[tuple[int, int, int, str]]:
@@ -445,7 +616,7 @@ class _Pass:
             )
             gaps = _minus(runs, cover)
             new = []
-            for a, b in gaps:
+            for a, b in clock.each(gaps):
                 if (a, b) in seen:
                     continue
                 seen.add((a, b))
@@ -454,9 +625,10 @@ class _Pass:
                 for priority in sorted(by_run.get(run, ())):
                     reader = self.readers[priority]
                     piece = text[a:b] if piece is None else piece
-                    group = "secret" if reader.span == "secret" else 0
-                    for m in reader.regex.finditer(piece):
-                        s, e = m.span(group)
+                    if reader.holds and reader.holds not in piece:
+                        continue
+                    for m in clock.each(reader.regex.finditer(piece)):
+                        s, e = reader.extent(m)
                         if s < e:
                             new.append((a + s, -(a + e), priority, reader.type))
             if not new:
@@ -488,10 +660,28 @@ class _Pass:
             return r, a, b
 
         triggered: dict[int, list] = {}
-        for priority, reader in enumerate(self.readers):
+        here = self.here
+        if len(self.readers) == 1:
+            asked = [0]
+        else:
+            asked = sorted({i for w in here for i in _WANTS[w]}.union(_ASKED))
+        for priority in asked:
+            reader = self.readers[priority]
+            if reader.window == "line" and not atoms:
+                # It reads whole records: which ones hold a word is all it asks.
+                held = set()
+                for literal in here.intersection(reader.trigger):
+                    at = low.find(literal, lo, hi)
+                    while at != -1:
+                        r = bisect.bisect_right(starts, at) - 1
+                        held.add(r)
+                        at = low.find(literal, records[r][1], hi)
+                for r in held:
+                    triggered.setdefault(r, []).append((priority, []))
+                continue
             hit: dict[int, set[tuple[int, int]]] = {}
             if isinstance(reader.trigger, tuple):
-                for literal in reader.trigger:
+                for literal in here.intersection(reader.trigger):
                     at = low.find(literal, lo, hi)
                     while at != -1:
                         r, a, b = run_at(at)
@@ -514,11 +704,12 @@ class _Pass:
         return triggered
 
     def _token(self, reader: Shape, priority: int, runs) -> list:
-        group = "secret" if reader.span == "secret" else 0
         out = []
         for a, b in runs:
+            if reader.holds and self.text.find(reader.holds, a, b) < 0:
+                continue
             for m in reader.regex.finditer(self.text, a, b):
-                start, end = m.span(group)
+                start, end = reader.extent(m)
                 if start < end:
                     out.append((start, -end, priority, reader.type))
         return out
@@ -571,11 +762,46 @@ def _tail(
     if since >= len(text):
         return []
     if not (atoms and atoms[-1][1] > since):
-        return [(*m.span(1), "WITHHELD") for m in _CONTENT.finditer(text, since)]
+        lines = clock.each(_CONTENT.finditer(text, since))
+        return [(*m.span(1), "WITHHELD") for m in lines]
     out = []
-    for a, b in _records(text[since:]):
+    for a, b in clock.each(_records(text[since:])):
         out.extend(_withheld(text, atoms, since + a, since + b))
     return out
+
+
+def _split(
+    text: str, found: list[tuple[int, int, int, str]]
+) -> list[tuple[int, int, int, str]]:
+    """``found`` with each keyed or command value cut around the shapes in
+    it, so equal secrets are marked alike wherever they stand: every piece
+    left is a span of its own, less the blanks and the brackets facing a
+    shape, unless nothing else is in it. A withheld record is never cut."""
+    shapes = _merged((a, -nb) for a, nb, p, _ in found if p < len(READERS))
+    if not shapes:
+        return found
+    starts = [a for a, _ in shapes]
+    values = [f for f in found if f[2] >= len(READERS) and f[3] != "WITHHELD"]
+    out = [f for f in found if f[2] < len(READERS) or f[3] == "WITHHELD"]
+    for span in _union(values):
+        i = max(bisect.bisect_right(starts, span.start) - 1, 0)
+        j = bisect.bisect_left(starts, span.end)
+        for a, b in _minus([(span.start, span.end)], shapes[i:j]):
+            if a > span.start:
+                a += len(m.group()) if (m := _AFTER_SHAPE.match(text, a, b)) else 0
+            if b < span.end:
+                while b > a and text[b - 1] in _BEFORE_SHAPE:
+                    b -= 1
+            whole = (a, b) == (span.start, span.end)
+            if a < b and (whole or _EMPTY_PIECE.fullmatch(text, a, b) is None):
+                out.append((a, -b, len(READERS), span.type))
+    return out
+
+
+_AFTER_SHAPE = re.compile(r"[\s)\]}>]++")
+_BEFORE_SHAPE = frozenset(" \t\r\n([{<")
+#: What stands between two shapes and hides nothing (``values.after_mark``).
+_EMPTY_PIECE = re.compile(r"[\s()\[\]{}<>,;]*+")
 
 
 def _union(found: list[tuple[int, int, int, str]]) -> list[Span]:
@@ -591,11 +817,40 @@ def _union(found: list[tuple[int, int, int, str]]) -> list[Span]:
     return spans
 
 
-def find_secrets(text: str, cap: int = CAP) -> list[Span]:
+def find_secrets(
+    text: str, cap: int = CAP, deadline: Optional[float] = None
+) -> list[Span]:
     """Every credential and network-identifier span in ``text``, in order."""
+    return read(text, cap, deadline).spans
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What a call found, and the limit (``"cap"`` or ``"deadline"``) that
+    made it withhold text it did not read, else None."""
+
+    spans: list[Span]
+    limit: Optional[str]
+
+
+def read(text: str, cap: int = CAP, deadline: Optional[float] = None) -> Reading:
+    """``find_secrets``, and whether it read the whole text. Past ``deadline``
+    (``time.monotonic``'s) every record is withheld, around the marks in it,
+    rather than an error raised that a caller could drop; the same text may
+    be read in time on another call."""
+    try:
+        with clock.until(deadline):
+            return _read(text, cap)
+    except clock.Expired:
+        tail = _tail(text, marks.atoms(text), 0)
+        return Reading([Span(*w) for w in tail], "deadline")
+
+
+def _read(text: str, cap: int) -> Reading:
     atoms = marks.atoms(text)
     upto = _withheld_from(text, atoms, cap)
     tail = _tail(text, atoms, upto)
+    clock.check()
     if tail:
         atoms = _merged(atoms + [(a, b) for a, b, _ in tail])
     one = _Pass(text, atoms, upto=upto)
@@ -607,7 +862,7 @@ def find_secrets(text: str, cap: int = CAP) -> list[Span]:
             (a, -b, last, kind)
             for a, b, kind in _withheld(text, atoms, *one.records[r])
         ]
-    return _union(found)
+    return Reading(_union(_split(text, found)), "cap" if tail else None)
 
 
 def reached_cap(text: str) -> bool:

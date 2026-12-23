@@ -78,13 +78,16 @@ def _score_grammar(engine: Engine, row: rowset.Row) -> dict[str, Any]:
     except Exception as exc:  # an engine that raises fails the row
         return _failed(f"raised {type(exc).__name__}: {exc}"[:120])
     keep_network = row.kind == "coreference"
+    # A network span hides a secret's characters as well as any (`3257-2`: an
+    # address inside a password), and is no over-read of the secret finder's.
+    hidden = {k for a, b, _ in spans for k in range(a, b)}
     spans = [s for s in spans if keep_network or s[2] not in NETWORK_TYPES]
     ambiguous = {k for a, b in row.extra.get("ambiguous", ()) for k in range(a, b)}
     covered: set[int] = set()
     for start, end, _ in spans:
         covered.update(range(start, end))
     quotes = row.kind in rowset.STRUCTURE_KINDS
-    missed = sorted(row.chars("secrets") - covered)
+    missed = sorted(row.chars("secrets") - hidden)
     hit = sorted(row.chars("clear", quotes=quotes) & covered)
     why: list[str] = []
     if missed:

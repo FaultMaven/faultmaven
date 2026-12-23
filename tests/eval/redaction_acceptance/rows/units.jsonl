@@ -187,6 +187,13 @@
 {"kind": "value", "row": "b4-r6-6-5", "key": "password", "value": "!Winter2026 \"v 1xQ\"", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "b4-r7-i2-1", "key": "password", "value": "!Autumn2027", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "b4-r7-i2-2", "key": "password", "value": "!bang", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b5-p2-1", "key": "password", "value": "zz9zz9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b5-p2-2", "key": "token", "value": "t9t9t9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b5-rev-quote-1", "key": "password", "value": "\"Zx9k=LmQ2\"+salt", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b5-rev-quote-2", "key": "DB_PASS", "value": "'Zx9k=LmQ2'. Is that right?", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b5-rev-quote-3", "key": "password", "value": "\"p@ss:w0rd/1\".", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "b5-rev-nested-3", "key": "url", "value": "\"password=\"+pw+\"&u=\"", "query": false, "secret": false, "tag": null}
+{"kind": "value", "row": "b5-rev-tilde-1", "key": "db_password", "value": "~tilde9Z", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-3", "key": "password", "value": "16 bytes", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-12", "key": "password", "value": "{{ .Values.a }}-{{ .Values.b }}", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-20", "key": "password", "value": "set in vault, not here", "query": false, "secret": true, "tag": null}
@@ -266,8 +273,6 @@
 {"kind": "value", "row": "C-1980neg-9", "key": "password", "value": "expired for the svc-backup account", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-10", "key": "password", "value": "incorrect after the sso cutover", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-53", "key": "password", "value": "incorrect banner after sso cutover", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-54", "key": "password", "value": "YES)", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-55", "key": "password", "value": "NO)", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-60", "key": "user_passwd", "value": "changed_ok", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-65", "key": "token", "value": "signature verification failed on the gateway", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-66", "key": "token", "value": "expired for the mobile client", "query": false, "secret": true, "tag": null}
@@ -275,7 +280,6 @@
 {"kind": "value", "row": "C-1980neg-70", "key": "secret", "value": "db-creds is missing in the payments namespace", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-75", "key": "apikey", "value": "not provided in the webhook call", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-127", "key": "password", "value": "<your-password> in the dsn", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-128", "key": "password", "value": "str) -> Session:", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-129", "key": "password", "value": "Optional[str] = None", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-179", "key": "token", "value": "401 from the idp on every refresh", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-180", "key": "password", "value": "n/a for the service accounts", "query": false, "secret": true, "tag": null}

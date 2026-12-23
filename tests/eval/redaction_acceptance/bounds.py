@@ -67,6 +67,34 @@ PLAN7: dict[str, Shape] = {
     "xml-unclosed-tags": (lambda n: "<a>" * n + "password=x", 64),
     "trim-trailing-blanks": (lambda n: "password: x" + " " * n + "\n", 512),
     "trim-leading-blanks": (lambda n: " " * n + "password: x\n", 512),
+    # Found by ``composed`` (seeds 6160, 6296, 19702, 25788, 17584,
+    # 29649, 28850, 13386, 5396 and 5345) at the weights before theirs.
+    "joined-lines-of-keys": (lambda n: "secret: \\\n<add password=-->" * n, 64),
+    "pairs-after-where": (lambda n: "WHERE " + "value=v " * n, 1_000),
+    "quotes-closed-in-values": (
+        lambda n: 'value="x"/>value={"name":"DB_PASSWORD","value":"v"},'
+        "name=token !w2 WHERE &token=$t$ " * n,
+        16,
+    ),
+    "values-in-one-word": (
+        lambda n: '$t$\t\\"' + "````````password=!t )" * n,
+        16,
+    ),
+    "escapes-in-a-word": (lambda n: "key" + "\\n" * n, 1_000),
+    "words-parted-by-angles": (
+        lambda n: "FROM {a:b},?password=" + "-->" * n + "{$t$ #<add password=;",
+        1_000,
+    ),
+    "marks-parted-by-angles": (
+        lambda n: "{<add password=" + "]]>'x'[REDACTED]Bearer value=" * n,
+        100,
+    ),
+    "closers-before-a-pair": (
+        lambda n: "{a:b}," + "]" * n + 'password=password: [\'{"a": "b"}\'',
+        4_000,
+    ),
+    "blank-lines-alone": (lambda n: "<value>$$" + "\n" * n, 8_000),
+    "keys-over-flow-lists": (lambda n: "  secret:\n{a:b},<redacted>" * n, 400),
     "trim-blank-lines": (lambda n: "password:\n" + "\n" * n + "  x\n", 512),
     "lexer-quote-run": (lambda n: "mysql -p" + "'" * n + "x", 512),
     "lexer-backslash-run": (lambda n: "mysql -p" + "\\" * n + "x", 512),
@@ -146,6 +174,8 @@ PLAN7: dict[str, Shape] = {
     "rule3a-json-backslash-lines": (lambda n: "a [1,\\ b\n" * n, 64),
     "rule3a-json-pair-lines": (lambda n: ('\\"token\\":[1,' * 50 + "\n") * n, 4),
     "ln-unclosed-lists": (lambda n: "password: [" * n + "\n", 64),
+    # Many brackets of one line stop a scan where nothing can yield.
+    "json-stops-on-one-line": (lambda n: "[1,\\ b " * n + "\n", 64),
     "ln-open-tags": (lambda n: "<password>" * n + "\n", 64),
     "ln-open-quotes": (lambda n: 'password: "' * n + "\n", 64),
     "ln-glued-keys": (lambda n: "x.password:" * n + "\n", 64),
@@ -218,10 +248,27 @@ PLAN7: dict[str, Shape] = {
         32,
     ),
     "yaml-items-below": (lambda n: "password:\n" + "  - x\n" * n, 64),
+    # Quotes and keys side by side: the string each key stands in.
+    "ln-strings-of-keys": (lambda n: "''''' token=x " * n + "\n", 256),
+    "ln-strings-unclosed": (lambda n: "'a \"b password=v ' " * n + "\n", 256),
+    "ln-doubled-quotes": (lambda n: "password=v ''" * n + "\n", 256),
+    "yaml-nested-dashes": (lambda n: "password:\n- - - x\n" * n, 32),
     # The cap's per-step cost (B1 review F4): many spans on one line, each
     # making a gap; short records; marks alone, which are charged nothing.
     "spans-dense-line": (lambda n: "10.1.2.3 " * n, 64),
     "short-records-blank": (lambda n: "\n" * n, 512),
+    # Many short records before the one the cap cuts at (B5 finding 1): the
+    # cut is found by halves, never by weighing each record.
+    "blank-lines-over-cap": (lambda n: "\n" * (100 * n) + "[{" * n, 64),
+    "short-lines-over-cap": (lambda n: "a\n" * (50 * n) + "[{" * n, 64),
+    # One short document or bracket a line: what a start costs, whichever way
+    # it ends.
+    "json-short-docs": (lambda n: '{"a":1}\n' * n, 128),
+    "json-pair-lines": (lambda n: "[1,2],\n" * n, 128),
+    "json-word-lists": (lambda n: "[x]\n" * n, 128),
+    "json-openers-by-line": (lambda n: "[\n" * n, 128),
+    "json-mixed-openers-by-line": (lambda n: "[{\n" * n, 128),
+    "json-closers-by-line": (lambda n: "](\n" * n, 128),
     "short-records-letter": (lambda n: "a\n" * n, 256),
     "atoms-only": (lambda n: "[ip]" * n, 128),
     "trigger-hit-runs": (lambda n: "[ip]10." * n, 128),
@@ -229,6 +276,28 @@ PLAN7: dict[str, Shape] = {
         lambda n: "https://" + "<PASSWORD_0123456789abcdef>" * n + "@h/",
         32,
     ),
+    # B5: a command's words, an argv list, a client named again and again, a
+    # string in a word, records joined by a `\\`, and the header pair.
+    "cmd-flags": (lambda n: "mysql -pA " * n + "\n", 64),
+    "cmd-clients": (lambda n: "mysql " * n + "\n", 128),
+    "cmd-assignments": (lambda n: "PASSWORD=x " * n + "\n", 64),
+    "cmd-ends": (lambda n: "mysql a;b;" * n + "\n", 64),
+    "cmd-substitutions": (lambda n: "$(mysql -pa " * n + "\n", 64),
+    "cmd-quotes-unclosed": (lambda n: 'mysql -p"a ' * n + "\n", 64),
+    "cmd-userinfo-quotes": (lambda n: "curl -u a:b '" * n + "\n", 64),
+    "cmd-joined-records": (lambda n: "mysql -pX \\\n" * n + "\n", 64),
+    "cmd-records": (lambda n: "mysql -pX\n" * n, 64),
+    "cmd-escaped-backslashes": (lambda n: "mysql " + "\\\\" * n, 512),
+    "cmd-generic-flags": (lambda n: "--password x " * n + "\n", 64),
+    "cmd-auth-words": (lambda n: "redis AUTH Zz9 " * n + "\n", 64),
+    "cmd-prompts": (lambda n: "h:6379> AUTH Zz9\n" * n, 64),
+    "argv-lists": (lambda n: "[mysql,-pa]" * n, 64),
+    "argv-lists-nested": (lambda n: "[a,-p[a," * n, 64),
+    "argv-lists-json": (lambda n: '["mysql","-pX"],' * n, 64),
+    "argv-items": (lambda n: "- mysql\n- -px9\n" * n, 64),
+    "argv-items-broken": (lambda n: "a: }\n" + "- mysql\n- -px9\n" * n, 64),
+    "header-pairs": (lambda n: "name: Authorization, value: Basic " * n, 32),
+    "url-users": (lambda n: "https://a1b2:" * n + "x@h", 64),
 }
 
 
@@ -293,6 +362,14 @@ def run(engine: Engine, shapes: dict[str, Shape]) -> list[dict]:
 
 #: How far a realistic class's charge per second may stand from their median.
 REALISTIC_SPREAD = 4.0
+#: The largest upload a deployment takes by default (``MAX_UPLOAD_SIZE_MB``).
+LIMIT_BYTES = 10_000_000
+#: What the dearest shape costs at that size or at the cap, whichever comes
+#: first, in times the slowest realistic megabyte: a ratchet, not a bound. The
+#: cap's weights cannot bring it near 1 (`13-stage-B5-design.md` §9), a call's
+#: ``deadline`` does; this keeps it from growing. Over it by a tenth fails;
+#: lower it when a build earns it.
+AT_LIMIT = 28.0
 #: The time a text the counter barely charges (mostly marks) may take, per
 #: MB: the 1 MB floor (D8).
 UNCHARGED_S_PER_MB = 2.0
@@ -327,10 +404,11 @@ def per_step(engine: Engine, shapes: dict[str, Shape]) -> dict:
     class charged far more than its time would be withheld while cheap."""
     from tests.eval.redaction_acceptance import large
 
-    costs = {
-        r.extra["fmt"]: engine.steps(r.text) / _best(engine.find, r.text)
-        for r in large.rows(sizes_kb=(1024,))
-    }
+    costs, slowest = {}, 0.0
+    for r in large.rows(sizes_kb=(1024,)):
+        seconds = _best(engine.find, r.text)
+        costs[r.extra["fmt"]] = engine.steps(r.text) / seconds
+        slowest = max(slowest, seconds * 1_048_576 / len(r.text))
     base = statistics.median(costs.values())
     out = {}
     for name, (fn, small) in shapes.items():
@@ -345,9 +423,12 @@ def per_step(engine: Engine, shapes: dict[str, Shape]) -> dict:
             if count >= len(text)
             else dict(uncharged_s_per_mb=round(seconds / len(text) * 1e6, 2))
         )
+        times = min(engine.cap / max(count, 1), LIMIT_BYTES / len(text))
+        out[name]["at_limit_s"] = round(seconds * times, 1)
     return dict(
         base_ns_per_step=round(1e9 / base, 1),
         shapes=out,
+        slowest_realistic_mb_s=round(slowest, 2),
         realistic={k: round(v / base, 2) for k, v in costs.items()},
     )
 
@@ -526,6 +607,12 @@ def main(argv: list[str] | None = None) -> int:
             for k, v in report["realistic"].items()
             if not 1 / REALISTIC_SPREAD <= v <= REALISTIC_SPREAD
         ]
+        dearest = max(report["shapes"], key=lambda k: report["shapes"][k]["at_limit_s"])
+        at_limit = (
+            report["shapes"][dearest]["at_limit_s"] / report["slowest_realistic_mb_s"]
+        )
+        if at_limit > 1.1 * AT_LIMIT:
+            over.append(f"at the limit: {dearest}")
         worst = sorted(report["shapes"].items(), key=lambda kv: -kv[1].get("ratio", 0))[
             :8
         ]
@@ -546,6 +633,12 @@ def main(argv: list[str] | None = None) -> int:
                         1,
                     ),
                     over=over,
+                    at_limit=dict(
+                        shape=dearest,
+                        seconds=report["shapes"][dearest]["at_limit_s"],
+                        times_a_realistic_mb=round(at_limit, 1),
+                        ratchet=AT_LIMIT,
+                    ),
                     worst=dict(worst),
                     uncharged=uncharged,
                     realistic=report["realistic"],

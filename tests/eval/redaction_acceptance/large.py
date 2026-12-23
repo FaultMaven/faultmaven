@@ -3,8 +3,9 @@
 Deterministic and synthetic, so nothing large is committed: ``kubectl get -o
 yaml`` with ``last-applied-configuration``, Helm-values ConfigMaps, Argo CD
 Applications, a pg_dump, an OpenAPI document, a many-section TOML file, an
-address-dense access log, two JSON-lines logs, a CSV export, a base64 blob
-and a table of addresses, each from 10 KB to 1 MB. A text plants credentials
+address-dense access log, two JSON-lines logs, a CSV export, a base64 blob,
+a table of addresses, coordinate pairs, a bracket-heavy log, short JSON lines
+and a job runner's command trace, each from 10 KB to 1 MB. A text plants credentials
 in its own syntax and may label values next to them that must stay clear, so
 it is also a row (tier ``large``). None may reach an
 engine's whole-call cap; ``timegate.py`` times the 1 MB ones.
@@ -435,6 +436,90 @@ def address_table(size_kb: int, rng: random.Random) -> _Text:
     return t
 
 
+def coordinate_pairs(size_kb: int, rng: random.Random) -> _Text:
+    """A route's points, one short pair a line: the densest brackets a real
+    document holds."""
+    t = _Text()
+    plants = _plant_every(size_kb)
+    every = max(1, (size_kb * 1024 // 9) // plants)
+    i = 0
+    t.add('{"route": [\n')
+    while t.size < size_kb * 1024:
+        t.add(f"[{rng.randrange(10, 99)},{rng.randrange(10, 99)}],\n")
+        i += 1
+        if i % every == 0:
+            t.add('{"api_key": "')
+            t.label("secrets", _secret(rng, 24))
+            t.add('"},\n')
+    t.add("[0,0]]}\n")
+    return t
+
+
+def bracket_log(size_kb: int, rng: random.Random) -> _Text:
+    """A log whose level, thread, component and fields are each bracketed."""
+    t = _Text()
+    plants = _plant_every(size_kb)
+    every = max(1, (size_kb * 1024 // 95) // plants)
+    i = 0
+    while t.size < size_kb * 1024:
+        t.add(
+            f"[2026-12-22 10:{i // 60 % 60:02d}:{i % 60:02d}] [INFO] "
+            f"[{rng.choice(_WORDS)}-{rng.randrange(64)}] [{rng.choice(_WORDS)}] [id "
+        )
+        t.label("clear", str(rng.randrange(10**5, 10**6)))
+        t.add(f"] [{rng.randrange(900)} ms] done")
+        if i % every == 0:
+            t.add(" token=")
+            t.label("secrets", _secret(rng, 32))
+        t.add("\n")
+        i += 1
+    return t
+
+
+def short_json_lines(size_kb: int, rng: random.Random) -> _Text:
+    """Metric samples, one short JSON object a line."""
+    t = _Text()
+    plants = _plant_every(size_kb)
+    every = max(1, (size_kb * 1024 // 14) // plants)
+    i = 0
+    while t.size < size_kb * 1024:
+        t.add(f'{{"t":{i % 1000},"v":{rng.randrange(100)}}}\n')
+        i += 1
+        if i % every == 0:
+            t.add('{"password":"')
+            t.label("secrets", _secret(rng))
+            t.add('"}\n')
+    return t
+
+
+def command_log(size_kb: int, rng: random.Random) -> _Text:
+    """A job runner's trace: a command with a client in every line, a few of
+    them given a password."""
+    t = _Text()
+    plants = _plant_every(size_kb)
+    every = max(1, (size_kb * 1024 // 85) // plants)
+    i = 0
+    while t.size < size_kb * 1024:
+        word = rng.choice(_WORDS)
+        if i % every == 0:
+            t.add(f"+ mysql -h db-{rng.randrange(20)} -u app -p")
+            t.label("secrets", _secret(rng))
+            t.add(f" {word}\n")
+        t.add(
+            rng.choice(
+                (
+                    f"+ mysqldump --single-transaction -h db-{rng.randrange(20)} {word} > /backup/{word}.sql\n",
+                    f"+ redis-cli -h cache-{rng.randrange(20)} -p 6379 INFO {word}\n",
+                    f"+ curl -sS -o /dev/null -w '%{{http_code}}' https://{word}.internal/healthz\n",
+                    f"+ docker run --rm -p 8080:80 registry.internal/{word}:1.{rng.randrange(40)}\n",
+                    f"+ psql -h db-{rng.randrange(20)} -U app -d {word} -c 'select 1'\n",
+                )
+            )
+        )
+        i += 1
+    return t
+
+
 GENERATORS: dict[str, Callable[[int, random.Random], _Text]] = {
     "kubectl-get-yaml": kubectl_get_yaml,
     "helm-values-configmap": helm_values_configmap,
@@ -448,6 +533,10 @@ GENERATORS: dict[str, Callable[[int, random.Random], _Text]] = {
     "csv-export": csv_export,
     "base64-blob": base64_blob,
     "address-table": address_table,
+    "coordinate-pairs": coordinate_pairs,
+    "bracket-log": bracket_log,
+    "short-json-lines": short_json_lines,
+    "command-log": command_log,
 }
 
 

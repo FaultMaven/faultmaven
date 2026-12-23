@@ -29,6 +29,9 @@ FIXED_TIERS = ("issue", "review", "corpus")
 BLIND_POSITIVE_REDACTED = 0.80
 BLIND_NEGATIVE_ANY_SPAN = 0.15
 BLIND_CLEAR_COVERED = 0.05
+#: What this floor is judged without: said in its own output, so that no one
+#: reads a pass here as a pass on every blind row.
+BLIND_LOCAL = "the 152 rows of stage B5's slice, which are held locally"
 BLIND_MIN_ROWS = 500
 PLANTED_PASS = 0.90
 PLANTED_FORMAT_PASS = 0.80
@@ -112,6 +115,7 @@ def check(
         c = _rate(sum(1 for _, x in blind if x.get("covered_clear", True)), len(blind))
         out["blind"] = dict(
             rows=len(blind),
+            without=BLIND_LOCAL,
             positive_redacted=a,
             negative_any_span=b,
             clear_covered=c,

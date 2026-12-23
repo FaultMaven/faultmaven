@@ -15,6 +15,7 @@ import pytest
 from faultmaven.infrastructure.security.secrets import engine, lines, structure
 from faultmaven.infrastructure.security.secrets.engine import find_secrets
 from faultmaven.utils.yaml_scan import guarded_events
+from tests.eval.redaction_acceptance import properties
 from tests.eval.redaction_acceptance.bounds import PLAN7
 from tests.eval.redaction_acceptance.styles import STYLES, apply
 from tests.wallclock import assert_linear_growth
@@ -225,12 +226,12 @@ def test_a_mark_s_bracket_opens_no_descent(monkeypatch):
         return real(self, content, shapes)
 
     monkeypatch.setattr(engine._Pass, "_descend", spy)
-    # `token_ttl` names no secret, but it makes the region one that can
-    # yield, so it is walked (q5).
-    find_secrets('{"msg": "reset for [REDACTED] done", "token_ttl": 5}')
+    # `token_ttl` names no secret, but it makes the pair one that can yield,
+    # so it is walked (q5).
+    find_secrets('{"msg": "token_ttl reset for [REDACTED] done"}')
     assert calls == []
-    find_secrets('{"msg": "reset for [a] done", "token_ttl": 5}')
-    assert calls == ["reset for [a] done"]
+    find_secrets('{"msg": "token_ttl reset for [a] done"}')
+    assert calls == ["token_ttl reset for [a] done"]
 
 
 # ------------------------------------------------------------------ finding
@@ -345,7 +346,13 @@ def test_a_key_after_a_shape_in_a_lent_string_is_read():
 
 
 @pytest.mark.parametrize(
-    "shape", ["yaml-error-every-line", "json-false-starts", "json-descent-run"]
+    "shape",
+    [
+        "yaml-error-every-line",
+        "json-false-starts",
+        "json-descent-run",
+        "json-stops-on-one-line",
+    ],
 )
 def test_the_hostile_structure_shapes_grow_linearly(shape):
     fn, small = PLAN7[shape]
@@ -356,13 +363,13 @@ def test_the_hostile_structure_shapes_grow_linearly(shape):
 def test_a_url_after_a_line_escape_starts_at_its_scheme(escape):
     # The scheme never takes the letter of a `\n`, `\t` or `\r` escape.
     text = "x" + escape + "postgres://app:pw9@db/a"
-    assert _spans(text) == [("postgres://app:pw9@", "DATABASE_URL")]
+    assert _spans(text) == [("pw9", "DATABASE_URL")]
 
 
 @pytest.mark.parametrize("escape", ["\\b", "\\e", "\\u0020"])
 def test_a_url_after_any_other_backslash_is_read(escape):
     text = escape + "https://u:pw@h"
-    assert "https://u:pw@" in _values(text)[0]
+    assert _values(text) == ["pw"]
 
 
 @pytest.mark.parametrize(
@@ -482,3 +489,21 @@ def test_the_structure_gate_measures_what_yaml_owns():
 
     share = structure_gate.yaml_share(["token_ttl: 1\nb:\n  c: 2\n\nplain text\n"])
     assert share["run_bytes"] == share["owned_bytes"] > 0
+
+
+@pytest.mark.parametrize(
+    "span, caught",
+    [("t9t9t9", False), ('t9t9t9"', True), ('!t1 "token=t9t9t9"', False)],
+)
+def test_the_delimiter_property_sees_a_tagged_scalars_closing_quote(span, caught):
+    # It is part of a value only with the tag, which may be a first word (A5).
+    text = '{"log": !t1 "token=t9t9t9", "line": "x"}'
+    at = text.index(span)
+
+    class Covers:
+        @staticmethod
+        def credential_spans(_text):
+            return [(at, at + len(span), "TOKEN")]
+
+    got = properties.no_delimiter_in_parsed_span(Covers, [("case", text)])
+    assert bool(got) == caught

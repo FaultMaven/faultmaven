@@ -38,16 +38,22 @@ def guarded_events(text: str, max_depth: int) -> Iterator[yaml.Event]:
     at the first anchor, alias or level past ``max_depth`` (a top-level
     mapping is 1); a parse error raises as ``yaml.parse`` raises it."""
     depth = 0
-    for event in yaml.parse(text, Loader=SAFE_LOADER):
-        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-            raise YamlAliasFound(event.start_mark)
-        if isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
-            depth += 1
-            if depth > max_depth:
-                raise YamlTooDeep
-        elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
-            depth -= 1
-        yield event
+    loader = SAFE_LOADER(text)  # ``yaml.parse``'s loop, one generator less
+    try:
+        while loader.check_event():
+            event = loader.get_event()
+            if isinstance(event, yaml.NodeEvent):
+                if event.anchor or isinstance(event, yaml.AliasEvent):
+                    raise YamlAliasFound(event.start_mark)
+                if isinstance(event, yaml.CollectionStartEvent):
+                    depth += 1
+                    if depth > max_depth:
+                        raise YamlTooDeep
+            elif isinstance(event, yaml.CollectionEndEvent):
+                depth -= 1
+            yield event
+    finally:
+        loader.dispose()
 
 
 def refuse_unbounded_yaml(text: str, max_depth: int) -> None:

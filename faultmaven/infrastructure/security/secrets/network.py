@@ -33,6 +33,7 @@ NETWORK: tuple[Shape, ...] = (
             r"(?<![0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{2})",
             re.IGNORECASE,
         ),
-        re.compile(r"[:-][0-9a-f]{2}[:-]"),  # read over the lower-cased text
+        # Its five separators, over the lower-cased text: a timestamp has two.
+        re.compile(r"[:-](?:[0-9a-f]{2}[:-]){4}"),
     ),
 )

@@ -9,9 +9,11 @@ never had. Each shape states:
 - ``type``: what its span is recorded as;
 - ``regex``: a linear-time expression (possessive and atomic where a run
   could be re-split);
-- ``span``: ``"secret"`` (the named group) or ``"match"`` (the whole match);
-  a URL's span is its scheme, separator and userinfo, so a key written as
-  the user (`https://<key>:x@host`) is covered too;
+- ``span``: ``"secret"`` (the named group), ``"match"`` (the whole match) or
+  ``"userinfo"``: of a URL's userinfo (the named group, to its last `@`) the
+  password, or all of it when it has no password or its user is a key
+  (`https://<key>:x@host`, ``_opaque``). The scheme, the user and the host
+  stay visible: they say what failed to connect to what;
 - ``prefix``: a fixed-prefix token's prefix, read case-blind by the runbook
   gate (``TOKEN_PREFIX_RE``), which judges only what follows it;
 - ``trigger`` and ``window``: what lets the pass give ``regex`` only the
@@ -39,6 +41,21 @@ class Shape:
     #: ``"record"``: a match lies on its trigger's line, or (``"two"``) on it
     #: and the next; ``"block"``: from its trigger's line on (a key block).
     window: str = "record"
+    #: A character every match holds after its trigger: a stretch without it
+    #: is not searched. A URL's expression is tried at every character.
+    holds: str = ""
+
+    def extent(self, m: "re.Match[str]") -> tuple[int, int]:
+        """The secret in a match of ``regex``."""
+        if self.span == "match":
+            return m.span()
+        start, end = m.span("secret")
+        if self.span == "userinfo":
+            end -= 1  # its `@`
+            colon = m.string.find(":", start, end)
+            if start <= colon < end - 1 and not _opaque(m.string[start:colon]):
+                start = colon + 1
+        return start, end
 
 
 def _on(*literals: str) -> tuple[str, ...]:
@@ -52,6 +69,14 @@ _I = re.IGNORECASE
 #: as the character it encodes would be. Case-sensitive: `\N` escapes nothing.
 ESCAPED_CONTROL = r"(?-i:\\[ntr])"
 ESCAPE_BOUNDARY = rf"(?<={ESCAPED_CONTROL})|(?<=%[0-9A-Fa-f]{{2}})"
+
+_AUTHORIZATION = rf"(?:(?<![A-Za-z0-9_-])|{ESCAPE_BOUNDARY})(?:proxy-)?authorization"
+#: What stands between a header's name and its value: a sign, or, where the
+#: two are a name and a value of their own, what leads to the second.
+_PAIR_SEP = (
+    r"\\?[\"']?(?:[ \t]*+[:=]|[ \t\r\n,]{1,64}+\\?[\"']?value\\?[\"']?[ \t]*+[:=])"
+    r"[ \t]*+\\?[\"']?"
+)
 
 # --- private keys ------------------------------------------------------------
 
@@ -77,6 +102,15 @@ _PEM_TRUNCATED_BODY = (
 #: The spellings of a URL's `://`: literal, with both `/` escaped as JSON and
 #: sed write them (`:\/\/`), and with the first escaped (`:\//`).
 URL_SEPARATORS = ("://", ":\\/\\/", ":\\//")
+#: A user that is itself a key holds a run of 16 letters and digits (and a
+#: digit).
+_KEY_RUN = re.compile(r"[A-Za-z\d]{16}")
+
+
+def _opaque(user: str) -> bool:
+    return _KEY_RUN.search(user) is not None and any(c.isdigit() for c in user)
+
+
 #: What may be glued before a URL's scheme and stay visible (`-https://`).
 URL_GLUE = "+.-"
 _URL_SEPARATOR = "(?:" + "|".join(map(re.escape, URL_SEPARATORS)) + ")"
@@ -111,10 +145,13 @@ SHAPES: tuple[Shape, ...] = (
     Shape(
         "DATABASE_URL",
         re.compile(
-            rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}{URL_USERINFO}",
+            rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}"
+            rf"(?P<secret>{URL_USERINFO})",
             _I,
         ),
         _on(*URL_SEPARATORS),
+        "userinfo",
+        holds="@",
     ),
     # Any other URL that carries `user:password@`. A scheme follows a glued
     # run of `+.-` that stays visible, never a digit, nor the letter of a
@@ -128,14 +165,15 @@ SHAPES: tuple[Shape, ...] = (
         re.compile(
             rf"(?:(?<![\\A-Za-z0-9{URL_GLUE}])|(?<=\\)(?![ntr])|{ESCAPE_BOUNDARY})"
             rf"[{URL_GLUE}]*+"
-            rf"(?P<secret>[A-Za-z][A-Za-z0-9+.-]*+{_URL_SEPARATOR}"
-            r"(?:[^\s:/?#@]*+:[^\s/?#@]++@(?:[^\s/?#@]*+@)*+"
+            rf"[A-Za-z][A-Za-z0-9+.-]*+{_URL_SEPARATOR}"
+            r"(?P<secret>(?:[^\s:/?#@]*+:[^\s/?#@]++@(?:[^\s/?#@]*+@)*+"
             rf"|(?!\[)[^\s:/?#@]*+:(?!{_URL_PORT}(?:{_URL_SLASH}|,))"
             rf"(?:(?!{_URL_SEPARATOR})[^\s?#@])+@))",
             _I,
         ),
         _on(*URL_SEPARATORS),
-        "secret",
+        "userinfo",
+        holds="@",
     ),
     # Provider tokens with a fixed prefix.
     Shape(
@@ -300,7 +338,7 @@ SHAPES: tuple[Shape, ...] = (
             r"(?P<secret>[0-9a-zA-Z/+]{40})",
             _I,
         ),
-        _on("secret"),
+        _on("aws"),
         "secret",
         window="two",
     ),
@@ -330,18 +368,33 @@ SHAPES: tuple[Shape, ...] = (
         _on("bearer"),
         "secret",
     ),
-    # `Authorization: Basic <base64 user:password>`.
+    # `Authorization: Basic <base64 user:password>`, and the other schemes a
+    # credential follows; the same written as a name and its value (`name:
+    # Authorization`, `value: …`).
     Shape(
         "BASIC_AUTH",
         re.compile(
-            rf"(?:(?<![A-Za-z0-9_-])|{ESCAPE_BOUNDARY})(?:proxy-)?authorization"
-            r"[\"']?[ \t]*+[:=][ \t]*+[\"']?basic[ \t]++(?P<secret>"
-            r"(?=[A-Za-z0-9+/]*(?:[0-9+/]|(?-i:[a-z][A-Z])))"
-            r"[A-Za-z0-9+/]{8,}={0,2})",
+            rf"{_AUTHORIZATION}(?:{_PAIR_SEP}|[ \t]++[\"'])"
+            r"(?:basic|token|api-?key)[ \t]++(?P<secret>"
+            r"(?=[A-Za-z0-9+/._~-]*(?:[0-9+/]|(?-i:[a-z][A-Z])))"
+            r"[A-Za-z0-9+/._~-]{8,}+=*+)",
             _I,
         ),
         _on("authorization"),
         "secret",
+        window="two",
+    ),
+    # The same with no scheme: a value that is one word to its end.
+    Shape(
+        "BASIC_AUTH",
+        re.compile(
+            rf"{_AUTHORIZATION}{_PAIR_SEP}(?P<secret>(?=[A-Za-z0-9+/_~-]*[0-9])"
+            r"[A-Za-z0-9+/_~-]{8,}+=*+)(?=\\?[\"']|[ \t]*+(?:[\r\n},]|$))",
+            _I | re.MULTILINE,
+        ),
+        _on("authorization"),
+        "secret",
+        window="two",
     ),
     Shape(
         "K8S_SECRET",

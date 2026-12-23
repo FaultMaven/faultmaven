@@ -29,7 +29,8 @@ A line is read for every ``key<sep>value`` pair on it, not only the first:
   first of: the next ``key<sep>`` after its first character, a blank and
   ``#``, a blocked byte, the close of a ``[`` or ``{`` the line opened before
   the value, or the line end, less trailing blanks, ``,`` and ``;``. A
-  bracket the line did not open before it, or a quote, changes nothing;
+  bracket the line did not open before it, or a quote, changes nothing, but
+  no key inside a string or a reference that opens the value ends it;
 - a value empty at the line end is read on the next line (``_next``): when
   that line is more indented after its prefix (the value of its first pair,
   when it opens a nested mapping), or is one bare word;
@@ -59,18 +60,28 @@ a blocked byte is no key (rule 1). A record's prefix (``PREFIX``: an RFC 3339
 or syslog timestamp, a docker compose service gutter) is measured once and
 sets a line's indentation for the next-line and pair rules.
 
-Commands (R12's command-line clause: one shell word) are the argv rule's
-(B5); here every line is read as a non-command line.
+Commands (``commands``): the secrets a client or a flag is given as words are
+read in step with the line's pairs, over the command line's every record when a
+``\\`` joins them (``_shell_for``); a list's elements are a command's words
+(``_lists``, ``_items_run``). On a command line a ``NAME=value`` is one shell
+word (R12); any other line's is read to its end.
 """
 
 from __future__ import annotations
 
 import bisect
 import re
+import string
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Collection, Iterator, Optional
 
-from faultmaven.infrastructure.security.secrets import keys, marks, values
+from faultmaven.infrastructure.security.secrets import (
+    clock,
+    commands,
+    keys,
+    marks,
+    values,
+)
 from faultmaven.infrastructure.security.secrets.keys import Key, key_info
 
 #: The words besides the key rule's that make a line worth reading: a SQL
@@ -93,7 +104,7 @@ KEYSEP = re.compile(
     rf"(?P<q>\\\"[^\"\\\n]++\\\"|\"[^\"\n]++\"|'[^'\n]++')"
     rf"|(?<![{_KEY_CHARS}\]])(?P<k>[{_KEY_CHARS}]++(?:{_SUBSCRIPT}|#\d{{1,9}}+)?)"
     r")"
-    rf"[ \t]*+(?P<sep>:=|=>|=(?![=~>])|:(?=[ \t]|$|[^/:\\\d\s?]|{_DIGIT_VALUE}))"
+    rf"[ \t]*+(?P<sep>:=|=>|=(?!=(?:[\s=]|$)|[~>])|(?<![ \t])=(?=~)|:(?=[ \t]|$|[^/:\\\d\s?]|{_DIGIT_VALUE}))"
 )
 #: A plain key right after a written mark: a mark ends a word, whatever its
 #: last character (``KEYSEP`` refuses a key glued after a `]`).
@@ -104,6 +115,8 @@ _KEYSEP_AFTER_MARK = re.compile(
 _MARK_SEP = re.compile(KEYSEP.pattern[KEYSEP.pattern.index("[ \\t]*+(?P<sep>") :])
 #: ``KEYSEP`` and the blanks after the separator: where the value starts.
 _KEYSEP_VALUE = re.compile(KEYSEP.pattern + r"[ \t]*+")
+#: What stands before a flag an argument parser complains about.
+_FLAG_SAID = re.compile(r"\bargument (?:-\w/)?-*$")
 #: A YAML node property before a value: skipped when text follows it.
 #: Neither an anchor nor a tag holds a flow indicator (`&x9, "k"`), and one
 #: holding a separator is text a key may stand in.
@@ -119,6 +132,16 @@ _QUOTED = {
     "`": re.compile(r"`[^`\n]*+`"),
 }
 _ESCAPED_QUOTED = re.compile(r'\\"(?:[^"\\\n]|\\[^"\n])*+\\"')
+#: What a string inside another, both quoted alike, starts with.
+_NESTED = re.compile(r"[\w$!@#%^*~\[{\\\-]")
+#: The shapes whose span is a URL's password (``shapes.py``).
+URL_TYPES = frozenset(("DATABASE_URL", "CREDENTIAL_URL"))
+#: A run of one quote, and what stands before one that opens a string.
+_QUOTE_RUN = re.compile(r"""(["'])\1*+""")
+_STRING_START = frozenset(" \t=:([{,;|&\"'`")
+#: What may end a value inside its line, besides a key and a region: a quote or
+#: what escapes one, a comment, a closing bracket.
+_SIGN = re.compile(r"""["'`\\#\]}]""")
 #: What may follow a quoted value's close quote.
 _FOLLOW = re.compile(r"""[ \t,;)\]}"'`]|:(?=[ \t]|$)|$""")
 _COMMENT = re.compile(r"[ \t]#")
@@ -143,6 +166,8 @@ _FILE_FLAGS = ("--from-file=", "--from-env-file=")
 _FILE_FLAG = "--from-"
 #: A YAML key written as one non-blank run: ``_pairs``.
 _YAML_RUN = re.compile(r"(?<![^ \t\n])([^ \t\n:]++(?::[^ \t\n:]++)*+):(?=[ \t]|$)")
+#: What may stand between a value's start and the mark that is its value.
+_LEADS = frozenset(" \t()[]{}<>,;")
 _INNER_SEP = re.compile(r"[=:]")
 _BRACKET_CHAR = re.compile(r"[\[\]{}]")
 #: A word a SQL head or DML statement starts with: the SQL reader runs only
@@ -171,6 +196,8 @@ PREFIX = re.compile(
     r"|[\w.\-]++[ \t]++\|[ \t]"
 )
 _LEAD = re.compile(r"[ \t]*+(?:-[ \t]++)?")
+_BLANKS = re.compile(r"[ \t]*+")
+_DASHES = re.compile(r"(?:-(?:[ \t]++|$))*+")
 _BARE = re.compile(r"[ \t]*+[^\s]++[ \t\r]*+$")
 NAME_KEYS = ("name",)
 #: What makes a line worth a full read besides a keyed trigger
@@ -180,7 +207,7 @@ _SQL_WORD = r"(?<![\w$])(?:" + "|".join(SQL_HINTS) + ")"
 #: A password clause's first word, on a line that may hold no statement
 #: head: its statement is looked for on the lines before (``Lines._sql``).
 _CLAUSE_WORDS = ("identified", "password")
-_CLAUSE_WORD = r"(?<![\w$])(?:identified|password[ \t]++['$])"
+_CLAUSE_WORD = r"(?<![\w$])(?:identified|password[ \t]++(?:['$]|for[ \t]))"
 _SETTER_WORDS = ("setenv", "putenv", "setenvironmentvariable", "setdefault")
 
 
@@ -263,7 +290,6 @@ _PASSWORD_CLAUSE = (
     rf"|(?:PASSWORD[ \t\r\n]++)?(?:{_quoted_literal('3')}"
     r"|(?!(?:RANDOM|VALUES|PASSWORD)(?![\w$]))(?P<w>[\w$]++))))"
 )
-_LITERAL_GROUPS = tuple(f"{g}{n}" for n in "123" for g in ("s", "d", "dollar")) + ("w",)
 #: A statement head (A6): option words (`WITH LOGIN SUPERUSER`, `ACCOUNT
 #: UNLOCK`, a `COMMENT '…'`; PostgreSQL's role options, MySQL's account
 #: options) may stand between the name and the clause.
@@ -274,13 +300,19 @@ SQL = re.compile(
     r"|ACCOUNT[ \t\r\n]++(?:UN)?LOCK|WITH|ENCRYPTED|UNENCRYPTED|(?:NO)?LOGIN|(?:NO)?SUPERUSER"
     r"|(?:NO)?CREATEDB|(?:NO)?CREATEROLE|(?:NO)?INHERIT|(?:NO)?REPLICATION|(?:NO)?BYPASSRLS"
     r")[ \t\r\n]++)*+"
-    rf"){_PASSWORD_CLAUSE}",
+    rf"){_PASSWORD_CLAUSE}"
+    # MySQL's `SET PASSWORD FOR 'u'@'h' = 'x'` (or `= PASSWORD('x')`).
+    rf"|(?<![\w$])SET[ \t]++PASSWORD[ \t]++FOR[ \t]++{_USER}[ \t]*+=[ \t]*+"
+    rf"(?:PASSWORD\([ \t]*+)?{_quoted_literal('5')}",
     re.IGNORECASE,
 )
 #: Where an ``SQL`` statement can start: every alternative opens so. A line
 #: is searched for these, and ``SQL`` matched at each, so no scan runs past
 #: the line to find a statement that does not start on it.
-_SQL_HEAD = re.compile(r"(?<![\w$])(?:ALTER|CREATE|GRANT)[ \t]", re.IGNORECASE)
+_SQL_HEAD = re.compile(
+    r"(?<![\w$])(?:(?:ALTER|CREATE|GRANT)[ \t]|SET[ \t]++PASSWORD[ \t]++FOR[ \t])",
+    re.IGNORECASE,
+)
 _HEAD_WORDS = ("alter", "create", "grant")
 #: A password clause opening its line (after blanks and role words): its
 #: statement head is looked for on the lines before (``Lines._sql_before``).
@@ -307,7 +339,6 @@ SQL_MORE = re.compile(
     rf"|[ \t\r\n]*+,[ \t\r\n]*+{_USER}[ \t\r\n]++{_PASSWORD_CLAUSE}",
     re.IGNORECASE,
 )
-_MORE_GROUPS = _LITERAL_GROUPS + tuple(f"{g}4" for g in ("s", "d", "dollar"))
 #: The words that open a DML statement and its clauses (``_Dml``).
 _DML_WORD = re.compile(
     r"(?<![\w$])(?:(?P<select>SELECT(?=[ \t]))|(?P<from>FROM(?=[ \t]))"
@@ -346,6 +377,26 @@ MEMO_LINES = 4096
 #: repeated through a log is common), up to this long; so is a structure's
 #: scalar the line reader reads (``structure._Walker.lend``).
 EXEMPT_MEMO_LENGTH = 256
+
+
+#: A line that is one element of a list: a YAML item at its column, or a
+#: quoted string and a comma.
+_ITEM = re.compile(
+    r"""([ \t]*+(?:-[ \t]++(?=[^"'])|(?:-[ \t]++)?(?=["'])))"""
+    r"""("(?:[^"\\\n]|\\.)*+"|'[^'\n]*+'|[^\s"',\[{#][^\s,]*+)(?:[ \t]*+,)?[ \t\r]*+$"""
+)
+
+#: Such a line holding one plain word.
+_LONE = re.compile(r"""[ \t]*+(?:-[ \t]++)?(["']?)[A-Za-z][\w-]*+\1,?[ \t\r]*+""")
+
+
+def _string_at(text: str, v: int, b: int) -> Optional[re.Match]:
+    """The string that opens at ``v`` and closes before ``b``, its quotes
+    included, whatever follows it."""
+    if text.startswith('\\"', v):
+        return _ESCAPED_QUOTED.match(text, v, b)
+    regex = _QUOTED.get(text[v])
+    return regex.match(text, v, b) if regex is not None else None
 
 
 class _Pairs(list):
@@ -402,6 +453,7 @@ class _Row:
     a line, however many values ask where theirs close."""
 
     __slots__ = (
+        "_firsts",
         "text",
         "a",
         "b",
@@ -411,6 +463,10 @@ class _Row:
         "_pairs",
         "_grants",
         "_tags",
+        "_quote_runs",
+        "_strings",
+        "_opens_from",
+        "_closer",
     )
 
     def __init__(self, text: str, a: int, b: int) -> None:
@@ -419,10 +475,66 @@ class _Row:
         #: Each bracket's place, and the first closer from it on that nothing
         #: after it opens.
         self._after: Optional[tuple[list[int], list[int]]] = None
+        self._firsts: Optional[tuple[int, int]] = None
         self._open: list = [None]  # ``enclosing``: what is open, by bracket
         self._pairs: dict[str, dict[int, int]] = {}
         self._grants: Optional[list[re.Match[str]]] = None
         self._tags: Optional[dict[str, list[int]]] = None
+        #: ``string_at``: each run of one quote, and what string is open
+        #: before it.
+        self._quote_runs: Optional[list[tuple[int, int]]] = None
+        self._strings: list[str] = [""]
+        self._opens_from = -1
+        self._closer: Optional[int] = None
+
+    def string_at(self, k: int, held: Callable[[int], bool]) -> str:
+        """The quote of the string ``k`` stands in (none: ""). A quote opens
+        one where a word starts (``_STRING_START``) and one of its kind
+        closes it before what may follow a value (``_FOLLOW``); a doubled
+        one is the string's text. A quote a value read before ``k`` holds is
+        none, as on the next pass."""
+        text, states = self.text, self._strings
+        if self._quote_runs is None:
+            # One quote a `\\` escapes opens and closes nothing, held or not.
+            self._quote_runs = [
+                (x, y)
+                for x, y in map(
+                    re.Match.span, _QUOTE_RUN.finditer(text, self.a, self.b)
+                )
+                if y - x > 1 or x == self.a or text[x - 1] != "\\"
+            ]
+        runs = self._quote_runs
+        if not runs:
+            return ""
+        while len(states) > 1 and runs[len(states) - 2][0] >= k:
+            states.pop()
+        while len(states) <= len(runs) and runs[len(states) - 1][0] < k:
+            x, y = runs[len(states) - 1]
+            opened, first = states[-1], x
+            if held(y - 1):
+                states.append(opened)
+                continue
+            if y - x > 1 and held(x):
+                first = y - 1
+                while not held(first - 1):
+                    first -= 1
+            elif x > self.a and text[x - 1] == "\\":
+                first += 1  # escaped
+            if (y - first) % 2:
+                if not opened:
+                    if first == self.a or (
+                        first == x and text[x - 1] in _STRING_START and not held(x - 1)
+                    ):
+                        opened = text[x]
+                elif text[x] == opened and _FOLLOW.match(text, y, self.b):
+                    opened = ""
+            states.append(opened)
+        return states[-1]
+
+    @property
+    def quoted(self) -> bool:
+        """Whether a quote on the line may open a string (``string_at``)."""
+        return bool(self._quote_runs)
 
     @property
     def closes(self) -> dict[int, int]:
@@ -432,7 +544,9 @@ class _Row:
         if self._closes is None:
             out: dict[int, int] = {}
             stack: list[int] = []
-            for m in _BRACKET_CHAR.finditer(self.text, self.a, self.b):
+            text, b = self.text, self.b
+            first = min(k if k >= 0 else b for k in self._openers())
+            for m in _BRACKET_CHAR.finditer(text, first, b):
                 c, at = m.group(), m.start()
                 if c in "[{":
                     stack.append(at)
@@ -443,10 +557,38 @@ class _Row:
             self._closes = out
         return self._closes
 
+    @property
+    def opens_from(self) -> int:
+        """Where the brackets and blanks the line ends in start: a value that
+        opens from there on holds nothing else."""
+        if self._opens_from < 0:
+            line = self.text[self.a : self.b]
+            line = line[:-1] if line.endswith("\r") else line
+            self._opens_from = self.a + len(line.rstrip("[{ \t"))
+        return self._opens_from
+
+    @property
+    def closer(self) -> int:
+        """Where the line's last `]` or `}` is (none: -1): no bracket is
+        closed past it."""
+        if self._closer is None:
+            text, a, b = self.text, self.a, self.b
+            self._closer = max(text.rfind("]", a, b), text.rfind("}", a, b))
+        return self._closer
+
+    def _openers(self) -> tuple[int, int]:
+        """Where the line's first `[` and its first `{` are (none: -1)."""
+        if self._firsts is None:
+            text, a, b = self.text, self.a, self.b
+            self._firsts = text.find("[", a, b), text.find("{", a, b)
+        return self._firsts
+
     def enclosing(self, v: int, held: Callable[[int], bool]) -> Optional[int]:
         """Where the innermost `[` or `{` open at ``v`` closes, if it does.
         A bracket a value read before ``v`` holds opens and closes nothing,
         as on the next pass."""
+        if self.closer < v or all(k < 0 or k >= v for k in self._openers()):
+            return None
         if self._after is None:
             at = [m.start() for m in _BRACKET_CHAR.finditer(self.text, self.a, self.b)]
             after, place = [-1] * (len(at) + 1), {k: i for i, k in enumerate(at)}
@@ -457,6 +599,9 @@ class _Row:
                     after[i] = after[place[self.closes[at[i]] - 1] + 1]
             self._after = at, after
         at, after = self._after
+        close = after[bisect.bisect_left(at, v)]
+        if close < 0:
+            return None  # nothing after ``v`` closes one opened before it
         # ``_open[i]`` is what is open after ``i`` brackets, innermost first
         # (a linked list). A value may start before the last one asked for (a
         # YAML key's value is read before those of the pairs inside the key):
@@ -478,8 +623,7 @@ class _Row:
                     match = opened and self.text[opened[0]] == _OPENER[c]
                     opened = opened[1] if match else None
             states.append(opened)
-        close = after[len(states) - 1]
-        if close < 0 or not opened:
+        if not opened:
             return None
         return close if self.text[opened[0]] == _OPENER[self.text[close]] else None
 
@@ -584,14 +728,48 @@ class Lines:
     """The line reader over ``text``, whose ``blocked`` ranges no value
     reads (sorted, disjoint)."""
 
+    # What a reader starts with; each is set on the reader once it changes.
+    _sql_to = 0  # the DML expression read runs to it
+    _held = 0  # the lines before it are a block value's own
+    #: The open element whose close is looked for, and where the search
+    #: for it goes on (``_elements``).
+    _element: Optional[_Element] = None
+    _tag_at = 0
+    _unquoted = (0, 0)  # a line no quote opens a string on
+    #: A line none of ``_SIGN`` is on: no string, comment or bracket ends a
+    #: value there, and no value asks.
+    _bare = (0, 0)
+    _signed = (0, -1)  # where the last of them was looked for from, and found
+    _synced = 0  # the spans ``_read_here`` has merged
+    _ahead = False  # this line's read looked past it
+    _lowered: Optional[str] = None  # ``keys.lower(text)``, once
+    _free = (0, 0)  # ``_block_after``'s last free stretch
+    _comment = (0, -1)  # the same for a blank and a `#`
+    _sharp = (0, -1)  # ``_extent``'s last search for a `#`, and its hit
+    _heads = (0, -1)  # ``_last_head``'s last search and answer
+    _next_line: tuple = (-1,)  # ``_next``'s reading of a next line
+    #: The logical line last asked for, and its words (none: no command).
+    _logical = (0, -1)
+    _led: Optional[bool] = None  # ``commands.may_lead`` of it, once asked
+    _shell: Optional[commands.Shell] = None
+    _joins: Optional[bool] = None  # any two records are joined
+    #: The words that name a client in the text (``commands.names_in``).
+    _clients: Optional[tuple[str, ...]] = None
+    _argued = (0, 0)  # the last value read as a command's word
+    _items_to = 0  # the list items before it are read
+    _reach = _reached = 0  # where the spans read so far end
+
     def __init__(
         self,
         text: str,
         blocked: list[tuple[int, int]],
         atoms: Optional[list[tuple[int, int]]] = None,
         memo: Optional[dict[str, list[tuple[int, int, str]]]] = None,
+        here: Optional[Collection[str]] = None,
     ) -> None:
         self.text = text
+        #: The engine's trigger words in the text, if it looked for them.
+        self.here = here
         self.blocked = blocked
         self.starts = [a for a, _ in blocked]
         self.index = marks.AtomIndex(blocked)
@@ -603,40 +781,27 @@ class Lines:
         #: The next place of a string from an offset on, kept (``_find``), and
         #: of a quote no backslash escapes (``_close_quote``).
         self._places: dict[str, tuple[int, int]] = {}
-        self._quotes: dict[str, tuple[int, int]] = {}
+        self._quotes: dict[tuple, tuple[int, int]] = {}
+        self.upto = len(text)  # the records from here on are withheld
         #: Where the line's shape spans end inside a word, set by the pass:
         #: to a key or a phrase each is a mark's edge, as pass 2 reads it.
         #: Sorted.
         self.edges: list[int] = []
-        self._sql_to = 0  # the DML expression read runs to it
-        self._held = 0  # the lines before it are a block value's own
-        #: The open element whose close is looked for, and where the search
-        #: for it goes on (``_elements``).
-        self._element: Optional[_Element] = None
-        self._tag_at = 0
         #: The spans the pass found before this reader's, and those of the
         #: record being read (engine tuples); how many of each list, and of
         #: this reader's own, ``_shown`` is past.
         self.before: list[tuple[int, int, int, str]] = []
         self.beside: list[tuple[int, int, int, str]] = []
-        self._past = [0, 0]
+        self._past = [0, 0, 0]
         self._run_ends: list[tuple[int, int]] = []  # YAML keys of this line
         self._run_starts: list[int] = []  # their starts, for a bisect
-        self._synced = 0  # the spans ``_read_here`` has merged
         self._read_starts: list[int] = []
         self._read_ends: list[int] = []
         #: A line's read by its text: shared by a pass and its flat reads.
         self._memo = {} if memo is None else memo
-        self._ahead = False  # this line's read looked past it
-        self._reach = self._reached = 0  # where the spans read so far end
-        self._lowered: Optional[str] = None  # ``keys.lower(text)``, once
-        self._free = (0, 0)  # ``_block_after``'s last free stretch
-        self._comment = (0, -1)  # the same for a blank and a `#`
-        self._sharp = (0, -1)  # ``_extent``'s last search for a `#`, and its hit
         self._exempt: dict[tuple[str, bool, bool], bool] = {}  # ``_judged``'s verdicts
-        self._heads = (0, -1)  # ``_last_head``'s last search and answer
         self._statements: dict[int, Optional[_Statement]] = {}  # by their head
-        self._next_line: tuple = (-1,)  # ``_next``'s reading of a next line
+        self._spots: list[int] = []  # ``commands.spots``, with ``_clients``
         self.marks = self
         #: The bytes a structure region owns (``blocked`` less the marks): an
         #: unquoted value ends at one, and runs on through a mark (rule 3).
@@ -673,8 +838,26 @@ class Lines:
         """Whether a value read on this line holds ``at``: to the quote test
         that byte is a mark's edge, as pass 2 sees it (rule 5). The line's
         spans are kept merged, sorted by start."""
-        starts, ends = self._read_starts, self._read_ends
-        for x, y, _ in self.spans[self._synced :]:
+        starts, spans = self._read_starts, self.spans
+        since, n = self._synced, len(spans)
+        if since != n:
+            ends = self._read_ends
+            if since + 1 == n and (not ends or spans[since][0] > ends[-1]):
+                starts.append(spans[since][0])  # one more, past the others
+                ends.append(spans[since][1])
+                self._synced = n
+            else:
+                self._merge()
+        if not starts:
+            return False
+        i = bisect.bisect_right(starts, at)
+        return i > 0 and at < self._read_ends[i - 1]
+
+    def _merge(self) -> None:
+        """Merge the spans read since the last time into the line's."""
+        starts, ends, spans = self._read_starts, self._read_ends, self.spans
+        since, self._synced = self._synced, len(spans)
+        for x, y, _ in spans[since:]:
             if not ends or x > ends[-1]:
                 starts.append(x)
                 ends.append(y)
@@ -688,9 +871,6 @@ class Lines:
                 y = max(y, ends[j])
                 j += 1
             starts[i:j], ends[i:j] = [x], [y]
-        self._synced = len(self.spans)
-        i = bisect.bisect_right(starts, at)
-        return i > 0 and at < ends[i - 1]
 
     def _blocked(self, a: int, b: int) -> bool:
         return self._block_after(a) < b
@@ -735,18 +915,27 @@ class Lines:
             self._places[what] = at, hit
         return hit
 
-    def _close_quote(self, quote: str, v: int) -> int:
-        """The first ``quote`` from ``v`` on that no backslash escapes."""
-        text = self.text
-        if text.startswith(quote, v):
-            return v
-        since, hit = self._quotes.get(quote, (0, -1))
+    def _close_quote(
+        self, quote: str, v: int, follow: Optional[re.Pattern[str]] = None
+    ) -> int:
+        """The first ``quote`` from ``v`` on that no backslash escapes and
+        that is not doubled (`''`: the string's text); with ``follow``, one
+        before what it matches."""
+        text, asked = self.text, (quote, follow)
+        since, hit = self._quotes.get(asked, (0, -1))
         if not since <= v <= hit:
-            hit = text.find(quote, v)
-            while hit >= 0 and text[hit - 1] == "\\":
-                hit = text.find(quote, hit + 1)
-            hit = len(text) if hit < 0 else hit
-            self._quotes[quote] = v, hit
+            hit, at, size = len(text), text.find(quote, v), len(text)
+            while at >= 0:
+                end = at + 1
+                while end < size and text[end] == quote:
+                    end += 1
+                escaped = at > v and text[at - 1] == "\\"
+                if (end - at - escaped) % 2:
+                    if follow is None or follow.match(text, end, self._brackets(at).b):
+                        hit = end - 1
+                        break
+                at = text.find(quote, end)
+            self._quotes[asked] = v, hit
         return hit
 
     def _brackets(self, v: int) -> _Row:
@@ -787,7 +976,11 @@ class Lines:
         for _, y, _ in self.spans[self._reached :]:
             self._reach = max(self._reach, y)
         self._reached = len(self.spans)
-        memo = not self.edges and self._reach <= a and not self._blocked(a, b)
+        joined = self._joins is not False and (
+            self._continues(a) or self._continues(b + 1)
+        )
+        memo = not (self.edges or joined) and self._reach <= a
+        memo = memo and not self._blocked(a, b)
         if memo:
             spans = self._memo.get(key)
             if spans is not None:
@@ -797,16 +990,32 @@ class Lines:
                 return
         n = len(self.spans)
         self._ahead = False
+        if memo and _LONE.fullmatch(key) is not None and self._lone(a, b, limit):
+            return
         self._read_line(a, b, limit)
         if memo and not self._ahead and len(self._memo) < MEMO_LINES:
             self._memo[key] = [(x - a, y - a, kind) for x, y, kind in self.spans[n:]]
+
+    def _lone(self, a: int, b: int, limit: int) -> bool:
+        """Whether the line is a client's name alone, an element of a list
+        written one a line: it holds no value, but its list may (``_items_run``),
+        and that is read."""
+        if not self._commanded(a, b):
+            return False
+        self._line = (a, b)
+        self._run_ends, self._run_starts = [], []
+        self._synced, self._read_starts, self._read_ends = len(self.spans), [], []
+        self._items_run(a, b, a + _prefix(self.text, a, b), limit)
+        return True
 
     def _read_line(self, a: int, b: int, limit: int) -> None:
         text = self.text
         self._line = (a, b)
         self._run_ends, self._run_starts = [], []
+        shell = self._shell_for(a, b)
+        above = list(zip(self._read_starts, self._read_ends)) if shell else []
         self._synced, self._read_starts, self._read_ends = len(self.spans), [], []
-        if not self._may_yield(a, b):
+        if shell is None and not self._may_yield(a, b):
             return
         lo = a + _prefix(text, a, b)
         if _COMMENT_LINE.match(text, lo, b):
@@ -826,8 +1035,25 @@ class Lines:
             if _CLAUSE_LEAD.match(text, a, b) is not None:
                 read = a, self._sql_before(a, b)
         file_flag = text.find(_FILE_FLAG, a, b) >= 0
-        for p in pairs:
+        argument = text.find("argument ", a, b) >= 0  # ``_FLAG_SAID``
+        passwords = self._url_passwords(a, b)
+        leads: Optional[bool] = None  # it may be a command line; asked once
+        if shell is not None:
+            self._lists(a, b)
+            self._items_run(a, b, lo, limit)
+            shell.hold(above + self._shaped_spans(a, b))
+        since, sign = self._signed
+        if not since <= a <= sign:  # the first of them from ``a`` on, kept
+            m = _SIGN.search(text, a)
+            sign = len(text) if m is None else m.start()
+            self._signed = a, sign
+        self._bare = (a, b) if sign >= b else (0, 0)
+        for p in clock.each(pairs):
             start = p.key_start
+            if shell is not None:
+                shell.advance(start, b)
+                if self._argued[0] <= start < self._argued[1]:
+                    continue  # in a command's word read as a value
             while heads and heads[-1] < start:
                 read = self._sql(heads.pop(), read)
             if read[0] <= start < read[1]:
@@ -842,8 +1068,17 @@ class Lines:
             if p.key == VERDICT and text[p.value_start - 1 : p.value_start] in " \t":
                 if text.find(":", p.key_start, p.value_start) >= 0:
                     continue  # a test runner's `PASS: test_login`
+            if p.value_start in passwords:
+                continue  # `https://x-access-token:…@h`: a URL's user
             if p.key == "xmlns":
                 continue  # `<ns:password xmlns:ns="…">` is one tag
+            if (
+                argument
+                and p.sep == ":"
+                and (said := _FLAG_SAID.search(text, max(lo, start - 16), start))
+                and not self._read_here(said.start())
+            ):
+                continue  # `argument --password: expected one argument`
             info = key_info(p.key, query=p.query)
             phrase = (
                 _phrase(text, lo, p, self.edges)
@@ -863,12 +1098,33 @@ class Lines:
                         p.key
                     )
                     if before and own and (before[-1], own[0]) in keys.NOT_BEFORE:
-                        info = None
+                        # `login failed password=x` names one: no phrase
+                        # stands before a glued `=`.
+                        if text[p.key_start + len(p.key) :][:1] != "=":
+                            info = None
             if info is not None and p.value_start not in judged:
                 judged.add(p.value_start)  # a YAML key and its last pair
-                read = self._value(p, info, key_starts, lo, b, limit)
+                stop, flag = b, False
+                if p.sep in ("=", ":="):
+                    flag = self._is_flag(p, lo, a)
+                    if leads is None:
+                        leads = shell is None and self._leads()
+                    if shell is None and (leads or flag):
+                        shell = self._shell_for(a, b, True)
+                        shell.hold(self._shaped_spans(a, b))
+                        shell.advance(start, b)
+                if shell is not None:
+                    word = shell.stop(start, p.sep in ("=", ":="), flag)
+                    if word is not None and p.value_start < word <= b:
+                        stop = word
+                read = self._value(p, info, key_starts, lo, stop, limit)
         while heads:
+            clock.check()
             read = self._sql(heads.pop(), read)
+        if shell is not None:
+            # No record past this one is read: its last word is whole.
+            last = b == shell.b or b + 1 >= self.upto
+            shell.advance(*((shell.b + 1, shell.b) if last else (b, b)))
         self._name_value(pairs, key_starts, lo, b, limit)
         if text.find("<", a, b) >= 0 and any(
             text.find("<", x, y) >= 0 for x, y in self._runs(a, b)
@@ -876,6 +1132,188 @@ class Lines:
             self._xml(a, b)  # a `<` a mark holds opens no tag (rule 5)
         if text.find("(", a, b) >= 0:
             self._setter(a, b)
+
+    # -- commands
+    def _is_flag(self, p: _Pair, lo: int, a: int) -> bool:
+        """Whether ``p`` is a flag after a word: `--password=x` and
+        `-Ddb.password=x` are one word of a command, whatever starts the line
+        (R12). One that opens its line, item or string may be an argument
+        written whole, its blanks included (`- --password=my pass`)."""
+        text, k = self.text, p.key_start
+        if text[k] != "-" or p.value_start != k + len(p.key) + len(p.sep):
+            return False
+        if k <= a or text[k - 1] not in " \t":
+            return False
+        return bool(text[lo:k].strip(" \t-")) or self._continues(a)
+
+    def _shell_for(
+        self, a: int, b: int, asked: bool = False
+    ) -> Optional[commands.Shell]:
+        """The words of the command line the record ``[a, b)`` is part of,
+        read from its first record on; None when it names no client and no
+        flag, unless ``asked``."""
+        text = self.text
+        x, y = self._logical
+        if not x <= a < y + (x == y):
+            x = a
+            while self._continues(x):
+                x = text.rfind("\n", 0, x - 1) + 1
+            y = self._joined_to(b)
+            self._logical, self._shell, self._led = (x, y), None, None
+            asked = asked or self._commanded(x, y)
+        if self._shell is None and asked:
+            self._shell = commands.Shell(self, x + _prefix(text, x, y), y, self._argue)
+        return self._shell
+
+    def _leads(self) -> bool:
+        """Whether the logical line may be a command line: asked once of it,
+        however many records it joins."""
+        if self._led is None:
+            self._led = commands.may_lead(self.text, *self._logical)
+        return self._led
+
+    def _joined_to(self, y: int) -> int:
+        """Where the last record joined to the one ending at ``y`` ends; the
+        first one withheld, if one is, is the last: it is a mark there."""
+        while y < self.upto and self._continues(y + 1):
+            y = self.text.find("\n", y + 1)
+            y = len(self.text) if y < 0 else y
+        return y
+
+    def _continues(self, at: int) -> bool:
+        """Whether the record at ``at`` is joined to the one before it."""
+        if self._joins is None:
+            self._joins = commands.JOIN.search(self.text) is not None
+        return self._joins and commands.continues(self.text, at)
+
+    def _commanded(self, a: int, b: int) -> bool:
+        """Whether ``[a, b)`` names a client, or a flag that names a secret,
+        outside every mark and region."""
+        text, low = self.text, self._low()
+        if self._clients is None:
+            self._clients = commands.names_in(low, self.here)
+            self._spots = commands.spots(text, low, self._clients)
+        shaped = self._shaped_spans(a, b)
+        if shaped:
+            return self._commanded_beside(a, b, shaped)
+        i = bisect.bisect_left(self._spots, a)
+        if i == len(self._spots) or self._spots[i] >= b:
+            return False
+        if any(low.find(w, a, b) >= 0 for w in self._clients) and self._names(a, b):
+            return True  # its flags are on the lines below
+        runs = self._runs(a, b) if self.blocked else [(a, b)]
+        return commands.commanded(text, low, runs, self._clients)
+
+    def _commanded_beside(self, a: int, b: int, shaped: list[tuple[int, int]]) -> bool:
+        """The same of a line shapes were found on, asked of it as the next
+        pass does: a word glued to one starts after it (`10.0.0.5mysql`)."""
+        parts, at = [], a
+        for x, y in sorted(shaped):
+            x, y = max(x, at), min(y, b)
+            if x < y:
+                parts += [self.text[at:x], "\0" * (y - x)]
+                at = y
+        text = "".join(parts) + self.text[at:b]
+        low = keys.lower(text)
+        names = commands.names_in(low)
+        if names and self._names(a, b):
+            return True
+        runs = self._runs(a, b) if self.blocked else [(a, b)]
+        return commands.commanded(text, low, [(x - a, y - a) for x, y in runs], names)
+
+    def _argue(self, a: int, b: int, kind: str) -> None:
+        """A command's word ``text[a:b]``, or a part of one, is a secret."""
+        for s, e in self.marks._runs(a, b):
+            if self.text[s:e].strip():
+                self.spans.append((s, e, kind))
+        self._argued = a, b
+
+    def _url_passwords(self, a: int, b: int) -> set[int]:
+        """Where the passwords of the URLs on the line start."""
+        if self.text.find("/", a, b) < 0:
+            return set()
+        return {
+            span[0]
+            for span in (*self._since(2, self.before, a), *self.beside)
+            if span[0] < b and span[3] in URL_TYPES
+        }
+
+    def _shaped_spans(self, a: int, b: int) -> list[tuple[int, int]]:
+        """The shapes' spans the pass found that meet ``[a, b)``."""
+        found = [(x, -y) for x, y, *_ in self._since(2, self.before, a)]
+        found += [(x, -y) for x, y, *_ in self.beside]
+        return [(x, y) for x, y in found if x < b and y > a]
+
+    def _lists(self, a: int, b: int) -> None:
+        """Each bracketed list on the line as a command's words."""
+        text = self.text
+        if text.find("[", a, b) < 0:
+            return
+        for items in _bracketed(text, a, b):
+            clock.check()
+            self._arguments(items)
+
+    def _arguments(self, items: list[tuple[int, int]]) -> None:
+        text, elements, todo = self.text, [], items[::-1]
+        while todo:
+            s, e = todo.pop()
+            quote = text[s]
+            string = _QUOTED[quote].match(text, s, e) if quote in "\"'" else None
+            if string is not None and string.end() < e:
+                # `"-p" + pw`: the string it opens with; and what is glued
+                # after it, a word of its own (`'-pA, "b",'-pB'`: the quotes
+                # do not say where a word ends).
+                if text[string.end()] not in " \t+":
+                    todo.append((string.end(), e))
+                e = string.end()
+            if quote in "\"'" and e - s > 1 and text[e - 1] == quote:
+                s, e = s + 1, e - 1
+            elif text.startswith('\\"', s) and e - s > 3 and text.endswith('\\"', s, e):
+                s, e = s + 2, e - 2
+            content, at, x = [], [], s
+            for m, n in self._runs(s, e) + [(e, e)]:
+                if m > x:
+                    content.append(commands.MARK)
+                    at.append(x)
+                content.append(text[m:n])
+                at.extend(range(m, n))
+                x = n
+            elements.append(("".join(content), at + [e]))
+        self.spans += commands.arguments(text, elements, self.marks._runs)
+
+    def _names(self, a: int, b: int) -> bool:
+        """Whether the line is an element of a list, one a line, that is a
+        client's name or the `login` of one."""
+        m = _ITEM.match(self.text, a + _prefix(self.text, a, b), b)
+        return m is not None and commands.names(m.group(2))
+
+    def _items_run(self, a: int, b: int, lo: int, limit: int) -> None:
+        """The list the line is an element of, one element a line (`- mysql`,
+        or `"mysql",`), from this line on, as a command's words."""
+        text = self.text
+        first = _ITEM.match(text, lo, b)
+        if first is None:
+            return
+        self._ahead = True  # what it gives is its list's to say
+        if a < self._items_to:
+            return
+        if commands.logs_in(first.group(2)):
+            # The client it logs in to, no trigger itself, is above it.
+            while a > self._items_to:
+                top = text.rfind("\n", 0, a - 1) + 1
+                m = _ITEM.match(text, top + _prefix(text, top, a - 1), a - 1)
+                if m is None or m.group(1) != first.group(1):
+                    break
+                a = top
+        items = []
+        for la, lb, nlo in self._below(a, limit):
+            m = _ITEM.match(text, nlo, lb)
+            if m is None or m.group(1) != first.group(1):
+                break
+            items.append(m.span(2))
+            self._items_to = lb + 1
+        if len(items) > 1:
+            self._arguments(items)
 
     def _sql_hint(self, a: int, b: int) -> bool:
         """The line holds a SQL word: its statements are looked for."""
@@ -888,14 +1326,18 @@ class Lines:
         return self._lowered
 
     def _may_yield(self, a: int, b: int) -> bool:
-        """Whether the line can give a span: a trigger word outside every
+        """Whether a line that is no command's can give a span: a trigger word outside every
         mark that runs on, through key characters, to a separator (a key
         that can name a secret), or a word or character another form starts
         with (SQL, a tag, a setter, a name/value pair)."""
         text = self.text
         low = self._low()
         if self.edges:
-            return True
+            # What a shape's span leaves of a word may be a key.
+            return (
+                _LINE_TRIGGER.search(low, a, b) is not None
+                or _HINT.search(low, a, b) is not None
+            )
         # (c1') Only the bytes no mark or region holds are searched: a word
         # or `<` on a blocked byte starts no form of this reader's.
         runs = ((a, b),) if self._block_after(a) >= b else self._runs(a, b)
@@ -927,18 +1369,19 @@ class Lines:
     def _pairs(self, a: int, b: int) -> list[_Pair]:
         text, out = self.text, _Pairs()
         blocked = bool(self.blocked)
-        found = list(_KEYSEP_VALUE.finditer(text, a, b))
+        found = list(clock.each(_KEYSEP_VALUE.finditer(text, a, b)))
         inner = len(found)
+        quoted = text.find('"', a, b) >= 0 or text.find("'", a, b) >= 0
         # A quoted key that holds separators is a string too: the pairs in it
         # are read as well (`'x password="v" y': z`). The list grows as it is
         # read; a string's own pairs are inside its quotes, so each round is
         # over shorter text and only the quote kinds not yet open are left.
-        for m in found:
+        for m in found if quoted else ():
             x, y = m.span("q")
             if x >= 0 and _INNER_SEP.search(text, x + 1, y - 1) is not None:
                 found.extend(_KEYSEP_VALUE.finditer(text, x + 1, y - 1))
         nested = len(found) > inner
-        for m in found:
+        for m in clock.each(found):
             start = m.start()
             if blocked and self._block_after(start) < m.start("sep"):
                 # A key holding a written mark names nothing, but it ends the
@@ -968,6 +1411,8 @@ class Lines:
             query = start > 0 and sep == "=" and text[start - 1] in "?&"
             out.append(_Pair(key, start, m.end(), query, sep))
         after_mark = self._after_marks(a, b, out.marked) if blocked else []
+        if self.edges:
+            after_mark += self._after_edges(a, b)
         if after_mark or nested:
             out[:] = sorted(out + after_mark, key=lambda p: p.key_start)
         # A run of non-blank characters ending in `: ` that holds another
@@ -975,7 +1420,9 @@ class Lines:
         # parser reads it: read beside the pairs inside it, whose values it
         # ends (``_extent``).
         runs = []
-        for m in _YAML_RUN.finditer(text, a, b):
+        yaml = text.find(": ", a, b) >= 0 or text.find(":\t", a, b) >= 0
+        yaml = yaml or text.endswith(":", a, b)
+        for m in clock.each(_YAML_RUN.finditer(text, a, b)) if yaml else ():
             if _INNER_SEP.search(text, m.start(), m.end(1)) is None:
                 continue
             if self._blocked(m.start(), m.end(1)):
@@ -1011,18 +1458,37 @@ class Lines:
                 marked.append(x)
             if not (a <= y < b) or text[y - 1] != "]":
                 continue
-            m = _KEYSEP_AFTER_MARK.match(text, y, b)
-            if m is None or m.group("k") is None or self._blocked(y, m.start("sep")):
-                continue
-            plain, sep = m.group("k", "sep")
-            key = (
-                _subscript_word(plain) if plain.endswith("]") or "#" in plain else plain
-            )
-            value = m.end()
-            while value < b and text[value] in " \t":
-                value += 1
-            out.append(_Pair(key, y, value, False, sep))
+            out += self._key_after(y, b)
         return out
+
+    def _after_edges(self, a: int, b: int) -> list[_Pair]:
+        """The same keys after a shape's span, which is a mark on the next
+        pass (`]10.0.0.5password: v`): those glued after a `]`."""
+        text, out, floor, refused = self.text, [], a, False
+        for y in self.edges:
+            x = y
+            while x > floor and _is_key_char(text[x - 1]):
+                x -= 1
+            refused = text[x - 1 : x] == "]" if x > floor else refused
+            if refused:
+                out += self._key_after(y, b)
+            floor = y
+        return out
+
+    def _key_after(self, y: int, b: int) -> list[_Pair]:
+        """The pair of the plain key starting at ``y``, right after a mark."""
+        text = self.text
+        m = _KEYSEP_AFTER_MARK.match(text, y, b)
+        if m is None or m.group("k") is None or self._blocked(y, m.start("sep")):
+            return []
+        plain, sep = m.group("k", "sep")
+        if "@" in plain:
+            return []  # what a URL's user left of its host (`pw9@db:5432`)
+        key = _subscript_word(plain) if plain.endswith("]") or "#" in plain else plain
+        value = m.end()
+        while value < b and text[value] in " \t":
+            value += 1
+        return [_Pair(key, y, value, False, sep)]
 
     def _value_ends(self, pairs: list[_Pair], lo: int) -> list[int]:
         """The starts of the keys that end an unquoted value before them
@@ -1095,8 +1561,9 @@ class Lines:
         if c == "#" and p.sep == ":" and text[v - 1] in " \t":
             v += 1  # `key: #x9`: the text after YAML's comment mark is the value
             c = text[v]
-        if c in "[{" and not p.query:
-            close = self._brackets(v).closes.get(v)
+        if c in "[{" and not p.query and not self._bare[0] <= v < self._bare[1]:
+            row = self._brackets(v)
+            close = row.closes.get(v) if row.closer > v else None
             if close is not None and close > b:
                 close = None
             # Closed, with nothing glued after it: `[FILTERED]Hunter2` is one
@@ -1162,15 +1629,35 @@ class Lines:
         text = self.text
         if v >= b:
             return None  # `name=` at the end of the text
-        if (
-            key_start > 0
-            and text[key_start - 1] in "\"'`"
-            and text[key_start] not in "\"'`"
-            and not self._read_here(key_start - 1)
-        ):
-            # The pair opens a string (`echo "TOKEN=…" >> f`): its value never
-            # crosses the quote that closes it (R1).
-            b = min(b, self._close_quote(text[key_start - 1], v))
+        quote = ""
+        x, y = self._bare
+        bare = x <= key_start and b <= y
+        if key_start > 0 and not bare:
+            x, y = self._unquoted
+            if not x <= key_start < y or text[key_start - 1] in "\"'`":
+                quote = self._string_of(key_start)
+        if quote and text.startswith(quote, v) and _NESTED.match(text, v + 1, b):
+            # `msg="password="x9" was refused"`: a string in it, its quotes
+            # not escaped. `"password=" + x` closes there.
+            inner = _string_at(text, v, b)
+            if inner is not None and _FOLLOW.match(text, inner.end(), b):
+                return v + 1, inner.end() - 1
+        elif quote:
+            # The pair stands in a string (`echo "TOKEN=…" >> f`): its value
+            # never crosses the quote that closes it (R1).
+            # A quote a value read before holds opens none, as on pass 2.
+            opens = text[key_start - 1] == quote
+            opens = opens and not self._read_here(key_start - 1)
+            b = min(b, self._close_quote(quote, v, None if opens else _FOLLOW))
+            if v >= b:
+                return None
+            if text.startswith(quote * 2, v):  # its quotes doubled
+                v += 2
+                close = text.find(quote * 2, v, b)
+                if close >= 0 and _FOLLOW.match(text, close + 2, len(text)):
+                    return (v, close) if close > v else None
+                if v >= b:
+                    return None
         if query:
             # A query value ends at `&`, `#`, a blank, `"`, `<` or `>`, and at
             # a `'` that closes a string the URL sits in (a blank, the line
@@ -1184,14 +1671,18 @@ class Lines:
                     break
                 end += 1
             return v, end
-        first = text[v]
+        first = text[v]  # what the value starts with, its open quote aside
         if first in "\"'`\\":
             quoted = self._quoted(v, b)
             if quoted is not None:
                 return quoted
             if first in "\"'" and text.find(first, v + 1, b) < 0 and v + 1 < b:
                 v += 1  # a quote never closed on the line is a delimiter
+                first = text[v]
         end = b
+        status = values.STATUS.match(text, v, b) if first in "tfn" else None
+        if status is not None:
+            return v, status.end(1)
         if first.isdigit() and text[v - 1 : v] == ":":
             end = _NONBLANK.match(text, v, b).end()  # one word, as a port is
         if self._run_starts:
@@ -1202,35 +1693,58 @@ class Lines:
                 )  # a value inside a YAML key ends with it
         # A reference opening the value is one unit: no key inside it ends
         # the value (`$(vault kv get -field=password …)`).
+        # Nor does one inside a string that opens it (`"x9=="+salt`).
         unit = v
         if text[v] in _UNIT_FIRST:
             unit = self._unit_end(v, b)
+        elif text[v] in "\"'`\\" and (string := _string_at(text, v, b)):
+            unit = string.end()
         j = bisect.bisect_right(key_starts, v if unit == v else max(v, unit - 1))
         if j < len(key_starts):
             end = min(end, key_starts[j])
-        since, sharp = self._sharp
-        if not since <= v <= sharp:  # the first `#` from ``v`` on, kept
-            sharp = text.find("#", v)
-            sharp = len(text) if sharp < 0 else sharp
-            self._sharp = v, sharp
-        if sharp < end:
-            since, comment = self._comment
-            if not since <= v <= comment:  # the first comment, kept too
-                c = _COMMENT.search(text, v)
-                comment = len(text) if c is None else c.start()
-                self._comment = v, comment
-            end = min(end, comment)
         if self.owned:
             end = min(end, self._owned_after(v))
-        # A bracket opened before the value on the line closes it: the value
-        # of `{password: x}` ends at the `}`; an unopened closer is the
-        # value's (`Xy7)pQ9zz`).
-        close = self._brackets(v).enclosing(v, self._read_here)
-        if close is not None and close < end:
-            end = close
+        if not bare:
+            since, sharp = self._sharp
+            if not since <= v <= sharp:  # the first `#` from ``v`` on, kept
+                sharp = text.find("#", v)
+                sharp = len(text) if sharp < 0 else sharp
+                self._sharp = v, sharp
+            if sharp < end:
+                since, comment = self._comment
+                if not since <= v <= comment:  # the first comment, kept too
+                    c = _COMMENT.search(text, v)
+                    comment = len(text) if c is None else c.start()
+                    self._comment = v, comment
+                end = min(end, comment)
+            # A bracket opened before the value on the line closes it: the
+            # value of `{password: x}` ends at the `}`; an unopened closer is
+            # the value's (`Xy7)pQ9zz`).
+            close = self._brackets(v).enclosing(v, self._read_here)
+            if close is not None and close < end:
+                end = close
         while end > v and text[end - 1] in _TRAIL:
             end -= 1
+        if end > v and text[end - 1] == "\\":
+            eol = _BLANKS.match(text, end).end()  # type: ignore[union-attr]
+            if eol >= len(text) or self._continues(eol + 1):
+                end -= 1  # it joins the next record: a delimiter
+                while end > v and text[end - 1] in _TRAIL:
+                    end -= 1
         return (v, end) if end > v else None
+
+    def _string_of(self, k: int) -> str:
+        """The quote of the string the key at ``k`` stands in (none: "")."""
+        text = self.text
+        if text[k] in "\"'`":
+            return ""  # a quoted key
+        if text[k - 1] in "\"'`" and not self._read_here(k - 1):
+            return text[k - 1]
+        row = self._brackets(k)
+        quote = row.string_at(k, self._read_here)
+        if not row.quoted:
+            self._unquoted = row.a, row.b
+        return quote
 
     def _unit_end(self, v: int, b: int) -> int:
         """Where a reference opening the value at ``v`` ends (``v`` if none):
@@ -1249,13 +1763,8 @@ class Lines:
 
     def _quoted(self, v: int, b: int) -> Optional[tuple[int, int]]:
         text = self.text
-        if text.startswith('\\"', v):
-            m = _ESCAPED_QUOTED.match(text, v, b)
-            inner = 2
-        else:
-            regex = _QUOTED.get(text[v])
-            m = regex.match(text, v, b) if regex is not None else None
-            inner = 1
+        m = _string_at(text, v, b)
+        inner = 2 if text.startswith('\\"', v) else 1
         if m is None:
             return None
         after = m.end()
@@ -1268,6 +1777,12 @@ class Lines:
 
     def _judged(self, a: int, b: int, info: Key) -> None:
         text = self.text
+        if (
+            text[a] in "[{"
+            and text[b - 1] in "[{ \t"
+            and a >= self._brackets(a).opens_from
+        ):
+            return
         value = text[a:b]
         memo = len(value) <= EXEMPT_MEMO_LENGTH
         asked = value, info.path_guard, info.count  # all the verdict reads
@@ -1278,6 +1793,12 @@ class Lines:
                 self._exempt[asked] = said
         if said:
             return
+        if self.blocked and value[0] in _LEADS:
+            at = a + 1
+            while at < b and text[at] in _LEADS and self._block_after(at) != at:
+                at += 1
+            if at < b and self._block_after(at) == at:
+                return  # brackets, then a mark: that mark (R13)
         if not self.blocked:
             stripped = value.strip()
             if stripped:
@@ -1308,7 +1829,7 @@ class Lines:
             nlo = na + _prefix(text, na, nb)
             lead = _LEAD.match(text, nlo, nb).end()  # type: ignore[union-attr]
             bare = _BARE.match(text, nlo, nb) is not None
-            pair = KEYSEP.search(text, lead, nb) if lead < nb else None
+            pair = self._first_pair(lead, nb) if lead < nb else None
             self._next_line = (b, na, nb, nlo, lead, bare, pair)
         _, na, nb, nlo, lead, bare, pair = self._next_line
         if lead >= nb or text[lead] in "\r#":
@@ -1326,10 +1847,10 @@ class Lines:
             return
         if pair is not None and not deeper:
             return  # a line of its own pairs
-        if pair is not None and pair.start() == lead and pair.group("sep") != "=":
+        if pair is not None and pair[0] == lead and pair[2] != "=":
             # A nested mapping's first line: its value is the secret's, its
             # key and separator are not (`password:\n  tok: V`).
-            lead = pair.end()
+            lead = pair[1]
             while lead < nb and text[lead] in " \t":
                 lead += 1
             if lead >= nb:
@@ -1338,12 +1859,33 @@ class Lines:
         if ahead._block_after(lead) == lead:
             return
         end = nb
+        if self._continues(nb + 1):
+            end = text.rfind("\\", lead, nb)  # it joins the next record
         while end > lead and text[end - 1] in _TRAIL:
             end -= 1
         quoted = self._quoted(lead, nb)
         a, e = quoted if quoted is not None else (lead, end)
         if e > a:
             ahead._judged(a, e, info)
+
+    def _first_pair(self, a: int, b: int) -> Optional[tuple[int, int, str]]:
+        """The first key and separator on ``[a, b)``: where the key starts,
+        where the separator ends, and the separator. A mark ends a key (S-L2):
+        a prompt's `root@<mark>:~#` is one, as `root@10.0.0.5:~#` was."""
+        text = self.text
+        m = KEYSEP.search(text, a, b)
+        first = None if m is None else (m.start(), m.end(), m.group("sep"))
+        starts, atoms = self.marks.starts, self.marks.blocked
+        i = bisect.bisect_left(starts, a)
+        while i < len(starts) and starts[i] < (b if first is None else first[0]):
+            x, y = atoms[i]
+            i += 1
+            m = _MARK_SEP.match(text, y, b)
+            if m is not None:
+                while x > a and _is_key_char(text[x - 1]):
+                    x -= 1
+                return x, m.end(), m.group("sep")
+        return first
 
     def _below(self, na: int, limit: int):
         """The lines from ``na`` on, each as ``(start, end, start after its
@@ -1359,16 +1901,20 @@ class Lines:
         self, info: Key, na: int, limit: int, col: int, names: bool = False
     ) -> None:
         """A key's block sequence (`password:` then `- v` lines): each item
-        at column ``col`` is a value; an item that is a mapping is read as
-        its own pairs; under a key naming a list of secrets (``names``) a
-        plain name is a name, as in ``_items``."""
+        at column ``col`` or in a sequence nested deeper is a value, its
+        dashes delimiters; an item that is a mapping is read as its own
+        pairs; under a key naming a list of secrets (``names``) a plain name
+        is a name, as in ``_items``."""
         text, ahead = self.text, self.marks
         for la, lb, nlo in self._below(na, limit):
-            lead = _LEAD.match(text, nlo, lb).end()  # type: ignore[union-attr]
+            first = lead = _BLANKS.match(text, nlo, lb).end()  # type: ignore[union-attr]
             if lead >= lb or text[lead] == "\r":
                 continue  # a blank line
-            if text[nlo:lead].strip(" \t") != "-" or text.index("-", nlo) - nlo != col:
+            lead = _DASHES.match(text, lead, lb).end()  # type: ignore[union-attr]
+            if first - nlo < col or (lead == first and first - nlo == col):
                 return
+            if lead == first or lead >= lb:
+                continue  # an item's further line, or an empty item
             if KEYSEP.match(text, lead, lb) is not None or text[lead] == "#":
                 continue
             end = lb
@@ -1434,14 +1980,15 @@ class Lines:
             seen = p.key_start
             # An attribute's value is one of its own tag's.
             tag_end = self._find(">", seen) if opened >= 0 else b
-            got = self._extent(p.value_start, b, key_starts, False)
+            got = self._extent(p.value_start, b, key_starts, False, p.key_start)
             if got is None:
                 continue
             # Its end says what it names (``keys.MAX_KEY`` a segment): many
             # names may each read to the line's end.
-            info = key_info(text[max(got[0], got[1] - 4 * keys.MAX_KEY) : got[1]])
-            if info is None:
-                continue
+            since = max(got[0], got[1] - 4 * keys.MAX_KEY)
+            info = key_info(text[since : got[1]])
+            if info is None or self.marks._blocked(since, got[1]):
+                continue  # a name holding a written mark names nothing (rule 1)
             if after[i] >= 0:
                 if pairs[after[i]].key_start < tag_end or opened < 0:
                     self._pair_value(pairs[after[i]], info, key_starts, b)
@@ -1471,7 +2018,7 @@ class Lines:
         v = q.value_start
         if v >= b or self._block_after(v) == v:
             return
-        got = self._extent(v, b, key_starts, False)
+        got = self._extent(v, b, key_starts, False, q.key_start)
         if got is not None:
             self._judged(got[0], got[1], info)
 
@@ -1642,24 +2189,19 @@ class Lines:
         else:
             m = SQL.match(text, head)
         out = _Statement([], 0)
-        groups = _LITERAL_GROUPS
         while m is not None and m.end() > out.end:
-            got = self._literal(m, groups)
+            got = self._literal(m)
             if got is None:
                 break
             out.literals.append(got[:2])
             out.end = got[2]
-            m, groups = SQL_MORE.match(text, out.end), _MORE_GROUPS
+            m = SQL_MORE.match(text, out.end)
         return out if out.literals else None
 
-    def _literal(
-        self, m: re.Match[str], groups: tuple[str, ...]
-    ) -> Optional[tuple[int, int, int]]:
+    def _literal(self, m: re.Match[str]) -> Optional[tuple[int, int, int]]:
         """The literal a password clause names, and where the clause ends;
         None for a dollar-quoted one its line does not close."""
-        for g in groups:
-            if m.group(g) is not None:
-                break
+        g = next(g for g in m.re.groupindex if m.group(g) is not None)
         s, e = m.span(g)
         if g.startswith("dollar"):
             tag = m.group(g)
@@ -1782,7 +2324,17 @@ class Lines:
                 self._judged(m.start(4), m.end(4), info)
 
 
-_WORD_BEFORE = re.compile(r"[A-Za-z]++ $")
+_LETTERS = frozenset(string.ascii_letters)
+
+
+def _word_before(text: str, since: int, at: int) -> int:
+    """Where the word that ends one blank before ``at`` starts, looked for
+    back to ``since``; -1 when there is none."""
+    end = at - 1
+    x = end
+    while x > since and text[x - 1] in _LETTERS:
+        x -= 1
+    return x if since <= x < end and text[end] == " " else -1
 
 
 def _phrase(text: str, lo: int, p: _Pair, edges: list[int]) -> str:
@@ -1795,11 +2347,11 @@ def _phrase(text: str, lo: int, p: _Pair, edges: list[int]) -> str:
         or p.key != text[p.key_start : p.key_start + len(p.key)]
     ):
         return p.key
-    m = _WORD_BEFORE.search(text, max(lo, p.key_start - 64), p.key_start)
-    if m is None:
+    at = _word_before(text, max(lo, p.key_start - 64), p.key_start)
+    if at < 0:
         return p.key
-    k = bisect.bisect_left(edges, m.end() - 1) - 1
-    at = max(edges[k], m.start()) if k >= 0 else m.start()
+    k = bisect.bisect_left(edges, p.key_start - 1) - 1
+    at = max(edges[k], at) if k >= 0 else at
     if at > lo and _is_key_char(text[at - 1]) and (k < 0 or edges[k] != at):
         return p.key  # a whole word only: `proxy_pass` gives no `pass`
     return text[at : p.key_start] + p.key
@@ -1875,6 +2427,58 @@ def _list_items(text: str, a: int, b: int) -> list[tuple[int, int]]:
     return out
 
 
+_LIST_TOKEN = re.compile(
+    r"""(?P<string>\\"(?:[^"\\\n]|\\[^"\n])*+\\"|"(?:[^"\\\n]|\\.)*+"|'(?:[^'\n]|'')*+')"""
+    r"""|(?P<open>[\[{(])|(?P<close>[\]})])|(?P<comma>,)"""
+)
+
+
+def _bracketed(text: str, a: int, b: int) -> Iterator[list[tuple[int, int]]]:
+    """The elements of each `[…]` on the line, one never closed included,
+    each without its blanks. In a list, a `[` glued to a word is the word's
+    (`-pa[b`). One scan, whatever the nesting: an element ends where a list
+    inside a list in it opens, so two hold a character at most."""
+    stack: list[list] = []  # where its element starts, its elements, the cut
+
+    def element(start: int, end: int, items: list, cut: int) -> None:
+        end = min(end, cut)
+        while start < end and text[start] in " \t":
+            start += 1
+        while end > start and text[end - 1] in " \t":
+            end -= 1
+        if end > start:
+            items.append((start, end))
+
+    at = text.find("[", a, b)
+    while at < b:
+        m = _LIST_TOKEN.search(text, at, b)
+        if m is None:
+            break
+        at = m.end()
+        if m.group("open"):
+            glued = bool(stack) and text[m.start() - 1] not in " \t,[{(=:\"'"
+            lists = m.group() == "[" and not glued
+            stack.append([at if lists else -1, [], b])
+            if len(stack) > 2 and not glued:
+                stack[-3][2] = min(stack[-3][2], m.start())
+        elif stack and m.group("comma"):
+            start, items, cut = stack[-1]
+            if start >= 0:
+                element(start, m.start(), items, cut)
+                stack[-1] = [at, items, b]
+        elif stack and m.group("close"):
+            start, items, cut = stack.pop()
+            if start >= 0:
+                element(start, m.start(), items, cut)
+                if len(items) > 1:
+                    yield items
+    for start, items, cut in stack:
+        if start >= 0:
+            element(start, b, items, cut)
+            if len(items) > 1:
+                yield items
+
+
 def _subscript_word(key: str) -> str:
     """A key's subscript word when it has one (``os.environ["K"]`` → ``K``);
     an index names an item of the key (``password[0]``, ``password#2``)."""
@@ -1893,7 +2497,9 @@ def _subscript_word(key: str) -> str:
 def may_read(low: str) -> bool:
     """Whether a lower-cased text holds a word that can make the line reader
     find a span."""
-    return keys.may_name_secret(low) or any(w in low for w in EXTRA_TRIGGERS)
+    return keys.may_name_secret(low) or any(
+        w in low for w in EXTRA_TRIGGERS + commands.TRIGGERS
+    )
 
 
 def read_text(text: str, blocked: list[tuple[int, int]]) -> list[tuple[int, int, str]]:
@@ -1907,10 +2513,15 @@ def cannot_yield(content: str) -> bool:
     """(b) For a text holding no written mark: whether no line of it can give
     a span (``Lines._may_yield``)."""
     lines = Lines(content, [])
-    at = 0
+    at = joined = 0  # the command line read last ends before ``joined``
     while at <= len(content):
         end = content.find("\n", at)
         end = len(content) if end < 0 else end
+        if at >= joined:
+            # A client and its flag may stand on two lines of one command.
+            joined = lines._joined_to(end) + 1
+            if lines._commanded(at, joined - 1):
+                return False
         if lines._may_yield(at, end):
             return False
         at = end + 1
@@ -1967,9 +2578,9 @@ def _keyed(text: str, a: int, x: int, run_end: int, word_end: int, b: int) -> bo
     if key_info(key) is not None:
         return True
     if s - a >= 2 and text[s - 1] == " ":
-        w = _WORD_BEFORE.search(text, max(a, s - 64), s)
-        if w is not None and not (w.start() > a and _is_key_char(text[w.start() - 1])):
-            return key_info(text[w.start() : s] + key) is not None
+        w = _word_before(text, max(a, s - 64), s)
+        if w >= 0 and not (w > a and _is_key_char(text[w - 1])):
+            return key_info(text[w:s] + key) is not None
     return False
 
 
