@@ -7,6 +7,7 @@ pin the rules each part states, with a positive control for each.
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import random
 import re
@@ -307,6 +308,7 @@ def _fill(n: int) -> str:
 
 #: One exemplar per reader, in the engine's priority order: knocking the
 #: reader out must change what the engine writes for it.
+_ID = "11111111-2222-3333-4444-555555555555"
 _EXEMPLARS = (
     _PEM.format(middle="b3BlbnNzaC1rZXk"),
     "-----BEGIN " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEAx1\nAAAAB3NzaC1yc2E\n",
@@ -318,7 +320,10 @@ _EXEMPLARS = (
     "sk" + "_live_" + _fill(24),
     "SG." + _fill(22) + "." + _fill(43),
     "sq0" + "atp-" + _fill(22),
-    "AccountKey=" + _fill(86) + "==",
+    "see AccountKey=" + _fill(86) + "== here",  # the key rule reads to the end
+    "https://hooks.slack.com/services/T0AB/B0CD/" + _fill(12),
+    f"https://h.webhook.office.com/webhookb2/{_ID}@{_ID}/IncomingWebhook/" + "0a" * 16,
+    base64.b64encode(b"-----BEGIN " + b"PRIVATE KEY-----\nMIIB").decode(),
     "https://discord.com/api/webhooks/123456/" + _fill(24),
     "sk-" + _fill(32),
     "pk-" + _fill(32),
@@ -564,7 +569,9 @@ def test_the_cut_is_the_record_the_charge_passes_the_cap_in():
 def test_the_cut_weighs_few_stretches(monkeypatch):
     # Weighing every record took 19 s on 4 MB of blank lines.
     calls, real = [], engine._weigh
-    monkeypatch.setattr(engine, "_weigh", lambda t: calls.append(len(t)) or real(t))
+    monkeypatch.setattr(
+        engine, "_weigh", lambda t, **how: calls.append(len(t)) or real(t, **how)
+    )
     text = "\n" * 200_000 + "[{" * 100
     cap = engine.steps("\n" * 200_000) + 50 * engine.BRACKET_WEIGHT
     assert engine._withheld_from(text, [], cap) == 200_000

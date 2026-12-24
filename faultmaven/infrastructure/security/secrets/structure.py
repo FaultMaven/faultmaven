@@ -74,6 +74,7 @@ region holds is the line reader's (``lines``).
 
 from __future__ import annotations
 
+import base64
 import bisect
 import json
 import re
@@ -85,7 +86,9 @@ import yaml
 
 from faultmaven.infrastructure.security.secrets import (
     clock,
+    code,
     commands,
+    forms,
     keys,
     marks,
     values,
@@ -122,8 +125,14 @@ VERDICT = "PASS"
 #: ``username``, a bootstrap token's ``token-id``. Only for a key the key
 #: rule names nothing: a public word never overrides it (``secretId``).
 PUBLIC_IN_SECRET = frozenset({"crt", "namespace", "username", "token-id"})
+#: The connection's own words, as the last word of such a key (`DB_HOST`).
+PUBLIC_WORDS = frozenset("host port database dbname user region endpoint".split())
 #: The data mappings of a k8s Secret.
 SECRET_DATA = ("data", "stringData")
+#: An ExternalSecret's entry: the key its value goes under, beside where the
+#: value is.
+STORE_KEYS = ("secretKey",)
+STORE_REF = "remoteref"
 #: A key whose last word is one of these names secrets in a list: each plain
 #: item spelled as a name (``_NAME``) is a secret's name, not a secret (the
 #: compose service-level `secrets: [db_password]`, as `imagePullSecrets`).
@@ -660,7 +669,9 @@ class Regions:
         self.text, self.index = text, index
         #: The engine's trigger words in the text (None: not looked for).
         self.here = here
-        self.stand = _UNREADABLE.sub("_", stand)
+        if not stand.replace("\n", "").replace("\t", "").isprintable():
+            stand = _UNREADABLE.sub("_", stand)  # it finds none that prints
+        self.stand = stand
         self.depth, self.descend, self.flat = depth, descend, flat
         self.shaped = shaped
         self.found: Spans = []
@@ -1454,6 +1465,33 @@ _HASH = re.compile(r"(?:^|(?<=[ \t\]}]))#", re.MULTILINE)
 _COMMENT = re.compile(r"[ \t]*+#")
 
 
+def _code(
+    src: str, key: str, bare: bool, typed: bool = True
+) -> Optional[list[tuple[int, int]]]:
+    """The literals of a plain scalar written in code, or None (``code``)."""
+    if src[:1] not in code.FIRST and src[:1] not in ("'", '"'):
+        return None
+    after = code.typed(src, 0, len(src)) if typed else None
+    if after is not None and (after >= len(src) or src[after - 1] not in "= \t"):
+        return []
+    if after is not None:
+        rest = src[after:]
+        string = code.STRING.match(rest)
+        if string is not None and not rest[string.end() :].strip(" \t\r,;)"):
+            return [(after + string.start("q") + 1, after + string.end("q") - 1)]
+        inner = _code(rest, key, bare, False)  # after a type and a `=`
+        if inner is None:
+            return [(after, len(src))]
+        return [(after + a, after + b) for a, b in inner]
+    close: dict[int, int] = {}
+    if "(" in src or "[" in src:
+        close = line_reader._Row(src, 0, len(src)).units()
+    declared = not typed
+    place = code.Place(key, True, bare or declared, declared)
+    got = code.read(src, 0, len(src), close, place)
+    return None if got is None else got[1]
+
+
 def _scalars(nodes: list):
     """Every scalar's extent in ``nodes``, keys included."""
     stack = list(nodes)
@@ -1607,8 +1645,8 @@ class _Walker:
                     (x, k.end if y == k.end + 1 else y, kind)
                     for x, y, kind in self.spans[n:]
                 ]
-            elif _KEY_PAIR.search(src):
-                self._string(k)  # a key holding a pair is a string
+            elif _KEY_PAIR.search(src) or " " in src and forms.directive(src):
+                self._string(k)  # a key holding a pair, or a directive, is a string
             if id(v) in done:
                 continue
             # A key a secret was read in names none: it holds a mark on the
@@ -1620,16 +1658,47 @@ class _Walker:
                 self._secret_data(v)
                 continue
             info = key_info(name) if name not in (None, VERDICT) else None
+            if info is not None and self._opens_block(name, k, v):
+                info = None
+            if name in STORE_KEYS and STORE_REF in named:
+                info = None  # an ExternalSecret's: the entry's name
+            if name is not None and info is None:
+                if name[-6:].lower() in ("cookie", "ookies"):
+                    self._cookies(v)
             if info is not None:
                 v = self._braced(v)
+            if (
+                info is not None
+                and isinstance(v, Scalar)
+                and v.style == "plain"
+                and values.message(self.source(v), info)
+            ):
+                info = None
             if info is not None and not isinstance(v, Mapping):
                 said = words(name)  # type: ignore[arg-type]
                 if said == ["secrets"] and self._is(v, INHERIT):
                     continue
                 names = bool(said) and said[-1] in NAME_LISTS
-                self.value(v, info, isinstance(k, Scalar) and k.style == '"', names)
+                member = isinstance(k, Scalar) and k.style == '"'
+                self.value(v, info, member, names, name or "")
             else:
                 self.walk(v)
+
+    def _cookies(self, node: Node) -> None:
+        """The pairs of a cookie header's value, or of each in a list."""
+        for v in node.items if isinstance(node, Sequence) else [node]:
+            if isinstance(v, Scalar) and v.style != "|":
+                found, _ = forms.crumbs(self.r.text, v.start, v.end)
+                self.spans += [
+                    (x, y, kind) for a, b, kind in found for x, y in self.r.runs(a, b)
+                ]
+
+    def _opens_block(self, name: str, k: Node, v: Node) -> bool:
+        """Whether what reads as a key is a statement (`if check(password):`),
+        and as its value the statement on the next line."""
+        return self.r.text.find("\n", k.end, v.start) >= 0 and line_reader.opens_block(
+            name + ":"
+        )
 
     def _braced(self, node: Node) -> Node:
         """`{9Xq2w}` holds no pair: its text is the value, its braces
@@ -1649,12 +1718,27 @@ class _Walker:
             # No public word is a key the rule reads (a test pins it), so a
             # public word never overrides the key rule.
             public = (
-                name is not None and name.rsplit(".", 1)[-1].lower() in PUBLIC_IN_SECRET
+                name is not None
+                and info is None
+                and (
+                    name.rsplit(".", 1)[-1].lower() in PUBLIC_IN_SECRET
+                    or words(name)[-1:]
+                    and words(name)[-1] in PUBLIC_WORDS
+                    and not self._encoded_login(v)
+                )
             )
             if not isinstance(v, Scalar) or public:
                 self.walk(v)
                 continue
             self.value(v, info or Key("SECRET"))
+
+    def _encoded_login(self, node: Node) -> bool:
+        """Whether a Secret's base64 value holds a `user:password@host`."""
+        try:
+            said = base64.b64decode(self.source(node), validate=True)
+        except (ValueError, AttributeError):
+            return False
+        return b"@" in said and b":" in said
 
     def _is(self, node: Node, word: str) -> bool:
         return (
@@ -1664,10 +1748,15 @@ class _Walker:
         )
 
     def value(
-        self, node: Node, info: Key, member: bool = False, names: bool = False
+        self,
+        node: Node,
+        info: Key,
+        member: bool = False,
+        names: bool = False,
+        name: str = "",
     ) -> None:
-        """The value under a key naming a secret: a scalar is judged whole;
-        each element of a list is a value; a mapping is walked."""
+        """The value under a key naming a secret (``name``): a scalar is judged
+        whole; each element of a list is a value; a mapping is walked."""
         clock.check()
         if not isinstance(node, Scalar):
             # A list or mapping written as a whole mark-like text (`[FILTERED]`)
@@ -1684,7 +1773,7 @@ class _Walker:
                     src = text[item.start : item.end]
                     if src.isalnum() and self._with_property(item, info) is item:
                         # One word: no mark, quote, comment or join in it.
-                        if not values.exempt(src, count=info.count):
+                        if not values.exempt(src, count=info.count, look=info.look):
                             for a, b in runs(item.start, item.end):
                                 self.spans.append((a, b, info.type))
                         continue
@@ -1708,16 +1797,34 @@ class _Walker:
         if node.style not in ("|", ">"):
             node = self._with_property(node, info)
         src = self.source(node)
-        if node.style == "plain" and src[:1] in "tfn" and values.STATUS.match(src):
+        if node.style == "plain" and values.STATUS.match(src):
             return
+        if node.style == "plain" and src[:1] not in "<[{" and "\n" not in src:
+            # A line of code reads as a mapping (`token = f(x)` does not, but
+            # `"token": self.token,` and a call's `password: x` do).
+            got = _code(src, name, member and src.endswith(","))
+            if got is not None:
+                for a, b in got:
+                    if marks.WRITTEN_RE.match(src, a + values.lead(src[a:b])):
+                        continue  # R13
+                    if a < b and not values.exempt(src[a:b], look=info.look):
+                        self.spans.append((node.start + a, node.start + b, info.type))
+                return
         end = node.end
         if node.style == "plain" and src.endswith("\\"):
             if commands.JOIN.match(self.r.text, end - 1) is not None:
                 end -= 1  # it joins the next record: a delimiter (``lines``)
         at = values.lead(src)
         if marks.WRITTEN_RE.match(src, at) is not None or values.exempt(
-            src, path_guard=info.path_guard, count=info.count
+            src,
+            path_guard=info.path_guard,
+            count=info.count,
+            stored=info.stored,
+            look=info.look,
         ):
+            if src.startswith("$(", at):
+                # The command is no secret; what it is given may be one.
+                self.lend(node.start + at, node.end)
             return  # R13: a value that starts with a written mark is that mark
         for a, b in self.r.runs(node.start, end):
             piece = self.r.text[a:b]
@@ -1783,7 +1890,7 @@ class _Walker:
         line start or after a blank, outside every scalar, to the line end,
         each lent to the line reader; those a `\\` joins, as one."""
         text = self.r.text
-        hit = _HASH.search(text, a, b)
+        hit = _HASH.search(text, a, b) if text.find("#", a, b) >= 0 else None
         if hit is None:
             return
         scalars = sorted(_scalars(nodes))

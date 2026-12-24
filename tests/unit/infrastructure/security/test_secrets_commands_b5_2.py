@@ -222,11 +222,10 @@ BROKEN_LINES = {
         '{"d": "http://u:p"s@h"} token: x7Qp',
         ['p"s', "x7Qp"],
     ),
-    # A limit (B6): with a sign past it the line is no document, and a
-    # command in one of its strings is not read.
+    # No document: its strings are read as a line's.
     "a sign past the document": (
         '{"d":"redis://:p"s@h","e":"mysql -pX9q"};',
-        ['p"s'],
+        ['p"s', "X9q"],
     ),
 }
 

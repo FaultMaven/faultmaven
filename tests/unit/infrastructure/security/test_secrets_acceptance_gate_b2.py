@@ -61,7 +61,7 @@ def test_the_exposed_blind_rows_are_blind_rows():
 
 
 def test_every_untagged_row_passes():
-    assert len(_units()) == 294 and len(_rules()) == 610
+    assert len(_units()) == 324 and len(_rules()) == 746
     assert _failing() == []
 
 
@@ -106,6 +106,8 @@ _SETS = (
     "VARIABLES",
     "QUERY",
     "PATH_GUARDED",
+    "COUNTED",
+    "QUALIFIERS",
 )
 
 

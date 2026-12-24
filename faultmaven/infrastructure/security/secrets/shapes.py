@@ -23,6 +23,7 @@ never had. Each shape states:
 
 from __future__ import annotations
 
+import base64
 import re
 from dataclasses import dataclass
 from typing import Optional
@@ -126,6 +127,14 @@ _URL_SLASH = r"\\?/"
 _URL_PORT = (
     r"(?:[0-9]*+|\$\{[^\s{}]++\}|\$(?-i:[A-Z_][A-Z0-9_]*+|[a-z_][a-z0-9_]*+)"
     r"|\{\{[^\s{}]++\}\}|\{\w+\}|<\w+>|%\w+%)"
+)
+
+#: A private key block's first line in base64, by the words before
+#: `PRIVATE KEY`, as far as whole groups of it go.
+_PEM_BASE64 = "|".join(
+    re.escape(base64.b64encode(head[: len(head) // 3 * 3]).decode())
+    for kind in ("", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED ")
+    for head in [f"-----BEGIN {kind}PRIVATE KEY".encode()]
 )
 
 SHAPES: tuple[Shape, ...] = (
@@ -246,6 +255,34 @@ SHAPES: tuple[Shape, ...] = (
         _on("accountkey", "sharedaccesskey"),
         "secret",
     ),
+    # An incoming webhook's URL: its last part is the credential.
+    Shape(
+        "API_KEY",
+        re.compile(
+            r"hooks\.slack(?:-gov)?\.com/(?:services|workflows|triggers)/[A-Z0-9]++/"
+            r"(?:[A-Z0-9]++/){1,3}+(?P<secret>[A-Za-z0-9]{8,}+)",
+            _I | re.ASCII,
+        ),
+        _on("hooks.slack"),
+        "secret",
+    ),
+    Shape(
+        "API_KEY",
+        re.compile(
+            r"(?:webhook\.office\.com|outlook\.office(?:365)?\.com)/webhook(?:b2)?+/"
+            r"[0-9a-f@\-]{36,}+/IncomingWebhook/(?P<secret>[0-9a-f]{32}(?:/[0-9a-f\-]{36})?+)",
+            _I | re.ASCII,
+        ),
+        _on("/incomingwebhook/"),
+        "secret",
+    ),
+    # A private key's block in base64 (a kubeconfig's `client-key-data`): its
+    # first line says which block it is.
+    Shape(
+        "PRIVATE_KEY",
+        re.compile(rf"(?<![A-Za-z0-9+/])(?:{_PEM_BASE64})[A-Za-z0-9+/\-_]*+={{0,2}}"),
+        _on("ls0tls1crudjti"),
+    ),
     # A Discord webhook URL's token.
     Shape(
         "API_KEY",
@@ -359,7 +396,7 @@ SHAPES: tuple[Shape, ...] = (
     Shape(
         "BEARER_TOKEN",
         re.compile(
-            rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY})bearer[ \t]++(?P<secret>"
+            rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY})bearer[ \t]++(?!HTTP/[0-9])(?P<secret>"
             r"(?=[A-Za-z0-9._~+/-]*"
             r"(?:[0-9]|[._~+/](?=[A-Za-z0-9])|(?-i:[a-z][A-Z])))"
             r"[A-Za-z0-9._~+/-]{8,}=*)",

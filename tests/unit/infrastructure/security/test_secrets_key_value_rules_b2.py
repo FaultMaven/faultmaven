@@ -77,9 +77,9 @@ def test_weak_words_are_read_only_whole():
     assert key_info("dbpwd") == Key("PASSWORD")  # pwd is not weak
 
 
-def test_auth_is_a_password_only_in_a_query():
+def test_auth_is_a_password_in_a_query_and_a_basic_pair_elsewhere():
     assert key_info("auth", query=True) == Key("PASSWORD")
-    assert key_info("auth") is None
+    assert key_info("auth") == Key("PASSWORD", look="basic")
     assert key_info("REDISCLI_AUTH") == Key("PASSWORD")
     assert key_info("PG_AUTH") is None
 
@@ -125,7 +125,7 @@ def test_the_verdict_cache_is_bounded():
 
 def test_the_cache_keeps_a_query_key_apart():
     assert key_info("auth", query=True) == Key("PASSWORD")
-    assert key_info("auth") is None
+    assert key_info("auth") == Key("PASSWORD", look="basic")
 
 
 def test_a_list_change_reaches_a_cached_key(monkeypatch):
