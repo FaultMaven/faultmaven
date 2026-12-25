@@ -1702,33 +1702,32 @@ class Lines:
         """The starts of the keys that end an unquoted value before them
         (rule 4): a key at the line's first key position, after a blank or a
         written mark, or after a ``,`` or ``;``, a quote or an opening bracket
-        when it reads as a name (``_GLUED_NAME``) or its sign is before another
-        key of the line too: a list's (`;DB=app;TZ=UTC`). A
+        when it reads as a name (``_GLUED_NAME``) or names a secret, or its sign
+        is before another key of the line too: a list's (`;DB=app;TZ=UTC`). A
         ``key<sep>`` glued to the value by any other character
         (``aGVsbG8+d29ybGQ=``, ``Hk3!xQ:Zt9w``, ``Tr0ub4dor&3=x``) is part of
         it."""
         text, out = self.text, []
         marked = pairs.marked if isinstance(pairs, _Pairs) else ()
-        glued = [text[p.key_start - 1] for p in pairs if p.key_start > lo]
+        at = {p.key_start: p for p in pairs}
+        glued = "".join([text[y - 1] for y in at if y > lo])
         listed = [sign for sign in ",;" if glued.count(sign) > 1]
-        secret = {p.key_start for p in pairs if keys.key_info(p.key) is not None}
-        for at in (
-            sorted([p.key_start for p in pairs] + marked)
-            if marked
-            else (p.key_start for p in pairs)
-        ):
-            named = at in secret
-            at = self._labels.get(at, at)
-            before = text[at - 1] if at > lo else " "
+        for y in sorted([*at, *marked]) if marked else at:
+            pair = at.get(y)
+            y = self._labels.get(y, y)
+            before = text[y - 1] if y > lo else " "
             if (
                 before in " \t"
                 or before in _KEY_DELIMITERS
                 and (
-                    before in listed or named or _GLUED_NAME.match(text, at) is not None
+                    before in listed
+                    or _GLUED_NAME.match(text, y) is not None
+                    or pair is not None
+                    and keys.key_info(pair.key) is not None
                 )
-                or self._block_after(at - 1) == at - 1
+                or self._block_after(y - 1) == y - 1
             ):
-                out.append(at)
+                out.append(y)
         return out
 
     def _value(
