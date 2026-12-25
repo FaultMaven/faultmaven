@@ -64,6 +64,7 @@ FAILING_LIMITS: frozenset[str] = frozenset(
         "e-lim-8",
         "e-lim-9",
         "e-lim-10",
+        "e-lim-12",
         "b4-r4-m5-lim-1",
         "b4-r4-m5-lim-2",
         "b4-r4-m7-lim-1",

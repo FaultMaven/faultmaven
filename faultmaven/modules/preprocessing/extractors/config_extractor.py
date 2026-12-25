@@ -351,9 +351,15 @@ class StructuredConfigExtractor:
                 return result, "yaml"
         except _RepeatedKey:
             raise
-        except (yaml.YAMLError, AttributeError, KeyError, ValueError, RecursionError):
+        except (
+            yaml.YAMLError,
+            AttributeError,
+            LookupError,
+            ValueError,
+            RecursionError,
+        ):
             # ValueError: a scalar its constructor refuses (``2026-13-45`` as a
-            # date); KeyError: a ``!!bool`` that is no boolean word; RecursionError: nesting past the interpreter's limit.
+            # date); LookupError: a ``!!bool`` that is no boolean word, an empty ``!!int``; RecursionError: nesting past the interpreter's limit.
             # Either way YAML does not read it, so the parsers below try.
             pass
 

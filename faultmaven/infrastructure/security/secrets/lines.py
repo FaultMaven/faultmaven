@@ -220,10 +220,10 @@ _COMMA_LISTS = (
 #: What a key that ends the value before it follows (``Lines._value_ends``).
 _KEY_DELIMITERS = frozenset(" \t,;\"'`([{")
 #: What such a key reads as when nothing but a sign parts it from the value:
-#: a name (`;Database=`, `,old_password:`), not a piece of a strong password
+#: a name (`;Database=`, `,DB_HOST=`), not a piece of a strong password
 #: (`k9;S2B=Em`, `x,G=$M`).
 _GLUED_NAME = re.compile(
-    r"[\"']?(?:[A-Z]{3,}+|[A-Z]?[a-z]{2,}+(?:[A-Z][a-z]++)*+)"
+    r"[\"']?(?:[A-Z]{3,}+|[A-Z][A-Z0-9]++(?=_[A-Z])|[A-Z]?[a-z]{2,}+(?:[A-Z][a-z]++)*+)"
     r"(?:[ _.\-]?(?:[A-Z]++|[A-Z]?[a-z]++(?:[A-Z][a-z]++)*+))*+[0-9]{0,3}+[\"']?[ \t]*+[:=]"
 )
 #: A record's prefix: an RFC 3339 / ISO timestamp, a syslog header, or a

@@ -205,10 +205,12 @@ client = {{
         assert result.file_meta["format"] == "yaml"
         assert "restart" in result.file_extract
 
-    @pytest.mark.parametrize("line", ["password: !!bool yes", "a: !!bool maybe"])
-    def test_a_boolean_yaml_refuses_is_not_parsed(self, extractor, line):
-        """PyYAML raises ``KeyError`` for a ``!!bool`` that is no boolean word,
-        a stand-in included."""
+    @pytest.mark.parametrize(
+        "line", ["password: !!bool yes", "a: !!bool maybe", "a: !!int ''"]
+    )
+    def test_a_tag_yaml_refuses_is_not_parsed(self, extractor, line):
+        """PyYAML raises a ``LookupError`` for a ``!!bool`` that is no boolean word,
+        a stand-in included, and for an empty ``!!int``."""
         result = extractor.extract(f"{line}\nport: 1\n")
         assert result.file_meta["unparsed"] and result.file_extract == ""
 

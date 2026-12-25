@@ -682,9 +682,10 @@ def _span_is_real(content: str, span: engine.Span) -> bool:
     a reference or an example.
 
     A value its key alone makes a secret (``password: x``) is one when it holds
-    a digit or reads as machine-made (``values.opaque``), and no blank: on the 91
-    shipped runbooks every other one is an error message or a command's word. A
-    password of letters only, or a passphrase, is so a warning."""
+    a digit or reads as machine-made (``values.opaque``): on the 91 shipped
+    runbooks every other one is an error message or a command's word. Of a value
+    of several words the first is judged (``_first_word_is_real``). A password of
+    letters only, or a passphrase, is so a warning."""
     if span.type == "PRIVATE_KEY":
         return _key_is_real(content, span)
     if span.type == "JWT_TOKEN" or (
@@ -708,11 +709,51 @@ def _span_is_real(content: str, span: engine.Span) -> bool:
         return False
     if span.type not in _KEYED_TYPES:
         return True
-    if _is_example(value) or re.search(r"\s", value) or _NAMES_ONE_RE.fullmatch(value):
+    if re.search(r"\s", value):
+        return _first_word_is_real(value)
+    if _is_example(value) or _NAMES_ONE_RE.fullmatch(value):
         return False
     if span.type != "PASSWORD" and _ENTRY_RE.fullmatch(value):
         return False
     return re.search(r"\d", value) is not None or values.opaque(value)
+
+
+#: A value's first word, and the next setting of its list when one is glued to it
+#: (``Zx9kQ2w8Lm,DB=orders and``).
+_FIRST_WORD_RE = re.compile(r"([^\s,;]++)([,;][A-Za-z_][\w.\-]*+=)?")
+
+
+def _machine_made(word: str) -> bool:
+    """Whether ``word`` is 8 or more characters with a digit and letters of both
+    cases (a host's or a zone's name has one), and no reference, example or path."""
+    return (
+        len(word) >= 8
+        and re.search(r"[0-9]", word) is not None
+        and re.search(r"[a-z]", word) is not None
+        and re.search(r"[A-Z]", word) is not None
+        and re.search(r"[./]", word) is None
+        and not (_is_placeholder(word) or _value_is_placeholder(word))
+        and not _is_example(word)
+    )
+
+
+def _first_word_is_real(value: str) -> bool:
+    """Whether a value of several words opens with a credential: the rest of the
+    line follows it (``--set-env-vars=DB_PASSWORD=Zx9kQ2w8Lm --region us-east1``).
+    Before the next setting of a list the word is the whole value, and a digit is
+    enough; before a sentence it must read as machine-made."""
+    found = _FIRST_WORD_RE.match(value)
+    if found is None:
+        return False
+    word = found[1]
+    if found[2] is None:
+        return _machine_made(word)
+    return re.search(r"\d", word) is not None and not (
+        _is_placeholder(word)
+        or _value_is_placeholder(word)
+        or _is_example(word)
+        or _NAMES_ONE_RE.fullmatch(word)
+    )
 
 
 #: What a token's span stops at and is still its text: a reference glued to it, or
@@ -732,19 +773,10 @@ _FOLLOWS_RE = re.compile(
 
 
 def _secret_follows(content: str, end: int) -> bool:
-    """Whether a placeholder token ending at ``end`` has a password glued to it: a
-    word with a digit and letters of both cases (a host's or a zone's name has one),
-    no reference, example or path (#3293)."""
+    """Whether a placeholder token ending at ``end`` has a password glued to it
+    (#3293)."""
     found = _FOLLOWS_RE.match(content, end)
-    word = found[1] if found else ""
-    return (
-        re.search(r"[0-9]", word) is not None
-        and re.search(r"[a-z]", word) is not None
-        and re.search(r"[A-Z]", word) is not None
-        and re.search(r"[./]", word) is None
-        and not (_is_placeholder(word) or _value_is_placeholder(word))
-        and not _is_example(word)
-    )
+    return found is not None and _machine_made(found[1])
 
 
 #: What was found in a body: where, its type, and whether it is a credential.
