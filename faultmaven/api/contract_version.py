@@ -151,6 +151,27 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="18.2.0",
+        level="MINOR",
+        title=(
+            "A message too costly to check for secrets is a 422 "
+            "`REDACTION_LIMIT`, an over-long document title a 422, and `GET "
+            "/admin/config/status` reports `features.redaction_within_limits`."
+        ),
+        body=r"""* `POST /cases/{case_id}/turns`: a turn whose text redaction could not
+  read for secrets within its time limit answers **422** with `x-error-code:
+  REDACTION_LIMIT` and no `Retry-After`; nothing was sent to the AI provider
+  and nothing was saved. The remedy is a smaller message. The limit is reached
+  by text of several megabytes, or built to be slow to read. A 422 is already
+  this route's answer to a message it cannot take.
+* `POST /knowledge/documents` and `PUT /knowledge/documents/{document_id}`: a
+  `title` over 512 characters is a **422** before anything is written. It was
+  cut to 512 without a word. No first-party form sends one.
+* `features.redaction_within_limits` is one more key in the existing
+  `Dict[str, FeatureStatus]`: false once redaction, on the replica that
+  answers, met a limit and withheld text unread; the description counts them.""",
+    ),
+    ContractChange(
         version="18.1.0",
         level="MINOR",
         title=(

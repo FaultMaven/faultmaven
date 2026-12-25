@@ -6,10 +6,10 @@ limit, and the marks written over what it found.
     text = splice(text, found.spans, mark)
 
 The cap alone lets a hostile text take tens of seconds, so every call has a
-limit of ``DEADLINE_SECONDS`` of its thread's time (``clock``): three times what the slowest realistic class
-takes at the cap (8.7 s). A turn redacts many texts, so inside
-``turn_allowance`` its calls share ``TURN_SECONDS`` as well, whichever thread
-each runs on.
+limit of ``DEADLINE_SECONDS`` of its thread's own time (``clock``): three times
+what the slowest realistic class takes at the cap (8.7 s). A turn redacts many
+texts, so inside ``turn_allowance`` its calls share ``TURN_SECONDS`` by the
+wall as well, whichever thread each runs on.
 
 Imports no settings and no metrics: the document preparation worker reads
 through here too. A caller counts the limit it met (``redaction_limits``).
@@ -28,6 +28,12 @@ from faultmaven.infrastructure.security.secrets.engine import Reading, Span
 
 DEADLINE_SECONDS = 30.0
 TURN_SECONDS = 60.0
+#: A caller that keeps only the start of a text reads this much of it, and
+#: keeps nothing nearer the window's end than the margin: a structure the end
+#: cuts names its secrets late (`kind: Secret` after 1 MiB of `data`, the
+#: largest Secret Kubernetes stores).
+WINDOW_CHARS = 1_200_000
+MARGIN_CHARS = 1_056_768
 #: The limits that withhold a text whole; past the ``"cap"``, only the records
 #: after it are.
 WHOLE = frozenset({"deadline", "turn"})
@@ -66,23 +72,38 @@ def read(text: str, *, network: bool = True) -> Reading:
     """``engine.read`` within the call's limit and the turn's."""
     allowance = _ALLOWANCE.get()
     left = DEADLINE_SECONDS if allowance is None else allowance.left
-    started = time.thread_time()
-    found = engine.read(
-        text, deadline=started + min(DEADLINE_SECONDS, left), network=network
-    )
+    due = time.thread_time() + min(DEADLINE_SECONDS, left)
+    started = time.monotonic()
+    found = engine.read(text, deadline=due, network=network)
     if allowance is not None:
-        allowance.spend(time.thread_time() - started)
+        allowance.spend(time.monotonic() - started)
         if found.limit == "deadline" and left < DEADLINE_SECONDS:
             return Reading(found.spans, "turn")
     return found
 
 
-def splice(text: str, spans: list[Span], mark: Callable[[Span, str], str]) -> str:
+def head(text: str) -> int:
+    """How much of ``text``, from its start, a reading of its first
+    ``WINDOW_CHARS`` answers for: all of it, or, past that, what lies
+    ``MARGIN_CHARS`` before the window's end."""
+    return len(text) if len(text) <= WINDOW_CHARS else WINDOW_CHARS - MARGIN_CHARS
+
+
+def splice(
+    text: str,
+    spans: list[Span],
+    mark: Callable[[Span, str], str],
+    upto: Optional[int] = None,
+) -> str:
     """``text`` with ``mark(span, value)`` in each span's place; the spans are
-    in order and disjoint, as a reading gives them."""
+    in order and disjoint, as a reading gives them. ``upto``: only its first so
+    many characters, a span that crosses that point marked whole."""
+    upto = len(text) if upto is None else upto
     out, at = [], 0
     for span in spans:
+        if span.start >= upto:
+            break
         out += (text[at : span.start], mark(span, text[span.start : span.end]))
         at = span.end
-    out.append(text[at:])
+    out.append(text[at:upto])
     return "".join(out)

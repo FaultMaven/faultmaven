@@ -47,6 +47,7 @@ A fifth writer belongs here as well.
 
 from typing import Any
 
+from faultmaven.exceptions import ValidationException
 from faultmaven.models.interfaces import ISanitizer
 from faultmaven.modules.knowledge.exceptions import ItemTitleScrubUnavailable
 
@@ -81,6 +82,17 @@ def require_sanitizer(sanitizer: Any) -> None:
     """
     if sanitizer is None:
         raise _unavailable("no sanitizer is wired")
+
+
+def require_title_fits(title: str, column: Any) -> None:
+    """Refuse (422) a title a person gave that is longer than its column. A
+    cut would drop its end without a word, and scrubbing takes time in its
+    length."""
+    if len(title) > column.type.length:
+        raise ValidationException(
+            f"The title is too long: {len(title):,} characters, and at most "
+            f"{column.type.length} are kept."
+        )
 
 
 async def sanitize_item_title(

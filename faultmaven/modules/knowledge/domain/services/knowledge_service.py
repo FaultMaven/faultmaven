@@ -83,7 +83,10 @@ from faultmaven.models.interfaces import (
 )
 from faultmaven.models.vector_metadata import VectorMetadata
 from faultmaven.modules.knowledge.contracts import IConversionTraceEraser
-from faultmaven.modules.knowledge.domain.item_title import sanitize_item_title
+from faultmaven.modules.knowledge.domain.item_title import (
+    require_title_fits,
+    sanitize_item_title,
+)
 from faultmaven.modules.knowledge.domain.request_receipts import (
     KbReceiptKey,
     KbRequestReceipt,
@@ -2482,6 +2485,16 @@ class KnowledgeService:
             # Refused before anything is minted or ingested; 422.
             ensure_draft_content_within_bound(content)
 
+            from faultmaven.infrastructure.persistence.models import (
+                ConversionDraftModel,
+                ConversionJobModel,
+                KnowledgeItemModel,
+                UploadedFileModel,
+            )
+
+            # Refused at once too: the title's own bound, its column's.
+            require_title_fits(title, KnowledgeItemModel.title)
+
             # The quality gate, before the id is minted and before any row
             # exists. A refusal must leave nothing behind, which is only free
             # if nothing has happened yet.
@@ -2492,13 +2505,6 @@ class KnowledgeService:
             # reading the draft never runs the gate.
             quality, security = await aenforce_runbook_quality(
                 content, principal=owner_id or SYSTEM_GATE_PRINCIPAL
-            )
-
-            from faultmaven.infrastructure.persistence.models import (
-                ConversionDraftModel,
-                ConversionJobModel,
-                KnowledgeItemModel,
-                UploadedFileModel,
             )
 
             # The title, once, before the first write: the upload row's
@@ -3795,6 +3801,7 @@ class KnowledgeService:
                 await aenforce_runbook_security(content, principal=principal)
                 updates["content"] = content
             if kwargs.get("title"):
+                require_title_fits(kwargs["title"], KnowledgeItemModel.title)
                 updates["title"] = await sanitize_item_title(
                     self._sanitizer, kwargs["title"], KnowledgeItemModel.title
                 )

@@ -71,6 +71,8 @@ from faultmaven.exceptions import (
     PROVIDER_CIRCUIT_OPEN,
     PROVIDER_REFUSED,
     QUOTA_EXHAUSTED,
+    REDACTION_LIMIT,
+    REDACTION_LIMIT_DETAIL,
     TOKEN_LIMIT,
     TURN_BUDGET_EXHAUSTED,
     AuthorizationError,
@@ -457,6 +459,7 @@ def llm_service_error_http_exception(exc: BaseException) -> HTTPException:
     Mapping (first match wins)::
 
         model-content refusal (#1998)          → 500  SERVICE_ERROR             (no retry)
+        redaction withheld the text            → 422  REDACTION_LIMIT           (no retry)
         billing / quota exhausted              → 402  QUOTA_EXHAUSTED           (no retry)
         provider status 429                    → 429  RATE_LIMIT_EXCEEDED       (retry 60)
         provider status 504                    → 504  LLM_TIMEOUT               (retry 30)
@@ -494,6 +497,11 @@ def llm_service_error_http_exception(exc: BaseException) -> HTTPException:
     #    provider's, and not transient.
     if _model_content_refused(exc):
         return model_content_refused_http_exception()
+
+    # 0b. Redaction withheld the text (``RedactionLimitReached``): nothing was
+    #     sent, and the caller's remedy is a smaller message.
+    if _first_engine_error_code(exc) == REDACTION_LIMIT:
+        return _llm_http(422, REDACTION_LIMIT, REDACTION_LIMIT_DETAIL, None)
 
     # 1. Permanent billing / quota exhaustion — 402, no Retry-After. Checked
     #    first: it must never be mistaken for a transient 429/5xx.

@@ -98,9 +98,11 @@ from faultmaven.infrastructure.llm.truncation import generate_with_truncation_re
 from faultmaven.infrastructure.security.case_redaction import CaseRedactionContext
 from faultmaven.infrastructure.security.model_content import (
     case_redacted,
+    case_redacted_head,
     model_output,
     non_case_text,
 )
+from faultmaven.infrastructure.security.redaction import RedactionLimitReached
 from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
     is_empty_result,
 )
@@ -120,6 +122,7 @@ from .text_budget import (
     KB_QA_RELAY_PREFIX,
     KB_QA_RELAY_SUFFIX,
     TOOL_RESULT_TRUNCATED_MARKER,
+    TOOL_RESULT_WITHHELD,
     _elide_answer_middle,
     _is_context_length_error,
     _tool_loop_message_tokens,
@@ -1452,7 +1455,9 @@ class StructuredOutputGenerator:
                 # Off the event loop via the async boundary (#654). From here
                 # the result is minted case text (#1998): the cut below keeps
                 # it minted.
-                result_text = await case_redacted(result_text, redaction_ctx)
+                result_text, unread_chars = await self._redact_tool_result(
+                    result_text, redaction_ctx
+                )
 
                 # Truncate long results.
                 #
@@ -1473,7 +1478,7 @@ class StructuredOutputGenerator:
                 # after per-tool formatting is the string that actually enters
                 # the context. The ONE exception is a kb_qa answer the
                 # formatter already trimmed -- see below.
-                original_chars = len(result_text)
+                original_chars = len(result_text) + unread_chars
                 # ``metric_tool`` is the same bounded label computed once for
                 # this tool call, above — both counters must agree on which
                 # tool an invocation belongs to, and two copies of the folding
@@ -1533,7 +1538,7 @@ class StructuredOutputGenerator:
                             "tool": metric_tool,
                             "original_chars": original_chars,
                             "cap_chars": self.TOOL_RESULT_MAX_CHARS,
-                            "dropped_chars": dropped_chars,
+                            "dropped_chars": dropped_chars + unread_chars,
                             "at": "tool_loop",
                             # True means this result was ALREADY cut and counted
                             # at the formatter, and redaction pushed it back
@@ -1793,6 +1798,16 @@ class StructuredOutputGenerator:
         # deliberately (#1088).
         return text[:cap] + fixed_text_like(text, marker), max(0, len(text) - cap)
 
+    @staticmethod
+    async def _redact_tool_result(text: str, redaction_ctx: Any) -> tuple[Any, int]:
+        """A tool result redacted for the cut that follows, and how many of its
+        characters were left out unread. One too costly to read for secrets is
+        withheld alone, and the model told so: the turn goes on without it."""
+        try:
+            return await case_redacted_head(text, redaction_ctx)
+        except RedactionLimitReached:
+            return non_case_text(TOOL_RESULT_WITHHELD), 0
+
     async def _carried_results(
         self, gathered: list[tuple[str, Any]], redaction_ctx: Any
     ) -> tuple[str, ...]:
@@ -1814,7 +1829,8 @@ class StructuredOutputGenerator:
                     SimpleNamespace(success=True, data=data, error=None),
                     tool_name=tool_name,
                 )
-                text = str.__str__(await case_redacted(text, redaction_ctx))
+                redacted, _ = await self._redact_tool_result(text, redaction_ctx)
+                text = str.__str__(redacted)
                 if len(text) > self.TOOL_RESULT_MAX_CHARS:
                     text = self._truncate_tool_result(text, tool_name)[0]
                 if text.strip():

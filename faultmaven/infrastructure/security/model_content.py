@@ -299,6 +299,18 @@ async def case_redacted(text: str, ctx: CaseRedactionContext) -> ModelText:
     return _mint(await ctx.asanitize(text), SOURCE_CASE, ctx.enabled)
 
 
+async def case_redacted_head(
+    text: str, ctx: CaseRedactionContext
+) -> tuple[ModelText, int]:
+    """:func:`case_redacted` for text the caller then cuts to its start: the
+    minted redaction, and how many characters of ``text``'s end it leaves out
+    (``CaseRedactionContext.asanitize_head``)."""
+    ctx = _require_case_context(ctx, "case_redacted_head")
+    text = _require_text(text, "case_redacted_head")
+    redacted, left_out = await ctx.asanitize_head(text)
+    return _mint(redacted, SOURCE_CASE, ctx.enabled), left_out
+
+
 async def case_redacted_messages(
     messages: List[Dict[str, Any]], ctx: CaseRedactionContext
 ) -> List[Dict[str, Any]]:

@@ -109,8 +109,7 @@ def _sanitizer(*, probed: bool, analyzer: bool, redacts: bool = True) -> Any:
     sanitizer.presidio_probed = probed
     sanitizer.analyzer_available = analyzer
     sanitizer.anonymizer_available = analyzer
-    sanitizer.regex_patterns = [object()] * 14
-    sanitizer.apply_regex_redaction = MagicMock(
+    sanitizer.redact_secrets = MagicMock(
         side_effect=lambda text, registry: (
             "health probe from <IP>" if redacts else text
         )
@@ -1316,7 +1315,7 @@ async def test_the_sanitizer_probe_leaves_the_redaction_breaker_alone(monkeypatc
 async def test_the_sanitizer_probe_still_detects_broken_redaction(monkeypatch):
     """Staying off the network must not cost the probe its teeth."""
     sanitizer = _real_sanitizer_in_cloud_posture()
-    sanitizer.regex_patterns = ()
+    sanitizer.redact_secrets = lambda text, registry: text
     _use_container(monkeypatch, _FakeContainer(sanitizer=sanitizer))
 
     out = await ComponentHealthMonitor()._check_sanitizer_health()
@@ -1338,9 +1337,7 @@ def test_the_regex_entry_point_has_no_path_to_presidio():
 
     from faultmaven.infrastructure.security.redaction import DataSanitizer
 
-    tree = ast.parse(
-        textwrap.dedent(inspect.getsource(DataSanitizer.apply_regex_redaction))
-    )
+    tree = ast.parse(textwrap.dedent(inspect.getsource(DataSanitizer.redact_secrets)))
     referenced = {
         node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)
     } | {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}

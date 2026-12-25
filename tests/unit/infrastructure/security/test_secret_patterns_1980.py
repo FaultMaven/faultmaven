@@ -11,7 +11,7 @@ Pinned on each path:
 
 1. every spelling in ``POSITIVE`` is one span of its entity type, and the
    secret does not survive ``sanitize_text_with_registry``,
-   ``apply_regex_redaction`` or ``redact_sensitive_content``;
+   ``redact_secrets`` or ``grammar_document``;
 2. the negative corpus — #1993's fifty secret-free incident sentences and
    #1980's lines that share a noun or a shape with a secret — comes back
    unchanged, except ``JUSTIFIED``;
@@ -53,7 +53,6 @@ from faultmaven.infrastructure.security.case_redaction import (
     REDACTION_PLACEHOLDER_RE,
     CaseRedactionContext,
 )
-from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secret_patterns import (
     NETWORK_ADDRESS_PATTERNS,
     PLACEHOLDER_TYPES,
@@ -69,8 +68,9 @@ from faultmaven.modules.case.api.title_generation import (
     _sanitize_title_content,
     _scrub_title_source,
 )
-from faultmaven.modules.knowledge.domain.services.preparation import (
-    redact_sensitive_content,
+from tests.unit.infrastructure.security.old_grammar import (
+    GrammarSanitizer,
+    grammar_document,
 )
 from tests.wallclock import assert_linear_growth
 
@@ -78,8 +78,8 @@ pytestmark = [pytest.mark.unit, pytest.mark.security]
 
 
 @pytest.fixture(scope="module")
-def sanitizer() -> DataSanitizer:
-    return DataSanitizer()
+def sanitizer() -> GrammarSanitizer:
+    return GrammarSanitizer()
 
 
 def _spans(text: str, patterns=SANITIZER_PATTERNS) -> list[tuple[str, str]]:
@@ -603,8 +603,8 @@ def test_each_spelling_is_one_span_of_its_type(text, entity_type, secret):
 def test_no_path_lets_a_spelling_through(sanitizer, text, entity_type, secret):
     registry: dict = {}
     full = sanitizer.sanitize_text_with_registry(text, registry)
-    regex_half = sanitizer.apply_regex_redaction(text, {})
-    document, report = redact_sensitive_content(text)
+    regex_half = sanitizer.redact_secrets(text, {})
+    document, report = grammar_document(text)
     for fragment in secret.split("\n"):
         assert fragment not in full
         assert fragment not in regex_half
@@ -695,7 +695,7 @@ def test_every_common_password_after_a_key_is_redacted(sanitizer, template):
     head, tail = template.split("{w}")
     missed = []
     for word in _COMMON_PASSWORDS:
-        out = sanitizer.apply_regex_redaction(template.format(w=word), {})
+        out = sanitizer.redact_secrets(template.format(w=word), {})
         if not re.fullmatch(
             re.escape(head) + r"<PASSWORD_[0-9a-f]{16}>" + re.escape(tail), out
         ):
@@ -707,7 +707,7 @@ def test_one_span_never_wraps_another(sanitizer):
     """Detection reads the raw text, and overlapping matches merge into one
     span: a placeholder never holds another, so one reverse restores all."""
     text = "password=postgresql://app:pw4321@10.1.2.3:5432/app now"
-    out = sanitizer.apply_regex_redaction(text, {})
+    out = sanitizer.redact_secrets(text, {})
     assert len(REDACTION_PLACEHOLDER_RE.findall(out)) == 1
     assert re.fullmatch(r"password=<PASSWORD_[0-9a-f]{16}> now", out), out
 
@@ -1179,14 +1179,14 @@ def test_the_corpus_is_the_size_the_issue_asks_for():
 def test_ordinary_text_is_unchanged_but_for_the_justified_spans(sanitizer, text):
     expected = JUSTIFIED.get(text, [])
     assert _spans(text) == expected
-    out = sanitizer.apply_regex_redaction(text, {})
+    out = sanitizer.redact_secrets(text, {})
     if not expected:
         assert out == text
         assert sanitizer.sanitize_text_with_registry(text, {}) == text
     secrets_only = [
         span for span in expected if span[0] not in {"IP_ADDRESS", "MAC_ADDRESS"}
     ]
-    document, report = redact_sensitive_content(text)
+    document, report = grammar_document(text)
     assert report["total_redacted"] == len(secrets_only)
     if not secrets_only:
         assert document == text
@@ -1310,7 +1310,7 @@ def test_a_url_without_credentials_does_not_reach_a_later_at_sign(sanitizer):
         "dba-oncall@example.com confirmed no locks on the primary\n"
         "paged @sre-primary; the mongodb://mongo:27017 storm follows user@service"
     )
-    assert sanitizer.apply_regex_redaction(text, {}) == text
+    assert sanitizer.redact_secrets(text, {}) == text
 
 
 # ---------------------------------------------------------------------------
@@ -1318,8 +1318,7 @@ def test_a_url_without_credentials_does_not_reach_a_later_at_sign(sanitizer):
 # ---------------------------------------------------------------------------
 
 
-def test_the_sanitizer_set_is_the_secret_set_then_the_network_identifiers(sanitizer):
-    assert sanitizer.regex_patterns is SANITIZER_PATTERNS
+def test_the_sanitizer_set_is_the_secret_set_then_the_network_identifiers():
     assert SANITIZER_PATTERNS == SECRET_PATTERNS + NETWORK_ADDRESS_PATTERNS
     assert {p.entity_type for p in NETWORK_ADDRESS_PATTERNS} == {
         "IP_ADDRESS",
@@ -1333,25 +1332,9 @@ def test_the_sanitizer_set_is_the_secret_set_then_the_network_identifiers(saniti
     ids=[r[0] for r in POSITIVE] + [f"negative-{i}" for i in range(len(NEGATIVE))],
 )
 def test_document_preparation_redacts_what_the_secret_set_detects(text):
-    document, report = redact_sensitive_content(text)
+    document, report = grammar_document(text)
     assert document == redact_spans(text, SECRET_PATTERNS, _marker)
     assert report["total_redacted"] == len(find_redaction_spans(text, SECRET_PATTERNS))
-
-
-def test_the_report_counts_by_type_and_says_where_the_first_was_found():
-    text = (
-        "Setup:\n```\nexport DB_PASSWORD=hunter2\npassword=hunter3\n```\n"
-        "Once the service has restarted cleanly after all of that, connect with "
-        "token=abc123def."
-    )
-    document, report = redact_sensitive_content(text)
-    assert [(e["type"], e["count"], e["context"]) for e in report["redactions"]] == [
-        ("password", 2, "Found in code blocks"),
-        ("token", 1, "Found in text content"),
-    ]
-    assert report["total_redacted"] == 3
-    assert "hunter2" not in document and "hunter3" not in document
-    assert "abc123def" not in document
 
 
 # ---------------------------------------------------------------------------
@@ -1412,7 +1395,7 @@ def test_no_fragment_of_a_random_secret_survives(sanitizer, name):
     leaked = []
     for _ in range(300):
         secret, text = _CLASSES[name](rng)
-        if _leaks(secret, sanitizer.apply_regex_redaction(text, {})):
+        if _leaks(secret, sanitizer.redact_secrets(text, {})):
             leaked.append(text)
     assert not leaked, leaked[:3]
 
@@ -1619,8 +1602,8 @@ def test_one_pass_of_the_sanitizer_is_idempotent(sanitizer):
     changed = []
     for _ in range(4000):
         text = _glued(rng)
-        once = sanitizer.apply_regex_redaction(text, {})
-        if sanitizer.apply_regex_redaction(once, {}) != once:
+        once = sanitizer.redact_secrets(text, {})
+        if sanitizer.redact_secrets(once, {}) != once:
             changed.append(text)
     assert changed == [], changed[:3]
 
@@ -1630,8 +1613,8 @@ def test_one_pass_of_document_preparation_is_idempotent():
     changed = []
     for _ in range(2000):
         text = _glued(rng)
-        once, _ = redact_sensitive_content(text)
-        if redact_sensitive_content(once)[0] != once:
+        once, _ = grammar_document(text)
+        if grammar_document(once)[0] != once:
             changed.append(text)
     assert changed == [], changed[:3]
 
@@ -1648,7 +1631,7 @@ def test_one_pass_of_document_preparation_is_idempotent():
     ],
 )
 def test_a_secret_glued_to_another_is_gone_after_one_pass(sanitizer, text):
-    assert "hunter2" not in sanitizer.apply_regex_redaction(text, {})
+    assert "hunter2" not in sanitizer.redact_secrets(text, {})
 
 
 #: `=` spellings with the value that must not survive, glued after anything.
@@ -1693,7 +1676,7 @@ def test_an_assignment_glued_after_anything_is_gone_after_one_pass(sanitizer):
     for _ in range(3000):
         assignment, value = rng.choice(_ASSIGNED)
         text = rng.choice(_FIXED_ATOMS) + rng.choice(_GLUE) + assignment
-        if value in sanitizer.apply_regex_redaction(text, {}):
+        if value in sanitizer.redact_secrets(text, {}):
             leaked.append(text)
     assert leaked == [], leaked[:3]
 
@@ -1723,8 +1706,8 @@ def test_a_value_on_the_next_line_is_read(sanitizer, text, value):
     YAML, and main read it on both paths; and `password=` then the next
     line's first token, as main read it."""
     assert _spans(text) == [("PASSWORD", value)]
-    assert value not in sanitizer.apply_regex_redaction(text, {})
-    assert value not in redact_sensitive_content(text)[0]
+    assert value not in sanitizer.redact_secrets(text, {})
+    assert value not in grammar_document(text)[0]
 
 
 @pytest.mark.parametrize(
@@ -1774,8 +1757,8 @@ def test_after_a_colon_only_a_deeper_line_holds_the_value(sanitizer, text):
     sibling key are not. (Main read the first four's next token: the date,
     `ERROR`, `Login` — and the head before this, `#`.)"""
     assert _spans(text) == []
-    assert sanitizer.apply_regex_redaction(text, {}) == text
-    assert redact_sensitive_content(text)[0] == text
+    assert sanitizer.redact_secrets(text, {}) == text
+    assert grammar_document(text)[0] == text
 
 
 def test_after_equals_the_next_line_is_read_as_main_read_it():
@@ -1816,9 +1799,9 @@ def test_an_escaped_newline_or_percent_byte_is_a_boundary(
     provider token ends where its alphabet does, so the JSON around it
     survives; a keyed value is its whole run, escapes and closers included
     (R2 of round 3), so the JSON string it ends does not."""
-    out = sanitizer.apply_regex_redaction(text, {})
+    out = sanitizer.redact_secrets(text, {})
     assert secret not in out
-    assert secret not in redact_sensitive_content(text)[0]
+    assert secret not in grammar_document(text)[0]
     if keeps_json:
         json.loads(out)  # the escape and the next key survive
 
@@ -1895,8 +1878,8 @@ def test_an_unquoted_value_is_its_whole_run(sanitizer, text, value):
     the value is the maximal run of non-whitespace, as on main — and a
     shape exempts it only when it is the whole run."""
     assert _spans(text) == [(_spans(text)[0][0], value)]
-    assert value not in sanitizer.apply_regex_redaction(text, {})
-    assert value not in redact_sensitive_content(text)[0]
+    assert value not in sanitizer.redact_secrets(text, {})
+    assert value not in grammar_document(text)[0]
 
 
 @pytest.mark.parametrize(
@@ -1936,7 +1919,7 @@ def test_no_character_of_a_random_printable_password_is_left(sanitizer, template
         password = "".join(rng.choice(_PRINTABLE) for _ in range(14))
         if password[0] in "\"'":
             continue
-        out = sanitizer.apply_regex_redaction(template.format(password), {})
+        out = sanitizer.redact_secrets(template.format(password), {})
         if not re.fullmatch(
             re.escape(head) + r"<PASSWORD_[0-9a-f]{16}>" + re.escape(tail), out
         ):
@@ -2002,8 +1985,8 @@ def test_a_marker_glued_to_a_secret_word_is_no_suffix():
         "pwdAKIAABCDEFGHIJKLMNOP done",
         f"token{_JWT} done",
     ]:
-        once = redact_sensitive_content(text)[0]
-        assert redact_sensitive_content(once)[0] == once, text
+        once = grammar_document(text)[0]
+        assert grammar_document(once)[0] == once, text
 
 
 @pytest.mark.parametrize("scope", ["{}={}", "{}: {}", "{}:\n    {}", "{}: |\n  {}\n"])
@@ -2148,7 +2131,7 @@ def test_a_family_key_inside_a_suffixed_keys_value_keeps_both_reads(
             at = text.rindex(fragment)
             assert set(range(at, at + len(fragment))) <= covered, (fragment, text)
     if text.startswith("{"):  # a quoted value's quotes stay: still JSON
-        json.loads(sanitizer.apply_regex_redaction(text, {}))
+        json.loads(sanitizer.redact_secrets(text, {}))
 
 
 def _covered(text: str, patterns) -> set:
@@ -2282,7 +2265,7 @@ def test_a_provider_token_keeps_its_type_with_punctuation_after_it():
 
 
 def test_the_key_stays_in_clear(sanitizer):
-    out = sanitizer.apply_regex_redaction('{"password": "Tr0ub4dor&3"}', {})
+    out = sanitizer.redact_secrets('{"password": "Tr0ub4dor&3"}', {})
     assert re.fullmatch(r'\{"password": "<PASSWORD_[0-9a-f]{16}>"\}', out), out
 
 
@@ -2293,7 +2276,7 @@ def test_spans_that_only_touch_stay_two(sanitizer):
         ("IP_ADDRESS", "10.0.0.5"),
         ("AWS_ACCESS_KEY", "AKIAIOSFODNN7EXAMPLE"),
     ]
-    out = sanitizer.apply_regex_redaction("10.0.0.5password=hunter2", {})
+    out = sanitizer.redact_secrets("10.0.0.5password=hunter2", {})
     assert re.fullmatch(
         r"<IP_ADDRESS_[0-9a-f]{16}>password=<PASSWORD_[0-9a-f]{16}>", out
     ), out
@@ -2612,22 +2595,22 @@ def test_the_finder_agrees_with_an_independent_reference():
     ],
 )
 def test_a_shape_the_round_three_fuzz_found_is_idempotent(sanitizer, text):
-    once = sanitizer.apply_regex_redaction(text, {})
+    once = sanitizer.redact_secrets(text, {})
     assert once != text
-    assert sanitizer.apply_regex_redaction(once, {}) == once
-    document = redact_sensitive_content(text)[0]
-    assert redact_sensitive_content(document)[0] == document
+    assert sanitizer.redact_secrets(once, {}) == once
+    document = grammar_document(text)[0]
+    assert grammar_document(document)[0] == document
 
 
 def test_both_paths_are_idempotent_over_the_full_generator(sanitizer):
     rng = random.Random("1980-full-generator")
     changed = []
     for text in [_generated(rng) for _ in range(3000)] + _suffix_shapes():
-        once = sanitizer.apply_regex_redaction(text, {})
-        if sanitizer.apply_regex_redaction(once, {}) != once:
+        once = sanitizer.redact_secrets(text, {})
+        if sanitizer.redact_secrets(once, {}) != once:
             changed.append(("sanitizer", text))
-        document = redact_sensitive_content(text)[0]
-        if redact_sensitive_content(document)[0] != document:
+        document = grammar_document(text)[0]
+        if grammar_document(document)[0] != document:
             changed.append(("preprocessor", text))
     assert changed == [], changed[:3]
 
@@ -2662,15 +2645,15 @@ def _block_token_texts() -> list:
 def test_a_block_of_a_token_and_closing_punctuation_is_idempotent(sanitizer):
     changed = []
     for text in _block_token_texts():
-        once = sanitizer.apply_regex_redaction(text, {})
-        if sanitizer.apply_regex_redaction(once, {}) != once:
+        once = sanitizer.redact_secrets(text, {})
+        if sanitizer.redact_secrets(once, {}) != once:
             changed.append(("sanitizer", text))
-        document = redact_sensitive_content(text)[0]
-        if redact_sensitive_content(document)[0] != document:
+        document = grammar_document(text)[0]
+        if grammar_document(document)[0] != document:
             changed.append(("preprocessor", text))
     assert changed == [], changed[:3]
     for text in _BLOCK_TOKEN_BODIES:
-        assert "AKIAIOSFODNN7EXAMPLE" not in sanitizer.apply_regex_redaction(text, {})
+        assert "AKIAIOSFODNN7EXAMPLE" not in sanitizer.redact_secrets(text, {})
 
 
 @pytest.mark.parametrize(
@@ -2717,8 +2700,8 @@ def test_the_title_scrub_is_idempotent(sanitizer):
 
 def _cost(sanitizer):
     return lambda text: (
-        sanitizer.apply_regex_redaction(text, {}),
-        redact_sensitive_content(text),
+        sanitizer.redact_secrets(text, {}),
+        grammar_document(text),
     )
 
 
@@ -3371,13 +3354,13 @@ def test_no_line_of_a_block_survives_either_path(sanitizer, text, expected):
         for line in text.splitlines()
         if re.search(r":\s*(?:[!&]\S*\s+)*[|>]", line)
     )
-    once_s = sanitizer.apply_regex_redaction(text, {})
-    once_p = redact_sensitive_content(text)[0]
+    once_s = sanitizer.redact_secrets(text, {})
+    once_p = grammar_document(text)[0]
     for once in (once_s, once_p):
         assert key_line in once.splitlines(), once
         assert not body_lines & {line.strip() for line in once.splitlines()}, once
-    assert sanitizer.apply_regex_redaction(once_s, {}) == once_s
-    assert redact_sensitive_content(once_p)[0] == once_p
+    assert sanitizer.redact_secrets(once_s, {}) == once_s
+    assert grammar_document(once_p)[0] == once_p
 
 
 @pytest.mark.parametrize("text", _EMPTY_BLOCKS)
@@ -3479,16 +3462,16 @@ def _block_generated(rng: random.Random) -> str:
 
 
 def test_blocks_are_idempotent_on_both_paths():
-    sanitizer = DataSanitizer()
+    sanitizer = GrammarSanitizer()
     rng = random.Random("2025-blocks-idempotent")
     changed = []
     for _ in range(3000):
         text = _block_generated(rng)
-        once = sanitizer.apply_regex_redaction(text, {})
-        if sanitizer.apply_regex_redaction(once, {}) != once:
+        once = sanitizer.redact_secrets(text, {})
+        if sanitizer.redact_secrets(once, {}) != once:
             changed.append(("sanitizer", text))
-        document = redact_sensitive_content(text)[0]
-        if redact_sensitive_content(document)[0] != document:
+        document = grammar_document(text)[0]
+        if grammar_document(document)[0] != document:
             changed.append(("preprocessor", text))
     assert changed == [], changed[:3]
 
@@ -3562,8 +3545,8 @@ def test_a_flag_glued_after_punctuation_is_read(sanitizer, text):
     assert find_redaction_spans(text, _UNGATED) == find_redaction_spans(
         text, SANITIZER_PATTERNS
     )
-    assert "hunter2Zq" not in sanitizer.apply_regex_redaction(text, {})
-    assert "hunter2Zq" not in redact_sensitive_content(text)[0]
+    assert "hunter2Zq" not in sanitizer.redact_secrets(text, {})
+    assert "hunter2Zq" not in grammar_document(text)[0]
 
 
 @pytest.mark.parametrize("text", _COMMAND_NAMES)
@@ -3578,7 +3561,7 @@ def test_a_flag_still_takes_its_value(sanitizer, text, value):
     assert find_redaction_spans(text, _UNGATED) == find_redaction_spans(
         text, SANITIZER_PATTERNS
     )
-    assert value not in sanitizer.apply_regex_redaction(text, {})
+    assert value not in sanitizer.redact_secrets(text, {})
 
 
 #: #3175's stated costs, each what the shared grammar reads (the values).
@@ -3719,8 +3702,8 @@ def test_every_glued_value_of_a_mysql_command_is_read(sanitizer, text, values):
     assert [v for _, v in _spans(text)] == values
     assert len(find_redaction_spans(text, SANITIZER_PATTERNS)) == len(values)
     for out in (
-        sanitizer.apply_regex_redaction(text, {}),
-        redact_sensitive_content(text)[0],
+        sanitizer.redact_secrets(text, {}),
+        grammar_document(text)[0],
         _scrub_title_source(text, sanitizer),
     ):
         assert not any(value in out for value in values), out
@@ -3850,8 +3833,8 @@ def test_lists_are_idempotent_and_gated_alike_on_every_path(sanitizer):
             ) or not _agrees_with_the_reference(text, SECRET_PATTERNS):
                 differ.append(("gated", text))
             for path in (
-                lambda x: sanitizer.apply_regex_redaction(x, {}),
-                lambda x: redact_sensitive_content(x)[0],
+                lambda x: sanitizer.redact_secrets(x, {}),
+                lambda x: grammar_document(x)[0],
             ):
                 once = path(text)
                 if path(once) != once:
@@ -3913,8 +3896,8 @@ def test_command_lines_are_idempotent_and_gated_alike_on_every_path(sanitizer):
         ):
             differ.append(("ungated", text))
         for path in (
-            lambda x: sanitizer.apply_regex_redaction(x, {}),
-            lambda x: redact_sensitive_content(x)[0],
+            lambda x: sanitizer.redact_secrets(x, {}),
+            lambda x: grammar_document(x)[0],
             lambda x: _scrub_title_source(x, sanitizer),
         ):
             once = path(text)

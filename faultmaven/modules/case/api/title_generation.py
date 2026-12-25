@@ -20,6 +20,7 @@ import asyncio
 import logging
 import os
 import re
+from functools import partial
 from typing import List, Optional
 
 from fastapi import HTTPException, status
@@ -43,6 +44,7 @@ from faultmaven.infrastructure.security.case_redaction import (
     load_case_redaction,
 )
 from faultmaven.infrastructure.security.model_content import case_redacted
+from faultmaven.infrastructure.security.redaction import in_redaction_pool
 from faultmaven.infrastructure.security.secret_patterns import TITLE_MARKS
 from faultmaven.models.interfaces_case import ICaseService
 
@@ -425,10 +427,9 @@ CONTEXT_MESSAGE_LIMIT = 10  # Number of recent messages to fetch for context
 
 # The title source's input limits (#3135, Principle 14): of a source that
 # ``_scrub_title_source`` reads, a title or its prompt is built from at most the
-# first TITLE_SOURCE_MAX_CHARS, and the scrub reads at most the first
-# TITLE_SOURCE_REDACT_WINDOW.
+# first TITLE_SOURCE_MAX_CHARS. The scrub reads past them, at most
+# ``reading.WINDOW_CHARS``: what names a secret may come after it.
 TITLE_SOURCE_MAX_CHARS = 4_000
-TITLE_SOURCE_REDACT_WINDOW = 2 * TITLE_SOURCE_MAX_CHARS
 
 # =============================================================================
 # Helper Functions for Title Generation
@@ -712,42 +713,34 @@ def _before_last_whitespace(text: str) -> str:
 
 
 def _redact_title_source(text: Optional[str], sanitizer) -> str:
-    """Step 1 of :func:`_scrub_title_source`: the sanitizer's regex half on the
+    """Step 1 of :func:`_scrub_title_source`: the sanitizer's secrets half on the
     RAW source, placeholders still in, within the source's limits (#3135).
 
-    A source of at most ``TITLE_SOURCE_MAX_CHARS`` is redacted whole. A longer
-    one is redacted twice: its first ``TITLE_SOURCE_MAX_CHARS`` characters, a
-    token the cut splits dropped, and its first ``TITLE_SOURCE_REDACT_WINDOW``,
-    a hard cut. Only the prefix the two agree on is kept, cut back to a
-    whitespace where they part. A span is detectable only whole (#1967): one
-    the shorter read splits is whole in the longer read when it ends within the
-    window, so the two part at its start and no fragment of it is kept. The
-    cuts drop a split token because the step-3 patterns (email, phone) see
-    only the text kept.
+    A source longer than ``TITLE_SOURCE_MAX_CHARS`` gives the redaction of its
+    first so many characters, a token the cut splits dropped (the step-3
+    patterns, email and phone, see only the text kept). It is read with what
+    follows them (``redact_secrets``'s ``keep``): a span is detectable only
+    whole (#1967), and what names a secret may come after it.
     """
     raw = (text or "").strip()
     if not raw:
         return ""
     if sanitizer is None:
         raise _gate_unavailable("source", "no_sanitizer", len(raw))
-
-    def redact(source: str) -> str:
-        try:
-            redacted = sanitizer.apply_regex_redaction(source, {})
-        except Exception as e:  # fail closed on ANY failure
-            raise _gate_unavailable("source", type(e).__name__, len(raw)) from None
-        if not isinstance(redacted, str):
-            raise _gate_unavailable("source", "non_text_result", len(raw))
-        return redacted
-
-    if len(raw) <= TITLE_SOURCE_MAX_CHARS:
-        return redact(raw)
-    head = raw[:TITLE_SOURCE_MAX_CHARS]
-    if not raw[TITLE_SOURCE_MAX_CHARS].isspace():
-        head = _before_last_whitespace(head)
-    short = redact(head) if head else ""
-    agreed = os.path.commonprefix([short, redact(raw[:TITLE_SOURCE_REDACT_WINDOW])])
-    return short if agreed == short else _before_last_whitespace(agreed)
+    keep = len(raw)
+    if keep > TITLE_SOURCE_MAX_CHARS:
+        keep = TITLE_SOURCE_MAX_CHARS
+        if not raw[keep].isspace():
+            keep = len(_before_last_whitespace(raw[:keep]))
+    if not keep:
+        return ""
+    try:
+        redacted = sanitizer.redact_secrets(raw, {}, keep)
+    except Exception as e:  # fail closed on ANY failure
+        raise _gate_unavailable("source", type(e).__name__, len(raw)) from None
+    if not isinstance(redacted, str):
+        raise _gate_unavailable("source", "non_text_result", len(raw))
+    return redacted
 
 
 def _scrub_title_source(text: Optional[str], sanitizer) -> str:
@@ -755,7 +748,7 @@ def _scrub_title_source(text: Optional[str], sanitizer) -> str:
 
     In this order, which a test pins:
 
-    1. The sanitizer's regex half (``apply_regex_redaction``, in-process, no
+    1. The sanitizer's secrets half (``redact_secrets``, in-process, no
        network) on the RAW text, with a throwaway registry so nothing enters
        the case's. FIRST, because a span is only detectable whole: run after
        ``_sanitize_title_content``, the email and path patterns cut into
@@ -787,6 +780,13 @@ def _scrub_title_source(text: Optional[str], sanitizer) -> str:
     return _sanitize_title_content(_PLACEHOLDER_ANY_CASE_RE.sub(_type_marker, redacted))
 
 
+def _scrub_title_sources(texts: List[str], sanitizer) -> str:
+    """:func:`_scrub_title_source` over texts the title reads as one line.
+    Each is a line of its own while it is scrubbed: a value may run to its
+    line's end, and one joined to the next message would hide that too."""
+    return _scrub_title_source("\n".join(texts), sanitizer).replace("\n", " ")
+
+
 async def _passes_disclosure_gate(
     candidate: str, sanitizer, verdicts: Optional[dict[str, bool]] = None
 ) -> bool:
@@ -815,7 +815,7 @@ async def _passes_disclosure_gate(
     if sanitizer is None:
         raise _gate_unavailable("candidate", "no_sanitizer", len(candidate))
     try:
-        detected = await asyncio.to_thread(
+        detected = await in_redaction_pool(
             sanitizer.sanitize_text_with_registry, candidate, {}
         )
     except Exception as e:  # fail closed on ANY failure
@@ -837,8 +837,15 @@ async def _gated_fallback(
     verdicts: Optional[dict[str, bool]] = None,
 ) -> Optional[str]:
     """The extractive fallback title, if it passes the disclosure gate."""
-    fallback = get_extractive_fallback_title(
-        user_signals, context_text, case, max_words, sanitizer=sanitizer
+    fallback = await in_redaction_pool(
+        partial(
+            get_extractive_fallback_title,
+            user_signals,
+            context_text,
+            case,
+            max_words,
+            sanitizer=sanitizer,
+        )
     )
     if fallback and not await _passes_disclosure_gate(fallback, sanitizer, verdicts):
         logger.info(
@@ -919,9 +926,7 @@ def _extract_user_signals_from_context(context_text: str, sanitizer) -> str:
     # This ensures the threshold check considers total conversation depth,
     # not just the last message (which could be short like "thanks")
     if user_messages:
-        # Join all user messages with space separator
-        all_content = " ".join(user_messages)
-        return _scrub_title_source(all_content, sanitizer)
+        return _scrub_title_sources(user_messages, sanitizer)
 
     return ""
 
@@ -1012,7 +1017,7 @@ def _titleable_substance(case, user_signals: str, sanitizer) -> str:
             seen.add(key)
             unique.append(part)
 
-    return _scrub_title_source(" ".join(unique), sanitizer)
+    return _scrub_title_sources(unique, sanitizer)
 
 
 # The placeholder every case is born with when the caller supplies no title:
@@ -1105,8 +1110,13 @@ async def _generate_and_persist_title(
     # Both pass the title's source scrub (#1967): nothing a title is built
     # from, and nothing the LLM prompt is built from, carries a span the
     # sanitizer's regex patterns detect.
-    user_signals = _extract_user_signals_from_context(context_text, sanitizer)
-    user_message_content = _titleable_substance(case, user_signals, sanitizer)
+    # Off the event loop: a source is read far past what is kept of it.
+    user_signals = await in_redaction_pool(
+        _extract_user_signals_from_context, context_text, sanitizer
+    )
+    user_message_content = await in_redaction_pool(
+        _titleable_substance, case, user_signals, sanitizer
+    )
 
     # Extraction diagnostics. Lengths only, at DEBUG. This used to log 300 chars
     # of raw conversation and 200 of extracted substance at INFO — verbatim user
@@ -1133,7 +1143,9 @@ async def _generate_and_persist_title(
     # gate; see the constants block for why turn count is no longer one. An
     # empty substance refuses whatever the statement says: the prompt would
     # otherwise be built from the raw context (#3135).
-    has_problem_statement = _has_problem_statement(case, sanitizer)
+    has_problem_statement = await in_redaction_pool(
+        _has_problem_statement, case, sanitizer
+    )
     if not user_message_content or (
         not has_problem_statement
         and len(user_message_content) < MIN_CONTENT_LENGTH_FOR_TITLE
@@ -1620,7 +1632,11 @@ async def _generate_title_with_llm(
         # Simple, clear prompt focused on the task. The hint is user-typed
         # title source like any other (#1967): scrubbed before it reaches the
         # prompt, and through it any title the model writes.
-        hint = _scrub_title_source(hint, sanitizer) if hint else ""
+        hint = (
+            await in_redaction_pool(_scrub_title_source, hint, sanitizer)
+            if hint
+            else ""
+        )
         hint_text = f" {hint}" if hint else ""
         prompt = (
             f"Generate a concise, descriptive title (maximum {max_words} words) for this technical support conversation.\n\n"

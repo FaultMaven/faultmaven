@@ -61,6 +61,7 @@ from faultmaven.infrastructure.protection.tenant_turn_cap import (
     billing_subject_for,
 )
 from faultmaven.infrastructure.security.case_redaction import load_case_redaction
+from faultmaven.infrastructure.security.secrets.reading import turn_allowance
 from faultmaven.models.api_models import (
     IntentType,
     QueryIntent,
@@ -537,24 +538,25 @@ class InvestigationService:
             # Analysis. Any attachment disqualifies, not just a novel one: a
             # re-submission still belongs on the path that knows what to do
             # with a duplicate.
-            attachment_metadata, intent_type, oob_kind, result = (
-                await self._dispatch_turn(
-                    case=case,
-                    case_id=case_id,
-                    classification=classification,
-                    intent=intent,
-                    intent_type=intent_type,
-                    next_turn=next_turn,
-                    orientation_kind=orientation_kind,
-                    payload=payload,
-                    preprocess_results=preprocess_results,
-                    query=query,
-                    typed_message=typed_message,
-                    user_id=user_id,
-                    user_message_obj=user_message_obj,
-                    redaction_ctx=redaction_ctx,
+            with turn_allowance():
+                attachment_metadata, intent_type, oob_kind, result = (
+                    await self._dispatch_turn(
+                        case=case,
+                        case_id=case_id,
+                        classification=classification,
+                        intent=intent,
+                        intent_type=intent_type,
+                        next_turn=next_turn,
+                        orientation_kind=orientation_kind,
+                        payload=payload,
+                        preprocess_results=preprocess_results,
+                        query=query,
+                        typed_message=typed_message,
+                        user_id=user_id,
+                        user_message_obj=user_message_obj,
+                        redaction_ctx=redaction_ctx,
+                    )
                 )
-            )
             # Persisted when the turn's calls grew the registry, whichever
             # route the turn took (the engine also saves at its own turn end;
             # a save with nothing new writes nothing). Like the engine's, it

@@ -389,6 +389,18 @@ PROVIDER_CIRCUIT_OPEN = "PROVIDER_CIRCUIT_OPEN"
 TURN_BUDGET_EXHAUSTED = "TURN_BUDGET_EXHAUSTED"
 
 
+# Stable error_code for "a text was too costly to read for secrets within its
+# time limit, so it was withheld and nothing was sent"
+# (``RedactionLimitReached``). Terminal for that request: the same text meets the
+# limit again, and a shorter one does not. Not the AI provider's and not the
+# analyzer's (#654): nobody was called.
+REDACTION_LIMIT = "REDACTION_LIMIT"
+REDACTION_LIMIT_DETAIL = (
+    "This message is too large or too complex to check for passwords and other "
+    "secrets, so nothing was sent to the AI provider. Send a smaller part of it."
+)
+
+
 class LLMTurnBudgetSpent(Exception):
     """A routed call refused before any provider was called: the turn's
     spendable budget is spent (#2983).

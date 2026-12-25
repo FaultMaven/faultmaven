@@ -7,6 +7,9 @@ import time
 import pytest
 
 from faultmaven.infrastructure.security.secrets import engine, reading
+from faultmaven.modules.knowledge.domain.services.preparation import (
+    redact_sensitive_content,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
@@ -90,3 +93,19 @@ def test_splice_writes_a_mark_for_each_span():
         text, reading.read(text).spans, lambda s, v: f"<{s.type}:{len(v)}>"
     )
     assert got.startswith("a password=<PASSWORD:") and "token=<TOKEN:" in got
+
+
+def test_the_report_counts_by_type_and_says_where_the_first_was_found():
+    text = (
+        "Setup:\n```\nexport DB_PASSWORD=hunter2\npassword=hunter3\n```\n"
+        "Once the service has restarted cleanly after all of that, connect with "
+        "token=abc123def."
+    )
+    document, report = redact_sensitive_content(text)
+    assert [(e["type"], e["count"], e["context"]) for e in report["redactions"]] == [
+        ("password", 2, "Found in code blocks"),
+        ("token", 1, "Found in text content"),
+    ]
+    assert report["total_redacted"] == 3
+    assert "hunter2" not in document and "hunter3" not in document
+    assert "abc123def" not in document

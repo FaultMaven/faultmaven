@@ -107,7 +107,6 @@ def mock_services():
     # Mock Sanitizer
     sanitizer = Mock()
     sanitizer.sanitize = AsyncMock(return_value="Sanitized content")
-    sanitizer.is_sensitive = Mock(return_value=False)
     services["sanitizer"] = sanitizer
 
     # Mock Tracer

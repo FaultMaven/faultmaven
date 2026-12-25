@@ -1347,6 +1347,12 @@ async def get_env_config_status(
             ),
         )
 
+        # Whether redaction has read every text it was given: past a limit it
+        # withholds what it did not read.
+        from faultmaven.api.dependencies import redaction_limits_status
+
+        features["redaction_within_limits"] = redaction_limits_status()
+
         # Whether a revocation survives a restart HERE (#828). Read off the
         # store this process actually resolved, not off DEPLOYMENT_MODE: the
         # composition root is what decides, and an operator cannot see which

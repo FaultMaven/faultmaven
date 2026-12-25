@@ -280,6 +280,34 @@ async def llm_usage_report(**kwargs: Any) -> dict:
     return await read_usage_report(**kwargs)
 
 
+def redaction_limits_status() -> FeatureStatus:
+    """``features["redaction_within_limits"]``: has redaction, in this process,
+    read every text it was given whole?"""
+    from faultmaven.infrastructure.security.redaction_limits import limit_counts
+
+    met = limit_counts()
+    return FeatureStatus(
+        enabled=not met,
+        description=(
+            "Redaction has read every text whole since this process started."
+            if not met
+            else "Redaction met a limit and withheld text unread since this "
+            "process started: "
+            + ", ".join(
+                f"{consumer} {limit} {count}"
+                for (consumer, limit), count in sorted(met.items())
+            )
+            + "."
+        ),
+        config_hint=(
+            "Counts of the replica that served this request. `cap` withholds "
+            "the records past a text's cap; `deadline` and `turn` a whole "
+            "text, which refuses the message or document it was in. No "
+            "variable moves a limit: send smaller texts."
+        ),
+    )
+
+
 async def llm_usage_metering_status() -> FeatureStatus:
     """``features["llm_usage_metering"]``: is LLM spend being persisted (#1764)?
 

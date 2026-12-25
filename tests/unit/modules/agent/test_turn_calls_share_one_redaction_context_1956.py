@@ -451,7 +451,7 @@ class _FakeSanitizer:
                 text = text.replace(value, placeholder)
         return text
 
-    def apply_regex_redaction(self, text, registry):
+    def redact_secrets(self, text, registry, keep=None):
         """The in-process half finds none of these values: they stand for
         analyzer entities, so the case title's source scrub (#1967) leaves
         them to the case pass these tests are about."""
