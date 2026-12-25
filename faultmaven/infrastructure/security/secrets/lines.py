@@ -144,6 +144,8 @@ _ESCAPED_QUOTED = re.compile(r'\\"(?:[^"\\\n]|\\[^"\n])*+\\"')
 #: What a string inside another, both quoted alike, starts with.
 _NESTED = re.compile(r"[\w$!@#%^*~\[{\\\-]")
 #: The shapes whose span is a URL's password (``shapes.py``).
+#: What a string opens with, never the empty text at a line's end.
+QUOTE_PAIR = ('"', "'")
 URL_TYPES = frozenset(("DATABASE_URL", "CREDENTIAL_URL"))
 #: A run of one quote, and what stands before one that opens a string.
 _QUOTE_RUN = re.compile(r"""(["'])\1*+""")
@@ -1722,6 +1724,9 @@ class Lines:
         text = self.text
         v = p.value_start
         c = text[v] if v < b else ""
+        if c in "brufBRUF" and text[v + 1 : v + 2] in QUOTE_PAIR and not p.query:
+            v += 1  # Python's `b'…'`: the string is the value
+            c = text[v]
         if c not in code.WORD:  # what a sign starts
             # A YAML node property (`password: !!str v`) only after a `:`: after
             # `=` or in a query, `!Winter2026` is the value.
@@ -2126,16 +2131,10 @@ class Lines:
             return
         value = text[a:b]
         memo = len(value) <= EXEMPT_MEMO_LENGTH
-        asked = value, info.path_guard, info.count, info.stored, info.look
+        asked = value, info
         said = self._exempt.get(asked) if memo else None
         if said is None:
-            said = values.exempt(
-                value,
-                path_guard=info.path_guard,
-                count=info.count,
-                stored=info.stored,
-                look=info.look,
-            )
+            said = values.exempt(value, info)
             if memo and len(self._exempt) < MEMO_LINES:
                 self._exempt[asked] = said
         if said:

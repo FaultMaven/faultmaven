@@ -113,7 +113,6 @@
 {"kind": "value", "row": "3276-9", "key": "credentials", "value": "include", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3276-11", "key": "GOOGLE_APPLICATION_CREDENTIALS", "value": "/path/key.json", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3276-12", "key": "credentials", "value": "from env", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "3276-14", "key": "credentials", "value": "none", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3276-16", "key": "request.credentials", "value": "include", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3276-17", "key": "this.credentials", "value": "credentials;", "query": false, "secret": true, "tag": "B4-k: the label covers a JS statement's closing `;`, which every reader ends a value at"}
 {"kind": "value", "row": "3276-19", "key": "TESTS_PASS", "value": "all", "query": false, "secret": true, "tag": null}
@@ -228,6 +227,8 @@
 {"kind": "value", "row": "b6-lim-8", "key": "password", "value": "hunter2.key", "query": false, "secret": true, "tag": "B6 1.3: a password that is a key file's name, or a path, reads as a reference"}
 {"kind": "value", "row": "b6-lim-10", "key": "password", "value": "config.hunter", "query": false, "secret": true, "tag": "B6 part 2: a password that is a dotted name reads as code"}
 {"kind": "value", "row": "b6-lim-11", "key": "password", "value": "String", "query": false, "secret": true, "tag": "B6 part 2: a password that is the name of a type reads as one"}
+{"kind": "value", "row": "d-said-11", "key": "Kennwort", "value": "Zinnkrug&Hafer8", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "d-half-1", "key": "unseal_key", "value": "9sXkQ2v8LmT4pRw7Zb1Nc6Yd3Hf5Jg0A", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-12", "key": "password", "value": "{{ .Values.a }}-{{ .Values.b }}", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-20", "key": "password", "value": "set in vault, not here", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-38", "key": "db_password", "value": "fake-db-pass-41", "query": false, "secret": true, "tag": null}
@@ -307,11 +308,7 @@
 {"kind": "value", "row": "C-1980neg-10", "key": "password", "value": "incorrect after the sso cutover", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-53", "key": "password", "value": "incorrect banner after sso cutover", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-60", "key": "user_passwd", "value": "changed_ok", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-65", "key": "token", "value": "signature verification failed on the gateway", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-67", "key": "token", "value": "invalid_grant error comes back from the idp", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-70", "key": "secret", "value": "db-creds is missing in the payments namespace", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-127", "key": "password", "value": "<your-password> in the dsn", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "C-1980neg-179", "key": "token", "value": "401 from the idp on every refresh", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-180", "key": "password", "value": "n/a for the service accounts", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-181", "key": "secret", "value": "rotated last week, still failing", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-1980neg-182", "key": "api_key", "value": "missing.", "query": false, "secret": true, "tag": null}

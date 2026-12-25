@@ -66,15 +66,25 @@ WORDS: dict[str, str] = {
     "credentials": "SECRET",
     "passwords": "PASSWORD",
     "pwd": "PASSWORD",
+    # German and Dutch glue theirs too (`Datenbankpasswort`).
+    "passwort": "PASSWORD",
+    "kennwort": "PASSWORD",
+    "wachtwoord": "PASSWORD",
 }
 #: Secret words read only as a whole word: glued, each is another word's end
 #: (`bypass`, `compass`).
 WEAK: dict[str, str] = {
     "pass": "PASSWORD",
     "pw": "PASSWORD",
+    "senha": "PASSWORD",
+    "contrasena": "PASSWORD",
+    "contrase": "PASSWORD",  # `contraseña`, split at its `ñ`
     "psk": "SECRET",
     "preshared": "SECRET",
 }
+#: Those of another language: with blanks, what follows one is most often a
+#: sentence's (`no pueden restablecer la contraseña: el correo llega, pero …`).
+FOREIGN = frozenset("passwort kennwort wachtwoord senha contrasena contrase".split())
 #: Two words that name a secret together, by the second; the first alone
 #: names none (`api`, `access`), and the second alone none either (`key`).
 PAIRS: dict[tuple[str, str], str] = {
@@ -93,6 +103,7 @@ PAIRS: dict[tuple[str, str], str] = {
 QUALIFIERS = frozenset("""
     app application routing integration license master consumer client auth
     account storage shared hmac subscription preshared
+    unseal recovery deploy
     """.split())
 #: Glued spellings of a pair, read as the pair: main's whole tokens.
 GLUED_PAIRS: dict[str, str] = {
@@ -112,11 +123,12 @@ DESCRIPTORS = frozenset("""
     hasher algorithm rounds iterations
     encryption
     timeout lifetime duration seconds secs minutes mins hours days ms millis
-    at date time timestamp age
+    at last date time timestamp age
     index prefix
     backend provider
     field column pattern re regex separator separators
     required enabled expired invalid failed missing
+    scanned
     identity
     """.split())
 #: The headers whose name alone names a credential, whatever the value looks
@@ -195,6 +207,9 @@ BASIC = "auth"
 PATH_GUARDED = frozenset({"pwd", "oldpwd"})
 #: The Vault AppRole secret id is a credential, though `id` is a descriptor.
 SECRET_ID = ("secret", "id")
+#: A key with more words than this after its secret word is a sentence's part
+#: (`a static password is in at least four places: …`).
+SENTENCE_WORDS = 5
 #: The characters of a segment read: a longer segment is read by its last
 #: ``MAX_KEY`` characters, where its secret word stands.
 MAX_KEY = 120
@@ -212,13 +227,15 @@ class Key:
     is a working directory when it is a path (``path_guard``) or a count
     when it is a number of up to ``count`` digits, or an entry's name in a store when it is
     a path of names (``stored``). ``look``: what a value must be to be one
-    (``values.LOOKS``), under a key that says only half."""
+    (``values.LOOKS``), under a key that says only half; ``named``: the key is
+    `secret` alone, whose value may be a path of names."""
 
     type: str
     path_guard: bool = False
     count: int = 0
     stored: bool = False
     look: str = ""
+    named: bool = False
 
 
 def rebuild() -> None:
@@ -397,6 +414,8 @@ def _key_info(key: str, query: bool) -> Key | None:
         if word == "pass" and nginx:
             return None
         after = ws[i + 1 :]
+        if len(after) > SENTENCE_WORDS and " " in last:
+            return None
         if any(w in DESCRIPTORS for w in after[:-1] if w != LAST_ONLY):
             return None
         if after and after[-1] in DESCRIPTORS:
@@ -411,8 +430,15 @@ def _key_info(key: str, query: bool) -> Key | None:
                 if i and word == "token" and ws[i - 1] in COUNTED
                 else PASSED_DIGITS if ws == ["pass"] else 0
             ),
+            named=ws == ["secret"],
             look=(
-                "opaque" if (kind, word) == ("API_KEY", "key") and _half(ws, i) else ""
+                "word"
+                if word in FOREIGN
+                else (
+                    "opaque"
+                    if (kind, word) == ("API_KEY", "key") and _half(ws, i)
+                    else ""
+                )
             ),
         )
     return None

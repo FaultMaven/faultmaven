@@ -652,11 +652,7 @@ class Judge:
         given = content[i:j]
         if given.startswith("$") and "[" not in given:
             given = given.rstrip("]")  # `[mysql, -p$(cat /x)]`: the list's
-        if values.exempt(
-            given,
-            stored=info is not None and info.stored,
-            look=info.look if info is not None else "",
-        ):
+        if values.exempt(given, info):
             return None
         if self.ports and _PORTS.fullmatch(content, i, j):
             return None

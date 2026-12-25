@@ -3,8 +3,12 @@ B6). Each form is closed: a fixed word order, or a fixed place on the line,
 and what stands in it is judged by the value rule as any value is.
 
 - Said in a sentence (``SAID``): `the token was X`, `secret "X"`, `password
-  changed to "X"`. In quotes it is read unless it is a name
-  (``values.is_name``); bare, only when it is opaque (``values.opaque``). A
+  changed to "X"`, `the password for app is "X"`. In quotes it is read unless it
+  is a name (``values.is_name``); bare, only when it is opaque
+  (``values.opaque``), or, after a word for a password, when it is composed as
+  one (``values.composed``): right after the word (`user app, password X.`) only
+  where the clause ends with it. German, Dutch, French, Spanish and Portuguese
+  say a password with their own word. A
   `key` is one only as `the key` or by a word before it (`encryption key`,
   never `cache key`).
 - In a cookie (``cookies``): `Cookie:`, `Set-Cookie:`, `cookie="…"`, curl's
@@ -32,7 +36,11 @@ Found = tuple[int, int, str]
 #: What a line must hold, besides the key rule's words, for a form to stand on
 #: it: searched for as every trigger is.
 QUERIES = ("sig=", "signature=")  # a URL's, that no key word names
-TRIGGERS = ("cookie", "snmp-server community", " on >", ":5432:", ":*:", *QUERIES)
+TRIGGERS = (
+    *("kennwort", "wachtwoord", "contrase", "senha"),
+    *("cookie", "snmp-server community", " on >", ":5432:", ":*:"),
+    *QUERIES,
+)
 
 #: The words a sentence calls a secret by, and the type each says. One
 #: expression a word: it starts with the word, so the text is searched for that
@@ -43,26 +51,69 @@ SAID: dict[str, str] = {
     "passphrase": "PASSWORD",
     "passcode": "PASSWORD",
     "pwd": "PASSWORD",
+    "pw": "PASSWORD",
+    "passwort": "PASSWORD",
+    "kennwort": "PASSWORD",
+    "wachtwoord": "PASSWORD",
+    "mot de passe": "PASSWORD",
+    "contraseña": "PASSWORD",
+    "senha": "PASSWORD",
     "token": "TOKEN",
     "secret": "SECRET",
     "credential": "SECRET",
     "key": "SECRET",
 }
-_SAID = {
-    w: re.compile(
-        w
-        + ("(?<![a-z]key)" if w == "key" else "")
-        + ("" if w == "token" else r"(?:s(?!\w))?+")
-        + r"(?:[\"'`](?=[ \t]++(?:is|was|to|now)[ \t]))?+"
-        r"(?P<did>[ \t]++(?:changed|set|reset|updated|rotated)(?=[ \t]))?+"
-        r"(?P<links>(?:[ \t]++(?:is|was|to|now|value|from)(?=[ \t])){0,3}+)[ \t]++"
-        r"(?=[\"'`]|[\w+/=.~%\-]{20})"
-    )
-    for w in SAID
+#: What opens a quoted value, and what closes it.
+_QUOTES = {'"': '"', "'": "'", "`": "`", "“": "”", "‘": "’", "«": "»", "„": "“”"}
+_OPENS = "[" + "".join(_QUOTES) + "]"
+#: The words of another language, and how it says `is`.
+FOREIGN = {
+    "passwort": "ist|lautet|war",
+    "kennwort": "ist|lautet|war",
+    "wachtwoord": "is|was",
+    "mot de passe": "est|était",
+    "contraseña": "es|era",
+    "senha": "é|era",
 }
+#: The words a bare value may follow that is shorter than an opaque one.
+_SHORT = frozenset(w for w, kind in SAID.items() if kind == "PASSWORD")
+
+
+def _sentence(w: str) -> str:
+    links = "is|was|to|now|value|from"
+    said = w
+    if w == "key":
+        said += r"(?<![a-z]key)(?:[ \t]\d{1,2}+:)?+"  # `Unseal Key 1: X`
+    elif w == "pw" or w in FOREIGN:
+        # The word first: a search goes to it, not to every place.
+        said = rf"{w}(?<![^\W_]{w})(?!\w)"
+    if w in FOREIGN:
+        links = FOREIGN[w]
+        said += r"(?:[ \t]?:)?+"
+    elif w != "token":
+        said += r"(?:s(?!\w))?+"
+    return (
+        said + r"(?:[\"'`](?=[ \t]++(?:is|was|to|now)[ \t]))?+"
+        r"(?:[ \t]++(?:for|of|on)(?:[ \t]++[\w.@\\\-]++){1,5}?(?=[ \t]++(?:is|was)[ \t]))?+"
+        r"(?:[ \t]++(?:was|is)(?=[ \t]++(?:changed|set|reset|updated|rotated)[ \t]))?+"
+        r"(?P<did>[ \t]++(?:changed|set|reset|updated|rotated)(?=[ \t]))?+"
+        rf"(?P<links>(?:[ \t]++(?:{links})(?=[ \t])){{0,3}}+)[ \t]++"
+        rf"(?={_OPENS}|" + (r"\S{6})" if w in _SHORT else r"[\w+/=.~%\-]{20})")
+    )
+
+
+_SAID = {w: re.compile(_sentence(w)) for w in SAID}
 #: What can stand after the word in one of them: a blank, a quote, its plural.
-_AFTER = frozenset(" \t\"'`s")
-_QUOTED = {q: re.compile(rf"{q}([^{q}\n]{{1,256}}+){q}(?![\w=:])") for q in "\"'`"}
+_AFTER = frozenset(" \t\"'`s:")
+_QUOTED = {
+    q: re.compile(rf"{q}[ \u00a0]?([^{q}{end}\n]{{1,256}}+)[{end}](?![\w=:])")
+    for q, end in _QUOTES.items()
+}
+#: A value of a sentence, bare, and the end of the clause it stands in.
+_BARE_SHORT = re.compile(r"[^\s\"'`,;“”«»()<>]{6,64}+(?=[\s,;)]|$)")
+_CLAUSE_END = re.compile(
+    r"[.!?:]?+[ \t\r]*+$|[.!?:]?(?:[,;)]|[ \t]++(?:[-–—(|]|and |but ))|[.!?:][ \t]"
+)
 _BARE = re.compile(r"[\w+/=.~%\-]{20,512}+(?=[,;:!?)]?(?:\s|$)|[\"'])")
 #: What a rotation calls a secret by, when it shows the secret itself.
 _ROTATED = re.compile(r"(?<!\w)(?:old|new)[ \t]\Z")
@@ -155,6 +206,11 @@ _KEYSTORE = re.compile(
 )
 
 
+#: The trigger each word of ``SAID`` holds.
+_STEMS = {w: "pass" if "pass" in w else w for w in SAID}
+_STEMS |= {"pw": "pw", "pwd": "pw", "contraseña": "contrase"}
+
+
 class Standing:
     """Which forms can stand on a line of a text (``low``: lower-cased), by the
     words none stands without: asked once a text, so a line is searched only
@@ -181,7 +237,7 @@ class Standing:
         if " " in blank:  # else one word: a pair's, or a call
             # Its expression, tried over the whole text: none crosses a line.
             for word in SAID:
-                stem = "pass" if word[:4] == "pass" else "pw" if word == "pwd" else word
+                stem = _STEMS[word]
                 if has(stem) and _SAID[word].search(low):
                     self.said.append(word)
             #: A directive (``DIRECTIVES``), or `ENV`: its first word, and a blank.
@@ -411,6 +467,8 @@ def _said(
         if m is None:
             return None
         got = m.group(1)
+        if values.STANDS.fullmatch(got) is not None:
+            return None
         if kind == "PASSWORD":
             if not linked and values.is_name(got):
                 return None
@@ -421,12 +479,20 @@ def _said(
             return None
         return m.span(1)
     m = _BARE.match(text, at, b)
-    if m is None:
+    if m is not None:
+        x, y = m.span()
+        while y > x and text[y - 1] == ".":
+            y -= 1
+        if values.opaque(text[x:y]) and not values.STANDS.fullmatch(text, x, y):
+            return x, y
+    if kind != "PASSWORD" or (m := _BARE_SHORT.match(text, at, b)) is None:
         return None
     x, y = m.span()
-    while y > x and text[y - 1] == ".":
+    while text[y - 1] in ".:?" or text[y - 1] == "!" and not linked:
         y -= 1
-    return (x, y) if values.opaque(text[x:y]) else None
+    if not linked and _CLAUSE_END.match(text, y, b) is None:
+        return None
+    return (x, y) if values.composed(text[x:y]) else None
 
 
 def cookies(
