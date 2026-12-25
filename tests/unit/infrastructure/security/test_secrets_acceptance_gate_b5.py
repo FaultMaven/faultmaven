@@ -73,6 +73,8 @@ FAILING_LIMITS: frozenset[str] = frozenset(
         "b6-lim-1",
         "c-aws-bare-1",
         "c-body-lim-1",
+        "c-body-lim-2",
+        "c-body-lim-3",
         "c-pair-lim-1",
         "b6-lim-10",
         "b6-lim-11",

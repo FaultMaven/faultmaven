@@ -142,7 +142,7 @@ The sanitizer has two detection stages, both configurable through `ProtectionSet
 *Named limits of the finder.* `password=hunter2 10.0.0.5` hides both as one span, since an unquoted value may run to its line's end, and so does a sentence after `password=x`. `curl -u admin:10.0.0.5` hides nothing in a document. A database URL's user stays in clear.
 
 - On a command line a value runs to its word's end, an operator glued inside it included (`-pTr0ub4dor&3`, since `ps` and a log print a quoted password bare), and the command named after the operator is read too. A `name=` after the operator is a pair of its own and stays in clear.
-- In a URL's query a value ends at `#`; in a form's body it does not.
+- In a URL's query a value ends at `#`; in a form's body it does not, though what is written as a tag (`<b>`) ends it there too.
 - A command substitution or a template is a reference, whatever it holds (`password: "$(echo x9)"`).
 - Sealed text (sops, Ansible Vault, `{cipher}`, sealed secrets, jasypt's `ENC(…)`) is made to be stored in the open and stays in clear.
 - A client name glued to an address that is glued to another needs a second reading (`…:5510.0.0.5mysql -px`): titles are read until nothing changes, other text once.
