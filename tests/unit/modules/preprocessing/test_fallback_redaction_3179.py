@@ -22,6 +22,9 @@ import pytest
 
 from faultmaven.container.providers.infrastructure import create_extractors
 from faultmaven.infrastructure import worker_process
+from faultmaven.infrastructure.security.secrets import reading
+from faultmaven.infrastructure.security.secrets.engine import Reading, Span
+from faultmaven.infrastructure.security.secrets.reading import WINDOW_CHARS
 from faultmaven.models.api import ClassificationResult, DataType
 from faultmaven.modules.preprocessing import preprocessing_service as ps
 from faultmaven.modules.preprocessing.classifier import DataClassifier
@@ -32,7 +35,6 @@ from faultmaven.modules.preprocessing.extractors import (
 )
 from faultmaven.modules.preprocessing.extractors.utils import (
     MAX_STORED_EXTRACT_CHARS,
-    REDACTION_MARGIN,
     WITHHELD,
     cut_to_budget,
     kept_upload,
@@ -296,7 +298,7 @@ class TestEveryConfigRouteRedacts:
     ):
         """A failed redaction withholds the preview; the notice is not
         headed as the first of the upload's lines (#3422)."""
-        monkeypatch.setattr(utils, "find_redaction_spans", None)  # not callable
+        monkeypatch.setattr(utils.engine, "read", None)  # not callable
         content = "".join(f"key{i}: v{i}\n" for i in range(250))
 
         result = await _service(_Uncertain()).classify_and_extract(
@@ -310,10 +312,10 @@ class TestEveryConfigRouteRedacts:
 
     @pytest.mark.parametrize("route", ["unparsed", "timeout", "busy", "error"])
     async def test_a_failed_redaction_withholds_the_content(self, route, monkeypatch):
-        def broken(text, patterns):
+        def broken(text, **kwargs):
             raise RuntimeError(text)
 
-        monkeypatch.setattr(utils, "find_redaction_spans", broken)
+        monkeypatch.setattr(utils.engine, "read", broken)
         extraction = await _route(
             route, StructuredConfigExtractor(), REPEATED_KEY_YAML, monkeypatch
         )
@@ -324,7 +326,7 @@ class TestEveryConfigRouteRedacts:
         assert TOKEN not in json.dumps(metadata)
 
     async def test_a_failed_redaction_withholds_a_small_config(self, monkeypatch):
-        monkeypatch.setattr(utils, "find_redaction_spans", None)  # not callable
+        monkeypatch.setattr(utils.engine, "read", None)  # not callable
 
         index, _, metadata = await _passthrough(
             UNIT, override=DataType.STRUCTURED_CONFIG
@@ -356,6 +358,37 @@ def _pem(size: int, prefix: str = "", suffix: str = "") -> tuple[str, str]:
     )
 
 
+def _secrets(size: int) -> tuple[list[dict], list[str]]:
+    """Kubernetes Secrets of some ``size`` characters as YAML, each with a value
+    under a name that says nothing, and those values."""
+    items, values = [], []
+    for i in range(size // 410):
+        value = _blob(240)
+        values.append(value)
+        meta = {"name": f"s{i}", "namespace": "shop"}
+        data = {"ca.bundle": value}
+        items.append(
+            {"apiVersion": "v1", "data": data, "kind": "Secret", "metadata": meta}
+            | {"type": "Opaque", "immutable": False, "note": "x" * 40}
+        )
+    return items, values
+
+
+def _yaml(item: dict, indent: str = "") -> str:
+    lines = []
+    for key, value in item.items():
+        if isinstance(value, dict):
+            lines += [f"{key}:", *(f"  {k}: {v}" for k, v in value.items())]
+        else:
+            lines.append(f"{key}: {json.dumps(value)}")
+    return "".join(f"{indent}{line}\n" for line in lines)
+
+
+def _yaml_list(items: list[dict]) -> str:
+    listed = "".join("- " + _yaml(item, "  ")[2:] for item in items)
+    return f"apiVersion: v1\nitems:\n{listed}kind: List\n"
+
+
 def _relabel(pem: tuple[str, str], begin: str, end: str) -> tuple[str, str]:
     """``pem`` with its armour lines written ``-----<begin>-----`` and ``-----<end>-----``."""
     text = (
@@ -380,7 +413,7 @@ def _across(block: str, edge: str, size: int = SIZE) -> str:
     """``size`` characters of config with ``block``'s middle on the cut."""
     head, tail = utils._kept_ranges(size, MAX_STORED_EXTRACT_CHARS)
     at = head if edge == "head" else size - tail
-    before = _lines(at - len(block) // 2)
+    before = _lines(at - len(block) // 2)[:-1] + "\n"
     return before + block + _lines(size - len(before) - len(block))
 
 
@@ -423,13 +456,14 @@ def _edge_cases():
 
 
 class TestTheCut:
+    @pytest.mark.parametrize("size", [SIZE, 5_000_000])
     @pytest.mark.parametrize("edge", ["head", "tail"])
     @pytest.mark.parametrize("case", list(_edge_cases()))
-    def test_a_secret_across_a_cut_is_redacted_on_the_kept_side(self, case, edge):
+    def test_a_secret_across_a_cut_is_redacted_on_the_kept_side(self, case, edge, size):
         block, secret = _edge_cases()[case]
 
         stored, redacted = kept_upload(
-            _across(block, edge), MAX_STORED_EXTRACT_CHARS, redact=True
+            _across(block, edge, size), MAX_STORED_EXTRACT_CHARS, redact=True
         )
 
         assert redacted >= 1
@@ -441,69 +475,119 @@ class TestTheCut:
         else:
             assert last.startswith("[REDACTED]")
 
-    @pytest.mark.parametrize("edge", ["head", "tail"])
-    def test_one_scan_redacts_a_token_across_a_cut(self, edge):
-        """Within ``max_chars + 2 * REDACTION_MARGIN`` the grammar reads it all."""
-        text = _across(
-            f"github_token: {TOKEN}\n", edge, MAX_STORED_EXTRACT_CHARS + 9_000
-        )
-
-        stored, redacted = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
-
-        assert redacted == 1
-        assert not _shown(stored, TOKEN) and TOKEN[-8:] not in stored
-
-    def test_a_key_the_tail_window_cuts_off_still_redacts_its_value(self):
-        """The window starts after ``api_token:``: the grammar sees no key,
-        and the value's line starts before the window."""
-        window = SIZE - TAIL - REDACTION_MARGIN
-        before = _lines(window - len("api_token:"))
-        value = _blob(REDACTION_MARGIN + 200)
-        text = before + "api_token: " + value + "\n"
-        text += _lines(SIZE - len(text))
+    def test_a_value_longer_than_the_tail_window_is_redacted(self):
+        """Its key is not read: nothing but the value is, from the window on."""
+        value = _blob(WINDOW_CHARS + 100_000)
+        text = _lines(2 * WINDOW_CHARS) + "api_token: " + value + "\nlast: line\n"
 
         stored, _ = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
 
         assert not _shown(stored, value)
+        assert stored.endswith("[REDACTED]\nlast: line\n")
 
-    def test_a_next_line_value_whose_key_line_the_window_cuts_is_redacted(self):
-        """``password=`` starts before the tail window; its value, on the
-        next line, crosses the cut."""
-        window = SIZE - TAIL - REDACTION_MARGIN
-        value = _blob(REDACTION_MARGIN + 200)
-        text = _lines(window - 3) + "password=\n" + value + "\n"
-        text += _lines(SIZE - len(text))
+    @pytest.mark.parametrize("size", [400_000, 2_600_000, 9_000_000])
+    @pytest.mark.parametrize(
+        "layout", ["json", "json-cut", "json-line", "yaml", "documents"]
+    )
+    def test_a_long_list_of_secrets_is_redacted_at_both_ends(self, layout, size):
+        """A value a Secret's `kind` alone makes one, however far the list's
+        start is from the kept tail."""
+        items, values = _secrets(size)
+        listed = {"apiVersion": "v1", "items": items, "kind": "List"}
+        text = {
+            "json": lambda: json.dumps(listed, indent=4),
+            "json-cut": lambda: json.dumps(listed, indent=4)[:-1_000],
+            "json-line": lambda: json.dumps(listed),
+            "yaml": lambda: _yaml_list(items),
+            "documents": lambda: "---\n".join(map(_yaml, items)),
+        }[layout]()
+        assert len(text) > size
 
         stored, _ = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
 
-        assert not _shown(stored, value)
+        assert stored.count("[REDACTED]") > 40
+        shown = [value for value in values if value[:8] in stored]
+        # A list cut short loses its last item's `kind`: nothing says it is one.
+        assert shown == [] or layout == "json-cut" and shown == [values[-2]]
 
-    def test_the_grammar_reads_a_bounded_window_of_a_large_upload(self, monkeypatch):
+    @pytest.mark.parametrize("layout", ["json", "yaml", "documents"])
+    @pytest.mark.parametrize("end", ["first", "last"])
+    @pytest.mark.parametrize("parts", [1, 3])
+    def test_the_largest_secret_is_redacted_at_either_end(self, layout, end, parts):
+        """1 MiB of `data` is 1.4 million characters of base64, and its `kind`
+        comes after it (stage D review, F3)."""
+
+        def secret(name: str, sizes: list[int]) -> dict:
+            data = {f"f{i}.jks": _blob(n) for i, n in enumerate(sizes)}
+            return {
+                "apiVersion": "v1",
+                "data": data,
+                "kind": "Secret",
+                "metadata": {"name": name},
+            }
+
+        big = secret("big", [1_398_104 // parts // 4 * 4] * parts)
+        items = [secret(f"s{i}", [300_000]) for i in range(5)]
+        items = [big, *items] if end == "first" else [*items, big]
+        text = {
+            "json": lambda: json.dumps({"items": items, "kind": "List"}, indent=4),
+            "yaml": lambda: _yaml_list(items),
+            "documents": lambda: "---\n".join(map(_yaml, items)),
+        }[layout]()
+
+        stored, _ = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
+
+        assert max(map(len, stored.split())) < 200, "no run of base64 is left"
+        assert "[REDACTED]" in stored
+
+    def test_the_finder_reads_a_bounded_part_of_a_large_upload(self, monkeypatch):
         read: list[int] = []
-        real = utils.find_redaction_spans
+        real = utils.engine.read
 
-        def spy(text, patterns):
+        def spy(text, *args, **kwargs):
             read.append(len(text))
-            return real(text, patterns)
+            return real(text, *args, **kwargs)
 
-        monkeypatch.setattr(utils, "find_redaction_spans", spy)
-        text = f"password: {VALUE_A}\n" + _lines(4_000_000) + f"token: {TOKEN}\n"
+        monkeypatch.setattr(utils.engine, "read", spy)
+        text = f"password: {VALUE_A}\n" + _lines(9_000_000) + f"token: {TOKEN}\n"
 
         stored, redacted = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
 
-        assert read, "the grammar read the upload"
-        assert sum(read) <= MAX_STORED_EXTRACT_CHARS + 2 * REDACTION_MARGIN
+        assert read, "the finder read the upload"
+        assert sum(read) <= 3 * WINDOW_CHARS + 20
         assert VALUE_A not in stored and TOKEN not in stored
         assert redacted == 2
 
+    @pytest.mark.parametrize("limit", ["deadline", "cap"])
+    def test_a_limit_is_counted_and_only_a_time_limit_withholds_it_all(
+        self, limit, monkeypatch
+    ):
+        def read(text, *args, **kwargs):
+            end = Span(len(text) - 100, len(text), "WITHHELD")
+            return Reading([end], limit)
+
+        counted = []
+        monkeypatch.setattr(utils.engine, "read", read)
+        monkeypatch.setattr(utils, "count_limit", lambda *met: counted.append(met))
+
+        stored, redacted = kept_upload(
+            _lines(1_000), MAX_STORED_EXTRACT_CHARS, redact=True
+        )
+
+        assert counted == [("upload", limit)]
+        if limit == "cap":
+            assert (stored, redacted) == (_lines(1_000)[:900] + "[REDACTED]", 1)
+        else:
+            assert (stored, redacted) == (WITHHELD, None)
+
     @pytest.mark.parametrize("unit", ["pwd=a\n", "secret=x ", "password=a1\n"])
-    @pytest.mark.parametrize("size", [65_000, 400_000, 4_000_000])
+    @pytest.mark.parametrize("size", [65_000, 400_000])
     def test_redactions_longer_than_their_values_keep_the_budget_and_marker(
         self, unit, size
     ):
         """Redaction more than doubles the text: the most upload whose
         redaction fits is kept, with a marker counting what is omitted."""
-        text = (unit * (size // len(unit) + 1))[:size]
+        text = unit * (size // len(unit) + 1)
         value = unit.split("=")[1].strip()
 
         stored, redacted = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
@@ -516,7 +600,7 @@ class TestTheCut:
         assert f"={value}" not in kept
         assert kept.count("[REDACT") == kept.count("[REDACTED]")
         upload = len(kept) - (10 - len(value)) * kept.count("[REDACTED]")
-        assert int(count) == size - upload
+        assert int(count) == len(text) - upload
 
     def test_an_inflated_unparsed_preview_keeps_its_marker(self):
         preview = unparsed_preview("pwd=a\n" * 70_000, "why", redacted=True)
@@ -563,13 +647,13 @@ async def test_the_unparsed_reason_is_redacted(monkeypatch):
 
 @pytest.mark.parametrize("route", ["unparsed", "timeout", "busy", "error"])
 async def test_the_redaction_runs_off_the_event_loop(route, monkeypatch):
-    threads, real = [], utils.find_redaction_spans
+    threads, real = [], utils.engine.read
 
-    def spy(text, patterns):
+    def spy(text, *args, **kwargs):
         threads.append(threading.get_ident())
-        return real(text, patterns)
+        return real(text, *args, **kwargs)
 
-    monkeypatch.setattr(utils, "find_redaction_spans", spy)
+    monkeypatch.setattr(utils.engine, "read", spy)
     await _route(route, StructuredConfigExtractor(), REPEATED_KEY_YAML, monkeypatch)
     await _passthrough(UNIT, override=DataType.STRUCTURED_CONFIG)
 
@@ -595,3 +679,23 @@ async def test_a_cut_fallback_measures_the_upload_it_stands_for(monkeypatch):
     assert result.extraction_metadata["timeout_fallback"] is True
     assert len(result.structural_index) <= MAX_STORED_EXTRACT_CHARS
     assert result.compression_ratio == 1.0
+
+
+async def test_a_long_upload_is_redacted_on_threads_of_its_own(monkeypatch):
+    """Nor is it charged to the turn it came in: the turn's readings have all
+    of their time after it."""
+    names, real = [], utils.engine.read
+
+    def spy(text, *args, **kwargs):
+        names.append(threading.current_thread().name)
+        return real(text, *args, **kwargs)
+
+    monkeypatch.setattr(utils.engine, "read", spy)
+    content = REPEATED_KEY_YAML + _lines(250_000)
+    with reading.turn_allowance(0.0):
+        extraction = await _route(
+            "error", StructuredConfigExtractor(), content, monkeypatch
+        )
+
+    assert extraction.content != WITHHELD
+    assert names and names[0].startswith("upload-redaction")

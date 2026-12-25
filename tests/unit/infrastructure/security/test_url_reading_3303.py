@@ -2,7 +2,7 @@
 userinfo's last ``@``; the host stays in clear. ``URL_SEPARATORS`` states
 the separator once and is the shapes' triggers, so no reading depends on
 another URL in the text. The rows are #3303's census
-(``tests/eval/runbook_gate/rows_3303.py``); the doc states the rule once
+(``tests/unit/infrastructure/security/rows_3303.py``); the doc states the rule once
 (``case-scoped-pii-redaction.md`` §URLs).
 """
 
@@ -19,8 +19,8 @@ from faultmaven.infrastructure.security.secret_patterns import (
     find_redaction_spans,
     redact_spans,
 )
-from tests.eval.runbook_gate import rows_3303 as rows
 from tests.eval.secret_grammar.grammar_bar import fuzz
+from tests.unit.infrastructure.security import rows_3303 as rows
 from tests.unit.infrastructure.security.grammar_corpus import failing_shapes
 from tests.wallclock import assert_linear_growth
 
@@ -87,8 +87,7 @@ def test_a_port_reference_is_no_password(name, text):
 
 
 #: A slash password whose first segment ends at a host list's ``,``: unread,
-#: as on main (named in the doc's §URLs). Kept here, not in ``rows_3303``: a
-#: row added while the grammar changes is refused (``direction_fuzz.gate``).
+#: as on main (named in the doc's §URLs).
 COMMA_LIMITS = [
     "https://u:8080," + rows._PASS[:4] + "/" + rows._PASS[4:] + "@h",
     "https://u:," + rows._PASS[:4] + "/" + rows._PASS[4:] + "@h",

@@ -1775,7 +1775,7 @@ class _Walker:
                     src = text[item.start : item.end]
                     if src.isalnum() and self._with_property(item, info) is item:
                         # One word: no mark, quote, comment or join in it.
-                        if not values.exempt(src, count=info.count, look=info.look):
+                        if not values.exempt(src, info):
                             for a, b in runs(item.start, item.end):
                                 self.spans.append((a, b, info.type))
                         continue
@@ -1818,7 +1818,7 @@ class _Walker:
                 for a, b in got:
                     if marks.WRITTEN_RE.match(src, a + values.lead(src[a:b])):
                         continue  # R13
-                    if a < b and not values.exempt(src[a:b], look=info.look):
+                    if a < b and not values.exempt(src[a:b], info):
                         self.spans.append((node.start + a, node.start + b, info.type))
                 return
         end = node.end
@@ -1826,13 +1826,10 @@ class _Walker:
             if commands.JOIN.match(self.r.text, end - 1) is not None:
                 end -= 1  # it joins the next record: a delimiter (``lines``)
         at = values.lead(src)
-        if marks.WRITTEN_RE.match(src, at) is not None or values.exempt(
-            src,
-            path_guard=info.path_guard,
-            count=info.count,
-            stored=info.stored,
-            look=info.look,
-        ):
+        given = src
+        if info.look == "handed" and node.style in ("json", '"', "'"):
+            given = f'"{src}"'  # its quotes say it is a value
+        if marks.WRITTEN_RE.match(src, at) is not None or values.exempt(given, info):
             if src.startswith("$(", at):
                 # The command is no secret; what it is given may be one.
                 self.lend(node.start + at, node.end)

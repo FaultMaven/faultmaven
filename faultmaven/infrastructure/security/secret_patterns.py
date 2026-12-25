@@ -106,14 +106,9 @@ class RedactionPattern:
     It is the family's place in the table (``text_families``, from 1; 0 for
     none), so each added family is joined in turn, in table order (#3494).
 
-    ``prefix`` and ``parts`` state where a shape's credential lies in its
-    span, for the runbook gate (#3296 G2a), which judges only that part:
-    ``prefix`` is a fixed-prefix token's prefix (regex source, read
-    case-blind with every other one: ``TOKEN_PREFIX_RE``), its credential the
-    text after it; ``parts`` is a regex whose named groups, over the span with
-    its JSON escapes decoded, are the credential: ``user`` and ``password``
-    for a URL, ``portion`` otherwise. A span it does not read is judged
-    whole. Neither changes what is found or redacted.
+    ``prefix`` is a fixed-prefix token's prefix (regex source, read case-blind
+    with every other one: ``TOKEN_PREFIX_RE``): the runbook gate judges the text
+    after it.
 
     ``keyless`` marks a token-scope pattern, read on raw text without a key,
     so its triggers start no key and the swallowed view does not cut a value
@@ -132,7 +127,6 @@ class RedactionPattern:
     keyless: bool = False
     added: int = 0
     prefix: Optional[str] = None
-    parts: Optional["re.Pattern[str]"] = None
 
     #: The group whose span is replaced: ``secret`` when named, else the
     #: whole match. Derived from ``regex``'s source, once, so a deferred
@@ -152,9 +146,8 @@ class _Deferred:
     """An expression compiled at its first use, standing in for its
     ``re.Pattern`` (#3201). The suffix patterns cost about as much to compile
     as the rest of the keyed families, and the runbook gate's worker imports
-    this module within its start bound and never runs a keyed family
-    (``_SHAPE_PATTERNS``, ``runbook_validator.py``): at import they cost it
-    that start. Once compiled, its methods are the compiled expression's.
+    this module within its start bound and runs none of its patterns: at
+    import they cost it that start. Once compiled, its methods are the compiled expression's.
     Each joins ``_DEFERRED`` as it is made, so ``prepare`` compiles it."""
 
     def __init__(self, pattern: str, flags: int) -> None:
@@ -942,10 +935,6 @@ URL_SEPARATORS = ("://", ":\\/\\/", ":\\//")
 #: #3291): `CREDENTIAL_URL` reads past it, and the runbook gate's masking rule
 #: finds the raw match from it.
 URL_GLUE = "+.-"
-#: A URL span's credential (``RedactionPattern.parts``), its escapes decoded:
-#: after its first `//`, the userinfo to the last `@`, the user to its first
-#: `:` and the password after it (none without a `:`).
-_URL_PARTS = r"(?:.*?//)?(?P<user>[^:]*)(?::(?P<password>.*))?@(?!.*@)"
 _URL_SEPARATOR = "(?:" + "|".join(map(re.escape, URL_SEPARATORS)) + ")"
 _CREDENTIAL_SCHEMES = r"(?:postgres(?:ql)?|mysql|mariadb|mongodb|redis|rediss|amqps?)"
 #: A userinfo character: not `@` or a blank, and not where a separator starts,
@@ -1224,7 +1213,6 @@ def _pattern(
     keyless: bool = False,
     added: int = 0,
     prefix: Optional[str] = None,
-    parts: Optional[str] = None,
 ) -> RedactionPattern:
     return RedactionPattern(
         entity_type,
@@ -1238,7 +1226,6 @@ def _pattern(
         keyless,
         added,
         prefix,
-        re.compile(parts, re.DOTALL) if parts else None,
     )
 
 
@@ -1413,7 +1400,6 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         rf"{_CREDENTIAL_SCHEMES}(?:\+[A-Za-z0-9]+)?{_URL_SEPARATOR}" + URL_USERINFO,
         _I,
         URL_SEPARATORS,
-        parts=_URL_PARTS,
     ),
     # Any other URL that carries `user:password@`. (A former "docker registry
     # credentials" pattern `email@host.tld:token` was removed in #654 — it
@@ -1439,7 +1425,6 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         rf"(?:(?!{_URL_SEPARATOR})[^\s?#@])+@))",
         _I,
         URL_SEPARATORS,
-        parts=_URL_PARTS,
     ),
     # Provider tokens with a fixed prefix.
     _pattern(
@@ -1569,7 +1554,6 @@ SECRET_PATTERNS: Tuple[RedactionPattern, ...] = (
         _I,
         ("secret",),
         scope="text",
-        parts=r"[^=:]*[=:]\s*['\"]*(?P<portion>.*?)['\"]*\s*",
     ),
     # JWTs. (The former `[A-Za-z0-9-_=]` was a `9-_` RANGE, which also took
     # `:;<=>?@[\]^`.) A JWT glued to what precedes it is one, as on main
@@ -1756,37 +1740,6 @@ TOKEN_PREFIX_RE = re.compile(
     "|".join(dict.fromkeys(p.prefix for p in SECRET_PATTERNS if p.prefix)),
     re.IGNORECASE,
 )
-
-
-def _parts_by_type(
-    patterns: Sequence[RedactionPattern],
-) -> Dict[str, "re.Pattern[str]"]:
-    """Each type's one ``parts`` reading, for a span known only by its type (a
-    merged span's head). Refused where a type's patterns state two, or state
-    one on some patterns only: a span of one would be read by the other's.
-    Refused too where a reading's groups are not the ones the runbook gate
-    reads: a ``*_URL`` type's ``user`` and ``password``, another's ``portion``;
-    and where a ``*_URL`` type states none, since the gate reads every URL's
-    user and password."""
-    readings: Dict[str, Set[Any]] = {}
-    for pattern in patterns:
-        if pattern.parts is None and pattern.entity_type.endswith("_URL"):
-            raise ValueError(f"{pattern.entity_type}: a URL type states no parts")
-        if pattern.parts is not None:
-            groups = set(pattern.parts.groupindex)
-            url = pattern.entity_type.endswith("_URL")
-            if groups != ({"user", "password"} if url else {"portion"}):
-                raise ValueError(f"{pattern.entity_type}: parts groups {groups}")
-        readings.setdefault(pattern.entity_type, set()).add(pattern.parts)
-    for entity_type, stated in readings.items():
-        if len(stated) > 1:
-            raise ValueError(f"{entity_type}: its patterns state {len(stated)} parts")
-    return {t: next(iter(s)) for t, s in readings.items() if next(iter(s))}
-
-
-#: ``_parts_by_type`` of the secret set's shapes: a ``key <separator> value``
-#: family's span is never read by its type.
-SHAPE_PARTS = _parts_by_type(tuple(p for p in SECRET_PATTERNS if not p.names_a_value))
 
 #: The sanitizer's regex half: every secret, then the network identifiers.
 SANITIZER_PATTERNS: Tuple[RedactionPattern, ...] = (

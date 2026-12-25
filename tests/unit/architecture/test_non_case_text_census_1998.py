@@ -73,9 +73,10 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
         "response model's JSON schema, full or reduced after a refusal (#1770)",
     ),
     (_GENERATION, "StructuredOutputGenerator._redact_tool_result"): (
-        1,
-        "TOOL_RESULT_WITHHELD, a module constant in place of a result redaction "
-        "could not read in time",
+        2,
+        "TOOL_RESULT_WITHHELD and TOOL_RESULT_NOT_READ, module constants in "
+        "place of a result redaction could not read in time, or that waited too "
+        "long to be read",
     ),
     (_TEXT_BUDGET, "fixed_text_like"): (
         1,

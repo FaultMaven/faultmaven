@@ -1,8 +1,7 @@
 """A refused runbook's every security finding says what to do (#2391).
 
 Invariant: every error ``find_security_hazards`` returns ends with its remedy
-sentence, and its warnings carry none. The legacy-pattern credential and the
-three destructive commands carried none; the copy is the owner's ruling (a),
+sentence, and its warnings carry none; the copy is the owner's ruling (a),
 written here as literals so the tests pin it. Each route shows the finding:
 the upload and edit 422 ``detail``, verify-batch's per-draft ``error``.
 
@@ -41,17 +40,29 @@ from tests.unit.modules.knowledge.test_runbook_body_refused_not_rewritten_2012 i
 
 pytestmark = [pytest.mark.unit, pytest.mark.knowledge_base, pytest.mark.security]
 
-CREDENTIAL_REMEDY = "Replace it with a placeholder, and rotate the credential."
+CREDENTIAL_REMEDY = "and rotate the credential."
 DESTRUCTIVE_REMEDY = "Remove it, or replace it with a safe form."
-_CRED = "Security: Potential hardcoded {} (hardcoded credential). " + CREDENTIAL_REMEDY
+#: Each names the line the snippet stands on in ``_body_with``'s runbook.
+_CRED = (
+    "Security: hardcoded credential: {} on line "
+    + str(_body_with("")[1])
+    + " ({}). Replace it with a placeholder such as <{}>, "
+    + CREDENTIAL_REMEDY
+)
 _RM = "recursive force-remove of a root/top-level/home path (rm -rf)"
 
-#: ``(snippet, its one error)``. No shape pattern matches the legacy values.
+#: ``(snippet, its one error)``.
 KINDS = {
-    "password": ('password = "hunter2-prod"', _CRED.format("password")),
-    "api_key": ('api_key = "k3y-for-staging"', _CRED.format("API key")),
-    "secret": ('secret = "s3cret-sauce"', _CRED.format("secret")),
-    "token": ('token = "t0ken-of-trust"', _CRED.format("token")),
+    "password": (
+        'password = "hunter2-prod"',
+        _CRED.format("a password", "PASSWORD", "PASSWORD"),
+    ),
+    "api_key": (
+        'api_key = "k3y-for-staging"',
+        _CRED.format("an API key", "API_KEY", "API_KEY"),
+    ),
+    "secret": ('secret = "s3cret-sauce"', _CRED.format("a secret", "SECRET", "SECRET")),
+    "token": ('token = "t0ken-of-trust"', _CRED.format("a token", "TOKEN", "TOKEN")),
     "rm_rf": ("rm -rf /", f"Security: Dangerous command: {_RM}. {DESTRUCTIVE_REMEDY}"),
     "fork_bomb": (
         ":(){ :|:& };:",
@@ -66,7 +77,7 @@ KINDS = {
 _SHAPE = f"export AWS_ACCESS_KEY_ID={_AWS}"
 #: Either remedy, or the shape finding's own ("… such as <X>, and rotate …").
 _ENDS_WITH_A_REMEDY = re.compile(
-    r"(?:Replace it with a placeholder(?: such as \S+)?, and rotate the "
+    r"(?:Replace it with a placeholder such as \S+, and rotate the "
     r"credential\.|Remove it, or replace it with a safe form\.)$"
 )
 #: Two credential kinds and a command, through each route.

@@ -358,9 +358,11 @@ class TestDictKeySensitivity:
 
     def test_a_key_that_says_only_key_hides_a_random_token(self):
         token = "Zk9vQ2xw7RmT4pLsZk9vQ2xw7RmT4pLsaa1B"
-        named = "unseal_key recovery_key root_key deploy_key session_key ssh_key key"
-        for key in f"{named} dataKey key_material".split():
+        named = "root_key session_key ssh_key key dataKey key_material"
+        for key in named.split():
             assert DataSanitizer().sanitize({key: token}) == {key: "[KEY_REDACTED]"}
+        for key in ("unseal_key", "recovery_key", "deploy_key", "license_key"):
+            assert DataSanitizer().sanitize({key: token}) == {key: "[API_KEY_REDACTED]"}
         plain = {
             "key": "orders-signing",
             "primary_key": "id",

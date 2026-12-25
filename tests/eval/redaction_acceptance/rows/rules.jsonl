@@ -722,7 +722,6 @@
 {"kind": "value", "key": "password", "value": "$__file(hunter2)", "sql": false, "query": false, "secret": true, "form": "grafana", "why": "B6: the leak beside it", "tag": null}
 {"kind": "value", "key": "password", "value": "@Microsoft.KeyVault(SecretUri=https://v.vault.azure.net/secrets/db)", "sql": false, "query": false, "secret": false, "form": "azure", "why": "B6: an app setting's", "tag": null}
 {"kind": "value", "key": "password", "value": "@Microsoft24", "sql": false, "query": false, "secret": true, "form": "azure", "why": "B6: the leak beside it", "tag": null}
-{"kind": "value", "key": "password", "value": "ENC(G6N718UuyPE5bHyWKyuLQSm02auQPUtm)", "sql": false, "query": false, "secret": false, "form": "jasypt", "why": "B6: text sealed with a key kept elsewhere", "tag": null}
 {"kind": "value", "key": "password", "value": "ENC(hunter2)", "sql": false, "query": false, "secret": true, "form": "jasypt", "why": "B6: the leak beside it", "tag": null}
 {"kind": "value", "key": "password", "value": "ENC[AES256_GCM,data:Zm9v,iv:YmFy,tag:YmF6,type:str]", "sql": false, "query": false, "secret": false, "form": "sops", "why": "B6: text sealed with a key kept elsewhere", "tag": null}
 {"kind": "value", "key": "password", "value": "ENC[hunter2]", "sql": false, "query": false, "secret": true, "form": "sops", "why": "B6: the leak beside it", "tag": null}
@@ -744,3 +743,49 @@
 {"kind": "value", "key": "input_token", "value": "Zk9vQ2x4", "sql": false, "query": false, "secret": true, "form": "count", "why": "B6: no number", "tag": null}
 {"kind": "key", "key": "password_encryption", "type": null, "query": false, "source": ["b6"], "why": "B6 1.1: a descriptor: the key names something about the secret", "tag": null}
 {"kind": "key", "key": "password_at_rest", "type": "PASSWORD", "query": false, "source": ["b6"], "why": "B6 1.1: `at` describes only as the last word", "tag": null}
+{"kind": "key", "key": "PasswordLastSet", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: when it was set, unless the value can be one", "tag": null}
+{"kind": "value", "key": "PasswordLastSet", "value": "04/09/2026 21:14:07", "sql": false, "query": false, "secret": false, "form": "handed", "why": "D: a date", "tag": null}
+{"kind": "value", "key": "PasswordLastSet", "value": "Xk29pqzT", "sql": false, "query": false, "secret": true, "form": "handed", "why": "D: no date", "tag": null}
+{"kind": "key", "key": "static password is in at least four places", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: a sentence's part, unless the value can be one", "tag": null}
+{"kind": "value", "key": "static password is in at least four places", "value": "the wiki, the runbook", "sql": false, "query": false, "secret": false, "form": "handed", "why": "D: words", "tag": null}
+{"kind": "value", "key": "static password is in at least four places", "value": "Xk29pqzT", "sql": false, "query": false, "secret": true, "form": "handed", "why": "D: one word with a digit", "tag": null}
+{"kind": "key", "key": "password_a_b_c_d_e_f_g_h", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: the bound on words is a sentence's", "tag": null}
+{"kind": "key", "key": "Kennwort", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: password, in another language", "tag": null}
+{"kind": "key", "key": "Datenbankpasswort", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: password, in another language", "tag": null}
+{"kind": "key", "key": "wachtwoord", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: password, in another language", "tag": null}
+{"kind": "key", "key": "senha", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: password, in another language", "tag": null}
+{"kind": "key", "key": "contraseña", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: password, in another language", "tag": null}
+{"kind": "key", "key": "contrasena", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: password, in another language", "tag": null}
+{"kind": "value", "key": "contraseña", "value": "el correo llega, pero no abre", "sql": false, "query": false, "secret": false, "form": "word", "why": "D: a sentence goes on", "tag": null}
+{"kind": "value", "key": "contraseña", "value": "hunter2", "sql": false, "query": false, "secret": true, "form": "word", "why": "D: one word is the value", "tag": null}
+{"kind": "key", "key": "secrets_scanned", "type": null, "query": false, "source": ["d"], "why": "D: a descriptor: what was counted", "tag": null}
+{"kind": "key", "key": "Passwortablauf", "type": null, "query": false, "source": ["d"], "why": "D: glued before another word: its expiry", "tag": null}
+{"kind": "value", "key": "unseal_key", "value": "Zk9vQ2xw7RmT4pLsZk9vQ2xw", "sql": false, "query": false, "secret": true, "form": "half", "why": "D: `unseal key` is a credential when its value is opaque", "tag": null}
+{"kind": "value", "key": "unseal_key", "value": "hunter2", "sql": false, "query": false, "secret": false, "form": "half", "why": "D: and only then", "tag": null}
+{"kind": "value", "key": "recovery_key", "value": "Zk9vQ2xw7RmT4pLsZk9vQ2xw", "sql": false, "query": false, "secret": true, "form": "half", "why": "D: `recovery key` is a credential when its value is opaque", "tag": null}
+{"kind": "value", "key": "recovery_key", "value": "hunter2", "sql": false, "query": false, "secret": false, "form": "half", "why": "D: and only then", "tag": null}
+{"kind": "value", "key": "deploy_key", "value": "Zk9vQ2xw7RmT4pLsZk9vQ2xw", "sql": false, "query": false, "secret": true, "form": "half", "why": "D: `deploy key` is a credential when its value is opaque", "tag": null}
+{"kind": "value", "key": "deploy_key", "value": "hunter2", "sql": false, "query": false, "secret": false, "form": "half", "why": "D: and only then", "tag": null}
+{"kind": "value", "key": "recovery_key", "value": "RPXO-1882-XR2P-99AB", "sql": false, "query": false, "secret": true, "form": "half", "why": "D: a recovery key is read out in groups", "tag": null}
+{"kind": "value", "key": "license_key", "value": "RPXO-1882-XR2P-99AB", "sql": false, "query": false, "secret": false, "form": "half", "why": "D: a license's is none", "tag": null}
+{"kind": "value", "key": "deploy_key", "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKf0sample deploy@ci", "sql": false, "query": false, "secret": false, "form": "public", "why": "D: a public key", "tag": null}
+{"kind": "value", "key": "password", "value": "{{ with secret \"db/app\" }}{{ .Data.password }}{{ end }}", "sql": false, "query": false, "secret": false, "form": "block", "why": "D: a template's block", "tag": null}
+{"kind": "value", "key": "password", "value": "< hidden >", "sql": false, "query": false, "secret": false, "form": "bracketed", "why": "D: the tool's blanks inside the brackets", "tag": null}
+{"kind": "value", "key": "password", "value": "YOUR_DB_PASSWORD", "sql": false, "query": false, "secret": false, "form": "yours", "why": "D: a guide's placeholder", "tag": null}
+{"kind": "value", "key": "password", "value": "your-password", "sql": false, "query": false, "secret": false, "form": "yours", "why": "D: a guide's placeholder", "tag": null}
+{"kind": "value", "key": "password", "value": "yourself2x", "sql": false, "query": false, "secret": true, "form": "yours", "why": "D: a password", "tag": null}
+{"kind": "value", "key": "token", "value": "<the token you were sent>", "sql": false, "query": false, "secret": false, "form": "placeholder", "why": "D: three words or more in angle brackets", "tag": null}
+{"kind": "value", "key": "secret", "value": "billing/db", "sql": false, "query": false, "secret": false, "form": "named", "why": "D: `secret` alone may name a store's entry", "tag": null}
+{"kind": "value", "key": "client_secret", "value": "billing/db", "sql": false, "query": false, "secret": true, "form": "named", "why": "D: a client's is the secret", "tag": null}
+{"kind": "value", "key": "secret", "value": "billing2/db", "sql": false, "query": false, "secret": true, "form": "named", "why": "D: plain words only", "tag": null}
+{"kind": "value", "key": "token", "value": "absent", "sql": false, "query": false, "secret": false, "form": "not issued", "why": "D: no service issues it", "tag": null}
+{"kind": "value", "key": "password", "value": "absent", "sql": false, "query": false, "secret": true, "form": "not issued", "why": "D: somebody may set it", "tag": null}
+{"kind": "value", "key": "token", "value": "yes", "sql": false, "query": false, "secret": false, "form": "not issued", "why": "D: no service issues it", "tag": null}
+{"kind": "value", "key": "token", "value": "write", "sql": false, "query": false, "secret": false, "form": "not issued", "why": "D: no service issues it", "tag": null}
+{"kind": "value", "key": "password", "value": "write", "sql": false, "query": false, "secret": true, "form": "not issued", "why": "D: somebody may set it", "tag": null}
+{"kind": "value", "key": "token", "value": "1.5.0", "sql": false, "query": false, "secret": false, "form": "not issued", "why": "D: no service issues it", "tag": null}
+{"kind": "value", "key": "password", "value": "1.5.0", "sql": false, "query": false, "secret": true, "form": "not issued", "why": "D: somebody may set it", "tag": null}
+{"kind": "value", "key": "token", "value": "^1.5.0", "sql": false, "query": false, "secret": false, "form": "not issued", "why": "D: no service issues it", "tag": null}
+{"kind": "value", "key": "password", "value": "^1.5.0", "sql": false, "query": false, "secret": true, "form": "not issued", "why": "D: somebody may set it", "tag": null}
+{"kind": "value", "key": "password", "value": "$cred", "sql": false, "query": false, "secret": false, "form": "powershell", "why": "D: a script's variable", "tag": null}
+{"kind": "value", "key": "password", "value": "$ecret", "sql": false, "query": false, "secret": true, "form": "powershell", "why": "D: not one that says so", "tag": null}

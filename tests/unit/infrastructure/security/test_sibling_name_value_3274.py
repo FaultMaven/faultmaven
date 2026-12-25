@@ -511,12 +511,11 @@ _MIXED = [
 ]
 
 
-_SINGLE = next(
-    s for s in runbook_validator._EACH_SHAPE if s[0].entity_type == "BASIC_AUTH"
-)
+_SHAPES = tuple(p for p in SECRET_PATTERNS if not p.names_a_value)
+_SINGLE = next((p,) for p in _SHAPES if p.entity_type == "BASIC_AUTH")
 _GATED_SETS = (
     *SETS.values(),
-    runbook_validator._SHAPE_PATTERNS,
+    _SHAPES,
     _SINGLE,
     ARGUMENT_LIST_PATTERNS,
 )

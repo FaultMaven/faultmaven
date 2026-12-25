@@ -31,7 +31,7 @@ def _verdict(content: str) -> str:
     return "error" if errors else ("warning" if warnings else "none")
 
 
-#: The fuzz's real forms (``direction_fuzz.SHAPES["renders"]``).
+#: Templates that render a literal.
 RENDERED = [
     '{{"hunter2"}}',
     "{{'hunter2'}}",

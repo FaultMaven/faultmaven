@@ -101,12 +101,12 @@ for _i, _r in enumerate(READERS + (LINE,)):
 #: trigger, or what several begin with, which rules them all out at once.
 _STEMS: dict[str, tuple[str, ...]] = {}
 for _w in sorted(_WANTS, key=lambda w: (len(w), w)):
-    _s = next((s for s in ("gh", "k_live_", "k_test_", "sq0") if s in _w), "")
+    _s = next((s for s in ("gh", "k_live_", "k_test_", "sq") if s in _w), "")
     _s = _s or next((s for s in _STEMS if s in _w), _w)
     _STEMS[_s] = _STEMS.get(_s, ()) + (_w,)
 #: The stems by the rarest character each holds, which a search finds sooner
 #: than a word: with none in a text, none of its stems is there.
-_COMMON = "etaoinsrlhdcum-pg_yf.bv:w0/k12=x3j456789q\"' ><*\\z"
+_COMMON = "etaoinsrlhdcum-pg_yf.bv:w0/(k12=x3j456789q\"' ><*\\z"
 
 
 def _by_rarest(words: Iterable[str]) -> list[tuple[str, tuple[str, ...]]]:

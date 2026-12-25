@@ -1,8 +1,5 @@
-"""#3303's URL rows, kept as data for the direction fuzz before #3303's build
-(Fable's ruling on #3303, change 7): ``direction_fuzz`` records the verdict
-``main``'s gate gives each one, so the build names every move among them.
-The list names state what each row is under #3303's plan, not what the gate
-does now. Real-shaped literals are written in pieces."""
+"""#3303's URL rows. The list names state what each row is under #3303's
+plan. Real-shaped literals are written in pieces."""
 
 # fmt: off
 _PASS = "Pr0d" + "Passw0rd"

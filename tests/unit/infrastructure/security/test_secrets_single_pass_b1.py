@@ -329,6 +329,8 @@ _EXEMPLARS = (
     "pk-" + _fill(32),
     _GOOGLE,
     _HUGGING,
+    "dc" + "kr_pat_" + _fill(27),
+    "see ENC(" + _fill(32) + ") here",
     _TELEGRAM,
     _DISCORD,
     _MAILCHIMP,

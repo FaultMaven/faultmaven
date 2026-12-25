@@ -333,6 +333,30 @@ SHAPES: tuple[Shape, ...] = (
         _on("hf_"),
         prefix="hf_",
     ),
+    # Docker Hub access tokens (docs.docker.com/security/access-tokens) and
+    # SonarQube's: a user's, a project's, an analysis's
+    # (docs.sonarsource.com, "Managing your tokens").
+    Shape(
+        "API_KEY",
+        re.compile(
+            rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY})"
+            r"(?:dckr_(?:pat|oat)_[\w-]{20,}+|sq[uap]_[0-9a-f]{40}(?!\w))",
+            re.ASCII,
+        ),
+        _on("dckr_", "squ_", "sqa_", "sqp_"),
+        prefix=r"dckr_[po]at_|sq[uap]_",
+    ),
+    # jasypt's encrypted property: base64 of a salt and the text sealed with a
+    # passphrase. Its default, and jasypt-spring-boot's before 3.0, is DES, whose
+    # 56-bit key a search finds whatever the passphrase; the text does not say
+    # which cipher made it.
+    Shape(
+        "SECRET",
+        re.compile(
+            rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY})ENC\([A-Za-z0-9+/]{{22,}}+={{0,2}}\)"
+        ),
+        _on("enc("),
+    ),
     # Telegram bot tokens: the bot's numeric id, `:`, then 35 characters
     # starting `AA` (core.telegram.org/bots/api#authorizing-your-bot).
     Shape(

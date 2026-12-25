@@ -13,13 +13,15 @@ Design Reference:
 """
 
 import asyncio
+import contextvars
 import dataclasses
 import functools
 import hashlib
 import logging
 import math
 import time
-from typing import TYPE_CHECKING, Any, Dict, Optional
+from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, TypeVar
 
 from faultmaven.core.preprocessing.evidence_metadata import (
     ClassificationMetadata,
@@ -73,6 +75,8 @@ if TYPE_CHECKING:
     pass
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 # Tier 1 timeout: ``extract`` alone, in its worker (Principle 14, #2637), whose
 # once-a-process costs the request step pays (``TIER1_PREPARE_SECONDS``); past
@@ -455,6 +459,21 @@ def _keep_unparsed_content(
     )
 
 
+#: Where an upload past ``_LONG_UPLOAD_CHARS`` is read for secrets: threads of
+#: its own, so the seconds one can take hold up other long uploads alone, and no
+#: turn's redaction and none of the default pool's work.
+_UPLOAD_POOL = ThreadPoolExecutor(2, thread_name_prefix="upload-redaction")
+_LONG_UPLOAD_CHARS = 200_000
+
+
+async def _off_loop(content: str, func: Callable[..., _T], *args, **kwargs) -> _T:
+    """``func(*args, **kwargs)``, which redacts the upload ``content``, off the
+    event loop."""
+    pool = _UPLOAD_POOL if len(content) > _LONG_UPLOAD_CHARS else None
+    call = functools.partial(contextvars.copy_context().run, func, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(pool, call)
+
+
 def _redacted_passthrough(extraction: ExtractionResult) -> ExtractionResult:
     """A passthrough or fallback of a declaring extractor's upload, stored
     through ``kept_upload`` with ``secrets_redacted`` beside its flags, and
@@ -780,8 +799,12 @@ class PreprocessingService:
                     detailed_data_type,
                     epoch_policy_type,
                 ):
-                    stored, redacted = await asyncio.to_thread(
-                        kept_upload, content, MAX_STRUCTURAL_INDEX_CHARS, redact=True
+                    stored, redacted = await _off_loop(
+                        content,
+                        kept_upload,
+                        content,
+                        MAX_STRUCTURAL_INDEX_CHARS,
+                        redact=True,
                     )
                     if redacted is not None:
                         metadata["secrets_redacted"] = redacted
@@ -864,7 +887,7 @@ class PreprocessingService:
             if _redacts_any(
                 self.extractors, classification, detailed_data_type, epoch_policy_type
             ):
-                extraction = await asyncio.to_thread(_redacted_passthrough, extraction)
+                extraction = await _off_loop(content, _redacted_passthrough, extraction)
             return self._build_result(
                 content=content,
                 extraction=extraction,
@@ -902,8 +925,12 @@ class PreprocessingService:
             previewed = content
             if _redacts_any(self.extractors, classification, detailed_data_type):
                 previewed = (
-                    await asyncio.to_thread(
-                        kept_upload, content, MAX_STORED_EXTRACT_CHARS, redact=True
+                    await _off_loop(
+                        content,
+                        kept_upload,
+                        content,
+                        MAX_STORED_EXTRACT_CHARS,
+                        redact=True,
                     )
                 )[0]
             # A withheld upload has no lines to preview: the notice is said as
@@ -1493,7 +1520,7 @@ class PreprocessingService:
             )
             if not redact:
                 return fallback
-            return await asyncio.to_thread(_redacted_passthrough, fallback)
+            return await _off_loop(content, _redacted_passthrough, fallback)
 
         slots = _tier1_slots()
         slot_key = worker_process.admission_principal(principal)
@@ -1565,4 +1592,4 @@ class PreprocessingService:
             cls.__name__,
             redact,
         )
-        return await asyncio.to_thread(unparsed) if redact else unparsed()
+        return await _off_loop(content, unparsed) if redact else unparsed()

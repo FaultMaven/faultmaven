@@ -481,11 +481,7 @@ def shape_spans(engine: Engine) -> list[Failure]:
     from faultmaven.infrastructure.security import secret_patterns
 
     prefix_re = engine.token_prefix_re or secret_patterns.TOKEN_PREFIX_RE
-    parts = (
-        engine.shape_parts
-        if engine.shape_parts is not None
-        else secret_patterns.SHAPE_PARTS
-    )
+    parts = engine.shape_parts or {}
     fails = []
     for name, token, portion in SHAPES:
         for ctx in _SHAPE_CONTEXTS:

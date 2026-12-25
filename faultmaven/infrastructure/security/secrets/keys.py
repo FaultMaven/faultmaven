@@ -66,15 +66,25 @@ WORDS: dict[str, str] = {
     "credentials": "SECRET",
     "passwords": "PASSWORD",
     "pwd": "PASSWORD",
+    # German and Dutch glue theirs too (`Datenbankpasswort`).
+    "passwort": "PASSWORD",
+    "kennwort": "PASSWORD",
+    "wachtwoord": "PASSWORD",
 }
 #: Secret words read only as a whole word: glued, each is another word's end
 #: (`bypass`, `compass`).
 WEAK: dict[str, str] = {
     "pass": "PASSWORD",
     "pw": "PASSWORD",
+    "senha": "PASSWORD",
+    "contrasena": "PASSWORD",
+    "contrase": "PASSWORD",  # `contraseña`, split at its `ñ`
     "psk": "SECRET",
     "preshared": "SECRET",
 }
+#: Those of another language: with blanks, what follows one is most often a
+#: sentence's (`no pueden restablecer la contraseña: el correo llega, pero …`).
+FOREIGN = frozenset("passwort kennwort wachtwoord senha contrasena contrase".split())
 #: Two words that name a secret together, by the second; the first alone
 #: names none (`api`, `access`), and the second alone none either (`key`).
 PAIRS: dict[tuple[str, str], str] = {
@@ -93,7 +103,10 @@ PAIRS: dict[tuple[str, str], str] = {
 QUALIFIERS = frozenset("""
     app application routing integration license master consumer client auth
     account storage shared hmac subscription preshared
+    unseal recovery deploy
     """.split())
+#: Those whose key is written as a code read out in groups, too.
+_READ_OUT = frozenset(("unseal", "recovery", "deploy"))
 #: Glued spellings of a pair, read as the pair: main's whole tokens.
 GLUED_PAIRS: dict[str, str] = {
     "apikey": "API_KEY",
@@ -117,8 +130,21 @@ DESCRIPTORS = frozenset("""
     backend provider
     field column pattern re regex separator separators
     required enabled expired invalid failed missing
+    scanned
     identity
     """.split())
+#: The headers whose name alone names a credential, whatever the value looks
+#: like (#2865, #2891): the log renderer blanks them. `api-key` stands for every
+#: name that ends in it after a `-` (`x-api-key`, `openai-api-key`).
+CREDENTIAL_HEADERS = (
+    "set-cookie2",
+    "set-cookie",
+    "cookie",
+    "proxy-authorization",
+    "authorization",
+    "api-key",
+    "x-auth-token",
+)
 #: How long a number is a count under a key counting tokens; and under `pass`,
 #: which test and health output counts by (`pass=12 fail=0`): a longer one may
 #: be a password.
@@ -183,6 +209,12 @@ BASIC = "auth"
 PATH_GUARDED = frozenset({"pwd", "oldpwd"})
 #: The Vault AppRole secret id is a credential, though `id` is a descriptor.
 SECRET_ID = ("secret", "id")
+#: A key with more words than this after its secret word is a sentence's part
+#: (`a static password is in at least four places: …`), and its value a secret
+#: only when it opens with a word that can be one (``values.handed``: `the admin
+#: password for your new Argo CD install is: Xk29pqzT`). So is a value under a key
+#: that says `last` (`PasswordLastSet`, a date).
+SENTENCE_WORDS = 5
 #: The characters of a segment read: a longer segment is read by its last
 #: ``MAX_KEY`` characters, where its secret word stands.
 MAX_KEY = 120
@@ -200,13 +232,15 @@ class Key:
     is a working directory when it is a path (``path_guard``) or a count
     when it is a number of up to ``count`` digits, or an entry's name in a store when it is
     a path of names (``stored``). ``look``: what a value must be to be one
-    (``values.LOOKS``), under a key that says only half."""
+    (``values.LOOKS``), under a key that says only half; ``named``: the key is
+    `secret` alone, whose value may be a path of names."""
 
     type: str
     path_guard: bool = False
     count: int = 0
     stored: bool = False
     look: str = ""
+    named: bool = False
 
 
 def rebuild() -> None:
@@ -385,6 +419,9 @@ def _key_info(key: str, query: bool) -> Key | None:
         if word == "pass" and nginx:
             return None
         after = ws[i + 1 :]
+        said = "dated" if "last" in after[:-1] else ""
+        if not said and len(after) > SENTENCE_WORDS and " " in last:
+            said = "handed"
         if any(w in DESCRIPTORS for w in after[:-1] if w != LAST_ONLY):
             return None
         if after and after[-1] in DESCRIPTORS:
@@ -399,8 +436,19 @@ def _key_info(key: str, query: bool) -> Key | None:
                 if i and word == "token" and ws[i - 1] in COUNTED
                 else PASSED_DIGITS if ws == ["pass"] else 0
             ),
+            named=ws == ["secret"],
             look=(
-                "opaque" if (kind, word) == ("API_KEY", "key") and _half(ws, i) else ""
+                said
+                if said
+                else (
+                    "word"
+                    if word in FOREIGN
+                    else (
+                        ("code" if ws[i - 1] in _READ_OUT else "opaque")
+                        if (kind, word) == ("API_KEY", "key") and _half(ws, i)
+                        else ""
+                    )
+                )
             ),
         )
     return None

@@ -105,8 +105,9 @@ def test_every_directive_reads_its_value():
 
 @pytest.mark.parametrize("word", sorted(forms.SAID))
 def test_a_sentence_says_each_word_s_value(word):
-    assert _read(f"the {word} was {OPAQUE} then") == [OPAQUE]
-    assert _read(f"the {word} was wrong then") == []
+    was = forms.FOREIGN.get(word, "was").split("|")[0]
+    assert _read(f"the {word} {was} {OPAQUE} then") == [OPAQUE]
+    assert _read(f"the {word} {was} wrong then") == []
 
 
 def test_what_a_sentence_quotes_is_no_name_and_no_sign():

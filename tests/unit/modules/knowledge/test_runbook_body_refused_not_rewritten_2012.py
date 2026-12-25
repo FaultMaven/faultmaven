@@ -3,8 +3,8 @@
 Invariant: on every path that writes a non-shipped runbook body (upload,
 ``verify_draft``, template, case-authored draft publish, update), the stored
 body equals the author's text with only line endings normalised, and no stored
-body holds a span a ``names_a_value=False`` ``SECRET_PATTERNS`` pattern detects
-unless its secret portion is a placeholder; a body that would is refused with
+body holds a span the secret finder reads (``secrets.engine``) unless it is a
+placeholder, a reference or an example; a body that would is refused with
 422 before any row or vector is written, and the refusal never echoes the
 secret. Non-shipped is every caller but ``bootstrap/kb_init.py``
 (``shipped=True``).
@@ -36,8 +36,6 @@ Mutations, each restored from a ``cp`` backup:
 * drop the call in ``ingest_runbook``: ``TestTheChokePoint`` and
   ``TestADraftValidatedBefore`` fail;
 * drop the call in ``update_document_metadata``: ``TestUpdate``'s refusal fails;
-* select the keyed families too: ``TestShippedPack`` fails (and the
-  false-positive rows);
 * drop the placeholder filter: the placeholder rows fail.
 
 The review of f137dfc2c added ``REVIEW``: each row was published at that head
@@ -78,7 +76,6 @@ from faultmaven.infrastructure.persistence.models import (
     KnowledgeItemModel,
     UploadedFileModel,
 )
-from faultmaven.infrastructure.security.secret_patterns import SECRET_PATTERNS
 from faultmaven.modules.knowledge.api import routes
 from faultmaven.modules.knowledge.api.routes import (
     RUNBOOK_SECURITY_HELP,
@@ -108,7 +105,6 @@ from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     KnowledgeService,
 )
 from faultmaven.modules.knowledge.domain.services.runbook_validator import (
-    _SHAPE_PATTERNS,
     RunbookValidator,
     enforce_runbook_quality,
     enforce_runbook_security,
@@ -302,14 +298,11 @@ REVIEW_IDS = [row[0] for row in REVIEW]
 #: redirect, ``$VAR"``, ``...``, ``false```, ``os.environ[...]``,
 #: ``file://token.jwt``, ``AccessDenied:``. Each must be stored as written.
 FALSE_POSITIVES = [
-    "  sudo sed -i 's/^api_key:.*/api_key: <VALID_API_KEY>/' /etc/datadog-agent/datadog.yaml",
     "  curl -v \"https://api.$(datadog-agent config | awk '/^site:/{print $2}')/api/v1/"
     'validate" -H "DD-API-KEY: $DD_API_KEY"',
-    "#   export MIMIR_API_KEY=...",
     'gcloud auth application-default print-access-token > /dev/null && echo "GCP OK"',
     '  aws ecr get-login-password --region "$REGION" | docker login --username AWS '
     '--password-stdin "$ACCOUNT.dkr.ecr.$REGION.amazonaws.com"',
-    "could not get token: AccessDenied: Access denied",
     "aws eks get-token --cluster-name my-cluster --region us-east-1",
     "  aws eks get-token --cluster-name my-cluster --region us-west-2",
     "  aws ecr get-login-password --region <region> | kubectl create secret "
@@ -332,6 +325,12 @@ ADDRESSES = [
 #: Placeholders the A1 filter turns into warnings (Fable's list and probe):
 #: stored as written, never a 422.
 PLACEHOLDERS = [
+    # What the finder reads by its key and the gate does not call a credential:
+    # an elision, a sed's ``.*``, an example login, an error message.
+    "  sudo sed -i 's/^api_key:.*/api_key: <VALID_API_KEY>/' /etc/datadog-agent/datadog.yaml",
+    "#   export MIMIR_API_KEY=...",
+    "could not get token: AccessDenied: Access denied",
+    "curl -u user:password https://api.example.com",
     "postgres://user:<password>@host/db",
     "postgresql://${DB_USER}:${DB_PASS}@db:5432/app",
     "redis://:$REDIS_PASSWORD@redis:6379/0",
@@ -347,12 +346,10 @@ PLACEHOLDERS = [
     "-----BEGIN " + "PRIVATE KEY-----\n...\n-----END " + "PRIVATE KEY-----",
     "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...\n-----END RSA "
     "PRIVATE KEY-----",
-    "Authorization: Bearer YOUR_TOKEN_HERE",
     "gh" + "p_" + "X" * 36,
     "xo" + "xb-your-token-here",
     "AK" + "IA" + "X" * 16,
     "sk" + "-" + "x" * 40,
-    "aws_secret_access_key = " + "X" * 40,
     # Still placeholders after the review of f137dfc2c: a JWT whose signature
     # part is `<…>` (F2), an illustrative key quoted in markdown (F9), and a
     # GitLab token of `X`s (F10).
@@ -395,7 +392,8 @@ UNDETECTED = [
     "k8s_secret_<id>",
     "api_key_<hex>",
     "apikey<32 hex chars>",
-    "curl -u user:password https://api.example.com",
+    "Authorization: Bearer YOUR_TOKEN_HERE",
+    "aws_secret_access_key = " + "X" * 40,
     "--password <password>",
     "export AWS_ACCESS_KEY_ID=AKIA<16 chars>",
     "export AWS_ACCESS_KEY_ID=<your-key-id>",
@@ -908,10 +906,10 @@ class TestShippedPack:
     """The pack is the one exemption (``shipped=True``, ``kb_init`` only), and it
     is exempt for nothing: none of its 91 bodies holds an error.
 
-    Mutation: select the keyed families too: the shipped bodies are refused.
+    Mutation: judge every span a credential: 14 shipped bodies are refused.
     """
 
-    def test_no_shipped_body_is_refused_and_two_warn(self):
+    def test_no_shipped_body_is_refused(self):
         bodies = sorted(PACK.rglob("*.md"))
         assert len(bodies) == 91
         warned = []
@@ -922,16 +920,9 @@ class TestShippedPack:
             assert errors == [], (path.name, errors)
             if warnings:
                 warned.append(path.name)
-        # The two placeholder warnings the validator gave before this change
-        # (`token = "..."`-shaped placeholders); they never block.
-        assert warned == ["terraform-plan-failures.md", "mysql-replication-broken.md"]
-
-    def test_the_shape_set_is_every_pattern_that_names_no_value(self):
-        """Selected by the attribute, so a pattern added later is covered."""
-        assert _SHAPE_PATTERNS == tuple(
-            p for p in SECRET_PATTERNS if not p.names_a_value
-        )
-        assert _SHAPE_PATTERNS and all(not p.names_a_value for p in _SHAPE_PATTERNS)
+        # Each verdict and message is recorded in
+        # ``test_runbook_gate_on_the_finder.py``.
+        assert warned
 
     async def test_a_shipped_body_is_stored_as_written_unchecked(self, session_factory):
         service = _knowledge(session_factory)
@@ -1118,13 +1109,14 @@ class TestTheMessage:
         assert find_security_hazards(body) == ([], [])
 
     def test_a_real_secret_inside_a_placeholder_url_is_still_refused(self):
-        """Each shape is judged by its own portion: a URL's placeholder password
-        does not excuse an AWS key id written as its user."""
+        """A URL's placeholder password does not excuse an AWS key id written
+        as its user."""
         body, line = _body_with(f"psql postgres://{_AWS}:<password>@db/app")
 
         errors, _ = find_security_hazards(body)
 
-        assert [e for e in errors if f"on line {line} (AWS_ACCESS_KEY)" in e], errors
+        assert [e for e in errors if f"on line {line} (DATABASE_URL)" in e], errors
+        assert _AWS not in "".join(errors)
 
     def test_the_validator_and_the_draft_see_it(self):
         """The draft validation and the upload route read the same function."""

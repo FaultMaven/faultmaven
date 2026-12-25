@@ -43,8 +43,8 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 FRAGMENT = 12
 #: Kinds whose behaviour is not a property of the row's text.
 UNSCORED_KINDS = frozenset({"wiring", "process"})
-#: The consumers on the single-pass finder.
-FINDER = frozenset({"C1", "C2", "C3"})
+#: The consumers on the single-pass finder (the log renderer: on its vocabulary).
+FINDER = frozenset({"C1", "C2", "C3", "C4", "C6", "C7"})
 #: Check keys this module reads; any other key in the file is an error.
 KNOWN_CHECKS = frozenset(
     {

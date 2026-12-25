@@ -7,7 +7,7 @@ import threading
 from faultmaven.infrastructure.security.secrets.reading import LIMITS
 from faultmaven.infrastructure.shims.metrics import Counter
 
-CONSUMERS = ("sanitizer", "preparation")
+CONSUMERS = ("sanitizer", "preparation", "upload")
 
 redaction_limits_total = Counter(
     "faultmaven_redaction_limits_total",
