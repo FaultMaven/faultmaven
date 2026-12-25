@@ -241,6 +241,9 @@
 {"kind": "value", "row": "e-bind-2", "key": "password", "value": "?Zx9kQ2w8Lm", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "e-lim-2", "key": "password", "value": "Zx9kQ2w8Lm", "query": false, "secret": true, "tag": "E: a lone CR as a line end"}
 {"kind": "value", "row": "e-lim-3", "key": "password", "value": "ab", "query": false, "secret": true, "tag": "E: one short key alone after a password"}
+{"kind": "value", "row": "e-glue-6", "key": "S3_SECRET_KEY", "value": "Zx9kQ2w8LmQ7", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-shape-1", "key": "host", "value": "db", "query": false, "secret": false, "tag": null}
+{"kind": "value", "row": "e-lim-9", "key": "session", "value": "q8Zr2kLmN9pQ3sT6uVwXyZaBcDeFgHiJ", "query": false, "secret": true, "tag": "E: a random value under a key that names no secret"}
 {"kind": "value", "row": "C-corpus-12", "key": "password", "value": "{{ .Values.a }}-{{ .Values.b }}", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-20", "key": "password", "value": "set in vault, not here", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-38", "key": "db_password", "value": "fake-db-pass-41", "query": false, "secret": true, "tag": null}

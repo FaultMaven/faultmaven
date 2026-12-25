@@ -1711,17 +1711,21 @@ class Lines:
         marked = pairs.marked if isinstance(pairs, _Pairs) else ()
         glued = [text[p.key_start - 1] for p in pairs if p.key_start > lo]
         listed = [sign for sign in ",;" if glued.count(sign) > 1]
+        secret = {p.key_start for p in pairs if keys.key_info(p.key) is not None}
         for at in (
             sorted([p.key_start for p in pairs] + marked)
             if marked
             else (p.key_start for p in pairs)
         ):
+            named = at in secret
             at = self._labels.get(at, at)
             before = text[at - 1] if at > lo else " "
             if (
                 before in " \t"
                 or before in _KEY_DELIMITERS
-                and (before in listed or _GLUED_NAME.match(text, at) is not None)
+                and (
+                    before in listed or named or _GLUED_NAME.match(text, at) is not None
+                )
                 or self._block_after(at - 1) == at - 1
             ):
                 out.append(at)

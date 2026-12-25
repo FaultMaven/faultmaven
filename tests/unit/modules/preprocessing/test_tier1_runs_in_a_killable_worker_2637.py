@@ -6,8 +6,8 @@ preview, but the thread ran on (8.6 s at 4.2 MB, measured for #2596), and
 native code holding the interpreter lock stalled the loop meanwhile. Under
 Principle 14 each extraction runs in a worker process (``worker_process``),
 killed and reaped at the deadline, which bounds ``extract`` alone: the wait for
-a slot has a bound of its own, and the start, the request with the extractor's
-``prepare`` (#3475) and the result have allowances inside the call's (#3236).
+a slot has a bound of its own, and the start, the request and the result
+have allowances inside the call's (#3236).
 
 The extractors here are classes in ``extraction_stubs``, which only the worker
 runs. Every worker is a real process, and the deadlines are short. The

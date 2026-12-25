@@ -1,4 +1,4 @@
-"""#3212: the shape scan reads JSON-escaped text through the shared grammar's
+"""#3212: the shape scan reads JSON-escaped text through the secret finder's
 decoded reading, and judges what it finds as written, its escapes decoded.
 An escaped URL is judged as its unescaped twin: a placeholder or a URL with
 no password is a warning, never a block, and a real password is refused."""

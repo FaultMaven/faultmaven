@@ -332,6 +332,16 @@ SHAPES: tuple[Shape, ...] = (
         _on("hf_"),
         prefix="hf_",
     ),
+    # JFrog Artifactory API keys: `AKCp` and 69 characters.
+    Shape(
+        "API_KEY",
+        re.compile(
+            rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY})AKCp[A-Za-z0-9]{{40,}}+(?![\w-])",
+            re.ASCII,
+        ),
+        _on("akcp"),
+        prefix="AKCp",
+    ),
     # Docker Hub access tokens (docs.docker.com/security/access-tokens) and
     # SonarQube's: a user's, a project's, an analysis's
     # (docs.sonarsource.com, "Managing your tokens").

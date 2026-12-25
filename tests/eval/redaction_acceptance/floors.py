@@ -5,7 +5,7 @@ parts' rows. Rows tagged with a ruling or a limit are held out of every floor
 but idempotency until the owner rules (``Row.held_out``).
 
 - Fixed rows (issue, review, corpus): every row not tagged passes. A row that
-  moves from pass to fail needs a named reason, signed in the differential.
+  moves from pass to fail needs a named reason, in its tag.
 - Fresh blind set (500+ rows): at least 80% of positive rows fully redacted;
   at most 15% of negative rows get any credential span; at most 5% of rows
   cover a value that must stay clear.

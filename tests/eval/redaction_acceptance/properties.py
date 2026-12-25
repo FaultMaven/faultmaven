@@ -459,6 +459,7 @@ SHAPES = (
     ("openai project", _token("sk" + "-proj-", 48), None),
     ("anthropic", _token("sk" + "-ant-api03-", 40), None),
     ("hugging face", _token("h" + "f_", 34), None),
+    ("artifactory", _token("AK" + "Cp", 69), None),
     (
         "jwt",
         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk",  # pragma: allowlist secret

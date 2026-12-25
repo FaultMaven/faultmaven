@@ -11,10 +11,6 @@ An extractor whose contract is always-on secret redaction declares
 in place of its extract (the unparsed report, the timeout, busy and error
 fallbacks, the small-file passthrough) then stores it through ``kept_upload``,
 its secrets redacted (#3179).
-
-An extractor whose first ``extract`` would pay a once-a-process cost declares
-``prepare()``, which takes no content: the Tier 1 worker calls it, read with
-``getattr``, before its work (#3475).
 """
 
 from __future__ import annotations

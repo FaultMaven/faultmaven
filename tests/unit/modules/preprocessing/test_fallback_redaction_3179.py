@@ -4,7 +4,7 @@ The config extractor's secret redaction is always-on, but every route that
 stored the upload in place of its extract skipped it: the unparsed route, the
 timeout, busy and error fallbacks, and the small-file passthrough. Each now
 stores the upload through ``kept_upload`` when the extractor declares
-``REDACTS_SECRETS``: every span the shared grammar finds in the text kept is
+``REDACTS_SECRETS``: every span the secret finder finds in the text kept is
 ``[REDACTED]``, the rest as uploaded. A non-declaring extractor's routes are
 byte-identical to ``main`` at ``068799b8a``: the oracle digests below were
 captured by running these drivers there.
