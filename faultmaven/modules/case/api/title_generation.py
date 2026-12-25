@@ -783,8 +783,16 @@ def _scrub_title_source(text: Optional[str], sanitizer) -> str:
 def _scrub_title_sources(texts: List[str], sanitizer) -> str:
     """:func:`_scrub_title_source` over texts the title reads as one line.
     Each is a line of its own while it is scrubbed: a value may run to its
-    line's end, and one joined to the next message would hide that too."""
-    return _scrub_title_source("\n".join(texts), sanitizer).replace("\n", " ")
+    line's end, and one joined to the next message would hide that too. Only the
+    texts that reach the part kept are read: a later one is a message or a
+    summary of its own, and names nothing in them."""
+    read, size = [], 0
+    for text in texts:
+        read.append(text)
+        size += len(text) + 1  # its line break
+        if size > TITLE_SOURCE_MAX_CHARS:
+            break
+    return _scrub_title_source("\n".join(read), sanitizer).replace("\n", " ")
 
 
 async def _passes_disclosure_gate(

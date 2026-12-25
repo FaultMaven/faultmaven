@@ -34,6 +34,7 @@ from faultmaven.modules.case.api.title_generation import (
     _redact_title_source,
     _sanitize_title_content,
     _scrub_title_source,
+    _scrub_title_sources,
     _TitleSubstanceTooThin,
 )
 from faultmaven.modules.case.contracts import CaseState
@@ -202,6 +203,26 @@ def test_the_scrub_keeps_at_most_the_limit_of_any_source():
     _has_problem_statement(_case(statement), spy)
     _extract_user_signals_from_context(f"1. [10:00] User: {statement}", spy)
     assert len(spy.kept) == 3 and max(spy.kept) <= LIMIT
+
+
+def test_messages_past_the_limit_are_not_read():
+    """Each message is a text of its own: one that begins past the part kept
+    names nothing in it, and is not read for secrets."""
+    read = []
+
+    class _Texts:
+        def redact_secrets(self, text, registry, keep=None):
+            read.append(text)
+            return SANITIZER.redact_secrets(text, registry, keep)
+
+    messages = [f"message {i} " + _filler(1_500) for i in range(12)]
+    messages[1] += " password=hunter2"
+    kept = _scrub_title_sources(messages, _Texts())
+    assert read == ["\n".join(messages[:3])]
+    assert "hunter2" not in kept and "[password]" in kept
+    assert kept == _scrub_title_source("\n".join(messages), SANITIZER).replace(
+        "\n", " "
+    )
 
 
 def test_a_long_source_keeps_a_prefix_of_mains_redaction_on_whole_tokens():
