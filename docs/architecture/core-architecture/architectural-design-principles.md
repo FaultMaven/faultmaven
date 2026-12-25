@@ -715,7 +715,8 @@ faultmaven_knowledge_search_results_count
 |---|---|
 | URL query strings (`redact_urls`) | Enforced |
 | The values of `set-cookie`, `cookie`, `authorization` and `proxy-authorization`, also after a `_` or `.` segment (`HTTP_AUTHORIZATION`, `HTTP_COOKIE`) | Enforced (#2865) |
-| `x-api-key`, `api-key`, `x-goog-api-key`, `x-auth-token`; `Set-Cookie2` | Enforced (#2891) |
+| `api-key` and any name ending in it after a `-` (`x-api-key`, `openai-api-key`, `--api-key`), `x-auth-token`; `Set-Cookie2` | Enforced (#2891) |
+| A name a JSON line spells in `\u00XX` escapes | Enforced: the line is decoded first |
 | `www-authenticate` | Excluded: a challenge, not a credential |
 | Flat pairs or lists | Excluded: they cannot be told from a scopes list |
 | URL-encoded headers, value-first records, unusual YAML | Excluded: rules 1–4 keep such text off the line |

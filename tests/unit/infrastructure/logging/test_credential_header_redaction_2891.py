@@ -21,6 +21,7 @@ from faultmaven.infrastructure.logging.url_redaction import (
     redact_log_line_bytes,
     redacting_renderer,
 )
+from faultmaven.infrastructure.security.secrets.keys import CREDENTIAL_HEADERS
 from tests.unit.infrastructure.logging.conftest import _job_line
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
@@ -64,7 +65,8 @@ TEXT_NEGATIVES = [
     "www-authenticate: Bearer realm=x",
     "scopes: x-api-key, cookie",
     "auth-token: x",
-    "my-x-api-key: x",
+    "x-api-keys: x",
+    "myapi-key: x",
     "api-key header missing",
     "the x-api-key header was rejected",
 ]
@@ -285,3 +287,54 @@ class TestTheBytesForm:
         output = wrapped(None, "info", {})
         assert SECRET.encode() not in output
         assert b"<redacted>" in output
+
+
+class TestAnyNameEndingInApiKey:
+    """A vendor's own header, or a flag: every name that ends in ``api-key``
+    after a ``-`` (stage D of the redactor redesign, R6)."""
+
+    @pytest.mark.parametrize(
+        "line, expected",
+        [
+            ("openai-api-key: VALUE", "openai-api-key: <redacted>"),
+            ("run --api-key=VALUE", "run --api-key=<redacted>"),
+            ("[('anthropic-api-key', 'VALUE')]", "[('anthropic-api-key', <redacted>"),
+            (
+                json.dumps({"headers": {"openai-api-key": "VALUE", "n": 1}}),
+                json.dumps({"headers": {"openai-api-key": "<redacted>", "n": 1}}),
+            ),
+            (
+                json.dumps({"headers": [["x-foo-api-key", "VALUE"]]}),
+                json.dumps({"headers": [["x-foo-api-key", "<redacted>"]]}),
+            ),
+        ],
+    )
+    def test_its_value_is_blanked(self, line, expected):
+        assert redact_log_line(line) == expected
+        assert redact_log_line_bytes(line.encode()) == expected.encode()
+
+
+class TestANameSpelledInEscapes:
+    LINE = (
+        '{"event": "x", "msg": "\\u0063ookie: VALUE", "\\u0061uthorization": "VALUE"}'
+    )
+
+    def test_a_json_line_is_decoded_before_it_is_searched(self):
+        for out in (
+            redact_log_line(self.LINE),
+            redact_log_line_bytes(self.LINE.encode()).decode(),
+        ):
+            assert json.loads(out) == {
+                "event": "x",
+                "msg": "cookie: <redacted>",
+                "authorization": "<redacted>",
+            }
+
+    def test_one_that_names_no_header_keeps_its_own_bytes(self):
+        line = '{"event":"caf\\u0065",  "n":1.50}'
+        assert redact_log_line(line) == line
+
+
+def test_the_names_are_the_secret_finders():
+    """One list (``keys.CREDENTIAL_HEADERS``), each name found by a scan word."""
+    assert sorted(url_redaction._HEADER_NAMES) == sorted(CREDENTIAL_HEADERS)

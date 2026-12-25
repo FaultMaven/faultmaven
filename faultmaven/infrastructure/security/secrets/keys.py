@@ -119,6 +119,18 @@ DESCRIPTORS = frozenset("""
     required enabled expired invalid failed missing
     identity
     """.split())
+#: The headers whose name alone names a credential, whatever the value looks
+#: like (#2865, #2891): the log renderer blanks them. `api-key` stands for every
+#: name that ends in it after a `-` (`x-api-key`, `openai-api-key`).
+CREDENTIAL_HEADERS = (
+    "set-cookie2",
+    "set-cookie",
+    "cookie",
+    "proxy-authorization",
+    "authorization",
+    "api-key",
+    "x-auth-token",
+)
 #: How long a number is a count under a key counting tokens; and under `pass`,
 #: which test and health output counts by (`pass=12 fail=0`): a longer one may
 #: be a password.

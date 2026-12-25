@@ -32,11 +32,10 @@ hostnames are the signal. Stripping a query string cannot blank an
 investigation's own data.
 
 **The one exception: credential headers** (#2865, rule 2 of #2844's
-ruling). The headers ``_SCAN_WORDS`` lists (``set-cookie``, ``cookie``,
-``authorization`` and ``proxy-authorization``; since #2891 also
-``set-cookie2``, ``x-api-key``, ``api-key``, ``x-goog-api-key`` and
-``x-auth-token``) name a credential by their name alone, so their values
-are blanked too, as defence in depth behind rule 1 (no third-party exception
+ruling). The headers the secret finder's vocabulary lists
+(``keys.CREDENTIAL_HEADERS``: the cookie and authorization headers, any name
+ending in ``api-key``, ``x-auth-token``) name a credential by their name alone,
+so their values are blanked too, as defence in depth behind rule 1 (no third-party exception
 text on a log line). The rule does not measure where a value ends: from the
 header's separator it blanks to the end of the enclosing unit (the line, plus
 any following lines indented deeper, and YAML's ``- `` items under a header
@@ -49,7 +48,8 @@ import json
 import re
 from typing import Any, Callable, Optional, Tuple
 
-from faultmaven.infrastructure.security.secret_patterns import ESCAPE_BOUNDARY
+from faultmaven.infrastructure.security.secrets.keys import CREDENTIAL_HEADERS
+from faultmaven.infrastructure.security.secrets.shapes import ESCAPE_BOUNDARY
 
 # Anchored on the literal "://".
 #
@@ -144,11 +144,12 @@ _SGR = r"(?:\x1b|\\x1b|\\u001b|\\033)\[[0-9;]*+m"
 # The credential headers, by the scan word each contains: a line holding none
 # of the words is never scanned, and each place the scan starts is a word.
 _SCAN_WORDS = {
-    "cookie": ("set-cookie2", "set-cookie", "cookie"),
-    "authorization": ("proxy-authorization", "authorization"),
-    "api-key": ("x-goog-api-key", "x-api-key", "api-key"),
-    "auth-token": ("x-auth-token",),
+    word: tuple(name for name in CREDENTIAL_HEADERS if word in name)
+    for word in ("cookie", "authorization", "api-key", "auth-token")
 }
+# The word any longer name may end in, after a "-" (``openai-api-key``, and a
+# flag's ``--api-key``).
+_ENDING = "api-key"
 _SCAN_WORDS_BYTES = tuple(word.encode() for word in _SCAN_WORDS)
 # Where a name can start, before its word: ``set-`` and the bare word for
 # ``cookie``; ``x-`` alone for ``auth-token``.
@@ -171,8 +172,8 @@ _HEAD_TUPLE = re.compile(_HEAD_NAME + r"(?<=['\"])[ \t]*+,", re.IGNORECASE)
 # A pair's first item or a record's value opens before the name: "(", "(b",
 # a list inside a list ("[[", or ", [" across one line break and pprint's
 # indent), ":" or "=" (``Header(name='Authorization', ``), a quote (escaped
-# in a repr of a repr), and a "_" or "." segment (``('http_cookie', ``,
-# ``{'name': 'Set-Cookie', ``). A flat list's ``['authorization',
+# in a repr of a repr), and a "_" or "." segment, or what stands before
+# ``_ENDING`` (``('http_cookie', ``, ``('x-api-key', ``). A flat list's ``['authorization',
 # 'cases:read']`` is not one: the table excludes flat pairs and lists, which a
 # scopes list cannot be told from. The search back covers its longest match,
 # ``_PAIR_OPEN_WIDTH`` characters, and no more.
@@ -180,7 +181,7 @@ _GAP, _PAIR_INDENT, _SEGMENT = 8, 64, 64
 _PAIR_OPEN = re.compile(
     rf"(?:[(:=]|[\[,][ \t]{{0,{_GAP}}}+(?:\r?\n|\\r(?:\\n)?|\\n)?"
     rf"[ \t]{{0,{_PAIR_INDENT}}}+\[)"
-    rf"[ \t]{{0,{_GAP}}}b?\\{{0,2}}['\"](?:[\w.-]{{0,{_SEGMENT}}}[_.])?\Z"
+    rf"[ \t]{{0,{_GAP}}}b?\\{{0,2}}['\"](?:[\w.-]{{0,{_SEGMENT}}}[_.-])?\Z"
 )
 # The longest match: "," or "[", the gap, an escaped CRLF (4), the indent and
 # "[", then the gap, "b", two backslashes and a quote (4), and the segment.
@@ -194,6 +195,10 @@ _BOUNDARY = re.compile(
 # Or a colour code of any length up to 64 parameter characters, so the search
 # back is bounded.
 _SGR_BEFORE = re.compile(rf"(?:\x1b|\\x1b|\\u001b|\\033)\[[0-9;]{{0,64}}m\Z")
+# An ASCII character a JSON line spells as an escape, which can hide a name from
+# the scan (``\u0063ookie``). A serializer escapes none of them.
+_ESCAPED = re.compile(r"\\u00[2-7]")
+_ESCAPED_BYTES = re.compile(_ESCAPED.pattern.encode())
 _TO_LINE_END = re.compile(r"[^\r\n]*+")
 _INDENT = re.compile(r"[ \t]*+")
 _KEY_SEGMENT = re.compile(r"[._]")
@@ -214,7 +219,13 @@ def _head_at(text: str, low: str, hit: int, word: str) -> Optional[re.Match[str]
     """The header whose name holds the word found at ``hit``, if any."""
     for prefix in _PREFIXES[word]:
         start = hit - len(prefix)
-        if start >= 0 and low.startswith(prefix, start) and _starts_name(text, start):
+        if (
+            start >= 0
+            and low.startswith(prefix, start)
+            and (
+                _starts_name(text, start) or word == _ENDING and text[start - 1] == "-"
+            )
+        ):
             head = _HEAD.match(text, start)
             if head is None and _PAIR_OPEN.search(
                 text, max(0, start - _PAIR_OPEN_WIDTH), start
@@ -317,7 +328,8 @@ def _is_name(value: Any) -> bool:
 
 def _key_is_name(key: str) -> bool:
     """``cookie``, ``headers.cookie``, ``http.request.header.authorization``."""
-    return _KEY_SEGMENT.split(key.strip().lower())[-1].strip() in _HEADER_NAMES
+    name = _KEY_SEGMENT.split(key.strip().lower())[-1].strip()
+    return name in _HEADER_NAMES or name.endswith("-" + _ENDING)
 
 
 class _Pairs(list):
@@ -385,7 +397,8 @@ def _dumps(value: Any, ensure_ascii: bool) -> str:
 
 def _redact_headers(text: str, ensure_ascii: bool) -> str:
     low = _lowered(text)
-    if not any(word in low for word in _SCAN_WORDS):
+    named = any(word in low for word in _SCAN_WORDS)
+    if not named and not (text.startswith('{"') and _ESCAPED.search(text)):
         return text
     if text.startswith('{"'):
         try:
@@ -400,8 +413,9 @@ def _redact_headers(text: str, ensure_ascii: bool) -> str:
 def redact_credential_headers(text: str) -> str:
     """Blank the values of the credential headers named in the module docstring.
 
-    A line naming no word in ``_SCAN_WORDS`` is returned as is, after one
-    lowercase copy and a find per word. A JSON object line is redacted on
+    A line naming no word in ``_SCAN_WORDS``, and no JSON line that may spell
+    one in escapes, is returned as is, after one lowercase copy and a find per
+    word. A JSON object line is redacted on
     its decoded value and re-serialized only when something changed, so it
     stays valid JSON, a repeated key included; one the decoder refuses (not
     JSON, or nested too deep) is redacted as text.
@@ -424,7 +438,9 @@ def redact_log_line_bytes(data: bytes) -> bytes:
     """
     data = redact_urls_bytes(data)
     low = data.lower()
-    if not any(word in low for word in _SCAN_WORDS_BYTES):
+    if not any(word in low for word in _SCAN_WORDS_BYTES) and not (
+        data.startswith(b'{"') and _ESCAPED_BYTES.search(data)
+    ):
         return data
     # A valid line is encoded back strictly, so a decoded "\\udcff" escape
     # cannot come back as a raw invalid byte. A line that is not valid UTF-8

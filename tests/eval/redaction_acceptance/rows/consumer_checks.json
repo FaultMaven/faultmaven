@@ -144,7 +144,9 @@
   "unchanged": true
  },
  "2891-21": {
-  "unchanged": true
+  "output_contains": [
+   "<redacted>"
+  ]
  },
  "2891-22": {
   "unchanged": true
