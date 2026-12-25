@@ -83,6 +83,7 @@ LINE = Shape(
 #: Every shape reader, in priority order; a pass reads a record with these,
 #: then the line reader.
 READERS: tuple[Shape, ...] = SHAPES + NETWORK
+NETWORK_TYPES = frozenset(r.type for r in NETWORK)
 #: Each literal trigger, and which readers it is one of; those read by an
 #: expression are asked every time.
 _WANTS: dict[str, list[int]] = {}
@@ -928,20 +929,26 @@ class Reading:
     limit: Optional[str]
 
 
-def read(text: str, cap: int = CAP, deadline: Optional[float] = None) -> Reading:
+def read(
+    text: str,
+    cap: int = CAP,
+    deadline: Optional[float] = None,
+    network: bool = True,
+) -> Reading:
     """``find_secrets``, and whether it read the whole text. Past ``deadline``
     (``time.monotonic``'s) every record is withheld, around the marks in it,
     rather than an error raised that a caller could drop; the same text may
-    be read in time on another call."""
+    be read in time on another call. Without ``network``, a network identifier
+    is found and left as text: it cuts no value that holds one."""
     try:
         with clock.until(deadline):
-            return _read(text, cap)
+            return _read(text, cap, network)
     except clock.Expired:
         tail = _tail(text, marks.atoms(text), 0)
         return Reading([Span(*w) for w in tail], "deadline")
 
 
-def _read(text: str, cap: int) -> Reading:
+def _read(text: str, cap: int, network: bool) -> Reading:
     atoms = marks.atoms(text)
     upto = _withheld_from(text, atoms, cap)
     tail = _tail(text, atoms, upto)
@@ -957,6 +964,8 @@ def _read(text: str, cap: int) -> Reading:
             (a, -b, last, kind)
             for a, b, kind in _withheld(text, atoms, *one.records[r])
         ]
+    if not network:
+        found = [f for f in found if f[3] not in NETWORK_TYPES]
     return Reading(_union(_split(text, found)), "cap" if tail else None)
 
 
