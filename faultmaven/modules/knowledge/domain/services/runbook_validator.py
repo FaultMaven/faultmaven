@@ -419,6 +419,7 @@ _ASSIGNMENT_RE = re.compile(
     r"(?:\"((?:[^\"\n$]|\$(?!\()|(?<=\\)\n)*+(?:\$\([^\"]*+)?)\""
     r"|'((?:[^'\n$]|\$(?!\()|(?<=\\)\n)*+(?:\$\([^']*+)?)')"
 )
+_ASSIGNED_RE = re.compile(r"(?:password|api[_-]?key|secret|token)\Z", re.IGNORECASE)
 #: The example passwords of vendors' guides, digits and signs after one included
 #: (``password123``, ``P@ssw0rd1234!``, ``admin123``, ``your_api_key_123``).
 _EXAMPLE_WORDS = frozenset("""
@@ -648,6 +649,16 @@ def _is_example(value: str) -> bool:
     )
 
 
+#: What names a place a credential is kept in: a file, or a variable
+#: (``api_token_env = "CF_API_TOKEN_2"``).
+_NAMES_ONE_RE = re.compile(
+    r"(?:[\w.\-]++/)*+[\w\-]++(?:\.[\w\-]++)*?\.(?:key|pem|crt|json|ya?ml|txt|conf|env)"
+    r"|(?=.*(?:TOKEN|KEY|SECRET|PASS))[A-Z][A-Z0-9]*+(?:_[A-Z0-9]++)++"
+)
+#: A Kubernetes Secret's own name (``auth-secret: basic-auth-2``).
+_ENTRY_RE = re.compile(r"[a-z]++(?:-[a-z]++)++-[0-9]{1,4}")
+
+
 def _span_is_real(content: str, span: engine.Span) -> bool:
     """Whether a span of the finder's holds a credential, and not a placeholder,
     a reference or an example.
@@ -658,7 +669,7 @@ def _span_is_real(content: str, span: engine.Span) -> bool:
     password of letters only, or a passphrase, is so a warning."""
     if span.type == "PRIVATE_KEY":
         return _key_is_real(content, span)
-    if span.type == "JWT_TOKEN":
+    if span.type == "JWT_TOKEN" or content.startswith("eyJ", span.start):
         # A ``<payload>`` or ``<signature>`` part is an illustration.
         end = _JWT_TAIL_RE.match(content, span.end).end()
         parts = content[span.start : end].split(".")[:3]
@@ -675,7 +686,9 @@ def _span_is_real(content: str, span: engine.Span) -> bool:
         return False
     if span.type not in _KEYED_TYPES:
         return True
-    if _is_example(value) or re.search(r"\s", value):
+    if _is_example(value) or re.search(r"\s", value) or _NAMES_ONE_RE.fullmatch(value):
+        return False
+    if span.type != "PASSWORD" and _ENTRY_RE.fullmatch(value):
         return False
     return re.search(r"\d", value) is not None or values.opaque(value)
 
@@ -727,22 +740,19 @@ def _url_findings(content: str) -> List[_Finding]:
 
 
 def _assignment_findings(content: str) -> Iterator[_Finding]:
-    """Every quoted assignment to a name that names a secret, its value judged
-    whole: letters alone are a credential here, and so is a reference that can
-    print a literal (``"$(echo hunter2)"``, #3015)."""
+    """Every quoted assignment to a name that ends in ``password``, ``api_key``,
+    ``secret`` or ``token``, its value judged whole: all but a placeholder is a
+    credential, letters alone and a reference that can print a literal
+    (``"$(echo hunter2)"``, #3015) included. The finder reads the other names
+    (``ssl_passphrase_command``), and ``_span_is_real`` judges them."""
     for match in _ASSIGNMENT_RE.finditer(content):
-        info = key_info(match[1])
-        if info is None or info.look:
-            continue
+        word = _ASSIGNED_RE.search(match[1])
         value = match[2] or match[3]
-        if not value:
+        if word is None or not value:
             continue
-        real = not _value_is_placeholder(value) and (
-            _prints_a_literal(value)
-            or _braced_default_holds_literal(value.strip())
-            or not values.exempt(value, info)
-        )
-        yield match.start(), match.end(), info.type, real
+        kind = word[0].upper()
+        kind = "API_KEY" if kind.startswith("API") else kind
+        yield match.start(), match.end(), kind, not _value_is_placeholder(value)
 
 
 def _credential_findings(content: str) -> Optional[Dict[Tuple[str, bool], Set[int]]]:

@@ -27,12 +27,11 @@ PACK = pathlib.Path(__file__).resolve().parents[4] / "resources/knowledge/pack"
 R24 = "aB3dE5gH7jK9" + "mN1pQ3rS5tU7"
 
 #: The shipped runbooks the gate says something about: the lines and types it
-#: names, every one a warning. The other 80 are silent. (Prometheus's `...`,
+#: names, every one a warning. The other 81 are silent. (Prometheus's `...`,
 #: `changeit`, `guest`, `P@ssw0rd1234!`, a sed's `.*`, two error messages.)
 PACK_WARNINGS = {
     "aws-iam-role-assumption-failure.md": ["a token on line 434 (TOKEN)"],
     "azure-vm-boot-failure.md": ["a password on line 58 (PASSWORD)"],
-    "cert-manager-issuance-failure.md": ["a secret on line 367 (SECRET)"],
     "datadog-agent-no-metrics.md": ["an API key on line 102 (API_KEY)"],
     "eks-cluster-authentication.md": ["a token on line 26 (TOKEN)"],
     "kafka-producer-timeout.md": ["a password on lines 273 and 287 (PASSWORD)"],
@@ -103,6 +102,29 @@ def test_a_well_known_example_is_a_warning(value):
 )
 def test_an_example_s_word_inside_a_value_excuses_nothing(value):
     assert _verdict(f"password: {value}") == "refused"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ssl_passphrase_command = '/usr/local/bin/pg-pass %p'",
+        'credential_process = "aws-vault exec prod2 --json"',
+        'auth_token_validity = "3600"',
+        'secret_key = "config/master2.key"',
+        'api_token_env = "CF_API_TOKEN_2"',
+        "auth-secret: basic-auth-2",
+        "token: eyJhbGciOiJIUzI1NiJ9.<payload>.<signature>",
+    ],
+)
+def test_what_names_a_place_is_a_warning(line):
+    """A command, a file, a variable, a Secret's name (stage D review, F6)."""
+    assert _verdict(line) == "warned"
+
+
+@pytest.mark.parametrize("value", ["prod/hunter", "valid", "unknown", "write"])
+@pytest.mark.parametrize("key", ["secret", "client_secret", "API_TOKEN", "api-key"])
+def test_a_quoted_assignment_is_a_credential_whatever_its_letters(key, value):
+    assert _verdict(f'{key} = "{value}"') == "refused"
 
 
 def test_letters_only_and_a_passphrase_are_warnings_unless_quoted():
