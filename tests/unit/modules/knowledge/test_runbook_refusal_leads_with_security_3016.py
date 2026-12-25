@@ -34,8 +34,9 @@ pytestmark = [pytest.mark.unit, pytest.mark.knowledge_base, pytest.mark.security
 
 PREFIX = "Runbook does not meet quality standards"
 CREDENTIAL = (
-    "Security: Potential hardcoded password (hardcoded credential). "
-    "Replace it with a placeholder, and rotate the credential."
+    f"Security: hardcoded credential: a password on line {_body_with('')[1]} "
+    "(PASSWORD). Replace it with a placeholder such as <PASSWORD>, and rotate the "
+    "credential."
 )
 _SUFFIX_RE = re.compile(
     r" … and (\d+) more (findings?); fix these and upload again to see the rest\.$"

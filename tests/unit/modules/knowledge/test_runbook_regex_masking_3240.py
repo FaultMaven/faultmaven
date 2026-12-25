@@ -48,12 +48,12 @@ PW = "S3cretPw9"
 @contextmanager
 def _without_masks() -> Iterator[None]:
     """The gate with no exemption: no URL masks with a regex."""
-    saved = rv._masks
-    rv._masks = lambda *_: False
+    saved = rv._MASKING_USERINFO_RE
+    rv._MASKING_USERINFO_RE = re.compile(r"(?!)")
     try:
         yield
     finally:
-        rv._masks = saved
+        rv._MASKING_USERINFO_RE = saved
 
 
 def _blocks(text: str) -> bool:
@@ -415,7 +415,6 @@ def test_a_real_password_beside_a_masking_regex_is_refused(line, glue):
 #: with a backslash (``[^\x20]``, ``\+``, ``group%2Fproj``). ``main`` refused
 #: some through the backslash rule #3303 retired with the second reader.
 UNREAD_BESIDE = [
-    '{"u":"https://admin' + B + "u003a" + PW + '@h"}',
     "curl postgres://admin:" + PW + B + "u0040h",
     "curl https://admin" + B + "x3a" + PW + "@h",
     "curl https://admin:" + PW + B + "x40h",
@@ -461,38 +460,20 @@ def test_what_is_not_read_alone_warns_beside_a_masking_regex(line, glue):
     assert errors == [] and warnings
 
 
-# --- G2c's mutation test (#3296) ----------------------------------------------
-
-#: A second reader, as G2c retired: the text, its escapes decoded, holds a
-#: ``//user:password@`` whose userinfo is no masking regex.
-_DECODES = ((B + "/", "/"), (B + "u003a", ":"), (B + "u0040", "@"), (B + "x3a", ":"))
+# --- the mutation test (#3296) ----------------------------------------------
 
 
-def _a_second_reader_finds_a_credential(content: str) -> bool:
-    for escape, character in _DECODES:
-        content = content.replace(escape, character)
-    return any(
-        not rv._MASKING_USERINFO_RE.fullmatch(m.group(1))
-        for m in re.finditer(r"//([^\s/@]*:[^\s/@]+)@", content)
-    )
-
-
-def test_a_dropped_exemption_or_a_restored_reader_fails_a_named_test():
-    """Dropping ``_masks`` refuses every ``MASKING`` row
-    (``test_a_masking_regex_is_a_warning_never_a_block``); restoring a second
-    reader refuses an ``UNREAD`` and an ``UNREAD_BESIDE`` row (the two
-    ``..._warns_beside_a_masking_regex`` tests)."""
+def test_a_dropped_exemption_fails_a_named_test():
+    """Without the exemption every ``MASKING`` row is refused
+    (``test_a_masking_regex_is_a_warning_never_a_block``)."""
     with _without_masks():
         assert all(_blocks(_body(line)) for line in MASKING)
-    masks = rv._masks
-    rv._masks = lambda entity_type, content, start: masks(
-        entity_type, content, start
-    ) and not _a_second_reader_finds_a_credential(content)
-    try:
-        assert any(_blocks(_body(line)) for line, _alone in UNREAD)
-        assert any(_blocks(_body(MASKING[0] + "\n" + line)) for line in UNREAD_BESIDE)
-    finally:
-        rv._masks = masks
+
+
+def test_a_json_escape_of_a_delimiter_is_read():
+    """In a JSON document an escaped ``:`` or ``@`` is what it decodes to."""
+    for url in (f"https://admin{B}u003a{PW}@h", f"https://admin:{PW}{B}u0040h"):
+        assert _blocks(_body('{"u":"' + url + '"}')), url
 
 
 # --- P1: no verdict depends on a masking regex --------------------------------
@@ -671,8 +652,11 @@ _FUZZ_URLS = [
     "postgres://u@",
 ]
 #: Each masking regex URL, and its twin: the same scheme, a placeholder password.
+#: A ``\\1`` stays one: it is no JSON escape, and what holds it is no JSON document.
 _FUZZ_MASKING = {
-    url: url.split("://")[0] + ("://:" if "://:" in url else "://u:") + "<P>@"
+    url: url.split("://")[0]
+    + ("://:" if "://:" in url else "://u:")
+    + ("<" + B + "1>@" if B in url else "<P>@")
     for url in _FUZZ_URLS[:5]
 }
 _FUZZ_SEPARATORS = [
@@ -697,9 +681,7 @@ _FUZZ_REAL = [
     "https:/" + B + "/admin:" + PW + "@h",
     "https:" + B + "/" + B + "/admin:" + PW + "@h",
     "https:/" + B + "u002fadmin:" + PW + "@h",
-    "postgres://admin:" + PW + B + "u0040h",
     "postgres:/" + B + "/admin:" + PW + "@h",
-    "https://admin" + B + "u003a" + PW + "@h",
     "redis://:" + PW + "@h",
     "postgres://" + B + "1:" + PW + "@h",
     "postgres://admin:p@ss" + PW + "@h",

@@ -290,7 +290,7 @@ WITHHELD = (
 _WHOLE_CHARS = 2 * WINDOW_CHARS
 #: An item of a list, or a document, that a window can open at: the reader needs
 #: a structure's start, and an item is one of its own.
-_ITEM = re.compile(r"^([ \t]*+)(?:---|-(?= |[ \t\r]*+$)|(\{)(?=[ \t\r]*+$))", re.M)
+_ITEM = re.compile(r"^([ \t]*+)(?:-{3}|-(?= |[ \t\r]*+$)|(\{)(?=[ \t\r]*+$))", re.M)
 #: What a JSON list's items stood behind, a list cut short at its end included.
 _JSON_LIST = '{\n"items": [\n'
 _SPACE = re.compile(r"\s")

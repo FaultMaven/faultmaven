@@ -16,7 +16,7 @@
   "json": true
  },
  "2391-1": {
-  "error_endswith": "Replace it with a placeholder, and rotate the credential.",
+  "error_endswith": "Replace it with a placeholder such as <PASSWORD>, and rotate the credential.",
   "errors": 1
  },
  "2391-2": {

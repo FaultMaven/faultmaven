@@ -21,25 +21,15 @@ repo's suite (the repos cannot import one another).
 
 import bisect
 import re
+import time
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
-from faultmaven.infrastructure.security.secret_patterns import (
-    ESCAPED_CONTROL,
-    SECRET_PATTERNS,
-    SHAPE_PARTS,
-    TOKEN_PREFIX_RE,
-    URL_GLUE,
-    URL_SEPARATORS,
-    URL_USERINFO,
-    RedactionPattern,
-    RedactionSpan,
-    decoding_kept,
-    find_redaction_spans,
-    is_reference,
-    json_unescaped,
-)
+from faultmaven.infrastructure.security.secret_patterns import json_unescaped
+from faultmaven.infrastructure.security.secrets import engine, marks, values
+from faultmaven.infrastructure.security.secrets.keys import key_info
+from faultmaven.infrastructure.security.secrets.shapes import SHAPES, TOKEN_PREFIX_RE
 from faultmaven.modules.knowledge.domain.models.validation import (
     QualityScore,
     ValidationResult,
@@ -102,9 +92,9 @@ from faultmaven.utils.line_endings import normalize_line_endings
 # =============================================================================
 # Security hazard detection (same shape as kb-toolkit's validator). Hazards
 # BLOCK (errors). A secret value that is WHOLLY a placeholder / template-or-shell
-# var, or is built only of references (#3015), stays non-blocking (warning). NOTE: duplicated cross-repo; Phase 1 extracts
-# a shared module. The shape-detected secrets (``_SHAPE_PATTERNS``, #2012) are
-# FaultMaven's own: the sanitizer's pattern set, which the toolkit cannot import.
+# var, or is built only of references (#3015), stays non-blocking (warning).
+# Credentials are found by FaultMaven's own secret finder, the one the redactor
+# uses, which the toolkit cannot import.
 # =============================================================================
 
 #: A bare ``$name`` read (#3015, the ruled rule): upper-case letters, digits
@@ -139,28 +129,6 @@ _PLACEHOLDER_VALUE_RE = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
-_SECRET_PATTERNS = [
-    (
-        re.compile(r"password\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-        "Potential hardcoded password",
-    ),
-    (
-        re.compile(r"api[_-]?key\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-        "Potential hardcoded API key",
-    ),
-    (
-        re.compile(r"secret\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-        "Potential hardcoded secret",
-    ),
-    (
-        re.compile(r"token\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-        "Potential hardcoded token",
-    ),
-]
-
-# The remedy each legacy-pattern credential and destructive-command error ends
-# with (#2391), so a refused author is told what to do.
-_CREDENTIAL_REMEDY = "Replace it with a placeholder, and rotate the credential."
 _DESTRUCTIVE_REMEDY = "Remove it, or replace it with a safe form."
 
 _RM_SEGMENT_RE = re.compile(r"(?im)\brm\b([^\n|;&]*)")
@@ -243,8 +211,8 @@ def _template_renders_a_literal(body: str) -> bool:
     (``_RENDERING_STAGE_RE``) that holds a word character, outside printf
     verbs, between its first and last quote. Stages are what lies between
     ``|`` outside quoted strings. The text arrives with its escapes decoded
-    (``_prints_a_literal``'s unescape, after ``_secret_portion``'s JSON one for
-    a shape's portion), so a string's escaped quote is a bare quote here and
+    (``_prints_a_literal``'s unescape, after the JSON one of a span's or a URL's
+    text), so a string's escaped quote is a bare quote here and
     the pairing is unknowable: the stretch between a stage's
     outermost quotes is judged whole, and one quote alone is no stretch."""
     masked = list(body)
@@ -378,31 +346,32 @@ def _value_is_placeholder(value: str) -> bool:
     return _holds_only_references(value)
 
 
-# --- Secrets detected by their shape (#2012) ---------------------------------
+# --- Credentials (#2012) -----------------------------------------------------
 #
 # A runbook body is authored procedure text and is never rewritten. A body
-# holding a live credential is refused instead (``enforce_runbook_security``),
-# and the credential is found by the sanitizer's own shapes: every
-# ``SECRET_PATTERNS`` entry that does not name a value (``names_a_value`` is
-# False) — private keys, credential URLs, provider tokens, AWS keys, JWTs,
-# bearer and basic credentials. Selected by that attribute, so a pattern added
-# to the set later is covered here too. The keyed families (``password: x``,
-# ``--token x``) are NOT used on bodies: on the 91 shipped runbooks 16 of their
-# 17 spans were false positives (CLI flags, ``\`` continuations, ``$VAR"``).
+# holding a live credential is refused instead (``enforce_runbook_security``).
+# The credential is found by the finder the redactor reads every text with
+# (``secrets.engine``), so what is redacted in a chat is what is refused here.
 #
-# Each detection is filtered by its SECRET PORTION before it becomes an error:
-# a portion that is a placeholder (``_is_placeholder``) or a reference
-# (``is_reference``) is a warning, so ``postgres://user:<password>@db``,
-# ``ghp_XXXX…`` and a ``-----BEGIN PRIVATE KEY-----`` line in prose do not
-# block. A message names the line and the type, never the matched text.
-_SHAPE_PATTERNS = tuple(p for p in SECRET_PATTERNS if not p.names_a_value)
-#: Each shape on its own, so a detection keeps its own type, and its own
-#: portion is judged, where another shape's span overlaps it (an AWS key id as
-#: a URL's user, a token as its password).
-_EACH_SHAPE = tuple((p,) for p in _SHAPE_PATTERNS)
+# The finder answers "could this be a secret"; a refusal needs "is this one, or
+# an example of one". So each span is judged (``_span_is_real``): a placeholder,
+# a reference or a well-known example is a warning. And two things the finder
+# leaves visible are read here as well, because they can hold a literal: a URL
+# whose userinfo is a reference (``_url_findings``), and a quoted assignment
+# (``_assignment_findings``). A message names the line and the type, never the
+# matched text.
 
-#: What a refusal calls each type, and the placeholder it suggests.
-_SHAPE_NAMES: Dict[str, Tuple[str, str]] = {
+#: The CPU time a body has to be read in, its own limit: ``validate_content`` is
+#: called in-process too, outside the gate's worker. A body is at most 100,000
+#: characters, which take 0.1 s.
+_READ_SECONDS = 2.0
+_UNREAD = (
+    "Security: the body could not be checked for credentials: it took too long to "
+    "read. Split it into smaller runbooks, or shorten its longest lines."
+)
+#: What a refusal calls each of the finder's types, and the placeholder it
+#: suggests.
+_CREDENTIAL_NAMES: Dict[str, Tuple[str, str]] = {
     "PRIVATE_KEY": ("a private key", "<PRIVATE_KEY>"),
     "DATABASE_URL": ("a database URL with credentials", "<DB_PASSWORD>"),
     "CREDENTIAL_URL": ("a URL with a password", "<PASSWORD>"),
@@ -416,25 +385,50 @@ _SHAPE_NAMES: Dict[str, Tuple[str, str]] = {
     "BEARER_TOKEN": ("a bearer token", "<TOKEN>"),
     "BASIC_AUTH": ("basic-auth credentials", "<BASE64_CREDENTIALS>"),
     "K8S_SECRET": ("a Kubernetes secret", "<K8S_SECRET>"),
+    "PASSWORD": ("a password", "<PASSWORD>"),
+    "SECRET": ("a secret", "<SECRET>"),
+    "TOKEN": ("a token", "<TOKEN>"),
 }
-#: The provider token prefixes a URL's userinfo is read with (#3288): a
-#: prefix as its provider spells it is stripped, as a token's is
-#: (``TOKEN_PREFIX_RE``), and what follows it is judged against the one
-#: placeholder vocabulary (``_is_placeholder``; #3296 G2b, Fable's ruling,
-#: comment 7579530409, decision 3), so text glued to a placeholder is a
-#: secret; a bare prefix is judged whole. The gate's one remaining list of
-#: its own, not ``TOKEN_PREFIX_RE``: case-sensitive, without the AWS key id and
-#: keyed-word prefixes, which no URL userinfo carries as a token prefix
-#: (``Asia$unrise`` is a password), and with the multi-part prefixes
-#: (``xapp-N-``, ``sk-proj-``, ``sk-svcacct-``, ``sk-ant-``, ``sk-ant-apiNN-``).
-#: Not yet retired: #3293. A token shape that fires inside the same URL is
-#: judged by ``TOKEN_PREFIX_RE`` (#3293), so a long-filler ``xapp-1-…`` URL
-#: errors.
+#: The types a value has by its key alone.
+_KEYED_TYPES = frozenset({"PASSWORD", "SECRET", "TOKEN", "API_KEY"})
+#: A provider token's prefix in a URL's password, as its provider spells it: what
+#: follows it is what is judged, so ``ghp_XXXX…`` is a placeholder. Not an AWS key
+#: id's or a keyed word's (``api_key_``): no URL carries those as a token's prefix
+#: (``Asia$unrise`` is a password).
 _URL_TOKEN_PREFIX_RE = re.compile(
-    r"gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-(?:[0-9]-)?"
-    r"|sk-(?:proj-|svcacct-|ant-(?:api[0-9][0-9]-)?)?|pk-"
-    r"|[rs]k_(?:live|test)_|whsec_|sq0(?:atp|csp)-|SG\."
+    "|".join(
+        dict.fromkeys(
+            shape.prefix
+            for shape in SHAPES
+            if shape.prefix
+            and shape.type not in ("AWS_ACCESS_KEY", "K8S_SECRET")
+            and not shape.prefix.startswith("api")
+        )
+    )
 )
+#: What some tokens carry between their prefix and their secret part
+#: (``sk-proj-``, ``sk-ant-api03-``, ``xapp-1-``).
+_TOKEN_KIND_RE = re.compile(r"(?:proj-|svcacct-|ant-(?:[a-z]+[0-9]{2}-)?|[0-9]-)")
+_URL_SHAPES = tuple(shape for shape in SHAPES if shape.type.endswith("_URL"))
+#: The shapes of a provider's token, each known by its prefix.
+_TOKEN_SHAPES = tuple(shape for shape in SHAPES if shape.prefix)
+#: A quoted assignment (``DB_PASSWORD = "…"``). Its string stands on one line, or
+#: goes on past a ``\\`` at the line's end, or past a ``$(`` (a here-document).
+_ASSIGNMENT_RE = re.compile(
+    r"(?<![\w.\-])([\w.\-]{1,120}+)\s*+=\s*+"
+    r"(?:\"((?:[^\"\n$]|\$(?!\()|(?<=\\)\n)*+(?:\$\([^\"]*+)?)\""
+    r"|'((?:[^'\n$]|\$(?!\()|(?<=\\)\n)*+(?:\$\([^']*+)?)')"
+)
+#: The example passwords of vendors' guides, digits and signs after one included
+#: (``password123``, ``P@ssw0rd1234!``, ``admin123``, ``your_api_key_123``).
+_EXAMPLE_WORD_RE = re.compile(
+    r"p[a@]ss(?:w[o0]rd|wd)?|test|admin|root|user|guest|demo|sample|secret|default"
+    r"|letmein|qwerty|abc",
+    re.IGNORECASE,
+)
+_TRAILING_RE = re.compile(r"[\W\d_]*+\Z")
+#: What no credential is: digits only, one character over and over, an all-zero id.
+_FILLER_RE = re.compile(r"[0-9]++|(.)\1++|[0\-]++")
 #: The end of a PEM marker line (``-{5}`` rather than five literal dashes: a
 #: dash run is the frontmatter grammar's, and lives in one place).
 _PEM_MARKER_END_RE = re.compile(r"PRIVATE KEY(?: BLOCK)?-{5}", re.IGNORECASE)
@@ -489,9 +483,6 @@ _SHAPE_PLACEHOLDER_RE = re.compile(
 _CLOSED_REFERENCE_RE = re.compile(r"<[^<>]*>|\$\{[^}]*\}|\{\{[^}]*\}\}|\[[^\]]*\]")
 #: How many line numbers one message lists before it says how many more.
 _MAX_LINES_LISTED = 10
-_URL_SHAPES = {
-    p.entity_type: p for p in _SHAPE_PATTERNS if p.entity_type.endswith("_URL")
-}
 #: A masking regex's userinfo (#3240), ``USER:PASS`` or ``:PASS``. PASS is
 #: tokens: ``[^C]`` over 1-4 of ``@:/`` then ``+``/``*``, ``.*``/``.+`` (each
 #: optionally lazy), ``\1``-``\9``, or one of them in a group; so no letter or
@@ -500,68 +491,14 @@ _URL_SHAPES = {
 _RX_TOKEN = r"(?:\[\^[@:/]{1,4}\][*+]\??|\.[*+]\??|\\[1-9])"
 _RX_TOKENS = rf"(?:{_RX_TOKEN}|\({_RX_TOKEN}\))++"
 _MASKING_USERINFO_RE = re.compile(rf"(?:{_RX_TOKENS}|[A-Za-z0-9._-]++)?:{_RX_TOKENS}")
-_URL_USERINFO_RE = re.compile(URL_USERINFO, re.IGNORECASE)
-
 
 #: GitHub's fixed password in a token-as-user clone URL
 #: (``https://<token>:x-oauth-basic@github.com``): public wherever it is
 #: written, so the user is the credential judged (#3292). The form is an HTTP
-#: URL's (``git+http``/``git+https`` a package installer's),
-#: ``_GITHUB_CLONE_SCHEME_RE``, read on the raw text at the span's start; any
-#: other scheme's password (a database's, ``sqlserver://``, ``redis://``) is
-#: its credential whatever it reads. After a JSON or shell escape (``\n``,
-#: ``\t``, ``\r``: ``ESCAPED_CONTROL``) the grammar's span starts at the
-#: escape's letter (``nhttps://``), which the scheme reading skips.
+#: URL's (``git+http``/``git+https`` a package installer's); any other scheme's
+#: password is its credential whatever it reads.
 _GITHUB_TOKEN_PASSWORD = "x-oauth-basic"
-_GITHUB_CLONE_SCHEME_RE = re.compile(
-    rf"(?:[ntr](?<={ESCAPED_CONTROL}))?(?:git\+)?https?:", re.IGNORECASE
-)
-
-
-def _secret_portion(
-    entity_type: str,
-    parts: "Optional[re.Pattern[str]]",
-    content: str,
-    span: RedactionSpan,
-) -> str:
-    """The part of a detection that is the credential itself, as the pattern
-    that found it states it (#3296 G2a), judged as written, its JSON escapes
-    decoded: the grammar reads a JSON string's content too (#3212).
-
-    Where the pattern states ``parts`` (``RedactionPattern.parts``): a URL's
-    password (empty when there is none), or an HTTP URL's user where its
-    password is GitHub's literal ``x-oauth-basic`` (#3292: the token is the
-    user), either one read the same way: what follows a provider token's
-    prefix (``_URL_TOKEN_PREFIX_RE``; a bare prefix is judged whole), or the
-    ``portion`` (the value after an AWS secret key's separator); a span it
-    does not read, or reads with no ``user`` or no ``portion``, is judged
-    whole. A JWT's first three dot-separated parts,
-    its last part read on past the span through ``_JWT_TAIL_RE``, so a
-    ``<signature>`` glued to it is its own (and a query string's ``&``, a
-    JSON ``"`` or a trailing ``.xxx`` is not). Otherwise the span, after the
-    token prefix it starts with (``TOKEN_PREFIX_RE``): a fixed-prefix token,
-    and a bearer or basic credential or a type stating nothing.
-    """
-    text = json_unescaped(content[span.start : span.end])
-    if entity_type == "JWT_TOKEN":
-        end = _JWT_TAIL_RE.match(content, span.end).end()
-        return ".".join(content[span.start : end].split(".")[:3])
-    if parts is not None:
-        read = parts.fullmatch(text)
-        group = "user" if "user" in parts.groupindex else "portion"
-        if read is None or read[group] is None:
-            return text
-        if "password" in parts.groupindex:
-            userinfo = read["password"] or ""
-            if userinfo == _GITHUB_TOKEN_PASSWORD and _GITHUB_CLONE_SCHEME_RE.match(
-                content, span.start
-            ):
-                userinfo = read["user"]
-            token = _URL_TOKEN_PREFIX_RE.match(userinfo)
-            return (userinfo[token.end() :] if token else "") or userinfo
-        return read["portion"]
-    prefix = TOKEN_PREFIX_RE.match(text)
-    return text[prefix.end() :] if prefix else text
+_GITHUB_CLONE_SCHEME_RE = re.compile(r"(?:git\+)?https?:", re.IGNORECASE)
 
 
 #: An author's bracketed placeholder (`[db_password]`): any lower-case word,
@@ -585,7 +522,9 @@ def _is_placeholder(value: str) -> bool:
     return _SHAPE_PLACEHOLDER_RE.match(value) is not None or (
         _CLOSED_REFERENCE_RE.fullmatch(stripped) is not None
         and (
-            is_reference(stripped) or _BRACKETED_WORD_RE.fullmatch(stripped) is not None
+            values.REFERENCE.fullmatch(stripped) is not None
+            or marks.is_written(stripped)
+            or _BRACKETED_WORD_RE.fullmatch(stripped) is not None
         )
     )
 
@@ -636,147 +575,200 @@ def _key_material_after_begin(content: str, position: int) -> int:
         position = newline + 1
 
 
-def _shape_match(entity_type: str, content: str, start: int) -> Optional[re.Match]:
-    """The URL shape's raw match whose span starts at ``start``: what is glued
-    before a scheme (``URL_GLUE``) is matched but not spanned (#3291)."""
-    pattern = _URL_SHAPES[entity_type]
-    glued = start
-    while glued and content[glued - 1] in URL_GLUE:
-        glued -= 1
-    for begin in dict.fromkeys((glued, start)):
-        match = pattern.regex.match(content, begin)
-        if match and match.start(pattern.span_group) == start:
-            return match
-    return None
-
-
-def _masks(entity_type: str, content: str, start: int) -> bool:
-    """Whether the URL the shape reads raw at ``start`` has a masking regex for
-    its userinfo (#3240), JSON escapes decoded (#3291). The regex is read over
-    the URL's whole userinfo (``URL_USERINFO``), and must reach at least as
-    far as the shape's own reading: a class holding an ``@`` (``[^@/]+``) is
-    one token, never a userinfo cut short at its ``@`` (#3303). The shape's
-    reading is its ``parts`` (``SHAPE_PARTS``): one it does not read masks
-    nothing."""
-    first = _shape_match(entity_type, content, start)
-    own = first and SHAPE_PARTS[entity_type].fullmatch(json_unescaped(first.group()))
-    if not own:
-        return False
-    colon = first.start() + first.group().index(":")
-    separator = next(s for s in URL_SEPARATORS if content.startswith(s, colon))
-    whole = _URL_USERINFO_RE.match(content, colon + len(separator))
-    userinfo = json_unescaped(whole.group()) if whole else ""
-    reading = _MASKING_USERINFO_RE.match(userinfo)
+def _key_is_real(content: str, span: engine.Span) -> bool:
+    """Whether a private key's span holds key material between its BEGIN and END
+    lines (or the end of the span), or on the lines a truncated key runs on
+    through (F9): a BEGIN line alone, ``...`` or ``<base64 key material>`` is
+    documentation."""
+    text = content[span.start : span.end]
+    begin = _PEM_MARKER_END_RE.search(text)
+    body_start = begin.end() if begin else 0
+    body_end = text.find("-----END", body_start)
+    body = text[body_start : body_end if body_end != -1 else len(text)]
+    if _key_material(body) >= _KEY_MATERIAL_MIN:
+        return True
     return (
-        reading is not None
-        and userinfo[reading.end() : reading.end() + 1] == "@"
-        and reading.end() >= own.end() - 1 - own.start("user")
+        begin is not None
+        and _key_material_after_begin(content, span.start + begin.end())
+        >= _KEY_MATERIAL_MIN
     )
 
 
-def _shape_is_real(
-    entity_type: str,
-    parts: "Optional[re.Pattern[str]]",
-    content: str,
-    span: RedactionSpan,
-) -> bool:
-    """Whether a shape detection holds a credential, not a placeholder:
-    ``parts`` is that of the pattern that found it, or its type's
-    (``SHAPE_PARTS``) where only its type is known."""
-    if entity_type in _URL_SHAPES:
-        portion = _secret_portion(entity_type, parts, content, span)
-        if not portion or _is_placeholder(portion):
-            return False
-        return not _masks(entity_type, content, span.start)
-    if entity_type == "PRIVATE_KEY":
-        # Key material between the BEGIN line and the END line (or the end of
-        # the span), and on the lines a truncated key runs on through (F9): a
-        # BEGIN line alone, ``...`` or ``<base64 key material>`` is
-        # documentation.
-        text = content[span.start : span.end]
-        begin = _PEM_MARKER_END_RE.search(text)
-        body_start = begin.end() if begin else 0
-        body_end = text.find("-----END", body_start)
-        body = text[body_start : body_end if body_end != -1 else len(text)]
-        if _key_material(body) >= _KEY_MATERIAL_MIN:
-            return True
-        return (
-            begin is not None
-            and _key_material_after_begin(content, span.start + begin.end())
-            >= _KEY_MATERIAL_MIN
+def _token_is_real(value: str, prefix: "re.Pattern[str]") -> Optional[bool]:
+    """Whether what follows a provider token's ``prefix`` in ``value`` is its
+    secret part, no placeholder; None when ``value`` starts with none. A bare
+    prefix is one that somebody cut, and is judged a credential."""
+    found = prefix.match(value)
+    if found is None:
+        return None
+    rest = value[found.end() :]
+    kind = _TOKEN_KIND_RE.match(rest)
+    return not (
+        rest
+        and (
+            _is_placeholder(rest)
+            or kind is not None
+            and _is_placeholder(rest[kind.end() :])
         )
-    portion = _secret_portion(entity_type, parts, content, span)
-    if not portion:
+    )
+
+
+def _url_is_real(userinfo: str, http: bool) -> bool:
+    """Whether a URL's ``userinfo`` holds a credential: its user is a provider's
+    token, or its password (its user where the password is GitHub's literal one,
+    #3292) is no placeholder,
+    and the whole of it no regex that masks one (#3240)."""
+    userinfo = json_unescaped(userinfo)
+    masks = _MASKING_USERINFO_RE.match(userinfo + "@")
+    if masks is not None and masks.end() >= len(userinfo):
         return False
-    if entity_type == "JWT_TOKEN":
-        # A ``<payload>``/``<signature>`` part is an illustration.
-        return not any(_is_placeholder(part) for part in portion.split(".") if part)
-    return not _is_placeholder(portion)
+    user, _, password = userinfo.partition(":")
+    if any(shape.regex.fullmatch(user) for shape in _TOKEN_SHAPES) and (
+        _token_is_real(user, TOKEN_PREFIX_RE)
+    ):
+        return True
+    if http and password == _GITHUB_TOKEN_PASSWORD:
+        password = user
+    if not password:
+        return False
+    real = _token_is_real(password, _URL_TOKEN_PREFIX_RE)
+    return not _is_placeholder(password) if real is None else real
 
 
-def _shape_findings(content: str) -> Dict[Tuple[str, bool], Set[int]]:
-    """``{(entity_type, real): {line numbers}}`` for every shape detection.
-
-    The shapes together give the spans the sanitizer would redact, merged, as
-    its own rounds find them (a token glued to another once that one is
-    masked). Each shape on its own gives the detections inside them, each
-    judged by its own type: a URL's placeholder password does not excuse an
-    AWS key id written as its user. A merged span is reported once, under its
-    own type, unless that detection is a placeholder and another inside it is
-    real: then under the real one's type, on the real one's line.
-    """
-    with decoding_kept():
-        return _shape_findings_read(content)
+def _is_example(value: str) -> bool:
+    """Whether ``value`` is a well-known example: a placeholder word or an
+    example password, whatever digits and signs follow it, or filler."""
+    stem = _TRAILING_RE.sub("", value)
+    return (
+        len(value) < 4
+        or _FILLER_RE.fullmatch(value) is not None
+        or _EXAMPLE_WORD_RE.fullmatch(stem) is not None
+        or stem != ""
+        and _is_placeholder(stem)
+    )
 
 
-def _shape_findings_read(content: str) -> Dict[Tuple[str, bool], Set[int]]:
-    merged = find_redaction_spans(content, _SHAPE_PATTERNS)
-    if not merged:
-        # Nothing for any shape alone either: a shape's own spans all grow
-        # from a first-round match, and the set's first round holds it too.
-        # So a clean body costs one pass, not one per shape.
-        return {}
-    ends = [span.end for span in merged]
-    members: List[List[Tuple[RedactionPattern, RedactionSpan]]] = [[] for _ in merged]
-    loose: List[Tuple[RedactionPattern, RedactionSpan]] = []
-    for single in _EACH_SHAPE:
-        for span in find_redaction_spans(content, single):
-            index = bisect.bisect_right(ends, span.start)
-            if index < len(merged) and merged[index].start < span.end:
-                members[index].append((single[0], span))
-            else:  # a shape's own masked rounds found one the set's did not
-                loose.append((single[0], span))
+def _span_is_real(content: str, span: engine.Span) -> bool:
+    """Whether a span of the finder's holds a credential, and not a placeholder,
+    a reference or an example.
+
+    A value its key alone makes a secret (``password: x``) is one when it holds
+    a digit or reads as machine-made (``values.opaque``), and no blank: on the 91
+    shipped runbooks every other one is an error message or a command's word. A
+    password of letters only, or a passphrase, is so a warning."""
+    if span.type == "PRIVATE_KEY":
+        return _key_is_real(content, span)
+    if span.type == "JWT_TOKEN":
+        # A ``<payload>`` or ``<signature>`` part is an illustration.
+        end = _JWT_TAIL_RE.match(content, span.end).end()
+        parts = content[span.start : end].split(".")[:3]
+        return not any(_is_placeholder(part) for part in parts if part)
+    value = json_unescaped(content[span.start : span.end])
+    prefix = TOKEN_PREFIX_RE.match(value)
+    if prefix is not None:
+        glued = _AFTER_PREFIX_RE if prefix.end() == len(value) else _GLUED_RE
+        value += glued.match(content, span.end).group()
+    real = _token_is_real(value, TOKEN_PREFIX_RE)
+    if real is not None:
+        return real
+    if _is_placeholder(value) or _value_is_placeholder(value):
+        return False
+    if span.type not in _KEYED_TYPES:
+        return True
+    if _is_example(value) or re.search(r"\s", value):
+        return False
+    return re.search(r"\d", value) is not None or values.opaque(value)
+
+
+#: What a token's span stops at and is still its text: a reference glued to it, or
+#: a `$` or `%`, and the word that goes on (``xapp-1-xxx$ecret``), never a tag that
+#: closes (``ghp_xxxx</code>``); after a bare prefix, any sign (``sk_live_***``).
+_REFERENCE_TEXT = (
+    r"\{\{[^{}\n]{0,200}+\}\}|\$\{[^{}\n]{0,200}+\}|<(?!/)[^<>\n]{0,200}+>"
+)
+_ON = r"[^\s\"',;`@:/\\?&)<{$]{0,99}+"
+_GLUED_RE = re.compile(rf"(?:(?:{_REFERENCE_TEXT}|[$%](?=\w)){_ON}){{0,3}}+")
+_AFTER_PREFIX_RE = re.compile(rf"(?:(?:{_REFERENCE_TEXT}|[$%*\[]){_ON}){{0,3}}+")
+#: What was found in a body: where, its type, and whether it is a credential.
+_Finding = Tuple[int, int, str, bool]
+
+
+def _touching(found: List[_Finding]) -> Callable[[int, int], bool]:
+    """Whether a stretch of the body shares a character with one of ``found``."""
+    starts, ends = [], []
+    for start, end, _, _ in sorted(found):
+        if ends and start <= ends[-1]:
+            ends[-1] = max(ends[-1], end)
+        else:
+            starts.append(start)
+            ends.append(end)
+
+    def touches(start: int, end: int) -> bool:
+        at = bisect.bisect_right(ends, start)
+        return at < len(starts) and starts[at] < end
+
+    return touches
+
+
+def _url_findings(content: str) -> List[_Finding]:
+    """Every URL with a password, read by the finder's shapes, each once, by the
+    first that reads it: the finder leaves a reference visible, and one can print
+    a literal (``{{"hunter2"}}``, #3362)."""
+    found: Dict[int, _Finding] = {}
+    for shape in _URL_SHAPES:
+        for match in shape.regex.finditer(content):
+            start, end = match.span("secret")
+            scheme = content[match.start() : start].lstrip("+.-")
+            http = _GITHUB_CLONE_SCHEME_RE.match(scheme) is not None
+            if start not in found:
+                real = _url_is_real(content[start : end - 1], http)
+                found[start] = (start, end, shape.type, real)
+    return list(found.values())
+
+
+def _assignment_findings(content: str) -> Iterator[_Finding]:
+    """Every quoted assignment to a name that names a secret, its value judged
+    whole: letters alone are a credential here, and so is a reference that can
+    print a literal (``"$(echo hunter2)"``, #3015)."""
+    for match in _ASSIGNMENT_RE.finditer(content):
+        info = key_info(match[1])
+        if info is None or info.look:
+            continue
+        value = match[2] or match[3]
+        if not value:
+            continue
+        real = not _value_is_placeholder(value) and (
+            _prints_a_literal(value)
+            or _braced_default_holds_literal(value.strip())
+            or not values.exempt(value, info)
+        )
+        yield match.start(), match.end(), info.type, real
+
+
+def _credential_findings(content: str) -> Optional[Dict[Tuple[str, bool], Set[int]]]:
+    """``{(type, whether it is a credential): {line numbers}}``, or None when the
+    body could not be read in its time (``_READ_SECONDS``) or cost. A placeholder
+    that shares its text with a credential is not reported beside it."""
+    read = engine.read(
+        content, deadline=time.thread_time() + _READ_SECONDS, network=False
+    )
+    if read.limit is not None:
+        return None
+    urls = _url_findings(content)
+    in_url = _touching(urls)
+    found = urls + list(_assignment_findings(content))
+    for span in read.spans:
+        if span.type.endswith("_URL") and in_url(span.start, span.end):
+            continue
+        real = _span_is_real(content, span)
+        found.append((span.start, span.end, span.type, real))
+    in_credential = _touching([f for f in found if f[3]])
     newlines = [m.start() for m in re.finditer("\n", content)]
     findings: Dict[Tuple[str, bool], Set[int]] = {}
-
-    def record(entity_type: str, real: bool, start: int) -> None:
-        line = bisect.bisect_left(newlines, start) + 1
-        findings.setdefault((entity_type, real), set()).add(line)
-
-    for head, inside in zip(merged, members):
-        real_at: Dict[str, int] = {}
-        judged = set()
-        for pattern, span in inside:
-            entity_type = pattern.entity_type
-            judged.add(entity_type)
-            if _shape_is_real(entity_type, pattern.parts, content, span):
-                real_at[entity_type] = min(
-                    real_at.get(entity_type, span.start), span.start
-                )
-        if head.entity_type not in judged and _shape_is_real(
-            head.entity_type, SHAPE_PARTS.get(head.entity_type), content, head
-        ):
-            real_at[head.entity_type] = head.start
-        if head.entity_type in real_at:
-            record(head.entity_type, True, head.start)
-        elif real_at:
-            for entity_type, start in real_at.items():
-                record(entity_type, True, start)
-        else:
-            record(head.entity_type, False, head.start)
-    for pattern, span in loose:
-        real = _shape_is_real(pattern.entity_type, pattern.parts, content, span)
-        record(pattern.entity_type, real, span.start)
+    for start, end, kind, is_real in found:
+        if is_real or not in_credential(start, end):
+            line = bisect.bisect_left(newlines, start) + 1
+            findings.setdefault((kind, is_real), set()).add(line)
     return findings
 
 
@@ -1092,28 +1084,24 @@ def check_cause_statement_invariants(
 def find_security_hazards(content: str) -> tuple[list[str], list[str]]:
     """Return (blocking_errors, non_blocking_warnings) for security hazards.
 
-    Hardcoded credentials and destructive commands are errors; a secret whose
-    value is wholly a placeholder/template-var, or built only of references
-    (``_value_is_placeholder``), is a warning. One message per
-    pattern (deduped), so N identical matches don't produce N messages.
-
-    A shape-detected secret (``_SHAPE_PATTERNS``, #2012) is one message per
-    type, naming its line numbers and never its text, and an error only when
-    its secret portion is not a placeholder. The errors are exactly what
-    :func:`enforce_runbook_security` refuses. Every error ends with what to do
-    about it (#2391); a warning names nothing to do.
+    Credentials and destructive commands are errors; a placeholder, a reference
+    or an example where a credential would stand is a warning. One message per
+    type of credential, naming its line numbers and never its text. The errors
+    are exactly what :func:`enforce_runbook_security` refuses. Every error ends
+    with what to do about it (#2391); a warning names nothing to do.
     """
     errors: List[str] = []
     warnings: List[str] = []
 
-    findings = _shape_findings(content)
-    for (entity_type, real), lines in sorted(
+    findings = _credential_findings(content)
+    if findings is None:
+        errors.append(_UNREAD)
+        findings = {}
+    for (kind, real), lines in sorted(
         findings.items(), key=lambda item: (min(item[1]), item[0][0])
     ):
-        name, placeholder = _SHAPE_NAMES.get(
-            entity_type, (f"a {entity_type} secret", f"<{entity_type}>")
-        )
-        where = f"{name} on {_line_list(lines)} ({entity_type})"
+        name, placeholder = _CREDENTIAL_NAMES[kind]
+        where = f"{name} on {_line_list(lines)} ({kind})"
         if real:
             errors.append(
                 f"Security: hardcoded credential: {where}. Replace it with a "
@@ -1124,17 +1112,6 @@ def find_security_hazards(content: str) -> tuple[list[str], list[str]]:
                 f"Security: {where} is a placeholder or holds no credential "
                 f"(not blocking)"
             )
-
-    for rx, message in _SECRET_PATTERNS:
-        values = [m.group(1) for m in rx.finditer(content)]
-        if not values:
-            continue
-        if any(not _value_is_placeholder(v) for v in values):
-            errors.append(
-                f"Security: {message} (hardcoded credential). {_CREDENTIAL_REMEDY}"
-            )
-        else:
-            warnings.append(f"Security: {message} (placeholder — not blocking)")
 
     for seg in _RM_SEGMENT_RE.finditer(content):
         args = seg.group(1)
