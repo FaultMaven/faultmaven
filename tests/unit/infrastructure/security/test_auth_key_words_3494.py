@@ -149,11 +149,11 @@ def test_a_shell_reference_is_read_as_the_family_reads_it(depth, patterns):
     assert text[spans[0].start :].startswith("$REDIS_PASSWORD")
 
 
-def test_the_runbook_gate_is_unchanged():
-    """The gate reads no keyed family: a documented `*AUTH` variable in a
-    runbook body is published as `DB_PASS="..."` is."""
+def test_the_runbook_gate_refuses_a_documented_auth_variable():
+    """In a runbook body one is a credential, as `DB_PASS="..."` is."""
     for key in ("REDISCLI_AUTH", "REDIS_AUTH", "CONSUL_HTTP_AUTH", "DB_PASS"):
-        assert find_security_hazards(f'export {key}="x9Secret"') == ([], [])
+        assert find_security_hazards(f'export {key}="x9Secret"')[0], key
+        assert not find_security_hazards(f'export {key}="$REDIS_AUTH"')[0], key
 
 
 # --- the review of f717861d0 -------------------------------------------------------

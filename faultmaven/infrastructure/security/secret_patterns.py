@@ -146,9 +146,8 @@ class _Deferred:
     """An expression compiled at its first use, standing in for its
     ``re.Pattern`` (#3201). The suffix patterns cost about as much to compile
     as the rest of the keyed families, and the runbook gate's worker imports
-    this module within its start bound and never runs a keyed family
-    (``_SHAPE_PATTERNS``, ``runbook_validator.py``): at import they cost it
-    that start. Once compiled, its methods are the compiled expression's.
+    this module within its start bound and runs none of its patterns: at
+    import they cost it that start. Once compiled, its methods are the compiled expression's.
     Each joins ``_DEFERRED`` as it is made, so ``prepare`` compiles it."""
 
     def __init__(self, pattern: str, flags: int) -> None:

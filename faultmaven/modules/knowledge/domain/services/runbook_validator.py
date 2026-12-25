@@ -421,11 +421,11 @@ _ASSIGNMENT_RE = re.compile(
 )
 #: The example passwords of vendors' guides, digits and signs after one included
 #: (``password123``, ``P@ssw0rd1234!``, ``admin123``, ``your_api_key_123``).
-_EXAMPLE_WORD_RE = re.compile(
-    r"p[a@]ss(?:w[o0]rd|wd)?|test|admin|root|user|guest|demo|sample|secret|default"
-    r"|letmein|qwerty|abc",
-    re.IGNORECASE,
-)
+_EXAMPLE_WORDS = frozenset("""
+    pass password passwd test admin root user guest demo sample secret default
+    letmein qwerty abc
+    """.split())
+_EXAMPLE_SPELLING = str.maketrans("@0", "ao")
 _TRAILING_RE = re.compile(r"[\W\d_]*+\Z")
 #: What no credential is: digits only, one character over and over, an all-zero id.
 _FILLER_RE = re.compile(r"[0-9]++|(.)\1++|[0\-]++")
@@ -642,7 +642,7 @@ def _is_example(value: str) -> bool:
     return (
         len(value) < 4
         or _FILLER_RE.fullmatch(value) is not None
-        or _EXAMPLE_WORD_RE.fullmatch(stem) is not None
+        or stem.lower().translate(_EXAMPLE_SPELLING) in _EXAMPLE_WORDS
         or stem != ""
         and _is_placeholder(stem)
     )

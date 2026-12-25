@@ -1109,13 +1109,14 @@ class TestTheMessage:
         assert find_security_hazards(body) == ([], [])
 
     def test_a_real_secret_inside_a_placeholder_url_is_still_refused(self):
-        """Each shape is judged by its own portion: a URL's placeholder password
-        does not excuse an AWS key id written as its user."""
+        """A URL's placeholder password does not excuse an AWS key id written
+        as its user."""
         body, line = _body_with(f"psql postgres://{_AWS}:<password>@db/app")
 
         errors, _ = find_security_hazards(body)
 
-        assert [e for e in errors if f"on line {line} (AWS_ACCESS_KEY)" in e], errors
+        assert [e for e in errors if f"on line {line} (DATABASE_URL)" in e], errors
+        assert _AWS not in "".join(errors)
 
     def test_the_validator_and_the_draft_see_it(self):
         """The draft validation and the upload route read the same function."""
