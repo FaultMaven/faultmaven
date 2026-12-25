@@ -731,7 +731,7 @@ def _machine_made(word: str) -> bool:
         and re.search(r"[0-9]", word) is not None
         and re.search(r"[a-z]", word) is not None
         and re.search(r"[A-Z]", word) is not None
-        and re.search(r"[./]", word) is None
+        and re.search(r"[./\\]", word) is None
         and not (_is_placeholder(word) or _value_is_placeholder(word))
         and not _is_example(word)
     )
