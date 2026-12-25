@@ -19,7 +19,9 @@ import pytest
 from faultmaven.api.exception_handlers import global_service_exception_http_exception
 from faultmaven.core.investigation.intent_resolver import IntentResolver
 from faultmaven.core.investigation.llm_error_handler import ErrorAction, LLMErrorHandler
+from faultmaven.core.investigation.milestone_engine import generation
 from faultmaven.core.investigation.milestone_engine.text_budget import (
+    TOOL_RESULT_NOT_READ,
     TOOL_RESULT_WITHHELD,
 )
 from faultmaven.core.preprocessing.tier2.local_service import LocalTier2Service
@@ -28,7 +30,9 @@ from faultmaven.infrastructure.security import redaction, redaction_limits
 from faultmaven.infrastructure.security.case_redaction import CaseRedactionContext
 from faultmaven.infrastructure.security.redaction import (
     RedactionLimitReached,
+    RedactionUnavailableError,
 )
+from faultmaven.infrastructure.security.secrets import reading
 from faultmaven.infrastructure.security.secrets.engine import Reading
 from faultmaven.models.interfaces import ToolResult
 from faultmaven.modules.agent.domain.services import out_of_band
@@ -197,6 +201,45 @@ async def test_generation_tool_result_is_withheld_alone():
     [answer] = [m for m in calls[-1]["messages"] if m.get("role") == "tool"]
     assert TOOL_RESULT_WITHHELD in answer["content"]
     assert all(COSTLY not in prompts._sent_text(c) for c in calls)
+
+
+async def test_generation_tool_result_that_waited_is_left_out_alone(monkeypatch):
+    """Other long texts hold the slot: the result waits its own short time, not
+    the turn's, and the model is told it was not read."""
+    monkeypatch.setattr(generation, "TOOL_RESULT_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(redaction, "_READING", reading.Slot())
+    before = redaction_limits.limit_counts().get(("sanitizer", "busy"), 0)
+    calls: list = []
+    long_result = "the disk is full\n" * 2_000
+    assert redaction._READING.acquire(1, 1.0)
+    try:
+        result = await _generator(
+            calls, tool_result=ToolResult(success=True, data=long_result)
+        ).generate_structured_output(
+            "short prompt",
+            prompts._Schema,
+            investigation_tools=[prompts._SEARCH_TOOL],
+            tool_context=MagicMock(),
+            redaction_ctx=_context(),
+        )
+    finally:
+        redaction._READING.release()
+    assert result.agent_response == "done"
+    [answer] = [m for m in calls[-1]["messages"] if m.get("role") == "tool"]
+    assert TOOL_RESULT_NOT_READ in answer["content"]
+    assert all("the disk is full" not in prompts._sent_text(c) for c in calls)
+    assert redaction_limits.limit_counts()[("sanitizer", "busy")] == before + 1
+
+
+async def test_an_analyzer_that_is_down_still_fails_the_tool_result(monkeypatch):
+    """Only a text that waited is left out: an outage is no such text."""
+    monkeypatch.setattr(
+        generation,
+        "case_redacted_head",
+        AsyncMock(side_effect=RedactionUnavailableError("the analyzer is down")),
+    )
+    with pytest.raises(RedactionUnavailableError):
+        await _generator([])._redact_tool_result("a result", _context())
 
 
 async def test_generation_carried_results():

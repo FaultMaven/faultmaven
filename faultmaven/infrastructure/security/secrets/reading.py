@@ -98,6 +98,20 @@ class Slot:
 _ALLOWANCE: ContextVar[Optional[_Allowance]] = ContextVar(
     "redaction_allowance", default=None
 )
+_LONGEST_WAIT: ContextVar[float] = ContextVar(
+    "redaction_longest_wait", default=float("inf")
+)
+
+
+@contextmanager
+def longest_wait(seconds: float) -> Iterator[None]:
+    """Let a reading inside wait for its slot no longer than ``seconds``: for a
+    text its caller can go on without."""
+    token = _LONGEST_WAIT.set(seconds)
+    try:
+        yield
+    finally:
+        _LONGEST_WAIT.reset(token)
 
 
 @contextmanager
@@ -115,8 +129,8 @@ def turn_allowance(seconds: float = TURN_SECONDS) -> Iterator[None]:
 def read(text: str, *, network: bool = True, slot: Optional[Slot] = None) -> Reading:
     """``engine.read`` within the call's limit and the turn's. ``slot``: read
     only while holding it. The wait for it is the turn's time too, and no
-    longer than what the turn has left (outside a turn, than a call's limit);
-    past that nothing is read, and the limit is ``"busy"``."""
+    longer than what the turn has left (outside a turn, than a call's limit) or
+    than ``longest_wait``; past that nothing is read, and the limit is ``"busy"``."""
     allowance = _ALLOWANCE.get()
     if allowance is not None and allowance.over:
         allowance = None
@@ -124,7 +138,7 @@ def read(text: str, *, network: bool = True, slot: Optional[Slot] = None) -> Rea
     started, waited = time.monotonic(), 0.0
     try:
         if slot is not None:
-            got = slot.acquire(len(text), left)
+            got = slot.acquire(len(text), min(left, _LONGEST_WAIT.get()))
             waited = time.monotonic() - started
             if not got:
                 return Reading([], "busy")

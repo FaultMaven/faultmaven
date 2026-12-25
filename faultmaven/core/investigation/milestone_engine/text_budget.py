@@ -440,6 +440,13 @@ TOOL_RESULT_WITHHELD = (
     "Error: this result was withheld. It is too large or too complex to check "
     "for secrets. Ask for a smaller part of the file."
 )
+# In place of one that waited too long for other long texts to be read.
+TOOL_RESULT_NOT_READ = (
+    "Error: this result was not read. Too many long texts are being checked for "
+    "secrets at the moment. Go on without it; it may be asked for again later."
+)
+#: How long a tool result waits for them. The turn goes on without it after that.
+TOOL_RESULT_WAIT_SECONDS = 10.0
 
 #: Everything ``fixed_text_like`` joins, but the elision notice: the end
 #: markers ("" when the answer already carries one) and the code fences.

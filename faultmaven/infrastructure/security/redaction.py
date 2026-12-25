@@ -117,6 +117,11 @@ class RedactionLimitReached(RedactionUnavailableError):
         self.limit = limit
 
 
+class RedactionBusyError(RedactionUnavailableError):
+    """A long text waited too long for its turn to be read for secrets, so none
+    of it is given back. It says nothing of the text: sent again, it can pass."""
+
+
 class DataSanitizer(BaseExternalClient, ISanitizer):
     """Sanitizes sensitive information from text data
 
@@ -360,7 +365,7 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
 
         Raises:
             RedactionLimitReached: the text met a time limit.
-            RedactionUnavailableError: it waited too long to be read.
+            RedactionBusyError: it waited too long to be read.
         """
         if not text or not isinstance(text, str):
             return text
@@ -378,7 +383,7 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
                 extra={"redaction_limit": found.limit, "text_length": len(read)},
             )
             if found.limit == "busy":
-                raise RedactionUnavailableError(
+                raise RedactionBusyError(
                     "Too many long texts are being read for secrets; this one "
                     "was not read and is withheld. It can be sent again."
                 )

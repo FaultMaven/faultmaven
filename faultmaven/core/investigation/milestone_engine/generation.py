@@ -102,7 +102,11 @@ from faultmaven.infrastructure.security.model_content import (
     model_output,
     non_case_text,
 )
-from faultmaven.infrastructure.security.redaction import RedactionLimitReached
+from faultmaven.infrastructure.security.redaction import (
+    RedactionBusyError,
+    RedactionLimitReached,
+)
+from faultmaven.infrastructure.security.secrets.reading import longest_wait
 from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
     is_empty_result,
 )
@@ -121,7 +125,9 @@ from .text_budget import (
     KB_QA_ANSWER_TRUNCATED_MARKER,
     KB_QA_RELAY_PREFIX,
     KB_QA_RELAY_SUFFIX,
+    TOOL_RESULT_NOT_READ,
     TOOL_RESULT_TRUNCATED_MARKER,
+    TOOL_RESULT_WAIT_SECONDS,
     TOOL_RESULT_WITHHELD,
     _elide_answer_middle,
     _is_context_length_error,
@@ -1801,12 +1807,16 @@ class StructuredOutputGenerator:
     @staticmethod
     async def _redact_tool_result(text: str, redaction_ctx: Any) -> tuple[Any, int]:
         """A tool result redacted for the cut that follows, and how many of its
-        characters were left out unread. One too costly to read for secrets is
-        withheld alone, and the model told so: the turn goes on without it."""
+        characters were left out unread. One too costly to read for secrets, or
+        that waited too long to be read, is withheld alone, and the model told
+        so: the turn goes on without it."""
         try:
-            return await case_redacted_head(text, redaction_ctx)
+            with longest_wait(TOOL_RESULT_WAIT_SECONDS):
+                return await case_redacted_head(text, redaction_ctx)
         except RedactionLimitReached:
             return non_case_text(TOOL_RESULT_WITHHELD), 0
+        except RedactionBusyError:
+            return non_case_text(TOOL_RESULT_NOT_READ), 0
 
     async def _carried_results(
         self, gathered: list[tuple[str, Any]], redaction_ctx: Any
