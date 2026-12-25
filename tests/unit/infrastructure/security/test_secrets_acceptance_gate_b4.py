@@ -156,8 +156,6 @@ GATE = frozenset(
         "3231-20",
         "3231-21",
         "3231-22",
-        "3231-23",
-        "3231-24",
         "3231-3",
         "3231-4",
         "3231-5",
@@ -302,7 +300,15 @@ GATE = frozenset(
 )
 #: Rows that passed at B3 and are tagged now: the R13 named limits and
 #: rc4-1, each tagged before B4.
-TAGGED_SINCE_B3 = {"3260-13", "3260-14", "3260-16", "rc4-1"}
+TAGGED_SINCE_B3 = {
+    "3231-23",
+    "3231-24",
+    "3355-13",
+    "3260-13",
+    "3260-14",
+    "3260-16",
+    "rc4-1",
+}
 
 
 @functools.cache

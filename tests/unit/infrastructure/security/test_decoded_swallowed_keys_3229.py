@@ -19,17 +19,17 @@ import random
 import pytest
 
 from faultmaven.infrastructure.security import secret_patterns
-from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secret_patterns import (
     SANITIZER_PATTERNS,
     SECRET_PATTERNS,
     find_redaction_spans,
     redact_spans,
 )
-from faultmaven.modules.knowledge.domain.services.preparation import (
-    redact_sensitive_content,
-)
 from tests.unit.infrastructure.security.grammar_corpus import failing_shapes
+from tests.unit.infrastructure.security.old_grammar import (
+    GrammarSanitizer,
+    grammar_document,
+)
 from tests.unit.infrastructure.security.test_decoded_reading_3212 import _corpus
 from tests.unit.infrastructure.security.test_swallowed_keys_3229 import _swallowing
 
@@ -40,8 +40,8 @@ _SEEDS = (1, 2, 3)
 
 
 @pytest.fixture(scope="module")
-def sanitizer() -> DataSanitizer:
-    return DataSanitizer()
+def sanitizer() -> GrammarSanitizer:
+    return GrammarSanitizer()
 
 
 def _covered(spans, text: str) -> set:
@@ -338,8 +338,8 @@ def test_a_second_pass_changes_nothing_on_either_replace_shape(sanitizer):
     for text in [*_escaped(1), *READ, _TOUCHING, _AT_ZERO]:
         _spans(text, SECRET_PATTERNS), _spans(text, SANITIZER_PATTERNS)
         for path in (
-            lambda x: sanitizer.apply_regex_redaction(x, {}),
-            lambda x: redact_sensitive_content(x)[0],
+            lambda x: sanitizer.redact_secrets(x, {}),
+            lambda x: grammar_document(x)[0],
         ):
             once = path(text)
             if path(once) != once:

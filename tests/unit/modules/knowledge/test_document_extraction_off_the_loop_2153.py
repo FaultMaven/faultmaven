@@ -740,30 +740,36 @@ _RUNBOOK_FRONTMATTER = b"---\nid: a\ndomain: b\nservice: c\nsymptom_class: d\n--
 #: unseen until it fails at random (73% grew to 99% across four PRs, #3325).
 _PEAK_MARGIN = 0.85
 
+#: Where a shape is refused: for its redaction, or for its token count.
+_REDACTION = (ConversionErrorCode.DOCUMENT_TOO_COMPLEX, "3")
+_COUNT = (ConversionErrorCode.DOCUMENT_TOO_LONG, "4")
+
 
 @pytest.mark.parametrize(
-    "prefix, line",
+    "prefix, line, refused_at",
     [
-        # Redaction grows each short secret into a longer marker: Stage 4
-        # counts about 15 million characters, the costliest found (#2937).
-        pytest.param(b"", b"pwd=x\n", id="shortest-secret-lines"),
-        pytest.param(b"", b"pwd=x1\n", id="short-secret-lines"),
-        # The costliest when the limit was derived: the redaction holds every
-        # one of its matches.
-        pytest.param(b"", b"password=hunter22\n", id="secret-dense-lines"),
+        # Hundreds of thousands of secrets meet the finder's cap in Stage 3,
+        # which holds every one it found: the costliest shapes (#2937).
+        pytest.param(b"", b"pwd=x\n", _REDACTION, id="shortest-secret-lines"),
+        pytest.param(b"", b"pwd=x1\n", _REDACTION, id="short-secret-lines"),
+        pytest.param(b"", b"password=hunter22\n", _REDACTION, id="secret-dense-lines"),
         # The code-span scan once held every line: 97% of the limit at 10 MB.
         pytest.param(
-            _RUNBOOK_FRONTMATTER, b"\xe9\n", id="runbook-frontmatter-short-lines"
+            _RUNBOOK_FRONTMATTER,
+            b"\xe9\n",
+            _COUNT,
+            id="runbook-frontmatter-short-lines",
         ),
     ],
 )
 async def test_text_up_to_the_bound_fits_under_the_memory_limit(
-    tmp_path, monkeypatch, prefix, line
+    tmp_path, monkeypatch, prefix, line, refused_at
 ):
     """The memory refusal's advice, to export the text, is true because a
     plain-text file gets through Stages 0-5 under the limit (the owner's
     ruling on #2622): past ``MAX_TEXT_CHARS`` it is refused in Stage 1, and up
-    to it each shape runs Stages 1b-4 and is refused for its count."""
+    to it each shape runs Stages 1b-3, and 4 where its redaction ends, and is
+    refused there."""
     _stage(monkeypatch, "prepare_and_measure")
     head = prefix + b"ERROR timeout; kubectl rollout restart the api.\n"
     body = line * ((MAX_TEXT_CHARS - len(head)) // len(line))
@@ -774,7 +780,7 @@ async def test_text_up_to_the_bound_fits_under_the_memory_limit(
 
     refused, peak, stage = result.rejection_reason.split()
     limit = dp.preparation_memory_limit(get_settings().upload.max_upload_size_mb)
-    assert (refused, stage) == (ConversionErrorCode.DOCUMENT_TOO_LONG, "4")
+    assert (refused, stage) == refused_at
     assert int(peak) <= _PEAK_MARGIN * limit, (
         f"peak {int(peak):,} is {int(peak) / limit:.1%} of a {limit:,}-byte limit,"
         f" past the {_PEAK_MARGIN:.0%} margin"

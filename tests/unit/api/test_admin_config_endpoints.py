@@ -2182,6 +2182,10 @@ def _pure_settings_answer(feature: str, settings) -> bool:
         # trust it". It reports True on a process started without a launcher
         # that applies the set, whose clients never read that file.
         return bool(os.environ.get("TLS_EXTRA_CA_FILE"))
+    if feature == "redaction_within_limits":
+        # The obvious version: "redaction is on". It reports True on a replica
+        # that withheld texts it could not read in time.
+        return getattr(settings, "is_cloud", None) is True
     if feature == "llm_config_reload_applied":
         # The obvious version: "a cloud deployment serves what it stores". It
         # reports True on a replica whose reload refused the stored rows.
@@ -3056,7 +3060,18 @@ def _scenario_llm_config_reload_applied(settings, app, monkeypatch, reality):
     monkeypatch.setattr(cfg, "_reload_refusal", None if reality else refused)
 
 
+def _scenario_redaction_within_limits(settings, app, monkeypatch, reality):
+    """Whether redaction read every text whole. The runtime fact withheld: a
+    text it met its time limit on."""
+    from faultmaven.infrastructure.security import redaction_limits
+
+    settings.is_cloud = True
+    counts = {} if reality else {("sanitizer", "deadline"): 2}
+    monkeypatch.setattr(redaction_limits, "_counts", counts)
+
+
 FEATURE_SCENARIOS = {
+    "redaction_within_limits": _scenario_redaction_within_limits,
     "debug_endpoints": _scenario_debug_endpoints,
     "kb_prefetch": _scenario_kb_prefetch,
     "web_search": _scenario_web_search,

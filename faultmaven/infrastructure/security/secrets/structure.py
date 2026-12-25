@@ -1768,6 +1768,8 @@ class _Walker:
                 self.walk(node)
                 return
             text, runs = self.r.text, self.r.runs
+            if info.look and len(node.items) > 1:
+                self._command(node)  # the key says only half
             for item in clock.each(node.items):
                 if type(item) is Scalar and item.style == "plain" and not names:
                     src = text[item.start : item.end]
@@ -1786,6 +1788,15 @@ class _Walker:
                     continue  # a list under `secrets` names secrets
                 self.value(item, info)
             return
+        n = len(self.spans)
+        self._scalar(node, info, member, name)
+        if info.look and n == len(self.spans):
+            # The key said only half, and the value is not what it promised:
+            # a string like any other (`auth: "mysql -phunter2"`).
+            self._string(node)
+
+    def _scalar(self, node: Scalar, info: Key, member: bool, name: str) -> None:
+        """A scalar under a key naming a secret, judged whole."""
         node = _unwrapped(self.r.text, node, member)
         if node.start == node.end and node.style == "plain":
             # S-L6b: `key: #x9`: libyaml reads a comment and an empty value;

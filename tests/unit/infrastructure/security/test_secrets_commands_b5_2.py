@@ -166,7 +166,7 @@ ASKED_ONCE = {
     "a key with a separator in it": ("DB_PASS=9Xq2z$:", ["9Xq2z$"]),
     "a command of words no blank parts": (
         "(password=x7Qpfoo<kubectl",
-        ["x7Qpfoo"],
+        ["x7Qpfoo<kubectl"],
     ),
     "a key right after a line that holds one": (
         "TOKEN=x7Qp$\nTOKEN=hv9Zq2time",
@@ -285,3 +285,74 @@ def test_a_run_of_backslashes_decodes_pair_by_pair(slashes):
     # Each character's place: the `a`, a pair each, then the `n` and the `b`.
     places = [0, *range(1, 2 * pairs + 1, 2), 2 * pairs + 1, len(raw) - 1]
     assert structure.decode(raw) == (text, places + [len(raw)])
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        # What follows the operator is a part of the value and may be a client.
+        ("mysql -pQz7;redis-cli -a B9q foo", ["Qz7;redis-cli", "B9q"]),
+        ("mysql -pQz7;ls -pfoo", ["Qz7;ls", "foo"]),
+        ("redis-cli -a a9&b7; ls", ["a9&b7"]),
+        ("(mysql -pab9;ls) x", ["ab9;ls"]),
+        ('bash -c "mysql -pab9&&cd /tmp"', ["ab9&&cd"]),
+        # A quote or a blank says where the value ends.
+        ('mysql -p"ab9"&&cd /tmp', ["ab9"]),
+        ("mysql -pab9 && cd /tmp", ["ab9"]),
+        ("mysql -pab9;", ["ab9"]),
+        # A tag and a pair are their own.
+        ("<code>mysql -pab9</code>", ["ab9"]),
+        ("app --dsn Server=a;Password=b9x;Database=orders", ["b9x"]),
+    ],
+)
+def test_an_operator_glued_inside_a_value(text, want):
+    assert _values(text) == want
+
+
+def redacted(text: str) -> str:
+    found = [(s.start, s.end, s.type) for s in find_secrets(text)]
+    return apply(text, found, STYLES["placeholder"])
+
+
+#: What a script, a log or a prompt glues before a command.
+_GLUED_BEFORE = [
+    'os.system(f"', 'cmd = r"', "cmd = b'", 's"', "%q(", "print(", "x=$(", '"$(',
+    "for d in $(", "root@h:~#", "[pid 12]", "[web1][db]", "foo\\n", '{"cmd":"',
+    "```", "\u201c", "x)", "1)", "*", "~",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("before", _GLUED_BEFORE)
+@pytest.mark.parametrize(
+    "after",
+    ["", " db", ' {db} > /tmp/x")', " \\\n  | grep x)", " <<EOF\nselect 1;\nEOF"],
+)
+def test_a_client_is_read_whatever_sign_is_glued_before_it(before, after):
+    """Ordinary scripts, which main hid and the first wiring did not."""
+    text = f"{before}mysql -uroot -pTwo2Pq22{after}"
+    assert "Two2Pq22" not in redacted(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "root@mysql -pTwo2",
+        "--name=mysql -pTwo2",
+        "mysql-client -pTwo2",
+        "a.mysql -pTwo2",
+    ],
+)
+def test_a_name_that_is_a_part_of_a_word_is_no_client(text):
+    assert find_secrets(text) == []
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["[pid 12]", "[web1][db]", '"[web1]', "env[0]", "prod]", "x=1 [a b]"],
+)
+def test_a_key_after_a_label_is_read(before):
+    assert "Two2Pq22" not in redacted(f"{before}password=Two2Pq22")
+
+
+def test_a_comma_list_with_blanks_names_a_client():
+    assert "Two2Pq22" not in redacted("args: mysql, -uroot, -pTwo2Pq22, db")

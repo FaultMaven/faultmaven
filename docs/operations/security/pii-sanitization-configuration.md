@@ -28,8 +28,8 @@ When both are `false` (default): no redaction at any layer, and **Presidio healt
 
 | Deployment | PROTECTION_ENABLED | SANITIZE_PII | Presidio | Behavior |
 | --- | --- | --- | --- | --- |
-| Local / Community | false (default) | false (default) | Not needed | Presidio health checks skipped, regex-only fallback available |
-| Cloud / Enterprise | true | true | Required | Full Presidio NLP detection + regex patterns |
+| Local / Community | false (default) | false (default) | Not needed | Presidio health checks skipped, secrets-only fallback available |
+| Cloud / Enterprise | true | true | Required | Full Presidio NLP detection + the secret finder |
 | Self-hosted with local LLM | false | false | Not needed | Data never leaves the network, no redaction needed |
 
 ## The Problem
@@ -103,7 +103,7 @@ Entities **excluded by default** (produce false positives on log data):
 
 | Entity | Why excluded |
 |--------|-------------|
-| `IP_ADDRESS` | IPs are investigation evidence — redacting attacker IPs defeats security analysis. Private IPs (RFC1918) are still caught by the regex layer |
+| `IP_ADDRESS` | IPs are investigation evidence — redacting attacker IPs defeats security analysis. Private IPs (RFC1918) are still hidden by the secret finder |
 | `PERSON` | spaCy NER misclassifies month names (`Jan`, `Mar`), hostnames, and syslog fields as person names |
 | `DATE_TIME` | Timestamps are essential for log correlation — redacting them destroys timeline analysis |
 | `NRP` | Nationality/religious/political — irrelevant for system logs, false positives on technical terms |
@@ -179,7 +179,7 @@ PRESIDIO_ANALYZER_URL=http://presidio-analyzer.faultmaven.svc.cluster.local:3000
 PRESIDIO_ANONYMIZER_URL=http://presidio-anonymizer.faultmaven.svc.cluster.local:3001
 ```
 
-Without Presidio, only regex-based patterns are applied. Presidio adds NLP-based entity detection for the configured entity types.
+Without Presidio, only the in-process secret finder runs. Presidio adds NLP-based entity detection for the configured entity types.
 
 ## Verification
 
@@ -194,7 +194,7 @@ Skipping Presidio health checks (protection disabled)
 
 # When protection is enabled but Presidio is unreachable:
 ⚠️ Limited Presidio connectivity - Analyzer: False, Anonymizer: False
-📝 Falling back to regex-only sanitization
+📝 Falling back to secrets-only sanitization
 ```
 
 During investigation turns:

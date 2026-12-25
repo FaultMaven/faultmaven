@@ -940,9 +940,9 @@ class ComponentHealthMonitor:
         return {"status": HealthStatus.HEALTHY, "metadata": metadata}
 
     async def _check_sanitizer_health(self) -> Dict[str, Any]:
-        """Redact a fixed string through the REGEX path and check it changed.
+        """Redact a fixed string through the in-process path and check it changed.
 
-        ``apply_regex_redaction``, never ``sanitize()``. ``sanitize()`` is only
+        ``redact_secrets``, never ``sanitize()``. ``sanitize()`` is only
         local when Presidio was never established: once ``analyzer_available``
         is true — the shipped cloud posture — it POSTs ``/analyze`` through
         ``call_external_sync``, and that records on the circuit breaker that
@@ -958,11 +958,11 @@ class ComponentHealthMonitor:
         ``test_vector_store_avoids_the_production_circuit_breaker`` guards for
         ChromaDB — a health check must not change the behaviour it measures —
         and it is worse here because the client it would perturb is the one
-        enforcing PII redaction. The regex entry point cannot reach the
+        enforcing PII redaction. That entry point cannot reach the
         network at all, so the property is structural rather than incidental.
 
         Presidio's reachability is still reported, from the flags the
-        sanitizer latched at construction; regex-only operation where Presidio
+        sanitizer latched at construction; secrets-only operation where Presidio
         was configured is DEGRADED, and where it was never configured is
         healthy.
         """
@@ -977,7 +977,7 @@ class ComponentHealthMonitor:
         sanitizer = container.sanitizer
         try:
             redacted = await self._in_probe_thread(
-                sanitizer.apply_regex_redaction, _SANITIZER_PROBE_INPUT, {}
+                sanitizer.redact_secrets, _SANITIZER_PROBE_INPUT, {}
             )
         except Exception as e:
             return {"status": HealthStatus.UNHEALTHY, "error": str(e), "metadata": {}}
@@ -994,9 +994,6 @@ class ComponentHealthMonitor:
             # flags are False by configuration and say nothing.
             metadata["presidio_analyzer"] = bool(analyzer)
             metadata["presidio_anonymizer"] = bool(anonymizer)
-        patterns = getattr(sanitizer, "regex_patterns", None)
-        if patterns is not None:
-            metadata["redaction_patterns"] = len(patterns)
 
         if redacted == _SANITIZER_PROBE_INPUT:
             return {
@@ -1007,7 +1004,7 @@ class ComponentHealthMonitor:
         if probed and not analyzer:
             return {
                 "status": HealthStatus.DEGRADED,
-                "error": "Presidio analyzer unavailable; regex-only redaction",
+                "error": "Presidio analyzer unavailable; only secrets are redacted",
                 "metadata": metadata,
             }
         return {"status": HealthStatus.HEALTHY, "metadata": metadata}

@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field, ValidationError
 from faultmaven.api.exception_handlers import (
     global_service_exception_http_exception,
     is_llm_failure,
+    is_redaction_limit,
 )
 from faultmaven.config.idempotency_key import IDEMPOTENCY_REPLAY_UNAVAILABLE
 from faultmaven.config.tenant_context import writable_enterprise_id
@@ -451,7 +452,8 @@ async def convert_document(
                     "error_code": ConversionErrorCode.LLM_UNAVAILABLE,
                 },
             )
-        if is_llm_failure(e):
+        # A text redaction could not read in time is the document's: 422.
+        if is_llm_failure(e) or is_redaction_limit(e):
             raise global_service_exception_http_exception(e) from e
         return JSONResponse(
             status_code=500,

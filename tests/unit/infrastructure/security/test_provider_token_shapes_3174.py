@@ -20,14 +20,10 @@ import json
 import pytest
 
 from faultmaven.infrastructure.security import secret_patterns
-from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secret_patterns import (
     SANITIZER_PATTERNS,
     SECRET_PATTERNS,
     find_redaction_spans,
-)
-from faultmaven.modules.knowledge.domain.services.preparation import (
-    redact_sensitive_content,
 )
 from faultmaven.modules.knowledge.domain.services.runbook_validator import (
     find_security_hazards,
@@ -35,6 +31,10 @@ from faultmaven.modules.knowledge.domain.services.runbook_validator import (
 from faultmaven.modules.preprocessing.extractors import config_extractor
 from faultmaven.modules.preprocessing.extractors.config_extractor import (
     StructuredConfigExtractor,
+)
+from tests.unit.infrastructure.security.old_grammar import (
+    GrammarSanitizer,
+    grammar_document,
 )
 from tests.wallclock import assert_linear_growth
 
@@ -113,12 +113,12 @@ def test_each_kind_is_one_api_key_span_in_every_spelling(
 @pytest.mark.parametrize("kind,secret,written", KINDS, ids=[k[0] for k in KINDS])
 def test_no_grammar_path_lets_a_kind_through(kind, secret, written):
     text = f"deploy failed: {written}"
-    sanitizer = DataSanitizer()
+    sanitizer = GrammarSanitizer()
     registry: dict = {}
     assert secret not in sanitizer.sanitize_text_with_registry(text, registry)
     assert "API_KEY" in registry
-    assert secret not in sanitizer.apply_regex_redaction(text, {})
-    document, report = redact_sensitive_content(text)
+    assert secret not in sanitizer.redact_secrets(text, {})
+    document, report = grammar_document(text)
     assert secret not in document
     assert [entry["type"] for entry in report["redactions"]] == ["api_key"]
     for config in (f"VENDOR_SETTING={written}\n", json.dumps({"vendor": written})):

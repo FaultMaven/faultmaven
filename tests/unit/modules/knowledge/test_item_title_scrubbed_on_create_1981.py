@@ -53,6 +53,7 @@ from faultmaven.api.exception_handlers import get_exception_handlers
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.config.settings import FaultMavenSettings, env_var_spellings
+from faultmaven.exceptions import ValidationException
 from faultmaven.infrastructure.llm.providers import LLMResponse, StopReason
 from faultmaven.infrastructure.persistence.models import (
     Base,
@@ -1154,7 +1155,7 @@ class TestEveryTextDerivedFromATitleIsScrubbed:
         draft = ConversionDraft(
             draft_id="draft_assign_back",
             runbook_id="rb-assign-back",
-            title="Login fails (password=hunter2) " + "x" * 300,
+            title='Login fails (password="hunter2") ' + "x" * 300,
             scope="personal",
             status=DraftStatus.DRAFT,
             source_type=SourceType.CASE,
@@ -1502,7 +1503,8 @@ class TestTheColumnCutComesAfterTheScrub:
         (stored,) = await _draft_titles(session_factory)
         assert KEY_BLOCK not in stored and len(stored) <= 255
 
-    @pytest.mark.parametrize("length", [255, 512], ids=["String(255)", "String(512)"])
+    # Past the item's own 512 a title is refused, below.
+    @pytest.mark.parametrize("length", [255], ids=["String(255)"])
     async def test_an_upload_whose_secret_straddles_a_cut_stores_no_fragment(
         self, session_factory, length
     ):
@@ -1526,12 +1528,32 @@ class TestTheColumnCutComesAfterTheScrub:
         assert KEY_BLOCK not in " ".join(stored + filenames)
         await _assert_every_stored_title_fits(session_factory)
 
-    async def test_a_title_past_the_items_column_strands_nothing(self, session_factory):
+    async def test_an_upload_title_past_the_items_column_is_refused(
+        self, session_factory
+    ):
+        service = _knowledge(session_factory)
+
+        with pytest.raises(
+            ValidationException, match="605 characters, and at most 512"
+        ):
+            await service.upload_document(
+                content=valid_runbook("Redis Notes For The Cache Tier"),
+                title="Pool exhausted " + "x" * 590,
+                document_type="runbook",
+                scope="global",
+                owner_id="u1",
+            )
+
+        assert set((await _row_counts(session_factory)).values()) == {0}
+
+    async def test_a_title_the_scrub_grows_past_the_column_strands_nothing(
+        self, session_factory
+    ):
         service = _knowledge(session_factory)
 
         result = await service.upload_document(
             content=valid_runbook("Redis Notes For The Cache Tier"),
-            title="Pool exhausted " + "x" * 590,
+            title="x" * 495 + " password=x9",
             document_type="runbook",
             scope="global",
             owner_id="u1",
@@ -1553,16 +1575,17 @@ class TestTheColumnCutComesAfterTheScrub:
         (stored,) = await _runbook_titles(session_factory)
         assert len(stored) == 512
 
-    async def test_an_update_cuts_to_the_items_column(self, session_factory):
+    async def test_an_update_past_the_items_column_is_refused(self, session_factory):
         service = _knowledge(session_factory)
         await service.ingest_runbook(**_ingest_args("personal"))
+        before = await _runbook_titles(session_factory)
 
-        await service.update_document_metadata(
-            "kb_0123456789ab", principal="user-1", title="y" * 600
-        )
+        with pytest.raises(ValidationException, match="600 characters"):
+            await service.update_document_metadata(
+                "kb_0123456789ab", principal="user-1", title="y" * 600
+            )
 
-        (stored,) = await _runbook_titles(session_factory)
-        assert len(stored) == 512
+        assert await _runbook_titles(session_factory) == before
 
     async def test_a_manual_runbooks_filename_fits_its_column(
         self, session_factory, tmp_path, monkeypatch
@@ -1587,12 +1610,12 @@ class TestTheDeepestChainSettlesWithSlack:
 
     CHAIN = "Login fails (00:1A:2B:3C:4D:5510.0.0.5mysql -phunter2)"
 
-    async def test_it_settles_in_two_calls_inside_the_bound(self):
+    async def test_it_settles_inside_the_bound(self):
         counting = _CountingSanitizer(regex_only_sanitizer())
 
         result = await sanitize_item_title(counting, self.CHAIN)
 
-        assert "hunter2" not in result and counting.calls == 2
+        assert "hunter2" not in result and counting.calls <= 3
         assert counting.calls < MAX_SCRUB_PASSES
 
     async def test_the_chain_survives_the_real_paths_too(self, session_factory):

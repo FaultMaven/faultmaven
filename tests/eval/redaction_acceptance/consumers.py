@@ -20,8 +20,9 @@ whose ``expect`` and labels disagree carries ``needs_label`` there and scores
 ``None``. ``cost`` rows are the time gate's; ``wiring`` and ``process`` rows
 name the test that pins them.
 
-The consumers are the checked-out tree's: an engine other than ``main`` is
-not wired into them, so their rows score ``None`` under it.
+The consumers are the checked-out tree's, and each runs one engine: ``FINDER``
+names those on the single-pass finder (``secrets``), the rest run ``main``'s
+grammar. A consumer's rows score ``None`` under any engine but its own.
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 FRAGMENT = 12
 #: Kinds whose behaviour is not a property of the row's text.
 UNSCORED_KINDS = frozenset({"wiring", "process"})
+#: The consumers on the single-pass finder.
+FINDER = frozenset({"C1", "C2", "C3"})
 #: Check keys this module reads; any other key in the file is an error.
 KNOWN_CHECKS = frozenset(
     {
@@ -235,10 +238,10 @@ def _covering_test(row: rowset.Row) -> str:
 
 @functools.lru_cache(maxsize=1)
 def _sanitizer() -> Any:
-    """A real ``DataSanitizer``, regex half only: ``SKIP_SERVICE_CHECKS`` on
+    """A real ``DataSanitizer``, secrets half only: ``SKIP_SERVICE_CHECKS`` on
     so no Presidio health probe opens a socket, the pseudonym key pinned. The
     analyzer is a network service; without it production runs this same
-    regex-only path."""
+    secrets-only path."""
     from tests.utils import regex_only_sanitizer
 
     return regex_only_sanitizer()
@@ -639,8 +642,9 @@ RUNNERS: dict[str, Callable[[rowset.Row, dict[str, Any]], Result]] = {
 
 def score(row: rowset.Row, engine: Any) -> Result:
     check = checks().get(row.id, {})
-    if getattr(engine, "name", "main") != "main":
-        return dict(ok=None, why=f"consumers run main's grammar, not {engine.name}")
+    runs = "secrets" if row.consumer in FINDER else "main"
+    if (name := getattr(engine, "name", "main")) != runs:
+        return dict(ok=None, why=f"{row.consumer} runs {runs}, not {name}")
     if "needs_label" in check:
         # Scored by the labels for information only, never counted.
         result = RUNNERS[row.consumer](row, check) if row.text else {}

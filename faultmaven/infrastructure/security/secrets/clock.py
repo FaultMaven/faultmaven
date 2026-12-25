@@ -1,4 +1,4 @@
-"""The wall-clock limit of one call (``engine.find_secrets``' ``deadline``).
+"""The time limit of one call (``engine.find_secrets``' ``deadline``).
 
 The cap bounds a call by what its text is charged, which a hostile text can
 make some thirty times dearer than an ordinary one. A caller that must answer
@@ -8,6 +8,11 @@ record can keep busy: a value of a list, a word of a command, a parse event.
 Past it the call reads no more and withholds the whole text. The steps that
 look at the whole text once (its marks, its triggers, the withholding itself)
 do not ask: a call returns late by some 0.3 s for each MB.
+
+The time is the calling thread's own on a processor, not the wall's. Threads
+share one interpreter lock, so eight calls side by side each take eight times
+as long by the wall, and a wall clock would withhold texts that a quiet moment
+reads whole.
 
 The limit is the call's own context's, so no reader hands it on, and calls on
 other threads do not see it.
@@ -30,8 +35,8 @@ class Expired(Exception):
 
 @contextmanager
 def until(deadline: Optional[float]) -> Iterator[None]:
-    """Hold the reads inside to ``deadline`` (``time.monotonic``'s; None: no
-    limit)."""
+    """Hold the reads inside to ``deadline`` (``time.thread_time``'s; None:
+    no limit)."""
     token = _DUE.set(deadline)
     try:
         yield
@@ -42,7 +47,7 @@ def until(deadline: Optional[float]) -> Iterator[None]:
 def check() -> None:
     """Raise ``Expired`` past the deadline."""
     due = _DUE.get()
-    if due is not None and time.monotonic() > due:
+    if due is not None and time.thread_time() > due:
         raise Expired
 
 

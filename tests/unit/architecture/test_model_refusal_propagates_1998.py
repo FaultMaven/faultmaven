@@ -448,7 +448,7 @@ class _TitleSanitizer:
     def sanitize_text_with_registry(self, text, registry):
         return text
 
-    def apply_regex_redaction(self, text, registry):
+    def redact_secrets(self, text, registry, keep=None):
         return text
 
 

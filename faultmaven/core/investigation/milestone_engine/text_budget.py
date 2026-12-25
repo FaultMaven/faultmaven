@@ -435,6 +435,12 @@ def _balance_code_fences(text: str) -> str:
 # Appended to a tool result the tool loop cut at the cap (#1088).
 TOOL_RESULT_TRUNCATED_MARKER = "\n[truncated]"
 
+# In place of a tool result redaction could not read within its time limit.
+TOOL_RESULT_WITHHELD = (
+    "Error: this result was withheld. It is too large or too complex to check "
+    "for secrets. Ask for a smaller part of the file."
+)
+
 #: Everything ``fixed_text_like`` joins, but the elision notice: the end
 #: markers ("" when the answer already carries one) and the code fences.
 FIXED_TEXTS = frozenset(

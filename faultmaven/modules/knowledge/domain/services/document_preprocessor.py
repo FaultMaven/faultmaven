@@ -44,6 +44,7 @@ from faultmaven.infrastructure.llm.dispatch import (
 )
 from faultmaven.infrastructure.llm.json_response import loads_llm_json
 from faultmaven.infrastructure.security.model_content import model_boundary_redacted
+from faultmaven.infrastructure.security.redaction_limits import count_limit
 from faultmaven.modules.knowledge.domain.models.conversion import (
     ConversionErrorCode,
     PreprocessingResult,
@@ -354,6 +355,8 @@ class DocumentPreprocessor:
         if isinstance(prepared, PreprocessingResult):
             return prepared
         if "refused" in prepared:
+            if limit := prepared.get("redaction_limit"):
+                count_limit("preparation", limit)
             return _refusal(
                 prepared["reason"], ConversionErrorCode(prepared["refused"])
             )

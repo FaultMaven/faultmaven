@@ -1304,87 +1304,54 @@ class KeyWord(NamedTuple):
     """A secret key word and main's policy for it in each reader (#3276);
     None where a reader does not read it. ``word`` and its ``descriptive``
     last segments, as every reader that reads it reads them (``key_rule``);
-    its ``text`` family; the config ``extractor``'s value guard; the dict
-    keys' ``placeholder``, their key rule's value guard (``rule``) and the
-    whole ``tokens`` they read whatever the value (#654). A word with no
+    its ``text`` family; the config ``extractor``'s value guard. A word with no
     ``descriptive`` list takes no suffix in any reader: its key ends at it."""
 
-    word: Optional[str]
+    word: str
     descriptive: Optional[str]
     text: Optional[TextFamily]
     extractor: Optional[str]
-    placeholder: str
-    rule: Optional[str]
-    tokens: Tuple[str, ...] = ()
 
 
-_PW, _SEC, _TOK, _KEY = PLACEHOLDERS = (
-    "[PASSWORD_REDACTED]", "[SECRET_REDACTED]", "[TOKEN_REDACTED]", "[KEY_REDACTED]"
-)  # fmt: skip
 #: The variables named `*AUTH` whose value is documented as a password
 #: (#3494): redis-cli's, Hyperf's, and Consul's and Nomad's `user:password`.
 #: A list, not the suffix: `PG_AUTH=md5` names a method.
 _AUTH_VARIABLES = ("REDISCLI_AUTH", "REDIS_AUTH", "CONSUL_HTTP_AUTH", "NOMAD_HTTP_AUTH")
-#: Every word of the keyed text families, the config extractor's key rule
-#: and the dict keys, with each reader's entry (the token shapes, `Basic`,
-#: `Bearer` and the AWS pattern read on their own). `pwd`
-#: is also the working directory (`PWD=/home/app`): a path is not its
-#: password, though the dict keys read the whole token `pwd` whatever its
-#: value. A secret or a token named `namespace/name` is a Kubernetes object,
-#: not its value (`Secret: monitoring/grafana-admin not found`). The dict
-#: keys read every key holding the token `key` (#654).
+#: Every word of the keyed text families and the config extractor's key rule,
+#: with each reader's entry (the token shapes, `Basic`, `Bearer` and the AWS
+#: pattern read on their own). `pwd` is also the working directory
+#: (`PWD=/home/app`): a path is not its password. A secret or a token named
+#: `namespace/name` is a Kubernetes object, not its value
+#: (`Secret: monitoring/grafana-admin not found`).
 SECRET_KEY_WORDS: Tuple[KeyWord, ...] = (
-    KeyWord(r"api[_-]?key", API_KEY_DESCRIPTIVE, TextFamily("API_KEY", ("api",), ANY),
-            ANY, _KEY, ANY, ("apikey",)),
+    KeyWord(r"api[_-]?key", API_KEY_DESCRIPTIVE, TextFamily("API_KEY", ("api",), ANY), ANY),
     KeyWord("password|passwd|passphrase", PASSWORD_DESCRIPTIVE,
-            TextFamily("PASSWORD", ("pass",), ANY), ANY, _PW, ANY, ("password", "passwd")),
+            TextFamily("PASSWORD", ("pass",), ANY), ANY),
     KeyWord("(?-i:(?<=[A-Z0-9]_)PASS)|passcode", None,
-            TextFamily("PASSWORD", ("pass",), ANY, added=True), ANY, _PW, ANY),
+            TextFamily("PASSWORD", ("pass",), ANY, added=True), ANY),
     KeyWord("(?-i:" + "|".join(_AUTH_VARIABLES) + ")", None,
             TextFamily("PASSWORD", tuple(map(str.lower, _AUTH_VARIABLES)), ANY, added=True),
-            ANY, _PW, ANY),
+            ANY),
     KeyWord("pwd", PASSWORD_DESCRIPTIVE, TextFamily("PASSWORD", ("pwd",), NOT_A_PATH),
-            NOT_A_PATH, _PW, NOT_A_PATH, ("pwd",)),
+            NOT_A_PATH),
     KeyWord(r"secret(?:[_-]?key)?", SECRET_DESCRIPTIVE,
-            TextFamily("SECRET", ("secret",), NOT_A_K8S_REF), ANY, _SEC, ANY,
-            ("secret", "apisecret", "secretkey", "secretaccesskey")),
-    KeyWord("token", TOKEN_DESCRIPTIVE, TextFamily("TOKEN", ("token",), NOT_A_K8S_REF),
-            ANY, _TOK, ANY, ("token", "accesstoken", "authtoken")),
-    KeyWord("credentials?", CREDENTIALS_DESCRIPTIVE, None, ANY, _KEY, ANY),
-    KeyWord(r"(?:access|private|signing|encryption)[_-]?key", KEY_DESCRIPTIVE, None,
-            ANY, _KEY, ANY, ("accesskey", "privatekey")),
-    KeyWord(None, None, None, None, _KEY, None, ("key",)),
+            TextFamily("SECRET", ("secret",), NOT_A_K8S_REF), ANY),
+    KeyWord("token", TOKEN_DESCRIPTIVE, TextFamily("TOKEN", ("token",), NOT_A_K8S_REF), ANY),
+    KeyWord("credentials?", CREDENTIALS_DESCRIPTIVE, None, ANY),
+    KeyWord(r"(?:access|private|signing|encryption)[_-]?key", KEY_DESCRIPTIVE, None, ANY),
 )  # fmt: skip
 if any(
     (w.text and w.text.guard not in _TEXT_GUARDS)
-    or {w.extractor, w.rule} - {None, ANY, NOT_A_PATH}
+    or w.extractor not in (None, ANY, NOT_A_PATH)
     for w in SECRET_KEY_WORDS
 ):
     raise ValueError("SECRET_KEY_WORDS: a value guard its reader does not read")
 
 
-def key_words(
-    guard: str, placeholder: Optional[str] = None, added: Optional[bool] = None
-) -> Dict[str, Optional[str]]:
-    """The words a key rule reads under the value ``guard``, each with its
-    descriptive list: the config extractor's rule, or the dict keys' rule
-    under ``placeholder``; with ``added``, only the words the table adds
-    (True) or only the others (False). A word the table adds decides only a
-    key no other word reads (#3276)."""
-    return {
-        w.word: w.descriptive
-        for w in SECRET_KEY_WORDS
-        if (w.extractor if placeholder is None else w.rule) == guard
-        and placeholder in (None, w.placeholder)
-        and added in (None, bool(w.text and w.text.added))
-    }
-
-
-def key_tokens(placeholder: str) -> FrozenSet[str]:
-    """The whole tokens the dict keys read under ``placeholder``."""
-    return frozenset(
-        t for w in SECRET_KEY_WORDS if w.placeholder == placeholder for t in w.tokens
-    )
+def key_words(guard: str) -> Dict[str, Optional[str]]:
+    """The words the config extractor's key rule reads under the value
+    ``guard``, each with its descriptive list."""
+    return {w.word: w.descriptive for w in SECRET_KEY_WORDS if w.extractor == guard}
 
 
 def text_families() -> Dict[Tuple[TextFamily, Optional[str]], Tuple[str, ...]]:

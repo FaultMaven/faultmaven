@@ -1,6 +1,6 @@
 {
  "accepted": {},
- "base": "0b2da4bca9a97253f9fa19c2c06095e7fb64fd4d feat(security): build the single-pass secret finder's stage B4 (line reader, rule 3a) (#3524)",
+ "base": "488e58e017c018b1c50e8cd104fae3dbc4152eee chore(deps): bump actions/create-github-app-token from 3.4.0 to 3.5.0 in the actions-minor-patch group (#3529)",
  "digest": "78e484f55cf4136a424ad3cc9b0d1b932cd72f02ef37d53e85aa6c9da2d1fcc3",
  "fixed": {
   "body:global/application/argocd-sync-failure.md@a141073c1bde3ee6": 0,
@@ -273,7 +273,7 @@
   "row:URL_READ_BY_THE_BUILD[8]@788eeba0da440126": 27,
   "row:URL_READ_BY_THE_BUILD[9]@c3501f4e811c7f44": 48
  },
- "gate_source": "60b22504c383c33e839381d2f4222475c14adb2f3690b4756f7d877ec2ff98cc",
+ "gate_source": "e0db9b24c615d763122a664be08618fce03d60d6a75ffbd6b67e66d8572889cc",
  "per_context": {
   "atslash": {
    "16": 255,

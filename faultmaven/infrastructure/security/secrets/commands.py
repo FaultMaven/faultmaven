@@ -7,7 +7,8 @@ words: ``Shell`` lexes a line, ``Lines._lists`` and ``structure._Walker`` give
 it the elements of a list (``["mysql", "-pX"]``).
 
 - A client is a word's basename, lower case (any case with ``.exe``), quoted
-  or not, or the value of a ``NAME=``; never a word it is only a part of
+  or not, or the value of a ``NAME=``, whatever sign is glued before it
+  (`f"mysql`, `$(mysql`, `~#mysql`); never a word it is only a part of
   (``root@mysql``, ``--name=mysql``, ``mysql-client``, ``image:mysql``). It is
   read wherever it stands, prose included, and its flags until the command
   ends or another client follows.
@@ -31,7 +32,9 @@ value's that holds it. A mark, a value read before and a region's bytes are
 each one word character, as the mark written over them is on the next pass.
 
 - A word ends at a blank; a command at ``;``, ``|``, ``&``, the end of its
-  string or of its ``$(…)``.
+  string or of its ``$(…)``. One glued inside a value's word (`-pTr0ub4dor&3`,
+  as `ps` and a log show a quoted one) may be the value's own: the word is
+  hidden to its blank, and a client named after it is one too (``_glue``).
 - A quote opens a string where no letter or digit stands before it, and one
   before what may follow a value closes it; in a flag (`-pa'b c'd`) quotes
   pair as a shell pairs them. A quote nothing closes is a character.
@@ -91,6 +94,8 @@ _MYSQL_FLAGS = {"-p": GLUED}
 #: The clients whose ``login`` takes ``-p X``.
 _REGISTRIES = frozenset(("docker", "podman", "helm", "oras"))
 _LOGIN_FLAGS = {"-p": SPACED}
+#: The clients whose words, not flags alone, say which is the secret.
+_ORDERED = _REGISTRIES | {"redis-cli", "rabbitmqctl", "htpasswd", "vault"}
 #: A subcommand, by client, and which word after it is the secret.
 _POSITIONAL = {
     ("rabbitmqctl", "add_user"): 2,
@@ -124,12 +129,17 @@ _NAMED = TRIGGERS + ("htpasswd", "sshpass")
 _NAMES = "|".join([_MYSQL.pattern, "stats auth", *map(re.escape, CLIENTS)])
 #: Past a key block's last line, a mark on the next pass: a word starts there.
 _PAST_BLOCK = "(?<=-----)"
+#: Past a line break a log or a JSON string writes as text (`\\nmysql -pX`).
+_PAST_BREAK = r"(?<=\\[nrt])"
 #: A client's name as a whole word, in a lower-cased line.
 _CLIENT = re.compile(
-    rf"(?:(?<![A-Za-z_.\-])|{_PAST_BLOCK})(?!vault)(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])"
+    rf"(?:(?<![A-Za-z_.\-])|{_PAST_BLOCK}|{_PAST_BREAK})(?!vault)(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])"
 )
 #: The same with what follows not asked: a mark may stand there (``spots``).
-_CLIENT_START = re.compile(rf"(?:(?<![A-Za-z_.\-])|{_PAST_BLOCK})(?:{_NAMES})")
+_CLIENT_START = re.compile(
+    rf"(?:(?<![A-Za-z_.\-])|{_PAST_BLOCK}|{_PAST_BREAK})(?:{_NAMES})"
+)
+_BRACED = re.compile(rf"\{{(?:{_NAMES})(?:\.exe)?[ \t]")
 #: What a client's line holds when it gives a secret, by how its name starts
 #: (lower-cased): its own flag, alone or in a cluster, or a subcommand.
 _GIVES = tuple(
@@ -639,8 +649,11 @@ class Judge:
             if w._at[k] not in w.shaped or not _HAS_WORD.search(content, k, j):
                 return None
         info = self.info if how == SAID else None
+        given = content[i:j]
+        if given.startswith("$") and "[" not in given:
+            given = given.rstrip("]")  # `[mysql, -p$(cat /x)]`: the list's
         if values.exempt(
-            content[i:j],
+            given,
             stored=info is not None and info.stored,
             look=info.look if info is not None else "",
         ):
@@ -730,7 +743,7 @@ class Judge:
         if not name and (_LEADING.fullmatch(lead) or lead.endswith(":")):
             return True
         if _ASSIGN.match(lead) is not None:
-            return not name
+            return not name and _GLUED_FLAG.search(lead) is None
         if self.known is None:
             self.known = starts_command(w)
         if lead in _BEFORE:
@@ -751,6 +764,24 @@ class Judge:
         self.client, self.fresh = name, True
         self.want = self.count = 0
         self.flags = _MYSQL_FLAGS if _MYSQL.fullmatch(name) else CLIENTS.get(name, {})
+
+    def also(self, w: Word) -> None:
+        """``w`` is glued past an operator to a value: the client it names, if
+        any, is read beside the one before it, and takes its place unless that
+        one's words say what follows (``_ORDERED``)."""
+        name = client_name(w.lead)
+        if not name:
+            return
+        was, flags = self.client, self.flags
+        if was in _ORDERED:
+            self.flags = (
+                _MYSQL_FLAGS if _MYSQL.fullmatch(name) else CLIENTS.get(name, {})
+            )
+        else:
+            self._client(name)
+        self.fresh = False
+        kept = {k: how for k, how in flags.items() if self.flags.get(k, GLUED) == GLUED}
+        self.flags = {**self.flags, **kept}
 
     def _owned(self, lead: str) -> None:
         if self.client == "kubectl" and lead == "exec":
@@ -794,12 +825,24 @@ class Judge:
 
     def _name(self, w: Word, lead: str) -> str:
         """The client or registry tool ``w`` names, else ""."""
-        if len(w.pieces) > 1 and (w.pieces[-2][1] >= 0 or w.pieces[-1][1] < 0):
-            return ""  # a part of a word, or a word a mark is in
+        if len(w.pieces) > 1:
+            (_, before), (a, b) = w.pieces[-2:]
+            if b < 0:
+                return ""  # a word a mark is in
+            if before >= 0:  # a cut `{"cmd":"mysql`; else a part of a word
+                last = w.text[a:b]
+                return client_name(last) if _GLUED.match(last).end() else ""
+            lead = self._after(w)  # `[10.0.0.5]mysql`
         m = _ASSIGN.match(lead)
         if m is not None:
             lead = lead[m.end() :]
         return client_name(lead)
+
+    @staticmethod
+    def _after(w: Word) -> str:
+        """What stands after the last mark in ``w``, its first piece aside."""
+        a, b = w.pieces[-1]
+        return w.text[a:b] if len(w.pieces) > 2 or not w.marked else w.lead
 
     def end(self) -> list[tuple[Word, Value]]:
         """The command ends: what `AUTH` was given. Of one or two words the
@@ -821,6 +864,15 @@ class Judge:
         return out
 
 
+#: Up to a word's last character that no name holds, nor a word a name is a part
+#: of (`root@mysql`, `image:mysql`, `--name=mysql`).
+_GLUED = re.compile(r"(?:.*[^\w.\-@:=\0])?+", re.DOTALL)
+
+
+#: A flag glued to what a log writes before a list of them (`args=[--password`).
+_GLUED_FLAG = re.compile(r"[=\[(]--[A-Za-z][\w\-]*+\Z")
+
+
 def _paired(word: str) -> bool:
     """Whether ``word`` is a pair of a secret's key and its value, or that key
     and its `:`: the pair is read, not the word (`--token PASSWORD=x`)."""
@@ -831,10 +883,18 @@ def _paired(word: str) -> bool:
 
 def client_name(word: str) -> str:
     """The client ``word`` runs, by its basename, else ""."""
-    word = word.lstrip("@(!`").rstrip("\"'")
+    word = word.lstrip("@").rstrip("\"',")
     if len(word) > 256:
         return ""
-    base = word[max(word.rfind("/"), word.rfind("\\")) + 1 :]
+    # What is glued before it is no part of it: a path, a prompt, a label, an
+    # f-string's opening, an open `$(` (`f"mysql`, `x=$(mysql`, `~#mysql`).
+    base = word[_GLUED.match(word).end() :]  # type: ignore[union-attr]
+    if base[:1] in ("n", "r", "t") and word.endswith("\\" + base):
+        return client_name(base[1:]) or _named(base)  # `\nmysql`
+    return _named(base)
+
+
+def _named(base: str) -> str:
     if base[-4:].lower() == ".exe":
         base = base[:-4].lower()
     if _MYSQL.fullmatch(base.lower()):
@@ -882,6 +942,12 @@ _PLACEHOLDER = re.compile(r"<[A-Za-z][\w\-]*+>")
 _ENDS = frozenset(";|&\n")
 #: A run of them: one end (`&>` and `&&>` keep their redirection).
 _RUN = re.compile(r"[;|\n]++|&++(?!>)|&")
+#: The rest of a word past an operator glued in it, but for a tag's
+#: (`-pX</code>`) and a pair's (`Pwd=x;Database=y`), each a text of its own.
+_GLUED_ON = re.compile(
+    r"(?!</?[A-Za-z][\w:\-]*+[ /]*+>|[;&]++[\w.\-]++=)[;|&<>]"
+    rf"(?:{_PLAIN.pattern}|[;|&<>{{()]|\$(?!\())++"
+)
 #: Escaped backslashes.
 _ESCAPED = re.compile(r"(?:\\\\)++")
 
@@ -928,6 +994,10 @@ class Shell:
         self._open = (0, 0, -1)
         #: Where ``_MATTERS`` was last looked for, and found.
         self._matters = (0, -1)
+        #: Where the rest of the last word read past an operator ends
+        #: (``_glue``), and each such rest, with its type.
+        self.glued = 0
+        self.rests: list[tuple[int, int, str]] = []
         #: ``_closes``: since where, and at what quote, it last stopped.
         self._closers: dict[tuple[str, int, bool], tuple[int, int]] = {}
         if note is not None:  # `#mysql -pX`: the sign is no part of the word
@@ -1038,6 +1108,9 @@ class Shell:
                 break
             if c in "<>" and _PLACEHOLDER.match(text, at, f.end) is not None:
                 break
+            if at < self.glued or self._auth_goes_on(f, at):
+                at += 1  # the command may go on (``_glue``)
+                continue
             if c in _ENDS and not (c == "&" and self._redirects(at)):
                 self._ended(f)
                 run = _RUN.match(text, at, min(f.end, self._clear(at)))
@@ -1047,8 +1120,8 @@ class Shell:
                 self._ended(f)
                 f.judge.parens += 1
             elif c == ")":
-                f.judge.parens = max(f.judge.parens - 1, 0)
                 self._ended(f)
+                f.judge.parens = max(f.judge.parens - 1, 0)
             at += 1
         f.at = at
         w = Word(text, at)
@@ -1057,6 +1130,45 @@ class Shell:
         self._lex(f, w, at)
         w.judged = self._redirected(at)
         return w
+
+    def _glue(self, f: _Frame, a: int, at: int, kind: str) -> None:
+        """A value ending at ``a`` ends its word, at ``at``: with an operator
+        glued there and more of the word after it, both readings stand. The rest
+        is the value's too, and the command goes on past it, as it does past the
+        mark; a client the rest names starts another."""
+        end = self._rest(f, at) if self.text[a:at].strip(",") == "" else at
+        if end > at:
+            self.glued = end
+            # From the value's last character on: one span with it.
+            self.rests.append((a - 1, end, kind))
+
+    def _rest(self, f: _Frame, at: int) -> int:
+        """Where what an operator at ``at`` glues to the word before ends;
+        ``at`` when it glues nothing."""
+        text = self.text
+        if at >= f.end or text[at] not in ";|&<>" or text[at - 1] in "\"'`":
+            return at
+        i = bisect.bisect_left(self.held_starts, at) - 1
+        if self.lines._block_after(at - 1) < at or i >= 0 and self.held[i][1] >= at:
+            return at  # a mark, or a shape that will be one, says no value ends
+        clear = self._clear(at)
+        m = _GLUED_ON.match(text, at, min(f.end, clear)) if clear > at else None
+        if m is None:
+            return at
+        end = m.end()
+        if f.judge.parens and (closer := text.find(")", at, end)) >= 0:
+            end = closer
+        end = at + len(text[at:end].rstrip(";|&<>,"))
+        return end if _HAS_WORD.search(text, at, end) else at
+
+    def _auth_goes_on(self, f: _Frame, at: int) -> bool:
+        """The same for the last word an `AUTH` was given, which is judged when
+        its command ends."""
+        given = f.judge.auth
+        if not given or given[-1].end != at:
+            return False
+        self.glued = max(self.glued, self._rest(f, at))
+        return at < self.glued
 
     def _signed(self, at: int) -> int:
         """Past the sign at ``at``, where a joined record's first word is, of
@@ -1076,7 +1188,9 @@ class Shell:
             k -= 1
         if k < 1 or text[k] not in "<>" or self._past(k) > k:
             return False
-        return text[k - 1] in " \t<>&" or text[k - 1].isdigit()
+        if text[k - 1] in " \t<>&":
+            return True
+        return text[k - 1].isdigit() and self._past(k - 1) < k  # `2>`, no mark
 
     def _redirects(self, at: int) -> bool:
         """`>&`, `<&` and `&>`: no end of a command. A mark's `>` is none."""
@@ -1147,6 +1261,8 @@ class Shell:
                     continue
             elif c == "{":
                 stop = self.lines._unit_end(at, end)
+                if _BRACED.match(text, at, end) is not None:
+                    stop = at  # `{mysql -pX}`
                 if stop > at and self._next_held(at, stop) == stop:
                     w.units.append((at, stop))
                     w.add(at, stop)
@@ -1166,6 +1282,7 @@ class Shell:
             w.add(at, at + 1)
             at += 1
         w.end = at
+        w._lead = None  # asked for above, of a part of the word
 
     def _closes(self, quote: str, at: int, end: int, shell: bool) -> Optional[int]:
         """Where the ``quote`` opened before ``at`` closes, by ``end``. The
@@ -1279,10 +1396,12 @@ class Shell:
                 f.word = w
             if w.start >= upto or (w.end > to and to < self.b):
                 return
+            if w.start < self.glued:
+                w.judged = True  # a part of a value
             if not w.judged:
                 w.judged, got = True, f.judge.value(w)
                 if got is not None:
-                    self._found(w, got)
+                    self._found(w, got, f)
                     f.judge.take(w, valued=True)
                     f.at, f.word = w.end, None
                     continue
@@ -1411,7 +1530,10 @@ class Shell:
     def _taken(self, f: _Frame, w: Word, inner: list) -> None:
         after_client = f.judge.fresh
         was = f.judge.client, f.judge.flags
-        f.judge.take(w)
+        if w.start < self.glued:
+            f.judge.also(w)
+        else:
+            f.judge.take(w)
         f.at, f.word = w.end, None
         named = after_client and _ASSIGN.match(w.lead) is not None
         for a, b, escaped in reversed(inner):
@@ -1425,10 +1547,11 @@ class Shell:
 
     def _ended(self, f: _Frame) -> None:
         for w, got in f.judge.end():
-            self._found(w, got)
+            self._found(w, got, f)
 
-    def _found(self, w: Word, got: Value) -> None:
+    def _found(self, w: Word, got: Value, f: _Frame) -> None:
         a, b = w.raw(got[0], got[1])
+        self._glue(f, b, w.end, got[2])
         # A line joined to the next in it is no part of the value.
         for m in JOIN.finditer(self.text, a, b):
             self.emit(a, m.start(), got[2])
@@ -1458,6 +1581,12 @@ class Shell:
             judge.known = self._leads(f)
         return f.word.end if judge.known else string
 
+    def valued(self, b: int, kind: str) -> None:
+        """The line reader read a value ending at ``b`` in the word read."""
+        f = self.frames[-1] if self.frames else None
+        if f is not None and f.word is not None and b <= f.word.end:
+            self._glue(f, b, f.word.end, kind)
+
     def _leads(self, f: _Frame) -> bool:
         """Whether the first word after the assignments ``f`` stands at makes
         it a command line. Asked once a command."""
@@ -1476,7 +1605,10 @@ class Shell:
                 )
             ahead.at = w.end
             lead = w.lead
-            if _ASSIGN.match(lead) is None and not _LEADING.fullmatch(lead):
+            pair = _ASSIGN.match(lead)
+            if pair is not None and key_info(pair.group()[:-1]) is not None:
+                ahead.at = self._rest(ahead, w.end)  # its value's
+            if pair is None and not _LEADING.fullmatch(lead):
                 return starts_command(w)
 
 

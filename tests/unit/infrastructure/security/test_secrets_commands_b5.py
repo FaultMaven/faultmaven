@@ -152,7 +152,7 @@ class _Clock:
     def __init__(self, n: int) -> None:
         self.left = n
 
-    def monotonic(self) -> float:
+    def thread_time(self) -> float:
         self.left -= 1
         return 0.0 if self.left > 0 else 2.0
 

@@ -19,19 +19,19 @@ import random
 
 import pytest
 
-from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secret_patterns import (
     SANITIZER_PATTERNS,
     SECRET_PATTERNS,
     find_redaction_spans,
     redact_spans,
 )
-from faultmaven.modules.knowledge.domain.services.preparation import (
-    redact_sensitive_content,
-)
 from tests.unit.infrastructure.security.grammar_corpus import (
     covered,
     failing_shapes,
+)
+from tests.unit.infrastructure.security.old_grammar import (
+    GrammarSanitizer,
+    grammar_document,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
@@ -40,8 +40,8 @@ _SETS = {"secret": SECRET_PATTERNS, "sanitizer": SANITIZER_PATTERNS}
 
 
 @pytest.fixture(scope="module")
-def sanitizer() -> DataSanitizer:
-    return DataSanitizer()
+def sanitizer() -> GrammarSanitizer:
+    return GrammarSanitizer()
 
 
 def _spans(text: str, patterns) -> list:
@@ -366,8 +366,8 @@ def test_a_second_pass_changes_nothing_on_either_replace_shape(sanitizer):
     rows = [t for t, _ in READ + SWALLOWED + HELD] + EXEMPT + _STABLE
     for text in _quoted(1) + rows:
         for path in (
-            lambda x: sanitizer.apply_regex_redaction(x, {}),
-            lambda x: redact_sensitive_content(x)[0],
+            lambda x: sanitizer.redact_secrets(x, {}),
+            lambda x: grammar_document(x)[0],
         ):
             once = path(text)
             if path(once) != once:

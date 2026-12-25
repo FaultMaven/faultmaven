@@ -20,12 +20,13 @@ Usage:
     await ctx.save()                # Persist updated registry to Redis
 """
 
-import asyncio
 import json
 import logging
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from faultmaven.infrastructure.security.redaction import in_redaction_pool
+from faultmaven.infrastructure.security.secrets import reading
 from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
@@ -257,24 +258,40 @@ class CaseRedactionContext:
         self._rebuild_reverse()
         return result
 
+    async def asanitize_head(self, text: str) -> tuple[str, int]:
+        """:meth:`asanitize` for a caller that keeps only the start of a text:
+        the redaction, and how many characters of ``text``'s end were left out
+        of it (0 up to ``reading.WINDOW_CHARS``)."""
+        left_out = len(text) - reading.head(text) if isinstance(text, str) else 0
+        if not self.enabled or not left_out:
+            return await self.asanitize(text), 0
+        return await self._redact(text, len(text)), left_out
+
+    async def _redact(self, text: str, *keep: int) -> str:
+        result = await in_redaction_pool(
+            self.sanitizer.sanitize_text_with_registry,
+            text,
+            self._forward,
+            *keep,
+            reads=text,
+        )
+        self._rebuild_reverse()
+        return result
+
     async def asanitize(self, text: str) -> str:
         """Async boundary for :meth:`sanitize`.
 
-        Offloads the sanitizer's CPU-bound regex passes and blocking Presidio
-        round-trip to a worker thread so the event loop stays responsive. Any
-        ``async`` caller MUST use this instead of ``sanitize()`` (#654). The
-        registry mutation and reverse-map rebuild run back on the loop thread
-        after the offloaded work completes, so no locking is needed for the
-        sequential per-turn access pattern.
+        Offloads the sanitizer's CPU-bound reading and blocking Presidio
+        round-trip to a redaction thread so the event loop stays responsive. Any
+        ``async`` caller MUST use this instead of ``sanitize()`` (#654). That
+        thread writes the registry, and the reverse map is rebuilt on the loop
+        thread after it: a context has no lock, and its calls are awaited one
+        after another.
         """
         if not self.enabled or not text or not isinstance(text, str):
             return text
 
-        result = await asyncio.to_thread(
-            self.sanitizer.sanitize_text_with_registry, text, self._forward
-        )
-        self._rebuild_reverse()
-        return result
+        return await self._redact(text)
 
     async def asanitize_messages(
         self, messages: List[Dict[str, Any]]

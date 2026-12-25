@@ -54,6 +54,7 @@ from faultmaven.infrastructure.observability.trace_erasure import (  # noqa: E40
     TRACE_PAGE_SIZE,
     LLMTraceEraser,
 )
+from faultmaven.infrastructure.security import redaction  # noqa: E402
 from tests.model_content import vetted  # noqa: E402
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("restore_tenant_context")]
@@ -262,6 +263,10 @@ def client(backend, monkeypatch):
     atexit.unregister(client.end)
     pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="llm-trace-erase")
     monkeypatch.setattr(trace_erasure, "_ERASE_EXECUTOR", pool)
+    # A routed prompt is redacted on the process's own threads, which stay.
+    redacting = ThreadPoolExecutor(max_workers=2, thread_name_prefix="redaction")
+    monkeypatch.setattr(redaction, "_POOL", redacting)
+    monkeypatch.setattr(redaction, "_LONG_POOL", redacting)
     monkeypatch.setattr(opik_client, "_global_singleton", client)
     opik.set_tracing_active(True)
 
@@ -269,6 +274,7 @@ def client(backend, monkeypatch):
 
     client.end(timeout=1)
     pool.shutdown(wait=True)
+    redacting.shutdown(wait=True)
     backend.stop()
     opik.reset_tracing_to_config_default()
     started = [t for t in threading.enumerate() if t not in already_running]

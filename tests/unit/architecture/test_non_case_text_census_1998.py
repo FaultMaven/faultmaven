@@ -72,6 +72,11 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
         "the schema instruction (_schema_prompt_instruction), built from the "
         "response model's JSON schema, full or reduced after a refusal (#1770)",
     ),
+    (_GENERATION, "StructuredOutputGenerator._redact_tool_result"): (
+        1,
+        "TOOL_RESULT_WITHHELD, a module constant in place of a result redaction "
+        "could not read in time",
+    ),
     (_TEXT_BUDGET, "fixed_text_like"): (
         1,
         "a closed set it checks itself: FIXED_TEXTS (the end markers and code "

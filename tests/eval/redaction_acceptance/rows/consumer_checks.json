@@ -338,7 +338,9 @@
   "mode": "dict"
  },
  "654-8": {
-  "unchanged": true
+  "output_contains": [
+   "aws secret is <SECRET_"
+  ]
  },
  "pr3510-d1-H-1": {
   "budget_not_reached": true,

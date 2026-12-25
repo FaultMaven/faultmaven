@@ -6,16 +6,16 @@ Requirements:
 --------------------------------------------------------------------------------
 • Implement DataSanitizer class
 • Use K8s Presidio microservice for PII detection
-• Apply custom regex patterns for secrets
+• Find secrets in-process
 
 Key Components:
 --------------------------------------------------------------------------------
   class DataSanitizer: sanitize(text: str) -> str
-  Its regex half detects with ``secret_patterns.SANITIZER_PATTERNS`` (#1980)
+  Its secrets half reads with ``secrets.reading``, the single-pass finder
 
 Technology Stack:
 --------------------------------------------------------------------------------
-K8s Presidio microservice, HTTP requests, regex
+K8s Presidio microservice, HTTP requests, the secret finder
 
 Core Design Principles:
 --------------------------------------------------------------------------------
@@ -26,38 +26,69 @@ Core Design Principles:
 """
 
 import asyncio
+import contextvars
 import hashlib
 import hmac
-import re
-from typing import (
-    Any,
-    Dict,
-    List,
-    Optional,
-    Sequence,
-    Set,
-)
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 import requests
 
+from faultmaven.exceptions import REDACTION_LIMIT
 from faultmaven.infrastructure.base_client import BaseExternalClient
 from faultmaven.infrastructure.security.pseudonym_key import resolve_pseudonym_key
-from faultmaven.infrastructure.security.secret_patterns import (
-    ANY,
-    NOT_A_PATH,
-    PLACEHOLDERS,
-    SANITIZER_PATTERNS,
-    RedactionPattern,
-    RedactionSpan,
-    find_redaction_spans,
-    is_path,
-    key_rule,
-    key_tokens,
-    key_words,
-    redact_spans,
-)
+from faultmaven.infrastructure.security.redaction_limits import count_limit
+from faultmaven.infrastructure.security.secrets import reading, values
+from faultmaven.infrastructure.security.secrets.keys import key_info, words
 from faultmaven.models.interfaces import ISanitizer
 from faultmaven.utils.exception_name import exception_log_name
+
+T = TypeVar("T")
+
+#: Where every ``async`` caller redacts: its own threads, so that a redaction
+#: waiting for a slot below or for the analyzer holds none of the default
+#: pool's.
+_POOL = ThreadPoolExecutor(8, thread_name_prefix="redaction")
+#: The same for a call that may read a long text, and so wait for a slot: no
+#: short one waits behind it.
+_LONG_POOL = ThreadPoolExecutor(8, thread_name_prefix="redaction-long")
+#: Two long texts are read at once in the process: one of any usual length, and
+#: one past ``_HUGE_CHARS``, so that those, which can take many seconds each,
+#: hold up only one another. The readers share one interpreter lock: more of
+#: them finish no sooner, and each more slows the event loop (eight at once held
+#: a step of it 540 ms at p99, two 101 ms).
+_READING = reading.Slot()
+_READING_HUGE = reading.Slot()
+#: A text no longer than this is read without a slot.
+_SHORT_CHARS = 20_000
+_HUGE_CHARS = 200_000
+_KEY_WORDS = frozenset(("key", "keys"))
+_UNKNOWN = object()
+
+
+async def in_redaction_pool(
+    func: Callable[..., T], *args: Any, reads: Any = _UNKNOWN
+) -> T:
+    """``func(*args)`` on a redaction thread, in the caller's context: its
+    turn's allowance (``reading.turn_allowance``) is charged from there.
+    ``reads``: what it redacts; a caller that cannot say may read a long text."""
+    context = contextvars.copy_context()
+    pool = _LONG_POOL if _may_be_long(reads) else _POOL
+    return await asyncio.get_running_loop().run_in_executor(
+        pool, context.run, func, *args
+    )
+
+
+def _may_be_long(data: Any) -> bool:
+    """Whether a text in ``data`` is long, or ``data`` holds what is redacted
+    as the text ``str`` makes of it."""
+    if isinstance(data, str):
+        return len(data) > _SHORT_CHARS
+    if isinstance(data, dict):
+        return any(map(_may_be_long, data)) or any(map(_may_be_long, data.values()))
+    if isinstance(data, list):
+        return any(map(_may_be_long, data))
+    return not (data is None or isinstance(data, (int, float)))
 
 
 class RedactionUnavailableError(RuntimeError):
@@ -68,11 +99,29 @@ class RedactionUnavailableError(RuntimeError):
     """
 
 
+class RedactionLimitReached(RedactionUnavailableError):
+    """A text was too costly to read for secrets within its time limit
+    (``limit``: ``reading.WHOLE``), so none of it is given back.
+
+    Not an outage: the same text meets the limit again, and a shorter one does
+    not. ``error_code`` is what the API answers by.
+    """
+
+    error_code = REDACTION_LIMIT
+
+    def __init__(self, limit: str) -> None:
+        super().__init__(
+            f"Reading a text for secrets met its {limit} limit; the text is "
+            "withheld whole. The analyzer is not involved."
+        )
+        self.limit = limit
+
+
 class DataSanitizer(BaseExternalClient, ISanitizer):
     """Sanitizes sensitive information from text data
 
     Implements ISanitizer interface for privacy-first data processing.
-    Supports both Presidio-based PII detection and custom regex patterns.
+    Finds secrets in-process, and PII with Presidio where it is configured.
     """
 
     def __init__(self, settings: Optional["FaultMavenSettings"] = None):  # noqa: F821
@@ -154,15 +203,11 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
                 self.logger.warning(
                     f"⚠️ Limited Presidio connectivity - Analyzer: {self.analyzer_available}, Anonymizer: {self.anonymizer_available}"
                 )
-                self.logger.info("📝 Falling back to regex-only sanitization")
+                self.logger.info("📝 Falling back to secrets-only sanitization")
 
         # Presidio detection config from settings
         self._presidio_entities = list(settings.protection.entities_to_protect)
         self._presidio_score_threshold = settings.protection.min_score_threshold
-
-        # The regex half of detection: the module's one pattern set (#1980),
-        # held here so a test can stand in a broken one.
-        self.regex_patterns: Sequence[RedactionPattern] = SANITIZER_PATTERNS
 
         # Dict keys whose values are opaque model/provider artifacts (base64
         # reasoning signatures, provider round-trip metadata). They carry no
@@ -208,15 +253,15 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
     async def asanitize(self, data: Any) -> Any:
         """Async boundary for :meth:`sanitize`.
 
-        Runs the CPU-bound regex passes AND the blocking Presidio HTTP round-trip
-        on a worker thread via ``asyncio.to_thread``, so the event loop is NEVER
-        blocked. Any ``async`` caller MUST use this instead of ``sanitize()`` —
+        Runs the CPU-bound reading AND the blocking Presidio HTTP round-trip on
+        a redaction thread (:func:`in_redaction_pool`), so the event loop is
+        NEVER blocked. Any ``async`` caller MUST use this instead of ``sanitize()`` —
         a synchronous ``sanitize()`` on the loop stalls it and, on k8s, starves
         the liveness probe (the same class as inline embedding, #654).
         """
         if data is None:
             return data
-        return await asyncio.to_thread(self.sanitize, data)
+        return await in_redaction_pool(self.sanitize, data, reads=data)
 
     def _fail_closed_active(self) -> bool:
         """True when PII redaction is required but must not silently degrade.
@@ -278,16 +323,17 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         """Sanitize text with a fresh, call-local entity registry.
 
         Thin wrapper over :meth:`sanitize_text_with_registry` — the single
-        detection path (regex patterns + Presidio) — with a throwaway registry.
+        detection path (secrets, then Presidio) — with a throwaway registry.
         """
         return self.sanitize_text_with_registry(text, {})
 
-    def apply_regex_redaction(
+    def redact_secrets(
         self,
         text: str,
         entity_registry: Dict[str, Dict[str, str]],
+        keep: Optional[int] = None,
     ) -> str:
-        """The regex half of detection, on its own — never touches Presidio.
+        """The secrets half of detection, on its own — never touches Presidio.
 
         Split out of :meth:`sanitize_text_with_registry` so that a caller
         needing redaction it can *prove* stays in-process has one to call. The
@@ -302,44 +348,83 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         A structural guarantee, not a convention: there is no call into
         ``_apply_presidio`` from here, so no configuration can route this
         through the network.
+
+        ``keep``: give back the redaction of the first ``keep`` characters
+        only, read with what follows them, which is what names a secret whose
+        kind comes late. Of a text past ``reading.WINDOW_CHARS`` no more than
+        ``reading.head`` is given back.
+
+        A record past the finder's cap is one ``<WITHHELD_digest>``, and is
+        NOT registered: it was not read, it can be megabytes, and the registry
+        is stored. The limits are counted (``redaction_limits``).
+
+        Raises:
+            RedactionLimitReached: the text met a time limit.
+            RedactionUnavailableError: it waited too long to be read.
         """
         if not text or not isinstance(text, str):
             return text
 
-        def _get_placeholder(span: RedactionSpan, value: str) -> str:
-            type_map = entity_registry.setdefault(span.entity_type, {})
+        if keep is not None:
+            keep = min(keep, reading.head(text))
+        read = text if keep is None else text[: reading.WINDOW_CHARS]
+        slot = _READING_HUGE if len(read) > _HUGE_CHARS else _READING
+        slot = slot if len(read) > _SHORT_CHARS else None
+        found = reading.read(read, slot=slot)
+        if found.limit is not None:
+            count_limit("sanitizer", found.limit)
+            self.logger.warning(
+                "Redaction met a limit; the text it did not read is withheld",
+                extra={"redaction_limit": found.limit, "text_length": len(read)},
+            )
+            if found.limit == "busy":
+                raise RedactionUnavailableError(
+                    "Too many long texts are being read for secrets; this one "
+                    "was not read and is withheld. It can be sent again."
+                )
+            if found.limit in reading.WHOLE:
+                raise RedactionLimitReached(found.limit)
+
+        def placeholder(span: reading.Span, value: str) -> str:
+            if span.type == "WITHHELD":
+                return self._hashed_placeholder(span.type, value)
+            type_map = entity_registry.setdefault(span.type, {})
             if value not in type_map:
-                type_map[value] = self._hashed_placeholder(span.entity_type, value)
+                type_map[value] = self._hashed_placeholder(span.type, value)
             return type_map[value]
 
-        return redact_spans(text, self.regex_patterns, _get_placeholder)
+        return reading.splice(read, found.spans, placeholder, keep)
 
     def sanitize_text_with_registry(
         self,
         text: str,
         entity_registry: Dict[str, Dict[str, str]],
+        keep: Optional[int] = None,
     ) -> str:
         """Sanitize text using an externally-provided entity registry.
 
-        THE single text-detection path: regex patterns first, then the Presidio
+        THE single text-detection path: secrets first, then the Presidio
         analyzer. Each unique sensitive value maps to a stable ``<TYPE_hash>``
         placeholder via the shared registry, so the same value is consistent
-        across calls (the registry is mutated in place).
+        across calls (the registry is mutated in place). ``keep``: as
+        :meth:`redact_secrets` takes it.
 
         Raises:
             RedactionUnavailableError: when redaction is required and the
-                Presidio analyzer is unavailable under a fail-closed posture.
+                Presidio analyzer is unavailable under a fail-closed posture,
+                or the text met a time limit (``RedactionLimitReached``) or
+                waited too long to be read.
         """
         if not text or not isinstance(text, str):
             return text
 
-        # Regex patterns are local and cannot fail-open — always applied.
-        sanitized_text = self.apply_regex_redaction(text, entity_registry)
+        # In-process, so it cannot fail open — always applied.
+        sanitized_text = self.redact_secrets(text, entity_registry, keep)
 
         # Presidio (cards/emails/SSNs) — gated on the analyzer only (the
         # anonymizer service is unused; we replace in-process). When the analyzer
         # was never established (not configured, health-check skipped in
-        # tests/dev, or down at startup), we run regex-only — this is NOT the
+        # tests/dev, or down at startup), we find secrets only — this is NOT the
         # fail-closed trigger. Fail-closed applies to a RUNTIME Presidio error
         # (analyzer was working, then failed mid-operation), handled in
         # _apply_presidio; raising here would make every call fail whenever
@@ -370,70 +455,31 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
             # Sanitize the key itself
             sanitized_key = self.sanitize(key)
 
-            # If the key names a secret, redact its whole value.
-            key_redaction = self._sensitive_key_redaction(key, value)
-            if key_redaction is not None and isinstance(value, str):
-                sanitized_value = key_redaction
-            else:
-                # Normal sanitization for non-sensitive keys
-                sanitized_value = self.sanitize(value)
-
-            sanitized[sanitized_key] = sanitized_value
+            sanitized[sanitized_key] = self._sanitize_under(key, value)
         return sanitized
 
-    # Secret-naming key words → the placeholder for their value, from the
-    # grammar's table (``SECRET_KEY_WORDS``, #3276). For each category in
-    # order, either its whole tokens or its suffix rule decides, and the first
-    # that reads the key wins. Tokens split on separators AND camelCase (see
-    # _key_tokens), so "monkey"/"tokenizer"/"secretary"/"keyboard" are NOT
-    # flagged while "apiKey"/"access_token"/"SecretAccessKey" are (#654). The
-    # suffix rule (#3201, ``key_rule``) reads a key ending in a category's
-    # word, or in one and a suffix (`password2`, `private_key_old`), unless
-    # the suffix ends in a descriptive segment. Last, a path under a key only
-    # a path-guarded word's rule reads (`OLDPWD=/home/app`) is kept; a key a
-    # category reads is redacted whatever its value.
-    _SENSITIVE_KEY_CATEGORIES = tuple((p, key_tokens(p)) for p in PLACEHOLDERS)
-    _SUFFIXED_KEY_RULES = tuple(
-        key_rule(key_words(ANY, p, added=False)) for p in PLACEHOLDERS
-    )
-    _ADDED_KEY_RULES = tuple(
-        (p, key_rule(key_words(ANY, p, added=True))) for p in PLACEHOLDERS
-    )
-    _PATH_GUARDED_RULES = tuple(
-        (p, key_rule(key_words(NOT_A_PATH, p))) for p in PLACEHOLDERS
-    )
+    def _sanitize_under(self, key: Any, value: Any) -> Any:
+        """``value`` as a dict key's: ``[TYPE_REDACTED]`` when the key names a
+        secret and the value is one, by the finder's own rules for a key and
+        its value (``values.judge``), and sanitized otherwise. A number is
+        judged as it is written, a list by each element, and a dict is walked
+        by its own keys. No such value enters a registry.
 
-    @staticmethod
-    def _key_tokens(key: str) -> set:
-        """Lowercased word tokens of a key, split on separators AND camelCase
-        boundaries: 'apiKey' → {'api','key'}, 'SecretAccessKey' → {'secret',
-        'access','key'}, 'api_key' → {'api','key'}, 'monkey' → {'monkey'}."""
-        spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", key)
-        return {t.lower() for t in re.split(r"[^A-Za-z0-9]+", spaced) if t}
-
-    @classmethod
-    def _sensitive_key_redaction(cls, key: Any, value: Any = None) -> Optional[str]:
-        """Return the placeholder for a secret-naming dict key, else None; a
-        path under a key only a path-guarded word's rule reads is kept."""
-        tokens = cls._key_tokens(str(key))
-        categories = zip(
-            cls._SENSITIVE_KEY_CATEGORIES, cls._SUFFIXED_KEY_RULES, strict=True
-        )
-        for (placeholder, words), rule in categories:
-            if tokens & words or rule.search(str(key)):
-                return placeholder
-        for placeholder, rule in cls._PATH_GUARDED_RULES:
-            if rule.search(str(key)) and not (
-                isinstance(value, str) and is_path(value)
-            ):
-                return placeholder
-        # A word the table adds decides only a key no other word reads: its
-        # rules come after every category's and the path-guarded ones, so a
-        # key read without them keeps that placeholder (#3276).
-        for placeholder, rule in cls._ADDED_KEY_RULES:
-            if rule.search(str(key)):
-                return placeholder
-        return None
+        A key that says only `key` (`unseal_key`, `deploy_key`) names one when
+        the value reads as a random token (``values.opaque``). In a text it
+        names none.
+        """
+        if isinstance(value, list) and key_info(key) is not None:
+            return [self._sanitize_under(key, item) for item in value]
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            if key_info(key):
+                kind = values.judge(key, str(value))
+            else:
+                half = isinstance(key, str) and not _KEY_WORDS.isdisjoint(words(key))
+                kind = "KEY" if half and values.opaque(str(value)) else None
+            if kind is not None:
+                return f"[{kind}_REDACTED]"
+        return self.sanitize(value)
 
     def _sanitize_list(self, data: List[Any]) -> List[Any]:
         """
@@ -565,7 +611,7 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
             # failures and recovers automatically, so transient errors self-heal.
             #
             # Fail-closed: if redaction is required, refuse rather than pass
-            # un-analyzed text through (regex redaction already applied upstream).
+            # un-analyzed text through (secrets are already redacted upstream).
             if self._fail_closed_active():
                 raise RedactionUnavailableError(
                     "Presidio analyzer errored; refusing to pass un-analyzed text "
@@ -573,89 +619,6 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
                     "PROTECTION_FAIL_OPEN=true to override."
                 ) from e
             return text
-
-    def is_sensitive(self, data: Any) -> bool:
-        """
-        Check if data contains sensitive information
-
-        Args:
-            data: Data to check (string, dict, list, etc.)
-
-        Returns:
-            True if sensitive information is detected
-        """
-        if data is None:
-            return False
-
-        if isinstance(data, str):
-            return self._is_text_sensitive(data)
-        elif isinstance(data, dict):
-            return any(
-                self.is_sensitive(key) or self.is_sensitive(value)
-                for key, value in data.items()
-            )
-        elif isinstance(data, list):
-            return any(self.is_sensitive(item) for item in data)
-        elif isinstance(data, (int, float, bool)):
-            # Primitive types typically don't contain sensitive data
-            return False
-        else:
-            # For other types, convert to string and check
-            return self._is_text_sensitive(str(data))
-
-    def _is_text_sensitive(self, text: str) -> bool:
-        """
-        Check if text contains sensitive information with external call wrapping
-
-        Args:
-            text: Text to check
-
-        Returns:
-            True if sensitive information is detected
-        """
-        if not text:
-            return False
-
-        # The regex half.
-        if find_redaction_spans(text, self.regex_patterns):
-            return True
-
-        # Check with K8s Presidio analyzer if available
-        if self.analyzer_available:
-            try:
-
-                def check_sensitivity():
-                    analyze_payload = {
-                        "text": text,
-                        "language": "en",
-                        "entities": self._presidio_entities,
-                        "score_threshold": self._presidio_score_threshold,
-                    }
-
-                    analyze_response = self.session.post(
-                        f"{self.analyzer_url}/analyze",
-                        json=analyze_payload,
-                        timeout=self.request_timeout,
-                    )
-
-                    if analyze_response.status_code == 200:
-                        analyzer_results = analyze_response.json()
-                        return len(analyzer_results) > 0
-                    return False
-
-                return self.call_external_sync(
-                    operation_name="check_sensitivity",
-                    call_func=check_sensitivity,
-                    retries=1,
-                    retry_delay=0.5,
-                )
-
-            except Exception as e:
-                self.logger.warning(
-                    f"Presidio K8s sensitivity check failed: {exception_log_name(e)}"
-                )
-
-        return False
 
     async def health_check(self) -> Dict[str, Any]:
         """
@@ -679,7 +642,6 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
                     "analyzer_url": self.analyzer_url,
                     "anonymizer_url": self.anonymizer_url,
                 },
-                "regex_patterns_count": len(self.regex_patterns),
             }
 
             # Determine overall status

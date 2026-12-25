@@ -1,7 +1,6 @@
-"""#3276: every word of the keyed text families, the config extractor's key
-rule and the sanitizer's dict keys is stated once (``SECRET_KEY_WORDS``),
-with main's policy for it in each reader. Census v2 pins each key, with its
-own value, through the three readers at main's reading, and every one-cell
+"""#3276: every word of the keyed text families and the config extractor's key
+rule is stated once (``SECRET_KEY_WORDS``), with main's policy for it in each
+reader. Census v2 pins each key, with its own value, through the two readers at main's reading, and every one-cell
 change the test generates is caught by a census row or the table's rule."""
 
 import hashlib
@@ -11,19 +10,16 @@ import re
 import pytest
 
 from faultmaven.infrastructure.security import secret_patterns
-from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secret_patterns import (
     ANY,
     NOT_A_K8S_REF,
     NOT_A_PATH,
-    PLACEHOLDERS,
     SANITIZER_PATTERNS,
     SECRET_PATTERNS,
     KeyWord,
     TextFamily,
     find_redaction_spans,
     key_rule,
-    key_tokens,
     key_words,
 )
 from faultmaven.modules.preprocessing.extractors.config_extractor import (
@@ -33,111 +29,110 @@ from faultmaven.modules.preprocessing.extractors.config_extractor import (
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
 S, Q = "Xy7pQ2mR9vLk4W", "/q2Wn8Lr+Tz4xY7"  # Q: base64 that `is_path` accepts
-_PW, _SEC, _TOK, _KEY = PLACEHOLDERS
 FORMATS = ("{k}={v}", "{k}: {v}", "      {k}: {v}", '{{"{k}": "{v}"}}', "{k} = {v}",
            '{k} = "{v}"')  # fmt: skip
 
 
-def _rows(value, text, extractor, placeholder, keys):
-    return [(k, value, text, extractor, placeholder) for k in keys.split()]
+def _rows(value, text, extractor, keys):
+    return [(k, value, text, extractor) for k in keys.split()]
 
 
-#: (key, value, the text entity type, the extractor reads it, the dict
-#: placeholder), each at main's reading.
+#: (key, value, the text entity type, the extractor reads it), each at main's
+#: reading.
 CENSUS = [
-    *_rows(S, None, False, None, "auth_pass smtp.pass mail.smtp.pass pass userpass DB_PSWD "
+    *_rows(S, None, False, "auth_pass smtp.pass mail.smtp.pass pass userpass DB_PSWD "
            "bind_pw DB_PW ldap.pw pw PW bindpw TS_AUTHKEY psk _auth credentials_file monkey "
            "DB_PASS_FILE X_PASS_RATE DB_PASS_OLD DB_PASS2 passcode_old passcode2 db_pass"),
-    *_rows("done", None, False, None, "first_pass"),
-    *_rows("http://backend:8080", None, False, None, "nginx_proxy_pass"),
-    *_rows("0.98", None, False, None, "test_pass_rate"),
-    *_rows("12", None, False, None, "max_pw"),
-    *_rows("enabled", None, False, None, "ssl_pass_through two-pass"),
-    *_rows("all", None, False, None, "tests_pass"),
-    *_rows("ok", None, False, None, "health_check.pass"),
-    *_rows("14", None, False, None, "result.pass"),
-    *_rows("2026-12-01", None, False, None, "smoke-pass"),
-    *_rows("true", None, False, None, "BYPASS"),
-    *_rows("3", None, False, None, "PASSED kernel.pw"),
-    *_rows(S, None, True, _KEY, "credentials CREDENTIALS DB_CREDENTIALS ldap.bind.credentials "
+    *_rows("done", None, False, "first_pass"),
+    *_rows("http://backend:8080", None, False, "nginx_proxy_pass"),
+    *_rows("0.98", None, False, "test_pass_rate"),
+    *_rows("12", None, False, "max_pw"),
+    *_rows("enabled", None, False, "ssl_pass_through two-pass"),
+    *_rows("all", None, False, "tests_pass"),
+    *_rows("ok", None, False, "health_check.pass"),
+    *_rows("14", None, False, "result.pass"),
+    *_rows("2026-12-01", None, False, "smoke-pass"),
+    *_rows("true", None, False, "BYPASS"),
+    *_rows("3", None, False, "PASSED kernel.pw"),
+    *_rows(S, None, True, "credentials CREDENTIALS DB_CREDENTIALS ldap.bind.credentials "
            "java.naming.security.credentials credential private_key PRIVATE_KEY PrivateKey "
            "encryption_key ENCRYPTION_KEY signing_key access_key ACCESS_KEY shared_access_key "
            "signingkey_id"),
-    *_rows("include", None, True, _KEY, "credentials"),
-    *_rows("same-origin", None, True, _KEY, "credentials"),
-    *_rows("github-token", None, True, _KEY, "credentialsId"),
-    *_rows("Ec2InstanceMetadata", None, True, _KEY, "credential_source"),
-    *_rows("/var/secrets/key.json", None, True, _KEY, "GOOGLE_APPLICATION_CREDENTIALS"),
-    *_rows("none", None, False, _KEY, "credentials"),
-    *_rows(S, None, False, _KEY, "master_key MASTER_KEY license_key NEW_RELIC_LICENSE_KEY "
+    *_rows("include", None, True, "credentials"),
+    *_rows("same-origin", None, True, "credentials"),
+    *_rows("github-token", None, True, "credentialsId"),
+    *_rows("Ec2InstanceMetadata", None, True, "credential_source"),
+    *_rows("/var/secrets/key.json", None, True, "GOOGLE_APPLICATION_CREDENTIALS"),
+    *_rows("none", None, False, "credentials"),
+    *_rows(S, None, False, "master_key MASTER_KEY license_key NEW_RELIC_LICENSE_KEY "
            "APP_KEY DD_APP_KEY AUTH_KEY AccountKey account_key SHARED_KEY CONSUMER_KEY "
            "HMAC_KEY JWT_KEY SESSION_KEY DEPLOY_KEY PresharedKey private_key_ref apikey.x "
            "accesskey.x privatekey.x key.x"),
-    *_rows("arn:aws:kms:us-east-1:111122223333:key/1234", None, True, _KEY, "encryption_key_id"),
-    *_rows("alias/aws/s3", None, False, _KEY, "kms_master_key_id"),
-    *_rows("2f1a", None, True, _KEY, "signing_key_id"),
-    *_rows("/etc/gateway/tls/client/tls.key", None, True, _KEY, "private_key"),
-    *_rows("server.key", None, True, _KEY, "private_key"),
-    *_rows("/etc/ssl/k.pem", None, False, _KEY, "private_key_path"),
-    *_rows("user_42", None, False, _KEY, "primary_key partition_key routing_key cache_key "
+    *_rows("arn:aws:kms:us-east-1:111122223333:key/1234", None, True, "encryption_key_id"),
+    *_rows("alias/aws/s3", None, False, "kms_master_key_id"),
+    *_rows("2f1a", None, True, "signing_key_id"),
+    *_rows("/etc/gateway/tls/client/tls.key", None, True, "private_key"),
+    *_rows("server.key", None, True, "private_key"),
+    *_rows("/etc/ssl/k.pem", None, False, "private_key_path"),
+    *_rows("user_42", None, False, "primary_key partition_key routing_key cache_key "
            "public_key sort_key idempotency_key"),
-    *_rows(S, "PASSWORD", True, _PW, "password db_password passphrase pwd OLDPWD"),
-    *_rows(S, "API_KEY", True, _KEY, "api_key apiKey api_key_id"),
-    *_rows(S, "SECRET", True, _SEC, "client_secret"),
-    *_rows(S, "TOKEN", True, _TOK, "auth_token"),
-    *_rows(Q, None, True, _KEY, "credentials encryption_key private_key2 private_key "
+    *_rows(S, "PASSWORD", True, "password db_password passphrase pwd OLDPWD"),
+    *_rows(S, "API_KEY", True, "api_key apiKey api_key_id"),
+    *_rows(S, "SECRET", True, "client_secret"),
+    *_rows(S, "TOKEN", True, "auth_token"),
+    *_rows(Q, None, True, "credentials encryption_key private_key2 private_key "
            "credentials2"),
-    *_rows(Q, "API_KEY", True, _KEY, "api_key api_key2"),
-    *_rows(Q, "PASSWORD", True, _PW, "password password2"),
-    *_rows(Q, None, False, _PW, "pwd"),
-    *_rows(Q, "SECRET", True, _SEC, "secret secret2"),
-    *_rows(Q, "TOKEN", True, _TOK, "token token2"),
-    *_rows(Q, None, False, None, "pwd2"),
-    *_rows("x", "PASSWORD", True, _KEY, "userpwd_credentials"),
-    *_rows("/S3cr3tP4ss", "PASSWORD", True, _PW, "password"),
-    *_rows("/home/app", None, False, _PW, "PWD"),
-    *_rows("/home/app", None, False, None, "OLDPWD"),
-    *_rows(S, None, False, _PW, "passwordKey pwd_key password.x passwd.x pwd.x"),
-    *_rows(S, None, False, _SEC, "secret_ttl secret.x apisecret.x secretkey.x "
+    *_rows(Q, "API_KEY", True, "api_key api_key2"),
+    *_rows(Q, "PASSWORD", True, "password password2"),
+    *_rows(Q, None, False, "pwd"),
+    *_rows(Q, "SECRET", True, "secret secret2"),
+    *_rows(Q, "TOKEN", True, "token token2"),
+    *_rows(Q, None, False, "pwd2"),
+    *_rows("x", "PASSWORD", True, "userpwd_credentials"),
+    *_rows("/S3cr3tP4ss", "PASSWORD", True, "password"),
+    *_rows("/home/app", None, False, "PWD"),
+    *_rows("/home/app", None, False, "OLDPWD"),
+    *_rows(S, None, False, "passwordKey pwd_key password.x passwd.x pwd.x"),
+    *_rows(S, None, False, "secret_ttl secret.x apisecret.x secretkey.x "
            "secretaccesskey.x"),
-    *_rows(S, None, False, _TOK, "token_ttl token.x accesstoken.x authtoken.x"),
-    *_rows("monitoring/grafana-admin", None, True, _SEC, "secret"),
-    *_rows("monitoring/grafana-admin", None, True, _TOK, "token"),
+    *_rows(S, None, False, "token_ttl token.x accesstoken.x authtoken.x"),
+    *_rows("monitoring/grafana-admin", None, True, "secret"),
+    *_rows("monitoring/grafana-admin", None, True, "token"),
     # Each needed by a narrowing of a word, a list or a guard.
-    *_rows(S, "API_KEY", True, _KEY, "api-key"), *_rows(S, "PASSWORD", True, _PW, "passwd"),
-    *_rows(S, "SECRET", True, _SEC, "secretkey"), *_rows(S, None, True, _KEY, "private-key"),
-    *_rows(S, None, False, _PW, "password_mode pwd_mode"),
-    *_rows(S, None, False, _SEC, "secret_ref secret_accessor secret_name secret_arn"),
-    *_rows(S, None, False, _TOK, "token_policies token_type token_file token_id token_count "
+    *_rows(S, "API_KEY", True, "api-key"), *_rows(S, "PASSWORD", True, "passwd"),
+    *_rows(S, "SECRET", True, "secretkey"), *_rows(S, None, True, "private-key"),
+    *_rows(S, None, False, "password_mode pwd_mode"),
+    *_rows(S, None, False, "secret_ref secret_accessor secret_name secret_arn"),
+    *_rows(S, None, False, "token_policies token_type token_file token_id token_count "
            "token_limit token_budget"),
-    *_rows(S, None, False, None, "credentials_path"),
-    *_rows(S, None, False, _KEY, "private_key_name private_key_arn private_key_file"),
-    *_rows("monitoring/grafana-admin", "API_KEY", True, _KEY, "api_key"),
-    *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "password"),
-    *_rows("5123", "SECRET", False, _SEC, "secret-key secret_key secretkey"),
+    *_rows(S, None, False, "credentials_path"),
+    *_rows(S, None, False, "private_key_name private_key_arn private_key_file"),
+    *_rows("monitoring/grafana-admin", "API_KEY", True, "api_key"),
+    *_rows("monitoring/grafana-admin", "PASSWORD", True, "password"),
+    *_rows("5123", "SECRET", False, "secret-key secret_key secretkey"),
     # The words the table adds (#3276 part A): upper-case `*_PASS` and
     # `passcode` where the key ends at the word, every reader alike.
-    *_rows(S, "PASSWORD", True, _PW, "RABBITMQ_DEFAULT_PASS RABBITMQ_PASS SMTP_PASS DB_PASS "
+    *_rows(S, "PASSWORD", True, "RABBITMQ_DEFAULT_PASS RABBITMQ_PASS SMTP_PASS DB_PASS "
            "MAIL_PASS EMAIL_HOST_PASS PASSCODE DB_PASS_ user_passcode"),
-    *_rows("http://backend:8080", "PASSWORD", True, _PW, "PROXY_PASS"),
-    *_rows("12", None, False, _PW, "TEST_PASS"),
-    *_rows("/S3cr3tP4ss", "PASSWORD", True, _PW, "DB_PASS"),
-    *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "DB_PASS"),
+    *_rows("http://backend:8080", "PASSWORD", True, "PROXY_PASS"),
+    *_rows("12", None, False, "TEST_PASS"),
+    *_rows("/S3cr3tP4ss", "PASSWORD", True, "DB_PASS"),
+    *_rows("monitoring/grafana-admin", "PASSWORD", True, "DB_PASS"),
     # They only add: a key another word reads keeps that reading and its type
     # in every reader (a first build retyped these PASSWORD in the dict keys).
-    *_rows(S, "SECRET", True, _SEC, "SECRET_PASS AWS_SECRET_PASS secret_passcode"),
-    *_rows(S, "TOKEN", True, _TOK, "TOKEN_PASS token_passcode"),
-    *_rows(S, "API_KEY", True, _KEY, "API_KEY_PASS"),
-    *_rows(S, "PASSWORD", True, _KEY, "KEY_PASS ACCESS_KEY_PASS PRIVATE_KEY_PASS "
+    *_rows(S, "SECRET", True, "SECRET_PASS AWS_SECRET_PASS secret_passcode"),
+    *_rows(S, "TOKEN", True, "TOKEN_PASS token_passcode"),
+    *_rows(S, "API_KEY", True, "API_KEY_PASS"),
+    *_rows(S, "PASSWORD", True, "KEY_PASS ACCESS_KEY_PASS PRIVATE_KEY_PASS "
            "CREDENTIALS_PASS"),
-    *_rows("/home/app", "PASSWORD", True, _PW, "OLDPWD_PASS"),
+    *_rows("/home/app", "PASSWORD", True, "OLDPWD_PASS"),
     # #3494: the four documented `*AUTH` password variables, upper case, a
     # prefix read; no other `*_AUTH` key and no suffix.
-    *_rows(S, "PASSWORD", True, _PW, "REDISCLI_AUTH REDIS_AUTH CONSUL_HTTP_AUTH "
+    *_rows(S, "PASSWORD", True, "REDISCLI_AUTH REDIS_AUTH CONSUL_HTTP_AUTH "
            "NOMAD_HTTP_AUTH MY_REDIS_AUTH"),
-    *_rows("/S3cr3tP4ss", "PASSWORD", True, _PW, "REDISCLI_AUTH"),
-    *_rows("monitoring/grafana-admin", "PASSWORD", True, _PW, "REDISCLI_AUTH"),
-    *_rows(S, None, False, None, "REDISCLI_AUTH_FILE rediscli_auth REDIS_1_AUTH SMTP_AUTH "
+    *_rows("/S3cr3tP4ss", "PASSWORD", True, "REDISCLI_AUTH"),
+    *_rows("monitoring/grafana-admin", "PASSWORD", True, "REDISCLI_AUTH"),
+    *_rows(S, None, False, "REDISCLI_AUTH_FILE rediscli_auth REDIS_1_AUTH SMTP_AUTH "
            "PG_AUTH BASIC_AUTH"),
 ]  # fmt: skip
 
@@ -167,30 +162,21 @@ def _reading(key, value, sets=(SECRET_PATTERNS, SANITIZER_PATTERNS)) -> tuple:
     return (
         _text(key, value, sets),
         StructuredConfigExtractor()._is_secret_key(key, value),
-        DataSanitizer._sensitive_key_redaction(key, value),
     )
 
 
-@pytest.mark.parametrize("key,value,text,extractor,placeholder", CENSUS)
-def test_each_reader_reads_a_key_word_as_main_did(
-    key, value, text, extractor, placeholder
-):
-    assert _reading(key, value) == (text, extractor, placeholder)
+@pytest.mark.parametrize("key,value,text,extractor", CENSUS)
+def test_each_reader_reads_a_key_word_as_main_did(key, value, text, extractor):
+    assert _reading(key, value) == (text, extractor)
 
 
-def _holds_no_value_where_unread(table) -> bool:
-    """A column a reader does not read holds no value: a row the key rules
-    and text do not read has no word and no descriptive list (a word with
-    none ends its key, #3276)."""
-    return all(
-        (w.word is None) == (w.text is None and w.extractor is None and w.rule is None)
-        and (w.word is not None or w.descriptive is None)
-        for w in table
-    )
+def _every_word_is_read(table) -> bool:
+    """No row states a word that neither reader reads."""
+    return all(w.text or w.extractor for w in table)
 
 
-def test_a_column_a_reader_does_not_read_holds_no_value():
-    assert _holds_no_value_where_unread(secret_patterns.SECRET_KEY_WORDS)
+def test_every_word_is_read():
+    assert _every_word_is_read(secret_patterns.SECRET_KEY_WORDS)
 
 
 def _parse(expr, at=0):
@@ -270,9 +256,8 @@ def _others(value, choices):
 def _mutations():
     """Every one-cell change of the table this test generates: each
     narrowing of a word or a descriptive list (a missing list gains `id`),
-    every other value of each guard, placeholder and entity type, the text
-    family moved off its trigger or dropped (or one added where there is
-    none), each token dropped and one added."""
+    every other value of each guard and entity type, the text family moved
+    off its trigger or dropped (or one added where there is none)."""
     entity_types = ("API_KEY", "PASSWORD", "SECRET", "TOKEN")
     for i, w in enumerate(secret_patterns.SECRET_KEY_WORDS):
         expressions = {
@@ -299,10 +284,6 @@ def _mutations():
             **expressions,
             "text": text,
             "extractor": _others(w.extractor, (None, ANY, NOT_A_PATH)),
-            "placeholder": _others(w.placeholder, PLACEHOLDERS),
-            "rule": _others(w.rule, (None, ANY, NOT_A_PATH)),
-            "tokens": [w.tokens + ("monkey",)]
-            + [tuple(t for t in w.tokens if t != drop) for drop in w.tokens],
         }  # fmt: skip
         for field, values in cells.items():
             for value in values:
@@ -355,35 +336,15 @@ def _rebuilt_sets(full: dict, cut: dict) -> list:
 
 
 def _census_under(table, monkeypatch) -> list:
-    """Census v2 read by the three readers rebuilt from ``table`` as their
+    """Census v2 read by the two readers rebuilt from ``table`` as their
     modules build them."""
     full = _families(secret_patterns.SECRET_KEY_WORDS)
     monkeypatch.setattr(secret_patterns, "SECRET_KEY_WORDS", table)
     sets = _rebuilt_sets(full, _families(table))
-    extractor, sanitizer = StructuredConfigExtractor, DataSanitizer
+    extractor = StructuredConfigExtractor
     monkeypatch.setattr(extractor, "_SECRET_KEY_RE", key_rule(key_words(ANY)))
     monkeypatch.setattr(
         extractor, "_PATH_GUARDED_KEY_RE", key_rule(key_words(NOT_A_PATH))
-    )
-    monkeypatch.setattr(
-        sanitizer,
-        "_SENSITIVE_KEY_CATEGORIES",
-        tuple((p, key_tokens(p)) for p in PLACEHOLDERS),
-    )
-    monkeypatch.setattr(
-        sanitizer,
-        "_SUFFIXED_KEY_RULES",
-        tuple(key_rule(key_words(ANY, p, added=False)) for p in PLACEHOLDERS),
-    )
-    monkeypatch.setattr(
-        sanitizer,
-        "_ADDED_KEY_RULES",
-        tuple((p, key_rule(key_words(ANY, p, added=True))) for p in PLACEHOLDERS),
-    )
-    monkeypatch.setattr(
-        sanitizer,
-        "_PATH_GUARDED_RULES",
-        tuple((p, key_rule(key_words(NOT_A_PATH, p))) for p in PLACEHOLDERS),
     )
     readings = []
     for key, value, *_ in CENSUS:
@@ -406,7 +367,7 @@ def test_every_cell_of_the_table_is_needed(index, field, value, monkeypatch):
     table = list(secret_patterns.SECRET_KEY_WORDS)
     table[index] = table[index]._replace(**{field: value})
     assert isinstance(table[index], KeyWord)
-    if not _holds_no_value_where_unread(table):
+    if not _every_word_is_read(table):
         return
     assert _census_under(tuple(table), monkeypatch) != [tuple(r[2:]) for r in CENSUS]
 
@@ -629,32 +590,3 @@ def test_without_the_added_reading_every_span_is_mains(patterns, monkeypatch):
 )
 def test_the_named_limits_are_as_stated(text, read):
     assert bool(find_redaction_spans(text, SECRET_PATTERNS)) is read
-
-
-def test_a_word_the_table_adds_decides_only_a_key_no_other_word_reads(monkeypatch):
-    """Over main's words, each with an added word after it, the dict keys
-    give the placeholder they give without the added rules, wherever that is
-    one: the family only adds, type included."""
-    words = sorted({key for key, _, _, _, placeholder in CENSUS if placeholder})
-    keys = [w + end for w in words for end in ("_PASS", "_PASS_", "_passcode")]
-    values = [S, "/home/app"]
-    now = {
-        (k, v): DataSanitizer._sensitive_key_redaction(k, v)
-        for k in keys
-        for v in values
-    }
-    monkeypatch.setattr(DataSanitizer, "_ADDED_KEY_RULES", ())
-    without = {
-        (k, v): DataSanitizer._sensitive_key_redaction(k, v)
-        for k in keys
-        for v in values
-    }
-    assert {kv: p for kv, p in now.items() if without[kv]} == {
-        kv: p for kv, p in without.items() if p
-    }
-    assert any(p and not without[kv] for kv, p in now.items())
-
-
-@pytest.mark.parametrize("key", ["DB_PASS ", "DB_PASS:"])
-def test_a_dict_key_with_a_blank_or_colon_after_the_word_is_the_named_limit(key):
-    assert DataSanitizer._sensitive_key_redaction(key, S) is None

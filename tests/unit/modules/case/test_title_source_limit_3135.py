@@ -1,15 +1,12 @@
-"""Title generation's in-process scrub reads a bounded window of each source (#3135).
+"""Title generation's in-process scrub keeps a bounded start of each source (#3135).
 
-The scrub (``_scrub_title_source``, ``_has_problem_statement`` and, through the
-first, ``_extract_user_signals_from_context``) runs on the event loop. A source
-of at most ``TITLE_SOURCE_MAX_CHARS`` is redacted whole, as on ``main``. A
-longer one is redacted twice, its first ``TITLE_SOURCE_MAX_CHARS`` characters
-with the token the cut splits dropped and its first
-``TITLE_SOURCE_REDACT_WINDOW`` (a hard cut), and only the prefix the two agree
-on is kept. A span the shorter read splits is whole in the longer one when it
-ends within the window, so the two part at its start and no fragment of it
-reaches a title (#1967). A case whose scrubbed substance is empty is refused,
-so no prompt is built from its raw context.
+A source of at most ``TITLE_SOURCE_MAX_CHARS`` is redacted whole. Of a longer
+one the redaction of its first so many characters is kept, the token the cut
+splits dropped, read with what follows them (``redact_secrets``'s ``keep``): a
+span the cut splits is whole in the reading, so no fragment of it reaches a
+title (#1967), and a secret named after the cut is hidden before it. A case
+whose scrubbed substance is empty is refused, so no prompt is built from its
+raw context.
 
 ``_sanitize_title_content``'s email pattern no longer rescans a dotted run from
 every position in it, and its class no longer admits a literal ``|``. Its
@@ -28,9 +25,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from faultmaven.modules.case.api import title_generation
 from faultmaven.modules.case.api.title_generation import (
     TITLE_SOURCE_MAX_CHARS,
-    TITLE_SOURCE_REDACT_WINDOW,
     _extract_user_signals_from_context,
     _generate_and_persist_title,
     _has_problem_statement,
@@ -57,7 +54,7 @@ _MAINS_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 def _main_redaction(text: str) -> str:
     """``main``'s step 1, live: the sanitizer's regex half on the whole source.
     Live rather than frozen, because a placeholder's digest is keyed."""
-    return SANITIZER.apply_regex_redaction(text.strip(), {})
+    return SANITIZER.redact_secrets(text.strip(), {})
 
 
 def _case(statement: str) -> SimpleNamespace:
@@ -68,14 +65,14 @@ def _case(statement: str) -> SimpleNamespace:
 
 
 class _ReadSpy:
-    """The real sanitizer, recording how much of each source it was given."""
+    """The real sanitizer, recording how much of each source is kept."""
 
     def __init__(self):
-        self.reads: list[int] = []
+        self.kept: list[int] = []
 
-    def apply_regex_redaction(self, text, registry):
-        self.reads.append(len(text))
-        return SANITIZER.apply_regex_redaction(text, registry)
+    def redact_secrets(self, text, registry, keep=None):
+        self.kept.append(keep)
+        return SANITIZER.redact_secrets(text, registry, keep)
 
 
 def _token(rnd: random.Random, k: int) -> str:
@@ -198,13 +195,13 @@ def test_the_limit_is_4000_characters_read_whole():
 # --- Above it: a prefix of main's redaction, never a fragment ---------------
 
 
-def test_the_scrub_reads_at_most_the_window_of_any_source():
+def test_the_scrub_keeps_at_most_the_limit_of_any_source():
     spy = _ReadSpy()
     statement = "disk is full " + _filler(2_000_000)
     _scrub_title_source(statement, spy)
     _has_problem_statement(_case(statement), spy)
     _extract_user_signals_from_context(f"1. [10:00] User: {statement}", spy)
-    assert spy.reads and max(spy.reads) <= TITLE_SOURCE_REDACT_WINDOW
+    assert len(spy.kept) == 3 and max(spy.kept) <= LIMIT
 
 
 def test_a_long_source_keeps_a_prefix_of_mains_redaction_on_whole_tokens():
@@ -214,14 +211,18 @@ def test_a_long_source_keeps_a_prefix_of_mains_redaction_on_whole_tokens():
         full = _main_redaction(raw)
         kept = _redact_title_source(raw, SANITIZER)
         assert full.startswith(kept)
-        assert len(kept) == len(full) or not kept or full[len(kept)].isspace()
+        # The cut lands on whitespace, or in a span and so after its mark.
+        assert kept in ("", full) or full[len(kept)].isspace() or kept[-1] == ">"
 
 
-def test_a_secret_past_the_window_never_reaches_a_title_source():
-    """A guard, not a reproduction: ``main`` redacts it too. It fails if a read
-    ever reaches past the window and leaves what it finds there unredacted."""
-    raw = _filler(TITLE_SOURCE_REDACT_WINDOW + 100) + " password=PASTWINDOW9x!"
-    assert "PASTWINDOW" not in _scrub_title_source(raw, SANITIZER)
+def test_a_secret_named_after_the_cut_is_hidden_before_it():
+    """A Kubernetes Secret says what it is last: read to the cut alone, its
+    values are plain data."""
+    value = "aHVudGVyMnN3b3JkZmlzaA=="
+    data = "".join(f"  k{i}: {value}\n" for i in range(3 * LIMIT // len(value)))
+    raw = f"apiVersion: v1\ndata:\n{data}kind: Secret\n"
+    assert value in SANITIZER.redact_secrets(raw[:LIMIT], {}), "control"
+    assert value not in _scrub_title_source(raw, SANITIZER)
 
 
 @pytest.mark.parametrize("kind", ["pem-private-key", "credentialed-database-url"])
@@ -318,11 +319,9 @@ def test_a_long_statement_of_secrets_reads_as_no_statement():
     assert not _has_problem_statement(_case(f"{keys} the database is down"), SANITIZER)
 
 
-async def test_an_empty_substance_builds_no_prompt_from_the_raw_context():
-    """The statement counts (its words follow the secret), but the substance
-    is empty: its two reads part at the secret's start, the quote closing only
-    in the chat. The prompt used to fall back to the raw context, secrets in."""
-    words = "the replica rejects the login after the upgrade and the pool drains "
+async def test_an_empty_substance_builds_no_prompt_from_the_raw_context(monkeypatch):
+    """A statement alone names a case, but an empty substance is refused all the
+    same: the prompt would fall back to the raw context, secrets in."""
     case = make_case(
         title="Case-260101-1",
         description="",
@@ -330,17 +329,13 @@ async def test_an_empty_substance_builds_no_prompt_from_the_raw_context():
         enterprise_id="org_3135",
         state=CaseState.INQUIRY,
     )
-    case.inquiry.proposed_problem_statement = (
-        '"password":"Hunter2Secret ' + (words * 50)[:3000].strip()
-    )
-    token = "ghp_" + "a1B2c3D4e5" * 3 + "abcdef"
-    context = (
-        f'1. [10:00] User: {(words * 30)[:1500].strip()}" with {token} '
-        "and Hunter2Secret on the replica"
-    )
+    case.inquiry.proposed_problem_statement = "the replica rejects every login"
     assert _has_problem_statement(case, SANITIZER)
+    monkeypatch.setattr(title_generation, "_titleable_substance", lambda *a: "")
     service = AsyncMock()
-    service.get_case_conversation_context = AsyncMock(return_value=context)
+    service.get_case_conversation_context = AsyncMock(
+        return_value="1. [10:00] User: the login fails with password=Hunter2Secret"
+    )
     model = MagicMock()
     model.route = AsyncMock()
     with pytest.raises(_TitleSubstanceTooThin):
@@ -446,7 +441,7 @@ class _Unredacted:
     here, by the dotted-runs window tests, which use the real sanitizer and
     whose larger window decides at about 25x."""
 
-    def apply_regex_redaction(self, text, registry):
+    def redact_secrets(self, text, registry, keep=None):
         return text
 
 
@@ -493,7 +488,7 @@ def test_the_scrub_is_linear_up_to_the_window(path):
     assert_linear_growth(
         _PATHS[path],
         lambda n: _run(_run(_DOTTED, 98) + " ", n),
-        small=TITLE_SOURCE_REDACT_WINDOW // STEP**2,
+        small=16 * LIMIT // STEP**2,
         max_escalations=0,
         undecided_repeats=2,
         label=f"{path} over dotted runs",
@@ -514,7 +509,7 @@ def test_the_sanitizer_leaves_a_long_token_among_words_as_it_is():
         _AMONG_WORDS_SMALL * STEP,
         _AMONG_WORDS_SMALL * STEP**2,
     ):
-        assert SANITIZER.apply_regex_redaction(_among_words(n), {}) == _among_words(n)
+        assert SANITIZER.redact_secrets(_among_words(n), {}) == _among_words(n)
 
 
 @pytest.mark.parametrize("shape", _BARE)
@@ -522,7 +517,7 @@ def test_the_sanitizer_leaves_a_bare_run_as_it_is(shape):
     """The same for the bare runs, at the sizes their growth test measures."""
     small = LIMIT // STEP**2
     for n in (small, small * STEP, small * STEP**2):
-        assert SANITIZER.apply_regex_redaction(_run(shape, n), {}) == _run(shape, n)
+        assert SANITIZER.redact_secrets(_run(shape, n), {}) == _run(shape, n)
 
 
 @pytest.mark.performance

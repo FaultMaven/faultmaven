@@ -46,6 +46,8 @@ from faultmaven.exceptions import (
     PROVIDER_CIRCUIT_OPEN,
     PROVIDER_REFUSED,
     QUOTA_EXHAUSTED,
+    REDACTION_LIMIT,
+    REDACTION_LIMIT_DETAIL,
     TOKEN_LIMIT,
     TURN_BUDGET_EXHAUSTED,
     CircuitBreakerError,
@@ -631,6 +633,16 @@ class LLMErrorHandler:
                 action=ErrorAction.FAIL,
                 message="The request budget is spent. Please try again in a few minutes.",
                 error_code=TURN_BUDGET_EXHAUSTED,
+                retry_count=retry_count,
+            )
+
+        # Redaction withheld the text (``RedactionLimitReached``): no provider
+        # was called, and the same text meets the same limit.
+        if getattr(error, "error_code", None) == REDACTION_LIMIT:
+            return ErrorResult(
+                action=ErrorAction.FAIL,
+                message=REDACTION_LIMIT_DETAIL,
+                error_code=REDACTION_LIMIT,
                 retry_count=retry_count,
             )
 
