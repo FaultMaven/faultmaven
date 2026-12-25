@@ -10,7 +10,6 @@ One row a caller; the first column is where it redacts.
 from __future__ import annotations
 
 import logging
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -208,12 +207,19 @@ async def test_generation_tool_result_that_waited_is_left_out_alone(monkeypatch)
     """Other long texts hold the slot: the result waits its own short time, not
     the turn's, and the model is told it was not read."""
     monkeypatch.setattr(generation, "TOOL_RESULT_WAIT_SECONDS", 0.05)
-    monkeypatch.setattr(redaction, "_READING", reading.Slot())
+    waits: list[float] = []
+
+    class Slot(reading.Slot):
+        def acquire(self, size, seconds):
+            waits.append(seconds)
+            return super().acquire(size, seconds)
+
+    monkeypatch.setattr(redaction, "_READING", Slot())
     before = redaction_limits.limit_counts().get(("sanitizer", "busy"), 0)
     calls: list = []
     long_result = "the disk is full\n" * 2_000
     assert redaction._READING.acquire(1, 1.0)
-    started = time.monotonic()
+    waits.clear()
     try:
         result = await _generator(
             calls, tool_result=ToolResult(success=True, data=long_result)
@@ -226,7 +232,7 @@ async def test_generation_tool_result_that_waited_is_left_out_alone(monkeypatch)
         )
     finally:
         redaction._READING.release()
-    assert time.monotonic() - started < reading.DEADLINE_SECONDS / 2
+    assert waits == [0.05]
     assert result.agent_response == "done"
     [answer] = [m for m in calls[-1]["messages"] if m.get("role") == "tool"]
     assert TOOL_RESULT_NOT_READ in answer["content"]
