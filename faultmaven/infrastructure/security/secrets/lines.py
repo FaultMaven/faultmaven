@@ -828,6 +828,7 @@ class Lines:
     # What a reader starts with; each is set on the reader once it changes.
     _sql_to = 0  # the DML expression read runs to it
     _held = 0  # the lines before it are a block value's own
+    _looked = 0  # the lines before it were judged for a look (``Key.look``)
     #: The open element whose close is looked for, and where the search
     #: for it goes on (``_elements``).
     _element: Optional[_Element] = None
@@ -1145,6 +1146,7 @@ class Lines:
             heads = [m.start() for m in _SQL_HEAD.finditer(text, a, b)][::-1]
             if _CLAUSE_LEAD.match(text, a, b) is not None:
                 read = a, self._sql_before(a, b)
+        looked = lo  # how far a key saying only half was read in vain
         file_flag = text.find(_FILE_FLAG, a, b) >= 0
         argument = text.find("argument ", a, b) >= 0  # ``_FLAG_SAID``
         passwords = self._url_passwords(a, b)
@@ -1219,6 +1221,8 @@ class Lines:
                         # stands before a glued `=`.
                         if text[p.key_start + len(p.key) :][:1] != "=":
                             info = None
+            if info is not None and info.look and p.value_start < looked:
+                continue  # inside a value already judged for a look
             if info is not None and p.value_start not in judged:
                 judged.add(p.value_start)  # a YAML key and its last pair
                 stop, flag = b, False
@@ -1234,7 +1238,13 @@ class Lines:
                     word = shell.stop(start, p.sep in ("=", ":="), flag)
                     if word is not None and p.value_start < word <= b:
                         stop = word
+                was, n = read, len(self.spans)
                 read = self._value(p, info, key_starts, lo, stop, limit)
+                if info.look and n == len(self.spans):
+                    # The key said only half, and its value is not what it
+                    # promised: its pairs are read as any text's are.
+                    looked, read = max(looked, read[1]), was
+                    judged.discard(p.value_start)
         while heads:
             clock.check()
             read = self._sql(heads.pop(), read)
@@ -2192,10 +2202,11 @@ class Lines:
     def _block_below(self, p: _Pair, info: Key, lo: int, b: int, limit: int) -> None:
         """A block scalar's content (`password: |` then deeper lines): each
         line more indented than the key is the value's, and is read by
-        nothing else (``_held``), so a block in a block is read once."""
+        nothing else (``_held``), so a block in a block is read once. Under a
+        key that says only half, each line is judged and read as well."""
         text, ahead = self.text, self.marks
         self._ahead = True  # at the text's end too: the reading depends on it
-        if b >= limit:
+        if b >= limit or info.look and b < self._looked:
             return
         key_col = p.key_start - lo
         for la, lb, nlo in self._below(b + 1, limit):
@@ -2206,7 +2217,10 @@ class Lines:
                 continue  # a blank line is the block's
             if lead - nlo <= key_col:
                 return
-            self._held = lb + 1
+            if info.look:
+                self._looked = lb + 1
+            else:
+                self._held = lb + 1
             end = lb
             while end > lead and text[end - 1] in " \t\r":
                 end -= 1
