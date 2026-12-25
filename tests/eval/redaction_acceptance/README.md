@@ -54,8 +54,8 @@ instead of it), `find_secrets_capped(text, cap)` or a `cap=` keyword (cap
 stability), and `reached_cap(text)` (no `large` text may reach it); it may
 expose its own `TOKEN_PREFIX_RE` and `SHAPE_PARTS`. Consumer rows (C1–C7) run
 each consumer's own entry point (`consumers.py`, `rows/consumer_checks.json`):
-C1, C2 and C3 with `--engine secrets`, the finder they run on, and C4 to C7
-with `--engine main`, the grammar they keep until stages D and E.
+all but C5 with `--engine secrets`, the finder they run on (C7 reads its header
+names), and C5 with `--engine main`, the grammar it keeps until stage E.
 C3 has a scorer and no rows yet: its unit tests hold it. `wiring.md` lists the issues whose fix is
 wiring, with the test that covers each. Cost rows are judged by the time gate
 (each against the p99 rate), not by the row scorer.
