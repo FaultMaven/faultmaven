@@ -1,48 +1,46 @@
 """The time gate (D8): median ≤ 0.5 ms/KB and p99 ≤ 2 ms/KB on stored pastes,
-a 1 MB text under 2.0 s, and every cost row at most the p99 rate, on an
-idle box, beside a control engine timed in the same run.
+a 1 MB text under 2.0 s, every cost row at most the p99 rate, and no figure
+over the control's by more than the regression line allows.
 
     python -m tests.eval.redaction_acceptance.timegate --engine secrets \\
         --local ~/.local/share/faultmaven-redactor-stageA/local
 
 The stored tier is local only (D5), so the gate reads it from ``--local``.
 ms/KB is per paste at its true size, so a fixed per-call cost on a short
-paste counts against the engine. The 1 MB check runs every ``large.py`` text
-of about 1 MB; the fixed tiers' cost rows (hostile inputs from review) are
-each judged against the p99 rate.
+paste counts against the engine. The fixed tiers' cost rows are hostile
+inputs from review; the 1 MB texts are every class of ``large.py``.
 
-How it is read (B4 consensus with Fable, owner delegated, round 4; the
-control's 1 MB classes changed at B5, below; the result records both):
+How it is read (stage C consensus with Fable, owner delegated). The gate it
+replaces read wall-clock and gave the same head a p99 of 1.56 and 2.19 a few
+minutes apart. This one is paired:
 
-- Each paste is timed ``REPS`` (9) times, each cost row ``COST_REPS`` (25),
-  each 1 MB text ``ONE_MB_REPS`` (3); the fastest run is kept: the gate
-  measures the engine, not the scheduler.
-- The control (``CONTROL_COMMIT``, stage B3 as merged) is timed beside the
-  engine, interleaved per text with the order rotated. A run in which the
-  control itself misses a threshold is void: not a pass, not a miss. A
-  figure without its control cannot be read on a box whose speed moves by
-  a fifth between runs.
-- The control's 1 MB check covers the classes ``large.py`` held at its own
-  commit, read from there (B5, Fable's ruling). B5 added classes the control
-  was never judged on, and it misses two of them whatever the box's speed
-  (2.0 to 3.6 s in each of eight runs), which made every run void. The
-  engine is judged on every class.
-- ``RUNS`` (2) consecutive runs must each pass; a miss in either is a miss,
-  a void run beside it included. Fewer runs, or another control, is not a
-  gate reading: the result says so and the exit is non-zero.
-- The box must be idle: the gate refuses to judge when the one-minute load
-  average is above a quarter of the cores (a development box may host a VM
-  cluster that holds several cores for good; ``--force`` reports anyway,
-  marked). It is tested before each run; a run that starts over it is void.
-  Nothing else of the runner's runs during a gate run.
+- The control (``CONTROL_COMMIT``, the finder as merged at stage B6, through
+  stages C, D and E) is timed beside the engine, text by text, the two
+  alternating, in the thread's own CPU time, so a slow moment falls on both.
+- A text's figure is (engine's fastest / control's fastest, same moment) times
+  the control's frozen reference for that text: its fastest over three quiet
+  runs (``--freeze``), kept beside the stored tier, its digest here.
+- A reading is ``RUNS`` (3) runs; each text takes its run of median ratio.
+  There is one verdict: no void run, no second reading of a head.
+- The reference reads lower than the old gate did, so the absolute limits
+  alone would pass a slowdown of a third. ``REGRESSION``: over 1.05x the
+  control on the median or p99, or 1.10x on a cost row or a 1 MB text, is a
+  miss.
+- The garbage collector is off while timing: it falls on one side at random.
+  What it costs is checked apart, by count: the engine may cause at most
+  ``COLLECTIONS`` times the control's collections over the stored tier.
+- Raw figures are printed beside the paired ones, for the reader.
 """
 
 from __future__ import annotations
 
 import argparse
-import ast
+import concurrent.futures
+import gc
+import hashlib
 import importlib
 import json
+import multiprocessing
 import os
 import pathlib
 import statistics
@@ -54,34 +52,23 @@ import time
 from tests.eval.redaction_acceptance import floors, large, rowset
 from tests.eval.redaction_acceptance.engines import Engine, load
 
-IDLE_LOAD = (os.cpu_count() or 4) / 4
-REPS = 9
-COST_REPS = 25
-ONE_MB_REPS = 3
-RUNS = 2
-#: The control: the secrets package at stage B3's merge.
-CONTROL_COMMIT = "ef50ea42f"
+#: Runs of each text by each engine in one run, by the kind of text.
+REPS = {"stored": 5, "cost": 15, "one_mb": 3}
+RUNS = 3
+#: The control: the secrets package at stage B6's merge.
+CONTROL_COMMIT = "82d07e45f"
+#: How far over the control a figure may be.
+REGRESSION = {"median": 1.05, "p99": 1.05, "cost": 1.10, "one_mb": 1.10}
+COLLECTIONS = 1.05
+#: The frozen reference (``--freeze``), beside the stored tier, and its digest.
+REFERENCE = "timegate_reference.json"
+REFERENCE_SHA256 = "76e1da2537b73e095a1a9b95ec8544d71fb525157afda3a1defe6c2f4b13bbc8"
+#: Processes timing side by side, a share of the texts each.
+SHARDS = min(8, max(1, (os.cpu_count() or 2) // 4))
 _PACKAGE = "faultmaven/infrastructure/security/secrets"
 
-
-_LARGE = "tests/eval/redaction_acceptance/large.py"
-
-
-def classes_in(source: str) -> frozenset[str]:
-    """The names of the 1 MB classes (``GENERATORS``) ``source``, a version of
-    ``large.py``, holds."""
-    for node in ast.parse(source).body:
-        target = getattr(node, "target", None) or getattr(node, "targets", [None])[0]
-        if isinstance(target, ast.Name) and target.id == "GENERATORS":
-            return frozenset(k.value for k in node.value.keys)  # type: ignore
-    raise ValueError("no GENERATORS in it")
-
-
-def control_classes(commit: str = CONTROL_COMMIT) -> frozenset[str]:
-    """The 1 MB classes the control was judged on."""
-    return classes_in(
-        subprocess.check_output(["git", "show", f"{commit}:{_LARGE}"], text=True)
-    )
+#: One text's timings in one run: kind, KB, and each side's fastest in ms.
+Timing = dict
 
 
 def control_engine(commit: str = CONTROL_COMMIT) -> Engine:
@@ -111,180 +98,181 @@ def control_engine(commit: str = CONTROL_COMMIT) -> Engine:
     return load("secrets_control.engine")
 
 
+def texts(local: pathlib.Path) -> list[tuple[str, str, str]]:
+    """Every text the gate times: its kind, id and text."""
+    out = [("stored", r.id, r.text) for r in rowset.load(("stored",), local)]
+    out += [
+        ("cost", r.id, r.text)
+        for r in rowset.load(floors.FIXED_TIERS, local)
+        if r.kind == "cost" and r.consumer == "grammar" and r.text
+    ]
+    return out + [("one_mb", r.id, r.text) for r in large.rows(sizes_kb=(1024,))]
+
+
+def time_pair(
+    engine: Engine, control: Engine, rows: list[tuple[str, str, str]]
+) -> dict[str, Timing]:
+    """Each text's fastest run by each side, the two alternating."""
+    now, out = time.thread_time_ns, {}
+    sides = (engine.find, control.find)
+    gc.collect()
+    gc.freeze()
+    gc.disable()
+    try:
+        for k, (kind, id_, text) in enumerate(rows):
+            best = [float("inf")] * 2
+            for rep in range(REPS[kind]):
+                first = (rep + k) % 2
+                for side in (first, 1 - first):
+                    t0 = now()
+                    sides[side](text)
+                    best[side] = min(best[side], (now() - t0) / 1e6)
+            kb = len(text.encode()) / 1024
+            out[id_] = dict(kind=kind, kb=kb, engine=best[0], control=best[1])
+            if k % 50 == 0:
+                gc.collect()
+    finally:
+        gc.enable()
+        gc.unfreeze()
+    return out
+
+
+def collections(engine: Engine, rows: list[tuple[str, str, str]]) -> int:
+    """How often the collector runs while ``engine`` reads the stored tier."""
+    gc.collect()
+    before = sum(s["collections"] for s in gc.get_stats())
+    for kind, _, text in rows:
+        if kind == "stored":
+            engine.find(text)
+    return sum(s["collections"] for s in gc.get_stats()) - before
+
+
 def _pct(xs: list[float], p: float) -> float:
     xs = sorted(xs)
     return xs[min(len(xs) - 1, int(round(p * (len(xs) - 1))))]
 
 
-def _fastest(engines: list[Engine], text: str, reps: int, turn: int) -> list[float]:
-    """Each engine's fastest of ``reps`` runs on ``text``, the engines
-    interleaved rep by rep, their order rotated by ``turn``."""
-    k = turn % len(engines)
-    order = list(range(k, len(engines))) + list(range(k))
-    best = [float("inf")] * len(engines)
-    for _ in range(reps):
-        for i in order:
-            t0 = time.perf_counter()
-            engines[i].find(text)
-            best[i] = min(best[i], time.perf_counter() - t0)
-    return best
+def median_run(runs: list[dict[str, Timing]]) -> dict[str, Timing]:
+    """Each text's timings in its run of median ratio."""
+    return {
+        id_: sorted((r[id_] for r in runs), key=lambda t: t["engine"] / t["control"])[
+            (len(runs) - 1) // 2
+        ]
+        for id_ in runs[0]
+    }
 
 
-def _judged(
-    name: str,
-    per_kb: list[float],
-    ids: list,
-    big: list,
-    cost: list,
-    classes: frozenset[str] | None = None,
-) -> dict:
-    """One engine's figures and checks; ``classes``: the 1 MB classes it is
-    judged on (none: every one)."""
-    out = dict(
-        engine=name,
-        pastes=len(per_kb),
-        median_ms_per_kb=round(statistics.median(per_kb), 4),
-        p99_ms_per_kb=round(_pct(per_kb, 0.99), 4),
-        max_ms_per_kb=round(max(per_kb), 3),
-        slowest=[
-            dict(ms_per_kb=round(a, 3), id=b, kb=c)
-            for a, (b, c) in sorted(zip(per_kb, ids), reverse=True)[:5]
-        ],
-        one_mb=big,
-        cost_rows=dict(
-            rows=len(cost), slowest=sorted(cost, key=lambda c: -c["ms_per_kb"])[:5]
-        ),
+def figures(ms: dict[str, float], timings: dict[str, Timing]) -> dict:
+    """The gate's figures for one side: ``ms`` is each text's time."""
+    by: dict[str, dict[str, float]] = {"stored": {}, "cost": {}, "one_mb": {}}
+    for id_, t in timings.items():
+        rate = ms[id_] / 1000 if t["kind"] == "one_mb" else ms[id_] / t["kb"]
+        by[t["kind"]][id_] = rate
+    stored = list(by["stored"].values())
+    return dict(
+        median=statistics.median(stored),
+        p99=_pct(stored, 0.99),
+        cost=by["cost"],
+        one_mb=by["one_mb"],
     )
-    out["cost_rows"]["failing"] = [
-        c["id"] for c in cost if c["ms_per_kb"] > floors.TIME_P99_MS_PER_KB
-    ]
-    out["pass"] = dict(
-        median=out["median_ms_per_kb"] <= floors.TIME_MEDIAN_MS_PER_KB,
-        p99=out["p99_ms_per_kb"] <= floors.TIME_P99_MS_PER_KB,
-        one_mb=all(
-            b["s"] < floors.TIME_ONE_MB_SECONDS
-            for b in big
-            if classes is None or b["class"] in classes
-        ),
-        cost_rows=not out["cost_rows"]["failing"],
+
+
+def judge(timings: dict[str, Timing], reference: dict[str, float]) -> dict:
+    """The verdict on ``timings`` against the frozen ``reference`` (ms)."""
+    if set(timings) != set(reference):
+        raise ValueError("the reference was frozen over other texts; freeze it again")
+    paired = {i: t["engine"] / t["control"] * reference[i] for i, t in timings.items()}
+    engine, control = figures(paired, timings), figures(reference, timings)
+    raw = figures({i: t["engine"] for i, t in timings.items()}, timings)
+    limits = dict(
+        median=floors.TIME_MEDIAN_MS_PER_KB,
+        p99=floors.TIME_P99_MS_PER_KB,
+        cost=floors.TIME_P99_MS_PER_KB,
+        one_mb=floors.TIME_ONE_MB_SECONDS,
     )
-    return out
+    misses, shown = [], {}
+    for name, limit in limits.items():
+        mine, theirs = engine[name], control[name]
+        if not isinstance(mine, dict):
+            mine, theirs = {"": mine}, {"": theirs}
+        for id_, x in mine.items():
+            if x > limit:
+                misses.append(f"{name} {id_}: {x:.3f} over the limit {limit}")
+            if x > theirs[id_] * REGRESSION[name]:
+                misses.append(f"{name} {id_}: {x / theirs[id_]:.3f}x the control")
+        worst = max(mine, key=mine.__getitem__)
+        shown[name] = dict(
+            paired=round(mine[worst], 4),
+            control=round(theirs[worst], 4),
+            ratio=round(max(mine[i] / theirs[i] for i in mine), 3),
+            raw=round(max(raw[name].values()) if worst else raw[name], 4),
+        )
+    return dict(verdict="miss" if misses else "pass", misses=misses, figures=shown)
 
 
-def run(
-    engines: list[Engine],
-    stored: list[rowset.Row],
-    cost_rows: list[rowset.Row] = (),
-    reps: int = REPS,
-    cost_reps: int = COST_REPS,
-    one_mb_reps: int = ONE_MB_REPS,
-    classes: list[frozenset[str] | None] | None = None,
-) -> list[dict]:
-    """One run: every engine on every text, interleaved; one verdict each.
-    ``classes``: the 1 MB classes each is judged on (none: every one)."""
-    n = len(engines)
-    per_kb: list[list[float]] = [[] for _ in range(n)]
-    ids = []
-    for turn, r in enumerate(stored):
-        kb = len(r.text.encode()) / 1024
-        for i, s in enumerate(_fastest(engines, r.text, reps, turn)):
-            per_kb[i].append(s * 1000 / kb)
-        ids.append((r.id, round(kb, 1)))
-    big: list[list[dict]] = [[] for _ in range(n)]
-    for turn, row in enumerate(large.rows(sizes_kb=(1024,))):
-        for i, s in enumerate(_fastest(engines, row.text, one_mb_reps, turn)):
-            big[i].append(
-                {
-                    "id": row.id,
-                    "class": row.extra["fmt"],
-                    "kb": round(len(row.text) / 1024),
-                    "s": round(s, 3),
-                }
-            )
-    cost: list[list[dict]] = [[] for _ in range(n)]
-    for turn, r in enumerate(cost_rows):
-        kb = len(r.text.encode()) / 1024
-        for i, s in enumerate(_fastest(engines, r.text, cost_reps, turn)):
-            cost[i].append(dict(id=r.id, ms_per_kb=round(s * 1000 / kb, 3)))
-    return [
-        _judged(e.name, per_kb[i], ids, big[i], cost[i], classes and classes[i])
-        for i, e in enumerate(engines)
-    ]
+def _shard(job: tuple[str, str, int]) -> tuple[dict[str, Timing], list[int]]:
+    """One process's share of one run, and its collections by each side."""
+    name, local, k = job
+    engine, control = load(name), control_engine()
+    rows = texts(pathlib.Path(local))[k::SHARDS]
+    out = time_pair(engine, control, rows)
+    return out, [collections(e, rows) for e in (engine, control)]
 
 
-def verdict(engine: dict, control: dict) -> str:
-    """``void`` when the control misses a threshold, else pass or miss."""
-    if not all(control["pass"].values()):
-        return "void"
-    return "pass" if all(engine["pass"].values()) else "miss"
+def one_run(name: str, local: pathlib.Path) -> tuple[dict[str, Timing], list[int]]:
+    spawn = multiprocessing.get_context("spawn")
+    out: dict[str, Timing] = {}
+    counts = [0, 0]
+    with concurrent.futures.ProcessPoolExecutor(SHARDS, mp_context=spawn) as pool:
+        jobs = [(name, str(local), k) for k in range(SHARDS)]
+        for part, seen in pool.map(_shard, jobs):
+            out |= part
+            counts = [a + b for a, b in zip(counts, seen)]
+    return out, counts
+
+
+def freeze(local: pathlib.Path) -> str:
+    """Write the control's fastest over ``RUNS`` runs; the file's digest."""
+    runs = [one_run("secrets", local)[0] for _ in range(RUNS)]
+    ms = {i: min(r[i]["control"] for r in runs) for i in sorted(runs[0])}
+    body = json.dumps(dict(control=CONTROL_COMMIT, ms=ms), indent=0).encode()
+    (local / REFERENCE).write_bytes(body)
+    return hashlib.sha256(body).hexdigest()
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--engine", default="secrets")
     ap.add_argument("--local", type=pathlib.Path, required=True)
-    ap.add_argument("--control", default=CONTROL_COMMIT, help="commit of the control")
-    ap.add_argument("--runs", type=int, default=RUNS)
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--freeze", action="store_true", help="time the reference")
     args = ap.parse_args(argv)
-    load1 = os.getloadavg()[0]
-    if load1 > IDLE_LOAD and not args.force:
-        print(
-            f"box not idle (load {load1:.2f} > {IDLE_LOAD}); not judging",
-            file=sys.stderr,
-        )
-        return 2
-    stored = rowset.load(("stored",), args.local)
-    cost_rows = [
-        r
-        for r in rowset.load(floors.FIXED_TIERS, args.local)
-        if r.kind == "cost" and r.consumer == "grammar" and r.text
-    ]
     missing = rowset.incomplete(
-        stored + rowset.load(floors.FIXED_TIERS, args.local),
+        rowset.load(("stored", *floors.FIXED_TIERS), args.local),
         ("stored", *floors.FIXED_TIERS),
     )
     if missing:
         print(json.dumps(dict(incomplete=missing), indent=1))
         return 1
-    engines = [load(args.engine), control_engine(args.control)]
-    judged_on = [None, control_classes(args.control)]
-    runs = []
-    for _ in range(args.runs):
-        before = os.getloadavg()[0]
-        engine, control = run(engines, stored, cost_rows, classes=judged_on)
-        busy = before > IDLE_LOAD and not args.force
-        runs.append(
-            dict(
-                verdict="void" if busy else verdict(engine, control),
-                load_before=round(before, 2),
-                load_after=round(os.getloadavg()[0], 2),
-                engine=engine,
-                control=control,
-            )
-        )
-    verdicts = [r["verdict"] for r in runs]
-    overall = "miss" if "miss" in verdicts else "void" if "void" in verdicts else "pass"
-    reading = args.runs >= RUNS and args.control == CONTROL_COMMIT
-    out = dict(
-        verdict=overall,
-        gate_reading=reading,
-        reading=dict(
-            reps=REPS,
-            cost_reps=COST_REPS,
-            one_mb_reps=ONE_MB_REPS,
-            runs=args.runs,
-            control=args.control,
-            control_one_mb=sorted(judged_on[1] or ()),
-            interleaved="per text, order rotated",
-        ),
-        forced=load1 > IDLE_LOAD,
-        runs=runs,
+    if args.freeze:
+        print(freeze(args.local))
+        return 0
+    body = (args.local / REFERENCE).read_bytes()
+    frozen = json.loads(body)
+    known = hashlib.sha256(body).hexdigest() == REFERENCE_SHA256
+    load_before = os.getloadavg()[0]
+    runs = [one_run(args.engine, args.local) for _ in range(RUNS)]
+    out = judge(median_run([r for r, _ in runs]), frozen["ms"])
+    mine, theirs = runs[0][1]
+    if mine > theirs * COLLECTIONS:
+        out["misses"].append(f"collections: {mine} against the control's {theirs}")
+        out["verdict"] = "miss"
+    out |= dict(
+        gate_reading=known and frozen["control"] == CONTROL_COMMIT,
+        collections=dict(engine=mine, control=theirs),
+        load=[round(load_before, 1), round(os.getloadavg()[0], 1)],
     )
     print(json.dumps(out, indent=1))
-    if out["forced"] or not reading:
-        return 1
-    return {"pass": 0, "miss": 1, "void": 3}[overall]
+    return 0 if out["verdict"] == "pass" and out["gate_reading"] else 1
 
 
 if __name__ == "__main__":

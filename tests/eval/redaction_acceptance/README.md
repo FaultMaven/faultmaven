@@ -42,7 +42,7 @@ python -m tests.eval.redaction_acceptance.score --engine main \
     --tiers issue,review,corpus,blind,stored,turn,planted --local DIR   # rows + D8 floors
 python -m tests.eval.redaction_acceptance.properties --engine main --local DIR --excuse cap_stable  # the plan 7 properties, six styles; main has no cap
 python -m tests.eval.redaction_acceptance.bounds --engine main          # 205 hostile shapes grow linearly
-python -m tests.eval.redaction_acceptance.timegate --engine secrets --local DIR   # median, p99, 1 MB, cost rows; B3 control, 9 reps, 2 runs
+python -m tests.eval.redaction_acceptance.timegate --engine secrets --local DIR   # median, p99, 1 MB, cost rows; paired with stage B6's finder, one verdict
 python -m tests.eval.redaction_acceptance.differential --candidate PATH # signed losses against main
 python -m tests.eval.redaction_acceptance.local_tiers --out DIR         # rebuild the local tiers
 ```
@@ -73,7 +73,8 @@ delegated, named as such in `signed`).
 Blind: ≥ 80% of positive rows fully redacted, ≤ 15% of negatives with any
 span, ≤ 5% of rows covering a clear value. Planted: ≥ 90% overall, every
 format ≥ 80%, 0 over-read. Idempotency: 0 failures in six styles. Time:
-median ≤ 0.5 ms/KB, p99 ≤ 2 ms/KB, 1 MB under 2.0 s.
+median ≤ 0.5 ms/KB, p99 ≤ 2 ms/KB, 1 MB under 2.0 s, and at most 1.05x the control
+(median, p99) or 1.10x (a cost row, a 1 MB text); how it is read is in `timegate.py`.
 
 The blind tier stays blind. Report it only as aggregates, and do not open it
 while building an engine.
