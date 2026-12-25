@@ -86,7 +86,8 @@ def _shown(kept: str, values) -> list[str]:
                 [_b64(3, n * 3 // 4)],
                 id=f"kind after {n} characters",
             )
-            for n in (50_000, 500_000, 1_000_000)
+            # The last is what base64 makes of 1 MiB, the most a Secret holds.
+            for n in (50_000, 500_000, 1_000_000, 1_398_104)
         ),
     ],
 )

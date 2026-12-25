@@ -1826,7 +1826,10 @@ class _Walker:
             if commands.JOIN.match(self.r.text, end - 1) is not None:
                 end -= 1  # it joins the next record: a delimiter (``lines``)
         at = values.lead(src)
-        if marks.WRITTEN_RE.match(src, at) is not None or values.exempt(src, info):
+        given = src
+        if info.look == "handed" and node.style in ("json", '"', "'"):
+            given = f'"{src}"'  # its quotes say it is a value
+        if marks.WRITTEN_RE.match(src, at) is not None or values.exempt(given, info):
             if src.startswith("$(", at):
                 # The command is no secret; what it is given may be one.
                 self.lend(node.start + at, node.end)

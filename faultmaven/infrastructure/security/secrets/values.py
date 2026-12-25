@@ -77,7 +77,12 @@ MARK_LIKE_FORMS: dict[str, str] = {
         rf"{pair[:-2]} ?(?i:{_SAID_WORDS}) ?{pair[-2:]}"
         for pair in (r"\[\]", r"\(\)", r"\<\>", r"\{\}")
     ),
-    "yours": r"YOUR(?:[_\-][A-Z]++)++|your(?:[_\-][a-z]++)++",  # `YOUR_API_KEY`
+    # `YOUR_API_KEY`, `your-password`: never `your_majesty`
+    "yours": (
+        r"YOUR(?:[_\-][A-Z]++)++"
+        r"|your(?:[_\-][a-z]++)*?[_\-](?:key|token|secret|password|passphrase|pass"
+        r"|credentials?|value|id|here)"
+    ),
     "size": r"[0-9]++[ \t]bytes?",  # `kubectl describe secret`
     "hashed": r"hmac-sha256:[0-9a-f]{64}",  # vault's audit log
 }
@@ -120,10 +125,15 @@ REFERENCE_FORMS: dict[str, str] = {
     "printf": r"%\(\w+\)s",  # %(name)s
     "format": r"%[svqd]",  # a log call's own text: `token=%s`
     "variable": r"\$[A-Z_][A-Z0-9_]*",  # $VAR, all caps
-    "powershell": r"\$[A-Za-z]{0,30}?[Cc]red(?:ential)?s?",  # -Credential $cred
+    "powershell": r"\$(?:[Cc]reds?|[A-Za-z]{0,30}?[Cc]redentials?)",  # -Credential $cred
     "positional": r"\$[0-9]",  # $1; `$12345678` is a value
-    # <your-password>; with blanks, three words or more and no digit (<the token you were sent>)
-    "placeholder": r"<[A-Za-z][\w-]*>|<[A-Za-z][A-Za-z-]*+(?: [A-Za-z-]++){2,}+>",
+    # <your-password>; with blanks, three words or more that say what goes there
+    # (<the token you were sent>), and no digit
+    "placeholder": (
+        r"<[A-Za-z][\w-]*>"
+        r"|<(?=[^<>\n]*?\b(?i:your|the|paste|enter|insert|put|token|password|passphrase"
+        r"|secret|key|value|here)\b)[A-Za-z][A-Za-z-]*+(?: [A-Za-z-]++){2,}+>"
+    ),
     # kubectl describe: `<set to the key 'password' in secret 'db'>`
     "described": r"<set to the key '[^'\n]*+' (?:in|of) [a-z ]++'[^'\n]*+'>",
     "stored": rf"(?:{'|'.join(STORE_SCHEMES)})://[^\s\"'@?]++",
@@ -133,7 +143,7 @@ REFERENCE_FORMS: dict[str, str] = {
     "grafana": r"\$__(?:file|env|vault)\{[^\s{}]++\}",
     "azure": r"@Microsoft\.KeyVault\([^\n()]++\)",
     # The half of a key pair made to be given out (`deploy_key: ssh-ed25519 …`).
-    "public": r"(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-[\w\-]++) AAAA[\w+/=]++(?: [^\n]*+)?",
+    "public": r"(?:ssh-(?:rsa|ed25519|dss)|ecdsa-sha2-[\w\-]++) AAAA[\w+/=]{24,}+(?: [^\n]*+)?",
     # Sealed text: what a key kept elsewhere opens.
     "sops": r"ENC\[(?:PKCS7|GPG|KMS|AES256_GCM),[^\]\n]++\]",
     "cipher": r"\{cipher\}[A-Za-z0-9+/=]{16,}|vault:v[0-9]++:[A-Za-z0-9+/=]{16,}",
@@ -199,14 +209,27 @@ _SMALL = re.compile(
 )
 
 
+#: A word that no sentence holds and a service issues: letters and digits, 16
+#: letters or more, or a number of six digits.
+_ISSUED = re.compile(
+    r"(?<!\S)(?=\S*[0-9])(?=\S*[A-Za-z])\S{6,}|(?<!\S)[A-Za-z+/=_\-]*+(?<=\S{16})"
+    r"|(?<!\S)[0-9]{6,}+(?![\w:/-])"
+)
+
+
 def message(value: str, info: Key) -> bool:
     """Whether ``value``, unquoted after a `: `, is a message, never under a
-    password's key: plain words that open as a report does, or a sentence."""
+    password's key: plain words that open as a report does, or a sentence. A
+    token that a sentence goes on after (`token: 9f… was sent`) is none."""
     if info.type == "PASSWORD":
         return False
     if _WORDS.fullmatch(value) is not None and _OPENERS.match(value) is not None:
         return True
-    return value.count(" ") >= 4 and len(_SMALL.findall(value)) >= 2
+    return (
+        value.count(" ") >= 4
+        and len(_SMALL.findall(value)) >= 2
+        and _ISSUED.search(value) is None
+    )
 
 
 #: A path: what a path-guarded key's value starts with when it is one.
@@ -377,8 +400,44 @@ NOT_ISSUED = re.compile(
     r"|disabled|enabled|optional|required|unknown|read|write)"
     r"|[\^~<>=!]{0,2}+ ?v?[0-9]{1,4}+(?:\.[0-9]{1,4}+){2}(?:[\-.]?(?:rc|dev|post|a|b)\.?[0-9]++)?+"
 )
+
+
 #: What a value must look like under a key that says only half (``Key.look``).
+_WHEN = re.compile(
+    r"[0-9]{1,4}[-/.][0-9]{1,2}[-/.][0-9]{1,4}(?:[T ].*)?|[0-9:.,/-]*+[:/][0-9:.,/-]*+"
+)
+
+
+def handed(value: str) -> bool:
+    """Whether ``value`` opens with a word that can be a password or a token: one
+    of six characters with a digit in it, and no date, time or name; or one in
+    quotes, four letters or more that say no state (`is: "Blueberry"`)."""
+    said = value.split(" ", 1)[0].rstrip(".,;:!?)")
+    word = unquoted(said)
+    if word != said and len(word) >= 4:
+        return not (
+            STANDS.fullmatch(word)
+            or _NO_PASSWORD.fullmatch(word)
+            or _WHEN.fullmatch(word)
+        )
+    return dated(value)
+
+
+def dated(value: str) -> bool:
+    """``handed``, but for the quotes: under a key that says when or by whom
+    (`password_last_changed_by: "jsmith"`)."""
+    word = value.split(" ", 1)[0].strip("\"'`").rstrip(".,;:!?)")
+    return (
+        len(word) >= 6
+        and _DIGIT.search(word) is not None
+        and _NO_PASSWORD.fullmatch(word) is None
+        and _WHEN.fullmatch(word) is None
+    ) or opaque(word)
+
+
 LOOKS = {
+    "handed": handed,
+    "dated": dated,
     "": None,
     "opaque": opaque,
     "code": lambda v: opaque(v) or _GROUPED.fullmatch(v) is not None,
@@ -398,8 +457,10 @@ def exempt(value: str, info: Key | None = None, *, sql: bool = False) -> bool:
         and _PLAIN_PATH.fullmatch(v) is not None
     ):
         return True
-    if info is not None and info.look and not LOOKS[info.look](v):
-        return True
+    if info is not None and info.look:
+        # Only a sentence's part asks whether its value stands in quotes.
+        if not LOOKS[info.look](value.strip() if info.look == "handed" else v):
+            return True
     if info is not None and info.type != "PASSWORD" and NOT_ISSUED.fullmatch(v):
         return True
     if v[:1].isalnum():  # no mark, reference, bind or path starts so

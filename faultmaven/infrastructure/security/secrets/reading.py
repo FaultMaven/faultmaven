@@ -32,10 +32,10 @@ DEADLINE_SECONDS = 30.0
 TURN_SECONDS = 60.0
 #: A caller that keeps only the start of a text reads this much of it, and
 #: keeps nothing nearer the window's end than the margin: a structure the end
-#: cuts names its secrets late (`kind: Secret` after 1 MiB of `data`, the
-#: largest Secret Kubernetes stores).
-WINDOW_CHARS = 1_200_000
-MARGIN_CHARS = 1_056_768
+#: cuts names its secrets late (`kind: Secret` after its `data`: at most 1 MiB,
+#: which is 1.4 million characters of base64, and 256 KiB of annotations).
+WINDOW_CHARS = 1_900_000
+MARGIN_CHARS = 1_756_768
 #: The limits that withhold a text whole; past the ``"cap"``, only the records
 #: after it are.
 #: ``"busy"`` says nothing of the text: the wait for a slot took the time.

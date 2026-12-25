@@ -743,8 +743,12 @@
 {"kind": "value", "key": "input_token", "value": "Zk9vQ2x4", "sql": false, "query": false, "secret": true, "form": "count", "why": "B6: no number", "tag": null}
 {"kind": "key", "key": "password_encryption", "type": null, "query": false, "source": ["b6"], "why": "B6 1.1: a descriptor: the key names something about the secret", "tag": null}
 {"kind": "key", "key": "password_at_rest", "type": "PASSWORD", "query": false, "source": ["b6"], "why": "B6 1.1: `at` describes only as the last word", "tag": null}
-{"kind": "key", "key": "PasswordLastSet", "type": null, "query": false, "source": ["d"], "why": "D: a descriptor: when it was set", "tag": null}
-{"kind": "key", "key": "static password is in at least four places", "type": null, "query": false, "source": ["d"], "why": "D: a sentence's part, no key", "tag": null}
+{"kind": "key", "key": "PasswordLastSet", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: when it was set, unless the value can be one", "tag": null}
+{"kind": "value", "key": "PasswordLastSet", "value": "04/09/2026 21:14:07", "sql": false, "query": false, "secret": false, "form": "handed", "why": "D: a date", "tag": null}
+{"kind": "value", "key": "PasswordLastSet", "value": "Xk29pqzT", "sql": false, "query": false, "secret": true, "form": "handed", "why": "D: no date", "tag": null}
+{"kind": "key", "key": "static password is in at least four places", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: a sentence's part, unless the value can be one", "tag": null}
+{"kind": "value", "key": "static password is in at least four places", "value": "the wiki, the runbook", "sql": false, "query": false, "secret": false, "form": "handed", "why": "D: words", "tag": null}
+{"kind": "value", "key": "static password is in at least four places", "value": "Xk29pqzT", "sql": false, "query": false, "secret": true, "form": "handed", "why": "D: one word with a digit", "tag": null}
 {"kind": "key", "key": "password_a_b_c_d_e_f_g_h", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: the bound on words is a sentence's", "tag": null}
 {"kind": "key", "key": "Kennwort", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: password, in another language", "tag": null}
 {"kind": "key", "key": "Datenbankpasswort", "type": "PASSWORD", "query": false, "source": ["d"], "why": "D: password, in another language", "tag": null}

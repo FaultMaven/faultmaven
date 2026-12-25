@@ -61,7 +61,7 @@ def test_the_exposed_blind_rows_are_blind_rows():
 
 
 def test_every_untagged_row_passes():
-    assert len(_units()) == 321 and len(_rules()) == 787
+    assert len(_units()) == 321 and len(_rules()) == 791
     assert _failing() == []
 
 

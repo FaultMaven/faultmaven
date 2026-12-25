@@ -68,6 +68,81 @@ def test_a_password_with_no_link_ends_its_clause():
     assert _read("the password Quillfish92 was built for") == []
 
 
+TOKENS = ["Zx81kQp2LmN0vB7tRw9y", "4f6a8c0e2b4d6f8a0c2e", "hunter2", "482913"]
+
+
+@pytest.mark.parametrize("key", ["api key", "session secret", "token", "password"])
+@pytest.mark.parametrize(
+    "tail",
+    [
+        " for the tenant acme in region eu",
+        " was loaded from the env and is in use",
+        " and it is not working on the prod host",
+        " - can you tell me if it is valid for the api",
+    ],
+)
+@pytest.mark.parametrize("value", TOKENS)
+def test_a_secret_a_sentence_goes_on_after_is_hidden(key, tail, value):
+    """The words after a token make it no message (stage D review, F1)."""
+    [hidden] = _read(f"INFO new {key}: {value}{tail}")
+    assert hidden.startswith(value)
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "The initial admin password for your new Argo CD install is",
+        "the password for the new staging database admin user account",
+        "my api key you asked for yesterday in the chat thread",
+        "the token last used",
+    ],
+)
+@pytest.mark.parametrize("value", TOKENS)
+def test_a_long_lead_in_hands_a_secret_over(lead, value):
+    """(Stage D review, F2.)"""
+    assert _read(f"{lead}: {value}") == [value]
+    assert _read(f"{lead}: {value} for now")[0].startswith(value)
+
+
+@pytest.mark.parametrize("value", ["Blueberry", "correcthorse"])
+def test_a_long_lead_in_hands_over_what_stands_in_quotes(value):
+    lead = "The password for the shared mailbox of the finance team is"
+    for text in (
+        f'{lead}: "{value}"',
+        f"{lead}: '{value}'",
+        f"INFO x {lead}: '{value}'",
+    ):
+        assert _read(text) == [value]
+    assert _read(f'{{"password for the new admin of the box": "{value}"}}') == [value]
+
+
+def test_quotes_make_no_password_of_a_state_a_file_or_a_user():
+    lead = "The password for the shared mailbox of the finance team is"
+    for value in ("expired", "config.yaml", "04/09/2026"):
+        assert _read(f'{lead}: "{value}"') == []
+    assert _read('{"a": 1, "password_last_changed_by": "jsmith"}') == []
+
+
+def test_a_long_sentence_hands_over_no_word_and_no_date():
+    for value in ("the wiki, the runbook", "nowhere", "04/09/2026 21:14:07", "3"):
+        assert _read(f"a static password is in at least four places: {value}") == []
+        assert _read(f"PasswordLastSet : {value}") == []
+
+
+@pytest.mark.parametrize(
+    "text, value",
+    [
+        ("curl --pass 4821 --key client.pem https://x", "4821"),
+        ("password=your_majesty", "your_majesty"),
+        ("db_password=$Sacred", "$Sacred"),
+        ("password: <Summer rain falls>", "<Summer rain falls>"),
+        ("token last: 9d8c7b6a5f4e3d2c1b0a", "9d8c7b6a5f4e3d2c1b0a"),
+    ],
+)
+def test_what_only_resembles_a_placeholder_is_hidden(text, value):
+    assert _read(text) == [value]
+
+
 def test_no_service_issues_a_state_word_though_somebody_may_set_one():
     for value in ("absent", "yes", "write", "1.5.0"):
         assert _read(f"token={value}") == []

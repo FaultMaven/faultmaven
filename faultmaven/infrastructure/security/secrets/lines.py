@@ -2129,12 +2129,14 @@ class Lines:
             and a >= self._brackets(a).opens_from
         ):
             return
-        value = text[a:b]
+        value = given = text[a:b]
+        if info.look == "handed" and text[a - 1] in values.QUOTES:
+            given = text[a - 1 : b + 1]  # its quotes say it is a value
         memo = len(value) <= EXEMPT_MEMO_LENGTH
-        asked = value, info
+        asked = given, info
         said = self._exempt.get(asked) if memo else None
         if said is None:
-            said = values.exempt(value, info)
+            said = values.exempt(given, info)
             if memo and len(self._exempt) < MEMO_LINES:
                 self._exempt[asked] = said
         if said:

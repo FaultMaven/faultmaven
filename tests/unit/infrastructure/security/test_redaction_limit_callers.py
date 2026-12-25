@@ -10,6 +10,7 @@ One row a caller; the first column is where it redacts.
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -212,6 +213,7 @@ async def test_generation_tool_result_that_waited_is_left_out_alone(monkeypatch)
     calls: list = []
     long_result = "the disk is full\n" * 2_000
     assert redaction._READING.acquire(1, 1.0)
+    started = time.monotonic()
     try:
         result = await _generator(
             calls, tool_result=ToolResult(success=True, data=long_result)
@@ -224,6 +226,7 @@ async def test_generation_tool_result_that_waited_is_left_out_alone(monkeypatch)
         )
     finally:
         redaction._READING.release()
+    assert time.monotonic() - started < reading.DEADLINE_SECONDS / 2
     assert result.agent_response == "done"
     [answer] = [m for m in calls[-1]["messages"] if m.get("role") == "tool"]
     assert TOOL_RESULT_NOT_READ in answer["content"]

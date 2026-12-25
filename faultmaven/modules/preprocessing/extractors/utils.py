@@ -286,8 +286,9 @@ WITHHELD = (
 )
 #: An upload no longer than this is read for secrets whole. Of a longer one the
 #: first and the last ``WINDOW_CHARS`` are read, each far more than is kept of it:
-#: a whole read of 10 MB takes up to 20 s, and meets the finder's cap.
-_WHOLE_CHARS = 2 * WINDOW_CHARS
+#: a whole read of 10 MB takes up to 20 s, and meets the finder's cap, as one of
+#: 3.8 million characters can.
+_WHOLE_CHARS = 2_400_000
 #: An item of a list, or a document, that a window can open at: the reader needs
 #: a structure's start, and an item is one of its own.
 _ITEM = re.compile(r"^([ \t]*+)(?:-{3}|-(?= |[ \t\r]*+$)|(\{)(?=[ \t\r]*+$))", re.M)

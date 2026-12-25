@@ -510,6 +510,36 @@ class TestTheCut:
         # A list cut short loses its last item's `kind`: nothing says it is one.
         assert shown == [] or layout == "json-cut" and shown == [values[-2]]
 
+    @pytest.mark.parametrize("layout", ["json", "yaml", "documents"])
+    @pytest.mark.parametrize("end", ["first", "last"])
+    @pytest.mark.parametrize("parts", [1, 3])
+    def test_the_largest_secret_is_redacted_at_either_end(self, layout, end, parts):
+        """1 MiB of `data` is 1.4 million characters of base64, and its `kind`
+        comes after it (stage D review, F3)."""
+
+        def secret(name: str, sizes: list[int]) -> dict:
+            data = {f"f{i}.jks": _blob(n) for i, n in enumerate(sizes)}
+            return {
+                "apiVersion": "v1",
+                "data": data,
+                "kind": "Secret",
+                "metadata": {"name": name},
+            }
+
+        big = secret("big", [1_398_104 // parts // 4 * 4] * parts)
+        items = [secret(f"s{i}", [300_000]) for i in range(5)]
+        items = [big, *items] if end == "first" else [*items, big]
+        text = {
+            "json": lambda: json.dumps({"items": items, "kind": "List"}, indent=4),
+            "yaml": lambda: _yaml_list(items),
+            "documents": lambda: "---\n".join(map(_yaml, items)),
+        }[layout]()
+
+        stored, _ = kept_upload(text, MAX_STORED_EXTRACT_CHARS, redact=True)
+
+        assert max(map(len, stored.split())) < 200, "no run of base64 is left"
+        assert "[REDACTED]" in stored
+
     def test_the_finder_reads_a_bounded_part_of_a_large_upload(self, monkeypatch):
         read: list[int] = []
         real = utils.engine.read

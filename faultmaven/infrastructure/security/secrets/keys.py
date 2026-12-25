@@ -125,7 +125,7 @@ DESCRIPTORS = frozenset("""
     hasher algorithm rounds iterations
     encryption
     timeout lifetime duration seconds secs minutes mins hours days ms millis
-    at last date time timestamp age
+    at date time timestamp age
     index prefix
     backend provider
     field column pattern re regex separator separators
@@ -210,7 +210,10 @@ PATH_GUARDED = frozenset({"pwd", "oldpwd"})
 #: The Vault AppRole secret id is a credential, though `id` is a descriptor.
 SECRET_ID = ("secret", "id")
 #: A key with more words than this after its secret word is a sentence's part
-#: (`a static password is in at least four places: …`).
+#: (`a static password is in at least four places: …`), and its value a secret
+#: only when it opens with a word that can be one (``values.handed``: `the admin
+#: password for your new Argo CD install is: Xk29pqzT`). So is a value under a key
+#: that says `last` (`PasswordLastSet`, a date).
 SENTENCE_WORDS = 5
 #: The characters of a segment read: a longer segment is read by its last
 #: ``MAX_KEY`` characters, where its secret word stands.
@@ -416,8 +419,9 @@ def _key_info(key: str, query: bool) -> Key | None:
         if word == "pass" and nginx:
             return None
         after = ws[i + 1 :]
-        if len(after) > SENTENCE_WORDS and " " in last:
-            return None
+        said = "dated" if "last" in after[:-1] else ""
+        if not said and len(after) > SENTENCE_WORDS and " " in last:
+            said = "handed"
         if any(w in DESCRIPTORS for w in after[:-1] if w != LAST_ONLY):
             return None
         if after and after[-1] in DESCRIPTORS:
@@ -434,12 +438,16 @@ def _key_info(key: str, query: bool) -> Key | None:
             ),
             named=ws == ["secret"],
             look=(
-                "word"
-                if word in FOREIGN
+                said
+                if said
                 else (
-                    ("code" if ws[i - 1] in _READ_OUT else "opaque")
-                    if (kind, word) == ("API_KEY", "key") and _half(ws, i)
-                    else ""
+                    "word"
+                    if word in FOREIGN
+                    else (
+                        ("code" if ws[i - 1] in _READ_OUT else "opaque")
+                        if (kind, word) == ("API_KEY", "key") and _half(ws, i)
+                        else ""
+                    )
                 )
             ),
         )
