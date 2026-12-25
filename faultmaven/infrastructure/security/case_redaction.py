@@ -269,7 +269,11 @@ class CaseRedactionContext:
 
     async def _redact(self, text: str, *keep: int) -> str:
         result = await in_redaction_pool(
-            self.sanitizer.sanitize_text_with_registry, text, self._forward, *keep
+            self.sanitizer.sanitize_text_with_registry,
+            text,
+            self._forward,
+            *keep,
+            reads=text,
         )
         self._rebuild_reverse()
         return result
@@ -279,10 +283,10 @@ class CaseRedactionContext:
 
         Offloads the sanitizer's CPU-bound reading and blocking Presidio
         round-trip to a redaction thread so the event loop stays responsive. Any
-        ``async`` caller MUST use this instead of ``sanitize()`` (#654). The
-        registry mutation and reverse-map rebuild run back on the loop thread
-        after the offloaded work completes, so no locking is needed for the
-        sequential per-turn access pattern.
+        ``async`` caller MUST use this instead of ``sanitize()`` (#654). That
+        thread writes the registry, and the reverse map is rebuilt on the loop
+        thread after it: a context has no lock, and its calls are awaited one
+        after another.
         """
         if not self.enabled or not text or not isinstance(text, str):
             return text

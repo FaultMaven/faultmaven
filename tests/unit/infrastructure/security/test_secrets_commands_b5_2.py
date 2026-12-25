@@ -307,3 +307,52 @@ def test_a_run_of_backslashes_decodes_pair_by_pair(slashes):
 )
 def test_an_operator_glued_inside_a_value(text, want):
     assert _values(text) == want
+
+
+def redacted(text: str) -> str:
+    found = [(s.start, s.end, s.type) for s in find_secrets(text)]
+    return apply(text, found, STYLES["placeholder"])
+
+
+#: What a script, a log or a prompt glues before a command.
+_GLUED_BEFORE = [
+    'os.system(f"', 'cmd = r"', "cmd = b'", 's"', "%q(", "print(", "x=$(", '"$(',
+    "for d in $(", "root@h:~#", "[pid 12]", "[web1][db]", "foo\\n", '{"cmd":"',
+    "```", "\u201c", "x)", "1)", "*", "~",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("before", _GLUED_BEFORE)
+@pytest.mark.parametrize(
+    "after",
+    ["", " db", ' {db} > /tmp/x")', " \\\n  | grep x)", " <<EOF\nselect 1;\nEOF"],
+)
+def test_a_client_is_read_whatever_sign_is_glued_before_it(before, after):
+    """Ordinary scripts, which main hid and the first wiring did not."""
+    text = f"{before}mysql -uroot -pTwo2Pq22{after}"
+    assert "Two2Pq22" not in redacted(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "root@mysql -pTwo2",
+        "--name=mysql -pTwo2",
+        "mysql-client -pTwo2",
+        "a.mysql -pTwo2",
+    ],
+)
+def test_a_name_that_is_a_part_of_a_word_is_no_client(text):
+    assert find_secrets(text) == []
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["[pid 12]", "[web1][db]", '"[web1]', "env[0]", "prod]", "x=1 [a b]"],
+)
+def test_a_key_after_a_label_is_read(before):
+    assert "Two2Pq22" not in redacted(f"{before}password=Two2Pq22")
+
+
+def test_a_comma_list_with_blanks_names_a_client():
+    assert "Two2Pq22" not in redacted("args: mysql, -uroot, -pTwo2Pq22, db")

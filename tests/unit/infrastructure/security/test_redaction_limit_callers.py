@@ -18,6 +18,7 @@ import pytest
 
 from faultmaven.api.exception_handlers import global_service_exception_http_exception
 from faultmaven.core.investigation.intent_resolver import IntentResolver
+from faultmaven.core.investigation.llm_error_handler import ErrorAction, LLMErrorHandler
 from faultmaven.core.investigation.milestone_engine.text_budget import (
     TOOL_RESULT_WITHHELD,
 )
@@ -231,6 +232,13 @@ async def test_a_turn_answers_422_and_sends_nothing(monkeypatch):
         "REDACTION_LIMIT",
     )
     assert "smaller part" in answer.detail and "Retry-After" not in answer.headers
+
+
+async def test_the_retry_loop_fails_at_once_and_says_why():
+    with pytest.raises(RedactionLimitReached) as raised:
+        SANITIZER.sanitize(TEXT)
+    result = await LLMErrorHandler().handle_error(raised.value)
+    assert (result.action, result.error_code) == (ErrorAction.FAIL, "REDACTION_LIMIT")
 
 
 async def test_intent_resolver_reads_no_choice():

@@ -50,36 +50,46 @@ T = TypeVar("T")
 #: waiting for a slot below or for the analyzer holds none of the default
 #: pool's.
 _POOL = ThreadPoolExecutor(8, thread_name_prefix="redaction")
-#: The same for a call given a long text, which may wait for a slot: no short
-#: one waits behind it.
+#: The same for a call that may read a long text, and so wait for a slot: no
+#: short one waits behind it.
 _LONG_POOL = ThreadPoolExecutor(8, thread_name_prefix="redaction-long")
-#: How many long texts are read at once in the process. The readers share one
-#: interpreter lock: more of them finish no sooner, and each more slows the
-#: event loop (eight at once held a step of it 540 ms at p99, two 101 ms). One
-#: would let a single hostile text hold up every other.
-_READING = threading.BoundedSemaphore(2)
-#: A text no longer than this is read without a slot, in milliseconds.
+#: Two long texts are read at once in the process: one of any usual length, and
+#: one past ``_HUGE_CHARS``, so that those, which can take many seconds each,
+#: hold up only one another. The readers share one interpreter lock: more of
+#: them finish no sooner, and each more slows the event loop (eight at once held
+#: a step of it 540 ms at p99, two 101 ms).
+_READING = threading.BoundedSemaphore(1)
+_READING_HUGE = threading.BoundedSemaphore(1)
+#: A text no longer than this is read without a slot.
 _SHORT_CHARS = 20_000
+_HUGE_CHARS = 200_000
 _KEY_WORDS = frozenset(("key", "keys"))
+_UNKNOWN = object()
 
 
-async def in_redaction_pool(func: Callable[..., T], *args: Any) -> T:
+async def in_redaction_pool(
+    func: Callable[..., T], *args: Any, reads: Any = _UNKNOWN
+) -> T:
     """``func(*args)`` on a redaction thread, in the caller's context: its
-    turn's allowance (``reading.turn_allowance``) is charged from there."""
+    turn's allowance (``reading.turn_allowance``) is charged from there.
+    ``reads``: what it redacts; a caller that cannot say may read a long text."""
     context = contextvars.copy_context()
-    pool = _LONG_POOL if _characters(args) > _SHORT_CHARS else _POOL
+    pool = _LONG_POOL if _may_be_long(reads) else _POOL
     return await asyncio.get_running_loop().run_in_executor(
         pool, context.run, func, *args
     )
 
 
-def _characters(data: Any) -> int:
-    """The length of the longest text in ``data``."""
+def _may_be_long(data: Any) -> bool:
+    """Whether a text in ``data`` is long, or ``data`` holds what is redacted
+    as the text ``str`` makes of it."""
     if isinstance(data, str):
-        return len(data)
+        return len(data) > _SHORT_CHARS
     if isinstance(data, dict):
-        return max(map(_characters, data.values()), default=0)
-    return max(map(_characters, data), default=0) if type(data) in (list, tuple) else 0
+        return any(map(_may_be_long, data)) or any(map(_may_be_long, data.values()))
+    if isinstance(data, list):
+        return any(map(_may_be_long, data))
+    return not (data is None or isinstance(data, (int, float)))
 
 
 class RedactionUnavailableError(RuntimeError):
@@ -252,7 +262,7 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         """
         if data is None:
             return data
-        return await in_redaction_pool(self.sanitize, data)
+        return await in_redaction_pool(self.sanitize, data, reads=data)
 
     def _fail_closed_active(self) -> bool:
         """True when PII redaction is required but must not silently degrade.
@@ -351,6 +361,7 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
 
         Raises:
             RedactionLimitReached: the text met a time limit.
+            RedactionUnavailableError: it waited too long to be read.
         """
         if not text or not isinstance(text, str):
             return text
@@ -358,7 +369,8 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         if keep is not None:
             keep = min(keep, reading.head(text))
         read = text if keep is None else text[: reading.WINDOW_CHARS]
-        slots = _READING if len(read) > _SHORT_CHARS else None
+        slots = _READING_HUGE if len(read) > _HUGE_CHARS else _READING
+        slots = slots if len(read) > _SHORT_CHARS else None
         found = reading.read(read, slots=slots)
         if found.limit is not None:
             count_limit("sanitizer", found.limit)
@@ -366,6 +378,11 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
                 "Redaction met a limit; the text it did not read is withheld",
                 extra={"redaction_limit": found.limit, "text_length": len(read)},
             )
+            if found.limit == "busy":
+                raise RedactionUnavailableError(
+                    "Too many long texts are being read for secrets; this one "
+                    "was not read and is withheld. It can be sent again."
+                )
             if found.limit in reading.WHOLE:
                 raise RedactionLimitReached(found.limit)
 
@@ -396,7 +413,8 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         Raises:
             RedactionUnavailableError: when redaction is required and the
                 Presidio analyzer is unavailable under a fail-closed posture,
-                or the text met a time limit (``RedactionLimitReached``).
+                or the text met a time limit (``RedactionLimitReached``) or
+                waited too long to be read.
         """
         if not text or not isinstance(text, str):
             return text
@@ -449,8 +467,8 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         by its own keys. No such value enters a registry.
 
         A key that says only `key` (`unseal_key`, `deploy_key`) names one when
-        the value reads as a random token (``values.opaque``): in a text it is
-        read by no rule, and here it was always hidden.
+        the value reads as a random token (``values.opaque``). In a text it
+        names none.
         """
         if isinstance(value, list) and key_info(key) is not None:
             return [self._sanitize_under(key, item) for item in value]

@@ -117,11 +117,11 @@ _KEYSEP_AFTER_MARK = re.compile(
 )
 #: A separator right after a written mark: the mark ends a key (S-L2).
 _MARK_SEP = re.compile(KEYSEP.pattern[KEYSEP.pattern.index("[ \\t]*+(?P<sep>") :])
-#: A log line's label with a key glued after it (`[web1]password=x`): no
-#: subscript (`x[0]`), which stands after a word.
-_LABELLED = re.compile(
-    rf"(?<![{_KEY_CHARS})\]\"'])\[[^\s\[\]\"']{{1,64}}+\](?=[A-Za-z_])"
-)
+#: The end of a label with a key glued after it (`[pid 7]password=x`), and the
+#: label, or the run of them, that ends there.
+_LABELLED = re.compile(r"\](?=[A-Za-z_])")
+_LABELS = re.compile(r"(?:\[[^\[\]\n]{0,64}+\])++\Z")
+_LABELS_AT_MOST = 200
 #: ``KEYSEP`` and the blanks after the separator: where the value starts.
 _KEYSEP_VALUE = re.compile(KEYSEP.pattern + r"[ \t]*+")
 #: What stands before a flag an argument parser complains about.
@@ -1603,7 +1603,10 @@ class Lines:
                     continue
                 after_mark += (labelled := self._key_after(m.end(), b))
                 if labelled:  # the label goes with its key
-                    self._labels[m.end()] = m.start()
+                    at = _LABELS.search(
+                        text, max(a, m.end() - _LABELS_AT_MOST), m.end()
+                    )
+                    self._labels[m.end()] = at.start() if at else m.end()
         if self.edges:
             after_mark += self._after_edges(a, b)
         if after_mark or nested:

@@ -163,7 +163,8 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
   REDACTION_LIMIT` and no `Retry-After`; nothing was sent to the AI provider
   and nothing was saved. The remedy is a smaller message. The limit is reached
   by text of several megabytes, or built to be slow to read. A 422 is already
-  this route's answer to a message it cannot take.
+  this route's answer to a message it cannot take. The document conversion
+  route answers the same for a document.
 * `POST /knowledge/documents` and `PUT /knowledge/documents/{document_id}`: a
   `title` over 512 characters is a **422** before anything is written. It was
   cut to 512 without a word. No first-party form sends one.

@@ -36,9 +36,12 @@ WINDOW_CHARS = 1_200_000
 MARGIN_CHARS = 1_056_768
 #: The limits that withhold a text whole; past the ``"cap"``, only the records
 #: after it are.
-WHOLE = frozenset({"deadline", "turn"})
+#: ``"busy"`` says nothing of the text: the wait for a slot took the time.
+WHOLE = frozenset({"deadline", "turn", "busy"})
 #: Every limit a reading can meet.
-LIMITS = ("cap", "deadline", "turn")
+LIMITS = ("cap", "deadline", "turn", "busy")
+#: A turn that waited this long for slots met the ``"turn"`` limit for that.
+_WAITED_SECONDS = 1.0
 
 
 class _Allowance:
@@ -46,11 +49,16 @@ class _Allowance:
 
     def __init__(self, seconds: float) -> None:
         self.left = seconds
+        self.waited = 0.0
+        #: A task started in the turn holds this still when the turn is over,
+        #: and is held to nothing then.
+        self.over = False
         self._lock = threading.Lock()
 
-    def spend(self, seconds: float) -> None:
+    def spend(self, seconds: float, waited: float) -> None:
         with self._lock:
             self.left = max(0.0, self.left - seconds)
+            self.waited += waited
 
 
 _ALLOWANCE: ContextVar[Optional[_Allowance]] = ContextVar(
@@ -61,10 +69,12 @@ _ALLOWANCE: ContextVar[Optional[_Allowance]] = ContextVar(
 @contextmanager
 def turn_allowance(seconds: float = TURN_SECONDS) -> Iterator[None]:
     """Hold the readings inside to ``seconds`` in all."""
-    token = _ALLOWANCE.set(_Allowance(seconds))
+    allowance = _Allowance(seconds)
+    token = _ALLOWANCE.set(allowance)
     try:
         yield
     finally:
+        allowance.over = True
         _ALLOWANCE.reset(token)
 
 
@@ -74,15 +84,19 @@ def read(
     """``engine.read`` within the call's limit and the turn's. ``slots``: read
     only while holding one. The wait for it is the turn's time too, and no
     longer than what the turn has left (outside a turn, than a call's limit);
-    past that nothing is read, and the limit is the ``"turn"``'s."""
+    past that nothing is read, and the limit is ``"busy"``."""
     allowance = _ALLOWANCE.get()
+    if allowance is not None and allowance.over:
+        allowance = None
     left = DEADLINE_SECONDS if allowance is None else allowance.left
-    started = time.monotonic()
+    started, waited = time.monotonic(), 0.0
     try:
         if slots is not None:
-            if not slots.acquire(timeout=left):
-                return Reading([], "turn")
-            left = max(0.0, left - (time.monotonic() - started))
+            got = slots.acquire(timeout=left)
+            waited = time.monotonic() - started
+            if not got:
+                return Reading([], "busy")
+            left = max(0.0, left - waited)
         try:
             due = time.thread_time() + min(DEADLINE_SECONDS, left)
             found = engine.read(text, deadline=due, network=network)
@@ -91,9 +105,10 @@ def read(
                 slots.release()
     finally:
         if allowance is not None:
-            allowance.spend(time.monotonic() - started)
+            allowance.spend(time.monotonic() - started, waited)
     if found.limit == "deadline" and allowance and left < DEADLINE_SECONDS:
-        return Reading(found.spans, "turn")
+        late = allowance.waited >= _WAITED_SECONDS
+        return Reading(found.spans, "busy" if late else "turn")
     return found
 
 

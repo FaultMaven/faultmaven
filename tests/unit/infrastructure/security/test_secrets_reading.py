@@ -1,6 +1,7 @@
 """How a consumer reads for secrets (``secrets.reading``): the limits, what a
 document leaves as text, and the splice."""
 
+import contextvars
 import threading
 import time
 
@@ -80,12 +81,12 @@ def test_time_a_thread_only_waits_is_not_its_call_s(monkeypatch):
     assert reading.read(LOG).limit is None
 
 
-def test_a_wait_for_a_slot_is_the_turn_s_time_and_has_its_limit():
+def test_a_wait_for_a_slot_is_the_turn_s_time_and_no_fault_of_the_text():
     slots = threading.BoundedSemaphore(1)
     with slots, reading.turn_allowance(0.05):
         found = reading.read(LOG, slots=slots)
         assert reading._ALLOWANCE.get().left == 0
-    assert found == reading.Reading([], "turn")
+    assert found == reading.Reading([], "busy")
     assert reading.read(LOG, slots=slots).limit is None
     assert slots.acquire(blocking=False)  # given back
 
@@ -94,7 +95,21 @@ def test_outside_a_turn_a_wait_has_the_call_s_limit(monkeypatch):
     monkeypatch.setattr(reading, "DEADLINE_SECONDS", 0.05)
     slots = threading.BoundedSemaphore(1)
     with slots:
-        assert reading.read(LOG, slots=slots).limit == "turn"
+        assert reading.read(LOG, slots=slots).limit == "busy"
+
+
+@pytest.mark.parametrize("waited, limit", [(0.0, "turn"), (40.0, "busy")])
+def test_a_turn_that_mostly_waited_does_not_blame_its_text(waited, limit):
+    with reading.turn_allowance(0.001):
+        reading._ALLOWANCE.get().waited = waited
+        assert reading.read(LOG).limit == limit
+
+
+def test_a_task_outlives_its_turn_and_the_turn_s_limit():
+    with reading.turn_allowance(0.001):
+        task = contextvars.copy_context()
+        assert task.run(reading.read, LOG).limit == "turn"
+    assert task.run(reading.read, LOG).limit is None
 
 
 def test_splice_writes_a_mark_for_each_span():

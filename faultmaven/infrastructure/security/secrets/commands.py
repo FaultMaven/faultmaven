@@ -7,7 +7,8 @@ words: ``Shell`` lexes a line, ``Lines._lists`` and ``structure._Walker`` give
 it the elements of a list (``["mysql", "-pX"]``).
 
 - A client is a word's basename, lower case (any case with ``.exe``), quoted
-  or not, or the value of a ``NAME=``; never a word it is only a part of
+  or not, or the value of a ``NAME=``, whatever sign is glued before it
+  (`f"mysql`, `$(mysql`, `~#mysql`); never a word it is only a part of
   (``root@mysql``, ``--name=mysql``, ``mysql-client``, ``image:mysql``). It is
   read wherever it stands, prose included, and its flags until the command
   ends or another client follows.
@@ -128,12 +129,16 @@ _NAMED = TRIGGERS + ("htpasswd", "sshpass")
 _NAMES = "|".join([_MYSQL.pattern, "stats auth", *map(re.escape, CLIENTS)])
 #: Past a key block's last line, a mark on the next pass: a word starts there.
 _PAST_BLOCK = "(?<=-----)"
+#: Past a line break a log or a JSON string writes as text (`\\nmysql -pX`).
+_PAST_BREAK = r"(?<=\\[nrt])"
 #: A client's name as a whole word, in a lower-cased line.
 _CLIENT = re.compile(
-    rf"(?:(?<![A-Za-z_.\-])|{_PAST_BLOCK})(?!vault)(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])"
+    rf"(?:(?<![A-Za-z_.\-])|{_PAST_BLOCK}|{_PAST_BREAK})(?!vault)(?:{_NAMES})(?:\.exe)?(?![\w./:@\-])"
 )
 #: The same with what follows not asked: a mark may stand there (``spots``).
-_CLIENT_START = re.compile(rf"(?:(?<![A-Za-z_.\-])|{_PAST_BLOCK})(?:{_NAMES})")
+_CLIENT_START = re.compile(
+    rf"(?:(?<![A-Za-z_.\-])|{_PAST_BLOCK}|{_PAST_BREAK})(?:{_NAMES})"
+)
 _BRACED = re.compile(rf"\{{(?:{_NAMES})(?:\.exe)?[ \t]")
 #: What a client's line holds when it gives a secret, by how its name starts
 #: (lower-cased): its own flag, alone or in a cluster, or a subcommand.
@@ -644,8 +649,11 @@ class Judge:
             if w._at[k] not in w.shaped or not _HAS_WORD.search(content, k, j):
                 return None
         info = self.info if how == SAID else None
+        given = content[i:j]
+        if given.startswith("$") and "[" not in given:
+            given = given.rstrip("]")  # `[mysql, -p$(cat /x)]`: the list's
         if values.exempt(
-            content[i:j],
+            given,
             stored=info is not None and info.stored,
             look=info.look if info is not None else "",
         ):
@@ -735,7 +743,7 @@ class Judge:
         if not name and (_LEADING.fullmatch(lead) or lead.endswith(":")):
             return True
         if _ASSIGN.match(lead) is not None:
-            return not name
+            return not name and _GLUED_FLAG.search(lead) is None
         if self.known is None:
             self.known = starts_command(w)
         if lead in _BEFORE:
@@ -817,10 +825,14 @@ class Judge:
 
     def _name(self, w: Word, lead: str) -> str:
         """The client or registry tool ``w`` names, else ""."""
-        if len(w.pieces) > 1 and (w.pieces[-2][1] >= 0 or w.pieces[-1][1] < 0):
-            return ""  # a part of a word, or a word a mark is in
-        if len(w.pieces) > 1:  # `[10.0.0.5]mysql`
-            lead = self._after(w)
+        if len(w.pieces) > 1:
+            (_, before), (a, b) = w.pieces[-2:]
+            if b < 0:
+                return ""  # a word a mark is in
+            if before >= 0:  # a cut `{"cmd":"mysql`; else a part of a word
+                last = w.text[a:b]
+                return client_name(last) if _GLUED.match(last).end() else ""
+            lead = self._after(w)  # `[10.0.0.5]mysql`
         m = _ASSIGN.match(lead)
         if m is not None:
             lead = lead[m.end() :]
@@ -852,6 +864,15 @@ class Judge:
         return out
 
 
+#: Up to a word's last character that no name holds, nor a word a name is a part
+#: of (`root@mysql`, `image:mysql`, `--name=mysql`).
+_GLUED = re.compile(r"(?:.*[^\w.\-@:=\0])?+", re.DOTALL)
+
+
+#: A flag glued to what a log writes before a list of them (`args=[--password`).
+_GLUED_FLAG = re.compile(r"[=\[(]--[A-Za-z][\w\-]*+\Z")
+
+
 def _paired(word: str) -> bool:
     """Whether ``word`` is a pair of a secret's key and its value, or that key
     and its `:`: the pair is read, not the word (`--token PASSWORD=x`)."""
@@ -862,12 +883,18 @@ def _paired(word: str) -> bool:
 
 def client_name(word: str) -> str:
     """The client ``word`` runs, by its basename, else ""."""
-    word = word.lstrip("@(!`{").rstrip("\"'")
+    word = word.lstrip("@").rstrip("\"',")
     if len(word) > 256:
         return ""
-    # Its path aside, and what a log, a CSV line or a tag glues before it
-    # (`bob,mysql`, `[web1]mysql`, `<code>mysql`).
-    base = word[max([word.rfind(c) for c in "/\\,]>"]) + 1 :]
+    # What is glued before it is no part of it: a path, a prompt, a label, an
+    # f-string's opening, an open `$(` (`f"mysql`, `x=$(mysql`, `~#mysql`).
+    base = word[_GLUED.match(word).end() :]  # type: ignore[union-attr]
+    if base[:1] in ("n", "r", "t") and word.endswith("\\" + base):
+        return client_name(base[1:]) or _named(base)  # `\nmysql`
+    return _named(base)
+
+
+def _named(base: str) -> str:
     if base[-4:].lower() == ".exe":
         base = base[:-4].lower()
     if _MYSQL.fullmatch(base.lower()):
@@ -1255,6 +1282,7 @@ class Shell:
             w.add(at, at + 1)
             at += 1
         w.end = at
+        w._lead = None  # asked for above, of a part of the word
 
     def _closes(self, quote: str, at: int, end: int, shell: bool) -> Optional[int]:
         """Where the ``quote`` opened before ``at`` closes, by ``end``. The

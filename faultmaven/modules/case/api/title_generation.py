@@ -816,7 +816,7 @@ async def _passes_disclosure_gate(
         raise _gate_unavailable("candidate", "no_sanitizer", len(candidate))
     try:
         detected = await in_redaction_pool(
-            sanitizer.sanitize_text_with_registry, candidate, {}
+            sanitizer.sanitize_text_with_registry, candidate, {}, reads=candidate
         )
     except Exception as e:  # fail closed on ANY failure
         raise _gate_unavailable("candidate", type(e).__name__, len(candidate)) from None
