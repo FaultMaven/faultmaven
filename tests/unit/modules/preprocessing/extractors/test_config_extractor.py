@@ -206,14 +206,11 @@ client = {{
         assert "restart" in result.file_extract
 
     @pytest.mark.parametrize("line", ["password: !!bool yes", "a: !!bool maybe"])
-    def test_a_boolean_yaml_refuses_falls_to_the_next_parser(self, extractor, line):
+    def test_a_boolean_yaml_refuses_is_not_parsed(self, extractor, line):
         """PyYAML raises ``KeyError`` for a ``!!bool`` that is no boolean word,
         a stand-in included."""
         result = extractor.extract(f"{line}\nport: 1\n")
-        assert (
-            "port" in result.file_extract
-            and "redacted_" not in result.file_extract.lower()
-        )
+        assert result.file_meta["unparsed"] and result.file_extract == ""
 
     def test_nesting_at_limit_parses(self, extractor):
         """Nesting up to the limit still parses structurally."""
