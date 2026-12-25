@@ -215,6 +215,14 @@ _ISSUED = re.compile(
     r"(?<!\S)(?=\S*[0-9])(?=\S*[A-Za-z])\S{6,}|(?<!\S)[A-Za-z+/=_\-]*+(?<=\S{16})"
     r"|(?<!\S)[0-9]{6,}+(?![\w:/-])"
 )
+#: How a message opens: a word as it is written in a sentence, an error's
+#: name (`invalid_grant`), or a short number.
+#: `XkqPzTmWvBnR`, `Tr!ub@dor&x` and `48213` are none.
+_OPENING = re.compile(
+    r"[\"'`(]?(?:[A-Za-z][a-z]*+(?:['\-][A-Za-z]?[a-z]*+)*+|[A-Z]{2,6}|[0-9]{1,3}"
+    r"|[a-z]++(?:_[a-z]++)++)"
+    r"[\"'`.,;:!?)]*+(?=\s)"
+)
 
 
 def message(value: str, info: Key) -> bool:
@@ -228,6 +236,7 @@ def message(value: str, info: Key) -> bool:
     return (
         value.count(" ") >= 4
         and len(_SMALL.findall(value)) >= 2
+        and _OPENING.match(value) is not None
         and _ISSUED.search(value) is None
     )
 
@@ -404,22 +413,40 @@ NOT_ISSUED = re.compile(
 
 #: What a value must look like under a key that says only half (``Key.look``).
 _WHEN = re.compile(
-    r"[0-9]{1,4}[-/.][0-9]{1,2}[-/.][0-9]{1,4}(?:[T ].*)?|[0-9:.,/-]*+[:/][0-9:.,/-]*+"
+    r"[0-9]{1,4}[-/.][0-9]{1,2}[-/.][0-9]{1,4}(?:[T ].*)?|[0-9]{1,2}[:/][0-9:.,/-]*+"
 )
+
+
+_CAPITAL = re.compile(r"[a-z][A-Z]")
+_CAMEL = re.compile(r"[a-z]*+(?:[A-Z]++[a-z]{2,}+)++")  # `GitHubActions`
+_SIGNED = re.compile(r"\w++[!@#$%^&*+~?=]++\w.*")
+
+
+def _unwordly(word: str) -> bool:
+    """Whether ``word`` has capitals or a sign inside it, as no word is written."""
+    if _SIGNED.fullmatch(word) is not None:
+        return True
+    return len(_CAPITAL.findall(word)) >= 2 and _CAMEL.fullmatch(word) is None
 
 
 def handed(value: str) -> bool:
     """Whether ``value`` opens with a word that can be a password or a token: one
-    of six characters with a digit in it, and no date, time or name; or one in
-    quotes, four letters or more that say no state (`is: "Blueberry"`)."""
+    of six characters with a digit in it, or capitals or signs inside it, and no
+    date, time or name; or one in quotes, four letters or more that say no state
+    (`is: "Blueberry"`)."""
     said = value.split(" ", 1)[0].rstrip(".,;:!?)")
     word = unquoted(said)
+    if word[:1] in "\u201c\u2018" and word[-1:] in "\u201d\u2019":
+        word = word[1:-1]
     if word != said and len(word) >= 4:
         return not (
             STANDS.fullmatch(word)
             or _NO_PASSWORD.fullmatch(word)
             or _WHEN.fullmatch(word)
         )
+    if len(word) >= 6 and not _NO_PASSWORD.fullmatch(word):
+        if _unwordly(word):
+            return True
     return dated(value)
 
 

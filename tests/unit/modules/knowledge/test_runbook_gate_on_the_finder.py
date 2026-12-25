@@ -121,6 +121,17 @@ def test_what_names_a_place_is_a_warning(line):
     assert _verdict(line) == "warned"
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Bearer eyJhbGciOiJIUzI1NiJ9.<payload>.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV",
+        "Basic eyJ1c2VyIjoiYWRtaW4iLCJwdyI6Ilhr.<x>",
+    ],
+)
+def test_a_header_with_a_placeholder_part_is_refused(header):
+    assert _verdict(f"Authorization: {header}") == "refused"
+
+
 @pytest.mark.parametrize("value", ["prod/hunter", "valid", "unknown", "write"])
 @pytest.mark.parametrize("key", ["secret", "client_secret", "API_TOKEN", "api-key"])
 def test_a_quoted_assignment_is_a_credential_whatever_its_letters(key, value):

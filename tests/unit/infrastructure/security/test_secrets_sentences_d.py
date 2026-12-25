@@ -123,6 +123,34 @@ def test_quotes_make_no_password_of_a_state_a_file_or_a_user():
     assert _read('{"a": 1, "password_last_changed_by": "jsmith"}') == []
 
 
+@pytest.mark.parametrize(
+    "value", ["XkqPzTmWvBnR", "Tr!ub@dor&x", "k9$Qz", "48213", "abcDEFghi.jklMNOpqr"]
+)
+def test_a_message_opens_with_a_word(value):
+    for tail in (" for the app in this tenant and the other", " is the one in the env"):
+        assert _read(f"client_secret: {value}{tail}")[0].startswith(value)
+    lead = "client_secret: the value was not found in the"
+    assert _read(f"{lead} vault for this app") == []
+
+
+@pytest.mark.parametrize(
+    "value", ["XkqqpqzT-aBc", "Tr!ub@dor&x", "\u201cBlueberry\u201d"]
+)
+def test_a_long_lead_in_hands_over_what_is_no_word(value):
+    lead = "The root password for the new database server in eu is"
+    assert _read(f"{lead}: {value}") == [value]
+
+
+def test_a_long_lead_in_hands_over_no_product_name():
+    lead = "The root password for the new database server in eu is in"
+    for value in ("GitHubActions", "PostgreSQL", "the AwsSecretsManager"):
+        assert _read(f"{lead}: {value}") == []
+
+
+def test_a_time_after_a_last_key_is_none():
+    assert _read("password last changed: 12:30:45") == []
+
+
 def test_a_long_sentence_hands_over_no_word_and_no_date():
     for value in ("the wiki, the runbook", "nowhere", "04/09/2026 21:14:07", "3"):
         assert _read(f"a static password is in at least four places: {value}") == []

@@ -669,7 +669,11 @@ def _span_is_real(content: str, span: engine.Span) -> bool:
     password of letters only, or a passphrase, is so a warning."""
     if span.type == "PRIVATE_KEY":
         return _key_is_real(content, span)
-    if span.type == "JWT_TOKEN" or content.startswith("eyJ", span.start):
+    if span.type == "JWT_TOKEN" or (
+        # Under a key; never in a header, whose token may be opaque.
+        span.type == "TOKEN"
+        and content.startswith("eyJ", span.start)
+    ):
         # A ``<payload>`` or ``<signature>`` part is an illustration.
         end = _JWT_TAIL_RE.match(content, span.end).end()
         parts = content[span.start : end].split(".")[:3]
