@@ -17,6 +17,8 @@ through here too. A caller counts the limit it met (``redaction_limits``).
 
 from __future__ import annotations
 
+import heapq
+import itertools
 import threading
 import time
 from contextlib import contextmanager
@@ -61,6 +63,37 @@ class _Allowance:
             self.waited += waited
 
 
+class Slot:
+    """One reading at a time, and next the shortest text that waits: a text can
+    cost a hundred times what another of ordinary size does, so whoever sends
+    slow ones over and over holds up each ordinary one by a single reading."""
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._taken = False
+        self._waiting: list[tuple[int, int]] = []
+        self._order = itertools.count()
+
+    def acquire(self, size: int, timeout: float) -> bool:
+        """Take it for a text of ``size`` characters, within ``timeout``."""
+        with self._changed:
+            own = (size, next(self._order))
+            heapq.heappush(self._waiting, own)
+            got = self._changed.wait_for(
+                lambda: not self._taken and self._waiting[0] == own, timeout
+            )
+            self._waiting.remove(own)
+            heapq.heapify(self._waiting)
+            self._taken = self._taken or got
+            self._changed.notify_all()
+            return got
+
+    def release(self) -> None:
+        with self._changed:
+            self._taken = False
+            self._changed.notify_all()
+
+
 _ALLOWANCE: ContextVar[Optional[_Allowance]] = ContextVar(
     "redaction_allowance", default=None
 )
@@ -78,11 +111,9 @@ def turn_allowance(seconds: float = TURN_SECONDS) -> Iterator[None]:
         _ALLOWANCE.reset(token)
 
 
-def read(
-    text: str, *, network: bool = True, slots: Optional[threading.Semaphore] = None
-) -> Reading:
-    """``engine.read`` within the call's limit and the turn's. ``slots``: read
-    only while holding one. The wait for it is the turn's time too, and no
+def read(text: str, *, network: bool = True, slot: Optional[Slot] = None) -> Reading:
+    """``engine.read`` within the call's limit and the turn's. ``slot``: read
+    only while holding it. The wait for it is the turn's time too, and no
     longer than what the turn has left (outside a turn, than a call's limit);
     past that nothing is read, and the limit is ``"busy"``."""
     allowance = _ALLOWANCE.get()
@@ -91,8 +122,8 @@ def read(
     left = DEADLINE_SECONDS if allowance is None else allowance.left
     started, waited = time.monotonic(), 0.0
     try:
-        if slots is not None:
-            got = slots.acquire(timeout=left)
+        if slot is not None:
+            got = slot.acquire(len(text), left)
             waited = time.monotonic() - started
             if not got:
                 return Reading([], "busy")
@@ -101,8 +132,8 @@ def read(
             due = time.thread_time() + min(DEADLINE_SECONDS, left)
             found = engine.read(text, deadline=due, network=network)
         finally:
-            if slots is not None:
-                slots.release()
+            if slot is not None:
+                slot.release()
     finally:
         if allowance is not None:
             allowance.spend(time.monotonic() - started, waited)

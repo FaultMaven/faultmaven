@@ -29,7 +29,6 @@ import asyncio
 import contextvars
 import hashlib
 import hmac
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
@@ -58,8 +57,8 @@ _LONG_POOL = ThreadPoolExecutor(8, thread_name_prefix="redaction-long")
 #: hold up only one another. The readers share one interpreter lock: more of
 #: them finish no sooner, and each more slows the event loop (eight at once held
 #: a step of it 540 ms at p99, two 101 ms).
-_READING = threading.BoundedSemaphore(1)
-_READING_HUGE = threading.BoundedSemaphore(1)
+_READING = reading.Slot()
+_READING_HUGE = reading.Slot()
 #: A text no longer than this is read without a slot.
 _SHORT_CHARS = 20_000
 _HUGE_CHARS = 200_000
@@ -369,9 +368,9 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         if keep is not None:
             keep = min(keep, reading.head(text))
         read = text if keep is None else text[: reading.WINDOW_CHARS]
-        slots = _READING_HUGE if len(read) > _HUGE_CHARS else _READING
-        slots = slots if len(read) > _SHORT_CHARS else None
-        found = reading.read(read, slots=slots)
+        slot = _READING_HUGE if len(read) > _HUGE_CHARS else _READING
+        slot = slot if len(read) > _SHORT_CHARS else None
+        found = reading.read(read, slot=slot)
         if found.limit is not None:
             count_limit("sanitizer", found.limit)
             self.logger.warning(

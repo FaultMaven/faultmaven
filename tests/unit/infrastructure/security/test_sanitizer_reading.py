@@ -167,35 +167,38 @@ async def test_two_long_texts_are_read_at_once_and_one_of_them_very_long(monkeyp
     assert most == {"long": 1, "huge": 1}
 
 
-@pytest.mark.parametrize("slot", ["_READING", "_READING_HUGE"])
-async def test_a_text_waits_for_none_longer(monkeypatch, slot):
-    """Eight texts that wait for a slot hold every thread they have, those
-    whose caller does not say what they read among them."""
-    none_free = threading.BoundedSemaphore(1)
-    monkeypatch.setattr(redaction, slot, none_free)
-    long = "x " * (20_000 if slot == "_READING" else 110_000)
-    with none_free:
-        waiting = [
-            asyncio.ensure_future(
-                SANITIZER.asanitize({"messages": [long]})
-                if i % 2
-                else redaction.in_redaction_pool(partial(SANITIZER.sanitize, long))
-            )
-            for i in range(8)
-        ]
-        await asyncio.sleep(0.05)
-        got = await asyncio.wait_for(SANITIZER.asanitize("password=hunter2x9"), 10)
-        assert "hunter2x9" not in got
-        if slot == "_READING_HUGE":  # nor does an ordinary long one
-            await asyncio.to_thread(SANITIZER.sanitize, "x " * 20_000)
-        assert not any(task.done() for task in waiting)
+@pytest.mark.parametrize("name", ["_READING", "_READING_HUGE"])
+async def test_a_text_waits_for_none_longer(monkeypatch, name):
+    """Texts that wait for a slot hold every thread they have, those whose
+    caller does not say what they read among them."""
+    slot = reading.Slot()
+    monkeypatch.setattr(redaction, name, slot)
+    long = "x " * (20_000 if name == "_READING" else 110_000)
+    assert slot.acquire(1, 0)
+    unsaid = partial(SANITIZER.sanitize, long)
+    waiting = [
+        asyncio.ensure_future(call)
+        for _ in range(8)
+        for call in (
+            redaction.in_redaction_pool(unsaid),
+            SANITIZER.asanitize({"messages": [long]}),
+        )
+    ]
+    await asyncio.sleep(0.05)
+    got = await asyncio.wait_for(SANITIZER.asanitize("password=hunter2x9"), 10)
+    assert "hunter2x9" not in got
+    if name == "_READING_HUGE":  # nor does an ordinary long one
+        await asyncio.to_thread(SANITIZER.sanitize, "x " * 20_000)
+    assert not any(task.done() for task in waiting)
+    slot.release()
     await asyncio.gather(*waiting)
 
 
 def test_a_text_that_waited_too_long_is_withheld_and_can_be_sent_again(monkeypatch):
-    none_free = threading.BoundedSemaphore(1)
-    monkeypatch.setattr(redaction, "_READING", none_free)
-    with none_free, reading.turn_allowance(0.01):
+    slot = reading.Slot()
+    monkeypatch.setattr(redaction, "_READING", slot)
+    assert slot.acquire(1, 0)
+    with reading.turn_allowance(0.01):
         with pytest.raises(redaction.RedactionUnavailableError) as raised:
             SANITIZER.sanitize("password=hunter2x9 " * 2_000)
     assert not isinstance(raised.value, redaction.RedactionLimitReached)

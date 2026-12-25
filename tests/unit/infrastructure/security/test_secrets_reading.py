@@ -82,20 +82,43 @@ def test_time_a_thread_only_waits_is_not_its_call_s(monkeypatch):
 
 
 def test_a_wait_for_a_slot_is_the_turn_s_time_and_no_fault_of_the_text():
-    slots = threading.BoundedSemaphore(1)
-    with slots, reading.turn_allowance(0.05):
-        found = reading.read(LOG, slots=slots)
+    slot = reading.Slot()
+    assert slot.acquire(1, 0)
+    with reading.turn_allowance(0.05):
+        found = reading.read(LOG, slot=slot)
         assert reading._ALLOWANCE.get().left == 0
     assert found == reading.Reading([], "busy")
-    assert reading.read(LOG, slots=slots).limit is None
-    assert slots.acquire(blocking=False)  # given back
+    slot.release()
+    assert reading.read(LOG, slot=slot).limit is None
+    assert slot.acquire(1, 0)  # given back
+
+
+def test_the_shortest_text_that_waits_is_read_next():
+    slot, order = reading.Slot(), []
+
+    def wait(size):
+        assert slot.acquire(size, 30)
+        order.append(size)
+        slot.release()
+
+    assert slot.acquire(1, 0)
+    waiting = [threading.Thread(target=wait, args=(n,)) for n in (90, 30, 60, 10)]
+    for thread in waiting:
+        thread.start()
+    while len(slot._waiting) < 4:
+        time.sleep(0.001)
+    assert not slot.acquire(5, 0)  # one that gives up leaves the others theirs
+    slot.release()
+    for thread in waiting:
+        thread.join(30)
+    assert order == [10, 30, 60, 90]
 
 
 def test_outside_a_turn_a_wait_has_the_call_s_limit(monkeypatch):
     monkeypatch.setattr(reading, "DEADLINE_SECONDS", 0.05)
-    slots = threading.BoundedSemaphore(1)
-    with slots:
-        assert reading.read(LOG, slots=slots).limit == "busy"
+    slot = reading.Slot()
+    assert slot.acquire(1, 0)
+    assert reading.read(LOG, slot=slot).limit == "busy"
 
 
 @pytest.mark.parametrize("waited, limit", [(0.0, "turn"), (40.0, "busy")])

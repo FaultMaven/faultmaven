@@ -302,8 +302,9 @@ def redaction_limits_status() -> FeatureStatus:
         config_hint=(
             "Counts of the replica that served this request. `cap` withholds "
             "the records past a text's cap; `deadline` and `turn` a whole "
-            "text, which refuses the message or document it was in. No "
-            "variable moves a limit: send smaller texts."
+            "text, which refuses the message or document it was in; `busy` a "
+            "text that waited too long for others to be read. No variable "
+            "moves a limit: send smaller texts."
         ),
     )
 
