@@ -381,6 +381,7 @@ NOT_ISSUED = re.compile(
 LOOKS = {
     "": None,
     "opaque": opaque,
+    "code": lambda v: opaque(v) or _GROUPED.fullmatch(v) is not None,
     "basic": user_and_password,
     "word": lambda v: " " not in v,
 }

@@ -762,6 +762,8 @@
 {"kind": "value", "key": "recovery_key", "value": "hunter2", "sql": false, "query": false, "secret": false, "form": "half", "why": "D: and only then", "tag": null}
 {"kind": "value", "key": "deploy_key", "value": "Zk9vQ2xw7RmT4pLsZk9vQ2xw", "sql": false, "query": false, "secret": true, "form": "half", "why": "D: `deploy key` is a credential when its value is opaque", "tag": null}
 {"kind": "value", "key": "deploy_key", "value": "hunter2", "sql": false, "query": false, "secret": false, "form": "half", "why": "D: and only then", "tag": null}
+{"kind": "value", "key": "recovery_key", "value": "RPXO-1882-XR2P-99AB", "sql": false, "query": false, "secret": true, "form": "half", "why": "D: a recovery key is read out in groups", "tag": null}
+{"kind": "value", "key": "license_key", "value": "RPXO-1882-XR2P-99AB", "sql": false, "query": false, "secret": false, "form": "half", "why": "D: a license's is none", "tag": null}
 {"kind": "value", "key": "deploy_key", "value": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKf0sample deploy@ci", "sql": false, "query": false, "secret": false, "form": "public", "why": "D: a public key", "tag": null}
 {"kind": "value", "key": "password", "value": "{{ with secret \"db/app\" }}{{ .Data.password }}{{ end }}", "sql": false, "query": false, "secret": false, "form": "block", "why": "D: a template's block", "tag": null}
 {"kind": "value", "key": "password", "value": "< hidden >", "sql": false, "query": false, "secret": false, "form": "bracketed", "why": "D: the tool's blanks inside the brackets", "tag": null}

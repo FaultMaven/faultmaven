@@ -105,6 +105,8 @@ QUALIFIERS = frozenset("""
     account storage shared hmac subscription preshared
     unseal recovery deploy
     """.split())
+#: Those whose key is written as a code read out in groups, too.
+_READ_OUT = frozenset(("unseal", "recovery", "deploy"))
 #: Glued spellings of a pair, read as the pair: main's whole tokens.
 GLUED_PAIRS: dict[str, str] = {
     "apikey": "API_KEY",
@@ -435,7 +437,7 @@ def _key_info(key: str, query: bool) -> Key | None:
                 "word"
                 if word in FOREIGN
                 else (
-                    "opaque"
+                    ("code" if ws[i - 1] in _READ_OUT else "opaque")
                     if (kind, word) == ("API_KEY", "key") and _half(ws, i)
                     else ""
                 )
