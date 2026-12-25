@@ -374,6 +374,12 @@ def _first_engine_error_code(exc: BaseException) -> Optional[str]:
     return None
 
 
+def is_redaction_limit(exc: BaseException) -> bool:
+    """Redaction withheld a text it could not read in time
+    (``RedactionLimitReached``), so nothing was sent."""
+    return _first_engine_error_code(exc) == REDACTION_LIMIT
+
+
 # Semantic engine error codes (``LLMErrorHandler`` → ``MilestoneEngineError``)
 # that describe a transient LLM-call failure worth retrying: retries were
 # exhausted, the turn's budget for them ran out, the circuit breaker is open,
@@ -500,7 +506,7 @@ def llm_service_error_http_exception(exc: BaseException) -> HTTPException:
 
     # 0b. Redaction withheld the text (``RedactionLimitReached``): nothing was
     #     sent, and the caller's remedy is a smaller message.
-    if _first_engine_error_code(exc) == REDACTION_LIMIT:
+    if is_redaction_limit(exc):
         return _llm_http(422, REDACTION_LIMIT, REDACTION_LIMIT_DETAIL, None)
 
     # 1. Permanent billing / quota exhaustion — 402, no Retry-After. Checked
@@ -1345,7 +1351,8 @@ def global_service_exception_http_exception(exc: BaseException) -> HTTPException
        "billing details" is not told to buy credits.
     2. An LLM failure on the chain (:func:`is_llm_failure`) → the full LLM
        mapping. Here an LLM is known to be involved, so every signal it reads
-       is sound.
+       is sound. A text redaction withheld (:func:`is_redaction_limit`) is
+       read there too → 422 ``REDACTION_LIMIT``.
     3. Anything else → a static 500 ``SERVICE_ERROR`` with no
        ``Retry-After``: a data fault is not transient, and it is not the AI
        provider's.
@@ -1354,7 +1361,7 @@ def global_service_exception_http_exception(exc: BaseException) -> HTTPException
         return model_content_refused_http_exception()
     if is_quota_exhausted_service_error(exc):
         return quota_exhausted_http_exception()
-    if is_llm_failure(exc):
+    if is_redaction_limit(exc) or is_llm_failure(exc):
         return llm_service_error_http_exception(exc)
     return _llm_http(500, "SERVICE_ERROR", SERVICE_ERROR_DETAIL, None)
 

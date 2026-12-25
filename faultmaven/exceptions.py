@@ -396,8 +396,8 @@ TURN_BUDGET_EXHAUSTED = "TURN_BUDGET_EXHAUSTED"
 # analyzer's (#654): nobody was called.
 REDACTION_LIMIT = "REDACTION_LIMIT"
 REDACTION_LIMIT_DETAIL = (
-    "This message is too large or too complex to check for passwords and other "
-    "secrets, so nothing was sent to the AI provider. Send a smaller part of it."
+    "This text is too large or too complex to check for passwords and other "
+    "secrets, so it was not sent to the AI provider. Send a smaller part of it."
 )
 
 

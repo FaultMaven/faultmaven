@@ -1,0 +1,214 @@
+"""``DataSanitizer`` over the single-pass finder: what a long tool result
+keeps, whose time a reading spends, and what is left alone."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import random
+import time
+from pathlib import Path
+
+import pytest
+
+from faultmaven.core.investigation.milestone_engine.generation import (
+    StructuredOutputGenerator,
+)
+from faultmaven.infrastructure.security import redaction
+from faultmaven.infrastructure.security.case_redaction import CaseRedactionContext
+from faultmaven.infrastructure.security.secrets import reading
+from faultmaven.modules.knowledge.domain.services.conversion_service.prompts import (
+    ANALYSIS_SYSTEM_PROMPT,
+    CONVERSION_SYSTEM_PROMPT,
+)
+from tests.unit.architecture import test_model_refusal_propagates_1998 as turns
+from tests.unit.core.investigation.prompts import (
+    test_prompt_tools_are_given_tools_1934 as prompt_matrix,
+)
+from tests.utils import regex_only_sanitizer
+
+pytestmark = [pytest.mark.unit, pytest.mark.security]
+
+SANITIZER = regex_only_sanitizer()
+CUT = StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS
+ORACLES = Path(prompt_matrix.__file__).parent.glob("*_oracle_2811.json")
+
+
+def _context() -> CaseRedactionContext:
+    return CaseRedactionContext(case_id="case_c1", sanitizer=SANITIZER, enabled=True)
+
+
+# --- A tool result longer than what is kept of it ---------------------------
+
+
+def _b64(seed: int, n: int) -> str:
+    return base64.b64encode(random.Random(seed).randbytes(n)).decode()
+
+
+def _k8s(data: dict) -> dict:
+    """Its ``kind`` after its ``data``, as ``kubectl -o json`` writes one."""
+    return {"apiVersion": "v1", "data": data, "kind": "Secret"}
+
+
+_KEYSTORE = {"keystore.jks": _b64(1, 770_000)}
+_MANY = {f"k{i}": _b64(10 + i, 1500) for i in range(130)}
+
+
+def _shown(kept: str, values) -> list[str]:
+    """Pieces of ``values`` still in ``kept``."""
+    return [
+        value[i : i + 40]
+        for value in values
+        for i in range(0, len(value) - 40, 40)
+        if value[i : i + 40] in kept
+    ]
+
+
+@pytest.mark.parametrize(
+    "text, values",
+    [
+        pytest.param(
+            json.dumps({"items": [_k8s(_MANY), _k8s(_KEYSTORE)], "kind": "List"}),
+            [*_MANY.values(), *_KEYSTORE.values()],
+            id="a secret hidden to a few characters, and one whose kind is past the window",
+        ),
+        pytest.param(
+            json.dumps({"password": _b64(2, 195_000), "items": [_k8s(_KEYSTORE)]}),
+            [_b64(2, 195_000), *_KEYSTORE.values()],
+            id="a long password, and a secret whose kind is past the window",
+        ),
+        *(
+            pytest.param(
+                json.dumps(_k8s({"blob": _b64(3, n * 3 // 4)})),
+                [_b64(3, n * 3 // 4)],
+                id=f"kind after {n} characters",
+            )
+            for n in (50_000, 500_000, 1_000_000)
+        ),
+    ],
+)
+async def test_what_a_long_tool_result_keeps_shows_no_secret(text, values):
+    assert _shown(text[:CUT], values), "control: the cut alone shows it"
+    kept, left_out = await StructuredOutputGenerator._redact_tool_result(
+        text, _context()
+    )
+    assert not _shown(kept[:CUT], values)
+    assert left_out == (0 if len(text) <= reading.WINDOW_CHARS else len(text) - 143_232)
+
+
+async def test_a_long_plain_result_keeps_its_start():
+    text = "disk full on node a\n" * 100_000
+    kept, left_out = await StructuredOutputGenerator._redact_tool_result(
+        text, _context()
+    )
+    assert kept == text[: len(kept)] and len(kept) + left_out == len(text)
+    assert len(kept) > CUT
+
+
+# --- Whose time a reading spends --------------------------------------------
+
+
+async def test_a_redaction_thread_s_reading_is_charged_to_its_turn():
+    text = "2026-01-01 INFO db: password=hunter2x9 host=10.0.0.5\n" * 400
+    with reading.turn_allowance(5.0):
+        allowance = reading._ALLOWANCE.get()
+        await SANITIZER.asanitize(text)
+        spent = 5.0 - allowance.left
+        await asyncio.gather(*(_context().asanitize(text) for _ in range(3)))
+    assert spent > 0 and 5.0 - allowance.left > spent
+
+
+async def test_a_turn_s_readings_have_one_allowance(monkeypatch):
+    allowances = []
+    real = reading.read
+
+    def read(text, **kwargs):
+        allowances.append(reading._ALLOWANCE.get())
+        return real(text, **kwargs)
+
+    monkeypatch.setattr(redaction.reading, "read", read)
+    monkeypatch.setattr(turns, "disabled_redaction", lambda case_id: _context())
+    await turns._turn(False, material=True, tool=turns._EVIDENCE_TOOL)
+    assert len(allowances) > 3 and allowances[0] is not None
+    assert len({id(a) for a in allowances}) == 1
+
+
+async def test_the_event_loop_goes_on_beside_a_long_reading():
+    line = "2026-01-01 INFO db pool: password=hunter2x9 took 12ms host=10.0.0.5\n"
+    reading_done = asyncio.ensure_future(SANITIZER.asanitize(line * 6000))
+    steps, longest = 0, 0.0
+    while not reading_done.done():
+        started = time.monotonic()
+        await asyncio.sleep(0.005)
+        steps, longest = steps + 1, max(longest, time.monotonic() - started)
+    assert "hunter2x9" not in reading_done.result()
+    # Held for the whole reading, the loop would have taken one step.
+    assert steps >= 5 and longest < 2.0
+
+
+async def test_no_more_than_two_long_texts_are_read_at_once(monkeypatch):
+    now, most = [0], [0]
+
+    def read(text, **kwargs):
+        now[0] += 1
+        most[0] = max(most[0], now[0])
+        time.sleep(0.05)
+        now[0] -= 1
+        return reading.Reading([], None)
+
+    monkeypatch.setattr(redaction.reading, "read", read)
+    await asyncio.gather(*(SANITIZER.asanitize("x " * 20_000) for _ in range(6)))
+    assert most == [2]
+
+
+# --- What is left alone -----------------------------------------------------
+
+
+@pytest.mark.parametrize("row", sorted(prompt_matrix.ROWS))
+def test_the_prompts_a_turn_sends_hold_nothing_to_redact(row):
+    """A turn's prompt is redacted whole: a rule that read one of our own
+    sentences as a secret would hide it from the model on every turn."""
+    # The cases render one example address, which is hidden as any other.
+    texts = {
+        name: text.replace("10.61.3.99", "ADDRESS")
+        for name, text in prompt_matrix.renders(prompt_matrix.ROWS[row]).items()
+    }
+    assert {n: SANITIZER.sanitize(t) for n, t in texts.items()} == texts
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def test_recorded_prompt_sections_hold_nothing_to_redact():
+    texts = [
+        text for path in ORACLES for text in _strings(json.loads(path.read_text()))
+    ] + [ANALYSIS_SYSTEM_PROMPT, CONVERSION_SYSTEM_PROMPT]
+    assert len(texts) > 400
+    assert [t for t in texts if SANITIZER.sanitize(t) != t] == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "login fails with password=hunter2x9 on the replica at 10.0.0.5",
+        'export TOKEN="q1w2e3r4t5"; curl -u admin:s3cr3tpw https://x.example/',
+        "postgresql://app:Winter2024!x@db.internal:5432/x and Authorization: Bearer "
+        + "a1b2c3d4e5" * 4,
+        json.dumps(_k8s({"password": "aHVudGVyMng5"})),
+        {"password": "hunter2x9", "note": "token=q1w2e3r4t5", "ports": [1, 2]},
+        {"passwords": ["hunter2x9", 90210773], "pass": 12, "env": {"API_KEY": "k9x8"}},
+    ],
+)
+def test_redacting_again_changes_nothing(data):
+    once = SANITIZER.sanitize(data)
+    assert once != data
+    assert SANITIZER.sanitize(once) == once
