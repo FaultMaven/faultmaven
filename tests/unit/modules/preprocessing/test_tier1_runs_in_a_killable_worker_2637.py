@@ -338,9 +338,8 @@ async def test_a_failure_in_the_worker_is_kept_as_the_error(spawned, caplog):
 
 def _call_bound_of(monkeypatch, start: float) -> None:
     """Tier 1's call bound made ``start`` plus 0.3 s: the start's allowance,
-    0.1 s for each transfer and 0.1 s for the work, none for ``prepare``."""
+    0.1 s for each transfer and 0.1 s for the work."""
     monkeypatch.setattr(ps, "TIER1_START_SECONDS", start)
-    monkeypatch.setattr(ps, "TIER1_PREPARE_SECONDS", 0.0)
     monkeypatch.setattr(ps, "TIER1_TRANSFER_BASE_SECONDS", 0.1)
     monkeypatch.setattr(ps, "TIER1_TRANSFER_SECONDS_PER_MB", 0.0)
     monkeypatch.setattr(ps, "TIER1_TIMEOUT_SECONDS", 0.1)

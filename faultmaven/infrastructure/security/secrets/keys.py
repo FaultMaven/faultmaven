@@ -40,10 +40,7 @@ Contract: a reader calls ``key_info`` with key text holding no written mark
 never a key, plan §2.3 rule 1).
 
 Every entry of every list is load-bearing: removing it fails a row of
-``tests/eval/redaction_acceptance/rows/rules.jsonl``. Built beside
-``secret_patterns`` (D12): its ``SECRET_KEY_WORDS`` table, the dict keys'
-procedure and the config extractor's and the gate's keyed checks are
-replaced by this one at stages C-E.
+``tests/eval/redaction_acceptance/rows/rules.jsonl``.
 """
 
 from __future__ import annotations
@@ -183,7 +180,8 @@ NGINX_UPSTREAMS = frozenset({"proxy", "fastcgi", "uwsgi", "scgi", "grpc"})
 #: Descriptors only after a password word (`passwordKey`: the name of the
 #: key holding it); after `token` or `secret` a key is still the secret's.
 PASSWORD_DESCRIPTORS = frozenset({"key", "authentication"})
-#: Keys read only as written: the variables whose value is documented as a
+#: Keys read only as written, a prefix of the user's before one
+#: (`APP_REDIS_AUTH`): the variables whose value is documented as a
 #: password (#3494), though `*_AUTH` names a method (`PG_AUTH=md5`).
 VARIABLES: dict[str, str] = {
     "REDISCLI_AUTH": "PASSWORD",
@@ -244,8 +242,10 @@ class Key:
 
 
 def rebuild() -> None:
-    """Derive the lookups from the lists above, and empty the cache: called
-    once here, and again by anything that changes a list."""
+    """Derive ``key_info``'s lookups from the lists above, and empty its cache:
+    called once here, and by a test that changes a list. The readers' trigger
+    lists are built at import and stay as they are: a word added to a list
+    here, in the source, reaches them."""
     global _TRIGGER, _GLUED, _PAIR_SECONDS
     triggers = set(WORDS) | set(WEAK) | set(GLUED_PAIRS) | {BASIC}
     triggers |= {second for _, second in PAIRS} | {SECRET_ID[0]}
@@ -384,9 +384,10 @@ def key_info(key: object, *, query: bool = False) -> Key | None:
 
 
 def _key_info(key: str, query: bool) -> Key | None:
-    if key in VARIABLES:
-        return Key(VARIABLES[key])
     last, before = _segments(key)
+    for name, kind in VARIABLES.items():
+        if last == name or last.endswith("_" + name):
+            return Key(kind)
     if query:
         ws = words(last)
         if ws and ws[-1] in QUERY and (len(ws) == 1 or ws[:-1] in SIGNERS):

@@ -26,7 +26,6 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
-from faultmaven.infrastructure.security.secret_patterns import json_unescaped
 from faultmaven.infrastructure.security.secrets import engine, marks, values
 from faultmaven.infrastructure.security.secrets.keys import key_info
 from faultmaven.infrastructure.security.secrets.shapes import SHAPES, TOKEN_PREFIX_RE
@@ -595,6 +594,25 @@ def _key_is_real(content: str, span: engine.Span) -> bool:
     )
 
 
+#: A JSON escape, but for half a surrogate pair, which is left as written.
+_JSON_ESCAPE_RE = re.compile(
+    r"\\(?:u(?![dD][89a-fA-F])([0-9a-fA-F]{4})|([\"\\/bfnrt]))"
+)
+_ESCAPED_CHARS = dict(zip('"\\/bfnrt', '"\\/\b\f\n\r\t'))
+
+
+def _unescaped(text: str) -> str:
+    """``text`` with its JSON escapes decoded, up to four levels of them, as
+    deep as the finder reads."""
+    for _level in range(4):
+        if "\\" not in text:
+            break
+        text = _JSON_ESCAPE_RE.sub(
+            lambda m: chr(int(m[1], 16)) if m[1] else _ESCAPED_CHARS[m[2]], text
+        )
+    return text
+
+
 def _token_is_real(value: str, prefix: "re.Pattern[str]") -> Optional[bool]:
     """Whether what follows a provider token's ``prefix`` in ``value`` is its
     secret part, no placeholder; None when ``value`` starts with none. A bare
@@ -619,7 +637,7 @@ def _url_is_real(userinfo: str, http: bool) -> bool:
     token, or its password (its user where the password is GitHub's literal one,
     #3292) is no placeholder,
     and the whole of it no regex that masks one (#3240)."""
-    userinfo = json_unescaped(userinfo)
+    userinfo = _unescaped(userinfo)
     masks = _MASKING_USERINFO_RE.match(userinfo + "@")
     if masks is not None and masks.end() >= len(userinfo):
         return False
@@ -678,14 +696,14 @@ def _span_is_real(content: str, span: engine.Span) -> bool:
         end = _JWT_TAIL_RE.match(content, span.end).end()
         parts = content[span.start : end].split(".")[:3]
         return not any(_is_placeholder(part) for part in parts if part)
-    value = json_unescaped(content[span.start : span.end])
+    value = _unescaped(content[span.start : span.end])
     prefix = TOKEN_PREFIX_RE.match(value)
     if prefix is not None:
         glued = _AFTER_PREFIX_RE if prefix.end() == len(value) else _GLUED_RE
         value += glued.match(content, span.end).group()
     real = _token_is_real(value, TOKEN_PREFIX_RE)
     if real is not None:
-        return real
+        return real or _secret_follows(content, span.end)
     if _is_placeholder(value) or _value_is_placeholder(value):
         return False
     if span.type not in _KEYED_TYPES:
@@ -706,6 +724,29 @@ _REFERENCE_TEXT = (
 _ON = r"[^\s\"',;`@:/\\?&)<{$]{0,99}+"
 _GLUED_RE = re.compile(rf"(?:(?:{_REFERENCE_TEXT}|[$%](?=\w)){_ON}){{0,3}}+")
 _AFTER_PREFIX_RE = re.compile(rf"(?:(?:{_REFERENCE_TEXT}|[$%*\[]){_ON}){{0,3}}+")
+#: A word a `:`, a `@` or an escaped `$` glues to a placeholder token
+#: (``ghp_xxxx:Pr0dPassw0rd``, ``ghp_xxxx\\u0024uperS3cret``).
+_FOLLOWS_RE = re.compile(
+    r"(?:[:@]|\\u00(?:24|3a|40))([^\s\"',;`<>(){}\\]{8,200}+)", re.I
+)
+
+
+def _secret_follows(content: str, end: int) -> bool:
+    """Whether a placeholder token ending at ``end`` has a password glued to it: a
+    word with a digit and letters of both cases (a host's or a zone's name has one),
+    no reference, example or path (#3293)."""
+    found = _FOLLOWS_RE.match(content, end)
+    word = found[1] if found else ""
+    return (
+        re.search(r"[0-9]", word) is not None
+        and re.search(r"[a-z]", word) is not None
+        and re.search(r"[A-Z]", word) is not None
+        and re.search(r"[./]", word) is None
+        and not (_is_placeholder(word) or _value_is_placeholder(word))
+        and not _is_example(word)
+    )
+
+
 #: What was found in a body: where, its type, and whether it is a credential.
 _Finding = Tuple[int, int, str, bool]
 

@@ -21,16 +21,15 @@ The six styles the consumers write, case-sensitive, as written:
 from __future__ import annotations
 
 import bisect
-import itertools
-import operator
 import re
+from typing import Optional
 
 #: The words a case title's scrub writes for a value it cut that is not a
 #: credential type.
 TITLE_MARKS = ("email", "phone", "ip", "url", "path")
 
 #: Every type a mark can carry: each type this package gives a span, each
-#: type the old grammar gave one (text it redacted is still stored), and the
+#: type an earlier version gave one (text it redacted is still stored), and the
 #: default PII entity list (``Settings.entities_to_protect``).
 TYPES = (
     "API_KEY",
@@ -104,36 +103,39 @@ def runs(atoms: list[tuple[int, int]], start: int, end: int) -> list[tuple[int, 
     return out
 
 
-class AtomIndex:
-    """The atoms of a text, indexed so a range's atom-free character count
-    and whether it holds an atom cost a lookup, not a walk."""
+def minus(runs, cover) -> list[tuple[int, int]]:
+    """The parts of the sorted, disjoint ``runs`` that ``cover`` (sorted, disjoint) leaves."""
+    out, i = [], 0
+    for a, b in runs:
+        while i < len(cover) and cover[i][1] <= a:
+            i += 1
+        j, at = i, a
+        while j < len(cover) and cover[j][0] < b:
+            if cover[j][0] > at:
+                out.append((at, cover[j][0]))
+            at = max(at, cover[j][1])
+            j += 1
+        if at < b:
+            out.append((at, b))
+    return out
 
-    __slots__ = ("atoms", "starts", "ends", "sums")
+
+class AtomIndex:
+    """The atoms of a text, indexed so whether a range holds an atom costs a
+    lookup, not a walk."""
+
+    __slots__ = ("atoms", "starts", "ends")
 
     def __init__(self, atoms: list[tuple[int, int]]) -> None:
         self.atoms = atoms
         self.starts = [a for a, _ in atoms]
         self.ends = [b for _, b in atoms]
-        self.sums = list(
-            itertools.accumulate(map(operator.sub, self.ends, self.starts), initial=0)
-        )
 
     def _between(self, start: int, end: int) -> tuple[int, int]:
         """The indices ``[lo, hi)`` of the atoms meeting ``[start, end)``."""
         return bisect.bisect_right(self.ends, start), bisect.bisect_left(
             self.starts, end
         )
-
-    def free(self, start: int, end: int) -> int:
-        """The characters of ``[start, end)`` outside every atom."""
-        if not self.atoms:
-            return end - start
-        lo, hi = self._between(start, end)
-        if lo >= hi:
-            return end - start
-        held = self.sums[hi] - self.sums[lo]
-        held -= max(0, start - self.starts[lo]) + max(0, self.ends[hi - 1] - end)
-        return end - start - held
 
     def holds(self, start: int, end: int) -> bool:
         """Whether an atom meets ``[start, end)``."""
@@ -143,15 +145,25 @@ class AtomIndex:
         return lo < hi
 
 
-def stand_in(text: str, atoms: list[tuple[int, int]]) -> str:
-    """``text`` with each atom shown as a run of ``1`` of its length: a JSON
-    number, a YAML plain scalar and a shell word, so text holding a mark
-    parses as the text before it held one (plan 7 §2.2, step 1)."""
+def stand_in(
+    text: str,
+    atoms: list[tuple[int, int]],
+    a: int = 0,
+    b: Optional[int] = None,
+    fill: str = "1",
+) -> str:
+    """``text[a:b]`` with each atom (sorted by start) shown as a run of ``1``
+    of its length: a JSON number, a YAML plain scalar and a shell word, so
+    text holding a mark parses as the text before it held one (plan 7 §2.2,
+    step 1). ``fill``: another character to show it by."""
+    b = len(text) if b is None else b
     if not atoms:
-        return text
-    parts, at = [], 0
-    for a, b in atoms:
-        parts += [text[at:a], "1" * (b - a)]
-        at = b
-    parts.append(text[at:])
+        return text[a:b]
+    parts, at = [], a
+    for x, y in atoms:
+        x, y = max(x, at), min(y, b)
+        if x < y:
+            parts += [text[at:x], fill * (y - x)]
+            at = y
+    parts.append(text[at:b])
     return "".join(parts)

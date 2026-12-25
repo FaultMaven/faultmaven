@@ -4,9 +4,10 @@ Content most of which is ``Key=value`` (``systemctl show``) is read by the
 config extractor's fallback, which kept only lines holding an ``=``: a paste
 ending in ``ls`` / ``dpkg`` output lost that output without a word. Each such
 line now opens the extract, ahead of the prompt's 4,000-character head cut,
-at its upload line number (each secret the shared grammar finds masked), and
+at its upload line number (each secret masked), and
 ``file_meta`` names the ranges. Content with no dropped line is unchanged: the oracle is ``main``
-at 8f4976019 run on the same inputs.
+at 8f4976019 run on the same inputs, less the fully-redacted warning and field
+stage E of the redactor redesign dropped.
 """
 
 from __future__ import annotations
@@ -116,14 +117,13 @@ def test_the_model_prompt_carries_the_dropped_lines(as_evidence):
     assert "dropped_lines=249-263" in prompt
 
 
-def test_the_fully_redacted_extract_opens_with_the_block():
+def test_an_extract_of_secrets_only_opens_with_the_block():
     result = _extract("DB_PASSWORD=hunter2hunter2\nAPI_KEY=abcdefabcdef12\nls -l /etc")
 
     assert result.file_extract == (
         f"{HEADING} (1):\nline 3: ls -l /etc\n\n"
-        "[WARNING: Fully Redacted Config - No structural metadata available]\n\n"
+        "DB_PASSWORD: [REDACTED]\nAPI_KEY: [REDACTED]"
     )
-    assert result.file_meta["fully_redacted"] is True
     assert result.file_meta["dropped_lines"] == "3"
 
 
@@ -152,7 +152,7 @@ KEPT = [
         ([f"Authorization: Bearer {JWT}"], ["Authorization: Bearer [REDACTED]"], 1),
         (
             ["conn: postgres://app:hunter2pass@db:5432/app"],
-            ["conn: [REDACTED]db:5432/app"],
+            ["conn: postgres://app:[REDACTED]@db:5432/app"],
             1,
         ),
         (
@@ -164,7 +164,7 @@ KEPT = [
     ],
     ids=["sk_token", "pem_block", "bearer_jwt", "url_password", "password", "ids_kept"],
 )
-def test_dropped_lines_are_masked_by_the_shared_secret_grammar(stray, shown, spans):
+def test_dropped_lines_are_masked(stray, shown, spans):
     pairs = ["HOST=db", "DB_PASSWORD=s3cr3t-value"] + [f"K{i}=v" for i in range(4)]
     result = _extract("\n".join(pairs + stray) + "\n")
 
@@ -199,7 +199,7 @@ def test_dropped_lines_where_they_fall(content, block, ranges):
 
 @pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
 def test_a_secret_anchored_on_a_line_read_as_a_pair_is_masked(eol):
-    # The grammar runs over the whole content: the PEM opens on a pair, and
+    # The secrets are found in the whole content: the PEM opens on a pair, and
     # the password's value sits on the line after its ``password=`` pair.
     pairs = [f"K{i}=v" for i in range(8)]
     pem = [f'PRIVATE_KEY="{PEM[0]}', *PEM[1:3], f'{PEM[3]}"']
@@ -210,9 +210,8 @@ def test_a_secret_anchored_on_a_line_read_as_a_pair_is_masked(eol):
         'line 12: [REDACTED]"\nline 14: [REDACTED]\n\nK0: v\n'
     )
     assert result.file_meta["dropped_lines"] == "10-12, 14"
-    # Two pairs, and the password's next-line span; the private key's span
-    # touches its pair as well as dropped lines and counts once (#3174)
-    assert result.file_meta["secrets_redacted"] == 3
+    # The key and the password: a secret in a pair and dropped lines is one
+    assert result.file_meta["secrets_redacted"] == 2
 
 
 def test_one_cut_over_the_block_and_the_config_counts_the_whole_cut():

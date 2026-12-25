@@ -45,7 +45,7 @@ from faultmaven.infrastructure.security.case_redaction import (
 )
 from faultmaven.infrastructure.security.model_content import case_redacted
 from faultmaven.infrastructure.security.redaction import in_redaction_pool
-from faultmaven.infrastructure.security.secret_patterns import TITLE_MARKS
+from faultmaven.infrastructure.security.secrets.marks import TITLE_MARKS
 from faultmaven.models.interfaces_case import ICaseService
 
 # ``_is_default_case_title``: the alias and why it bounds auto-titling are

@@ -124,6 +124,10 @@ _LABELS = re.compile(r"(?:\[[^\[\]\n]{0,64}+\])++\Z")
 _LABELS_AT_MOST = 200
 #: ``KEYSEP`` and the blanks after the separator: where the value starts.
 _KEYSEP_VALUE = re.compile(KEYSEP.pattern + r"[ \t]*+")
+#: A key whose opening quote was cut off with the start of its line.
+_HALF_KEY = re.compile(
+    rf"[ \t]*+(?P<k>[{_KEY_CHARS}]++)\\*+[\"'][ \t]*+(?P<sep>[:=])(?=[ \t\"'\\])[ \t]*+"
+)
 #: What stands before a flag an argument parser complains about.
 _FLAG_SAID = re.compile(r"\bargument (?:-\w/)?-*$")
 #: A YAML node property before a value: skipped when text follows it.
@@ -190,7 +194,7 @@ _OPENER = {"]": "[", "}": "{"}
 _COMMENT_LINE = re.compile(r"[ \t]*+#")
 #: A list under `secrets` or `credentials` names secrets (``structure``).
 NAME_LISTS = ("secrets", "credentials")
-_PLAIN_NAME = re.compile(r"[A-Za-z0-9_.-]+")
+PLAIN_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 _TRAIL = " \t\r,;"
 #: A YAML block scalar's header, alone on its line after the key.
 #: Its comment is not matched to the line end: a key in it is read as a
@@ -215,6 +219,13 @@ _COMMA_LISTS = (
 )
 #: What a key that ends the value before it follows (``Lines._value_ends``).
 _KEY_DELIMITERS = frozenset(" \t,;\"'`([{")
+#: What such a key reads as when nothing but a sign parts it from the value:
+#: a name (`;Database=`, `,old_password:`), not a piece of a strong password
+#: (`k9;S2B=Em`, `x,G=$M`).
+_GLUED_NAME = re.compile(
+    r"[\"']?(?:[A-Z]{3,}+|[A-Z]?[a-z]{2,}+(?:[A-Z][a-z]++)*+)"
+    r"(?:[ _.\-]?(?:[A-Z]++|[A-Z]?[a-z]++(?:[A-Z][a-z]++)*+))*+[0-9]{0,3}+[\"']?[ \t]*+[:=]"
+)
 #: A record's prefix: an RFC 3339 / ISO timestamp, a syslog header, or a
 #: docker compose service gutter, each with the blank after it.
 PREFIX = re.compile(
@@ -305,8 +316,8 @@ _NONBLANK = re.compile(r"[^ \t\n]*+")
 #: An ARN's parts that are key words, and what stands before one.
 _ARN_PARTS = ("secret",)
 _ARN = re.compile(r"arn:aws[\w\-:*/.]*+")
-#: A test runner's verdict (`--- PASS: TestLogin`), not a password key, as in
-#: a structure region (``structure.VERDICT``).
+#: A test runner's verdict (`--- PASS: TestLogin`, `PASS: test_login`), not a
+#: password key, here and in a structure region.
 VERDICT = "PASS"
 #: A reference that opens a value is read whole, as one unit.
 _UNIT_OPEN = {"$(": ")", "${": "}", "{{": "}}", "`": "`"}
@@ -938,7 +949,7 @@ class Lines:
         if atoms is not None and atoms != blocked:
             self.marks = Lines(text, atoms)
             self.marks.spans = self.spans  # one reader: its spans are ours
-            self.owned = _less(blocked, atoms)
+            self.owned = marks.minus(blocked, atoms)
         self._owned_starts = [a for a, _ in self.owned]
 
     # -- blocked bytes
@@ -1371,13 +1382,7 @@ class Lines:
     def _commanded_beside(self, a: int, b: int, shaped: list[tuple[int, int]]) -> bool:
         """The same of a line shapes were found on, asked of it as the next
         pass does: a word glued to one starts after it (`10.0.0.5mysql`)."""
-        parts, at = [], a
-        for x, y in sorted(shaped):
-            x, y = max(x, at), min(y, b)
-            if x < y:
-                parts += [self.text[at:x], "\0" * (y - x)]
-                at = y
-        text = "".join(parts) + self.text[at:b]
+        text = marks.stand_in(self.text, sorted(shaped), a, b, "\0")
         low = keys.lower(text)
         names = commands.names_in(low)
         if names and self._names(a, b):
@@ -1611,6 +1616,11 @@ class Lines:
                     self._labels[m.end()] = at.start() if at else m.end()
         if self.edges:
             after_mark += self._after_edges(a, b)
+        if quoted and (half := _HALF_KEY.match(text, a, b)) is not None:
+            # A line cut inside its first key's quotes (`password":"v"`).
+            if not self._blocked(half.start("k"), half.end()):
+                k, y = half.start("k"), half.end()
+                after_mark.append(_Pair(half["k"], k, y, False, half["sep"]))
         if after_mark or nested:
             out[:] = sorted(out + after_mark, key=lambda p: p.key_start)
         # A run of non-blank characters ending in `: ` that holds another
@@ -1690,22 +1700,28 @@ class Lines:
 
     def _value_ends(self, pairs: list[_Pair], lo: int) -> list[int]:
         """The starts of the keys that end an unquoted value before them
-        (rule 4): a key at the line's first key position, after a blank, a
-        ``,`` or ``;``, a quote, an opening bracket, or a written mark. A
+        (rule 4): a key at the line's first key position, after a blank or a
+        written mark, or after a ``,`` or ``;``, a quote or an opening bracket
+        when it reads as a name (``_GLUED_NAME``) or its sign is before another
+        key of the line too: a list's (`;DB=app;TZ=UTC`). A
         ``key<sep>`` glued to the value by any other character
         (``aGVsbG8+d29ybGQ=``, ``Hk3!xQ:Zt9w``, ``Tr0ub4dor&3=x``) is part of
         it."""
         text, out = self.text, []
         marked = pairs.marked if isinstance(pairs, _Pairs) else ()
+        glued = [text[p.key_start - 1] for p in pairs if p.key_start > lo]
+        listed = [sign for sign in ",;" if glued.count(sign) > 1]
         for at in (
             sorted([p.key_start for p in pairs] + marked)
             if marked
             else (p.key_start for p in pairs)
         ):
             at = self._labels.get(at, at)
+            before = text[at - 1] if at > lo else " "
             if (
-                at <= lo
-                or text[at - 1] in _KEY_DELIMITERS
+                before in " \t"
+                or before in _KEY_DELIMITERS
+                and (before in listed or _GLUED_NAME.match(text, at) is not None)
                 or self._block_after(at - 1) == at - 1
             ):
                 out.append(at)
@@ -1727,6 +1743,13 @@ class Lines:
         if c in "brufBRUF" and text[v + 1 : v + 2] in QUOTE_PAIR and not p.query:
             v += 1  # Python's `b'…'`: the string is the value
             c = text[v]
+        if c and c in "\"'" and text.startswith(c * 3, v) and not p.query:
+            close = self._find(c * 3, v + 3)
+            if v + 3 < close < limit:
+                return self._long_string(info, v + 3, close, b)
+            if _BLANKS.match(text, v + 3, b).end() == b:  # type: ignore[union-attr]
+                self._next(p, info, lo, b, limit)  # cut before its closer
+                return b, b
         if c not in code.WORD:  # what a sign starts
             # A YAML node property (`password: !!str v`) only after a `:`: after
             # `=` or in a query, `!Winter2026` is the value.
@@ -1926,7 +1949,7 @@ class Lines:
             quoted = self._quoted(s, e)
             if quoted is not None:
                 s, e = quoted
-            elif names and _PLAIN_NAME.fullmatch(text, s, e):
+            elif names and PLAIN_NAME.fullmatch(text, s, e):
                 continue
             elif text[s] in "[{":
                 continue
@@ -2269,11 +2292,31 @@ class Lines:
             while end > lead and text[end - 1] in _TRAIL:
                 end -= 1
             quoted = self._quoted(lead, lb)
-            if quoted is None and names and _PLAIN_NAME.fullmatch(text, lead, end):
+            if quoted is None and names and PLAIN_NAME.fullmatch(text, lead, end):
                 continue
             a, e = quoted if quoted is not None else (lead, end)
             if e > a and ahead._block_after(a) != a:
                 ahead._judged(a, e, info)
+
+    def _long_string(self, info: Key, a: int, close: int, b: int) -> tuple[int, int]:
+        """A string between tripled quotes (TOML's, Python's), its content
+        ``[a, close)``: each of its lines is the value's. The line that closes
+        it is read on after the quotes."""
+        text, at = self.text, a
+        self._ahead = self._ahead or close > b
+        while at < close:
+            end = text.find("\n", at, close)
+            end = close if end < 0 else end
+            lead = _BLANKS.match(text, at, end).end()  # type: ignore[union-attr]
+            last = end
+            while last > lead and text[last - 1] in " \t\r\\":
+                last -= 1
+            if last > lead and self.marks._block_after(lead) != lead:
+                self.marks._judged(lead, last, info)
+            at = end + 1
+        if close > b:
+            self._held = max(self._held, text.rfind("\n", 0, close) + 1)
+        return a - 3, min(b, close + 3)
 
     def _block_below(self, p: _Pair, info: Key, lo: int, b: int, limit: int) -> None:
         """A block scalar's content (`password: |` then deeper lines): each
@@ -2408,14 +2451,7 @@ class Lines:
         while i < len(self.starts) and self.starts[i] < b:
             held.append(self.blocked[i])
             i += 1
-        parts, at = [], a
-        for x, y in sorted(held):
-            x, y = max(x, at), min(y, b)
-            if x < y:
-                parts += [self.text[at:x], "1" * (y - x)]
-                at = y
-        parts.append(self.text[at:b])
-        return "".join(parts)
+        return marks.stand_in(self.text, sorted(held), a, b)
 
     def _since(self, which: int, spans: list, a: int) -> list:
         """The spans of a list that may reach past ``a``."""
@@ -2772,30 +2808,6 @@ def property_is_text(text: str, a: int, b: int) -> bool:
     if _NOT_A_NAME.search(text[a + 1 : b].rstrip(" \t")) is None:
         return False
     return text[b : b + 1] not in "[{" and _HEADER_LINE.match(text, b) is None
-
-
-def _trimmed(text: str, a: int, b: int) -> int:
-    while b > a and text[b - 1] in _TRAIL:
-        b -= 1
-    return b
-
-
-def _less(ranges: list[tuple[int, int]], cut: list[tuple[int, int]]):
-    """The parts of the sorted, disjoint ``ranges`` that ``cut`` (sorted,
-    disjoint) leaves."""
-    out, i = [], 0
-    for a, b in ranges:
-        while i < len(cut) and cut[i][1] <= a:
-            i += 1
-        j, at = i, a
-        while j < len(cut) and cut[j][0] < b:
-            if cut[j][0] > at:
-                out.append((at, cut[j][0]))
-            at = max(at, cut[j][1])
-            j += 1
-        if at < b:
-            out.append((at, b))
-    return out
 
 
 def _is_key_char(c: str) -> bool:

@@ -1,8 +1,7 @@
 """Engines the harness scores, behind one small interface.
 
-``main`` is the shared secret grammar on the checked-out tree
-(``secret_patterns``). Any other engine is a Python file or module that
-exposes ``find_secrets(text)``, returning objects with ``start``, ``end`` and
+``secrets`` is the finder on the checked-out tree. Any other engine is a Python
+file or module that exposes ``find_secrets(text)``, returning objects with ``start``, ``end`` and
 ``type`` (or ``entity_type``) or ``(start, end, type)`` tuples, and
 optionally ``redact(text, mark)`` with ``mark(span, value) -> str``; without
 it the harness writes the marks itself. An engine that counts its own work
@@ -11,7 +10,7 @@ one with a whole-call cap exposes ``find_secrets_capped(text, cap)``, or takes
 ``cap=`` in ``find_secrets`` (the spans it writes when the cap is ``cap``), and ``reached_cap(text) -> bool``
 (whether the call at its real cap stopped reading).
 
-    --engine main
+    --engine secrets
     --engine path/to/candidate.py
     --engine package.module
 """
@@ -54,21 +53,6 @@ def _as_span(obj: Any) -> Span:
         return int(obj[0]), int(obj[1]), str(obj[2])
     kind = getattr(obj, "type", None) or getattr(obj, "entity_type")
     return int(obj.start), int(obj.end), str(kind)
-
-
-def main_engine() -> Engine:
-    from faultmaven.infrastructure.security import secret_patterns as sp
-
-    patterns = sp.SANITIZER_PATTERNS
-    sp.prepare(patterns)
-
-    def find(text: str) -> list[Span]:
-        return [_as_span(s) for s in sp.find_redaction_spans(text, patterns) or ()]
-
-    def redact(text: str, mark: MarkFn) -> str:
-        return sp.redact_spans(text, patterns, lambda s, v: mark(s.entity_type, v))
-
-    return Engine("main", find, redact)
 
 
 def module_engine(module: Any, name: str) -> Engine:
@@ -119,8 +103,6 @@ def secrets_engine() -> Engine:
 
 
 def load(spec: str) -> Engine:
-    if spec == "main":
-        return main_engine()
     if spec == "secrets":
         return secrets_engine()
     path = pathlib.Path(spec)

@@ -1,8 +1,8 @@
 """Property checks over an engine (plan 7 §2.3 and §5.4), in all six styles.
 
-    python -m tests.eval.redaction_acceptance.properties --engine main \\
+    python -m tests.eval.redaction_acceptance.properties \\
         [--tiers issue,review,corpus,blind] [--local DIR] [--only NAME,...]
-        [--excuse cap_stable]  (main has no whole-call cap)
+        [--excuse cap_stable]
 
 Each property returns its failures as ``(property, case, style, detail)``;
 none is excused. The properties:
@@ -478,9 +478,9 @@ def shape_spans(engine: Engine) -> list[Failure]:
     rule names is covered whole in every context, and a token covered in
     every context is one the prefix rule names (JWTs aside: the gate reads
     them by their own rule). A shape neither knows is no disagreement."""
-    from faultmaven.infrastructure.security import secret_patterns
+    from faultmaven.infrastructure.security.secrets import shapes
 
-    prefix_re = engine.token_prefix_re or secret_patterns.TOKEN_PREFIX_RE
+    prefix_re = engine.token_prefix_re or shapes.TOKEN_PREFIX_RE
     parts = engine.shape_parts or {}
     fails = []
     for name, token, portion in SHAPES:
@@ -636,15 +636,14 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--engine", default="main")
+    ap.add_argument("--engine", default="secrets")
     ap.add_argument("--tiers", default=",".join(rowset.COMMITTED_TIERS))
     ap.add_argument("--local", type=pathlib.Path)
     ap.add_argument("--only")
     ap.add_argument(
         "--excuse",
         default="",
-        help="properties whose 'not checked' does not fail the run "
-        "(main has no whole-call cap: --excuse cap_stable)",
+        help="properties whose 'not checked' does not fail the run ",
     )
     ap.add_argument("--out", type=pathlib.Path)
     args = ap.parse_args(argv)

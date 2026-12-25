@@ -112,13 +112,10 @@ MAX_DEPTH = 32
 #: How deep a string's content is read as text again.
 DESCENT = 4
 #: The keys of a name/value pair (R9): a k8s ``env`` entry, an Azure app
-#: setting.
-#: Matched with ASCII case folded (AWS SSM prints ``Name`` and ``Value``).
-NAME_KEYS = ("name",)
-VALUE_KEYS = ("value",)
-#: A test runner's verdict line (``PASS: test_login``), not a password key;
-#: ``PASS=`` on an unparsed line stays the key rule's.
-VERDICT = "PASS"
+#: setting. Matched with ASCII case folded (AWS SSM prints ``Name``, ``Value``).
+#: The line reader's own, as the verdict word and the lists of names are.
+NAME_KEYS, VALUE_KEYS = line_reader.NAME_KEYS, line_reader.VALUE_KEYS
+VERDICT = line_reader.VERDICT
 #: Keys (their last dotted part) whose value in a k8s Secret's data is not a
 #: secret, from the Secret types' documentation: a certificate (``tls.crt``,
 #: ``ca.crt``), a service-account token's ``namespace``, a basic-auth
@@ -137,8 +134,7 @@ STORE_REF = "remoteref"
 #: item spelled as a name (``_NAME``) is a secret's name, not a secret (the
 #: compose service-level `secrets: [db_password]`, as `imagePullSecrets`).
 #: A quoted item, or any other, is read.
-NAME_LISTS = ("secrets", "credentials")
-_NAME = re.compile(r"[A-Za-z0-9_.-]+")
+NAME_LISTS, _NAME = line_reader.NAME_LISTS, line_reader.PLAIN_NAME
 #: Under a bare `secrets` key, GitHub Actions' keyword passing a caller's
 #: secrets on: not a secret.
 INHERIT = "inherit"
@@ -705,22 +701,12 @@ class Regions:
     def shown(self, a: int, b: int, also: tuple = ()) -> str:
         """The stand-in's ``[a, b)``, each stood-in value (and each of
         ``also``) a run of ``1``."""
-        out = self.stand[a:b]
         i = self._stood_from(a) if self.stood else 0
         ranges = list(also)
         while i < len(self.stood) and self.stood[i][0] < b:
             ranges.append(self.stood[i])
             i += 1
-        if not ranges:
-            return out
-        parts, at = [], a
-        for x, y in sorted(ranges):
-            x, y = max(x, at), min(y, b)
-            if x < y:
-                parts += [self.stand[at:x], "1" * (y - x)]
-                at = y
-        parts.append(self.stand[at:b])
-        return "".join(parts)
+        return marks.stand_in(self.stand, sorted(ranges), a, b)
 
     def holds(self, a: int, b: int) -> bool:
         """Whether a written mark or a stood-in value meets ``[a, b)``."""

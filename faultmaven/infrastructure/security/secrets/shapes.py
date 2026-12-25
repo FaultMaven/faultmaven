@@ -1,10 +1,7 @@
 """Token shapes (plan 7 §3, SH): credentials recognised by their own form,
 with no key. Read once over the whole text.
 
-The expressions are the old grammar's (``secret_patterns.SECRET_PATTERNS``,
-its shapes), copied, not imported: that grammar is frozen and serves the
-consumers until stage E deletes it, while this table takes the shapes it
-never had. Each shape states:
+Each shape states:
 
 - ``type``: what its span is recorded as;
 - ``regex``: a linear-time expression (possessive and atomic where a run
@@ -17,8 +14,7 @@ never had. Each shape states:
 - ``prefix``: a fixed-prefix token's prefix, read case-blind by the runbook
   gate (``TOKEN_PREFIX_RE``), which judges only what follows it;
 - ``trigger`` and ``window``: what lets the pass give ``regex`` only the
-  lines where a match can be (the old grammar's ``triggers``/``hint`` and
-  ``scope``).
+  lines where a match can be.
 """
 
 from __future__ import annotations
@@ -136,6 +132,9 @@ _PEM_BASE64 = "|".join(
     for kind in ("", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED ")
     for head in [f"-----BEGIN {kind}PRIVATE KEY".encode()]
 )
+
+#: A bearer token's character: a `$` inside it too, but for `${` and `$(`.
+_BEARER = r"(?:[A-Za-z0-9._~+/-]|\$(?![{(]))"
 
 SHAPES: tuple[Shape, ...] = (
     # Private keys: a whole block, else a truncated one (no END line).
@@ -416,14 +415,15 @@ SHAPES: tuple[Shape, ...] = (
     ),
     # `Bearer <token>`: eight or more token characters with a digit, an inner
     # `.`/`_`/`~`/`+`/`/`, or a capital after a lower-case letter; never
-    # "the bearer of bad news" or a `$TOKEN` variable.
+    # "the bearer of bad news" or what a `$` opens: a variable, whatever its
+    # name (`$oauth2Token`, so `$uperS3cret` too).
     Shape(
         "BEARER_TOKEN",
         re.compile(
             rf"(?:(?<![A-Za-z0-9_])|{ESCAPE_BOUNDARY})bearer[ \t]++(?!HTTP/[0-9])(?P<secret>"
-            r"(?=[A-Za-z0-9._~+/-]*"
-            r"(?:[0-9]|[._~+/](?=[A-Za-z0-9])|(?-i:[a-z][A-Z])))"
-            r"[A-Za-z0-9._~+/-]{8,}=*)",
+            r"(?!\$[a-z_.$])"
+            rf"(?={_BEARER}*?(?:[0-9]|[._~+/](?=[A-Za-z0-9])|(?-i:[a-z][A-Z])))"
+            rf"{_BEARER}{{8,}}=*)",
             _I,
         ),
         _on("bearer"),

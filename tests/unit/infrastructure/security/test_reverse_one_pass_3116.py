@@ -19,7 +19,7 @@ from faultmaven.infrastructure.security.case_redaction import (
     CaseRedactionContext,
 )
 from faultmaven.infrastructure.security.redaction import DataSanitizer
-from faultmaven.infrastructure.security.secret_patterns import SANITIZER_PATTERNS
+from faultmaven.infrastructure.security.secrets import marks
 from tests.wallclock import assert_linear_growth
 
 pytestmark = [pytest.mark.unit]
@@ -56,7 +56,7 @@ def _context() -> CaseRedactionContext:
     ctx = CaseRedactionContext("case-3116", sanitizer)
     for line in _LOG_LINES:
         ctx.sanitize(line)
-    types = {p.entity_type for p in SANITIZER_PATTERNS} | set(_default_entities())
+    types = set(marks.TYPES) | set(_default_entities())
     for entity_type in sorted(types):
         value = f"value-of-{entity_type.lower()}"
         key = sanitizer._hashed_placeholder(entity_type, value)
@@ -88,7 +88,7 @@ def _replies(keys: list[str], count: int) -> list[str]:
 def test_reverse_answers_as_mains_loop_on_real_keys():
     ctx = _context()
     keys = list(ctx._reverse)
-    assert len(keys) > len({p.entity_type for p in SANITIZER_PATTERNS})
+    assert len(keys) > len(set(marks.TYPES))
     # No original holds a bracket, so main's loop chains nothing here.
     assert not any(set(v) & set("<>") for v in ctx._reverse.values())
 
@@ -108,10 +108,10 @@ def test_a_replaced_value_is_not_scanned_again():
 
 
 def test_every_entity_type_mints_a_key_the_lookup_reads():
-    """Every regex pattern's entity type and every default Presidio entity
+    """Every type a mark can carry and every default Presidio entity
     gives a placeholder the one-pass lookup matches whole."""
     sanitizer = DataSanitizer()
-    types = {p.entity_type for p in SANITIZER_PATTERNS} | set(_default_entities())
+    types = set(marks.TYPES) | set(_default_entities())
     for entity_type in types:
         key = sanitizer._hashed_placeholder(entity_type, "10.1.2.3")
         assert _REVERSE_TOKEN_RE.fullmatch(key), key

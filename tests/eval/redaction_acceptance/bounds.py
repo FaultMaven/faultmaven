@@ -1,9 +1,8 @@
 """Adversarial bounds: every hostile shape grows linearly (plan 7 §3 BD, §5.5).
 
-    python -m tests.eval.redaction_acceptance.bounds --engine main [--only SUBSTR]
+    python -m tests.eval.redaction_acceptance.bounds --engine secrets [--only SUBSTR]
 
-The shapes are main's own (every ``_HOSTILE`` table its redactor tests keep,
-146 + 30 shapes from review) plus the ones plan 7 names for the new readers:
+The shapes are the reviews' (``hostile``) plus the ones plan 7 names for the new readers:
 an alias bomb, XML blank runs, trim runs, lexer runs, an unclosed JSON scan,
 a per-line lead, nesting past 16k levels, long command lines and a long
 unparsed line of ``key=`` pairs.
@@ -12,13 +11,12 @@ Growth is read serially in 4x steps. An engine that exposes ``steps(text)``
 (its whole-call cap's counter) is judged on that count, which is exact: the
 count at 4x must be under 4x * 1.5 the count at 1x, at every step, as well as
 on time. Every engine is judged on time by ``tests.wallclock.growth.measure_growth``, the
-helper main's own linear-cost tests use, at its calibrated defaults (8x steps).
+helper the other linear-cost tests use, at its calibrated defaults (8x steps).
 """
 
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import random
 import statistics
@@ -27,17 +25,9 @@ import time
 from typing import Callable
 
 from tests.eval.redaction_acceptance.engines import Engine, load
+from tests.eval.redaction_acceptance.hostile import HOSTILE
 
 Shape = tuple[Callable[[int], str], int]
-
-#: Main's hostile tables, by module: each maps a name to ``(fn, small, esc)``
-#: or to ``fn`` alone (small 64).
-_MAIN_TABLES = (
-    "tests.unit.infrastructure.security.test_secret_patterns_1980",
-    "tests.unit.infrastructure.security.test_provider_token_shapes_3174",
-    "tests.unit.infrastructure.security.test_url_reading_3303",
-    "tests.unit.infrastructure.security.test_escaped_url_separator_3291",
-)
 
 
 def _nest(n: int) -> str:
@@ -329,9 +319,7 @@ PLAN7: dict[str, Shape] = {
 
 def main_shapes() -> dict[str, Shape]:
     out: dict[str, Shape] = {}
-    for mod in _MAIN_TABLES:
-        table = importlib.import_module(mod)._HOSTILE
-        short = mod.rsplit("_", 1)[-1]
+    for short, table in HOSTILE.items():
         for name, v in table.items():
             fn, small = (v[0], v[1]) if isinstance(v, tuple) else (v, 64)
             out[f"{short}:{name}"] = (fn, small)
@@ -573,7 +561,7 @@ def search(engine: Engine, seeds: range) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--engine", default="main")
+    ap.add_argument("--engine", default="secrets")
     ap.add_argument("--only", help="run only shapes whose name contains this")
     ap.add_argument("--plan7-only", action="store_true")
     ap.add_argument(
