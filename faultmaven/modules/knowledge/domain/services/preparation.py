@@ -2,7 +2,7 @@
 
 ``prepare`` runs in the preparation worker (``preparation_worker``), a process
 its parent kills at the deadline (Principle 14). It imports the parsers, the
-secret patterns, token counting and frontmatter, and nothing else, and it
+secret finder, token counting and frontmatter, and nothing else, and it
 takes and returns plain data: ``document_preprocessor`` builds the result
 models, and Stage 6 (triage) runs there, on the loop.
 
@@ -13,11 +13,8 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-from faultmaven.infrastructure.security.secret_patterns import (
-    SECRET_PATTERNS,
-    RedactionSpan,
-    redact_spans,
-)
+from faultmaven.infrastructure.security.secrets import reading
+from faultmaven.infrastructure.security.secrets.engine import Span
 from faultmaven.modules.knowledge.domain.services.document_parser import (
     DocumentParser,
     DocumentRefusal,
@@ -176,8 +173,17 @@ def cleanup_text(text: str) -> str:
 
 
 # =============================================================================
-# Secret redaction (the sanitizer's regex layer)
+# Secret redaction
 # =============================================================================
+
+
+class RedactionLimitMet(Exception):
+    """The document could not be read for secrets within a limit
+    (``reading.LIMITS``), so part of it would be withheld."""
+
+    def __init__(self, limit: str) -> None:
+        super().__init__(limit)
+        self.limit = limit
 
 
 def redact_sensitive_content(text: str) -> tuple[str, Dict[str, Any]]:
@@ -185,30 +191,36 @@ def redact_sensitive_content(text: str) -> tuple[str, Dict[str, Any]]:
 
     Returns the text and the fields of a ``RedactionReport``.
 
-    Detection is the sanitizer's own secret pattern set (``SECRET_PATTERNS``,
-    #1980): a document is scanned for exactly the secrets case content is.
-    The sanitizer's network-address patterns (internal IPs, MACs) are not
-    applied here: they are identifiers, not secrets, and on this path they
-    are the model-boundary redaction's, under ``SANITIZE_PII`` (#1901). The
-    replacement differs too, and deliberately. This stage runs on every
-    conversion, whatever ``SANITIZE_PII`` says, and what it writes is meant
-    to be read: ``[REDACTED:<type>]`` tells the model, and then the runbook's
-    author, that a value of that kind was removed and must be filled in
+    Detection is the sanitizer's own secret finder (``secrets``): a document
+    is read for exactly the secrets case content is. The network addresses it
+    finds (internal IPs, MACs) are left as text here: they are identifiers,
+    not secrets, and on this path they are the model-boundary redaction's,
+    under ``SANITIZE_PII`` (#1901). The replacement differs too, and
+    deliberately. This stage runs on every conversion, whatever
+    ``SANITIZE_PII`` says, and what it writes is meant to be read:
+    ``[REDACTED:<type>]`` tells the model, and then the runbook's author, that
+    a value of that kind was removed and must be filled in
     (document-to-runbook-conversion.md §2.4), and ``redaction_report`` counts
     the markers by type for the user. A keyed ``<TYPE_digest>`` pseudonym
-    answers a different need — matching one value across a case — and is
-    what the model-boundary redaction adds under ``SANITIZE_PII``.
+    answers a different need (matching one value across a case) and is what
+    the model-boundary redaction adds under ``SANITIZE_PII``.
+
+    Raises ``RedactionLimitMet`` rather than return a document with a part
+    withheld: a runbook made from the rest would be missing steps.
     """
     counts: dict[str, int] = {}
     first_start: dict[str, int] = {}
 
-    def _marker(span: RedactionSpan, _value: str) -> str:
-        redaction_type = span.entity_type.lower()
+    def _marker(span: Span, _value: str) -> str:
+        redaction_type = span.type.lower()
         counts[redaction_type] = counts.get(redaction_type, 0) + 1
         first_start.setdefault(redaction_type, span.start)
         return f"[REDACTED:{redaction_type}]"
 
-    redacted = redact_spans(text, SECRET_PATTERNS, _marker)
+    found = reading.read(text, network=False)
+    if found.limit is not None:
+        raise RedactionLimitMet(found.limit)
+    redacted = reading.splice(text, found.spans, _marker)
 
     def _found_in(start: int) -> str:
         if "```" in text[max(0, start - 50) : start]:
@@ -654,7 +666,16 @@ def prepare(
 
     # Stage 3: Sensitive content scan
     enter(3)
-    extracted_text, redaction_report = redact_sensitive_content(extracted_text)
+    try:
+        extracted_text, redaction_report = redact_sensitive_content(extracted_text)
+    except RedactionLimitMet as met:
+        refusal = _refusal(
+            "DOCUMENT_TOO_COMPLEX",
+            "Checking this document for passwords and keys took longer than the "
+            "limit allows, so it was not converted. Split it into smaller "
+            "documents and convert each one separately.",
+        )
+        return {**refusal, "redaction_limit": met.limit}
     if redaction_report["total_redacted"] > 0:
         warnings.append(
             f"{redaction_report['total_redacted']} sensitive items were redacted. "

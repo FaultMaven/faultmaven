@@ -119,6 +119,10 @@ DESCRIPTORS = frozenset("""
     required enabled expired invalid failed missing
     identity
     """.split())
+#: How long a number is a count under a key counting tokens; and under `pass`,
+#: which test and health output counts by (`pass=12 fail=0`): a longer one may
+#: be a password.
+COUNT_DIGITS, PASSED_DIGITS = 18, 5
 #: One with another use before the last word (`PASSWORD_AT_REST`).
 LAST_ONLY = "at"
 #: Words that, right before a secret word, make the key name something else:
@@ -194,13 +198,13 @@ _WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
 class Key:
     """What a key names: the ``type`` of the secret, and whether its value
     is a working directory when it is a path (``path_guard``) or a count
-    when it is a number (``count``), or an entry's name in a store when it is
+    when it is a number of up to ``count`` digits, or an entry's name in a store when it is
     a path of names (``stored``). ``look``: what a value must be to be one
     (``values.LOOKS``), under a key that says only half."""
 
     type: str
     path_guard: bool = False
-    count: bool = False
+    count: int = 0
     stored: bool = False
     look: str = ""
 
@@ -390,7 +394,11 @@ def _key_info(key: str, query: bool) -> Key | None:
         return Key(
             kind,
             path_guard=len(ws) == 1 and ws[0] in PATH_GUARDED,
-            count=bool(i) and word == "token" and ws[i - 1] in COUNTED,
+            count=(
+                COUNT_DIGITS
+                if i and word == "token" and ws[i - 1] in COUNTED
+                else PASSED_DIGITS if ws == ["pass"] else 0
+            ),
             look=(
                 "opaque" if (kind, word) == ("API_KEY", "key") and _half(ws, i) else ""
             ),

@@ -156,7 +156,9 @@ STATUS = re.compile(
 )
 #: The name of an entry in a store, a path of names (`prod/orders/db`): what a
 #: `secret id` may be (AppRole's is a UUID).
-NAME_PATH = re.compile(r"/?(?:[A-Za-z][\w.\-]*+/)++[A-Za-z][\w.\-]*+")
+NAME_PATH = re.compile(
+    r"/?(?:[A-Za-z][\w.\-]*+/)++[A-Za-z][\w.\-]*+|[A-Za-z]{2,}+(?:[-_][A-Za-z]{2,}+)++"
+)
 #: A name a template or a format string gives in braces, glued after its `=`
 #: (`token={token}&x=1`), and a SQL bind: a value of its own, and no secret.
 NAMED = re.compile(
@@ -305,7 +307,7 @@ def exempt(
     *,
     path_guard: bool = False,
     sql: bool = False,
-    count: bool = False,
+    count: int = 0,
     stored: bool = False,
     look: str = "",
 ) -> bool:
@@ -317,7 +319,7 @@ def exempt(
         if LITERAL.fullmatch(v) or MARK_LIKE.fullmatch(v):
             return True
         if v.isalnum():
-            return count and v.isdecimal()  # a count of tokens, no token
+            return v.isdecimal() and len(v) <= count  # a count, no secret
         if REFERENCE.fullmatch(v):
             return True
         return stored and NAME_PATH.fullmatch(v) is not None

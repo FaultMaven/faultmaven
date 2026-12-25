@@ -2768,7 +2768,7 @@ class TestTheCompactRuleStaysCompact:
         "state", [CaseState.INQUIRY, CaseState.INVESTIGATING, CaseState.RESOLVED]
     )
     def test_the_positional_anchor_is_true(self, state):
-        """The rule points at "the FENCE: declaration line directly above
+        """The rule points at "the "FENCE" declaration line directly above
         PROBLEM:". That has to actually be where it is, in every state."""
         prompt = get_fallback_prompt_for_case(_case(state=state), "what now?")
         decl_line = next(

@@ -1,0 +1,92 @@
+"""How a consumer reads for secrets (``secrets.reading``): the limits, what a
+document leaves as text, and the splice."""
+
+import threading
+import time
+
+import pytest
+
+from faultmaven.infrastructure.security.secrets import engine, reading
+
+pytestmark = [pytest.mark.unit, pytest.mark.security]
+
+LOG = "2026-01-01 INFO db: password=hunter2x9 user=bob host=10.0.0.5\n" * 40
+
+
+def _found(text: str, network: bool = False) -> list[str]:
+    return [text[s.start : s.end] for s in reading.read(text, network=network).spans]
+
+
+@pytest.mark.parametrize(
+    "text, secret",
+    [
+        ("password: 10.20.30.40", "10.20.30.40"),
+        ("token: aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff"),
+        ("mysql -u root -p10.0.0.5secret", "10.0.0.5secret"),
+        ("sshpass -p 10.0.0.5 ssh web01", "10.0.0.5"),
+        ("AUTH 10.0.0.7", "10.0.0.7"),
+        (
+            "encryption_key: 3f:9a:1c:07:be:42:d1:88:5e:a0:13:77:c4:9b:20:6d",
+            "3f:9a:1c:07:be:42:d1:88:5e:a0:13:77:c4:9b:20:6d",
+        ),
+        ('{"env": "{\\"password\\": \\"a10.0.0.5b\\"}"}', "a10.0.0.5b"),
+    ],
+)
+def test_without_network_an_address_in_a_secret_is_the_secret_s(text, secret):
+    assert _found(text) == [secret]
+
+
+def test_without_network_a_bare_address_is_text():
+    text = "host 10.0.0.5 mac aa:bb:cc:dd:ee:ff"
+    assert _found(text) == []
+    assert _found(text, network=True) == ["10.0.0.5", "aa:bb:cc:dd:ee:ff"]
+
+
+def test_a_text_past_its_deadline_is_withheld_whole(monkeypatch):
+    monkeypatch.setattr(reading, "DEADLINE_SECONDS", 0.0)
+    found = reading.read(LOG)
+    assert found.limit == "deadline" and found.limit in reading.WHOLE
+    assert reading.splice(LOG, found.spans, lambda *_: "").strip() == ""
+
+
+def test_a_turn_s_readings_share_its_allowance_across_threads():
+    limits = []
+    with reading.turn_allowance(0.0):
+        limits.append(reading.read(LOG).limit)
+    assert limits == ["turn"]
+    assert reading.read(LOG).limit is None  # and it ends with the turn
+
+
+def test_an_allowance_is_spent_by_each_reading():
+    with reading.turn_allowance(5.0):
+        allowance = reading._ALLOWANCE.get()
+        reading.read(LOG)
+        assert allowance.left < 5.0
+
+
+def test_threads_beside_it_do_not_spend_a_call_s_time():
+    """A wall clock withheld every text when several were read at once."""
+    text = LOG * 40
+    started = time.thread_time()
+    engine.read(text)
+    alone = time.thread_time() - started
+    limits = []
+
+    def read():
+        due = time.thread_time() + 3 * alone + 0.05
+        limits.append(engine.read(text, deadline=due).limit)
+
+    threads = [threading.Thread(target=read) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert limits == [None] * 6
+
+
+def test_splice_writes_a_mark_for_each_span():
+    text = "a password=x9y8z7 b token=q1w2e3 c"
+    got = reading.splice(
+        text, reading.read(text).spans, lambda s, v: f"<{s.type}:{len(v)}>"
+    )
+    assert got.startswith("a password=<PASSWORD:") and "token=<TOKEN:" in got

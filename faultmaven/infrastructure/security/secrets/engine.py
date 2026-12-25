@@ -83,7 +83,8 @@ LINE = Shape(
 #: Every shape reader, in priority order; a pass reads a record with these,
 #: then the line reader.
 READERS: tuple[Shape, ...] = SHAPES + NETWORK
-NETWORK_TYPES = frozenset(r.type for r in NETWORK)
+#: The places in it of those a caller may leave out (``read``'s ``network``).
+_NETWORK = range(len(SHAPES), len(READERS))
 #: Each literal trigger, and which readers it is one of; those read by an
 #: expression are asked every time.
 _WANTS: dict[str, list[int]] = {}
@@ -433,8 +434,10 @@ class _Pass:
         memo: Optional[dict] = None,
         upto: Optional[int] = None,
         among: Collection[str] = _WANTS,
+        network: bool = True,
     ) -> None:
         self.text = text
+        self.network = network
         self.low = keys.lower(text)
         #: The literal triggers in it, of those that may be (``among``: a part
         #: of a text holds no other than the text).
@@ -634,7 +637,9 @@ class _Pass:
         # reader found them: where a span ends, a key may start.
         among = _WANTS if shapes else self.here  # decoded: any
         shapes = shapes or self._shaped(content)
-        return _Pass(content, atoms, self.depth + 1, shapes, among=among).spans()
+        return _Pass(
+            content, atoms, self.depth + 1, shapes, among=among, network=self.network
+        ).spans()
 
     def _flat(self, content: str) -> list[tuple[int, int, str]]:
         """The shapes and the line reader over ``content``, a text of its
@@ -651,8 +656,15 @@ class _Pass:
             alone = lines.Lines(content, [], [], self.memo, here)
             alone.read(0, len(content))
             return alone.spans
-        one = _Pass(content, atoms, self.depth + 1, True, False, self.memo, among=here)
-        return one.spans()
+        return _Pass(
+            content,
+            atoms,
+            self.depth + 1,
+            regions=False,
+            memo=self.memo,
+            among=here,
+            network=self.network,
+        ).spans()
 
     def _line(self, r: int) -> list[tuple[int, int, int, str]]:
         """The line reader over record ``r`` (its look-ahead may read the
@@ -757,6 +769,8 @@ class _Pass:
             asked = [0]
         else:
             asked = sorted({i for w in here for i in _WANTS[w]}.union(self._asked()))
+            if not self.network:
+                asked = [i for i in asked if i not in _NETWORK]
         for priority in asked:
             reader = self.readers[priority]
             if reader.window == "line" and not atoms:
@@ -936,10 +950,10 @@ def read(
     network: bool = True,
 ) -> Reading:
     """``find_secrets``, and whether it read the whole text. Past ``deadline``
-    (``time.monotonic``'s) every record is withheld, around the marks in it,
+    (``time.thread_time``'s) every record is withheld, around the marks in it,
     rather than an error raised that a caller could drop; the same text may
-    be read in time on another call. Without ``network``, a network identifier
-    is found and left as text: it cuts no value that holds one."""
+    be read in time on another call. Without ``network``, no network identifier
+    is looked for: an address is text, and a value holding one is one span."""
     try:
         with clock.until(deadline):
             return _read(text, cap, network)
@@ -955,7 +969,7 @@ def _read(text: str, cap: int, network: bool) -> Reading:
     clock.check()
     if tail:
         atoms = _merged(atoms + [(a, b) for a, b, _ in tail])
-    one = _Pass(text, atoms, upto=upto)
+    one = _Pass(text, atoms, upto=upto, network=network)
     last = len(READERS) + 1
     found = one.found + one.regional
     found += [(a, -b, last, kind) for a, b, kind in tail]
@@ -964,8 +978,6 @@ def _read(text: str, cap: int, network: bool) -> Reading:
             (a, -b, last, kind)
             for a, b, kind in _withheld(text, atoms, *one.records[r])
         ]
-    if not network:
-        found = [f for f in found if f[3] not in NETWORK_TYPES]
     return Reading(_union(_split(text, found)), "cap" if tail else None)
 
 

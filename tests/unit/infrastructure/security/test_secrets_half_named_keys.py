@@ -54,3 +54,28 @@ def test_a_value_with_the_look_is_the_secret(text, secret):
 @pytest.mark.parametrize("text", ["auth: basic", "auth: true", 'auth: "a b"', "auth="])
 def test_a_value_of_neither_kind_is_left_alone(text):
     assert _found(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "tests pass: 120, fail: 3",
+        "pass=1 fail=0 total=1",
+        '{"checks": {"pass": 12}}',
+        "aws secretsmanager get-secret-value --secret-id prod-db-credentials",
+    ],
+)
+def test_a_count_and_a_secret_s_name_are_no_secret(text):
+    assert _found(text) == []
+
+
+@pytest.mark.parametrize(
+    "text, secret",
+    [
+        ("pass: 48210077", "48210077"),
+        ("db_pass=12345", "12345"),
+        ("--secret-id 9f1c2d3e-1111-4222-8333-abcdefabcdef",) * 2,
+    ],
+)
+def test_a_longer_number_and_a_uuid_are(text, secret):
+    assert _found(text) == [secret.rpartition(" ")[2]]
