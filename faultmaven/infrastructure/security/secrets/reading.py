@@ -42,8 +42,9 @@ MARGIN_CHARS = 1_056_768
 WHOLE = frozenset({"deadline", "turn", "busy"})
 #: Every limit a reading can meet.
 LIMITS = ("cap", "deadline", "turn", "busy")
-#: A turn that waited this long for slots met the ``"turn"`` limit for that.
-_WAITED_SECONDS = 1.0
+#: A turn that waited this long for slots ran out of time for the waiting, and
+#: not for what its texts cost.
+_WAITED_SECONDS = TURN_SECONDS / 2
 
 
 class _Allowance:

@@ -121,7 +121,9 @@ def test_outside_a_turn_a_wait_has_the_call_s_limit(monkeypatch):
     assert reading.read(LOG, slot=slot).limit == "busy"
 
 
-@pytest.mark.parametrize("waited, limit", [(0.0, "turn"), (40.0, "busy")])
+@pytest.mark.parametrize(
+    "waited, limit", [(1.2, "turn"), (29.0, "turn"), (30.0, "busy")]
+)
 def test_a_turn_that_mostly_waited_does_not_blame_its_text(waited, limit):
     with reading.turn_allowance(0.001):
         reading._ALLOWANCE.get().waited = waited

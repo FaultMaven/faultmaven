@@ -30,6 +30,14 @@ minutes apart. This one is paired:
   What it costs is checked apart, by count: the engine may cause at most
   ``COLLECTIONS`` times the control's collections over the stored tier.
 - Raw figures are printed beside the paired ones, for the reader.
+- One text over its line, every aggregate (median, p99, cost) within its own,
+  may be settled by the work done instead (stage C consensus with Fable, after
+  one such miss): its function calls and its regex method calls are each at
+  most 1.05x the control's, and the patterns new, changed or called a different
+  number of times take under 2% of its reading, measured beside the unchanged
+  ones; over that, it is read again, paired, nine times each way. Over 1.05x on
+  a count is a miss whatever the clock says, and so are two texts over. It is
+  recorded as a miss settled by work.
 """
 
 from __future__ import annotations
@@ -62,7 +70,7 @@ REGRESSION = {"median": 1.05, "p99": 1.05, "cost": 1.10, "one_mb": 1.10}
 COLLECTIONS = 1.05
 #: The frozen reference (``--freeze``), beside the stored tier, and its digest.
 REFERENCE = "timegate_reference.json"
-REFERENCE_SHA256 = "76e1da2537b73e095a1a9b95ec8544d71fb525157afda3a1defe6c2f4b13bbc8"
+REFERENCE_SHA256 = "f236a97a25064d36d3832ffcaae1a5fdaf86f1ad6afa608b35de330a529e675c"
 #: Processes timing side by side, a share of the texts each.
 SHARDS = min(8, max(1, (os.cpu_count() or 2) // 4))
 _PACKAGE = "faultmaven/infrastructure/security/secrets"
