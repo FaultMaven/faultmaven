@@ -67,6 +67,7 @@ COLLECTOR_MODULES = (
     "faultmaven.infrastructure.observability.loop_lag",
     _EXPORTER,
     "faultmaven.infrastructure.observability.tracing",
+    "faultmaven.infrastructure.security.redaction_limits",
     "faultmaven.infrastructure.shims",
     "faultmaven.infrastructure.shims.metrics",
     "faultmaven.modules.auth.domain.services.user_service",

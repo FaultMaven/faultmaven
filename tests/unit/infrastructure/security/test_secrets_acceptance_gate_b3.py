@@ -173,6 +173,9 @@ def test_every_tagged_gate_row_names_its_limit():
 #: first to expose; four of them main passes, each with a signed reason in
 #: `differential_reasons.jsonl`; main fails C-corpus-30 too).
 TAGGED_SINCE_B2 = {
+    "3231-23",
+    "3231-24",
+    "3355-13",
     "3260-13",
     "3260-14",
     "3260-16",

@@ -40,7 +40,7 @@ from faultmaven.infrastructure.base_client import BaseExternalClient
 from faultmaven.infrastructure.security.pseudonym_key import resolve_pseudonym_key
 from faultmaven.infrastructure.security.redaction_limits import count_limit
 from faultmaven.infrastructure.security.secrets import reading, values
-from faultmaven.infrastructure.security.secrets.keys import key_info
+from faultmaven.infrastructure.security.secrets.keys import key_info, words
 from faultmaven.models.interfaces import ISanitizer
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -50,6 +50,9 @@ T = TypeVar("T")
 #: waiting for a slot below or for the analyzer holds none of the default
 #: pool's.
 _POOL = ThreadPoolExecutor(8, thread_name_prefix="redaction")
+#: The same for a call given a long text, which may wait for a slot: no short
+#: one waits behind it.
+_LONG_POOL = ThreadPoolExecutor(8, thread_name_prefix="redaction-long")
 #: How many long texts are read at once in the process. The readers share one
 #: interpreter lock: more of them finish no sooner, and each more slows the
 #: event loop (eight at once held a step of it 540 ms at p99, two 101 ms). One
@@ -57,15 +60,26 @@ _POOL = ThreadPoolExecutor(8, thread_name_prefix="redaction")
 _READING = threading.BoundedSemaphore(2)
 #: A text no longer than this is read without a slot, in milliseconds.
 _SHORT_CHARS = 20_000
+_KEY_WORDS = frozenset(("key", "keys"))
 
 
 async def in_redaction_pool(func: Callable[..., T], *args: Any) -> T:
     """``func(*args)`` on a redaction thread, in the caller's context: its
     turn's allowance (``reading.turn_allowance``) is charged from there."""
     context = contextvars.copy_context()
+    pool = _LONG_POOL if _characters(args) > _SHORT_CHARS else _POOL
     return await asyncio.get_running_loop().run_in_executor(
-        _POOL, context.run, func, *args
+        pool, context.run, func, *args
     )
+
+
+def _characters(data: Any) -> int:
+    """The length of the longest text in ``data``."""
+    if isinstance(data, str):
+        return len(data)
+    if isinstance(data, dict):
+        return max(map(_characters, data.values()), default=0)
+    return max(map(_characters, data), default=0) if type(data) in (list, tuple) else 0
 
 
 class RedactionUnavailableError(RuntimeError):
@@ -344,11 +358,8 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         if keep is not None:
             keep = min(keep, reading.head(text))
         read = text if keep is None else text[: reading.WINDOW_CHARS]
-        if len(read) <= _SHORT_CHARS:
-            found = reading.read(read)
-        else:
-            with _READING:
-                found = reading.read(read)
+        slots = _READING if len(read) > _SHORT_CHARS else None
+        found = reading.read(read, slots=slots)
         if found.limit is not None:
             count_limit("sanitizer", found.limit)
             self.logger.warning(
@@ -436,11 +447,19 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
         its value (``values.judge``), and sanitized otherwise. A number is
         judged as it is written, a list by each element, and a dict is walked
         by its own keys. No such value enters a registry.
+
+        A key that says only `key` (`unseal_key`, `deploy_key`) names one when
+        the value reads as a random token (``values.opaque``): in a text it is
+        read by no rule, and here it was always hidden.
         """
         if isinstance(value, list) and key_info(key) is not None:
             return [self._sanitize_under(key, item) for item in value]
         if isinstance(value, (str, int, float)) and not isinstance(value, bool):
-            kind = values.judge(key, str(value)) if key_info(key) else None
+            if key_info(key):
+                kind = values.judge(key, str(value))
+            else:
+                half = isinstance(key, str) and not _KEY_WORDS.isdisjoint(words(key))
+                kind = "KEY" if half and values.opaque(str(value)) else None
             if kind is not None:
                 return f"[{kind}_REDACTED]"
         return self.sanitize(value)

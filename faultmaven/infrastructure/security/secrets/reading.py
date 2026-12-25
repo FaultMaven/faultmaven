@@ -68,17 +68,32 @@ def turn_allowance(seconds: float = TURN_SECONDS) -> Iterator[None]:
         _ALLOWANCE.reset(token)
 
 
-def read(text: str, *, network: bool = True) -> Reading:
-    """``engine.read`` within the call's limit and the turn's."""
+def read(
+    text: str, *, network: bool = True, slots: Optional[threading.Semaphore] = None
+) -> Reading:
+    """``engine.read`` within the call's limit and the turn's. ``slots``: read
+    only while holding one. The wait for it is the turn's time too, and no
+    longer than what the turn has left (outside a turn, than a call's limit);
+    past that nothing is read, and the limit is the ``"turn"``'s."""
     allowance = _ALLOWANCE.get()
     left = DEADLINE_SECONDS if allowance is None else allowance.left
-    due = time.thread_time() + min(DEADLINE_SECONDS, left)
     started = time.monotonic()
-    found = engine.read(text, deadline=due, network=network)
-    if allowance is not None:
-        allowance.spend(time.monotonic() - started)
-        if found.limit == "deadline" and left < DEADLINE_SECONDS:
-            return Reading(found.spans, "turn")
+    try:
+        if slots is not None:
+            if not slots.acquire(timeout=left):
+                return Reading([], "turn")
+            left = max(0.0, left - (time.monotonic() - started))
+        try:
+            due = time.thread_time() + min(DEADLINE_SECONDS, left)
+            found = engine.read(text, deadline=due, network=network)
+        finally:
+            if slots is not None:
+                slots.release()
+    finally:
+        if allowance is not None:
+            allowance.spend(time.monotonic() - started)
+    if found.limit == "deadline" and allowance and left < DEADLINE_SECONDS:
+        return Reading(found.spans, "turn")
     return found
 
 

@@ -117,6 +117,11 @@ _KEYSEP_AFTER_MARK = re.compile(
 )
 #: A separator right after a written mark: the mark ends a key (S-L2).
 _MARK_SEP = re.compile(KEYSEP.pattern[KEYSEP.pattern.index("[ \\t]*+(?P<sep>") :])
+#: A log line's label with a key glued after it (`[web1]password=x`): no
+#: subscript (`x[0]`), which stands after a word.
+_LABELLED = re.compile(
+    rf"(?<![{_KEY_CHARS})\]\"'])\[[^\s\[\]\"']{{1,64}}+\](?=[A-Za-z_])"
+)
 #: ``KEYSEP`` and the blanks after the separator: where the value starts.
 _KEYSEP_VALUE = re.compile(KEYSEP.pattern + r"[ \t]*+")
 #: What stands before a flag an argument parser complains about.
@@ -192,6 +197,20 @@ _BLOCK_HEADER = re.compile(r"[|>](?:[+-][1-9]?|[1-9][+-]?)?(?:[ \t]++#|[ \t]*+\r
 _HEADER_LINE = re.compile(_BLOCK_HEADER.pattern, re.MULTILINE)
 #: What follows a `'` that closes a string a URL sits in.
 _QUOTE_CLOSES = frozenset(" \t\r,;)]}>\"'`")
+#: The characters of a URL, or of a form's body (``Lines._in_url``).
+_URL_CHARS = re.compile(r"[^\s\"'`]++")
+_TAG = re.compile(r"</?[A-Za-z][\w:\-]*+[ /]*+>")
+#: Words with commas and no blank between them, a flag among them.
+_COMMA_RUN = re.compile(
+    r"(?<![^\s\"'`\[\](){}])[^\s\"'`\[\](){},]++"
+    r"(?:,(?!-)[^\s\"'`\[\](){},]*+)*+,-[^\s\"'`\[\](){}]*+"
+)
+#: The same words, each quoted, no bracket around them.
+_COMMA_STRINGS = re.compile(r"""(?<!\\)"[^"\n]*+"(?:,[ ]?"[^"\n]*+")++""")
+_COMMA_LISTS = (
+    (",-", _COMMA_RUN, re.compile(r"[^,]++")),
+    ('"-', _COMMA_STRINGS, re.compile(r'"[^"\n]*+"')),
+)
 #: What a key that ends the value before it follows (``Lines._value_ends``).
 _KEY_DELIMITERS = frozenset(" \t,;\"'`([{")
 #: A record's prefix: an RFC 3339 / ISO timestamp, a syslog header, or a
@@ -844,6 +863,7 @@ class Lines:
     _free = (0, 0)  # ``_block_after``'s last free stretch
     _comment = (0, -1)  # the same for a blank and a `#`
     _sharp = (0, -1)  # ``_extent``'s last search for a `#`, and its hit
+    _url_run = (0, 0, -1)  # ``_in_url``'s last run, and its first `?`
     _heads = (0, -1)  # ``_last_head``'s last search and answer
     _next_line: tuple = (-1,)  # ``_next``'s reading of a next line
     #: The logical line last asked for, and its words (none: no command).
@@ -899,6 +919,7 @@ class Lines:
         #: Where a URL's password that is no secret starts (``_Pass.cleared``).
         self.cleared: set[int] = set()
         self._past = [0, 0, 0]
+        self._labels: dict[int, int] = {}  # a labelled key's start: its label's
         self._run_ends: list[tuple[int, int]] = []  # YAML keys of this line
         self._run_starts: list[int] = []  # their starts, for a bisect
         self._read_starts: list[int] = []
@@ -1153,6 +1174,7 @@ class Lines:
         leads: Optional[bool] = None  # it may be a command line; asked once
         if shell is not None:
             self._lists(a, b)
+            self._comma_lists(a, b)
             self._items_run(a, b, lo, limit)
             shell.hold(above + self._shaped_spans(a, b))
         since, sign = self._signed
@@ -1240,6 +1262,8 @@ class Lines:
                         stop = word
                 was, n = read, len(self.spans)
                 read = self._value(p, info, key_starts, lo, stop, limit)
+                if shell is not None and stop < b and len(self.spans) > n:
+                    shell.valued(self.spans[-1][1], info.type)
                 if info.look and n == len(self.spans):
                     # The key said only half, and its value is not what it
                     # promised: its pairs are read as any text's are.
@@ -1252,6 +1276,9 @@ class Lines:
             # No record past this one is read: its last word is whole.
             last = b == shell.b or b + 1 >= self.upto
             shell.advance(*((shell.b + 1, shell.b) if last else (b, b)))
+            for x, y, kind in shell.rests:
+                self._argue(x, y, kind)
+            shell.rests.clear()
         self._name_value(pairs, key_starts, lo, b, limit)
         self._forms(a, lo, b)
         if text.find("<", a, b) >= 0 and any(
@@ -1387,6 +1414,20 @@ class Lines:
         for items in _bracketed(text, a, b):
             clock.check()
             self._arguments(items)
+
+    def _comma_lists(self, a: int, b: int) -> None:
+        """Each run of words, plain or quoted, with commas between them that
+        names a client (`mysql,-uroot,-pX`) as a command's words."""
+        text = self.text
+        for sign, run, item in _COMMA_LISTS:
+            if text.find(sign, a, b) < 0:
+                continue
+            for r in clock.each(run.finditer(text, a, b)):
+                items = [m.span() for m in item.finditer(text, *r.span())]
+                for i, (x, y) in enumerate(items):
+                    if commands.client_name(text[x:y].strip("\"'")):
+                        self._arguments(items[i:])
+                        break
 
     def _arguments(self, items: list[tuple[int, int]]) -> None:
         text, elements, todo = self.text, [], items[::-1]
@@ -1556,6 +1597,13 @@ class Lines:
             query = start > 0 and sep == "=" and text[start - 1] in "?&"
             out.append(_Pair(key, start, m.end(), query, sep))
         after_mark = self._after_marks(a, b, out.marked) if blocked else []
+        if text.find("]", a, b) >= 0:
+            for m in clock.each(_LABELLED.finditer(text, a, b)):
+                if self._blocked(m.end() - 1, m.end()):
+                    continue
+                after_mark += (labelled := self._key_after(m.end(), b))
+                if labelled:  # the label goes with its key
+                    self._labels[m.end()] = m.start()
         if self.edges:
             after_mark += self._after_edges(a, b)
         if after_mark or nested:
@@ -1649,6 +1697,7 @@ class Lines:
             if marked
             else (p.key_start for p in pairs)
         ):
+            at = self._labels.get(at, at)
             if (
                 at <= lo
                 or text[at - 1] in _KEY_DELIMITERS
@@ -1923,10 +1972,17 @@ class Lines:
             # A query value ends at `&`, `#`, a blank, `"`, `<` or `>`, and at
             # a `'` that closes a string the URL sits in (a blank, the line
             # end, a closer or another quote after it): `it's9Xq2` is one.
+            # In a form's body, which no `?` opens, `#`, `<` and `>` are the
+            # value's own characters, but for a tag's.
             end, stop = v, min(b, self._block_after(v))
+            url = self._in_url(key_start)
             while end < stop:
                 c = text[end]
-                if c in '&# \t"<>':
+                if (
+                    c in '& \t"'
+                    or c in "#<>"
+                    and (url or c == "<" and _TAG.match(text, end, b) is not None)
+                ):
                     break
                 if c == "'" and (end + 1 >= b or text[end + 1] in _QUOTE_CLOSES):
                     break
@@ -1998,6 +2054,22 @@ class Lines:
                 while end > v and text[end - 1] in _TRAIL:
                     end -= 1
         return (v, end) if end > v else None
+
+    def _in_url(self, k: int) -> bool:
+        """Whether a `?` stands before the query key at ``k`` in its run of
+        characters a URL can hold. The run is kept: it holds many keys."""
+        x, y, mark = self._url_run
+        if not x <= k < y:
+            a, b = self._line
+            for m in _URL_CHARS.finditer(self.text, y if a <= y <= k else a, b):
+                if m.end() > k:
+                    x, y = m.span()
+                    mark = self.text.find("?", x, y)
+                    self._url_run = x, y, mark
+                    break
+            else:
+                return False
+        return 0 <= mark < k
 
     def _string_of(self, k: int) -> str:
         """The quote of the string the key at ``k`` stands in (none: "")."""

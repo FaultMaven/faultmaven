@@ -356,6 +356,21 @@ class TestDictKeySensitivity:
         out = DataSanitizer().sanitize({key: value})[key]
         assert out == value and type(out) is type(value)
 
+    def test_a_key_that_says_only_key_hides_a_random_token(self):
+        token = "Zk9vQ2xw7RmT4pLsZk9vQ2xw7RmT4pLsaa1B"
+        named = "unseal_key recovery_key root_key deploy_key session_key ssh_key key"
+        for key in f"{named} dataKey key_material".split():
+            assert DataSanitizer().sanitize({key: token}) == {key: "[KEY_REDACTED]"}
+        plain = {
+            "key": "orders-signing",
+            "primary_key": "id",
+            "cache_key": "case:1:state",
+            "deploy_key": "0b1f6f0e-6b1c-4c8e-9a51-0c2b8f0a4d11",
+            "key_count": 42,
+            "monkey": token,
+        }
+        assert DataSanitizer().sanitize(plain) == plain
+
     def test_a_number_and_each_element_of_a_list_are_judged(self):
         assert DataSanitizer().sanitize(
             {

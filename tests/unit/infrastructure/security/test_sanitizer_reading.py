@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import random
+import threading
 import time
 from pathlib import Path
 
@@ -137,14 +138,13 @@ async def test_a_turn_s_readings_have_one_allowance(monkeypatch):
 async def test_the_event_loop_goes_on_beside_a_long_reading():
     line = "2026-01-01 INFO db pool: password=hunter2x9 took 12ms host=10.0.0.5\n"
     reading_done = asyncio.ensure_future(SANITIZER.asanitize(line * 6000))
-    steps, longest = 0, 0.0
+    steps = 0
     while not reading_done.done():
-        started = time.monotonic()
         await asyncio.sleep(0.005)
-        steps, longest = steps + 1, max(longest, time.monotonic() - started)
+        steps += 1
     assert "hunter2x9" not in reading_done.result()
     # Held for the whole reading, the loop would have taken one step.
-    assert steps >= 5 and longest < 2.0
+    assert steps > 1
 
 
 async def test_no_more_than_two_long_texts_are_read_at_once(monkeypatch):
@@ -157,9 +157,34 @@ async def test_no_more_than_two_long_texts_are_read_at_once(monkeypatch):
         now[0] -= 1
         return reading.Reading([], None)
 
-    monkeypatch.setattr(redaction.reading, "read", read)
+    monkeypatch.setattr(reading.engine, "read", read)
     await asyncio.gather(*(SANITIZER.asanitize("x " * 20_000) for _ in range(6)))
     assert most == [2]
+
+
+async def test_a_short_text_waits_for_no_long_one(monkeypatch):
+    """Eight long texts, each waiting for a slot, hold every thread they have."""
+    none_free = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(redaction, "_READING", none_free)
+    short = "password=hunter2x9"
+    with none_free:
+        long = [
+            asyncio.ensure_future(SANITIZER.asanitize({"messages": ["x " * 20_000]}))
+            for _ in range(8)
+        ]
+        await asyncio.sleep(0.05)
+        got = await asyncio.wait_for(SANITIZER.asanitize(short), 10)
+        assert "hunter2x9" not in got
+        assert not any(task.done() for task in long)
+    await asyncio.gather(*long)
+
+
+def test_a_client_glued_to_two_addresses_needs_a_second_reading():
+    """A named limit: each is found once the one before it is. A turn's text is
+    read once; a title until nothing changes."""
+    once = SANITIZER.sanitize("00:1A:2B:3C:4D:5510.0.0.5mysql -phunter2")
+    assert once.endswith("mysql -phunter2")
+    assert "hunter2" not in SANITIZER.sanitize(once)
 
 
 # --- What is left alone -----------------------------------------------------

@@ -67,24 +67,34 @@ def test_an_allowance_is_spent_by_each_reading():
         assert allowance.left < 5.0
 
 
-def test_threads_beside_it_do_not_spend_a_call_s_time():
+def test_time_a_thread_only_waits_is_not_its_call_s(monkeypatch):
     """A wall clock withheld every text when several were read at once."""
-    text = LOG * 40
-    started = time.thread_time()
-    engine.read(text)
-    alone = time.thread_time() - started
-    limits = []
+    real = engine.read
 
-    def read():
-        due = time.thread_time() + 3 * alone + 0.05
-        limits.append(engine.read(text, deadline=due).limit)
+    def late(text, **kwargs):
+        time.sleep(0.5)
+        return real(text, **kwargs)
 
-    threads = [threading.Thread(target=read) for _ in range(6)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert limits == [None] * 6
+    monkeypatch.setattr(reading.engine, "read", late)
+    monkeypatch.setattr(reading, "DEADLINE_SECONDS", 0.25)
+    assert reading.read(LOG).limit is None
+
+
+def test_a_wait_for_a_slot_is_the_turn_s_time_and_has_its_limit():
+    slots = threading.BoundedSemaphore(1)
+    with slots, reading.turn_allowance(0.05):
+        found = reading.read(LOG, slots=slots)
+        assert reading._ALLOWANCE.get().left == 0
+    assert found == reading.Reading([], "turn")
+    assert reading.read(LOG, slots=slots).limit is None
+    assert slots.acquire(blocking=False)  # given back
+
+
+def test_outside_a_turn_a_wait_has_the_call_s_limit(monkeypatch):
+    monkeypatch.setattr(reading, "DEADLINE_SECONDS", 0.05)
+    slots = threading.BoundedSemaphore(1)
+    with slots:
+        assert reading.read(LOG, slots=slots).limit == "turn"
 
 
 def test_splice_writes_a_mark_for_each_span():

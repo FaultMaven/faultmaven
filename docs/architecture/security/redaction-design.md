@@ -12,7 +12,8 @@ available.
 ## One sanitizer
 
 `DataSanitizer` (`infrastructure/security/redaction.py`) is the single
-implementation: ~regex patterns for secrets/keys/private-IPs/MACs, plus the
+implementation: the single-pass secret finder (`infrastructure/security/secrets/`)
+for secrets, keys, private IPs and MACs, plus the
 Presidio analyzer (a K8s microservice) for cards/emails/SSNs. `CaseRedactionContext`
 (`infrastructure/security/case_redaction.py`) wraps it with a Redis-backed,
 case-scoped registry so the same value maps to the same placeholder across a
@@ -46,10 +47,11 @@ telemetry copy; provider metadata rides through untouched by the exclusion above
 
 ## Invariant 2 — Redaction never blocks the event loop
 
-`DataSanitizer` does CPU-bound regex over large text plus a blocking HTTP
+`DataSanitizer` does a CPU-bound reading of large text plus a blocking HTTP
 round-trip to the Presidio analyzer. On the async request path it MUST run off
 the event loop via the async boundary (`CaseRedactionContext.asanitize` /
-`DataSanitizer.asanitize`, which offload to a worker thread). A synchronous
+`DataSanitizer.asanitize`, which offload to the sanitizer's own threads,
+`in_redaction_pool`). A synchronous
 `sanitize()` on an `async` path stalls the loop and, on Kubernetes, starves the
 liveness probe — the same failure class as inline embedding. Presidio calls do
 not add blocking retry sleeps on the loop.
@@ -65,13 +67,15 @@ fail-open.
 This is scoped to *runtime* failures, not to the analyzer never being
 established. When Presidio is **not configured, its health check is skipped
 (tests/dev), or it is down at startup**, `analyzer_available` is False and the
-sanitizer runs **regex-only without raising** — otherwise every call would fail
+sanitizer finds **secrets only, without raising** — otherwise every call would fail
 whenever Presidio simply isn't wired up. A transient runtime error does **not**
 latch `analyzer_available` off; the `BaseExternalClient` circuit breaker backs
 off and recovers, so a momentary blip self-heals rather than permanently failing
 every call.
 
-Regex patterns always apply regardless (they are local and cannot fail-open).
+The secret finder always runs (it is local and cannot fail open). A text it cannot
+read within its limits is withheld, not passed on: `RedactionLimitReached`
+([limits](case-scoped-pii-redaction.md#datasanitizer-detection-pipeline)).
 Presidio is gated on the **analyzer** only (the anonymizer service is not used —
 replacement is done in-process so each value gets our own keyed pseudonym).
 

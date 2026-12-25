@@ -166,7 +166,7 @@ ASKED_ONCE = {
     "a key with a separator in it": ("DB_PASS=9Xq2z$:", ["9Xq2z$"]),
     "a command of words no blank parts": (
         "(password=x7Qpfoo<kubectl",
-        ["x7Qpfoo"],
+        ["x7Qpfoo<kubectl"],
     ),
     "a key right after a line that holds one": (
         "TOKEN=x7Qp$\nTOKEN=hv9Zq2time",
@@ -285,3 +285,25 @@ def test_a_run_of_backslashes_decodes_pair_by_pair(slashes):
     # Each character's place: the `a`, a pair each, then the `n` and the `b`.
     places = [0, *range(1, 2 * pairs + 1, 2), 2 * pairs + 1, len(raw) - 1]
     assert structure.decode(raw) == (text, places + [len(raw)])
+
+
+@pytest.mark.parametrize(
+    "text, want",
+    [
+        # What follows the operator is a part of the value and may be a client.
+        ("mysql -pQz7;redis-cli -a B9q foo", ["Qz7;redis-cli", "B9q"]),
+        ("mysql -pQz7;ls -pfoo", ["Qz7;ls", "foo"]),
+        ("redis-cli -a a9&b7; ls", ["a9&b7"]),
+        ("(mysql -pab9;ls) x", ["ab9;ls"]),
+        ('bash -c "mysql -pab9&&cd /tmp"', ["ab9&&cd"]),
+        # A quote or a blank says where the value ends.
+        ('mysql -p"ab9"&&cd /tmp', ["ab9"]),
+        ("mysql -pab9 && cd /tmp", ["ab9"]),
+        ("mysql -pab9;", ["ab9"]),
+        # A tag and a pair are their own.
+        ("<code>mysql -pab9</code>", ["ab9"]),
+        ("app --dsn Server=a;Password=b9x;Database=orders", ["b9x"]),
+    ],
+)
+def test_an_operator_glued_inside_a_value(text, want):
+    assert _values(text) == want

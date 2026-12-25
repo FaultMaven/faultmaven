@@ -54,13 +54,13 @@ from faultmaven.modules.knowledge.exceptions import ItemTitleScrubUnavailable
 #: How many times the sanitizer may be run over one title before it is judged
 #: not to settle. The copies of a title must be one text, so each is scrubbed to
 #: a fixed point, whatever the sanitizer's own idempotence. The regex half has
-#: it since #1980: a detection that needs its neighbour gone
+#: it since #1980, but for a chain of three glued together
 #: (``00:1A:2B:3C:4D:5510.0.0.5mysql -phunter2``: the password waits on the
-#: client name, which waits on the IP, which waits on the MAC) is settled inside one call, so such a title takes one
-#: changing call and one more to see nothing change — two. Main's patterns
-#: settled it one layer per call: four. The loop stays for a sanitizer without
-#: the property (an analyzer's half, a future pattern); the bound is six, so
-#: four layers still have slack.
+#: client name, which waits on the IP, which waits on the MAC): one call leaves
+#: the password, the second hides it, and a third sees nothing change. Main's
+#: patterns took four. The loop stays for that and for a sanitizer without the
+#: property (an analyzer's half, a future pattern); the bound is six, so four
+#: layers still have slack.
 MAX_SCRUB_PASSES = 6
 
 

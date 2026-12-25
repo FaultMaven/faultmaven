@@ -104,8 +104,8 @@
 {"kind": "value", "row": "3231-20", "key": "token", "value": "ns/name more", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3231-21", "key": "password", "value": "not provided", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3231-22", "key": "password", "value": "{{ a }}-{{ b }}", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "3231-23", "key": "password", "value": "$(/bin/echo s3cr3t)", "query": false, "secret": false, "tag": null}
-{"kind": "value", "row": "3231-24", "key": "password", "value": "{{Hunter2 x}}", "query": false, "secret": false, "tag": null}
+{"kind": "value", "row": "3231-23", "key": "password", "value": "$(/bin/echo s3cr3t)", "query": false, "secret": false, "tag": "C-A5: a command substitution or a template is read as a reference, whatever it holds"}
+{"kind": "value", "row": "3231-24", "key": "password", "value": "{{Hunter2 x}}", "query": false, "secret": false, "tag": "C-A5: a command substitution or a template is read as a reference, whatever it holds"}
 {"kind": "value", "row": "3276-1", "key": "RABBITMQ_DEFAULT_PASS", "value": "fake-rabbit-pass-14", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3276-2", "key": "java.naming.security.credentials", "value": "fake-ldap-pass-37", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3276-6", "key": "test_pass", "value": "12", "query": false, "secret": true, "tag": null}
@@ -128,7 +128,7 @@
 {"kind": "value", "row": "3355-7", "key": "password", "value": "YES", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3355-9", "key": "password", "value": "no!", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3355-11", "key": "password", "value": "3306", "query": false, "secret": true, "tag": null}
-{"kind": "value", "row": "3355-13", "key": "password", "value": "$(/bin/echo x)", "query": false, "secret": false, "tag": null}
+{"kind": "value", "row": "3355-13", "key": "password", "value": "$(/bin/echo x)", "query": false, "secret": false, "tag": "C-A5: a command substitution or a template is read as a reference, whatever it holds"}
 {"kind": "value", "row": "3276-29", "key": "X_PASS", "value": "abc", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "3178-azure-0", "key": "AccountName", "value": "ordersacct", "query": false, "secret": false, "tag": null}
 {"kind": "value", "row": "3178-azure-0", "key": "EndpointSuffix", "value": "core.windows.net", "query": false, "secret": false, "tag": null}
