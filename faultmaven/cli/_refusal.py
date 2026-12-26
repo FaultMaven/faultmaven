@@ -31,9 +31,9 @@ AUDITED_REFUSALS = frozenset(
         # Raises: literals, arguments, ids, and refusal_text or
         # exception_log_name of a caught exception.
         "faultmaven.cli.personal_tenant._Refused",
-        # 1 raise: the account's position and id, literals, and
-        # revocation_outcome of the caught exception.
-        "faultmaven.cli.personal_tenant._RevocationIncomplete",
+        # 2 raises: ids, counts, literals, and revocation_outcome or
+        # refusal_text of the caught exception.
+        "faultmaven.cli.personal_tenant._StepIncomplete",
         "faultmaven.cli.reassign_cases._Refused",
         # 9 raises: literals only.
         "faultmaven.modules.auth.exceptions.SSOProvisioningError",

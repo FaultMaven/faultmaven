@@ -590,8 +590,9 @@ def test_a_listing_outage_is_not_read_as_an_absent_organization():
     provider, orgs, members = build_provider()
     members.list_organization_memberships.side_effect = _api_error(ServerError)
 
-    with pytest.raises(SSOProvisioningError):
+    with pytest.raises(SSOProvisioningError) as exc:
         provider.retire_personal_organization(provider_org_id=ORG_ID)
+    assert exc.value.memberships_deleted == 0
     orgs.delete_organization.assert_not_called()
 
 
@@ -622,6 +623,24 @@ def test_a_failed_organization_delete_raises_rather_than_reporting_success():
         provider.retire_personal_organization(provider_org_id=ORG_ID)
     # No provider detail escapes, here as everywhere else on this adapter.
     assert "500" not in str(exc.value)
+
+
+@pytest.mark.parametrize("fails_at", ["second_membership", "organization"])
+def test_a_teardown_that_stops_partway_says_how_many_memberships_went(fails_at):
+    """The deletes before the failing one happened, and the caller has to be
+    able to say so (#3225). One already gone is not counted."""
+    provider, orgs, members = build_provider()
+    members.list_organization_memberships.return_value = _page(
+        [SimpleNamespace(id=f"om_{n}") for n in (1, 2)]
+    )
+    second = NotFoundError if fails_at == "organization" else ServerError
+    members.delete_organization_membership.side_effect = [None, _api_error(second)]
+    orgs.delete_organization.side_effect = _api_error(ServerError)
+
+    with pytest.raises(SSOProvisioningError) as exc:
+        provider.retire_personal_organization(provider_org_id=ORG_ID)
+
+    assert exc.value.memberships_deleted == 1
 
 
 def test_the_teardown_port_is_separate_from_the_login_port():

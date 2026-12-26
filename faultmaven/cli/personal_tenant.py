@@ -97,10 +97,10 @@ side-effect it would apply, and writes nothing on either side.
 Exit codes
 ----------
 | 0 | done, or a dry run that reported what it would do |
-| 1 | refused: nothing matched, or a guard tripped — nothing was written |
+| 1 | refused: nothing matched, a guard tripped, or a step failed with no write confirmed |
 | 2 | argparse usage error (a bad flag), reserved by argparse — nothing written |
 | 3 | nothing to do: already fully retired / already re-anchored |
-| 4 | incomplete: some steps landed and a later one failed — re-run to finish, unless the failure says a re-run cannot |
+| 4 | incomplete: a step failed after some writes landed, in earlier steps or in that one — re-run to finish, unless the failure says a re-run cannot |
 """
 
 from __future__ import annotations
@@ -143,6 +143,7 @@ from faultmaven.modules.auth.domain.services.jwt_token_generator import (
 from faultmaven.modules.auth.exceptions import (
     SSOProvisioningError,
     revocation_outcome,
+    revocation_watermark,
 )
 from faultmaven.modules.case.contracts import (
     CaseDriverChange,
@@ -154,7 +155,7 @@ from faultmaven.modules.case.infrastructure import case_driver_sql
 #: -OO`` strips docstrings, and that expression would raise before argparse ran.
 _SUMMARY = "Retire or re-anchor a personal tenant provisioned by an SSO login."
 
-#: Nothing matched, or a guard refused. Nothing was written on either side.
+#: Nothing matched, a guard refused, or a step failed with no write confirmed.
 #: "No such tenant" lives here rather than under "nothing to do": it is what a
 #: mistyped subject or enterprise id looks like, and reporting a typo as a
 #: successful no-op is how an operator concludes work was done that was not.
@@ -165,9 +166,9 @@ EXIT_REFUSED = 1
 #: tell "this run did the work" from "somebody already had".
 EXIT_NOTHING_TO_DO = 3
 
-#: Some steps landed and a later one did not. The one outcome that leaves work
-#: outstanding, so it gets its own code; re-running finishes it, but for a failed
-#: revocation with nothing else outstanding (#3149). Deliberately
+#: A step failed after some writes landed, in earlier steps or in that one. It
+#: leaves work outstanding, so it gets its own code; re-running finishes it, but
+#: for a failed revocation with nothing else outstanding (#3149). Deliberately
 #: not 2, which argparse owns.
 EXIT_INCOMPLETE = 4
 
@@ -182,8 +183,13 @@ class _Refused(Exception):
     """A guard refused before anything was written."""
 
 
-class _RevocationIncomplete(Exception):
-    """The revocation stopped at one account; it says what each got (#3149)."""
+class _StepIncomplete(Exception):
+    """A step that writes item by item stopped at one; ``wrote`` says whether
+    any write of it was confirmed."""
+
+    def __init__(self, message: str, *, wrote: bool):
+        self.wrote = wrote
+        super().__init__(message)
 
 
 @dataclass
@@ -466,7 +472,7 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
             )
             if outcome.organization_absent:
                 print(f"  · idp organization {provider_org_id} was already gone")
-                return False
+                return outcome.memberships_deleted > 0
             print(f"  · idp memberships removed: {outcome.memberships_deleted}")
             return outcome.organization_deleted
 
@@ -511,7 +517,7 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
                 try:
                     await auth_service.revoke_user_tokens(user_id)
                 except Exception as exc:
-                    raise _RevocationIncomplete(
+                    raise _StepIncomplete(
                         f"account {done + 1} of {total} ({user_id}): "
                         + revocation_outcome(
                             exc, "Their outstanding tokens are STILL VALID."
@@ -527,7 +533,8 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
                             "access tokens stay valid until they expire; no "
                             "grant mints new ones unless the enterprise read "
                             "fails."
-                        )
+                        ),
+                        wrote=done > 0 or revocation_watermark(exc) is not None,
                     ) from exc
             return True
 
@@ -543,16 +550,21 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
     return fence + revoke + binding + provider_steps
 
 
+def _memberships_removed(count: int) -> str:
+    return f"{count} membership(s) were removed before it failed."
+
+
 async def _apply(steps: list[Step]) -> int:
     """Run the steps in order, one line per side-effect. Returns the exit code.
 
     A step that raises stops the run: everything after it depends on it having
     happened, and continuing would produce a report that is wrong about the
     state. Whether that is a refusal or an incomplete run turns on whether
-    anything had already been applied — the difference between "re-run when the
-    cause is fixed" and "until you re-run, the deployment is half-retired".
+    any write landed, in an earlier step or in the failing one — the difference
+    between "re-run when the cause is fixed" and "until you re-run, the
+    deployment is half-retired".
     """
-    applied = 0
+    wrote = False
     for step in steps:
         try:
             changed = await step.run()
@@ -563,13 +575,17 @@ async def _apply(steps: list[Step]) -> int:
                 "   The identity provider could not be asked, or refused. "
                 "Nothing after this step ran."
             )
-            return EXIT_INCOMPLETE if applied else EXIT_REFUSED
+            if exc.memberships_deleted:
+                wrote = True
+                print(f"   {_memberships_removed(exc.memberships_deleted)}")
+            return EXIT_INCOMPLETE if wrote else EXIT_REFUSED
         except Exception as exc:  # noqa: BLE001 — an operator needs the reason
             step.failed = True
             print(f"\n❌ {step.name}: {refusal_text(exc)}")
-            return EXIT_INCOMPLETE if applied else EXIT_REFUSED
+            wrote = wrote or (isinstance(exc, _StepIncomplete) and exc.wrote)
+            return EXIT_INCOMPLETE if wrote else EXIT_REFUSED
         if changed:
-            applied += 1
+            wrote = True
             print(f"  ✅ {step.description}")
         else:
             print(f"  · {step.description} — already done")
@@ -797,25 +813,34 @@ async def reanchor(*, subject: str, enterprise_id: str, apply: bool) -> int:
     if stranded:
 
         async def _release_driven() -> bool:
-            released = False
+            released = 0  # each release commits by itself
             for case_id, case_enterprise, creator_id, driver_id in stranded:
-                async with get_db_session() as session:
-                    released |= await case_driver_sql.release_driver(
-                        session,
-                        case_id=case_id,
-                        driver_id=driver_id,
-                        enterprise_id=case_enterprise,
-                        actor_user_id=None,
-                        details=CaseDriverChange(
+                details = CaseDriverChange(
+                    case_id=case_id,
+                    enterprise_id=case_enterprise,
+                    from_driver_id=driver_id,
+                    to_driver_id=creator_id,
+                    reason=CaseDriverChangeReason.REANCHORED,
+                    actor_user_id=None,
+                ).audit_details()
+                try:
+                    async with get_db_session() as session:
+                        released += await case_driver_sql.release_driver(
+                            session,
                             case_id=case_id,
+                            driver_id=driver_id,
                             enterprise_id=case_enterprise,
-                            from_driver_id=driver_id,
-                            to_driver_id=creator_id,
-                            reason=CaseDriverChangeReason.REANCHORED,
                             actor_user_id=None,
-                        ).audit_details(),
-                    )
-            return released
+                            details=details,
+                        )
+                except Exception as exc:
+                    raise _StepIncomplete(
+                        f"case {case_id}: {refusal_text(exc)}. {released} case(s) "
+                        "were handed back before it. Re-run the same command to "
+                        "finish.",
+                        wrote=released > 0,
+                    ) from exc
+            return released > 0
 
         steps.append(
             Step(
@@ -955,6 +980,11 @@ async def purge_idp_org(
             )
         )
     except SSOProvisioningError as exc:
+        if exc.memberships_deleted:
+            print(f"\n❌ {refusal_text(exc)}")
+            print(f"   {_memberships_removed(exc.memberships_deleted)}")
+            print("   Re-run the same command to finish.")
+            return EXIT_INCOMPLETE
         print(f"\n❌ {refusal_text(exc)}\n   Nothing was written on either side.")
         return EXIT_REFUSED
     if outcome.organization_absent:

@@ -1104,12 +1104,13 @@ class _RevokerFailingAt:
 _WATERMARK = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
 
 
-async def _fail_at_account_2_of_3(error, *, binding):
-    """The revoke step alone, its accounts u1..u3, failing at u2; the fence is
-    outstanding, and the binding step too when ``binding``."""
-    revoker = _RevokerFailingAt(1, error)
+async def _fail_at_account(number, error, *, binding) -> int:
+    """The exit code of a revocation of u1..u3 failing at account ``number``:
+    the plan is [revoke, binding] with ``binding`` (the fence is in place), else
+    the revoke alone, as after a fence another run applied."""
+    revoker = _RevokerFailingAt(number - 1, error)
     state = SimpleNamespace(
-        enterprise_retired=False,
+        enterprise_retired=binding,
         enterprise_id="ent_x",
         binding=SimpleNamespace(provider_user_id="user_01X") if binding else None,
         retirement_policy=None,
@@ -1122,9 +1123,13 @@ async def _fail_at_account_2_of_3(error, *, binding):
         auth_service=revoker,
         accounts=["u1", "u2", "u3"],
     )
-    (revoke,) = [step for step in steps if step.name == "tokens_revoked"]
-    assert await cli._apply([revoke]) == cli.EXIT_REFUSED
-    assert revoker.attempted == ["u1", "u2"]
+    steps = [step for step in steps if step.name != "enterprise_soft_deleted"]
+    assert [step.name for step in steps] == (
+        ["tokens_revoked", "retirement_recorded"] if binding else ["tokens_revoked"]
+    )
+    code = await cli._apply(steps)
+    assert revoker.attempted == ["u1", "u2", "u3"][:number]
+    return code
 
 
 @pytest.mark.parametrize(
@@ -1141,7 +1146,8 @@ async def test_a_revocation_failing_at_account_2_of_3_reports_each_account(
     """The step's failure names account 2's outcome from its exception, that
     account 1 is fully revoked, that account 3 was not attempted, and that a
     re-run revokes all: the binding step is still outstanding, so a re-run
-    plans this step again. Never the exception's own text."""
+    plans this step again. Never the exception's own text. Account 1 was
+    written, so the run is incomplete, not refused (#3225)."""
     error = TokenRevocationIncomplete(
         "secret-detail",
         error_code=code,
@@ -1149,7 +1155,7 @@ async def test_a_revocation_failing_at_account_2_of_3_reports_each_account(
         watermark_is_stamp=watermark is not None,
     )
 
-    await _fail_at_account_2_of_3(error, binding=True)
+    assert await _fail_at_account(2, error, binding=True) == cli.EXIT_INCOMPLETE
 
     out = capsys.readouterr().out
     clause = revocation_outcome(error, "Their outstanding tokens are STILL VALID.")
@@ -1167,7 +1173,7 @@ async def test_with_nothing_else_outstanding_no_re_run_is_promised(capsys):
     cannot revoke; the accounts left unrevoked are named instead (#3149)."""
     error = TokenRevocationIncomplete("x", error_code="REVOCATION_WRITE_FAILED")
 
-    await _fail_at_account_2_of_3(error, binding=False)
+    assert await _fail_at_account(2, error, binding=False) == cli.EXIT_INCOMPLETE
 
     fenced = SimpleNamespace(
         enterprise_retired=True,
@@ -1231,3 +1237,145 @@ async def test_the_finish_hint_follows_the_step_that_failed(
 
     assert code == (cli.EXIT_INCOMPLETE if fence == "applies" else cli.EXIT_REFUSED)
     assert ("Finish this retirement with" in capsys.readouterr().out) is hint
+
+
+# =============================================================================
+# A step that wrote before it failed exits 4, not 1 (#3225)
+# =============================================================================
+
+
+@pytest.mark.parametrize(
+    ("watermark", "expected"),
+    [(_WATERMARK, cli.EXIT_INCOMPLETE), (None, cli.EXIT_REFUSED)],
+)
+async def test_a_failure_at_the_first_account_counts_its_own_watermark(
+    watermark, expected
+):
+    error = TokenRevocationIncomplete(
+        "x", error_code="REVOCATION_STAMP_FAILED", watermark_before=watermark
+    )
+
+    assert await _fail_at_account(1, error, binding=True) == expected
+
+
+async def test_a_raced_retire_whose_revoke_stops_partway_is_incomplete(
+    db, monkeypatch, capsys
+):
+    """Another run applied the fence, so no step finished with a change here."""
+    await _exec(
+        db,
+        "UPDATE users SET enterprise_id = :e WHERE user_id = :u",
+        {"e": ENT_A, "u": USER_B},
+    )
+
+    async def _already_fenced(session, *, enterprise_id):
+        return False
+
+    monkeypatch.setattr(
+        cli.tenant_retirement, "soft_delete_enterprise", _already_fenced
+    )
+
+    code = await _retire(db, revoker=_RevokerFailingAt(1, RuntimeError("injected")))
+
+    assert code == cli.EXIT_INCOMPLETE
+    out = capsys.readouterr().out
+    assert "— already done" in out and "✅" not in out
+
+
+async def _leave_only_the_idp_steps(db):
+    """Fenced and stamped, with no account left to revoke."""
+    for sql in (
+        "UPDATE enterprises SET deleted_at = CURRENT_TIMESTAMP "
+        "WHERE enterprise_id = :e",
+        "UPDATE sso_personal_enterprises SET retired_at = CURRENT_TIMESTAMP, "
+        f"retirement_state = '{RETIREMENT_POLICY_REFUSE}' WHERE enterprise_id = :e",
+    ):
+        await _exec(db, sql, {"e": ENT_A})
+    await _exec(
+        db,
+        "UPDATE users SET enterprise_id = :e WHERE user_id = :u",
+        {"e": ENT_CO, "u": USER_A},
+    )
+
+
+@pytest.mark.parametrize(
+    ("removed", "expected"), [(1, cli.EXIT_INCOMPLETE), (0, cli.EXIT_REFUSED)]
+)
+async def test_a_provider_failure_counts_the_memberships_it_removed(
+    db, capsys, removed, expected
+):
+    error = SSOProvisioningError("provider unavailable", memberships_deleted=removed)
+    await _leave_only_the_idp_steps(db)
+
+    retired = await _retire(
+        db, RecordingIdP(error=error), subject=None, enterprise_id=ENT_A
+    )
+    out = capsys.readouterr().out
+    assert retired == expected
+    assert ("1 membership(s) were removed" in out) is bool(removed)
+
+    purged = await cli.purge_idp_org(
+        provider_org_id="org_01ORPHAN", apply=True, idp=RecordingIdP(error=error)
+    )
+    out = capsys.readouterr().out
+    assert purged == expected
+    assert ("1 membership(s) were removed" in out) is bool(removed)
+    assert ("Re-run the same command" in out) is bool(removed)
+    assert ("Nothing was written" in out) is not bool(removed)
+
+
+async def test_memberships_removed_from_a_vanished_organization_count(db, monkeypatch):
+    """The organization went between this run's two deletes; the mapping step
+    then fails, and the membership this run removed is still a write."""
+    await _leave_only_the_idp_steps(db)
+    outcome = SimpleNamespace(
+        organization_absent=True, memberships_deleted=1, organization_deleted=False
+    )
+    idp = SimpleNamespace(retire_personal_organization=lambda **_: outcome)
+
+    async def _boom(session, **_kwargs):
+        raise RuntimeError("injected")
+
+    monkeypatch.setattr(cli.tenant_retirement, "delete_mapping", _boom)
+
+    assert await _retire(db, idp, subject=None, enterprise_id=ENT_A) == (
+        cli.EXIT_INCOMPLETE
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "handed_back", "expected"),
+    [
+        ([], 0, cli.EXIT_REFUSED),
+        (["released"], 1, cli.EXIT_INCOMPLETE),
+        (["no_longer_driven"], 0, cli.EXIT_REFUSED),
+    ],
+)
+async def test_a_driver_release_that_stops_counts_the_cases_handed_back(
+    db, monkeypatch, capsys, before, handed_back, expected
+):
+    """``re-anchor`` commits one release per case. A case the account no longer
+    drove when its turn came was not written, so it is not counted."""
+    await _seed_driven_cases(db)  # both elsewhere, for this test
+    await _exec(db, "UPDATE cases SET enterprise_id = :e", {"e": ENT_B})
+    release, outcomes = cli.case_driver_sql.release_driver, list(before)
+
+    async def _release(session, *, case_id, **kwargs):
+        if not outcomes:
+            raise RuntimeError("secret-detail")
+        if outcomes.pop(0) == "no_longer_driven":
+            sql = "UPDATE cases SET driver_id = NULL WHERE case_id = :c"
+            await _exec(db, sql, {"c": case_id})
+        return await release(session, case_id=case_id, **kwargs)
+
+    monkeypatch.setattr(cli.case_driver_sql, "release_driver", _release)
+
+    code = await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True)
+
+    assert code == expected
+    out = capsys.readouterr().out
+    assert f"{handed_back} case(s) were handed back before it" in out
+    assert "Re-run the same command" in out
+    assert "RuntimeError" in out and "secret-detail" not in out
+    # Release-first: the anchor has not moved.
+    assert [r.user_id for r in (await _snapshot(db, ENT_A))["users"]] == [USER_A]
