@@ -19,9 +19,10 @@ Usage (``fm-provision-service-account``, installed with the package):
     fm-provision-service-account --username slack-agent
 
     # Multi-tenant (TENANT_PROVIDER=multi): the ENTERPRISE is REQUIRED — the
-    # credential's tenancy travels in its own claim chain, so an enterprise-less
-    # one is refused on every request it makes (ADR-017 D1/D6). ``-o`` is the
-    # short form of ``--enterprise-id``; read the id from ``enterprises``.
+    # credential's enterprise is the account's, and one without an enterprise is
+    # refused on every request it makes (ADR-017 D1/D6). A username serves one
+    # enterprise. ``-o`` is the short form of ``--enterprise-id``; read the id
+    # from ``enterprises``.
     fm-provision-service-account -u slack-agent \
         --enterprise-id <enterprise uuid>
 
@@ -132,7 +133,8 @@ async def provision(
     if credential.account_kind_corrected:
         status(
             f"   Corrected account_kind → '{account_kind}', "
-            f"service_channel → {service_channel!r}"
+            f"service_channel → {service_channel!r}, "
+            f"enterprise → '{user.enterprise_id}'"
         )
     status(f"   Bound to OAuth client: {client_id}")
 

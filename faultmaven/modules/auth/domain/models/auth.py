@@ -65,8 +65,14 @@ class DevUser:
             through DevUser on update; dropping either would rewrite a service
             account as an individual and change the derived ``cases.source``
             for everything it later creates.
+
+    ``stored``, the repository account this was read as, is no field: it holds the
+    password hash, so nothing that goes by fields may see it. One built by hand has
+    none, and a ``dataclasses.replace`` copy loses it: ``update_user`` then reads the
+    row and writes every value that differs, undoing changes made since the read.
     """
 
+    stored = None  # unannotated, so not a field; set by ``DatabaseUserStore``
     user_id: str
     username: str
     email: str
