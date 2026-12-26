@@ -256,11 +256,15 @@ SAFE_ATTRS = frozenset(
 #: *Blind spots*). Off such a name the key is text.
 SAFE_KEYS = frozenset({"loc", "type"})
 
-#: Per file, per class: the ids our code sets on that class, safe in a print's
-#: arguments in that file only, read from a name an ``except`` of that class
+#: Per file, per class: the ids and counts our code sets on that class, safe in a
+#: print's arguments in that file only, read from a name an ``except`` of that class
 #: binds, or its annotation types. Enterprise and IdP org ids, slugs and domains from the command's rows
-#: and arguments (``tenant_bootstrap.py``, ``cli/provision_sso_org.py``).
+#: and arguments (``tenant_bootstrap.py``, ``cli/provision_sso_org.py``), and
+#: the ``int`` the IdP adapter counts (``cli/personal_tenant.py``).
 PRINT_SAFE_ATTRS = {
+    "cli/personal_tenant.py": {
+        "SSOProvisioningError": frozenset({"memberships_deleted"}),
+    },
     "cli/provision_sso_org.py": {
         "DomainMismatch": frozenset({"enterprise_id", "current", "requested"}),
         "SlugHeldByAnotherEnterprise": frozenset({"slug", "enterprise_id", "domain"}),
