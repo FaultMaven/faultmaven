@@ -281,10 +281,11 @@ provisioned by whoever signs in first.
 If that switch is on, `sso_personal_enterprises` is a second untenanted table
 this wipe must clear (`fm-wipe-deployment` classifies it beside
 `sso_org_mappings`), and the WorkOS organizations those tenants own are **not**
-removed by any wipe: they live at the IdP. Leaving them behind is harmless —
-the next sign-in adopts the one whose `external_id` matches the subject — but
-an operator wiping a deployment for good should retire them at WorkOS
-separately.
+removed by any wipe: they live at the IdP. Remove them there too. A person who is
+still a member of one signs in with an organization that no mapping names, and
+is refused with `sso_org_unmapped` until it is gone. For a single person,
+`fm-personal-tenant purge-idp-org` does it: see "Cleaning up a provider-side
+organization" in `sso-org-provisioning.md`.
 
 ---
 
