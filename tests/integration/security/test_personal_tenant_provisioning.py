@@ -1561,6 +1561,34 @@ async def test_two_sign_ins_starting_over_at_once_share_one_new_tenant(
     assert await _binding_and_anchor(limited_role_env, subject) == (tenant, tenant)
 
 
+async def test_a_company_sign_in_does_not_overwrite_a_move_it_did_not_see(
+    login_service, subject, domain, limited_role_env, monkeypatch
+):
+    """The company sign-in judged the retired anchor; the starting-over one moved
+    the account before it saved. The binding and the anchor stay together."""
+    await _seed_starting_over(limited_role_env, subject)
+    company, _ = await _sign_up(login_service, f"{subject}-peer", f"peer@{domain}")
+    users = login_service._users
+    save, started_over = users.update, []
+
+    async def _overtaken(user):
+        email = f"{subject}@{PERSONAL_DOMAIN}"
+        started_over.append(await _sign_up(login_service, subject, email))
+        return await save(user)
+
+    monkeypatch.setattr(users, "update", _overtaken)
+    account = await users.get_by_sso(PROVIDER, subject)
+
+    assert not await login_service._ensure_enterprise_anchor(account, company)
+
+    ((tenant, error),) = started_over
+    assert error is None
+    assert await _binding_and_anchor(limited_role_env, subject) == (
+        tenant.enterprise_id,
+        tenant.enterprise_id,
+    )
+
+
 async def test_a_policy_change_in_flight_is_waited_for_and_honoured(
     repository, subject, limited_role_env
 ):
