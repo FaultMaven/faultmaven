@@ -103,7 +103,8 @@ async def provision_service_account_credential(
     simply issues another credential. Re-running is therefore the documented
     lockout-recovery path. A username serves one enterprise: only an account
     still on the Standalone sentinel is moved to the requested one. Any other is
-    refused, since its running agent refreshes into whatever the row names.
+    refused, since its running agent refreshes into whatever the row names. A
+    single-tenant deployment names none: it has one, and every account is set to it.
 
     Note that issuing a new credential does NOT revoke a previously issued one:
     both remain valid until used or expired. That is deliberate — revoking on
@@ -265,9 +266,13 @@ async def provision_service_account_credential(
             "be rejected on first use. Reactivate the account first."
         )
 
-    # The object the generator reads carries the anchor the row was written
-    # with, so the minted claim and the persisted row cannot disagree.
-    setattr(user, "enterprise_id", anchor_enterprise_id)
+    # The correction above answers the stored row. When that names another
+    # enterprise, another writer moved the account after it was read here.
+    if user.enterprise_id != anchor_enterprise_id:
+        raise ServiceAccountProvisioningError(
+            f"Account '{username}' was moved to enterprise '{user.enterprise_id}' "
+            "meanwhile. No credential was issued."
+        )
 
     try:
         refresh_token = await token_generator.generate_refresh_token(

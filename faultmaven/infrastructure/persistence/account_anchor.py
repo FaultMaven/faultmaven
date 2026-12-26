@@ -6,7 +6,8 @@ command — and before this module they each had their own mover with their own
 rule, which is how an unscoped login came to be able to drag a company-anchored
 account back onto a personal tenant. There is one rule now, it lives here, and
 both callers ask it rather than restating it. ``fm-provision-service-account``
-does not: it only takes an account off the Standalone sentinel, which is no tenant.
+does not: it takes an account off the Standalone sentinel, which is no tenant, or,
+on a single-tenant deployment, sets it to that deployment's one enterprise.
 
 The rule, in one sentence: **an anchor may be set when it is absent, and may
 only ever move toward a company enterprise.**

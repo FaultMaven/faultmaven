@@ -644,7 +644,7 @@ A `users` row has several independent writers: a sign-in, a deactivation, a role
 - **What is not compared.** Every other column is set to an absolute value, and the last writer wins on that column alone, the password hash included. There is no version column: a deactivation, or a password reset whose one-time token is already spent, would then fail over an unrelated change.
 - **What a caller gets.** The `User` it passed, refreshed from the stored row, so it can be saved again and answered from. `ConflictError` (409 `ACCOUNT_CHANGED` on the role routes) when a compared column moved, `NotFoundError` when the account is gone; either way nothing was written.
 
-`DatabaseUserStore.update_user` follows the same rule: a `DevUser` keeps the `User` it was read as (an attribute, not a field, so no serialiser sees it), and only the fields its caller changed are applied to it. `touch_last_login` stamps one column without reading the row. The in-memory repository, a test seam, stores the whole object.
+`DatabaseUserStore.update_user` follows the same rule: a `DevUser` keeps the `User` it was read as (an attribute, not a dataclass field, so nothing that serialises by fields sees it), and only the fields its caller changed are applied to it. `touch_last_login` stamps one column without reading the row. The in-memory repository, a test seam, stores the whole object.
 
 ---
 

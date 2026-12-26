@@ -470,7 +470,7 @@ async def test_an_account_on_the_sentinel_is_moved_with_its_credential(
     assert [await agents.claim(older), await agents.claim(newer)] == [E2, E2]
 
 
-async def test_a_single_tenant_run_still_corrects_the_enterprise(
+async def test_a_single_tenant_run_sets_the_one_enterprise_there_is(
     accounts, agents, monkeypatch
 ):
     monkeypatch.setattr(
@@ -489,6 +489,27 @@ async def test_the_same_enterprise_is_issued_another_credential(accounts, agents
 
     assert (await accounts.row())["service_channel"] == "slack"
     assert [await agents.claim(first), await agents.claim(second)] == [E1, E1]
+
+
+async def test_an_account_moved_during_the_correction_is_issued_nothing(
+    accounts, agents, monkeypatch
+):
+    await accounts.sql("service_channel = NULL")
+    read = DatabaseUserStore.get_user_by_username
+
+    async def read_then_moved(store, username):
+        user = await read(store, username)
+        await accounts.sql(f"enterprise_id = '{E2}'")
+        return user
+
+    monkeypatch.setattr(DatabaseUserStore, "get_user_by_username", read_then_moved)
+    generator = AsyncMock()
+
+    with pytest.raises(ServiceAccountProvisioningError, match="moved to enterprise"):
+        await agents.provision(E1, token_generator=generator)
+
+    assert (await accounts.row())["enterprise_id"] == E2
+    generator.generate_refresh_token.assert_not_awaited()
 
 
 # --- what an object read from the database gives away ------------------------
