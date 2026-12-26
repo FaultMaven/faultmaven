@@ -35,6 +35,8 @@ python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
 
 # Install dependencies
+# torch's CPU build first: the knowledge-base search worker's memory limit is set for it
+pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[dev]"
 
 # Configure environment

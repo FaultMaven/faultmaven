@@ -738,12 +738,12 @@ class ISSOOrgMappingRepository(ABC):
 
 
 #: The operator's ``--next-login`` choice, as
-#: ``sso_personal_enterprises.retirement_state`` stores it. A retired subject's
-#: next org-less sign-in is refused.
+#: ``sso_personal_enterprises.retirement_state`` stores it. An account still
+#: anchored to the retired tenant is given no new personal enterprise.
 RETIREMENT_POLICY_REFUSE = "refuse"
 
-#: The retirement releases the account, so the next org-less sign-in provisions
-#: a brand-new personal enterprise for the same subject.
+#: The retirement releases an account still anchored to it: an org-less sign-in
+#: may provision a brand-new personal enterprise for the same subject.
 #:
 #: Under ADR-017 D3 ``users.enterprise_id`` is NOT NULL, so the release is this
 #: **recorded value** rather than the cleared anchor it used to be: the account
@@ -756,12 +756,14 @@ RETIREMENT_POLICY_FRESH_TENANT = "fresh_tenant"
 
 @dataclass(frozen=True)
 class RetiredIdPOrganization:
-    """What the IdP half of a retirement actually removed.
+    """What the IdP confirmed of its half of a retirement.
 
-    Every field reports what happened, never what was intended: an organization
-    that was already gone answers ``organization_deleted=False`` and
-    ``organization_absent=True``. A delete that swallowed a "not found" and
-    reported success is a command claiming work it did not do.
+    Every field reports what the IdP answered, never what was intended: an
+    organization it answers "not found" for is ``organization_deleted=False`` and
+    ``organization_absent=True``. That does not say who removed it: a client may
+    retry a delete that got no answer, and the retry of one that landed is
+    answered "not found". ``memberships_deleted`` counts confirmed deletes only,
+    so it can be lower than what this call removed.
     """
 
     organization_absent: bool
@@ -798,14 +800,15 @@ class ISSOTenantRetirementProvider(ABC):
         the listing did not name. They go first, so an interrupted run never
         leaves a member of an organization nothing points at.
 
-        Idempotent: an organization that is already gone is a completed step,
-        reported as ``organization_absent`` rather than raised. Only a lookup or
-        a delete that FAILED raises — the caller must be able to tell "nothing
-        left to remove" from "this step did not run".
+        Idempotent: an organization the IdP answers "not found" for is a completed
+        step, reported as ``organization_absent`` rather than raised. Only a
+        lookup or a delete that FAILED raises — the caller must be able to tell
+        "nothing left to remove" from "this step is not confirmed".
 
         Raises:
-            SSOProvisioningError: the IdP could not be asked, or refused; its
-                ``memberships_deleted`` says how many went before that.
+            SSOProvisioningError: the IdP could not be asked, refused, or gave no
+                usable answer; its ``memberships_deleted`` counts the deletes
+                confirmed before that.
         """
 
 

@@ -3,9 +3,10 @@
 
 It runs the REAL ``query_worker.main`` over a stand-in model: the load is
 picked by ``FM_QUERY_STUB`` (``echo``, ``load_fails``, ``never_ready``,
-``gated_load``, ``chatty_load``, ``bad_start``), each query's behaviour by its
-first word (``hang``, ``gate:``, ``exit``, ``chatty``, ``loud``, ``raises``,
-``nan``, and, in the answer, ``malformed``, ``mismatch``, ``huge``); any other
+``gated_load``, ``chatty_load``, ``bad_start``, ``aborts``, ``imports_torch``),
+each query's behaviour by its first word (``hang``, ``gate:``, ``exit``,
+``chatty``, ``loud``, ``raises``, ``nan``, and, in the answer, ``malformed``,
+``mismatch``, ``huge``); any other
 query is echoed: its vector holds the code points of its first 1,024
 characters. A gate is the file ``FM_QUERY_GATE``. Every stub ends by its own
 state, never by a clock.
@@ -42,6 +43,10 @@ class StandIn:
             time.sleep(3600)
         if mode == "gated_load":
             _gate()
+        if mode == "aborts":
+            os.abort()
+        if mode == "imports_torch":
+            import torch  # noqa: F401  (the test's stand-in)
         if mode == "chatty_load":
             for i in range(60):
                 logger.warning("load chatter %d", i)

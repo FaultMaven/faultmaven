@@ -240,14 +240,15 @@ async def move_account_anchor(
     destination_is_personal: bool,
     own_live_personal: bool = False,
 ) -> bool:
-    """Set or move ``user``'s anchor to ``to_enterprise_id``. True when written.
+    """Set or move ``user``'s anchor to ``to_enterprise_id``. True when it is there.
 
     ``own_live_personal`` is passed straight through to
     :func:`move_is_permitted`, which owns the whole rule. This function does the
     I/O — read the current anchor, write the new one — and decides nothing.
 
-    Returns False without writing when the rule refuses, so a caller can turn
-    that into its own refusal. Raises nothing on the refusal path.
+    Returns False without writing when the rule refuses, and also when the write
+    failed, so a caller can turn either into its own refusal: False never means
+    the anchor was already there. Raises nothing on either path.
     """
     current_id = getattr(user, "enterprise_id", None)
     if current_id == to_enterprise_id:

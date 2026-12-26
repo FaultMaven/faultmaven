@@ -23,6 +23,7 @@ from faultmaven.bootstrap import lifespan
 from faultmaven.infrastructure import embedding_guard, query_embedder, query_worker
 from faultmaven.infrastructure import model_cache as model_cache_module
 from faultmaven.infrastructure.embedding_guard import embed_query_or_raise
+from faultmaven.infrastructure.encode_worker import MODEL_NOT_LOADED
 from faultmaven.infrastructure.model_cache import BGE_M3_MODEL_ID, model_cache
 from faultmaven.infrastructure.query_embedder import (
     QueryEmbedTimeout,
@@ -38,10 +39,27 @@ _STUB = query_worker_stub.__name__
 
 
 @pytest.fixture
-async def stub(monkeypatch, tmp_path, caplog):
+def torch_build(monkeypatch, tmp_path):
+    """Give the worker a torch of the test's own, whatever is installed: its
+    ``version.py`` and ``__init__.py`` as text. The CPU build until called."""
+    package = tmp_path / "path" / "torch"
+    package.mkdir(parents=True)
+    path = [str(package.parent), os.environ.get("PYTHONPATH", "")]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, path)))
+
+    def write(version: str, init: str = "") -> None:
+        (package / "version.py").write_text(version)
+        (package / "__init__.py").write_text(init)
+
+    write("cuda = None")
+    return write
+
+
+@pytest.fixture
+async def stub(monkeypatch, tmp_path, caplog, torch_build):
     """Serve the stub as the query worker, its load named by the returned
-    setter; the backoff starts at 50 ms, and a query is sent with 0.1 s of
-    its deadline left. The worker is stopped after."""
+    setter, on a CPU torch; the backoff starts at 50 ms, and a query is sent with
+    0.1 s of its deadline left. The worker is stopped after."""
     caplog.set_level(logging.WARNING, logger=_STUB)
     caplog.set_level(logging.WARNING, logger=query_embedder.__name__)
     monkeypatch.setattr(query_embedder, "_QUERY_WORKER", _STUB)
@@ -271,6 +289,65 @@ async def test_a_slow_load_outlives_the_first_refusal_and_answers_the_second(stu
 
     assert await _query("second") == echo("second")
     assert _worker().proc is loading
+
+
+def _torch_records(caplog) -> list:
+    """Where the worker's own records stand in the parent's log."""
+    named = [r.name == query_worker.__name__ for r in caplog.records]
+    return [i for i, own in enumerate(named) if own]
+
+
+@pytest.mark.parametrize(
+    "version,warned",
+    [("cuda = '13.0'", 1), ("cuda = None", 0), ("", 0), ("raise RuntimeError", 0)],
+    ids=["cuda", "cpu", "no_cuda_name", "version_raises"],
+)
+async def test_any_torch_loads_and_only_a_cuda_one_is_warned_of(
+    stub, torch_build, caplog, version, warned
+):
+    """A CUDA build works at some thread counts (#3545): never refused."""
+    torch_build(version)
+    assert await _query("any") == echo("any")
+    assert len(_torch_records(caplog)) == warned
+
+
+async def test_a_cuda_torch_is_named_before_its_load_aborts(stub, torch_build, caplog):
+    """The abort itself logs nothing, so the record goes out before the load.
+    It names a command that replaces the build: over an installed torch, pip
+    skips a plain install (#3545)."""
+    torch_build("cuda = '13.0'")
+    stub("aborts")
+    with pytest.raises(QueryEmbedUnavailable, match="no ready"):
+        await query_embedder.start()
+
+    (named,) = _torch_records(caplog)
+    refusals = [i for i, m in enumerate(caplog.messages) if "gave no ready" in m]
+    assert caplog.records[named].levelname == "WARNING" and named < refusals[0]
+    assert "CUDA build" in caplog.messages[named]
+    assert (
+        "pip install --force-reinstall --no-deps torch "
+        "--index-url https://download.pytorch.org/whl/cpu"
+    ) in caplog.messages[named]
+
+
+async def test_a_torch_whose_import_fails_is_logged_with_its_own_error(
+    stub, torch_build, caplog
+):
+    """As the real one can, this torch raises another error at a second import:
+    the check must not be the first."""
+    caplog.set_level(logging.WARNING, logger=model_cache_module.__name__)
+    torch_build(
+        "cuda = '13.0'",
+        init="import sys\n"
+        "again = hasattr(sys, 'torch_tried')\n"
+        "sys.torch_tried = True\n"
+        "raise RuntimeError if again else ValueError\n",
+    )
+    stub("imports_torch")
+    with pytest.raises(QueryEmbedUnavailable, match=MODEL_NOT_LOADED):
+        await query_embedder.start()
+    (failed,) = [m for m in caplog.messages if "Failed to load BGE-M3" in m]
+    assert "ValueError" in failed
 
 
 async def test_a_worker_that_never_sends_ready_is_killed_at_the_start_bound(

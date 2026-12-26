@@ -200,4 +200,6 @@ def test_judge_needs_both_rules():
     ],
 )
 def test_the_value_rule_is_linear(build):
-    assert_linear_growth(lambda v: exempt(v), build, small=20_000, label="exempt")
+    """Sizes stay below about 500,000 characters, where a repeated group's record
+    outgrows the memory a call reuses and each character costs twice as much."""
+    assert_linear_growth(lambda v: exempt(v), build, small=2_000, label="exempt")
