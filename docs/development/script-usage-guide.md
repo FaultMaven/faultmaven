@@ -464,7 +464,7 @@ deployment is an `fm-*` entrypoint instead
 ```bash
 # User & account management (dev-only, run from a checkout)
 python scripts/create_builtin_accounts.py  # Create default users
-python scripts/auth/create_user.py         # Create a new user
+python scripts/auth/create_user.py         # Create a new user (AUTH_MODE=local only)
 python scripts/auth/list_users.py          # List all users
 
 # OAuth & security

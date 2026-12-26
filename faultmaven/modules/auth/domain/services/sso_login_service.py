@@ -85,9 +85,12 @@ from faultmaven.infrastructure.persistence.enterprise_liveness import (
     enterprise_is_usable,
 )
 from faultmaven.infrastructure.persistence.user_repository import (
+    STORED_EMAIL,
+    email_refusal,
+)
+from faultmaven.infrastructure.persistence.user_repository import (
     User as RepositoryUser,
 )
-from faultmaven.infrastructure.persistence.user_repository import email_refusal
 from faultmaven.models.interfaces_user import AuditCategory, AuditEventType
 from faultmaven.modules.auth.contracts import (
     ISSOIdentityProvider,
@@ -1696,11 +1699,11 @@ class SSOLoginService:
         it was.
         """
         now = datetime.now(UTC)
-        if (
-            not email_refusal(identity.email)
-            and identity.email.lower() != (user.email or "").lower()
-        ):
-            user.email = identity.email
+        email = None
+        if not email_refusal(identity.email):
+            email = STORED_EMAIL.validate_python(identity.email)  # as stored
+        if email and email.lower() != (user.email or "").lower():
+            user.email = email
             user.is_email_verified = identity.email_verified
             user.email_verified_at = now if identity.email_verified else None
         elif identity.email_verified and not getattr(user, "is_email_verified", False):

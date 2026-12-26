@@ -465,9 +465,9 @@ async def agents(accounts, monkeypatch):
     """``fm-provision-service-account`` over the stored account, and the agent's
     refresh: ``provision`` answers a refresh token, ``claim`` the enterprise that
     token's next refresh is minted for."""
-    # With a password or a real address it would be a person's, and refused.
-    generated = "sam-3551@faultmaven.example"
-    await accounts.sql(f"email = '{generated}', hashed_password = NULL")
+    # With a password, a real address or an admin role it would be refused.
+    agent = "email = 'sam-3551@faultmaven.example', dev_roles = '[\"user\"]'"
+    await accounts.sql(f"{agent}, hashed_password = NULL")
     monkeypatch.setattr(
         factory, "requested_tenant_provider", lambda: factory.BUILTIN_MULTI
     )

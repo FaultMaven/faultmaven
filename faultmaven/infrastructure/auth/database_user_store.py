@@ -276,12 +276,6 @@ class DatabaseUserStore:
                 email = email.strip().lower()
                 taken = f"User with email '{email}' already exists"
             elif "@" in username:  # an address, by the username rule
-                # Held by a service account, it would refuse its owner's sign-in.
-                if account_kind != "individual":
-                    raise ValidationException(
-                        f"Username '{username}' is an email address, which a "
-                        "service account cannot have. Use another username."
-                    )
                 email = username.lower()
                 taken = f"User with email '{email}' already exists"
             else:

@@ -784,11 +784,13 @@ create_user() {
             echo "  (venv without \`pip install -e .\`, so no console entrypoint:)"
             echo "    python -m faultmaven.cli.promote_platform_admin $username"
         fi
-    elif [ "$http_code" = "409" ] || [ "$http_code" = "422" ]; then
-        echo ""
-        print_error "$(python3 -c "import sys, json
+    # A refusal whose message cannot be read (no python3, no JSON) prints as the rest do.
+    elif [[ "$http_code" =~ ^(409|422)$ ]] && message=$(python3 -c "import sys, json
 data = json.load(sys.stdin)
-print('; '.join(e['msg'] for e in data.get('errors', [])) or data['detail'])" <<< "$body")"
+sys.stdout.write('; '.join(e['msg'] for e in data.get('errors') or []) or data['detail'])" \
+        <<< "$body" 2>/dev/null) && [[ "$message" == *[![:space:]]* ]]; then
+        echo ""
+        print_error "$message"
         echo ""
         if [[ "$body" == *'"duplicate_email"'* ]]; then
             print_info "Run '$0 create-user' again with another email address."

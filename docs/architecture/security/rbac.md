@@ -525,7 +525,8 @@ procedures — promotion, demotion, service-account and tenant provisioning —
 are `fm-*` console entrypoints that ship with the installed package
 (`faultmaven/cli/`), so they run in the API pod as well as in a checkout.
 Account-creation and listing conveniences (`create_user.py`, `list_users.py`)
-stay in `scripts/auth/` and are run from a checkout.
+stay in `scripts/auth/` and are run from a checkout. `create_user.py` creates
+nothing unless `AUTH_MODE` is `local`.
 
 #### 1. List Users
 

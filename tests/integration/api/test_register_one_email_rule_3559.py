@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from sqlalchemy import select
 
@@ -18,7 +20,6 @@ from faultmaven.api.v1.dependencies import get_session_service
 from faultmaven.bootstrap.data_init import _create_admin_user
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.config.settings import AuthMode
-from faultmaven.exceptions import ValidationException
 from faultmaven.infrastructure.auth.database_user_store import DatabaseUserStore
 from faultmaven.infrastructure.persistence.models import UserModel
 from faultmaven.infrastructure.persistence.user_repository import (
@@ -27,10 +28,12 @@ from faultmaven.infrastructure.persistence.user_repository import (
     email_refusal,
 )
 from faultmaven.modules.auth.api import auth as auth_routes
+from faultmaven.modules.auth.contracts import PLATFORM_ADMIN_ROLE_SET, SSOIdentity
 from faultmaven.modules.auth.domain.services.service_account_provisioning import (
     ServiceAccountProvisioningError,
     provision_service_account_credential,
 )
+from faultmaven.modules.auth.domain.services.sso_login_service import SSOLoginService
 from tests.utils import InMemoryRevocationStore
 
 pytestmark = pytest.mark.integration
@@ -114,22 +117,51 @@ async def test_an_address_held_in_another_letter_case_is_refused(api, body):
     assert (answer.status_code, len(await api.rows())) == (409, 1), answer.text
 
 
-async def _provision(store, username):
+async def test_a_sign_in_stores_the_form_a_registration_looks_up(api):
+    ids = dict(user_id="u", username="kim", enterprise_id=STANDALONE_ENTERPRISE_ID)
+    now = dict.fromkeys(("created_at", "updated_at"), datetime.now(UTC))
+    kim = User(email="kim@example.com", display_name="Kim", **ids, **now)
+    sign_in = SSOLoginService.__new__(SSOLoginService)
+    sign_in._users = api.store.user_repository
+    kim = await sign_in._users.create(kim)
+    encoded = "kim@xn--bcher-kva.example"
+
+    await sign_in._sync_profile(kim, SSOIdentity("workos", "s", encoded, True, "Kim"))
+
+    assert (await api.rows())[0].email == "kim@b\u00fccher.example"
+    answer = await api.register("other", encoded)
+    assert (answer.status_code, len(await api.rows())) == (409, 1), answer.text
+
+
+async def _provision(store, username, kind="service"):
     minted = AsyncMock(**{"generate_refresh_token.return_value": "credential"})
     return await provision_service_account_credential(
-        username=username, user_store=store, token_generator=minted
+        username=username, user_store=store, token_generator=minted, account_kind=kind
     )
 
 
-async def test_a_service_account_never_holds_an_address(api):
-    with pytest.raises(ValidationException, match="a service account cannot have"):
-        await _provision(api.store, "bot@example.com")
+@pytest.mark.parametrize("kind", ["service", "individual"])
+async def test_the_command_makes_no_account_under_an_address(api, kind):
+    with pytest.raises(ServiceAccountProvisioningError, match="contains '@'"):
+        await _provision(api.store, "bot@example.com", kind)
     assert await api.rows() == []
+
+    await api.register("bot@example.com")
+    made = await _provision(api.store, "bot@example.com", "individual")
+    assert made.refresh_token == "credential"
 
 
 @pytest.mark.parametrize(
     ("column", "value"),
-    [("email", "k@example.com"), ("hashed_password", "x"), ("sso_provider", "workos")],
+    [
+        ("email", "k@example.com"),
+        ("email", "k@sub.local.faultmaven"),
+        ("email", "k@notlocal.faultmaven"),
+        ("hashed_password", "x"),
+        ("sso_provider", "workos"),
+        ("roles", ["user", "admin"]),
+        ("roles", ["user", "platform_admin"]),
+    ],
 )
 async def test_a_person_never_becomes_a_service_account(api, column, value):
     await api.store.create_user("kim", enterprise_id=STANDALONE_ENTERPRISE_ID)
@@ -138,9 +170,29 @@ async def test_a_person_never_becomes_a_service_account(api, column, value):
     await api.store.user_repository.save(kim)
     before = await api.rows()
 
-    with pytest.raises(ServiceAccountProvisioningError, match="belongs to a person"):
+    with pytest.raises(ServiceAccountProvisioningError, match="cannot become"):
         await _provision(api.store, "kim")
     assert await api.rows() == before
+
+
+async def test_the_default_admin_never_becomes_a_service_account(api):
+    admin = await _create_admin_user(api.store)
+    admin.roles = list(PLATFORM_ADMIN_ROLE_SET)
+    await api.store.update_user(admin)
+    before = await api.rows()
+
+    with pytest.raises(ServiceAccountProvisioningError, match="administrator role"):
+        await _provision(api.store, "admin")
+    assert await api.rows() == before
+
+
+async def test_an_agent_made_with_a_local_address_is_converted(api):
+    answer = await api.register("slack-agent", "slack-agent@local.faultmaven")
+
+    moved = (await _provision(api.store, "slack-agent")).user
+    (row,) = await api.rows()
+    assert (moved.user_id, row.account_kind) == (row.user_id, "service")
+    assert row.user_id == answer.json()["user"]["user_id"]
 
 
 async def test_an_account_the_command_made_gets_its_kind_back(api):
@@ -153,17 +205,40 @@ async def test_an_account_the_command_made_gets_its_kind_back(api):
     assert (row.account_kind, row.service_channel) == ("service", "slack")
 
 
-def test_create_user_py_stores_the_account_with_its_role(case_db_session, tmp_path):
-    file = tmp_path / "cases.db"
-    env = {"FAULTMAVEN_SKIP_DOTENV": "1", "DATABASE_URL": f"sqlite+aiosqlite:///{file}"}
+def _create_user_py(cwd, *argv, **env):
+    """The script over the test's database file, and the accounts it left."""
+    file = cwd / "cases.db"
+    env |= {"FAULTMAVEN_SKIP_DOTENV": "1"}
+    env |= {"DATABASE_URL": f"sqlite+aiosqlite:///{file}"}
     script = Path(__file__).parents[3] / "scripts/auth/create_user.py"
-    argv = [sys.executable, script, "--username", "carol", "--role", "platform_admin"]
-    done = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
+    run = dict(cwd=cwd, env=env, input="kim\n\n\n\nyes\n", capture_output=True)
+    done = subprocess.run([sys.executable, script, *argv], text=True, **run)
+    with sqlite3.connect(file) as db:
+        return done, list(db.execute("SELECT username, dev_roles FROM users"))
+
+
+def test_create_user_py_stores_the_account_with_its_role(case_db_session, tmp_path):
+    argv = ("--username", "carol", "--role", "platform_admin")
+    done, rows = _create_user_py(tmp_path, *argv)
 
     assert done.returncode == 0, done.stdout
-    with sqlite3.connect(file) as db:
-        (row,) = db.execute("SELECT username, dev_roles FROM users")
-    assert row == ("carol", '["user", "admin", "platform_admin"]')
+    assert rows == [("carol", '["user", "admin", "platform_admin"]')]
+
+
+@pytest.mark.parametrize("argv", [("--username", "kim"), ("--interactive",), ()])
+def test_create_user_py_creates_nothing_at_oauth(case_db_session, tmp_path, argv):
+    pem, key = serialization.Encoding.PEM, rsa.generate_private_key(65537, 2048)
+    pkcs8, plain = serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    spki = serialization.PublicFormat.SubjectPublicKeyInfo
+    (tmp_path / "x.pem").write_bytes(key.private_bytes(pem, pkcs8, plain))
+    (tmp_path / "y.pem").write_bytes(key.public_key().public_bytes(pem, spki))
+    env = {"JWT_PRIVATE_KEY_PATH": "x.pem", "JWT_PUBLIC_KEY_PATH": "y.pem"}
+    env |= {"AUTH_MODE": "oauth", "OAUTH_ENABLED": "true"}
+    done, rows = _create_user_py(tmp_path, *argv, **env)
+
+    assert (done.returncode, done.stdout, rows) == (1, "", []), done.stderr
+    for named in ("not 'local'", "account-provisioning.md", "fm-provision-service"):
+        assert named in done.stderr
 
 
 async def test_every_published_example_works(api):

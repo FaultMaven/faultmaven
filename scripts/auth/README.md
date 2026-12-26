@@ -110,7 +110,8 @@ Total: 3 user(s)
 
 ### 2. `create_user.py` - Create New User
 
-Creates a new user account with specified role.
+Creates a new user account with specified role. It creates nothing unless
+`AUTH_MODE` is `local`.
 
 **Interactive Mode:**
 ```bash
