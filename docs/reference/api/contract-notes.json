@@ -1,6 +1,12 @@
 {
-  "contractVersion": "18.2.0",
+  "contractVersion": "18.3.0",
   "entries": [
+    {
+      "body": "What each request keeps of a worker's answer once the worker's slot\nis free: the prepared document, the runbook gate's errors and warnings, a\nsearch's matched text, a stored extract with its metadata. The number of requests at\nonce bounds it, not the slots, so it is outside `job_caps_bytes`. Every figure\nis unchanged. No first-party client reads the list.",
+      "level": "MINOR",
+      "title": "`container_memory.unbounded_terms` on `GET /admin/config/status` gains the value `held_answers`, always present (#3128).",
+      "version": "18.3.0"
+    },
     {
       "body": "* `POST /cases/{case_id}/turns`: a turn whose text redaction could not\n  read for secrets within its time limit answers **422** with `x-error-code:\n  REDACTION_LIMIT` and no `Retry-After`; nothing was sent to the AI provider\n  and nothing was saved. The remedy is a smaller message. The limit is reached\n  by text of several megabytes, or built to be slow to read. A 422 is already\n  this route's answer to a message it cannot take. The document conversion\n  route answers the same for a document.\n* `POST /knowledge/documents` and `PUT /knowledge/documents/{document_id}`: a\n  `title` over 512 characters is a **422** before anything is written. It was\n  cut to 512 without a word. No first-party form sends one.\n* `features.redaction_within_limits` is one more key in the existing\n  `Dict[str, FeatureStatus]`: false once redaction, on the replica that\n  answers, met a limit and withheld text unread; the description counts them.",
       "level": "MINOR",

@@ -151,6 +151,19 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="18.3.0",
+        level="MINOR",
+        title=(
+            "`container_memory.unbounded_terms` on `GET /admin/config/status` "
+            "gains the value `held_answers`, always present (#3128)."
+        ),
+        body=r"""What each request keeps of a worker's answer once the worker's slot
+is free: the prepared document, the runbook gate's errors and warnings, a
+search's matched text, a stored extract with its metadata. The number of requests at
+once bounds it, not the slots, so it is outside `job_caps_bytes`. Every figure
+is unchanged. No first-party client reads the list.""",
+    ),
+    ContractChange(
         version="18.2.0",
         level="MINOR",
         title=(

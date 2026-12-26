@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 18.2.0
+**Version:** 18.3.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -5575,7 +5575,7 @@ Reported, never refused.
 - `query_bytes` (integer, required) — serving_processes x the query worker's RLIMIT_AS: each serving process embeds its queries in one long-lived worker.
 - `serving_processes` (integer, required) — WORKERS, or 1 under RELOAD.
 - `tier1_slots` (integer, required) — Evidence Tier 1's slots in force.
-- `unbounded_terms` (array, required) — Terms no constant bounds: 'api', each serving process's resident memory; 'supervisor', uvicorn's, above one serving process or under RELOAD; 'encode_buffers', an encode's texts in and output.
+- `unbounded_terms` (array, required) — Terms no constant bounds: 'api', each serving process's resident memory; 'supervisor', uvicorn's, above one serving process or under RELOAD; 'encode_buffers', an encode's texts in and output; 'held_answers', what each request keeps of a worker's answer once its slot is free, bounded by the requests at once, not the slots.
 - `upload_limit_mb` (integer, required) — MAX_UPLOAD_SIZE_MB.
 
 ---

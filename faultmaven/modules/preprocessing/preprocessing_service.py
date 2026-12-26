@@ -17,6 +17,7 @@ import contextvars
 import dataclasses
 import functools
 import hashlib
+import json
 import logging
 import math
 import time
@@ -89,7 +90,9 @@ TIER1_SLOTS = max(2, int(index_cores()))
 #: On a 48-core dev box, not the image (2026-12-18; two CPUs, 2 slots, 8 rounds
 #: of 4 uploads at once), 2.0 s answered 20/32 and 16/32 (trigger-free, and
 #: with a trigger; the rest ``busy_fallback``), 4.0 s 32/32 and 32/32. Past it,
-#: the preview with ``busy_fallback``: the server was busy.
+#: the preview with ``busy_fallback``: the server was busy. A slot is also held
+#: while its answer is read (``_read_answer``): on that box, for the largest at
+#: the 10 MB limit (61 MiB), 0.14-0.22 s in ASCII, 0.43-1.50 s in astral text.
 TIER1_SLOT_WAIT_SECONDS = 4.0
 
 #: Spawn to ``ready``: the interpreter and imports. In the image (#3212,
@@ -128,7 +131,9 @@ TIER1_OUTPUT_MIB_PER_MB = 6
 #: of the first, whose string builder over-allocates by a quarter and, at an
 #: astral character past an escape, widens its 2-byte buffer into a 4-byte one
 #: beside it: (2 + 4) x 1.25. Its worst, a ``search_map`` holding a BMP
-#: character, an escape, then an astral one, is 11.5 on CPython 3.11.15, so 12.
+#: character, an escape, then an astral one, is 11.5 on CPython 3.11.15, so 12:
+#: also what the metrics sanity check's ``lower`` of a ``file_extract``, which
+#: both parts carry, comes to at an astral character.
 #: The ``file_meta`` collections users grow are capped: severities by
 #: ``SEVERITY_WEIGHTS`` (``logs_extractor.py:91``), ``top``'s breakdown at 4
 #: keys (``command_output_extractor.py:165``), and names joined from 10 at most
@@ -138,11 +143,10 @@ TIER1_OUTPUT_MIB_PER_MB = 6
 #: device lists (``command_output_extractor.py:928-930``) and the metrics
 #: ``anomalies``, 10 per metric (``metrics_extractor.py:194``, ``:735``); the
 #: densest, regions with every value at its costliest, hold 8.5 a byte (#3127). A
-#: lone surrogate costs the reader up to 8 (``PHASED_ANSWER_HOLD``), within it. An
-#: answer held after its slot's release is outside the term (#3128): Phase 2's
-#: retry keeps the first while another slot runs
-#: (``_dispatch_with_optional_retry``), and ``_cap_stored_extract`` parses one
-#: with no slot held. An answer ``extraction_worker`` cannot write is outside it.
+#: lone surrogate costs the reader up to 8 (``PHASED_ANSWER_HOLD``), within it.
+#: ``_read_answer`` reads the answer under its slot; what outlives the slot is
+#: Principle 14's *held answers*. An answer ``extraction_worker`` cannot write
+#: is outside it.
 TIER1_ANSWER_HOLD = 12
 
 #: The worker module. Always this value: tests point it at one of their own.
@@ -388,29 +392,109 @@ def _redacts_any(extractors: dict, classification, *types) -> bool:
     return any(_redacts(extractors.get(t)) for t in types)
 
 
+class _Tier1Extract(ExtractionResult):
+    """An extractor's stored extract, its parts within
+    ``MAX_STORED_EXTRACT_CHARS``, beside what was read off the whole answer
+    under its slot. Fields, never ``metadata``, which is stored."""
+
+    #: UTF-8 bytes of the extract as assembled, before the store's cut.
+    index_bytes: int
+    #: The answer's sanity verdict; None when it was not checked, or not kept.
+    sanity: Optional[SanityResult] = None
+
+
+@dataclasses.dataclass(frozen=True)
+class _UnparsedAnswer:
+    """What is kept of an answer whose extractor reported its shape unparsed:
+    ``result`` without its ``file_extract``, its ``search_map`` cut, and the
+    JSON bytes the cut took off, None when it took nothing."""
+
+    method: str
+    result: ExtractResult
+    cut_bytes: Optional[int]
+
+
+def _json_bytes(text: str) -> int:
+    """UTF-8 bytes of ``text`` inside a JSON string, a chunk at a time, so
+    measuring an answer holds no copy of it."""
+    step = MAX_STORED_EXTRACT_CHARS
+    return sum(
+        len(json.dumps(text[at : at + step], ensure_ascii=False).encode("utf-8")) - 2
+        for at in range(0, len(text), step)
+    )
+
+
+def _unparsed_answer(method: str, payload: str) -> Optional[_UnparsedAnswer]:
+    """What is kept of an answer that reports its shape unparsed, else None."""
+    if f'"{UNPARSED_META_KEY}"' not in payload:
+        return None  # no report: skip parsing what the worker sent
+    result = ExtractResult.from_json(payload)
+    if not result.file_meta.get(UNPARSED_META_KEY):
+        return None
+    whole, cut_bytes = result.search_map, None
+    kept = whole and cut_to_budget(whole, MAX_STORED_EXTRACT_CHARS)
+    if kept != whole:
+        cut_bytes = _json_bytes(whole) - _json_bytes(kept)
+    result = dataclasses.replace(result, file_extract="", search_map=kept)
+    return _UnparsedAnswer(method, result, cut_bytes)
+
+
+def _read_answer(
+    method: str,
+    payload: str,
+    file_extract: str,
+    content: str,
+    check_as: Optional[DataType],
+) -> _Tier1Extract | _UnparsedAnswer:
+    """Everything Tier 1 reads off a whole answer, run under its slot so the
+    answer is dropped with it (Principle 14, *Container memory*). An answer that
+    fails ``check_as``'s sanity check is never stored: only its verdict is kept."""
+    unparsed = _unparsed_answer(method, payload)
+    if unparsed:
+        return unparsed
+    sanity = check_as and run_sanity_check(check_as, content, file_extract)
+    if sanity and not sanity.passed:
+        return _Tier1Extract(method=method, content="", index_bytes=0, sanity=sanity)
+    # ``content`` holds the ``file_extract`` text, ``extract_result_json`` the
+    # full structured payload.
+    capped = _cap_stored_extract(
+        ExtractionResult(
+            method=method,
+            content=file_extract,
+            metadata={"extract_result_json": payload},
+        )
+    )
+    index_bytes = len(payload.encode("utf-8"))
+    return _Tier1Extract(**dict(capped), index_bytes=index_bytes, sanity=sanity)
+
+
+def _sanity_of(
+    extraction: ExtractionResult, data_type: DataType, content: str
+) -> SanityResult:
+    """The verdict read under the slot, else (a preview) read here."""
+    if isinstance(extraction, _Tier1Extract) and extraction.sanity:
+        return extraction.sanity
+    return run_sanity_check(data_type, content, extraction.content)
+
+
 def _keep_unparsed_content(
-    extraction: ExtractionResult,
+    answer: _UnparsedAnswer,
     content: str,
     filename: str,
     extractor: str,
     redact: bool,
-) -> ExtractionResult:
+) -> _Tier1Extract:
     """An extract whose extractor could not parse the shape it was given
     carries the content, not the fragment the extractor made of it (#2791).
 
     The extractor reports the shape by setting ``file_meta[UNPARSED_META_KEY]``
-    to a reason; this, the one place every extractor's result returns
-    through, puts ``unparsed_preview`` in place of its ``file_extract``. The
+    to a reason, which ``_unparsed_answer`` reads for every extractor; this
+    puts ``unparsed_preview`` in place of its ``file_extract``. The
     rest of the result (``search_map``, ``file_meta`` with the reason) stays,
     so the model reads why the content arrives as uploaded. Under ``redact``
     its secrets, the reason's included, read ``[REDACTED]`` (#3179)."""
-    payload = extraction.metadata["extract_result_json"]
-    if f'"{UNPARSED_META_KEY}"' not in payload:
-        return extraction  # no report: skip parsing what the worker sent
-    result = ExtractResult.from_json(payload)
-    reason = result.file_meta.get(UNPARSED_META_KEY)
-    if not reason:
-        return extraction
+    result = answer.result
+    reason = result.file_meta[UNPARSED_META_KEY]
     if redact:  # a repeated key's reason quotes the key
         reason = kept_upload(reason, MAX_STORED_EXTRACT_CHARS, redact=True)[0]
     logger.info(
@@ -420,8 +504,7 @@ def _keep_unparsed_content(
         reason,
     )
     PREPROCESSING_UNPARSED_SHAPE_TOTAL.labels(extractor=extractor).inc()
-    # Cut here, as the store would, so a multi-MB upload is not serialized
-    # whole only to be parsed and cut again in ``_build_result``.
+    # Cut here, as the store would, so a multi-MB upload is not serialized whole.
     preview, redacted = kept_upload(
         unparsed_preview(content, reason, redacted=redact),
         MAX_STORED_EXTRACT_CHARS,
@@ -429,12 +512,20 @@ def _keep_unparsed_content(
     )
     meta = {**result.file_meta, UNPARSED_META_KEY: reason}
     kept = dataclasses.replace(result, file_extract=preview, file_meta=meta)
+    payload = kept.to_json()
+    index_bytes = len(payload.encode("utf-8")) + (answer.cut_bytes or 0)
+    if answer.cut_bytes is not None:
+        meta["stored_cut"] = "search_map"
+        payload = kept.to_json()
     # "unparsed" is read by the sanity retry: kept content is not degenerate.
-    metadata = {"extract_result_json": kept.to_json(), "unparsed": reason}
+    metadata = {"extract_result_json": payload, "unparsed": reason}
     if redact and redacted is not None:
         metadata["secrets_redacted"] = redacted
-    return ExtractionResult(
-        method=extraction.method, content=preview, metadata=metadata
+    return _Tier1Extract(
+        method=answer.method,
+        content=preview,
+        metadata=metadata,
+        index_bytes=index_bytes,
     )
 
 
@@ -473,10 +564,10 @@ def _cap_stored_extract(extraction: ExtractionResult) -> ExtractionResult:
     """The extraction with what will be stored held to
     ``MAX_STORED_EXTRACT_CHARS`` (#2789).
 
-    Every path's result is assembled through ``_build_result``, which calls
-    this, so the bound holds whichever path made the extract: a passthrough's
-    raw content, or an extractor's ``file_extract`` and ``search_map`` (not
-    every extractor holds to ``MAX_STRUCTURAL_INDEX_CHARS``). A cut part
+    ``_read_answer`` calls this on an extractor's ``file_extract`` and
+    ``search_map`` (not every extractor holds to
+    ``MAX_STRUCTURAL_INDEX_CHARS``), and ``_build_result`` on every other
+    path's content, so the bound holds whichever path made the extract. A cut part
     keeps its head and tail around a marker counting what was cut; a cut
     extractor result also names the parts cut in its ``file_meta``
     (``stored_cut``), which the prompt renders, beside the extractor's own
@@ -1021,7 +1112,7 @@ class PreprocessingService:
         retry_enabled = get_settings().preprocessing.extractor_retry_enabled
 
         initial = await self._run_single_dispatch(
-            content, filename, initial_data_type, principal
+            content, filename, initial_data_type, principal, check=retry_enabled
         )
 
         if not retry_enabled:
@@ -1045,7 +1136,7 @@ class PreprocessingService:
         initial_sanity = (
             SanityResult(passed=True, reason="unparsed_content_kept")
             if initial.metadata.get("unparsed")
-            else run_sanity_check(initial_data_type, content, initial.content)
+            else _sanity_of(initial, initial_data_type, content)
         )
         attempts.append(
             ExtractorAttempt(
@@ -1087,9 +1178,9 @@ class PreprocessingService:
                 alt_type.value,
             )
             alt_extraction = await self._run_single_dispatch(
-                content, filename, alt_type, principal
+                content, filename, alt_type, principal, check=True
             )
-            alt_sanity = run_sanity_check(alt_type, content, alt_extraction.content)
+            alt_sanity = _sanity_of(alt_extraction, alt_type, content)
             attempts.append(
                 ExtractorAttempt(
                     data_type=alt_type.value,
@@ -1141,8 +1232,11 @@ class PreprocessingService:
         filename: str,
         data_type: DataType,
         principal: str,
+        *,
+        check: bool,
     ) -> ExtractionResult:
-        """Run one extractor and return its ExtractionResult.
+        """Run one extractor and return its ExtractionResult, its answer's
+        sanity checked under the slot when ``check``.
 
         Encapsulates the "no extractor registered for this type →
         direct truncation" fallback so the retry loop can treat all
@@ -1151,7 +1245,7 @@ class PreprocessingService:
         extractor = self.extractors.get(data_type)
         if extractor:
             return await self._extract_with_timeout(
-                extractor, content, filename, principal
+                extractor, content, filename, principal, data_type if check else None
             )
         logger.warning(f"No extractor for {data_type.value}, using direct truncation")
         return ExtractionResult(
@@ -1310,10 +1404,10 @@ class PreprocessingService:
         """
         processing_time_ms = int((time.time() - start_time) * 1000)
         content_size = len(content.encode("utf-8"))
-        _index_str = (
-            extraction.metadata.get("extract_result_json") or extraction.content
-        )
-        index_size = len(_index_str.encode("utf-8"))
+        if isinstance(extraction, _Tier1Extract):
+            index_size = extraction.index_bytes
+        else:
+            index_size = len(extraction.content.encode("utf-8"))
         if extraction.method in ("raw_passthrough", "structure_extraction"):
             index_size = content_size  # the upload stands in, maybe cut (#3179)
         compression_ratio = index_size / max(content_size, 1)
@@ -1334,7 +1428,8 @@ class PreprocessingService:
         # assembled (an extractor's output, or the preview standing in for
         # it), before the store's cut, so an extractor's blow-up stays
         # visible; what is stored is held to the bound from here on (#2789).
-        extraction = _cap_stored_extract(extraction)
+        if not isinstance(extraction, _Tier1Extract):
+            extraction = _cap_stored_extract(extraction)
 
         # Phase 3 — case-level timeline. Parse timestamps from the raw
         # content and attach them to the result so the investigation
@@ -1474,6 +1569,7 @@ class PreprocessingService:
         content: str,
         filename: str,
         principal: str,
+        check_as: Optional[DataType] = None,
     ) -> ExtractionResult:
         """
         Run a Tier 1 extractor in a worker process its deadline kills.
@@ -1481,7 +1577,9 @@ class PreprocessingService:
         ``extract`` past ``TIER1_TIMEOUT_SECONDS`` is the TEXT preview with
         ``timeout_fallback``; no slot within ``TIER1_SLOT_WAIT_SECONDS``, with
         ``busy_fallback``; any other end without a result, with
-        ``error_fallback`` and its reason (Principle 14, #2637).
+        ``error_fallback`` and its reason (Principle 14, #2637). The answer is
+        read under the slot (``_read_answer``, its sanity as ``check_as``'s)
+        and dropped before the slot frees.
 
         Design Reference:
             data-preprocessing-design-specification.md Section 2.4
@@ -1546,7 +1644,7 @@ class PreprocessingService:
                     f"the extraction worker exited {end.code}",
                     Tier1WorkerFailed.NO_RESULT,
                 )
-            extract_result_json, file_extract = end.result
+            payload, file_extract = end.result
         except Exception as e:
             logger.error(
                 f"Tier 1 extraction failed for {filename}: {exception_log_name(e)}. "
@@ -1555,20 +1653,17 @@ class PreprocessingService:
             return await preview(
                 error_fallback=True, error=str(e) if redact else str(e)[:200]
             )
+        else:
+            answer = _read_answer(
+                extractor.strategy_name, payload, file_extract, content, check_as
+            )
+            del end, payload, file_extract  # the whole answer's last references
         finally:
             slots.release(*slot_key)
-        unparsed = functools.partial(
-            _keep_unparsed_content,
-            ExtractionResult(
-                method=extractor.strategy_name,
-                # content holds file_extract text for sanity checks;
-                # extract_result_json carries the full structured payload.
-                content=file_extract,
-                metadata={"extract_result_json": extract_result_json},
-            ),
-            content,
-            filename,
-            cls.__name__,
-            redact,
+        if not isinstance(answer, _UnparsedAnswer):
+            return answer
+        # The upload's redaction can take seconds, so it holds no slot.
+        keep = functools.partial(
+            _keep_unparsed_content, answer, content, filename, cls.__name__, redact
         )
-        return await _off_loop(content, unparsed) if redact else unparsed()
+        return await _off_loop(content, keep) if redact else keep()

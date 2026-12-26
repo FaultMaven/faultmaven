@@ -89,9 +89,9 @@ async def test_a_verify_that_grows_past_the_bound_is_refused_and_writes_nothing(
     copy = RULED.format(verified=verified, draft=len(grown))
     gated: list[int] = []
 
-    async def spy(checks, principal, slot_wait=None):
+    def spy(checks, principal, slot_wait=None):
         gated.extend(len(text) for _name, text in checks)
-        return await gate_in_process(checks, principal, slot_wait)
+        return gate_in_process(checks, principal, slot_wait)
 
     monkeypatch.setattr(runbook_gate, "_run", spy)
 

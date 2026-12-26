@@ -2941,12 +2941,13 @@
             "type": "integer"
           },
           "unbounded_terms": {
-            "description": "Terms no constant bounds: 'api', each serving process's resident memory; 'supervisor', uvicorn's, above one serving process or under RELOAD; 'encode_buffers', an encode's texts in and output.",
+            "description": "Terms no constant bounds: 'api', each serving process's resident memory; 'supervisor', uvicorn's, above one serving process or under RELOAD; 'encode_buffers', an encode's texts in and output; 'held_answers', what each request keeps of a worker's answer once its slot is free, bounded by the requests at once, not the slots.",
             "items": {
               "enum": [
                 "api",
                 "supervisor",
-                "encode_buffers"
+                "encode_buffers",
+                "held_answers"
               ],
               "type": "string"
             },
@@ -8300,7 +8301,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "18.2.0"
+    "version": "18.3.0"
   },
   "openapi": "3.1.0",
   "paths": {

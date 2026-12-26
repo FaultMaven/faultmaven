@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -102,6 +103,7 @@ def gate_in_process(monkeypatch):
     the same verdicts, and no worker to start within its deadline on a loaded
     runner (#3144). Each check is a suspension point, as the worker call is."""
 
+    @asynccontextmanager
     async def run(checks, principal, slot_wait=None):
         if not isinstance(principal, str) or not principal:
             raise ValueError("a runbook check runs for the user who asked: none given")
@@ -111,7 +113,7 @@ def gate_in_process(monkeypatch):
             given.append(json.loads(json.dumps(validation_worker.CHECKS[name](text))))
             if given[-1].get("refused"):
                 break
-        return given
+        yield given
 
     monkeypatch.setattr(runbook_gate, "_run", run)
     return run
@@ -1076,11 +1078,11 @@ class TestEditAndVerifyRaceOnBothDialects:
         cid, did = await _verifiable_draft(race_factory, tmp_path)
         calls = []
 
-        async def second_unavailable(checks, principal, slot_wait=None):
+        def second_unavailable(checks, principal, slot_wait=None):
             calls.append(checks)
             if len(calls) == 2:
                 raise GateUnavailable()
-            return await gate_in_process(checks, principal, slot_wait)
+            return gate_in_process(checks, principal, slot_wait)
 
         monkeypatch.setattr(runbook_gate, "_run", second_unavailable)
 

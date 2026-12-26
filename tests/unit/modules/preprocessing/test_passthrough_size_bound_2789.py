@@ -5,7 +5,7 @@ alone, so a one-line, multi-MB export was copied onto its row whole and read
 back on every later turn. And not every extractor holds to its own output
 budget (a 150-line, 63K log came back as a 106K index). One bound,
 ``MAX_STORED_EXTRACT_CHARS``, now holds for every stored ``file_extract`` and
-``search_map``, enforced where every result is assembled (``_build_result``),
+``search_map``, enforced on every path to the store,
 by a head-and-tail cut that keeps what the prompt shows. Path 4's size rule is
 the same bound (owner, 2026-11-14). Under ``MIN_EXTRACTION_LINES`` and past
 it:
