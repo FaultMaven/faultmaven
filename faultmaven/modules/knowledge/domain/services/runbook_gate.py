@@ -19,8 +19,9 @@ import json
 import logging
 import math
 import signal
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 from faultmaven.infrastructure import worker_process
 from faultmaven.infrastructure.index_slot import index_cores
@@ -157,9 +158,10 @@ GATE_OUTPUT_LIMIT_BYTES = 10 * 1024 * 1024
 #: a template of at least 19 characters (the ``Too many tags`` warning), and
 #: those listing a user's values stop at ten and one more
 #: (``_capped_refusals``, ``runbook_validator.py:553``): a list of 20-character
-#: errors, each with an astral character, holds 5.7. What ``_run``'s callers do
-#: with the parsed answer after its slot's release is outside the term (#3128).
-#: An answer ``validation_worker`` cannot write is outside it.
+#: errors, each with an astral character, holds 5.7. The answer is read
+#: under its slot (``_run``); the errors and warnings a request keeps are
+#: Principle 14's *held answers*. An answer ``validation_worker`` cannot write is
+#: outside it.
 GATE_ANSWER_HOLD = 9
 
 #: The principal of a check no user asked for: an ingest with no owner, as the
@@ -220,14 +222,16 @@ def _refusal(checks: List[str], end: worker_process.WorkerEnd) -> Exception:
     return GateUnavailable()
 
 
+@asynccontextmanager
 async def _run(
     checks: List[Tuple[str, str]], principal: str, slot_wait: Optional[float] = None
-) -> List[Dict[str, Any]]:
+) -> AsyncIterator[List[Dict[str, Any]]]:
     """The ``(check, text)`` pairs in one worker, in order, under the
-    principal's slot: their answers up to the first refusal, or a refusal of
-    the call. A caller that may wait longer than a request's slot wait passes
-    its own ``slot_wait``: a conversion's drafts, whose model calls were paid
-    for, including those of the synchronous ``POST /knowledge/convert``."""
+    principal's slot, held until the block has read them (#3128): their answers
+    up to the first refusal, or a refusal of the call. A caller that may wait
+    longer than a request's slot wait passes its own ``slot_wait``: a
+    conversion's drafts, whose model calls were paid for, including those of
+    the synchronous ``POST /knowledge/convert``."""
     if not isinstance(principal, str) or not principal:
         raise ValueError("a runbook check runs for the user who asked: none given")
     texts = list(dict.fromkeys(text for _, text in checks))
@@ -262,7 +266,7 @@ async def _run(
         )
         if end.result is None:
             raise _refusal(names, end)
-        return json.loads(end.result[0])
+        answers = json.loads(end.result[0])
     except worker_process.WorkerOutputExceeded:
         logger.warning("runbook checks %s answered past the output limit", names)
         raise GateOutputTooLarge() from None
@@ -274,6 +278,8 @@ async def _run(
             exc_info=e,
         )
         raise GateUnavailable() from e
+    else:
+        yield answers
     finally:
         slots.release(*slot_key)
 
@@ -287,11 +293,12 @@ async def avalidate_and_score(
     content: str, *, principal: str, slot_wait: Optional[float] = None
 ) -> tuple[ValidationResult, QualityScore]:
     """``validate_and_score``, in a worker."""
-    (answer,) = await _run([("validate_and_score", content)], principal, slot_wait)
-    return (
-        ValidationResult.model_validate(answer["validation"]),
-        QualityScore.model_validate(answer["quality"]),
-    )
+    checks = [("validate_and_score", content)]
+    async with _run(checks, principal, slot_wait) as (answer,):
+        return (
+            ValidationResult.model_validate(answer["validation"]),
+            QualityScore.model_validate(answer["quality"]),
+        )
 
 
 async def aenforce_runbook_quality(
@@ -300,15 +307,15 @@ async def aenforce_runbook_quality(
     """``enforce_runbook_quality``, in a worker, with the security check of the
     same text in the same call: the score of the body it passes, for the draft
     row the upload writes, and the security answer its publication enforces."""
-    answers = await _run(
+    async with _run(
         [("enforce_runbook_quality", content), ("enforce_runbook_security", content)],
         principal,
-    )
-    _enforce(answers[0])
-    return (
-        QualityScore.model_validate(answers[0]["quality"]),
-        SecurityAnswer(content, answers[1]["refused"]),
-    )
+    ) as answers:
+        _enforce(answers[0])
+        return (
+            QualityScore.model_validate(answers[0]["quality"]),
+            SecurityAnswer(content, answers[1]["refused"]),
+        )
 
 
 async def aenforce_runbook_security(
@@ -320,6 +327,6 @@ async def aenforce_runbook_security(
     checks = [("enforce_runbook_security", content)]
     if then is not None and then != content:
         checks.append(("enforce_runbook_security", then))
-    answers = await _run(checks, principal)
-    _enforce(answers[0])
-    return None if then is None else SecurityAnswer(then, answers[-1]["refused"])
+    async with _run(checks, principal) as answers:
+        _enforce(answers[0])
+        return None if then is None else SecurityAnswer(then, answers[-1]["refused"])

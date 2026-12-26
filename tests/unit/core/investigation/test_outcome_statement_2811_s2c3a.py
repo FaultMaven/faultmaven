@@ -866,7 +866,7 @@ def test_what_each_offer_prose_states():
         (
             OfferCode.MODEL_PROPOSAL,
             _readiness(ResolutionReason.FALSE_ALARM, composer="readiness"),
-            set(),
+            {(P, None)},
         ),
     ]
     for code, params, expected in cases:

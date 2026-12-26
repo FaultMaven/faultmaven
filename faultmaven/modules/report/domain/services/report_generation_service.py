@@ -56,6 +56,8 @@ from faultmaven.modules.case.contracts import (
     in_acceptance_order,
     mechanism_for_display,
     solution_content_key,
+    solution_type_label,
+    titled_by_type,
 )
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.serialization import to_json_compatible
@@ -951,19 +953,12 @@ class ReportGenerationService:
         them (every string ends with ``\\n``). Used by both the
         resolution summary's "Solution Applied" section and the closure
         summary's "Mitigation Status" section — the rendering is
-        identical; only the surrounding heading differs.
+        identical; only the surrounding heading differs. A title the engine
+        made shows as the type's label alone: it excerpts the text below it.
         """
-        sol_title = getattr(sol, "title", f"Solution {index}")
-        # Defensive: occasional upstream rows leak the raw enum repr
-        # ("SolutionType.CODE_FIX") into the title field. Substitute the
-        # prettified solution_type label until that pipeline is fixed.
-        if "SolutionType." in sol_title:
-            sol_type = getattr(sol, "solution_type", None)
-            sol_title = (
-                sol_type.value.replace("_", " ").title()
-                if hasattr(sol_type, "value")
-                else f"Solution {index}"
-            )
+        sol_title = sol.title
+        if not sol_title or titled_by_type(sol):
+            sol_title = solution_type_label(sol.solution_type)
         sol_desc = getattr(sol, "longterm_fix", None) or getattr(
             sol, "immediate_action", None
         )

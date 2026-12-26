@@ -183,8 +183,8 @@ async def test_only_the_executed_fix_is_reported_as_applied():
     # A proposal still pending at resolution is not the applied fix either.
     assert pending not in summary
     # One numbered entry, not three.
-    assert "**1. Config Change**" in summary
-    assert "**2. Config Change**" not in summary
+    assert "**1. Config change**" in summary
+    assert "**2. Config change**" not in summary
 
 
 async def test_2410_one_executed_fix_proposed_twice_is_listed_once():
@@ -277,9 +277,9 @@ async def test_applied_entries_are_one_per_fix_in_acceptance_order():
     section = _section(await _resolution(_folded(case)), "## Solution Applied")
 
     assert section.rstrip("\n").split("\n\n")[1:] == [
-        "**1. Config Change**",
+        "**1. Config change**",
         first,
-        "**2. Config Change**",
+        "**2. Config change**",
         second,
         "**3.**",
         bare,
@@ -402,7 +402,7 @@ async def test_a_case_with_no_proposed_action_lists_its_solutions_as_proposed():
     summary = await _resolution(_folded(case))
 
     proposed = _section(summary, "## Solutions Proposed")
-    assert proposed.split("\n\n")[1:3] == [_NO_ACTION, "**1. Config Change**"]
+    assert proposed.split("\n\n")[1:3] == [_NO_ACTION, "**1. Config change**"]
     assert fix in proposed
     assert "## Solution Applied" not in summary
 

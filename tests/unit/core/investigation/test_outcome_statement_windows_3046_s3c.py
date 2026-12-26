@@ -311,7 +311,7 @@ def _failed_then_failed():
         (OfferCode.RESOLUTION_NEEDS_INFO, {}, True),
         (OfferCode.NEEDS_INFO_UNMET_CLOSE, {"suggest_close": True}, True),
         (OfferCode.NEEDS_INFO_UNMET_CLOSE, {"suggest_close": False}, False),
-        (OfferCode.MODEL_PROPOSAL, {"composer": "readiness"}, False),
+        (OfferCode.MODEL_PROPOSAL, {"composer": "readiness"}, True),
     ],
     ids=["needs-info", "unmet-close", "unmet-no-readiness", "model-proposal"],
 )

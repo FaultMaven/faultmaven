@@ -50,6 +50,11 @@ def _items(results: list[dict]) -> list[list]:
     return [list(r.items()) for r in results]
 
 
+def _numbered(lines: list[dict]) -> list[dict]:
+    """The oracle's lines as the module gives them since #3128: numbered."""
+    return [{**m, "content": f"{m['line']}: {m['content']}"} for m in lines]
+
+
 def _context() -> ToolContext:
     ev = MagicMock()
     ev.evidence_id = "ev_abc"
@@ -91,7 +96,10 @@ def _tool(content: str) -> SearchFileTool:
 @pytest.mark.parametrize("case", _ORACLE["keyword"], ids=lambda c: repr(c["query"]))
 def test_a_keyword_search_answers_as_main_did(case):
     content = _ORACLE["contents"][case["content"]]
-    for mode, expected in (("excerpts", case["excerpts"]), ("lines", case["lines"])):
+    for mode, expected in (
+        ("excerpts", case["excerpts"]),
+        ("lines", _numbered(case["lines"])),
+    ):
         for cap in sorted({1, 2, 3, 5, 200, len(expected), len(expected) + 1} - {0}):
             if mode == "excerpts":
                 kept, total = keyword_excerpts(
@@ -114,7 +122,7 @@ def test_a_regex_search_answers_as_before(case):
         case["excerpts"][1],
     )
     assert (_items(lines[0]), lines[1]) == (
-        _items(case["lines"][0]),
+        _items(_numbered(case["lines"][0])),
         case["lines"][1],
     )
 

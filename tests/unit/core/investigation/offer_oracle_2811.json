@@ -2626,11 +2626,11 @@
   },
   "turn:offer:model_closure_pivot_named_with_solutions": {
     "prose": {},
-    "summary": "This case qualifies for **resolved** status rather than closed. Closing would close it without marking it resolved; the confirmed fix stays on record.\n\nThe record shows:\n\n- **The cause** — max_connections is set to 20, below the worker pool size: After the provider client-ID correction the pods obtained credentials and the AssumeRole failures stopped (turn 1)\n- **The problem** — the reported problem, as first shown, re-checked: AssumeRoleWithWebIdentity succeeds for the data-processor pods (turn 1)\n- **Root cause**: max_connections is 20\n- **Solution**: Correct the OIDC provider client ID, raise the limit, Solution 3\n\nWould you like to mark it **resolved** instead?",
+    "summary": "This case qualifies for **resolved** status rather than closed. Closing would close it without marking it resolved; the confirmed fix stays on record.\n\nThe record shows:\n\n- **The cause** — max_connections is set to 20, below the worker pool size: After the provider client-ID correction the pods obtained credentials and the AssumeRole failures stopped (turn 1)\n- **The problem** — the reported problem, as first shown, re-checked: AssumeRoleWithWebIdentity succeeds for the data-processor pods (turn 1)\n- **Root cause**: max_connections is 20\n- **Solution**: Correct the OIDC provider client ID; raise the limit; Solution 3\n\nWould you like to mark it **resolved** instead?",
     "basis": "model"
   },
   "turn:offer:turn_model_proposal_confirmation_on_a_decaying_leg": {
-    "reply": "Noted.",
+    "reply": "Noted.\n\n---\n\nTo be clear about what is on offer: shall I mark this case **resolved**?",
     "notices": [
       "No progress for 21 consecutive turns. If the user keeps asking about a conclusion or an exclusion you have already answered, restating the answer will not settle it: ask what would settle it for them, and offer the check that would discriminate (WHEN THE USER QUESTIONS A CONCLUSION OR AN EXCLUSION)."
     ],
@@ -2654,7 +2654,7 @@
     "basis": "backstop"
   },
   "turn:offer:turn_model_proposal_closure_on_a_decaying_leg": {
-    "reply": "Noted.",
+    "reply": "Noted.\n\n---\n\nTo be clear about what is on offer: shall I **close** this case without marking it resolved?",
     "notices": [
       "No progress for 21 consecutive turns. If the user keeps asking about a conclusion or an exclusion you have already answered, restating the answer will not settle it: ask what would settle it for them, and offer the check that would discriminate (WHEN THE USER QUESTIONS A CONCLUSION OR AN EXCLUSION)."
     ],

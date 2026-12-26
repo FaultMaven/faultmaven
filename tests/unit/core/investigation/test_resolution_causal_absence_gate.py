@@ -26,6 +26,7 @@ from faultmaven.modules.case.contracts import (
     EvidenceCategory,
     EvidenceStance,
     ProblemStatus,
+    SolutionType,
 )
 from tests.unit.core.investigation.bound_rows import (
     SUPPORT_ID,
@@ -50,7 +51,14 @@ def _case(*, cats=(), solutions=1, cause=True):
             SimpleNamespace(root_cause="NVMe hardware failure") if cause else None
         ),
         working_conclusion=None,
-        solutions=[SimpleNamespace(title="failover") for _ in range(solutions)],
+        solutions=[
+            SimpleNamespace(
+                title="failover",
+                solution_type=SolutionType.WORKAROUND,
+                immediate_action=None,
+            )
+            for _ in range(solutions)
+        ],
         evidence=[],
         hypotheses={},
         progress=SimpleNamespace(

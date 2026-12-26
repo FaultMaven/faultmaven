@@ -53,6 +53,7 @@ from faultmaven.core.investigation.narration.notices import (
 from faultmaven.core.investigation.narration.offers import (
     RECORD_PROSE,
     TAKES_CONTENT,
+    model_offer_prose,
     narrated_params,
     render_offer,
 )
@@ -80,6 +81,14 @@ NARRATION_CONFLICTS_KEY = "narration_conflicts"
 #: reads what it states (``narration.statement.offer_stated``) against the
 #: record the outcome statement compares.
 OUTCOME_STATED_KEY = "outcome_stated"
+
+#: What the reply says of the open offer the model's own proposal opened
+#: (``offers.model_offer_prose``), turn-local.
+MODEL_OFFER_KEY = "model_offer_message"
+
+#: Whether the turn's reply is a placeholder the engine wrote for the model
+#: (``is_agent_response_synthesized``), turn-local, set before the narration.
+PLACEHOLDER_REPLY_KEY = "placeholder_reply"
 
 #: The record the narration rendered the cycle's offers from (``_outcome``:
 #: the stored record, else its in-memory fold, else None), turn-local, popped
@@ -237,7 +246,9 @@ def _narrate_offer(
     case or with no record, its decider's params; its code and those params
     go under ``OUTCOME_STATED_KEY``. An offer that lapsed in
     the cycle that opened it shows nothing: no prose, so no confirmation pair
-    (ruled 2026-11-12, R2). Any other answer keeps the prose (#2770)."""
+    (ruled 2026-11-12, R2). Any other answer keeps the prose (#2770). A model
+    proposal's offer, while open, publishes ``MODEL_OFFER_KEY`` instead, and is
+    under ``OUTCOME_STATED_KEY`` only when that carries the summary."""
     if _lapsed(case, params.get("proposal_id")):
         return
     params = narrated_params(
@@ -253,13 +264,23 @@ def _narrate_offer(
         metadata[PROSE_KEYS[code]] = text
         metadata.setdefault(OUTCOME_STATED_KEY, {})[PROSE_KEYS[code]] = (code, params)
     proposal_id = params.get("proposal_id")
-    if proposal_id is not None and not summarize_offer(case, proposal_id, text):
+    if proposal_id is None:
+        return
+    kind = summarize_offer(case, proposal_id, text)
+    if kind is None:
         logger.info(
             "Case %s: offer %s closed in the cycle that opened it; no summary "
             "written (#2636)",
             getattr(case, "case_id", None),
             proposal_id,
         )
+    elif code == OfferCode.MODEL_PROPOSAL:
+        placeholder = bool(metadata.get(PLACEHOLDER_REPLY_KEY))
+        prose = model_offer_prose(kind, params, text, placeholder=placeholder)
+        metadata[MODEL_OFFER_KEY] = prose
+        if text in prose:
+            stated = metadata.setdefault(OUTCOME_STATED_KEY, {})
+            stated[MODEL_OFFER_KEY] = (code, params)
 
 
 def _engine_offer_stands(case: Any, metadata: dict, params: dict) -> dict:

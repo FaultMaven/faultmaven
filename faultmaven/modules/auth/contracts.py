@@ -804,7 +804,8 @@ class ISSOTenantRetirementProvider(ABC):
         left to remove" from "this step did not run".
 
         Raises:
-            SSOProvisioningError: the IdP could not be asked, or refused.
+            SSOProvisioningError: the IdP could not be asked, or refused; its
+                ``memberships_deleted`` says how many went before that.
         """
 
 

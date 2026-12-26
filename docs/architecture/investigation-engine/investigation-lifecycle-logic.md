@@ -591,6 +591,13 @@ on gate turns remain engine-owned **replacements** — that is the separate
 suggestion-ownership decision (#428's "augment" was reverted by #430) and is
 deliberately unchanged.
 
+**The model's own proposal ends with the engine's question (#2584).** When the
+proposal opens an offer, the reply ends with one question chosen by the open offer's
+kind (`narration.offers.model_offer_prose`), so it names the act the confirmation
+pair performs whatever the model's sentence asked. When the engine changed the act
+(the two pivots above), or the model wrote no reply, the offer's own summary goes
+there too. It sits below any INV-40 notice.
+
 > **Loop-bound (the engine's same-turn offer stands).** The "suggests Close instead" offer above is opened by step 0, early in `check_automatic_transitions`. But the user typically re-confirms ("yes, it's resolved") and the LLM dutifully re-emits `proposed_transition=resolved` on the **same** turn. Before the record, the later LLM-proposal step **replaced the pending proposal wholesale**, clobbering the CLOSE and re-arming RESOLVED+`needs_info` every turn → the gate looped to max_turns ([project-resolution-gate-stuck-loop]; Run 36). The guard is the general same-turn rule (INV-43, #1885), now structural: the record has one slot (`open_offer` raises while it is taken), so while an offer is open the LLM's same-turn `proposed_transition` is **ignored** and reported superseded. If that offer lapses later in the decision cycle (a deferred close whose M5 licence fell lapses after the final recompute, #2636), the proposal is reported dropped for a lapsed offer instead (`transition_dropped_for_lapsed_offer`, INV-43). This is what makes "no re-ask loop" actually hold — independent of *why* the case is in resolution `NEEDS_INFO` (instant/index resolution, mitigation-first, or any desync that leaves 0 `Solution` records).
 >
 > **Gate strictness — absence-driven.** `assess_resolution_readiness` gates RESOLVED on gone ⇒ gone, two rows (`_resolution_confirmed` → `cause_assurance.resolution_confirmation_rows`, INV-30): a **qualifying** `causal_absence_evidence` row (the cause seen removed, `cause_elimination_rows`) and a non-engine-authored `symptom_absence_evidence` row collected at or after the fix — the recorded execution of the latest fix, or the earliest such cause row when the fix was made out of band — and after the latest failed-fix window (the reported problem seen gone, `symptom_elimination_rows`). The cause row qualifies when it is non-engine-authored (the engine only mints absence rows as M6 failed-fix *dis*confirmations), not itself a failed-fix disconfirmation (REFUTES-linked, on either belief axis, to the cause the engine marked disconfirmed — a sibling-scoped REFUTES is proof-by-exclusion and does not disqualify), at-or-after the latest engine-known failed-fix disconfirmation, and from the latest observed **fix window** — the latest whose fix's outcome was looked at (the cause re-checked, or the problem seen persisting after the fix) — not a failed one (`fix_windows` / `confirming_window`: a resolution confirms the latest fix, so rows from before a newer observed fix confirm nothing about it; a fix seen failing — the cause shown removed, then the problem seen again — confirms nothing afterwards, and only a new recorded fix opens a window that can; only a **remediation** opens one: a fix whose target, settled in the turn the user runs it, meets neither the cause pool recorded at the start of that turn (`TurnProgress.cause_at_start`; with no root identified or count-held, a pool that also admits every standing rooted hypothesis's root) nor a ROOT of the licence M5 recorded on the fix when it was proposed (`ProposedAction.licence_ids`) is an interception, which relieves but never resolves; an unnamed fix takes the roots identified or count-held at the start of that turn, else the licence's cause read from those two records, never rebuilt; a remediation's window binds to its targets and to the roots that fell and are not the cause now, and confirms nothing once its targets have left the pool, so readiness asks for "a fix of the root cause"; an unkinded fix's window ends at the first later attempt by which it has FAILED (#2036 D2.3, `ProposedAction.fix_kind`); the gate and M6 read that one predicate, methodology §7.3, #1927) — the same metadata bar the RESOLVED confirm-stamp's candidate filter uses. The cause row must also be about the case's cause (#2036): none qualifies while identification is held on a root a cited row shows re-produced by a mechanism (its hypothesis's `false` citing that row, methodology §9.2; a validated root with no verdict is identified, #3382), and none recorded before that cause was posited as a hypothesis's root (the identified root, else the one the root-cause conclusion names, else the latest-attached). Without it, a renewed credential's "issuer Ready again" row read as the root cause removed, and the readiness gate went READY with no cause identified at all.
@@ -1423,8 +1430,8 @@ the turn and the turn's own prose does not state it
   cycle's, or the narration's fold when the cycle's write failed): the
   narration publishes each prose's code and params, and
   `_compose_turn_reply` reads them against that record's attempts; with no
-  record, no window verdict is stated. A model proposal's prose is its
-  offer's summary, not the reply's.
+  record, no window verdict is stated. A model proposal's offer states
+  something only when the reply carries its summary.
 - **Placement**: last, below the INV-40 notice; under a #1442 placeholder
   the placeholder and its flag are kept and the statement goes under it and
   its drop note. The summary re-record runs because the text changed. S4
@@ -1903,7 +1910,7 @@ return f"""You've indicated this issue is resolved.
 
 Here's what I have on record:
 - **Root cause**: {case.root_cause_conclusion.root_cause}
-- **Solution**: {the confirming attempt's description} (carried out turn {t}), else {case.solutions[-1].title}
+- **Solution**: {the confirming attempt's description} (carried out turn {t}), else the latest solution's title when the engine did not make it, else its own text, else its display title
 
 Is this correct? Once you confirm, I'll mark the case as resolved.
 
