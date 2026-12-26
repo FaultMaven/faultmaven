@@ -445,6 +445,10 @@ CASE_TERMINAL = "CASE_TERMINAL"
 # their retries are spent (#2825).
 CASE_VERSION_CONFLICT = "CASE_VERSION_CONFLICT"
 
+# Stable ``x-error-code`` of the 409 for an account whose roles or enterprise
+# changed since it was read: nothing was written; reload and decide (#3551).
+ACCOUNT_CHANGED = "ACCOUNT_CHANGED"
+
 # Stable ``x-error-code`` of the 404 for a case the caller cannot read: it does
 # not exist, was deleted, or lies outside the caller's read scope (creator ∪
 # shared-to-my-teams), told apart from none of those so it discloses nothing

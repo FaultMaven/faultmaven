@@ -127,10 +127,22 @@ def test_a_role_change_beside_another_is_a_409(
 ):
     """#3551: the account's roles changed between the service's read and save."""
     sentence = "The account's roles changed meanwhile. Reload it and try again."
-    conflict = AsyncMock(side_effect=ConflictError(sentence))
-    setattr(user_service, service_method, conflict)
+    conflict = ConflictError(sentence, error_code="ACCOUNT_CHANGED")
+    setattr(user_service, service_method, AsyncMock(side_effect=conflict))
 
     body = {"json": {"role": "admin"}} if method == "POST" else {}
     resp = client.request(method, f"/api/v1/admin/users/target-1{path}", **body)
 
     assert (resp.status_code, resp.json()) == (409, {"detail": sentence})
+    assert resp.headers["x-error-code"] == "ACCOUNT_CHANGED"
+
+
+@pytest.mark.unit
+def test_a_role_already_held_is_a_409_with_no_code(client, user_service):
+    sentence = "User already has role 'admin'"
+    user_service.assign_role = AsyncMock(side_effect=ConflictError(sentence))
+
+    resp = client.post("/api/v1/admin/users/target-1/roles", json={"role": "admin"})
+
+    assert (resp.status_code, resp.json()) == (409, {"detail": sentence})
+    assert "x-error-code" not in resp.headers

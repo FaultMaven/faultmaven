@@ -154,14 +154,14 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
         version="18.5.0",
         level="MINOR",
         title=(
-            "A role change made while the user's roles changed is refused with "
-            "a 409 (#3551)."
+            "A role change made while the account's roles or enterprise changed "
+            "is refused with a 409 `ACCOUNT_CHANGED` (#3551)."
         ),
         body=r"""On `POST` and `DELETE` under `/admin/users/{user_id}/roles`.
-Nothing was saved and no token was revoked; the remedy is to reload the user and
-try again, which the `detail` says. The earlier change used to be undone without
-a word. The `POST` already answered 409 for a role the user holds; the status is
-new on the `DELETE`.""",
+Nothing was saved and no token was revoked: reload the user and try again. The
+earlier change used to be undone without a word. The code is the `x-error-code`;
+the `POST`'s other 409, a role already held, has none and keeps its body. The
+status is new on the `DELETE`.""",
     ),
     ContractChange(
         version="18.4.0",

@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 import jwt
 
+from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.exceptions import EnterpriseUnavailableError
 from faultmaven.modules.auth.domain.display_name import (
@@ -75,7 +76,7 @@ class ProvisionedCredential:
         expires_at: When this specific token expires if it is never used.
         account_created: True if the account did not exist and was created.
         account_kind_corrected: True if the account existed with the wrong
-            ``account_kind`` or ``service_channel`` and was corrected.
+            ``account_kind``, ``service_channel`` or enterprise, and was corrected.
     """
 
     user: DevUser
@@ -97,10 +98,12 @@ async def provision_service_account_credential(
 ) -> ProvisionedCredential:
     """Ensure a service account exists and mint it an initial refresh token.
 
-    Idempotent with respect to the account: re-running against an existing
-    account does not disturb it (beyond correcting a wrong ``account_kind``) and
+    Idempotent with respect to the account: re-running for the same enterprise
+    does not disturb it (beyond correcting a wrong ``account_kind``) and
     simply issues another credential. Re-running is therefore the documented
-    lockout-recovery path.
+    lockout-recovery path. A username serves one enterprise: only an account
+    still on the Standalone sentinel is moved to the requested one. Any other is
+    refused, since its running agent refreshes into whatever the row names.
 
     Note that issuing a new credential does NOT revoke a previously issued one:
     both remain valid until used or expired. That is deliberate — revoking on
@@ -108,10 +111,8 @@ async def provision_service_account_credential(
     agent is still running happily.
 
     Under a multi-tenant deployment ``enterprise_id`` is **required**: the
-    credential's whole tenancy travels in its own claim chain (the ``users``
-    table has no organization column), so a credential minted without an
-    enterprise is
-    dead on arrival.
+    credential's enterprise claim is minted from the account, so a credential
+    minted without an enterprise is dead on arrival.
 
     Args:
         username: Service account username (interim: ``slack-agent``).
@@ -137,9 +138,9 @@ async def provision_service_account_credential(
         ProvisionedCredential carrying the once-only refresh token.
 
     Raises:
-        ServiceAccountProvisioningError: If the account is unusable (inactive),
-            the requested enterprise is not one this deployment can mint for,
-            or the credential cannot be minted.
+        ServiceAccountProvisioningError: If the account is unusable (inactive)
+            or belongs to another enterprise, the requested enterprise is not
+            one this deployment can mint for, or the credential cannot be minted.
     """
     if not username or not username.strip():
         raise ServiceAccountProvisioningError("username is required")
@@ -227,6 +228,15 @@ async def provision_service_account_credential(
             )
             user = await user_store.update_user(user)
         account_created = True
+    elif enterprise_id and user.enterprise_id not in (
+        enterprise_id,
+        STANDALONE_ENTERPRISE_ID,
+    ):
+        raise ServiceAccountProvisioningError(
+            f"Account '{username}' belongs to enterprise '{user.enterprise_id}', and "
+            "a username serves one enterprise. Nothing was changed; provision for "
+            f"enterprise '{enterprise_id}' under another username."
+        )
     elif (
         getattr(user, "account_kind", None) != account_kind
         or getattr(user, "service_channel", None) != service_channel
@@ -238,9 +248,8 @@ async def provision_service_account_credential(
         # source, so an account carrying the right kind and a lost channel
         # would stamp every case it opens as a copilot case.
         #
-        # The ANCHOR is corrected here too, in the ROW: the refresh paths mint
-        # the isolation claim from it, so an anchor corrected only on this
-        # object would work once and then every request would be 403.
+        # The sentinel ANCHOR is corrected here too, in the ROW: the refresh paths
+        # mint the isolation claim from it, and the sentinel's is 403 everywhere.
         user.account_kind = account_kind
         user.service_channel = service_channel
         user.enterprise_id = anchor_enterprise_id
@@ -306,7 +315,6 @@ def _validate_enterprise(enterprise_id: Optional[str]) -> None:
     """
     # Deferred: tenancy config pulls in settings, which must not be imported at
     # auth-module import time (same discipline as ``resolve_enterprise_claim``).
-    from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
     from faultmaven.providers.tenancy.factory import (
         BUILTIN_MULTI,
         requested_tenant_provider,

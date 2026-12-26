@@ -92,13 +92,14 @@ involved: an organization is a billing target created by payment (ADR-017 D5),
 and a service account is metered against whatever organization its installer is
 in, or the personal allowance if none.
 
-The script refuses, before touching the account, in three cases:
+The script refuses, before touching the account:
 
 | Refusal | Why |
 |---------|-----|
 | Multi-tenant with no `--enterprise-id` | A tenant-less credential resolves to an **empty** enterprise claim, and every request it makes is then refused at `bind_request_enterprise_context`. The credential would be dead on arrival, and the failure would only surface as the agent's first API call being rejected. |
 | `--enterprise-id` set to the Standalone sentinel (`00000000-0000-0000-0000-000000000002`) | The sentinel identifies the single-tenant *deployment*, not a tenant — the global-KB write policy keys on it. It is refused at mint as well as at bind. |
 | Single-tenant with `--enterprise-id` | A single-tenant deployment has exactly one tenant, so the flag cannot be honoured. Omit it. |
+| The account already belongs to another enterprise | A username serves one enterprise: an earlier credential refreshes into whatever enterprise the account's row names, so moving the account would carry its running agent with it. Provision under another username. Only an account still on the Standalone sentinel is moved to the enterprise you name. |
 
 The claim then rides rotation. Both refresh paths — `POST /auth/refresh` and the
 oauth refresh grant the agent uses (`POST /auth/oauth/token`,

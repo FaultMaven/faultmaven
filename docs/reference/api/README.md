@@ -702,8 +702,8 @@ Raises:
         or carries no organization to be confined to
     404 Not Found: User does not exist, or is not in the operator's
         organization — one answer for both, deliberately
-    409 Conflict: User already has this organization-scoped role, or their
-        roles changed meanwhile and nothing was saved — reload and try again
+    409 Conflict: User already has this organization-scoped role, or (code
+        `ACCOUNT_CHANGED`) the account changed meanwhile: nothing was saved
     422 Unprocessable Entity: Invalid role
 
 **Tags:** `Admin - User Management`
@@ -721,6 +721,7 @@ Raises:
 **Responses:**
 
 - `200` — Successful Response ([`RoleAssignmentResponse`](#roleassignmentresponse))
+- `409` — With `x-error-code: ACCOUNT_CHANGED`, the account's roles or enterprise changed meanwhile and nothing was saved: reload it and try again. Without a code (`POST` only), the user already holds the role.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `500` — With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a session started shortly before or during the request may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's existing tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.
 
@@ -755,8 +756,7 @@ Raises:
         or carries no organization to be confined to
     404 Not Found: User does not exist, does not hold this role, or is not
         in the operator's organization — one answer for all three
-    409 Conflict: Their roles changed meanwhile and nothing was saved —
-        reload and try again
+    409 Conflict: `ACCOUNT_CHANGED`: the account changed, nothing was saved
     422 Unprocessable Entity: Invalid role or attempting to remove viewer role
 
 **Tags:** `Admin - User Management`
@@ -771,6 +771,7 @@ Raises:
 **Responses:**
 
 - `200` — Successful Response ([`RoleAssignmentResponse`](#roleassignmentresponse))
+- `409` — With `x-error-code: ACCOUNT_CHANGED`, the account's roles or enterprise changed meanwhile and nothing was saved: reload it and try again. Without a code (`POST` only), the user already holds the role.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `500` — With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a session started shortly before or during the request may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's existing tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.
 

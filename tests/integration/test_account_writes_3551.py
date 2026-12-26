@@ -8,17 +8,28 @@ PostgreSQL that ``DATABASE_URL`` names (migrated; see
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import jwt
 import pytest
-from sqlalchemy import delete, insert, select, text
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from faultmaven.exceptions import ConflictError, NotFoundError
+from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
+from faultmaven.config.settings import AuthSettings
+from faultmaven.exceptions import (
+    ACCOUNT_CHANGED,
+    ConflictError,
+    NotFoundError,
+)
 from faultmaven.infrastructure.auth.database_user_store import DatabaseUserStore
 from faultmaven.infrastructure.persistence import database
 from faultmaven.infrastructure.persistence.account_anchor import (
@@ -35,12 +46,21 @@ from faultmaven.infrastructure.persistence.user_repository import (
     SessionlessUserRepository,
     User,
 )
+from faultmaven.models.exceptions import InvalidGrantError
 from faultmaven.modules.auth.contracts import SSOIdentity
+from faultmaven.modules.auth.domain.services.jwt_token_generator import (
+    RS256JWTTokenGenerator,
+)
+from faultmaven.modules.auth.domain.services.oauth_service import OAuthServiceImpl
 from faultmaven.modules.auth.domain.services.service_account_provisioning import (
+    SERVICE_CLIENT_ID,
+    ServiceAccountProvisioningError,
     provision_service_account_credential,
 )
 from faultmaven.modules.auth.domain.services.sso_login_service import SSOLoginService
 from faultmaven.modules.auth.domain.services.user_service import UserService
+from faultmaven.providers.tenancy import factory
+from tests.utils import InMemoryRevocationStore
 
 pytestmark = pytest.mark.integration
 
@@ -104,6 +124,11 @@ async def accounts(request, tmp_path, monkeypatch):
         async with engine.begin() as conn:
             await conn.execute(change)
 
+    async def retire(enterprise_id: str) -> None:
+        change = update(enterprises).where(enterprises.c.enterprise_id == enterprise_id)
+        async with engine.begin() as conn:
+            await conn.execute(change.values(deleted_at=NOW))
+
     async def row() -> dict:
         stored = select(UserModel.__table__).where(UserModel.user_id == U)
         async with engine.connect() as conn:
@@ -117,10 +142,11 @@ async def accounts(request, tmp_path, monkeypatch):
             await conn.execute(insert(enterprises).values(**values))
     try:
         await repo.create(_account())
-        yield SimpleNamespace(repo=repo, sql=sql, row=row)
+        yield SimpleNamespace(repo=repo, sql=sql, row=row, retire=retire)
     finally:
-        # The accounts go with their enterprises (ON DELETE CASCADE).
+        # The other accounts go with their enterprises (ON DELETE CASCADE).
         async with engine.begin() as conn:
+            await conn.execute(delete(UserModel).where(UserModel.user_id == U))
             ours = enterprises.c.enterprise_id.in_([E1, E2, E3])
             await conn.execute(delete(enterprises).where(ours))
         await engine.dispose()
@@ -204,9 +230,10 @@ async def test_a_role_change_beside_another_is_a_conflict(
         return user
 
     monkeypatch.setattr(accounts.repo, "get", read_then_the_other_writer)
-    with pytest.raises(ConflictError, match="Reload the account and try again"):
+    with pytest.raises(ConflictError, match="Reload the account and try") as conflict:
         await getattr(service, f"{action}_role")(U, role, E1, "operator-1")
 
+    assert conflict.value.error_code == ACCOUNT_CHANGED
     assert (await accounts.row())["dev_roles"] == '["viewer"]'
     service.auth_service.revoke_user_tokens.assert_not_awaited()
 
@@ -351,24 +378,117 @@ async def test_an_address_or_name_another_account_holds_is_refused(accounts, fie
         await accounts.repo.update(user)
 
 
-async def test_a_corrected_enterprise_reaches_the_row(accounts, monkeypatch):
-    """The correction ``fm-provision-service-account`` makes, on the real store."""
-    from faultmaven.providers.tenancy import factory
+# --- a service account serves one enterprise ---------------------------------
 
+
+@pytest.fixture
+def agents(accounts, monkeypatch):
+    """``fm-provision-service-account`` over the stored account, and the agent's
+    refresh: ``provision`` answers a refresh token, ``claim`` the enterprise that
+    token's next refresh is minted for."""
     monkeypatch.setattr(
         factory, "requested_tenant_provider", lambda: factory.BUILTIN_MULTI
     )
-    await provision_service_account_credential(
-        username="sam-3551",
-        user_store=DatabaseUserStore(accounts.repo),
-        token_generator=AsyncMock(),
-        service_channel="slack",
-        enterprise_id=E2,
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = serialization.Encoding.PEM
+    generator = RS256JWTTokenGenerator(
+        private_key=key.private_bytes(
+            pem,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        ).decode(),
+        public_key=key.public_key()
+        .public_bytes(pem, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode(),
+        revocation_store=InMemoryRevocationStore(),
+        access_token_expire_minutes=15,
+        refresh_token_expire_days=7,
+        issuer="faultmaven",
+        audience="faultmaven-api",
     )
+    oauth = OAuthServiceImpl(
+        code_repository=None,
+        user_repository=accounts.repo,
+        token_generator=generator,
+        settings=AuthSettings(auth_mode="oauth", oauth_enabled=True),
+    )
+
+    async def provision(enterprise_id, **options) -> str:
+        credential = await provision_service_account_credential(
+            username="sam-3551",
+            user_store=DatabaseUserStore(accounts.repo),
+            enterprise_id=enterprise_id,
+            client_id=SERVICE_CLIENT_ID,
+            **{"token_generator": generator, **options},
+        )
+        return credential.refresh_token
+
+    async def claim(refresh_token) -> str:
+        tokens = await oauth.refresh_access_token(refresh_token, SERVICE_CLIENT_ID)
+        claims = jwt.decode(tokens.access_token, options={"verify_signature": False})
+        return claims["enterprise_id"]
+
+    return SimpleNamespace(provision=provision, claim=claim)
+
+
+@pytest.mark.parametrize("retired", [False, True])
+async def test_an_account_of_another_enterprise_is_not_moved(accounts, agents, retired):
+    first = await agents.provision(E1)
+    if retired:
+        await accounts.retire(E1)
+    before, generator = await accounts.row(), AsyncMock()
+
+    with pytest.raises(ServiceAccountProvisioningError) as refusal:
+        await agents.provision(E2, account_kind="individual", token_generator=generator)
+
+    for named in ("sam-3551", E1, E2, "serves one enterprise", "another username"):
+        assert named in str(refusal.value)
+    assert await accounts.row() == before
+    generator.generate_refresh_token.assert_not_awaited()
+    if retired:
+        with pytest.raises(InvalidGrantError, match="ENTERPRISE_UNAVAILABLE"):
+            await agents.claim(first)
+    else:
+        assert await agents.claim(first) == E1
+
+
+async def test_an_account_on_the_sentinel_is_moved_with_its_credential(
+    accounts, agents, monkeypatch
+):
+    await accounts.sql(f"enterprise_id = '{STANDALONE_ENTERPRISE_ID}'")
+    with monkeypatch.context() as single_tenant:
+        single_tenant.setattr(
+            factory, "requested_tenant_provider", lambda: factory.BUILTIN_SINGLE
+        )
+        older = await agents.provision(None, account_kind="individual")
+
+    newer = await agents.provision(E2)
 
     row = await accounts.row()
     assert row["enterprise_id"] == E2
-    assert row["account_kind"] == "service"
+    assert (row["account_kind"], row["service_channel"]) == ("service", "slack")
+    assert [await agents.claim(older), await agents.claim(newer)] == [E2, E2]
+
+
+async def test_a_single_tenant_run_still_corrects_the_enterprise(
+    accounts, agents, monkeypatch
+):
+    monkeypatch.setattr(
+        factory, "requested_tenant_provider", lambda: factory.BUILTIN_SINGLE
+    )
+    await agents.provision(None)
+
+    assert (await accounts.row())["enterprise_id"] == STANDALONE_ENTERPRISE_ID
+
+
+async def test_the_same_enterprise_is_issued_another_credential(accounts, agents):
+    first = await agents.provision(E1)
+    await accounts.sql("service_channel = NULL")
+
+    second = await agents.provision(E1)
+
+    assert (await accounts.row())["service_channel"] == "slack"
+    assert [await agents.claim(first), await agents.claim(second)] == [E1, E1]
 
 
 # --- what an object read from the database gives away ------------------------
@@ -380,7 +500,24 @@ async def test_a_read_account_equals_a_built_one_and_hides_its_password(accounts
 
     dev_user = await DatabaseUserStore(accounts.repo).get_user(U)
     assert dev_user.stored.hashed_password == "OLD"
+    fields = {field.name for field in dataclasses.fields(dev_user)}
+    for sent in (dataclasses.asdict(dev_user), jsonable_encoder(dev_user)):
+        assert set(sent) == fields and "OLD" not in str(sent)
+    assert "stored" not in fields | set(dev_user.to_dict())
     assert "OLD" not in f"{dev_user!r}{dev_user.to_dict()}"
     built = type(dev_user).from_dict(dev_user.to_dict())
     built.created_at = dev_user.created_at
     assert dev_user == built
+
+
+async def test_a_replaced_copy_is_written_over_the_row_as_it_is_now(accounts):
+    store = DatabaseUserStore(accounts.repo)
+    copy = dataclasses.replace(await store.get_user(U), display_name="Renamed")
+    await accounts.sql("dev_roles = '[\"viewer\"]', hashed_password = 'NEW'")
+
+    assert copy.stored is None
+    await store.update_user(copy)
+
+    row = await accounts.row()
+    assert (row["display_name"], row["hashed_password"]) == ("Renamed", "NEW")
+    assert row["dev_roles"] == '["user", "admin"]'

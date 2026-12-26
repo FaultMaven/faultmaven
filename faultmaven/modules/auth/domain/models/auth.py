@@ -12,10 +12,10 @@ Key Components:
 - TokenStatus: Enum for token validation states
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Optional
+from typing import Optional
 
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.modules.auth.domain.models.rbac import PLATFORM_ADMIN_ROLE
@@ -65,12 +65,14 @@ class DevUser:
             through DevUser on update; dropping either would rewrite a service
             account as an individual and change the derived ``cases.source``
             for everything it later creates.
-        stored: The repository account this was read as, which
-            ``DatabaseUserStore.update_user`` writes onto so that the save knows
-            what its caller saw. It holds the password hash, so it is in neither
-            the repr nor the dictionary; ``None`` on one built by hand.
+
+    ``stored``, the repository account this was read as, is no field: it holds the
+    password hash, so nothing that goes by fields may see it. One built by hand has
+    none, and a ``dataclasses.replace`` copy loses it: ``update_user`` then reads the
+    row and writes every value that differs, undoing changes made since the read.
     """
 
+    stored = None  # unannotated, so not a field; set by ``DatabaseUserStore``
     user_id: str
     username: str
     email: str
@@ -87,7 +89,6 @@ class DevUser:
     organization_id: Optional[str] = None
     account_kind: str = "individual"
     service_channel: Optional[str] = None
-    stored: Optional[Any] = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         """Set default roles and enterprise_id if not provided"""

@@ -288,8 +288,7 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def save(self, user: User) -> User:
-        """Insert an account built by hand, or write what changed on one read
-        from the store (:meth:`PostgreSQLUserRepository.save` states how)."""
+        """Insert an account built by hand, or write what changed on one read."""
         pass
 
     @abstractmethod
@@ -435,8 +434,7 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def update(self, user: User) -> User:
-        """``save`` for an account that must exist, after checking that a
-        changed email or username is free."""
+        """``save`` for an existing account, whose changed email or name is free."""
         pass
 
     @abstractmethod
@@ -795,9 +793,8 @@ class PostgreSQLUserRepository(UserRepository):
         }
 
     def _changes(self, user: User) -> dict:
-        """The columns a save of ``user`` writes: every one for an account built
-        by hand, else those that differ from what was read, each with the
-        columns it states one fact with (:data:`_ONE_FACT`)."""
+        """The columns a save of ``user`` writes: all for one built by hand, else
+        those that differ from the read, and what goes with them (_ONE_FACT)."""
         columns = self._domain_to_dict(user)
         read = user._read_columns
         if read is None:
@@ -823,7 +820,7 @@ class PostgreSQLUserRepository(UserRepository):
         """
         from sqlalchemy import insert, or_, select, update
 
-        from faultmaven.exceptions import ConflictError, NotFoundError
+        from faultmaven.exceptions import ACCOUNT_CHANGED, ConflictError, NotFoundError
         from faultmaven.infrastructure.persistence.models import UserModel
 
         values = {**self._changes(user), "updated_at": datetime.now(timezone.utc)}
@@ -853,6 +850,7 @@ class PostgreSQLUserRepository(UserRepository):
                 resource_type="User",
                 resource_id=user.user_id,
                 conflict_reason="account_changed",
+                error_code=ACCOUNT_CHANGED,
             )
         stored = self._model_to_domain(model)
         await self.db.commit()
@@ -1177,8 +1175,7 @@ class PostgreSQLUserRepository(UserRepository):
         return await self.save(user)
 
     async def update(self, user: User) -> User:
-        """``save`` for an account that must exist, with uniqueness checks on
-        the email and the username it would write."""
+        """``save`` for an existing account, whose changed email or name is free."""
         from sqlalchemy import func, select
 
         from faultmaven.exceptions import ConflictError, NotFoundError

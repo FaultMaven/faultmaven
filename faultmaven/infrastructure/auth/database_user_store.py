@@ -98,7 +98,7 @@ class DatabaseUserStore:
         ``multi`` mints an empty claim and a dead credential — fail-closed, but
         for the wrong reason and on every login.
         """
-        return DevUser(
+        dev_user = DevUser(
             user_id=user.user_id,
             username=user.username,
             email=user.email,
@@ -110,8 +110,9 @@ class DatabaseUserStore:
             enterprise_id=user.enterprise_id,
             account_kind=user.account_kind,
             service_channel=user.service_channel,
-            stored=user,
         )
+        dev_user.stored = user
+        return dev_user
 
     async def get_user(self, user_id: str) -> Optional[DevUser]:
         """Get user by ID.
@@ -320,7 +321,6 @@ class DatabaseUserStore:
                 service_channel=service_channel,
             )
 
-            # Built by hand, so the repository inserts it.
             saved_user = await self.user_repository.save(user)
 
             # Convert to DevUser for return
@@ -336,8 +336,8 @@ class DatabaseUserStore:
         DevUser is a partial view of a stored account, so its changes are
         applied onto the account it was read as (``DevUser.stored``) and saved
         from there: columns DevUser does not carry are untouched, and a role or
-        enterprise change is refused if that column moved since the read. For a
-        DevUser built by hand the row is read here, and every field that differs
+        enterprise change is refused if that column moved since the read. When
+        ``stored`` is ``None`` the row is read here, and every field that differs
         from it counts as changed.
 
         Args:
@@ -348,8 +348,7 @@ class DatabaseUserStore:
 
         Raises:
             NotFoundError: If user not found.
-            ConflictError: The roles or the enterprise changed since ``user``
-                was read, or the new email or username is taken.
+            ConflictError: Roles or enterprise moved, or email or username taken.
         """
         try:
             stored = user.stored or await self.user_repository.get(user.user_id)

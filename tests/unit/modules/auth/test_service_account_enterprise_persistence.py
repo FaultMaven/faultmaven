@@ -137,9 +137,9 @@ async def test_the_enterprise_reaches_the_stored_row(multi_tenant):
 async def test_a_reprovision_of_an_existing_account_moves_the_stored_row(multi_tenant):
     """The second run is the one an operator actually makes.
 
-    An account created before the enterprise was known — or under a different
-    one — must end up on the enterprise the operator named, in the row, not only
-    in the token this run mints.
+    An account created before the enterprise was known, so still on the
+    Standalone sentinel, must end up on the enterprise the operator named, in the
+    row, not only in the token this run mints.
     """
     store = _PersistingUserStore()
     await store.create_user(

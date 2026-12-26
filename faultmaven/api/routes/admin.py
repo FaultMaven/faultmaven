@@ -69,6 +69,7 @@ from faultmaven.api.revocation_incomplete import (
 )
 from faultmaven.api.v1.dependencies import get_llm_provider
 from faultmaven.exceptions import (
+    ACCOUNT_CHANGED,
     AuthorizationError,
     ConflictError,
     NotFoundError,
@@ -94,6 +95,29 @@ _ROLE_TOKENS_UNCONFIRMED = (
     "issued keeps the old role until it expires; a refreshed one carries the new "
     "role."
 )
+
+_ROLE_CHANGE_RESPONSES = {
+    **REVOCATION_INCOMPLETE_RESPONSES,
+    409: {
+        "description": (
+            f"With `x-error-code: {ACCOUNT_CHANGED}`, the account's roles or enterprise "
+            "changed meanwhile and nothing was saved: reload it and try again. Without "
+            "a code (`POST` only), the user already holds the role."
+        ),
+        "headers": {
+            "x-error-code": {"schema": {"type": "string", "enum": [ACCOUNT_CHANGED]}}
+        },
+    },
+}
+
+
+def _role_conflict(exc: ConflictError) -> HTTPException:
+    """The 409 of a role change, labelled when the conflict names a code."""
+    if exc.error_code is None:
+        return HTTPException(status_code=409, detail=str(exc))
+    return HTTPException(
+        status_code=409, detail=str(exc), headers={"x-error-code": exc.error_code}
+    )
 
 
 async def get_user_service(request: Request):
@@ -671,7 +695,7 @@ async def activate_user(
 @router.post(
     "/users/{user_id}/roles",
     response_model=RoleAssignmentResponse,
-    responses=REVOCATION_INCOMPLETE_RESPONSES,
+    responses=_ROLE_CHANGE_RESPONSES,
 )
 async def assign_role(
     user_id: str = Path(..., description="User ID to assign role to"),
@@ -705,8 +729,8 @@ async def assign_role(
             or carries no organization to be confined to
         404 Not Found: User does not exist, or is not in the operator's
             organization — one answer for both, deliberately
-        409 Conflict: User already has this organization-scoped role, or their
-            roles changed meanwhile and nothing was saved — reload and try again
+        409 Conflict: User already has this organization-scoped role, or (code
+            `ACCOUNT_CHANGED`) the account changed meanwhile: nothing was saved
         422 Unprocessable Entity: Invalid role
     """
     if not await scope.admits(current_user, user_id):
@@ -743,10 +767,7 @@ async def assign_role(
             detail=str(e),
         )
     except ConflictError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=str(e),
-        )
+        raise _role_conflict(e)
     except TokenRevocationIncomplete as e:
         raise revocation_incomplete(
             e,
@@ -765,7 +786,7 @@ async def assign_role(
 @router.delete(
     "/users/{user_id}/roles/{role}",
     response_model=RoleAssignmentResponse,
-    responses=REVOCATION_INCOMPLETE_RESPONSES,
+    responses=_ROLE_CHANGE_RESPONSES,
 )
 async def remove_role(
     user_id: str = Path(..., description="User ID to remove role from"),
@@ -797,8 +818,7 @@ async def remove_role(
             or carries no organization to be confined to
         404 Not Found: User does not exist, does not hold this role, or is not
             in the operator's organization — one answer for all three
-        409 Conflict: Their roles changed meanwhile and nothing was saved —
-            reload and try again
+        409 Conflict: `ACCOUNT_CHANGED`: the account changed, nothing was saved
         422 Unprocessable Entity: Invalid role or attempting to remove viewer role
     """
     if not await scope.admits(current_user, user_id):
@@ -835,10 +855,7 @@ async def remove_role(
             detail=str(e),
         )
     except ConflictError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=str(e),
-        )
+        raise _role_conflict(e)
     except TokenRevocationIncomplete as e:
         raise revocation_incomplete(
             e,
