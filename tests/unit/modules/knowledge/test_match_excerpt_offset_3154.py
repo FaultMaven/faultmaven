@@ -58,7 +58,7 @@ def test_a_literal_dotted_i_before_the_match_is_not_an_expansion():
 def test_a_match_ending_on_an_expansion_is_cut_at_its_own_offset():
     # The phrase ``x i̇`` ends on ``İ``'s two-character lowercase ``i`` + U+0307,
     # one character of ``content`` (#3157: the mark joins its word).
-    content = "İ" * 50 + "a" * 200 + " x İ" + "z" * 200
+    content = "İ" * 50 + "a" * 200 + " x İ " + "z" * 200
     position = 50 + 200 + 1
 
     excerpt = ks._match_excerpt(ks._tokenize("x İ"), content)
