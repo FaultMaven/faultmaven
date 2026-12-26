@@ -401,8 +401,8 @@ so the pack comes from the audited `kb_seed` job — not from a restart.
 - **Counts distinguish objects from metadata sidecars.** The filesystem backend
   writes a `<key>.meta` beside every file, so a single count of `list_keys`
   roughly doubles the real figure.
-- **The service-account isolation claim is not persisted.** It lives only in
-  the token chain and is re-stamped on rotation. Lose the rotated refresh token
+- **A service-account credential is not persisted.** Nothing on the server
+  stores the refresh token, which changes at each use. Lose the newest one
   and you must re-run `fm-provision-service-account -o` (`--enterprise-id`) —
   see fm#819.
 - **`faultmaven_rehearsal`** is the flip-rehearsal namespace's database. Rehearse
