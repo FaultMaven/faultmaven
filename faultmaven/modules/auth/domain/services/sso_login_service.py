@@ -869,7 +869,7 @@ class SSOLoginService:
         taken = (
             user is None
             and not email_refusal(identity.email)
-            and await self._users.get_by_email(identity.email) is not None
+            and await self._address_is_taken(identity.email)
         )
         if taken:  # perhaps by its own account, just stored
             user = await self._users.get_by_sso(
@@ -1524,6 +1524,14 @@ class SSOLoginService:
 
     # -- provisioning (ADR-015 D4/D5) ----------------------------------------- #
 
+    async def _address_is_taken(self, email: str) -> bool:
+        """Whether an account holds ``email``, a usable address, as the account model
+        stores it or as the provider sent it (rows an earlier sync wrote)."""
+        for form in dict.fromkeys((STORED_EMAIL.validate_python(email), email)):
+            if await self._users.get_by_email(form) is not None:
+                return True
+        return False
+
     async def _jit_provision(
         self,
         identity: SSOIdentity,
@@ -1551,7 +1559,7 @@ class SSOLoginService:
                 "sso_jit_rejected", reason="unusable_email", provider=identity.provider
             )
             return None
-        if await self._users.get_by_email(identity.email) is not None:
+        if await self._address_is_taken(identity.email):
             own = await self._users.get_by_sso(
                 identity.provider, identity.provider_user_id
             )

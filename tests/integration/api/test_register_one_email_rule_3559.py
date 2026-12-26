@@ -133,6 +133,23 @@ async def test_a_sign_in_stores_the_form_a_registration_looks_up(api):
     assert (answer.status_code, len(await api.rows())) == (409, 1), answer.text
 
 
+async def test_an_address_sent_in_its_other_form_stays_verified(api):
+    ids = dict(user_id="u", username="kim", enterprise_id=STANDALONE_ENTERPRISE_ID)
+    now = dict.fromkeys(("created_at", "updated_at"), datetime.now(UTC))
+    fields = dict(email="kim@b\u00fccher.example", is_email_verified=True, **ids, **now)
+    fields |= {"display_name": "Kim", "email_verified_at": now["created_at"]}
+    sign_in = SSOLoginService.__new__(SSOLoginService)
+    sign_in._users = api.store.user_repository
+    kim = await sign_in._users.create(User(**fields))
+    sent = SSOIdentity("workos", "s", "kim@xn--bcher-kva.example", False, "Kim")
+
+    await sign_in._sync_profile(kim, sent)
+
+    (row,) = await api.rows()
+    assert (row.email, row.is_email_verified) == (fields["email"], True)
+    assert row.email_verified_at is not None and row.last_login_at is not None
+
+
 async def _provision(store, username, kind="service"):
     minted = AsyncMock(**{"generate_refresh_token.return_value": "credential"})
     return await provision_service_account_credential(

@@ -1448,6 +1448,37 @@ async def test_an_email_another_account_owns_refuses_the_signup_and_writes_nothi
     assert unclaimed is not None
 
 
+@pytest.mark.parametrize("org", [None, "org_company"])
+@pytest.mark.parametrize("held", ["synced", "first sign-in", "as sent"])
+async def test_an_internationalized_address_somebody_holds_creates_nothing(
+    login_service, idp, subject, domain, limited_role_env, held, org
+):
+    """Whichever form of the address its holder's row has (#3559)."""
+    env, other = limited_role_env, f"{subject}-other"
+    company, _ = await _sign_up(login_service, f"{subject}-peer", f"peer@{domain}")
+    mapping = AsyncMock(return_value=company.enterprise_id)
+    login_service._org_mappings = SimpleNamespace(get_enterprise_id=mapping)
+    shown = f"b\u00fccher{domain}"
+    encoded = shown.encode("idna").decode()
+    stored, sent = f"kim@{shown}", f"kim@{encoded}"
+    if held != "first sign-in":
+        await _sign_in(login_service, idp, subject, f"kim@{domain}", "org_company")
+    holder = await _sign_in(login_service, idp, subject, sent, "org_company")
+    if held == "as sent":  # by a sync before this rule
+        change = "UPDATE users SET email = :m WHERE user_id = :u"
+        await _as_owner_write(env, change, m=sent, u=holder["user_id"])
+
+    answer = await _sign_in(login_service, idp, other, sent, org)
+
+    assert answer == {"error": "sso_failed"}
+    accounts = "SELECT user_id, email FROM users WHERE email IN (:a, :b)"
+    rows = await _as_owner(env, accounts, a=sent, b=stored)
+    expected = (holder["user_id"], sent if held == "as sent" else stored)
+    assert [tuple(row) for row in rows] == [expected]
+    tenants = "SELECT 1 FROM enterprises WHERE domain IN (:a, :b)"
+    assert await _as_owner(env, tenants, a=encoded, b=shown) == []
+
+
 async def _sign_in(login_service, idp, subject: str, email: str, org=None) -> dict:
     """One whole callback, in a task of its own as a request is: the redirect's
     query, with the signed-in ``user_id`` when it carries a code."""
