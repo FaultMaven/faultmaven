@@ -414,7 +414,9 @@ the only "off" switch.
 The account already exists under a **different** enterprise than the mapped
 organization's. This is refused on purpose: moving an account between
 enterprises changes which customer owns their data, and it is never an implicit
-consequence of an IdP claim.
+consequence of an IdP claim. If the account's enterprise is its own retired
+personal tenant, see [Repairing an account left behind on its retired personal
+tenant](#repairing-an-account-left-behind-on-its-retired-personal-tenant).
 
 Decide deliberately:
 
@@ -554,6 +556,58 @@ Read the exit code:
 | 3 | Nothing to do: already retired with the same `--next-login` policy |
 | 4 | Incomplete: a step failed after some writes landed, in earlier steps or in that one. To finish it, re-run the `--enterprise-id` command `retire` prints, or the same `re-anchor` or `purge-idp-org` command; when `retire` prints none (a failed revocation with nothing else outstanding), a re-run plans nothing |
 
+### Repairing an account left behind on its retired personal tenant
+
+Releases before the one that moves the account and its binding in one
+transaction could leave an account behind: a `fresh-tenant` subject's sign-in
+stopped after the new tenant was stored, and every later one is refused with
+`reason=enterprise_mismatch`. No sign-in and no `retire` run repairs it.
+
+This finds such accounts: the account's enterprise is retired and no binding
+names it, and the subject's live binding names a live enterprise with the same
+derived slug.
+
+```sql
+SELECT u.user_id, u.username,
+       retired.enterprise_id AS retired_enterprise_id,
+       fresh.enterprise_id AS replacement_enterprise_id
+  FROM users u
+  JOIN enterprises retired ON retired.enterprise_id = u.enterprise_id
+  JOIN sso_personal_enterprises b
+    ON b.provider = u.sso_provider AND b.subject = u.sso_provider_id
+  JOIN enterprises fresh ON fresh.enterprise_id = b.enterprise_id
+ WHERE retired.deleted_at IS NOT NULL AND fresh.deleted_at IS NULL
+   AND b.retired_at IS NULL AND fresh.slug = retired.slug
+   AND NOT EXISTS (SELECT 1 FROM sso_personal_enterprises x
+                    WHERE x.enterprise_id = retired.enterprise_id);
+```
+
+This moves one of them onto its replacement. It repeats the conditions, so it
+changes no row for an account the query does not return:
+
+```sql
+UPDATE users
+   SET updated_at = CURRENT_TIMESTAMP,
+       enterprise_id = (SELECT b.enterprise_id FROM sso_personal_enterprises b
+                         WHERE b.provider = users.sso_provider
+                           AND b.subject = users.sso_provider_id)
+ WHERE user_id = '<user_id>'
+   AND EXISTS (
+     SELECT 1
+       FROM enterprises retired
+       JOIN enterprises fresh ON fresh.slug = retired.slug AND fresh.deleted_at IS NULL
+       JOIN sso_personal_enterprises b ON b.enterprise_id = fresh.enterprise_id
+      WHERE retired.enterprise_id = users.enterprise_id
+        AND retired.deleted_at IS NOT NULL
+        AND b.provider = users.sso_provider
+        AND b.subject = users.sso_provider_id AND b.retired_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM sso_personal_enterprises x
+                         WHERE x.enterprise_id = retired.enterprise_id));
+```
+
+The person's next sign-in lands in the replacement and finishes its membership.
+The retired tenant's cases stay where they are.
+
 ### Re-anchoring a personal account to a company enterprise
 
 A **mapped** login already does this by itself for an account anchored to
@@ -579,10 +633,10 @@ an account anchored to a personal enterprise whose subject row no longer names
 it. The personal tenant is left standing and dormant, and the command prints the
 `retire --enterprise-id …` line to retire it when you are ready.
 
-**No login ever moves an already-anchored account onto a personal enterprise.**
-Anchors move toward company enterprises only; setting an absent anchor is not a
-move. That direction is refused by the single anchor-mover both the login and
-this command use.
+**A login moves an already-anchored account onto a personal enterprise in one
+case only:** its own personal tenant was retired with `fresh-tenant`. Every other
+move goes toward a company enterprise; setting an absent anchor is not a move.
+The single anchor-mover both the login and this command use refuses the rest.
 
 ### Cleaning up a provider-side organization
 

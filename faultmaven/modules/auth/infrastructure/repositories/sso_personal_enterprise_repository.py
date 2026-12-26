@@ -52,7 +52,8 @@ may provision again. :meth:`get` therefore reads **live rows only**, so a
 retired subject falls through to the anchor check instead of resolving back
 into the tenant it was taken out of; and :meth:`provision` **re-points the
 retired row** instead of inserting beside it, because ``subject`` is the primary
-key and there can only ever be one.
+key and there can only ever be one. The account moves onto the new enterprise in
+the same transaction, or nothing is written.
 """
 
 from __future__ import annotations
@@ -65,6 +66,9 @@ import structlog
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
+from faultmaven.infrastructure.persistence.account_anchor import (
+    move_anchor_with_binding,
+)
 from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.infrastructure.persistence.models import (
     EnterpriseModel,
@@ -82,6 +86,7 @@ from faultmaven.modules.auth.contracts import (
     ISSOPersonalEnterpriseRepository,
     PersonalEnterpriseRecord,
 )
+from faultmaven.modules.auth.exceptions import SSOProvisioningError
 
 logger = structlog.get_logger(__name__)
 
@@ -292,7 +297,8 @@ class SessionlessSSOPersonalEnterpriseRepository(ISSOPersonalEnterpriseRepositor
 
         Three, not five: ADR-017 D5/D4 say a sign-up creates no organization and
         no team, so those rows are not written here and their absence is the
-        design rather than an omission.
+        design rather than an omission. A subject starting over already has an
+        account, and its anchor moves here too.
         """
         async with get_db_session() as session:
             # The enterprise, from the writer both provisioning paths share. Its
@@ -326,10 +332,24 @@ class SessionlessSSOPersonalEnterpriseRepository(ISSOPersonalEnterpriseRepositor
             # retirement columns are cleared as part of the move — the policy
             # has now been honoured, and leaving it set would tell the next
             # anchor read that the tenant this call just created is retired.
+            #
+            # Locked, so an operator changing the policy lands wholly before
+            # the anchor rule reads it or wholly after this commit.
             now = datetime.now(UTC)
             row = await session.get(
-                SSOPersonalEnterpriseModel, (provider_user_id, provider)
+                SSOPersonalEnterpriseModel,
+                (provider_user_id, provider),
+                with_for_update=True,
             )
+            if not await move_anchor_with_binding(
+                session,
+                provider=provider,
+                provider_user_id=provider_user_id,
+                to_enterprise_id=enterprise.enterprise_id,
+            ):
+                # Not a conflict signal: ``provision`` must not read it as a
+                # race and adopt.
+                raise SSOProvisioningError("The account may not move to a new tenant")
             if row is None:
                 session.add(
                     SSOPersonalEnterpriseModel(

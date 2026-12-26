@@ -904,7 +904,10 @@ class ISSOPersonalEnterpriseRepository(ABC):
         ``fresh_tenant`` has its existing row **re-pointed** rather than a
         second one inserted: ``subject`` is the primary key, so there is exactly
         one, and the retirement columns are cleared as part of the move because
-        the policy has by then been honoured.
+        the policy has by then been honoured. The subject's account moves onto
+        the new enterprise in the same transaction; if ``account_anchor``'s rule
+        no longer permits that, nothing is written and ``SSOProvisioningError``
+        is raised.
 
         No tenant context is bound: every table this writes is outside RLS —
         ``enterprises`` is the tenant, and the two SSO tables are read on the

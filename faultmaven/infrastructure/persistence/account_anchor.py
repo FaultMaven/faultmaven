@@ -8,7 +8,7 @@ account back onto a personal tenant. There is one rule now, it lives here, and
 both callers ask it rather than restating it.
 
 The rule, in one sentence: **an anchor may be set when it is absent, and may
-only ever move toward a company enterprise.**
+only ever move toward a company enterprise**, with the one exception below.
 
 * **absent → anything** is a *set*, not a move: nothing is being taken away.
   Under ADR-017 D3 ``users.enterprise_id`` is NOT NULL, so no persisted account
@@ -24,9 +24,9 @@ only ever move toward a company enterprise.**
   it exists because ``users.enterprise_id`` is NOT NULL (ADR-017 D3): the
   account cannot be parked at "anchored to nothing" while it waits to start
   over, so it stays on the retired enterprise and moves off it on the sign-in
-  the operator authorised. Both halves are required — a recorded
-  ``fresh_tenant`` retirement AND a destination the caller established, from
-  this subject's own binding, to be personal.
+  the operator authorised, in the transaction that re-points its binding
+  (:func:`move_anchor_with_binding`). The retirement must have recorded
+  ``fresh_tenant`` and run to completion.
 * **anything else → a personal enterprise, when the anchor is already set**, is
   refused. That direction has no legitimate caller: it is what the reverse-move
   defect did, turning a half-finished re-anchor into a silent demotion back into
@@ -52,7 +52,9 @@ sign-in.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, Optional
 
@@ -64,6 +66,7 @@ from faultmaven.infrastructure.persistence.models import (
     EnterpriseModel,
     SSOOrgMappingModel,
     SSOPersonalEnterpriseModel,
+    UserModel,
 )
 from faultmaven.modules.auth.contracts import RETIREMENT_POLICY_FRESH_TENANT
 
@@ -149,11 +152,12 @@ class AnchorState:
         )
 
 
-async def read_anchor(enterprise_id: Optional[str]) -> AnchorState:
-    """Resolve an account's anchor from the typed columns."""
+async def read_anchor(enterprise_id: Optional[str], session: Any = None) -> AnchorState:
+    """Resolve an account's anchor from the typed columns, inside ``session``'s
+    transaction when one is given."""
     if not enterprise_id:
         return AnchorState(AnchorKind.ABSENT, None, None)
-    async with get_db_session() as session:
+    async with nullcontext(session) if session else get_db_session() as session:
         enterprise = await session.get(EnterpriseModel, enterprise_id)
         if enterprise is None:
             return AnchorState(AnchorKind.DANGLING, enterprise_id, None)
@@ -199,14 +203,12 @@ def move_is_permitted(
     reverse move still refused, by the other guard, so a test that said the
     direction rule was what refused it was passing for the wrong reason.
 
-    ``current.retirement_policy`` is read here for the same reason: the one
-    permitted move toward a personal tenant is authorised by a value on the
-    subject row, and a caller that re-derived that authorisation would be a
-    second copy of the rule.
+    The one permitted move toward a personal tenant is decided here for the same
+    reason: a caller that re-derived its authorisation would be a second copy.
 
-    It says the caller has established — from the untenanted subject binding,
-    keyed on this subject — that the account's current LIVE anchor is its own
-    personal tenant. That is the only way a live anchor may move, and it is
+    ``own_live_personal`` says the caller has established — from the untenanted
+    subject binding, keyed on this subject — that the account's current LIVE
+    anchor is its own personal tenant. That is the only way a live anchor may move, and it is
     #1320's personal→company switch. Without it a live anchor is a company
     affiliation and stays put.
     """
@@ -216,13 +218,11 @@ def move_is_permitted(
     if destination_is_personal:
         # Exactly one anchored account may move onto a personal tenant: one
         # whose own personal tenant an operator retired with ``fresh_tenant``,
-        # moving onto the replacement that retirement authorised. Every other
-        # anchored account is refused — that is the reverse move, which turned a
-        # half-finished re-anchor into a silent demotion.
-        return (
-            current.kind is AnchorKind.RETIRED_PERSONAL
-            and current.retirement_policy == RETIREMENT_POLICY_FRESH_TENANT
-        )
+        # moving onto the replacement that retirement authorised — the state
+        # that let the sign-in provision it. Every other anchored account is
+        # refused: that is the reverse move, which turned a half-finished
+        # re-anchor into a silent demotion.
+        return current.releases_provisioning
     if current.kind is AnchorKind.RETIRED_PERSONAL:
         return True
     if current.kind is AnchorKind.LIVE:
@@ -239,27 +239,12 @@ async def move_account_anchor(
     to_enterprise_id: str,
     destination_is_personal: bool,
     own_live_personal: bool = False,
-    current: Optional[AnchorState] = None,
 ) -> bool:
     """Set or move ``user``'s anchor to ``to_enterprise_id``. True when written.
 
     ``own_live_personal`` is passed straight through to
     :func:`move_is_permitted`, which owns the whole rule. This function does the
     I/O — read the current anchor, write the new one — and decides nothing.
-
-    ``current`` lets a caller hand in an anchor state it has **already read**,
-    and exists for one situation: the fresh-tenant re-provision. That login reads
-    the verdict (a personal tenant retired with ``fresh_tenant``), then
-    provisions the replacement — and provisioning RE-POINTS the subject row onto
-    the new enterprise and clears the retirement it has just honoured. Re-reading
-    the old anchor afterwards finds a soft-deleted enterprise with no subject row
-    naming it, classifies it ``DELETED`` (a company that was removed) and refuses
-    the move, permanently: every retry repeats it, and the account the operator
-    authorised to start over can never sign in again. The verdict has to come
-    from the row that was there when the question was asked.
-
-    It changes no rule: :func:`move_is_permitted` still decides, on the same
-    fields it always did.
 
     Returns False without writing when the rule refuses, so a caller can turn
     that into its own refusal. Raises nothing on the refusal path.
@@ -268,8 +253,7 @@ async def move_account_anchor(
     if current_id == to_enterprise_id:
         return True
 
-    if current is None:
-        current = await read_anchor(current_id)
+    current = await read_anchor(current_id)
     if not move_is_permitted(
         current,
         destination_is_personal=destination_is_personal,
@@ -304,6 +288,58 @@ async def move_account_anchor(
     return True
 
 
+async def move_anchor_with_binding(
+    session: Any, *, provider: str, provider_user_id: str, to_enterprise_id: str
+) -> bool:
+    """Move the subject's account onto the personal tenant its binding is about
+    to name, in the caller's transaction.
+
+    Re-pointing the binding uses up the ``fresh_tenant`` permission, so a move
+    made after that commit could never be authorised again. The account is read
+    here, locked, because the sign-in's own check was made before this
+    transaction began.
+
+    True when the binding may be written: the account is on that tenant, or the
+    subject has none yet and sign-up will create it there. False when the
+    account must stay where it is; the caller must then roll back.
+    """
+    account = (
+        await session.execute(
+            select(UserModel)
+            .where(
+                UserModel.sso_provider == provider,
+                UserModel.sso_provider_id == provider_user_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if account is None or account.enterprise_id == to_enterprise_id:
+        return True
+
+    current = await read_anchor(account.enterprise_id, session)
+    may_sign_in = account.is_active and account.deleted_at is None
+    permitted = move_is_permitted(current, destination_is_personal=True)
+    if not (may_sign_in and permitted):
+        logger.warning(
+            "account_anchor_move_refused",
+            user_id=account.user_id,
+            from_kind=current.kind.value,
+            destination_is_personal=True,
+            may_sign_in=may_sign_in,
+        )
+        return False
+
+    account.enterprise_id = to_enterprise_id
+    account.updated_at = datetime.now(UTC)
+    logger.info(
+        "account_anchor_moved",
+        user_id=account.user_id,
+        from_kind=current.kind.value,
+        to_enterprise_id=to_enterprise_id,
+    )
+    return True
+
+
 async def accounts_anchored_to(enterprise_id: str) -> list[str]:
     """The ids of every account anchored to ``enterprise_id``.
 
@@ -312,10 +348,6 @@ async def accounts_anchored_to(enterprise_id: str) -> list[str]:
     alone, however the tenant was addressed. That is what makes the step
     resumable after an interrupted run.
     """
-    from sqlalchemy import select
-
-    from faultmaven.infrastructure.persistence.models import UserModel
-
     async with get_db_session() as session:
         rows = await session.execute(
             select(UserModel.user_id).where(UserModel.enterprise_id == enterprise_id)
