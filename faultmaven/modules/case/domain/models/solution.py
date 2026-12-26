@@ -1,6 +1,8 @@
+import re
+from collections import Counter
 from datetime import datetime, timezone
 from enum import Enum
-from typing import TYPE_CHECKING, List, Literal, Optional
+from typing import TYPE_CHECKING, Dict, List, Literal, Optional, Sequence
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -188,6 +190,93 @@ class Solution(BaseModel):
             raise ValueError("effectiveness requires verified_at")
 
         return self
+
+
+# ============================================================
+# Solution titles (#3285)
+# ============================================================
+
+#: How much of a solution's text its title quotes.
+SOLUTION_EXCERPT_CHARS = 80
+
+#: A stored title that names the enum member instead of its label.
+_MEMBER_TITLE = re.compile(r"Solution: SolutionType\.[A-Z_]+")
+_CODE_FENCE = re.compile(r"(?:`{3,}|~{3,})\s*[\w+.-]*")
+_LINE_MARKERS = re.compile(r"^(?:(?:#{1,6}|[-*+>]|\d{1,3}[.)])\s+)+")
+#: A code span, whose content is kept as written, or an emphasis pair at word
+#: edges: never a glob (``*.log``) or a name (``max_connections``, ``__init__``).
+_MARKUP = re.compile(
+    r"(`+)(.+?)\1|(?<![\w*_])(\*{1,3}|_)(?=[^\s.*/_])(.+?)(?<=[^\s*_])\3(?![\w*_])"
+)
+
+
+def _without_markup(text: str) -> str:
+    return _MARKUP.sub(lambda m: m[2] if m[1] else _without_markup(m[4]), text)
+
+
+def _excerpt(text: Optional[str]) -> str:
+    """The first line of ``text`` that says something, as plain text, cut at a
+    word boundary (or hard, with none) at ``SOLUTION_EXCERPT_CHARS``."""
+    for raw in (text or "").splitlines():
+        line = _LINE_MARKERS.sub("", raw.strip())
+        if _CODE_FENCE.fullmatch(line) or not re.search(r"\w", line):
+            continue
+        line = " ".join(_without_markup(line).replace("`", "").split()).rstrip(" :")
+        if len(line) <= SOLUTION_EXCERPT_CHARS:
+            return line
+        head, space, _ = line[: SOLUTION_EXCERPT_CHARS + 1].rpartition(" ")
+        return (head if space else line[:SOLUTION_EXCERPT_CHARS]).rstrip(" ,;:") + "…"
+    return ""
+
+
+def solution_type_label(solution_type: SolutionType) -> str:
+    """The type as a reader sees it: "Config change"."""
+    return solution_type.value.replace("_", " ").capitalize()
+
+
+def solution_title(solution_type: SolutionType, text: Optional[str]) -> str:
+    """``<Label>: <excerpt>``, or the label alone with no text to quote."""
+    label, excerpt = solution_type_label(solution_type), _excerpt(text)
+    return f"{label}: {excerpt}" if excerpt else label
+
+
+def titled_by_type(solution: Solution) -> bool:
+    """Whether the stored title is the engine's, which says no more than the
+    row's type and text: the label, with an excerpt or not, or the enum member."""
+    title, label = solution.title or "", solution_type_label(solution.solution_type)
+    return (
+        title == label
+        or title.startswith(f"{label}: ")
+        or _MEMBER_TITLE.fullmatch(title) is not None
+    )
+
+
+def solution_display_title(solution: Solution) -> Optional[str]:
+    """The title a reader sees: the stored one, rebuilt from the row's own type
+    and text when it names the enum member."""
+    if solution.title and _MEMBER_TITLE.fullmatch(solution.title):
+        return solution_title(solution.solution_type, solution.immediate_action)
+    return solution.title
+
+
+def solution_display_titles(solutions: Sequence[Solution]) -> List[str]:
+    """Each solution's display title, told apart: solutions of one type and
+    text are listed once, a title that still repeats is numbered after its
+    label, and an untitled row is "Solution N" by its position."""
+    listed: Dict[tuple, str] = {}
+    for i, s in enumerate(solutions, 1):
+        text = fix_identity(s.immediate_action)
+        title = solution_display_title(s) or f"Solution {i}"
+        listed.setdefault((s.solution_type, text or i), title)
+    repeats, seen, titles = Counter(listed.values()), Counter(), []
+    for (solution_type, _), title in listed.items():
+        if repeats[title] > 1:
+            seen[title] += 1
+            label = solution_type_label(solution_type)
+            head = label if title.startswith(label) else title
+            title = f"{head} {seen[title]}{title[len(head):]}"
+        titles.append(title)
+    return titles
 
 
 # ============================================================

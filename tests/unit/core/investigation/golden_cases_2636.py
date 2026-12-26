@@ -158,6 +158,10 @@ that mechanism, re-root onto it and ask once what drives it; and
 ``unbound_on_an_uncited_pool_root`` renders no notice: its root, whose
 verdict cites nothing, is identified, and the re-check of its state row binds
 in the remediation's window. No other entry's render differed.
+
+#3285 re-rendered three entries by hand, the solutions joined with "; ":
+``closure_pivot_named_with_solutions``, ``summary_named_cause_with_solutions`` and
+``cycle:offer:model_closure_pivot_named_with_solutions``.
 """
 
 import asyncio

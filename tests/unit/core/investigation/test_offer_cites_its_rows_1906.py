@@ -173,7 +173,7 @@ async def _model_proposes(to_state: str, leg: bool):
     await t1895._turn(t1895._engine(), case, "all clear", propose=to_state)
     offer = case.offer_record.open
     assert (offer.kind, offer.basis) == ("resolve", "model")
-    # The model's offer composes no prose; its summary is what the user is
+    # The reply asks the offer's question alone; its summary is what the user is
     # shown on a re-ask (``_pending_transition_reask``).
     return offer.summary, case
 

@@ -97,6 +97,12 @@ the ``steered_text`` of ``prompt:P:inquiry``, ``prompt:P:solution_verified``,
 sentence) and of ``prompt:P:stale`` (the CAUSE_STALE text). Only that field was
 written; ``render_all`` on a ``git archive`` extract of 912b37aa2 reproduced the
 stored oracle, and on the branch no other entry differed.
+
+#2584 re-rendered the ``reply`` of ``turn:offer:turn_model_proposal_closure_on_a_decaying_leg``
+and ``turn:offer:turn_model_proposal_confirmation_on_a_decaying_leg``, which now
+ends with the engine's question, and #3285 the ``summary`` of
+``turn:offer:model_closure_pivot_named_with_solutions``, whose solutions are
+joined with "; ". No other entry's render differed.
 """
 
 from __future__ import annotations

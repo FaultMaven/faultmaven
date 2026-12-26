@@ -292,7 +292,7 @@ class TestSolutionTitleFallback:
 
     Note: ``Solution.title`` is a required ``str`` field (min_length=1),
     so titleless solutions cannot be constructed via the normal Pydantic
-    path. The fallback in ``_solution_display_titles`` only fires under
+    path. The fallback in ``solution_display_titles`` only fires under
     schema bypass (``model_construct``) or future schema relaxation.
     These tests use ``model_construct`` to exercise the defensive code
     — the indexed fallback is preferable to the literal "Untitled" even
