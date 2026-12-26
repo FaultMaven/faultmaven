@@ -32,7 +32,7 @@ logger = logging.getLogger(__spec__.name)
 
 def _torch_is_cuda() -> bool:
     """Read from torch's ``version.py``, torch not imported: a second import
-    after a failed one raises another error, which would hide the load's."""
+    after a failed one can raise another error, which would hide the load's."""
     try:
         package = importlib.util.find_spec("torch").submodule_search_locations[0]
         version = runpy.run_path(os.path.join(package, "version.py"))

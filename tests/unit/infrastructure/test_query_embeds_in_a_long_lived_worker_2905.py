@@ -333,7 +333,7 @@ async def test_a_cuda_torch_is_named_before_its_load_aborts(stub, torch_build, c
 async def test_a_torch_whose_import_fails_is_logged_with_its_own_error(
     stub, torch_build, caplog
 ):
-    """As the real one, this torch raises another error at a second import:
+    """As the real one can, this torch raises another error at a second import:
     the check must not be the first."""
     caplog.set_level(logging.WARNING, logger=model_cache_module.__name__)
     torch_build(
