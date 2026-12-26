@@ -969,8 +969,9 @@ async def test_purge_dry_run_makes_no_provider_call(db):
 async def test_purge_of_a_vanished_organization_reports_what_it_removed(
     db, capsys, removed, expected
 ):
-    """The organization can go between this run's two deletes: the memberships
-    it removed first are work it did, so that is not "nothing to do"."""
+    """The IdP can report the organization absent after this run removed
+    memberships of it. Which delete removed it is unknown: the SDK retries one
+    that got no answer. So the text says only what the IdP reports."""
     outcome = SimpleNamespace(
         organization_absent=True,
         memberships_deleted=removed,
@@ -982,9 +983,10 @@ async def test_purge_of_a_vanished_organization_reports_what_it_removed(
 
     out = capsys.readouterr().out
     assert code == expected
-    assert ("organization org_01ORPHAN was already gone" in out) is bool(removed)
-    assert (f"memberships removed: {removed}" in out) is bool(removed)
-    assert ("Nothing to do" in out) is not bool(removed)
+    assert "the idp now reports no organization org_01orphan" in out.lower()
+    assert (f"memberships confirmed removed: {removed}" in out) is bool(removed)
+    assert ("No membership removal was confirmed" in out) is not bool(removed)
+    assert "already" not in out and "exists" not in out
 
 
 # =============================================================================
@@ -1220,6 +1222,26 @@ async def test_with_nothing_else_outstanding_no_re_run_is_promised(capsys):
     ) in out
 
 
+async def test_a_re_run_after_a_failed_revocation_does_not_claim_a_retirement(
+    db, capsys
+):
+    """It exits 3 without revoking, so it must not read as a finished one."""
+    for table in ("sso_personal_enterprises", "sso_org_mappings"):
+        await _exec(db, f"DELETE FROM {table} WHERE enterprise_id = :e", {"e": ENT_A})
+    by_id = {"subject": None, "enterprise_id": ENT_A}
+    failing = _RevokerFailingAt(0, RuntimeError("x"))
+    assert await _retire(db, revoker=failing, **by_id) == cli.EXIT_INCOMPLETE
+    capsys.readouterr()
+
+    revoker = RecordingRevoker()
+    assert await _retire(db, revoker=revoker, **by_id) == cli.EXIT_NOTHING_TO_DO
+
+    assert revoker.revoked == []
+    out = capsys.readouterr().out
+    assert "revocation that failed in an earlier run is not repeated" in out
+    assert "already retired" not in out.lower()
+
+
 @pytest.mark.parametrize(
     ("fence", "hint"),
     [
@@ -1301,7 +1323,7 @@ async def test_a_raced_retire_whose_revoke_stops_partway_is_incomplete(
 
     assert code == cli.EXIT_INCOMPLETE
     out = capsys.readouterr().out
-    assert "— already done" in out and "✅" not in out
+    assert "— nothing left to do" in out and "✅" not in out
 
 
 async def _leave_only_the_idp_steps(db):
@@ -1343,12 +1365,14 @@ async def test_a_provider_failure_counts_the_memberships_it_removed(
     assert purged == expected
     assert ("1 membership(s) were removed" in out) is bool(removed)
     assert ("Re-run the same command" in out) is bool(removed)
-    assert ("Nothing was written" in out) is not bool(removed)
+    assert ("No removal was confirmed" in out) is not bool(removed)
 
 
-async def test_memberships_removed_from_a_vanished_organization_count(db, monkeypatch):
-    """The organization went between this run's two deletes; the mapping step
-    then fails, and the membership this run removed is still a write."""
+async def test_memberships_removed_from_a_vanished_organization_count(
+    db, monkeypatch, capsys
+):
+    """The IdP reports the organization absent after this run removed a
+    membership; the mapping step then fails, and that removal is still a write."""
     await _leave_only_the_idp_steps(db)
     outcome = SimpleNamespace(
         organization_absent=True, memberships_deleted=1, organization_deleted=False
@@ -1363,6 +1387,9 @@ async def test_memberships_removed_from_a_vanished_organization_count(db, monkey
     assert await _retire(db, idp, subject=None, enterprise_id=ENT_A) == (
         cli.EXIT_INCOMPLETE
     )
+    out = capsys.readouterr().out
+    assert f"the IdP now reports no organization {IDP_ORG_A}" in out
+    assert "memberships confirmed removed: 1" in out and "already" not in out
 
 
 @pytest.mark.parametrize(
@@ -1424,7 +1451,7 @@ def _assert_reported_as_not_moved(out: str) -> None:
     assert "❌ anchor_moved" in out
     assert "account_anchor_move_refused or account_anchor_move_failed" in out
     assert "did not delete the account's personal-tenant binding" in out
-    assert "already done" not in out and "Re-anchored." not in out
+    assert "nothing left to do" not in out and "Re-anchored." not in out
 
 
 @pytest.mark.parametrize(

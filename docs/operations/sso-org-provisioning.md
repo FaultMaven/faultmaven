@@ -551,7 +551,7 @@ Read the exit code:
 | 0 | Done, or a dry run that reported what it would do |
 | 1 | Refused — nothing matched, a guard tripped, or a step failed with no write confirmed |
 | 2 | A bad flag (argparse usage error) — nothing was written |
-| 3 | Nothing to do. `retire`, dry run included: every step has already run and no other `--next-login` policy is recorded. `re-anchor`, dry run included: the account is already anchored to that enterprise, has no live personal-tenant binding, and drives no case in another enterprise. `purge-idp-org`, only with `--apply`: WorkOS has no organization with that id, and this run removed no membership of it |
+| 3 | No step is outstanding, and this run confirmed no change. `retire`, dry run included: there is no step to plan and no other `--next-login` policy is recorded; a token revocation that failed in an earlier run is not repeated (see "What it does, and in this order" above). `re-anchor`, dry run included: the account is already anchored to that enterprise, has no live personal-tenant binding, and drives no case in another enterprise. `purge-idp-org`, only with `--apply`: WorkOS now reports no organization with that id, and no membership removal was confirmed |
 | 4 | Incomplete: a step failed after some writes landed, in earlier steps or in that one. To finish it, re-run the `--enterprise-id` command `retire` prints, or the same `re-anchor` or `purge-idp-org` command; when `retire` prints none (a failed revocation with nothing else outstanding), a re-run plans nothing |
 
 ### Re-anchoring a personal account to a company enterprise

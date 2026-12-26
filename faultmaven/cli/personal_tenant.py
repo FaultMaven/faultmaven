@@ -99,7 +99,7 @@ Exit codes
 | 0 | done, or a dry run that reported what it would do |
 | 1 | refused: nothing matched, a guard tripped, or a step failed with no write confirmed |
 | 2 | argparse usage error (a bad flag), reserved by argparse — nothing written |
-| 3 | nothing to do: already fully retired / already re-anchored / no such IdP organization to purge |
+| 3 | no step outstanding, no change confirmed: none for ``retire`` to plan (a revocation that failed in an earlier run is not repeated) / already re-anchored / the IdP reports no organization with the id to purge |
 | 4 | incomplete: a step failed after some writes landed, in earlier steps or in that one — re-run to finish, unless the failure says a re-run cannot |
 """
 
@@ -161,10 +161,11 @@ _SUMMARY = "Retire or re-anchor a personal tenant provisioned by an SSO login."
 #: successful no-op is how an operator concludes work was done that was not.
 EXIT_REFUSED = 1
 
-#: The end state already holds and this run changed nothing — the tenant is fully
-#: retired (``retire``), the account is already re-anchored (``re-anchor``), or
-#: the IdP has no such organization (``purge-idp-org``). Distinct from 0 so a
-#: scripted sweep can tell "this run did the work" from "somebody already had".
+#: No step is outstanding and this run confirmed no change — ``retire`` has none
+#: to plan (a revocation that failed in an earlier run is not repeated, #3149),
+#: the account is already re-anchored (``re-anchor``), or the IdP reports no such
+#: organization (``purge-idp-org``). Distinct from 0 so a scripted sweep can tell
+#: a run that confirmed a change from one that did not.
 EXIT_NOTHING_TO_DO = 3
 
 #: A step failed after some writes landed, in earlier steps or in that one. It
@@ -404,7 +405,7 @@ def _describe(state, *, policy_flag: str, accounts: list[str]) -> None:
             f"(idp org {state.binding.provider_org_id})"
         )
     else:
-        print("Binding:      none (already retired, or never written)")
+        print("Binding:      none names this tenant")
     print(f"Anchored accounts: {len(accounts)}")
     print(f"Next org-less login for this subject: {policy_flag}")
 
@@ -413,13 +414,15 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
     """The pending side-effects, in the order they have to happen.
 
     Only the outstanding ones: a step whose state is already reached is left
-    out, which is what lets a finished retirement report "nothing to do" instead
-    of a list of no-ops.
+    out, which is what lets a run with none outstanding say so instead of listing
+    no-ops.
 
     The revocation is the one step with no observable end state — a watermark
     cannot be read back as "already bumped" — so it is included **only when some
     other step is outstanding**. Gating it on the rest is what keeps a re-run of
     a finished retirement a genuine no-op instead of a perpetual one-step plan.
+    The cost: a revocation that failed with nothing else outstanding is not
+    repeated by a re-run, so its failure says what stays valid (#3149).
     """
     fence: list[Step] = []
     binding: list[Step] = []
@@ -473,16 +476,19 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
                 )
             )
             if outcome.organization_absent:
-                print(f"  · idp organization {provider_org_id} was already gone")
+                print(f"  · the IdP now reports no organization {provider_org_id}")
+            print(
+                f"  · idp memberships confirmed removed: {outcome.memberships_deleted}"
+            )
+            if outcome.organization_absent:
                 return outcome.memberships_deleted > 0
-            print(f"  · idp memberships removed: {outcome.memberships_deleted}")
             return outcome.organization_deleted
 
         provider_steps.append(
             Step(
                 "idp_organization_deleted",
-                f"delete IdP organization {provider_org_id} and its memberships "
-                "(the id this tenant's mapping row records)",
+                f"request deletion of IdP organization {provider_org_id} and its "
+                "memberships (the id this tenant's mapping row records)",
                 _retire_idp,
             )
         )
@@ -574,7 +580,8 @@ async def _apply(steps: list[Step]) -> int:
             step.failed = True
             print(f"\n❌ {step.name}: {refusal_text(exc)}")
             print(
-                "   The identity provider could not be asked, or refused. "
+                "   The identity provider could not be asked, refused, or gave no "
+                "usable answer. "
                 "Nothing after this step ran."
             )
             if exc.memberships_deleted:
@@ -590,7 +597,7 @@ async def _apply(steps: list[Step]) -> int:
             wrote = True
             print(f"  ✅ {step.description}")
         else:
-            print(f"  · {step.description} — already done")
+            print(f"  · {step.description} — nothing left to do")
     return 0
 
 
@@ -640,8 +647,9 @@ async def retire(
 
     if not steps:
         print(
-            "\nAlready retired, with the same next-login policy — nothing to "
-            "do. Nothing was written."
+            "\nNo step of this retirement is outstanding, and no other next-login "
+            "policy is recorded. Nothing was written.\n"
+            "   A token revocation that failed in an earlier run is not repeated."
         )
         return EXIT_NOTHING_TO_DO
 
@@ -998,19 +1006,25 @@ async def purge_idp_org(
             print(f"   {_memberships_removed(exc.memberships_deleted)}")
             print("   Re-run the same command to finish.")
             return EXIT_INCOMPLETE
-        print(f"\n❌ {refusal_text(exc)}\n   Nothing was written on either side.")
+        print(f"\n❌ {refusal_text(exc)}\n   No removal was confirmed.")
         return EXIT_REFUSED
     if outcome.organization_absent:
         if outcome.memberships_deleted:
-            # It went between this run's two deletes, so this run did work.
-            print(f"\n  · idp organization {provider_org_id} was already gone")
-            print(f"  ✅ idp memberships removed: {outcome.memberships_deleted}")
+            # Who removed the organization is not known: the SDK retries a
+            # delete that got no answer, and the retry reports "not found".
+            print(f"\n  · the IdP now reports no organization {provider_org_id}")
+            print(
+                f"  ✅ idp memberships confirmed removed: {outcome.memberships_deleted}"
+            )
             return 0
-        print(f"\nNo IdP organization {provider_org_id} exists. Nothing to do.")
+        print(
+            f"\nThe IdP now reports no organization {provider_org_id}. No membership "
+            "removal was confirmed. Nothing is left to do."
+        )
         return EXIT_NOTHING_TO_DO
     print(
         f"\n  ✅ removed IdP organization {provider_org_id} "
-        f"(memberships removed: {outcome.memberships_deleted})"
+        f"(memberships confirmed removed: {outcome.memberships_deleted})"
     )
     return 0
 
