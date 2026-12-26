@@ -486,9 +486,10 @@ def test_default_port_implementation_offers_no_single_logout():
         def build_authorization_url(self, *, state, screen_hint=None):
             return "https://idp/authorize"
 
-        def provision_personal_organization(
-            self, *, provider_user_id, external_id, name
-        ):
+        def ensure_personal_membership(self, *, provider_user_id, organization_id):
+            raise NotImplementedError
+
+        def ensure_personal_organization(self, *, external_id, name):
             # Abstract on the port (#1045): a provider that cannot mint a
             # personal organization must fail at CONSTRUCTION rather than on a
             # user's first sign-up, so "minimal" still has to declare it. What

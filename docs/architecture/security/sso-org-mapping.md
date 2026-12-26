@@ -325,7 +325,7 @@ login fails with `sso_failed`.
 The rows `_provision_personal_tenant` creates, in the same order and mostly in
 one transaction, triggered by a login rather than an operator:
 
-1. an **IdP organization** holding that one member (network call, ahead of the
+1. an **IdP organization**, with no member yet (network call, ahead of the
    database transaction);
 2. the FaultMaven **enterprise**, slug `personal-<key>`, name `Personal`;
 3. the **`sso_org_mappings`** row binding the IdP organization to it;
@@ -338,8 +338,8 @@ starting over after a `fresh-tenant` retirement already has an account and a
 binding row: the same transaction re-points that row and moves the account's
 anchor.
 
-On the IdP side, a WorkOS organization holding that one member — its membership
-is confirmed **last**, after the database commit (see
+The person becomes that organization's one member **last**, after the database
+commit (see
 [Order of writes](#order-of-writes-and-why-every-partial-state-recovers)).
 
 ### Why the login path does not need the owner role
@@ -433,10 +433,15 @@ to a retired enterprise that no binding names, and refused for good.
 is what makes AuthKit start echoing the organization. Creating it before the
 commit is the cheaper order and the unrecoverable one — an echoed organization
 whose mapping never committed sends every later login to the mapped branch,
-which finds no mapping and refuses `sso_org_unmapped` **permanently**, with no
-path back. `membership_confirmed` exists so the repair costs a provider
+which finds no mapping and refuses `sso_org_unmapped` until an operator removes
+the organization. `membership_confirmed` exists so the repair costs a provider
 round-trip only on the logins that actually need it, not on every returning
 sign-in.
+
+The member joins the organization the **committed row** names. A login that lost
+a race therefore uses the winner's, and no organization is created here: one
+deleted at the provider fails the login with `sso_failed` until an operator
+retires the tenant with `fresh-tenant`.
 
 ### Collisions are not races
 
@@ -482,7 +487,8 @@ This is **not** the per-tenant LLM usage cap. That one bounds what a tenant may
   be handed a personal enterprise of their own.
 - **Membership write fails** → the login is refused and the tenant is left in
   exactly the state the operator path leaves a freshly provisioned one in. The
-  next attempt heals it, because the ensure is idempotent.
+  next attempt heals it, because the ensure is idempotent, unless the
+  organization itself is gone (above).
 
 ### What WorkOS guarantees, and what it does not
 
@@ -639,7 +645,7 @@ with a redeploy. See
 
 ### Switching to a company enterprise (ADR-016 D5 as amended)
 
-A personal-tenant user later placed in a mapped company enterprise **is
+A personal-tenant user whose login later resolves a company enterprise **is
 re-anchored**, not refused. Without this they meet `enterprise_mismatch` forever,
 because their account is anchored to the enterprise their own personal tenant
 owns — which contradicts the owner's stated intent in #1045 that switching to a
@@ -647,8 +653,9 @@ company later works.
 
 The exception is deliberately narrow, and each narrowing does a job:
 
-- It fires only on the **mapped** branch, so the company enterprise was
-  operator-provisioned. Nobody re-anchors themselves.
+- It fires only when the login itself resolves the company: through a mapping an
+  operator provisioned, or through a verified email address at the company's
+  domain.
 - It fires only when the account's current enterprise is the one *this subject's
   own personal tenant* owns, established from the untenanted
   `sso_personal_enterprises` row — never from an enterprise's name or slug. A

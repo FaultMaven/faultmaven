@@ -172,9 +172,7 @@ class FakeProvider(ISSOIdentityProvider):
     def exchange_code(self, code: str) -> SSOIdentity:
         return self.identity
 
-    def provision_personal_organization(
-        self, *, provider_user_id: str, external_id: str, name: str
-    ) -> str:
+    def ensure_personal_organization(self, *, external_id: str, name: str) -> str:
         """Not exercised here — personal enterprises have their own module.
 
         Present because the port is abstract: a provider that cannot mint a
@@ -182,6 +180,11 @@ class FakeProvider(ISSOIdentityProvider):
         sign-up. A fake that stubbed it into silence would defeat that, so this
         raises instead — and a mapped login that reached it would fail loudly.
         """
+        raise NotImplementedError("not part of this module's scope")
+
+    def ensure_personal_membership(
+        self, *, provider_user_id: str, organization_id: str
+    ) -> None:
         raise NotImplementedError("not part of this module's scope")
 
 

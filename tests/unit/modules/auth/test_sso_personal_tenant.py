@@ -277,11 +277,14 @@ class FakeProvider(ISSOIdentityProvider):
         *,
         personal_org_id: str = PERSONAL_IDP_ORG,
         provision_error: Exception | None = None,
+        membership_error: BaseException | None = None,
     ):
         self.identity = identity
         self._personal_org_id = personal_org_id
         self._provision_error = provision_error
+        self.membership_error = membership_error
         self.provision_calls: list[dict] = []
+        self.membership_calls: list[tuple[str, str]] = []
 
     @property
     def provider_name(self) -> str:
@@ -295,19 +298,18 @@ class FakeProvider(ISSOIdentityProvider):
     def exchange_code(self, code: str) -> SSOIdentity:
         return self.identity
 
-    def provision_personal_organization(
-        self, *, provider_user_id: str, external_id: str, name: str
-    ) -> str:
-        self.provision_calls.append(
-            {
-                "provider_user_id": provider_user_id,
-                "external_id": external_id,
-                "name": name,
-            }
-        )
+    def ensure_personal_organization(self, *, external_id: str, name: str) -> str:
+        self.provision_calls.append({"external_id": external_id, "name": name})
         if self._provision_error is not None:
             raise self._provision_error
         return self._personal_org_id
+
+    def ensure_personal_membership(
+        self, *, provider_user_id: str, organization_id: str
+    ) -> None:
+        self.membership_calls.append((provider_user_id, organization_id))
+        if self.membership_error is not None:
+            raise self.membership_error
 
 
 class FakeMappingRepository(ISSOOrgMappingRepository):
@@ -1338,9 +1340,10 @@ async def test_a_database_failure_refuses_the_login_and_leaves_recoverable_resid
 
     assert params == {"error": ERROR_FAILED}
     assert users.created == []
-    # The retry re-derives the same external id, so it finds rather than
-    # duplicates whatever the IdP kept — and no membership was created, so the
-    # IdP cannot start echoing an organization with no committed mapping.
+    # No membership was created, so the IdP cannot start echoing an organization
+    # with no committed mapping — and the retry re-derives the same external id,
+    # so it finds rather than duplicates whatever the IdP kept.
+    assert provider.membership_calls == []
     key = personal_tenant_key("workos", SUBJECT)
     assert provider.provision_calls[0]["external_id"] == personal_enterprise_slug(key)
 
@@ -1669,7 +1672,7 @@ async def test_the_preflight_runs_with_no_tenant_bound(
 
     assert users.subject_lookups_bound_to
     assert users.subject_lookups_bound_to[0] == STANDALONE_ENTERPRISE_ID
-    assert personal.bound_at_lookup == [STANDALONE_ENTERPRISE_ID]
+    assert set(personal.bound_at_lookup) == {STANDALONE_ENTERPRISE_ID}
 
 
 # =============================================================================
@@ -1685,7 +1688,7 @@ async def test_the_membership_is_created_after_the_tenant_commits(
     A membership is what makes the IdP start echoing the organization. If it
     preceded the commit and the commit then failed, the next callback would
     carry that organization, take the MAPPED branch, find no mapping, and refuse
-    with ``sso_org_unmapped`` permanently — with no path back.
+    with ``sso_org_unmapped``, which no login can repair.
     """
     as_tenant_provider(TenantProvider.MULTI)
     switch(True)
@@ -1694,18 +1697,24 @@ async def test_the_membership_is_created_after_the_tenant_commits(
     provider = FakeProvider(INDIVIDUAL)
 
     real_provision = personal.provision
-    real_idp = provider.provision_personal_organization
+    real_org = provider.ensure_personal_organization
+    real_member = provider.ensure_personal_membership
 
     async def tracked_provision(**kwargs):
         order.append("db_commit")
         return await real_provision(**kwargs)
 
-    def tracked_idp(**kwargs):
-        order.append("idp")
-        return real_idp(**kwargs)
+    def tracked_org(**kwargs):
+        order.append("idp_org")
+        return real_org(**kwargs)
+
+    def tracked_member(**kwargs):
+        order.append("idp_membership")
+        return real_member(**kwargs)
 
     personal.provision = tracked_provision  # type: ignore[method-assign]
-    provider.provision_personal_organization = tracked_idp  # type: ignore[method-assign]
+    provider.ensure_personal_organization = tracked_org  # type: ignore[method-assign]
+    provider.ensure_personal_membership = tracked_member  # type: ignore[method-assign]
 
     service = build_service(
         store,
@@ -1717,8 +1726,7 @@ async def test_the_membership_is_created_after_the_tenant_commits(
     params = redirect_params(await run_callback(service))
 
     assert "code" in params
-    # org create, then the commit, then the membership — never commit-last.
-    assert order == ["idp", "db_commit", "idp"]
+    assert order == ["idp_org", "db_commit", "idp_membership"]
     assert personal.confirmed == [("workos", SUBJECT)]
 
 
@@ -1734,7 +1742,11 @@ async def test_a_tenant_whose_membership_never_landed_is_finished_next_login(
     as_tenant_provider(TenantProvider.MULTI)
     switch(True)
     personal = FakePersonalEnterpriseRepository(
-        rows={("workos", SUBJECT): _record(membership_confirmed=False)}
+        rows={
+            ("workos", SUBJECT): _record(
+                provider_org_id="org_01STORED", membership_confirmed=False
+            )
+        }
     )
     provider = FakeProvider(INDIVIDUAL)
     user = make_returning_user()
@@ -1751,7 +1763,9 @@ async def test_a_tenant_whose_membership_never_landed_is_finished_next_login(
 
     assert "code" in params and "error" not in params
     assert personal.provisioned == []  # no second tenant
-    assert len(provider.provision_calls) == 1  # membership ensured, idempotently
+    # The stored organization, never one the IdP would look up or create now.
+    assert provider.membership_calls == [(SUBJECT, "org_01STORED")]
+    assert provider.provision_calls == []
     assert personal.confirmed == [("workos", SUBJECT)]
     assert user.enterprise_id == PERSONAL_ENTERPRISE
 
@@ -1777,7 +1791,7 @@ async def test_a_confirmed_tenant_costs_no_provider_round_trip(
     )
 
     assert "code" in redirect_params(await run_callback(service))
-    assert provider.provision_calls == []
+    assert provider.provision_calls == provider.membership_calls == []
     assert personal.confirmed == []
 
 
@@ -1791,7 +1805,7 @@ async def test_a_membership_failure_refuses_and_leaves_the_flag_unset(
         rows={("workos", SUBJECT): _record(membership_confirmed=False)}
     )
     provider = FakeProvider(
-        INDIVIDUAL, provision_error=SSOProvisioningError("membership refused")
+        INDIVIDUAL, membership_error=SSOProvisioningError("membership refused")
     )
     user = make_returning_user()
     users = FakeUserRepository(users_by_subject={("workos", SUBJECT): user})

@@ -75,9 +75,7 @@ class FakeProvider(ISSOIdentityProvider):
             email_verified=True,
         )
 
-    def provision_personal_organization(
-        self, *, provider_user_id: str, external_id: str, name: str
-    ) -> str:
+    def ensure_personal_organization(self, *, external_id: str, name: str) -> str:
         """Not exercised here — personal tenants have their own module (#1045).
 
         Present because the port is abstract: a provider that cannot mint a
@@ -85,6 +83,11 @@ class FakeProvider(ISSOIdentityProvider):
         sign-up. A fake that stubbed it into silence would defeat that, so this
         raises instead.
         """
+        raise NotImplementedError("not part of this module's scope")
+
+    def ensure_personal_membership(
+        self, *, provider_user_id: str, organization_id: str
+    ) -> None:
         raise NotImplementedError("not part of this module's scope")
 
 

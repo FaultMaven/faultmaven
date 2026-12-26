@@ -88,7 +88,11 @@ from faultmaven.infrastructure.persistence.user_repository import (
     User as RepositoryUser,
 )
 from faultmaven.models.interfaces_user import AuditCategory, AuditEventType
-from faultmaven.modules.auth.contracts import ISSOIdentityProvider, SSOIdentity
+from faultmaven.modules.auth.contracts import (
+    ISSOIdentityProvider,
+    PersonalEnterpriseRecord,
+    SSOIdentity,
+)
 from faultmaven.modules.auth.domain.display_name import (
     neutral_display_name,
     usable_display_name,
@@ -826,14 +830,17 @@ class SSOLoginService:
                     refusal = await self._personal_anchor_refusal(identity)
                 if refusal is not None:
                     return None, refusal
-                enterprise_id = await self._provision_personal_tenant(identity)
-            else:
-                enterprise_id = record.enterprise_id
-                if not record.membership_confirmed:
-                    # A previous attempt committed the enterprise and stopped
-                    # before the IdP membership. Finish it now: the ensure is
-                    # idempotent, and this is the only path that can.
-                    await self._finish_personal_membership(identity, record)
+                record = await self._provision_personal_tenant(identity)
+            elif not record.membership_confirmed:
+                # A previous attempt committed the enterprise and stopped before
+                # the IdP membership.
+                logger.info(
+                    "sso_personal_membership_resuming",
+                    provider=identity.provider,
+                    enterprise_id=record.enterprise_id,
+                )
+            if not record.membership_confirmed:
+                await self._confirm_personal_membership(identity, record)
         except SSOProvisioningError:
             # Already logged, without provider detail, at the adapter boundary.
             return None, ERROR_FAILED
@@ -842,7 +849,7 @@ class SSOLoginService:
             return None, ERROR_FAILED
 
         return await self._bind_and_verify_enterprise(
-            enterprise_id, identity=identity, reason_prefix="personal"
+            record.enterprise_id, identity=identity, reason_prefix="personal"
         )
 
     async def _signup_preflight_refusal(self, identity: SSOIdentity) -> str | None:
@@ -996,15 +1003,18 @@ class SSOLoginService:
         )
         return ERROR_ORG_UNMAPPED
 
-    async def _provision_personal_tenant(self, identity: SSOIdentity) -> str:
+    async def _provision_personal_tenant(
+        self, identity: SSOIdentity
+    ) -> PersonalEnterpriseRecord:
         """Create this subject's IdP organization and FaultMaven enterprise.
 
-        Returns the FaultMaven enterprise id. Raises on any failure, which the
-        caller turns into a refused login — never a partial tenant.
+        Returns the committed binding, which is what the membership step reads.
+        Raises on any failure, which the caller turns into a refused login —
+        never a partial tenant.
 
-        **The order is IdP organization → database commit → IdP membership**,
-        and every step of it is chosen so that each partial state is recoverable
-        by simply signing in again:
+        **The order is IdP organization → database commit → IdP membership**
+        (:meth:`_confirm_personal_membership`), and every step of it is chosen
+        so that each partial state is recoverable by simply signing in again:
 
         * *stopped after the IdP organization* — nobody is a member of it, so the
           IdP still reports no organization on the next callback, which re-enters
@@ -1021,7 +1031,7 @@ class SSOLoginService:
 
         The membership is last for exactly that reason: it is the IdP-visible
         change, and an echoed organization whose mapping has NOT committed sends
-        every later login to a permanent ``sso_org_unmapped`` with no path back.
+        every later login to an ``sso_org_unmapped`` that no login can repair.
         Creating it before the commit is the cheaper order and the unrecoverable
         one.
         """
@@ -1035,10 +1045,8 @@ class SSOLoginService:
         #    slug IS the external id: one derivation, so a tenant is recognisable
         #    as the same thing from either side.
         provider_org_id = await asyncio.to_thread(
-            lambda: self._provider.provision_personal_organization(
-                provider_user_id=identity.provider_user_id,
-                external_id=slug,
-                name=PERSONAL_ENTERPRISE_NAME,
+            lambda: self._provider.ensure_personal_organization(
+                external_id=slug, name=PERSONAL_ENTERPRISE_NAME
             )
         )
 
@@ -1046,7 +1054,7 @@ class SSOLoginService:
         #    one transaction. Three rows, not five: a sign-up creates no
         #    organization and no team (ADR-017 D5/D4). The account of a subject
         #    starting over moves onto the enterprise in that transaction too.
-        enterprise_id = await self._personal_enterprises.provision(
+        await self._personal_enterprises.provision(
             provider=identity.provider,
             provider_user_id=identity.provider_user_id,
             provider_org_id=provider_org_id,
@@ -1054,14 +1062,19 @@ class SSOLoginService:
             slug=slug,
         )
 
-        # 3. The IdP membership, last. See the docstring.
-        await self._confirm_personal_membership(identity)
+        # Re-read: a concurrent login may have won, and its row names the
+        # organization that is mapped, not necessarily the one from step 1.
+        record = await self._personal_enterprises.get(
+            identity.provider, identity.provider_user_id
+        )
+        if record is None:
+            raise SSOProvisioningError("The new personal tenant is no longer live")
         logger.info(
             "sso_personal_tenant_resolved",
             provider=identity.provider,
-            enterprise_id=enterprise_id,
+            enterprise_id=record.enterprise_id,
         )
-        return enterprise_id
+        return record
 
     async def _refuse_over_provisioning_ceiling(self, identity: SSOIdentity) -> None:
         """Refuse a NEW tenant once the hourly ceiling is reached.
@@ -1094,19 +1107,14 @@ class SSOLoginService:
             )
             raise SSOProvisioningError("Personal tenant provisioning ceiling reached")
 
-    async def _finish_personal_membership(
-        self, identity: SSOIdentity, record: Any
+    async def _confirm_personal_membership(
+        self, identity: SSOIdentity, record: PersonalEnterpriseRecord
     ) -> None:
-        """Complete the IdP half for an enterprise whose commit outran it."""
-        logger.info(
-            "sso_personal_membership_resuming",
-            provider=identity.provider,
-            enterprise_id=record.enterprise_id,
-        )
-        await self._confirm_personal_membership(identity)
-
-    async def _confirm_personal_membership(self, identity: SSOIdentity) -> None:
         """Ensure the IdP membership, then record that it is done.
+
+        ``record`` is the committed binding, so the member joins the
+        organization that is mapped. If the IdP no longer has it, the login is
+        refused until an operator retires the tenant.
 
         The ensure is idempotent at the adapter (it confirms an existing
         membership in any state rather than trusting a refusal), so this is safe
@@ -1114,12 +1122,10 @@ class SSOLoginService:
         on purpose: if it is the step that fails, the next login simply repeats
         an ensure that is already satisfied.
         """
-        key = personal_tenant_key(identity.provider, identity.provider_user_id)
         await asyncio.to_thread(
-            lambda: self._provider.provision_personal_organization(
+            lambda: self._provider.ensure_personal_membership(
                 provider_user_id=identity.provider_user_id,
-                external_id=personal_enterprise_slug(key),
-                name=PERSONAL_ENTERPRISE_NAME,
+                organization_id=record.provider_org_id,
             )
         )
         await self._personal_enterprises.confirm_membership(

@@ -164,37 +164,14 @@ class WorkOSIdentityProvider(ISSOIdentityProvider, ISSOTenantRetirementProvider)
             logger.warning("workos_logout_url_failed", error=type(exc).__name__)
             return None
 
-    def provision_personal_organization(
-        self, *, provider_user_id: str, external_id: str, name: str
-    ) -> str:
-        """Get-or-create the WorkOS organization holding this one member (#1045).
+    def ensure_personal_organization(self, *, external_id: str, name: str) -> str:
+        """Get or create the WorkOS organization carrying ``external_id`` (#1045).
 
-        Two calls, each made idempotent by a different mechanism, in the order
-        that makes a retry safe:
-
-        1. **The organization**, keyed on ``external_id``. WorkOS enforces
-           uniqueness on that field, so ``get_organization_by_external_id``
-           finds whatever a previous attempt created and a lost create race is
-           resolved by re-reading rather than by minting a second organization.
-           The read comes first because the overwhelmingly common retry is "we
-           already made it".
-        2. **The membership**, keyed on the (user, organization) pair. WorkOS
-           refuses a duplicate; a refusal is confirmed by listing the
-           memberships rather than trusted, so "already a member" and "the write
-           was rejected for another reason" cannot be conflated.
-
-        Every failure becomes :class:`SSOProvisioningError` with no provider
-        detail attached — this runs inside an unauthenticated callback, which
-        must not become an error oracle.
+        WorkOS enforces uniqueness on that field, so the lookup finds whatever a
+        previous attempt created, and a lost create race is resolved by
+        re-reading rather than by minting a second organization. The read comes
+        first because the overwhelmingly common retry is "we already made it".
         """
-        organization_id = self._ensure_organization(external_id=external_id, name=name)
-        self._ensure_membership(
-            provider_user_id=provider_user_id, organization_id=organization_id
-        )
-        return organization_id
-
-    def _ensure_organization(self, *, external_id: str, name: str) -> str:
-        """Return the id of the organization carrying ``external_id``."""
         existing = self._organization_by_external_id(external_id)
         if existing is not None:
             return existing
@@ -264,10 +241,14 @@ class WorkOSIdentityProvider(ISSOIdentityProvider, ISSOTenantRetirementProvider)
             ) from exc
         return _organization_id_of(found)
 
-    def _ensure_membership(
+    def ensure_personal_membership(
         self, *, provider_user_id: str, organization_id: str
     ) -> None:
-        """Make the subject a member of the organization; raise if it is not."""
+        """Make the subject a member of the organization; raise if it is not.
+
+        A refusal is confirmed by listing the memberships, so "already a member"
+        and "the write was rejected for another reason" cannot be conflated.
+        """
         try:
             self._client.organization_membership.create_organization_membership(
                 user_id=provider_user_id, organization_id=organization_id

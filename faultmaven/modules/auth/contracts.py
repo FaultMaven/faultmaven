@@ -684,23 +684,21 @@ class ISSOIdentityProvider(ABC):
         return False
 
     @abstractmethod
-    def provision_personal_organization(
-        self, *, provider_user_id: str, external_id: str, name: str
-    ) -> str:
-        """Return the IdP organization id holding ``provider_user_id`` alone.
+    def ensure_personal_organization(self, *, external_id: str, name: str) -> str:
+        """Return the id of the personal IdP organization, without a member.
 
-        The IdP half of a personal tenant (#1045, ADR-016 D5): an organization
-        that exists to hold exactly one member, so an individual who signs up
-        with no company still has an organization-scoped identity at the IdP.
+        The IdP half of a personal tenant (#1045, ADR-016 D5) is an organization
+        that exists to hold exactly one member. :meth:`ensure_personal_membership`
+        adds the member once the tenant has committed: a member's sign-ins report
+        the organization, and one that is not mapped refuses them all.
 
         **Must be idempotent in ``external_id``.** The caller derives that value
         deterministically from the subject and calls this before it writes
         anything of its own, so a retry after a failed database commit has to
         find the organization the previous attempt created rather than mint a
-        second one. Adding the member is idempotent for the same reason, and
-        must tolerate every membership state a previous attempt could have left.
+        second one.
 
-        Returns the IdP's organization id. Raises
+        Raises
         :class:`~faultmaven.modules.auth.exceptions.SSOProvisioningError` on any
         failure, with no provider detail attached — this runs inside an
         unauthenticated callback, which must not become an error oracle.
@@ -709,6 +707,17 @@ class ISSOIdentityProvider(ABC):
         be indistinguishable at the call site from a provider outage, and would
         let a provider silently ship without the capability; making it abstract
         moves that from a runtime refusal to a construction-time one.
+        """
+
+    @abstractmethod
+    def ensure_personal_membership(
+        self, *, provider_user_id: str, organization_id: str
+    ) -> None:
+        """Make the subject a member of the organization its tenant recorded.
+
+        Idempotent, whatever membership state a previous attempt left. **Never
+        creates an organization**: one deleted at the IdP is a failure, because a
+        new one would have no mapping. Raises, and is abstract, like the above.
         """
 
 
@@ -863,10 +872,9 @@ class ISSOPersonalEnterpriseRepository(ABC):
     ) -> bool:
         """Whether this subject's personal tenant lives in ``enterprise_id``.
 
-        Read on the **mapped** branch, where the session is bound to the company
-        tenant. It is what lets a company login tell "this account is anchored
-        to a personal enterprise I may re-anchor" from "this account belongs to
-        a different company" (ADR-016 D5 as amended by ADR-017 D9).
+        It is what lets a company login tell "this account is anchored to a
+        personal enterprise I may re-anchor" from "this account belongs to a
+        different company" (ADR-016 D5 as amended by ADR-017 D9).
         """
 
     @abstractmethod
@@ -933,7 +941,7 @@ class ISSOPersonalEnterpriseRepository(ABC):
     async def retire(self, provider: str, provider_user_id: str) -> bool:
         """Drop the subject's personal binding outright; True if a row was removed.
 
-        Called when a mapped (company) login re-anchors an account that was
+        Called when a login to a company re-anchors an account that was
         anchored to a personal enterprise. The personal enterprise and its cases
         are deliberately left alone — this is not a migration (#1045 non-goal) —
         but the *binding* must go, or a later unscoped login would resolve the

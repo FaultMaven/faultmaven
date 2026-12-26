@@ -1,13 +1,16 @@
-"""A subject retired with ``fresh-tenant`` starts over (#3553).
+"""A sign-in that stops anywhere is finished by the next one (#3553).
 
-The subject's binding and the account's anchor move to the replacement tenant in
-one transaction, or neither moves. The real ``retire``, login service and
-repositories run on SQLite; only the identity provider is a double.
+A subject retired with ``fresh-tenant`` starts over: the binding and the
+account's anchor move to the replacement tenant in one transaction, or neither
+moves. The IdP membership follows that commit. The real ``retire``, login service
+and repositories run on SQLite; only the identity provider is a double.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -24,6 +27,12 @@ from faultmaven.modules.auth.domain.services.sso_login_service import (
     ERROR_USER_INACTIVE,
 )
 from faultmaven.modules.auth.exceptions import SSOProvisioningError
+from faultmaven.modules.auth.infrastructure.repositories import (
+    sso_personal_enterprise_repository,
+)
+from faultmaven.modules.auth.infrastructure.repositories.sso_org_mapping_repository import (  # noqa: E501
+    SessionlessSSOOrgMappingRepository,
+)
 from faultmaven.modules.auth.infrastructure.repositories.sso_personal_enterprise_repository import (  # noqa: E501
     SessionlessSSOPersonalEnterpriseRepository,
 )
@@ -72,6 +81,25 @@ class _Personal(SessionlessSSOPersonalEnterpriseRepository):
         return await super().provision(**kwargs)
 
 
+class _Idp(FakeProvider):
+    """Reports a member's organization on every later sign-in, as AuthKit does."""
+
+    database = ""
+
+    def ensure_personal_membership(self, *, provider_user_id, organization_id):
+        super().ensure_personal_membership(
+            provider_user_id=provider_user_id, organization_id=organization_id
+        )
+        self.identity = dataclasses.replace(
+            self.identity, organization_id=organization_id
+        )
+        with closing(sqlite3.connect(self.database)) as fresh:
+            assert fresh.execute(
+                "SELECT 1 FROM sso_org_mappings WHERE provider_org_id = ?",
+                (organization_id,),
+            ).fetchone(), "a member of an organization no committed row maps"
+
+
 class _ProcessStopped(BaseException):
     """Not an ``Exception``: no handler in the sign-in sees it."""
 
@@ -80,12 +108,13 @@ class _ProcessStopped(BaseException):
 def service(db, store, as_tenant_provider, switch):  # noqa: F811
     as_tenant_provider(TenantProvider.MULTI)
     switch(True)
+    idp = _Idp(dataclasses.replace(INDIVIDUAL, provider_user_id=SUBJECT_A))
+    idp.database = db.url.database
     return build_service(
         store,
-        provider=FakeProvider(
-            dataclasses.replace(INDIVIDUAL, provider_user_id=SUBJECT_A)
-        ),
+        provider=idp,
         users=SessionlessUserRepository(),
+        mappings=SessionlessSSOOrgMappingRepository(),
         personal=_Personal(),
         enterprises=SessionlessEnterpriseRepository(),
     )
@@ -133,26 +162,48 @@ async def test_a_fresh_tenant_retirement_provisions_a_new_one(
 
 @pytest.mark.parametrize("stop", [SSOProvisioningError("down"), _ProcessStopped()])
 async def test_an_interrupted_sign_in_is_finished_by_the_next(
-    db, service, monkeypatch, stop  # noqa: F811
+    db, service, stop  # noqa: F811
 ):
     """Stopped at the first step after the commit: the membership call fails, or
     the process ends there."""
     await _retire(db, next_login="fresh-tenant")
 
-    async def _stop(_identity):
-        raise stop
-
-    with monkeypatch.context() as patched:
-        patched.setattr(service, "_confirm_personal_membership", _stop)
-        if isinstance(stop, _ProcessStopped):
-            with pytest.raises(_ProcessStopped):
-                await _sign_in(service)
-        else:
-            assert await _sign_in(service) == ERROR_FAILED
+    service._provider.membership_error = stop
+    if isinstance(stop, _ProcessStopped):
+        with pytest.raises(_ProcessStopped):
+            await _sign_in(service)
+    else:
+        assert await _sign_in(service) == ERROR_FAILED
+    service._provider.membership_error = None
     replacement = _assert_moved_together(await _placement(db))
 
     assert await _sign_in(service) == "ok"
     assert _assert_moved_together(await _placement(db)) == replacement
+
+
+async def test_a_first_sign_up_whose_write_fails_joins_no_organization(
+    db, service, monkeypatch  # noqa: F811
+):
+    """The database fails with the tenant's rows written but not committed. A
+    member would be sent to an unmapped organization on every later sign-in."""
+    idp = service._provider
+    idp.identity = dataclasses.replace(
+        INDIVIDUAL, provider_user_id="user_01NEW", email="new@gmail.com"
+    )
+
+    async def _fail(*_args, **_kwargs):
+        raise RuntimeError("the database went away")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            sso_personal_enterprise_repository, "move_anchor_with_binding", _fail
+        )
+        assert await _sign_in(service) == ERROR_FAILED
+    assert idp.membership_calls == []
+
+    assert await _sign_in(service) == "ok"
+    assert idp.membership_calls == [("user_01NEW", idp._personal_org_id)]
+    assert await _sign_in(service) == "ok", "the mapped sign-in that follows"
 
 
 #: What makes the account ineligible, and the refusal an ordinary sign-in gets.
@@ -203,6 +254,7 @@ async def test_an_ineligible_account_is_not_moved(
         await _change()
 
     assert await _sign_in(service) == refusal
+    assert service._provider.membership_calls == []
     assert [await _placement(db)] == after_change
     assert after_change[0][2] == [], "a replacement tenant was stored"
 
@@ -210,18 +262,26 @@ async def test_an_ineligible_account_is_not_moved(
 async def test_a_sign_in_overtaken_by_another_adopts_its_tenant(
     db, service  # noqa: F811
 ):
-    """SQLite runs them one after the other; PostgreSQL's lane races them."""
+    """SQLite runs them one after the other; PostgreSQL's lane races them. The
+    other stopped before its membership, so this one finishes it, in the
+    organization the winner stored and not in one the provider named to it."""
     await _retire(db, next_login="fresh-tenant")
     first = []
+    idp = service._provider
 
     async def _other_sign_in():
-        assert await _sign_in(service) == "ok"
+        idp._personal_org_id = "org_01WINNER"
+        idp.membership_error = SSOProvisioningError("down")
+        assert await _sign_in(service) == ERROR_FAILED
+        idp.membership_error = None
+        idp._personal_org_id = "org_01LATER"
         first.append(_assert_moved_together(await _placement(db)))
 
     service._personal_enterprises.before_write = _other_sign_in
 
     assert await _sign_in(service) == "ok"
     assert [_assert_moved_together(await _placement(db))] == first
+    assert idp.membership_calls == [(SUBJECT_A, "org_01WINNER")] * 2
 
 
 async def test_a_subject_with_no_account_is_created_in_the_new_tenant(

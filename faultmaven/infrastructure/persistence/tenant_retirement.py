@@ -43,10 +43,10 @@ The order, and why each step is where it is
    that must tell "this subject's own tenant was retired" from "the company
    that owned this account is gone" reads the subject, not the enterprise.
    Recorded before the provider calls, because while a **live** binding exists
-   with ``membership_confirmed`` false a login will ask the provider to *finish*
-   the membership — re-creating, by its deterministic external id, the IdP
-   organization step 4 is about to remove. Stamping ``retired_at`` is what makes
-   the binding stop being live: the repository's ``get`` reads live rows only.
+   with ``membership_confirmed`` false a login will ask the provider to add the
+   member back to the organization step 4 is emptying. Stamping ``retired_at`` is
+   what makes the binding stop being live: the repository's ``get`` reads live
+   rows only.
 4. **Delete the IdP membership and organization**, addressed by the
    ``provider_org_id`` recorded in **this tenant's mapping row** — never by a
    subject-derived external id, which a *later* tenant of the same subject would

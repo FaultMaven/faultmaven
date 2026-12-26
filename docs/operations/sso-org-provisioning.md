@@ -315,7 +315,11 @@ logs for the reason slug:
   see it, the switch is off.
 - `reason=org_unmapped` — the `provider_org_id` in the log line has no mapping.
   Run step 2 with that id. Unaffected by the switch: a company is onboarded
-  deliberately, never by whoever signs in first.
+  deliberately, never by whoever signs in first. **If WorkOS shows an external
+  id starting `personal-` on it, do not map it**: an earlier release made the
+  person a member before storing their tenant. [Remove
+  it](#cleaning-up-a-provider-side-organization); their next sign-in creates the
+  tenant.
 - `reason=personal_account_already_anchored` — the switch is on, and an account
   that already belongs to an enterprise arrived with **no** IdP organization.
   Provisioning a personal tenant would lock them out of their company, so the
@@ -329,8 +333,10 @@ logs for the reason slug:
   tenant](#retiring-a-personal-tenant)).
 - `reason=personal_anchor_enterprise_deleted` — the account is anchored to a
   soft-deleted enterprise that carries **no** retirement policy: a company that
-  was removed, or a personal tenant retired while no binding named it. Decide
-  deliberately; do not clear the anchor by hand.
+  was removed, or a personal tenant retired while no binding named it. For an
+  account left on its own retired tenant, see [Repairing an account left
+  behind](#repairing-an-account-left-behind-on-its-retired-personal-tenant).
+  Otherwise decide deliberately; do not clear the anchor by hand.
 - `reason=personal_anchor_enterprise_missing` — the account's `enterprise_id`
   names a row that does not exist. A data fault; repair the row.
 
@@ -346,7 +352,7 @@ logs one:
 | --- | --- | --- | --- |
 | `personal_account_already_anchored` | `sso_org_unmapped` | an account already in an enterprise arrived unscoped | scope the session in WorkOS |
 | `personal_tenant_retired` | `sso_org_unmapped` | an operator retired this subject's tenant with `--next-login refuse` | intended; re-retire with `--next-login fresh-tenant` to let them start over |
-| `personal_anchor_enterprise_deleted` | `sso_org_unmapped` | anchored to a soft-deleted enterprise carrying no retirement policy | a removed company, or a personal tenant retired while no binding named it — decide deliberately |
+| `personal_anchor_enterprise_deleted` | `sso_org_unmapped` | anchored to a soft-deleted enterprise carrying no retirement policy | a removed company, or a personal tenant retired while no binding named it — see the entry above |
 | `personal_anchor_enterprise_missing` | `sso_org_unmapped` | `users.enterprise_id` names a row that does not exist | a data fault; repair the row |
 | `personal_no_subject` | `sso_failed` | the IdP returned no stable subject | a provider fault; nothing to fix here |
 | `signup_user_inactive` | `sso_user_inactive` | a pre-existing account (personal or domain arm) is deactivated or deleted | reactivate, or leave refused |
@@ -374,9 +380,24 @@ first login won; this one adopted its tenant) and needs no action.
 
 Two more are informational rather than refusals: `sso_personal_membership_resuming`
 (a previous attempt committed the tenant but not the IdP membership; this login
-finished it) and `sso_personal_tenant_reanchored` (a mapped login moved an
-account off its personal enterprise onto the company one, retiring the personal
+finished it) and `sso_personal_tenant_reanchored` (a login that resolved a
+company enterprise moved an account off its personal one, retiring the personal
 binding — ADR-016 D5 as amended).
+
+**`sso_personal_membership_resuming` followed by
+`workos_personal_org_membership_failed` on every attempt**, shown as
+`sso_failed`, means the login cannot finish it. If WorkOS has no organization
+with the id below, it was deleted there, and no login creates another for a
+stored tenant:
+
+```sql
+SELECT provider_org_id FROM sso_personal_enterprises
+ WHERE provider = 'workos' AND subject = 'user_01H…';
+```
+
+[Retire the tenant](#retiring-a-personal-tenant) with
+`--next-login fresh-tenant`; the next sign-in creates a new one. Cases stay with
+the retired tenant.
 
 ### `?error=sso_failed` with `reason=org_is_sentinel`
 
@@ -539,8 +560,8 @@ and the failure names the accounts it left unrevoked):
    fenced enterprise, unless the liveness read fails;
 3. stamps the `sso_personal_enterprises` row as retired (keeping it, with
    `retired_at` + `retirement_state`) — before the provider calls, because
-   while it looks live a login will ask the provider to *finish* a membership
-   and re-create the IdP organization step 4 removes;
+   while it looks live a login may add the member back to the IdP organization
+   step 4 removes;
 4. deletes the provider membership and organization, addressed by the
    `provider_org_id` **this tenant's mapping row records** — never by an id
    re-derived from the subject, which a later tenant of the same subject would
@@ -572,23 +593,24 @@ Read the exit code:
 Releases before the one that moves the account and its binding in one
 transaction could leave an account behind: a `fresh-tenant` subject's sign-in
 stopped after the new tenant was stored, and every later one is refused with
-`reason=enterprise_mismatch`. No sign-in and no `retire` run repairs it.
+`reason=enterprise_mismatch`, or with `reason=personal_anchor_enterprise_deleted`
+once the new tenant was retired too. No sign-in and no `retire` run repairs it.
 
 This finds such accounts: the account's enterprise is retired and no binding
-names it, and the subject's live binding names a live enterprise with the same
-derived slug.
+names it, and the subject's binding names another enterprise with the same
+derived slug. The last two columns are empty while that replacement is live.
 
 ```sql
 SELECT u.user_id, u.username,
        retired.enterprise_id AS retired_enterprise_id,
-       fresh.enterprise_id AS replacement_enterprise_id
+       fresh.enterprise_id AS replacement_enterprise_id,
+       fresh.deleted_at AS replacement_deleted_at, b.retirement_state
   FROM users u
   JOIN enterprises retired ON retired.enterprise_id = u.enterprise_id
   JOIN sso_personal_enterprises b
     ON b.provider = u.sso_provider AND b.subject = u.sso_provider_id
   JOIN enterprises fresh ON fresh.enterprise_id = b.enterprise_id
- WHERE retired.deleted_at IS NOT NULL AND fresh.deleted_at IS NULL
-   AND b.retired_at IS NULL AND fresh.slug = retired.slug
+ WHERE retired.deleted_at IS NOT NULL AND fresh.slug = retired.slug
    AND NOT EXISTS (SELECT 1 FROM sso_personal_enterprises x
                     WHERE x.enterprise_id = retired.enterprise_id);
 ```
@@ -606,22 +628,24 @@ UPDATE users
    AND EXISTS (
      SELECT 1
        FROM enterprises retired
-       JOIN enterprises fresh ON fresh.slug = retired.slug AND fresh.deleted_at IS NULL
+       JOIN enterprises fresh ON fresh.slug = retired.slug
        JOIN sso_personal_enterprises b ON b.enterprise_id = fresh.enterprise_id
       WHERE retired.enterprise_id = users.enterprise_id
         AND retired.deleted_at IS NOT NULL
         AND b.provider = users.sso_provider
-        AND b.subject = users.sso_provider_id AND b.retired_at IS NULL
+        AND b.subject = users.sso_provider_id
         AND NOT EXISTS (SELECT 1 FROM sso_personal_enterprises x
                          WHERE x.enterprise_id = retired.enterprise_id));
 ```
 
-The person's next sign-in lands in the replacement and finishes its membership.
-The retired tenant's cases stay where they are.
+A live replacement is finished by the person's next sign-in, which lands in it.
+A retired one is decided by its recorded policy: `fresh_tenant` gives the person
+a new tenant, `refuse` keeps refusing them. No cases move.
 
 ### Re-anchoring a personal account to a company enterprise
 
-A **mapped** login already does this by itself for an account anchored to
+A login that resolves a company enterprise, by its mapping or by a verified
+company email address, already does this by itself for an account anchored to
 nothing, to a retired personal enterprise, or to its own live personal tenant.
 Use the command when no such login is coming:
 
@@ -653,7 +677,10 @@ The single anchor-mover both the login and this command use refuses the rest.
 
 Provisioning creates the WorkOS organization *before* the database transaction,
 so an attempt that minted one and then failed to commit leaves an organization
-no tenant claims. Remove it by its **explicit** id:
+no tenant claims. It has no member, and the person's next sign-in reuses it. One
+left by an earlier release can have the person as its member, and then every
+sign-in of theirs is refused with `reason=org_unmapped`. Remove either by its
+**explicit** id, which that log line carries as `provider_org_id`:
 
 ```bash
 fm-personal-tenant purge-idp-org --provider-org-id org_01H... --apply

@@ -399,11 +399,14 @@ class _RecordingProvider(ISSOIdentityProvider):
     def exchange_code(self, code: str) -> SSOIdentity:  # pragma: no cover - unused
         raise AssertionError("this module drives resolution, not the code exchange")
 
-    def provision_personal_organization(
-        self, *, provider_user_id: str, external_id: str, name: str
-    ) -> str:
+    def ensure_personal_organization(self, *, external_id: str, name: str) -> str:
         self.calls.append(external_id)
         return self.minted.setdefault(external_id, f"org_{uuid.uuid4().hex[:12]}")
+
+    def ensure_personal_membership(
+        self, *, provider_user_id: str, organization_id: str
+    ) -> None:
+        assert organization_id in self.minted.values()
 
 
 @pytest.fixture
