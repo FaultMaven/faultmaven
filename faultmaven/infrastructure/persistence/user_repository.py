@@ -833,9 +833,7 @@ class PostgreSQLUserRepository(UserRepository):
                 UserModel.user_id != user.user_id, *held
             )
             if (await self.db.execute(stmt)).first():
-                return ConflictError(
-                    message, resource_type="user", conflict_reason=reason
-                )
+                return ConflictError(message, "user", conflict_reason=reason)
         return None
 
     async def save(self, user: User) -> User:
