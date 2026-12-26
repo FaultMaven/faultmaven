@@ -27,6 +27,7 @@ import re
 import time
 import unicodedata
 from datetime import datetime, timezone
+from itertools import islice
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -492,15 +493,21 @@ def _tokenize(text: str) -> List[str]:
     return _token_re(folded).findall(folded)
 
 
+def _padded(tokens: List[str]) -> str:
+    """``tokens`` joined by spaces, one more at each end. A token holds no
+    space, so one padded join is in another exactly where its tokens stand
+    consecutively in the other's."""
+    return f" {' '.join(tokens)} "
+
+
 def _contains_phrase(field_tokens: List[str], query_tokens: List[str]) -> bool:
     """Whether the query's tokens appear consecutively in the field's.
 
-    One substring search over the space-joined tokens, linear in the field
-    (#3116 B5b): a token is a word of ``_token_re`` and holds no space, so the
-    padded joins match exactly where the token lists do."""
+    One substring search over the ``_padded`` joins, linear in the field
+    (#3116 B5b)."""
     if not query_tokens or len(query_tokens) > len(field_tokens):
         return False
-    return f" {' '.join(query_tokens)} " in f" {' '.join(field_tokens)} "
+    return _padded(query_tokens) in _padded(field_tokens)
 
 
 def _score_field_match(query_tokens: List[str], field: str) -> float:
@@ -536,11 +543,13 @@ def _score_text_match(query_tokens: List[str], title: str, content: str) -> floa
 def _match_excerpt(query_tokens: List[str], content: str) -> str:
     """A short body excerpt around the query, for the search result card.
 
-    Anchors on the whole query phrase where it occurs, and otherwise on the
-    first query TOKEN present — a multi-word query rarely appears verbatim, so
-    anchoring only on the full phrase returned the head of the document for the
-    common case (the endpoint's own documented example,
-    "PostgreSQL connection timeout", never occurs verbatim). Falls back to the
+    Anchors on the whole query phrase where its words stand consecutively, as
+    ``_contains_phrase`` counts it, and otherwise on the first query TOKEN
+    present — a multi-word query rarely appears as a phrase, so anchoring only
+    on the full phrase returned the head of the document for the common case
+    (the endpoint's own documented example, "PostgreSQL connection timeout",
+    never occurs as one). The anchored length is the space-joined phrase's, so
+    words standing far apart do not lengthen the excerpt. Falls back to the
     head only when no token occurs at all, which is what a title-only match
     looks like. The match is found in ``fold_text(content)`` and the excerpt
     is cut around it in ``content``, whose offsets differ when ``İ`` lowers to
@@ -553,10 +562,9 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
     position = -1
     matched_len = 0
 
-    phrase = " ".join(query_tokens)
     if len(query_tokens) > 1:
-        position = lowered.find(phrase)
-        matched_len = len(phrase)
+        position = _phrase_position(lowered, query_tokens)
+        matched_len = len(" ".join(query_tokens))
 
     if position < 0:
         # The first query token that is one of the content's words, found with
@@ -598,6 +606,19 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
     prefix = "..." if start > 0 else ""
     suffix = "..." if end < len(content) else ""
     return f"{prefix}{excerpt}{suffix}"
+
+
+def _phrase_position(folded: str, query_tokens: List[str]) -> int:
+    """Offset of the first place ``query_tokens`` are consecutive words of
+    ``folded``, or -1, in time linear in ``folded``. The spaces before a hit in
+    the ``_padded`` words are the number of words before it."""
+    token_re = _token_re(folded)
+    words = _padded(token_re.findall(folded))
+    hit = words.find(_padded(query_tokens))
+    if hit < 0:
+        return -1
+    matches = token_re.finditer(folded)
+    return next(islice(matches, words.count(" ", 0, hit), None)).start()
 
 
 def _token_position(folded: str, token: str) -> int:
