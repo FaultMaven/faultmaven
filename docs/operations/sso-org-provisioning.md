@@ -343,7 +343,7 @@ logs for the reason slug:
 
 ### Personal-tenant reason slugs (switch on only)
 
-`SSO_JIT_PERSONAL_TENANT_ENABLED` adds one more way to reach the two existing
+`SSO_JIT_PERSONAL_TENANT_ENABLED` adds more ways to reach existing
 error slugs. The **slugs are unchanged** — a browser-visible vocabulary is a
 cross-repo contract and this feature does not extend it — so the `reason=` in
 the log is what tells these apart:
@@ -381,7 +381,7 @@ first login won; this one adopted its tenant) and needs no action.
 
 Two more are informational rather than refusals: `sso_personal_membership_resuming`
 (a previous attempt committed the tenant but not the IdP membership; this login
-finished it) and `sso_personal_tenant_reanchored` (a login that resolved a
+tries to finish it) and `sso_personal_tenant_reanchored` (a login that resolved a
 company enterprise moved an account off its personal one, retiring the personal
 binding — ADR-016 D5 as amended).
 

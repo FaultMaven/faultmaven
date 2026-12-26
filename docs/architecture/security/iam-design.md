@@ -1230,10 +1230,11 @@ code, which the dashboard immediately exchanges from its own backend.
   entry to `user_audit_log` (provider, derived username, and transport IP /
   user-agent — never the IdP subject or email; the `success` / `session_id`
   columns were added in migration 032, with `session_id` null because
-  provisioning precedes the session mint at `/exchange`). Failed attempts (email
-  conflict, invalid identity, lost create-race) and returning-subject logins are
-  **not** written to `user_audit_log` — only the log stream records them
-  (`sso_jit_rejected`). The audit write itself fails open.
+  provisioning precedes the session mint at `/exchange`). Failed attempts (an
+  email or username another account holds, invalid identity) are **not** written
+  to `user_audit_log` — only the log stream records them (`sso_jit_rejected`) —
+  nor are returning-subject logins, one that finds its account just stored by a
+  simultaneous sign-in included. The audit write itself fails open.
 
 ### Discovery
 
