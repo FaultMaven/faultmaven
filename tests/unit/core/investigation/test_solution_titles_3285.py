@@ -5,6 +5,8 @@ name. Rows titled that way are stored, so every reader shows them through
 ``solution_display_title``.
 """
 
+import re
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -20,6 +22,7 @@ from faultmaven.modules.case.contracts import (
     solution_display_titles,
     solution_title,
 )
+from faultmaven.modules.case.domain.models import solution as solution_module
 from faultmaven.modules.knowledge.domain.models.conversion import CaseConversionRequest
 from faultmaven.modules.report.domain.services.report_generation_service import (
     ReportGenerationService,
@@ -33,6 +36,7 @@ pytestmark = pytest.mark.unit
 
 _CONFIG, _WORKAROUND = SolutionType.CONFIG_CHANGE, SolutionType.WORKAROUND
 _POOL = "Raise max_connections to 100"
+_URL = "https://example.com/"
 
 
 def _stored(text, kind=_CONFIG, title=None, **fields):
@@ -90,8 +94,8 @@ async def test_the_solutions_step_mints_titles_a_reader_can_tell_apart():
             "```bash\nkubectl rollout restart deploy/api\n```",
             "kubectl rollout restart deploy/api",
         ),
-        ("## Raise the limit:\n1. edit it", "Raise the limit"),
-        ("- **Raise** the *pool* limit", "Raise the pool limit"),
+        ("## Raise the limit\n1. edit it", "Raise the limit"),
+        ("- **Raise** the *pool* limit", "Raise the *pool* limit"),
         ("1. > **Set `max_connections`:** 100", "Set max_connections: 100"),
         ("---\nDelete *.log and *.tmp files", "Delete *.log and *.tmp files"),
         ("Delete `*.log*` under __init__.py", "Delete *.log* under __init__.py"),
@@ -99,10 +103,70 @@ async def test_the_solutions_step_mints_titles_a_reader_can_tell_apart():
         ("word " * 40, "word " * 15 + "word…"),
         ("x" * 80, "x" * 80),
         ("x" * 300, "x" * 80 + "…"),
+        (f"Run {_URL}{'a' * 200}", f"Run {_URL}{'a' * 56}…"),
+        ("将 " + "重启连接池" * 30, "将 " + "重启连接池" * 15 + "重启连…"),
+        ("**Run `systemctl restart x`** now", "Run systemctl restart x now"),
     ],
 )
-def test_the_excerpt_is_the_first_line_as_plain_text(text, excerpt):
+def test_the_excerpt_is_the_first_line_that_says_something(text, excerpt):
     assert solution_title(_CONFIG, text) == f"Config change: {excerpt}"
+
+
+@pytest.mark.parametrize(
+    "text, stated",
+    [
+        *(
+            (text, text)
+            for text in (
+                "Delete /var/log/*old* files",
+                "rm -rf /tmp/*cache* now",
+                "Remove cache/*tmp and logs/*",
+                "Set _id and _rev_ fields",
+                "Copy **/*.py and **/*.js to src/**",
+                "Delete **old**.log and **tmp/** first",
+                "* * * * * /opt/backup.sh",
+                "* 5 * * MON /opt/backup.sh",
+                "> /var/log/app.log",
+                "Bind to fe80::",
+            )
+        ),
+        ("Use `**kwargs**` here", "Use **kwargs** here"),
+        ("Pass `a** b` to **it**", "Pass a** b to it"),
+        ("```sh\nkill `pidof x` **y**\n```", "kill `pidof x` **y**"),
+    ],
+)
+def test_the_excerpt_keeps_every_name_path_glob_and_command(text, stated):
+    assert solution_title(_CONFIG, text) == f"Config change: {stated}"
+
+
+@pytest.mark.parametrize("text", ["x" + "`" * 1000, "**a " * 1000, "1. " * 1000])
+def test_no_pattern_reads_a_long_line_whole(text, monkeypatch):
+    """A pattern's cost is bounded by what it is given, whatever the text."""
+    read = []
+
+    def _recorded(pattern):
+        def _call(name):
+            def _run(*args):
+                read.append(len(args[-1]))
+                return getattr(pattern, name)(*args)
+
+            return _run
+
+        return SimpleNamespace(sub=_call("sub"), fullmatch=_call("fullmatch"))
+
+    for name, value in list(vars(solution_module).items()):
+        if isinstance(value, re.Pattern):
+            monkeypatch.setattr(solution_module, name, _recorded(value))
+    solution_title(_CONFIG, text)
+    assert read and max(read) <= 400
+
+
+def test_two_long_urls_read_differently_in_the_close_summary():
+    case = _case_with(*(_stored(f"Run {_URL}{x * 200}") for x in "ab"))
+    assert (
+        f"- **Solutions on record**: Config change: Run {_URL}{'a' * 56}…; "
+        f"Config change: Run {_URL}{'b' * 56}…"
+    ) in tt.assess_close_summary(case).message
 
 
 @pytest.mark.parametrize("text", [None, "", " \n ", "```\n```"])

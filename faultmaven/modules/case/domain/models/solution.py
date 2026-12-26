@@ -202,30 +202,36 @@ SOLUTION_EXCERPT_CHARS = 80
 #: A stored title that names the enum member instead of its label.
 _MEMBER_TITLE = re.compile(r"Solution: SolutionType\.[A-Z_]+")
 _CODE_FENCE = re.compile(r"(?:`{3,}|~{3,})\s*[\w+.-]*")
-_LINE_MARKERS = re.compile(r"^(?:(?:#{1,6}|[-*+>]|\d{1,3}[.)])\s+)+")
-#: A code span, whose content is kept as written, or an emphasis pair at word
-#: edges: never a glob (``*.log``) or a name (``max_connections``, ``__init__``).
-_MARKUP = re.compile(
-    r"(`+)(.+?)\1|(?<![\w*_])(\*{1,3}|_)(?=[^\s.*/_])(.+?)(?<=[^\s*_])\3(?![\w*_])"
+#: Not the ``*`` of a cron line, nor a ``>`` that redirects to a path.
+_LINE_MARKERS = re.compile(
+    r"^(?:(?:#{1,6}|[-+]|\*(?!(?: [\d*/,-]+){3} \S+ )|>(?! [/~$.])|\d{1,3}[.)]) )+"
+)
+#: A code span, kept as written, or a ``**bold**`` run that no glob spells: other
+#: emphasis stays, since ``*old*`` and ``_id`` are names.
+_BOLD = re.compile(
+    r"(`[^`]*`)|(?<![^\s(\[])\*\*(?=[^\s*/.])((?:`[^`*]*`|[^`*])+)(?<=[^\s*/])\*\*"
+    r"(?=[.,;:!?)\]]*(?:\s|$))"
 )
 
 
-def _without_markup(text: str) -> str:
-    return _MARKUP.sub(lambda m: m[2] if m[1] else _without_markup(m[4]), text)
-
-
 def _excerpt(text: Optional[str]) -> str:
-    """The first line of ``text`` that says something, as plain text, cut at a
-    word boundary (or hard, with none) at ``SOLUTION_EXCERPT_CHARS``."""
+    """The first line of ``text`` that says something, less its Markdown but as
+    written in a code fence, cut at ``SOLUTION_EXCERPT_CHARS``: at a space in the
+    second half, else hard. No pattern reads more than five times that."""
+    size, fenced = SOLUTION_EXCERPT_CHARS, False
     for raw in (text or "").splitlines():
-        line = _LINE_MARKERS.sub("", raw.strip())
-        if _CODE_FENCE.fullmatch(line) or not re.search(r"\w", line):
+        line = " ".join(raw.split())[: size * 5]
+        plain = _LINE_MARKERS.sub("", line)
+        if _CODE_FENCE.fullmatch(plain):
+            fenced = not fenced
             continue
-        line = " ".join(_without_markup(line).replace("`", "").split()).rstrip(" :")
-        if len(line) <= SOLUTION_EXCERPT_CHARS:
+        if not fenced:
+            line = _BOLD.sub(lambda m: m[1] or m[2], plain).replace("`", "").strip()
+        if len(line) > size:
+            space = line.rfind(" ", size // 2 + 1, size + 1)
+            line = line[: space if space > 0 else size].rstrip(" ,;:") + "…"
+        if re.search(r"\w", line):
             return line
-        head, space, _ = line[: SOLUTION_EXCERPT_CHARS + 1].rpartition(" ")
-        return (head if space else line[:SOLUTION_EXCERPT_CHARS]).rstrip(" ,;:") + "…"
     return ""
 
 
