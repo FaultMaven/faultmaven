@@ -77,6 +77,14 @@ UNLABELLED_BY_DESIGN = {
         "faultmaven/api/routes/admin.py",
         "assign_role",
     ): "Role assignment's only 409 (the role is already held); not a case route.",
+    (
+        "faultmaven/api/routes/admin.py",
+        "deactivate_user",
+    ): "Deactivation's only 409 (already deactivated); not a case route.",
+    (
+        "faultmaven/api/routes/admin.py",
+        "activate_user",
+    ): "Activation's only 409 (already active); not a case route.",
 }
 
 #: Emitters whose status is not a literal the scan can read, keyed by

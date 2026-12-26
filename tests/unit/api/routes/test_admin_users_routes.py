@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from faultmaven.api.middleware.auth import require_platform_admin
 from faultmaven.api.routes.admin import get_user_service, router
+from faultmaven.exceptions import ConflictError
 from faultmaven.modules.auth.domain.models.auth import AuthenticatedUser
 
 
@@ -90,3 +91,24 @@ class TestRoleAssignmentCannotMintAnOperator:
         client.post("/api/v1/admin/users/target-1/roles", json={"role": role})
 
         assert user_service.assign_role.await_args.kwargs["role"] == role
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("action", "service_method", "sentence"),
+    [
+        ("deactivate", "deactivate_user_admin", "User already deactivated"),
+        ("activate", "activate_user_admin", "User already active"),
+    ],
+)
+def test_the_state_the_account_is_already_in_is_a_409(
+    client, user_service, action, service_method, sentence
+):
+    """#3536: the conflict the service raises is the 409 the route documents."""
+    setattr(
+        user_service, service_method, AsyncMock(side_effect=ConflictError(sentence))
+    )
+
+    resp = client.post(f"/api/v1/admin/users/target-1/{action}")
+
+    assert (resp.status_code, resp.json()) == (409, {"detail": sentence})

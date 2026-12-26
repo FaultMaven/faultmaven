@@ -563,6 +563,11 @@ async def deactivate_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         )
+    except ConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(e),
+        )
     except Exception as e:
         logger.error(f"Failed to deactivate user: {exception_log_name(e)}", exc_info=e)
         raise HTTPException(
@@ -619,6 +624,11 @@ async def activate_user(
     except NotFoundError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+    except ConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(e),
         )
     except Exception as e:
