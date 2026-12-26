@@ -1,26 +1,26 @@
 """
 Tests for StructuredConfigExtractor.
 
-Covers:
-- Secret redaction: the shared secret grammar (``SECRET_PATTERNS``) over every key
-  and scalar, plus the extractor's key rule and opaque-value rule (#3174)
-- Non-secret values preserved
+The secrets are the finder's, read in the file as written; these tests hold what
+the extractor adds: a stand-in per secret, one parse, and what prints and counts.
 """
 
+import dataclasses
 import json
 import random
-from pathlib import Path
 
 import pytest
+import tomli
 import yaml
 
 from faultmaven.container.providers.infrastructure import create_extractors
-from faultmaven.infrastructure.security import secret_patterns
+from faultmaven.infrastructure.security.secrets import reading
 from faultmaven.modules.preprocessing import preprocessing_service as ps
 from faultmaven.modules.preprocessing.classifier import DataClassifier
 from faultmaven.modules.preprocessing.extractors import config_extractor
 from faultmaven.modules.preprocessing.extractors.config_extractor import (
     StructuredConfigExtractor,
+    _StandIns,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
@@ -205,6 +205,15 @@ client = {{
         assert result.file_meta["format"] == "yaml"
         assert "restart" in result.file_extract
 
+    @pytest.mark.parametrize(
+        "line", ["password: !!bool yes", "a: !!bool maybe", "a: !!int ''"]
+    )
+    def test_a_tag_yaml_refuses_is_not_parsed(self, extractor, line):
+        """PyYAML raises a ``LookupError`` for a ``!!bool`` that is no boolean word,
+        a stand-in included, and for an empty ``!!int``."""
+        result = extractor.extract(f"{line}\nport: 1\n")
+        assert result.file_meta["unparsed"] and result.file_extract == ""
+
     def test_nesting_at_limit_parses(self, extractor):
         """Nesting up to the limit still parses structurally."""
         content = '{"a": ' * 99 + "[1]" + "}" * 99
@@ -278,14 +287,11 @@ client = {{
         assert "true" in result.file_extract
         assert "[REDACTED]" not in result.file_extract
 
-    def test_token_with_bearer_enum_is_redacted_by_the_grammar(self, extractor):
-        """The key rule skips token=bearer as a mode enum, but the shared
-        grammar reads it as a token's value, and the grammar is not subject
-        to the key rule's bypass (#3174)."""
+    def test_token_with_bearer_enum_is_redacted(self, extractor):
+        """A word under a token's key is its value (#3174)."""
         config = json.dumps({"token": "bearer"})
         result = extractor.extract(config)
         assert "bearer" not in result.file_extract
-        assert result.file_meta["fully_redacted"] is True
 
     def test_secret_key_with_real_value_still_redacted(self, extractor):
         """require_password with an actual password value is still redacted."""
@@ -332,15 +338,13 @@ client = {{
         result = extractor.extract(content)
         assert "[REDACTED]" in result.file_extract
 
-    def test_fully_redacted_config(self, extractor):
-        """A config with only secrets triggers the fully redacted optimization."""
+    def test_a_config_of_secrets_only_prints_its_keys(self, extractor):
         config = json.dumps({"client_secret": "s3cr3t-v4lu3-h3r3"})
         result = extractor.extract(config)
-        assert "[WARNING: Fully Redacted Config" in result.file_extract
-        assert "[REDACTED]" not in result.file_extract
+        assert result.file_extract == "client_secret: [REDACTED]"
 
 
-# --- #3174: every leaf meets the shared secret grammar ---
+# --- #3174: a secret under a key that names none ---
 
 JWT = (
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
@@ -354,58 +358,6 @@ PEM = (
 )
 PEM_YAML = "tls:\n  key: |\n" + "".join(f"    {line}\n" for line in PEM.splitlines())
 
-# origin/main 406689368's extract over the corpus: 33 pairs in six forms
-# (``grid_<form>``), every content the config-extractor tests extract, and a
-# nested, a list and a block-scalar case. Captured before the change.
-ORACLE = json.loads(
-    (Path(__file__).parent / "config_redaction_oracle_3174.json").read_text()
-)["cases"]
-
-# What main printed in clear and the grammar now redacts. In the grid, by key:
-# in every form, and in the ``export KEY=`` form (main's ``^``-anchored key
-# patterns failed after the space) six more. Elsewhere, main's text and now.
-NEWLY_IN_EVERY_FORM = {
-    "token_header": "[REDACTED]",  # a JWT
-    "slack_hook": "[REDACTED]",
-    "gh": "[REDACTED]",
-    "gl": "[REDACTED]",
-    "llm": "[REDACTED]",  # an sk-proj- key
-    "dsn": "[REDACTED]db.example.com:5432/app",  # a URL: its host and path are kept
-    "auth_header": "Bearer [REDACTED]",
-}
-NEWLY_IN_EXPORT_FORM = dict.fromkeys(
-    ["password", "credentials", "access_key", "private_key", "api_key", "secret"],
-    "[REDACTED]",
-)
-NEWLY_ELSEWHERE = {
-    "nested": [
-        (
-            "postgres://app:Sup3rS3cret@db.example.com:5432/app",
-            "[REDACTED]db.example.com:5432/app",
-        )
-    ],
-    "list": [
-        ("- ghp_0000EXAMPLE0000EXAMPLE0000EXAMPLE000", "- [REDACTED]"),
-        ("--password=hunter2hunter2", "--password=[REDACTED]"),
-    ],
-    "block_scalar": [
-        (PEM, "[REDACTED]"),  # its closing newline too: the value is all spans
-        ("TOKEN=abc-def-ghi", "TOKEN=[REDACTED]"),
-    ],
-    "test_config_extractor::TestConfigExtractor::test_token_with_bearer_enum_not_redacted": [
-        (
-            "token: bearer",
-            "[WARNING: Fully Redacted Config - No structural metadata available]\n\n",
-        )
-    ],
-}
-# What main redacted and now prints: a URL's host, after its mark (#3303).
-HOST_NOW_KEPT = {
-    "test_kv_dropped_lines_3031::test_dropped_lines_are_masked_by_the_shared_secret_grammar[url_password]": [
-        ("conn: [REDACTED]/app", "conn: [REDACTED]db:5432/app")
-    ],
-}
-
 
 def _extract(content: str):
     return StructuredConfigExtractor().extract(content)
@@ -415,40 +367,6 @@ def _every_field(result) -> str:
     return (
         result.file_extract + (result.search_map or "") + json.dumps(result.file_meta)
     )
-
-
-@pytest.mark.parametrize("name", sorted(ORACLE))
-def test_main_redactions_hold_and_only_the_listed_values_change(name):
-    """Pin 1: the extract is main's, line for line, but for the listed values
-    the grammar now redacts; so every value main redacted still is, and
-    every value it kept is kept unless listed."""
-    case = ORACLE[name]
-    expected, gone = "\n".join(case["extract"]), []
-    if name.startswith("grid_"):
-        newly = dict(NEWLY_IN_EVERY_FORM)
-        if name == "grid_export":
-            newly.update(NEWLY_IN_EXPORT_FORM)
-        lines = []
-        for line in case["extract"]:
-            indent, printed = line[: len(line) - len(line.lstrip())], line.lstrip()
-            key, _, value = printed.partition(": ")
-            new = newly.get(key.removeprefix("export ").lower())
-            lines.append(f"{indent}{key}: {new}" if new else line)
-            gone += [value] if new else []
-        assert len(gone) == len(newly)
-        expected = "\n".join(lines)
-    for old, new in NEWLY_ELSEWHERE.get(name, []):
-        assert old in expected
-        expected, gone = expected.replace(old, new), gone + [old]
-    for old, new in HOST_NOW_KEPT.get(name, []):
-        assert old in expected
-        expected = expected.replace(old, new)
-
-    result = _extract(case["content"])
-
-    assert result.file_extract == expected
-    for value in gone:
-        assert value not in json.dumps(result.file_meta)
 
 
 @pytest.mark.parametrize(
@@ -463,12 +381,12 @@ def test_main_redactions_hold_and_only_the_listed_values_change(name):
         (
             {"dsn": "postgres://app:Sup3rS3cret@db.example.com:5432/app"},
             "Sup3rS3cret",
-            "dsn: [REDACTED]db.example.com:5432/app",
+            "dsn: postgres://app:[REDACTED]@db.example.com:5432/app",
         ),
         (
             {"mirror": "https://deploy:hunter2pass@registry.example.com/v2"},
             "hunter2pass",
-            "mirror: [REDACTED]registry.example.com/v2",
+            "mirror: https://deploy:[REDACTED]@registry.example.com/v2",
         ),
         (
             {"ci": "ghp_0000EXAMPLE0000EXAMPLE0000EXAMPLE000"},
@@ -499,7 +417,7 @@ def test_main_redactions_hold_and_only_the_listed_values_change(name):
         (
             {"run": "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"},
             "wJalrXUtnFEMI",
-            "run: [REDACTED]",
+            "run: aws_secret_access_key = [REDACTED]",
         ),
         ({"token_header": JWT}, JWT[:24], "token_header: [REDACTED]"),
         (
@@ -542,7 +460,7 @@ def test_main_redactions_hold_and_only_the_listed_values_change(name):
         (
             {"args": "--password=hunter2 --verbose"},
             "hunter2",
-            "args: --password=[REDACTED] --verbose",
+            "args: --password=[REDACTED]",
         ),
         (
             {"args": "--api-key=abc123short"},
@@ -579,8 +497,6 @@ def test_main_redactions_hold_and_only_the_listed_values_change(name):
 def test_each_grammar_kind_is_redacted_under_a_key_that_names_no_secret(
     content, secret, shown
 ):
-    """Pin 2: main printed each in clear. A kept key beside it keeps the
-    extract from reading as fully redacted."""
     if isinstance(content, dict):
         content = json.dumps({**content, "host": "db"})
     result = _extract(content)
@@ -701,17 +617,6 @@ def test_a_secret_key_with_a_suffix_is_redacted(key, form):
     assert result.file_meta["secrets_redacted"] == 1
 
 
-@pytest.mark.parametrize("key", SUFFIXED_KEYS)
-def test_the_key_rule_reads_a_suffix_as_written(key):
-    """The key rule itself, before any lowercasing: `secretId` is read and
-    `secretid` (a glued word) is not, on both of its reads."""
-    extractor = StructuredConfigExtractor()
-    assert extractor._is_secret_key(key)
-    assert extractor._is_secret_key(f"export {key}")
-    assert extractor._is_secret_key(key, word=False)
-    assert not extractor._is_secret_key("secretid")
-
-
 @pytest.mark.parametrize(
     "key",
     [
@@ -758,8 +663,8 @@ def test_a_suffixed_key_whose_value_holds_a_family_key_is_redacted_whole(key, va
     assert result.file_extract == f"{key}: [REDACTED]\nhost: db"
 
 
-@pytest.mark.parametrize("key", ["PWD", "OLDPWD", "pwd_2"])
-def test_a_path_under_a_pwd_key_is_kept_as_the_grammar_keeps_it(key):
+@pytest.mark.parametrize("key", ["PWD", "OLDPWD"])
+def test_a_path_under_a_pwd_key_is_kept(key):
     """The #3209 delta: `pwd` is also the working directory."""
     result = _extract(json.dumps({key: "/home/app", "host": "db"}))
 
@@ -773,45 +678,10 @@ def test_a_key_with_a_descriptive_suffix_is_not_redacted(key):
     assert result.file_extract == f"{key}: {DESCRIPTIVE_KEYS[key]}"
 
 
-@pytest.mark.parametrize(
-    "listed,entry",
-    [
-        (name, entry)
-        for name in ("CREDENTIALS_DESCRIPTIVE", "KEY_DESCRIPTIVE")
-        for entry in getattr(secret_patterns, name).split("|")
-    ],
-)
-def test_every_extractor_list_entry_is_needed_by_a_negative_key(
-    listed, entry, monkeypatch
-):
-    """#3201 (R3): the key rule's own lists stay minimal. Cut an entry, and a
-    key of ``DESCRIPTIVE_KEYS`` is redacted."""
-    words = getattr(secret_patterns, listed)
-    rest = "|".join(e for e in words.split("|") if e != entry) or "(?!)"
-    cut = {
-        word: rest if words_of == words else words_of
-        for word, words_of in StructuredConfigExtractor.SECRET_KEY_PATTERNS.items()
-    }
-    before = {
-        key: _extract(json.dumps({key: v})).file_extract
-        for key, v in DESCRIPTIVE_KEYS.items()
-    }
-    monkeypatch.setattr(
-        StructuredConfigExtractor, "_SECRET_KEY_RE", secret_patterns.key_rule(cut)
-    )
-    needs = [
-        key
-        for key, value in DESCRIPTIVE_KEYS.items()
-        if _extract(json.dumps({key: value})).file_extract != before[key]
-    ]
-    assert needs, entry
-
-
-def test_a_partial_span_keeps_the_rest_and_is_not_fully_redacted():
+def test_a_url_keeps_all_but_its_password():
     result = _extract(json.dumps({"dsn": "postgres://app:pw@db/app"}))
 
-    assert result.file_extract == "dsn: [REDACTED]db/app"
-    assert result.file_meta["fully_redacted"] is None
+    assert result.file_extract == "dsn: postgres://app:[REDACTED]@db/app"
     assert result.file_meta["top_level_keys"] == "dsn"
     assert result.file_meta["secrets_redacted"] == 1
 
@@ -820,14 +690,9 @@ def test_a_partial_span_keeps_the_rest_and_is_not_fully_redacted():
     ("line", "secret", "key"),
     [
         (
-            "Authorization: Bearer abcDEF123456.ghiJKL789==",
-            "abcDEF123456",
-            "Authorization: Bearer [REDACTED]",
-        ),
-        (
             "redis://app:hunter2pass@cache:6379/0?timeout=5",
             "hunter2pass",
-            "[REDACTED]cache:6379/0?timeout",
+            "redis://app:[REDACTED]@cache:6379/0?timeout",
         ),
         (
             "password: hunter2xyz # retries=3",
@@ -835,7 +700,7 @@ def test_a_partial_span_keeps_the_rest_and_is_not_fully_redacted():
             "password: [REDACTED] # retries",
         ),
     ],
-    ids=["bearer", "credential_url", "password"],
+    ids=["credential_url", "password"],
 )
 def test_a_secret_in_a_key_is_masked_where_the_key_prints(line, secret, key):
     """The key=value reading makes the text before the first ``=`` the key."""
@@ -855,56 +720,29 @@ def test_an_int_leaf_meets_the_rules_as_its_text():
 
 
 def test_a_list_leaf_is_read_under_its_key():
-    """A list item is read under the key that holds the list, and a list
-    with fewer keys than items is not fully redacted while a key is kept."""
+    """A list item is read under the key that holds the list."""
     result = _extract("password:\n  - hunter2a\n  - hunter2b\nport: 8080\n")
 
     assert (
         result.file_extract == "password:\n  - [REDACTED]\n  - [REDACTED]\nport: 8080"
     )
-    assert result.file_meta["fully_redacted"] is None
     assert result.file_meta["secrets_redacted"] == 2
 
 
 def test_a_leaf_every_rule_reads_counts_once():
-    """The key rule, the grammar's keyed rule and its bearer rule all read
-    the one leaf; a key and a value span in one leaf count once too."""
-    whole = _extract(json.dumps({"password": "Bearer abcDEF123456.ghiJKL789"}))
+    """A secret two rules read is one, and so is one in a dropped line."""
+    whole = _extract(json.dumps({"password": "abcDEF123456.ghiJKL789"}))
     both = _extract("Authorization: Bearer abcDEF123456.ghiJKL789==\nHOST=db\n")
 
     assert whole.file_meta["secrets_redacted"] == 1
-    assert whole.file_meta["fully_redacted"] is True
     assert both.file_meta["secrets_redacted"] == 1
 
 
 # --- #3174 review: what prints, what counts, what it costs ---
 
 GH = "ghp_" + "0000EXAMPLE" * 3 + "000"
+#: Two tokens that touch print as one mark.
 TOUCHING = "AKIAIOSFODNN7EXAMPLE" + "xoxb-0000-EXAMPLE-SLACK-TOKEN-AbCdEfGhIj"
-
-
-@pytest.mark.parametrize(
-    ("config", "fully", "hidden"),
-    [
-        # main hid the SendGrid key: its two list items made its count
-        (
-            {"keys": ["A" * 24, "B" * 24], "sendgrid": "SG.abcdefghijk.lmnopqrstuv"},
-            True,
-            "SG.",
-        ),
-        ({"x": {}, "password": ["p1", "p2"]}, None, "p1"),  # an empty mapping prints
-        ({"note": TOUCHING}, True, "xoxb"),  # two touching spans: wholly redacted
-        ({"note": TOUCHING, "host": "db"}, None, "xoxb"),
-    ],
-    ids=["main_hid_it", "empty_container", "touching_spans", "touching_spans_kept"],
-)
-def test_fully_redacted_where_main_was_or_nothing_else_prints(config, fully, hidden):
-    result = _extract(json.dumps(config))
-
-    assert result.file_meta["fully_redacted"] is fully
-    assert hidden not in _every_field(result)
-    if config.get("host"):
-        assert result.file_extract == "note: [REDACTED]\nhost: db"
 
 
 @pytest.mark.parametrize(
@@ -925,12 +763,12 @@ def test_fully_redacted_where_main_was_or_nothing_else_prints(config, fully, hid
                 }
             ),
             "hunter2pass",
-            "[REDACTED]h/a, [REDACTED]h/b, [REDACTED]h/c, [REDACTED]h/d",
+            ", ".join(f"https://u:[REDACTED]@h/{k}" for k in "abcd"),
         ),
         (
             f'[url "https://user:{GH}@github.com/"]\n\tinsteadOf = https://x/\n',
             "0000EXAMPLE",
-            'url "[REDACTED]github.com/"',
+            'url "https://user:[REDACTED]@github.com/"',
         ),
     ],
     ids=["toml_table_header", "every_value_type", "section_header"],
@@ -947,11 +785,10 @@ def test_every_key_is_read_whatever_its_value(content, secret, keys):
     [
         (
             "HOST=db\nredis://a:p1secret@h/0?x=1\nredis://a:p2secret@h/0?x=2\n",
-            "HOST: db\n[REDACTED]h/0?x: 1\n[REDACTED]h/0?x#2: 2",
+            "HOST: db\nredis://a:[REDACTED]@h/0?x: 1\n"
+            "redis://a:[REDACTED]@h/0?x#2: 2",
         ),
         (
-            # Tokens used as keys: the key rule reads every spelling of
-            # `aws_secret_access_key` (#3201), which then prints in clear.
             json.dumps({GH: "a", GH[:-1] + "1": "b", "region": "us-east-1"}),
             "[REDACTED]: a\n[REDACTED]#2: b\nregion: us-east-1",
         ),
@@ -966,63 +803,44 @@ def test_keys_masked_alike_both_print(content, shown):
     assert result.file_meta["secrets_redacted"] == 2
 
 
-def test_the_content_spans_mask_a_line_read_as_a_pair_and_count_once():
+def test_every_line_of_a_multi_line_secret_is_masked_and_it_counts_once():
     pem = PEM.splitlines()
     pem[2] = pem[2][:60] + "=" + pem[2][60:]  # a body line the reading takes as a pair
     pairs = [f"K{i}=v" for i in range(8)]
     result = _extract("\n".join(pairs + pem) + "\n")
 
     assert pem[2][:24] not in _every_field(result)
-    assert result.file_extract.endswith("K7: v\n[REDACTED]: [REDACTED]")
+    block = "\n".join(f"line {n}: [REDACTED]" for n in range(9, 13))
+    assert result.file_extract.startswith(
+        f"Lines not read as key=value pairs (4):\n{block}\n\nK0: v\n"
+    )
     assert result.file_meta["secrets_redacted"] == 1
 
 
-def test_a_next_line_value_read_as_a_pair_is_masked():
+def test_a_next_line_value_that_holds_an_equals_is_masked():
     pairs = [f"K{i}=v" for i in range(6)]
     result = _extract("\n".join(pairs + ["password:", "  hunter2=xyz"]) + "\n")
 
     assert "hunter2" not in _every_field(result)
-    assert result.file_extract.endswith("K5: v\n[REDACTED]: [REDACTED]")
+    assert "line 8:   [REDACTED]\n" in result.file_extract
 
 
-@pytest.mark.parametrize("value", ["!!binary aHVudGVyMg==", "2024-01-01"])
-def test_a_scalar_of_any_type_is_read_as_it_prints(value):
-    result = _extract(f"password: {value}\nhost: db\n")
+def test_a_scalar_of_any_type_is_read_as_written():
+    result = _extract("password: 2024-01-01\nhost: db\n")
 
     assert result.file_extract == "password: [REDACTED]\nhost: db"
 
 
-def test_the_grammar_reads_an_aliased_value_once(monkeypatch):
-    read = []
+def test_a_secret_under_a_tag_its_stand_in_does_not_fit_is_unparsed():
+    """A named limit: ``!!binary`` takes base64, so the file is stored whole, its
+    secrets masked, instead of parsed."""
+    result = _extract("password: !!binary aHVudGVyMg==\nhost: db\n")
 
-    def counted(text, patterns, *more):
-        read.append(text)
-        return find(text, patterns)
-
-    find = config_extractor.find_redaction_spans
-    monkeypatch.setattr(config_extractor, "find_redaction_spans", counted)
-    aliases = ", ".join(["*x"] * 200)
-    result = _extract(f'base: &x "token: abc-def-ghi"\nlist: [{aliases}]\n')
-
-    assert result.file_meta["format"] == "yaml"
-    assert "abc-def-ghi" not in _every_field(result)
-    assert read.count("list=token: abc-def-ghi") == 1
+    assert "unparsed" in result.file_meta
+    assert "aHVudGVyMg" not in _every_field(result)
 
 
-# --- #3174 rebuild: route parity, the read budget, every key type (#3185) ---
-
-ROUTES = json.loads(
-    (Path(__file__).parent / "config_redaction_oracle_3174.json").read_text()
-)["routes"]
-CA = "".join(f"  MIIB{i:02d}{'Qk' * 30}\n" for i in range(18))
-ALIASED = {
-    "scalar_under_nine_keys": f'v: &x "{"word " * 30}"\n'
-    + "".join(f"key{i}: *x\n" for i in range(9)),
-    "ca_bundle_under_five_keys": f"ca: &ca |\n  -----BEGIN CERTIFICATE-----\n{CA}"
-    "  -----END CERTIFICATE-----\n"
-    + "".join(f"hook{i}:\n  caBundle: *ca\n" for i in range(5))
-    + "postgresql:\n  password: hunter2xyz\n",
-}
+# --- aliases, every key type (#3185) ---
 
 
 def _aliased_yaml(rng: random.Random) -> str:
@@ -1043,87 +861,18 @@ def _aliased_yaml(rng: random.Random) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _route(content: str) -> str:
-    meta = _extract(content).file_meta
-    return "unparsed" if "unparsed" in meta else meta["format"]
-
-
-def test_every_route_is_mains_where_main_does_not_raise():
-    """Pin: the oracle corpus, the delta's two alias cases and 300 generated
-    aliased documents take the route main took (captured by running main)."""
+def test_aliased_documents_parse_or_say_so_and_print_no_secret():
+    """300 generated documents whose secrets print again wherever an alias
+    stands; some nest past the walk's bound."""
     rng = random.Random(3174)
-    generated = [_aliased_yaml(rng) for _ in range(len(ROUTES["generated"]))]
-    corpus = [(ORACLE[n]["content"], ROUTES["oracle"][n]) for n in sorted(ORACLE)]
-    corpus += [(ALIASED[n], ROUTES["aliased"][n]) for n in sorted(ALIASED)]
-    corpus += [(c, r) for c, r in zip(generated, ROUTES["generated"]) if r != "raises"]
-
-    assert len(corpus) >= 370
-    assert {"yaml", "unparsed"} <= {route for _, route in corpus}
-    assert [route for _, route in corpus] == [_route(c) for c, _ in corpus]
-
-
-def _counted(monkeypatch) -> list[str]:
-    """Each text handed to the grammar, through the extractor's one call."""
-    read: list[str] = []
-    find = config_extractor.find_redaction_spans
-
-    def counted(text, patterns, *more):
-        read.append(text)
-        return find(text, patterns)
-
-    monkeypatch.setattr(config_extractor, "find_redaction_spans", counted)
-    return read
-
-
-def _charged(read: list[str]) -> int:
-    return sum(len(text) + 64 for text in read)
-
-
-def test_the_grammar_reads_within_the_budget_and_redacts_what_it_cannot(monkeypatch):
-    read = _counted(monkeypatch)
-    bulk = "".join(f"  k{i}: token=v{i}\n" for i in range(4000))
-    result = _extract(f"bulk:\n{bulk}api_token_ref: plain\nhost: db\n")
-    lines = result.file_extract.split("\n")
-
-    assert _charged(read) <= config_extractor.READ_BUDGET_UNITS
-    assert result.file_meta["read_budget_reached"] is True
-    assert "  k0: token=[REDACTED]" in lines
-    assert "  k3999: [REDACTED]" in lines  # past the budget: redacted whole
-    assert not any("token=v" in line for line in lines)
-    assert "[REDACTED]: [REDACTED]" in lines  # a key it may match, masked
-    assert result.file_meta["top_level_keys"] == "bulk, [REDACTED], host"
-
-
-def test_a_key_value_file_over_the_budget_is_read_pair_by_pair(monkeypatch):
-    read = _counted(monkeypatch)
-    content = "".join(f"K{i}=token v{i:05d}\n" for i in range(20000))
-    result = _extract(content)
-
-    assert len(content) > config_extractor.READ_BUDGET_UNITS
-    assert result.file_meta["format"] == "key-value"
-    assert "dropped_lines" not in result.file_meta
-    assert content not in read  # no whole-content scan
-    assert _charged(read) <= config_extractor.READ_BUDGET_UNITS
-    assert "token v19999" not in result.file_extract
-
-
-def test_text_the_grammar_cannot_match_is_not_read_or_redacted(monkeypatch):
-    """A CJK config with no trigger, past the budget, prints as it is."""
-    read = _counted(monkeypatch)
-    content = "".join(f"键{i}: 值{'文本' * 20}{i}\n" for i in range(6000))
-    result = _extract(content)
-
-    assert len(content) > config_extractor.READ_BUDGET_UNITS
-    assert read == []
-    assert "read_budget_reached" not in result.file_meta
-    assert f"键5999: 值{'文本' * 20}5999" in result.file_extract
-
-
-def test_an_input_under_the_budget_sets_no_flag():
-    result = _extract(f"token_header: {JWT}\nhost: db\n")
-
-    assert "read_budget_reached" not in result.file_meta
-    assert result.file_extract == "token_header: [REDACTED]\nhost: db"
+    routes = set()
+    for _ in range(300):
+        result = _extract(_aliased_yaml(rng))
+        routes.add("unparsed" in result.file_meta)
+        shown = _every_field(result)
+        assert "0000EXAMPLE" not in shown and "u:pw@" not in shown
+        assert "token=abc" not in shown
+    assert routes == {True, False}
 
 
 @pytest.mark.parametrize(
@@ -1161,20 +910,19 @@ LONG_INT = "0x" + "f" * 6000
 @pytest.mark.parametrize(
     ("content", "shown"),
     [
-        (f"big: {LONG_INT}\n", "\nbig: [REDACTED]\n"),
-        (f"big = {LONG_INT}\n", "\nbig: [REDACTED]\n"),
-        (f"big: !!set\n  ? b\n  ? {LONG_INT}\n  ? a\n", "\nbig:\n  - [REDACTED]\n"),
-        (f"big: !!omap\n  - k: {LONG_INT}\n", "\n  [0]:\n    k: [REDACTED]\n"),
+        (f"big: {LONG_INT}\n", f"\nbig: {LONG_INT}\n"),
+        (f"big = {LONG_INT}\n", f"\nbig: {LONG_INT}\n"),
+        (f"big: !!set\n  ? b\n  ? {LONG_INT}\n  ? a\n", f"\nbig:\n  - {LONG_INT}\n"),
+        (f"big: !!omap\n  - k: {LONG_INT}\n", f"\n  [0]:\n    k: {LONG_INT}\n"),
         (
             f"big: !!omap\n  - k: {{a: [{LONG_INT}]}}\n",
-            "\n      a:\n        - [REDACTED]\n",
+            f"\n      a:\n        - {LONG_INT}\n",
         ),
     ],
     ids=["yaml", "toml", "yaml_set", "yaml_omap", "yaml_omap_deeper"],
 )
 def test_an_int_past_the_digit_limit_prints_as_hex(content, shown):
-    """#3185: main raised printing it. Its text is hex, which the opaque-value
-    rule redacts as a leaf, in a set or an ``!!omap`` pair at any depth too."""
+    """#3185: ``str`` refuses to print one."""
     toml = "=" in content
     if toml:  # a TOML table's keys come first
         result = _extract(f'host = "db"\nsigning_key = "hunter2xyz"\n{content}')
@@ -1207,22 +955,17 @@ def test_a_set_prints_its_items_sorted():
         ("o: !!pairs [{api_token: tok-abc}]\n", "    api_token: [REDACTED]"),
         ("o: !!omap [{note: token=abc-def-ghi}]\n", "    note: token=[REDACTED]"),
         (f"o: !!omap [{{{GH}: 1}}]\n", "    [REDACTED]: 1"),
-        ("s: !!set {AKIAIOSFODNN7EXAMPLEKEY0123: null}\n", "  - [REDACTED]"),
+        ("s: !!set {AKIAIOSFODNN7EXAMPLE: null}\n", "  - [REDACTED]"),
     ],
-    ids=["omap_key_rule", "pairs_key_rule", "omap_grammar", "omap_key", "set_opaque"],
+    ids=["omap_key_rule", "pairs_key_rule", "omap_grammar", "omap_key", "set_token"],
 )
 def test_a_pair_is_read_as_an_entry_and_a_set_item_as_a_list_item(content, shown):
-    """Review 2: an ``!!omap``/``!!pairs`` pair printed as one text under its
-    list's key, so neither rule read its own key; a set item skipped the
-    opaque-value rule. main printed each in clear. Nothing inside is counted
-    as main's, so the extract is not called fully redacted."""
     result = _extract(f"{content}host: db\n")
 
     assert shown in result.file_extract.split("\n")
     assert not {"hunter2xyz", "tok-abc", "abc-def", "0000EXAMPLE", "AKIAIOS"} & set(
         _every_field(result).replace("[", " ").replace(":", " ").split()
     )
-    assert result.file_meta["fully_redacted"] is None
 
 
 def test_a_repeated_key_past_the_digit_limit_is_reported():
@@ -1266,17 +1009,6 @@ def test_a_list_without_a_client_is_read_item_by_item(spelling):
 
 
 @pytest.mark.parametrize("spelling", sorted(ARGUMENT_LISTS))
-def test_a_list_past_the_budget_is_not_read_as_one(spelling, monkeypatch):
-    read = _counted(monkeypatch)
-    monkeypatch.setattr(config_extractor, "READ_BUDGET_UNITS", 0)
-    result = _extract(ARGUMENT_LISTS[spelling] % "mysql")
-
-    assert not [text for text in read if "-uroot" in text]
-    assert result.file_meta["read_budget_reached"] is True
-    assert "S3cret" not in _every_field(result)  # each string redacted whole
-
-
-@pytest.mark.parametrize("spelling", sorted(ARGUMENT_LISTS))
 def test_a_mysql_password_in_an_argument_list_is_redacted(spelling):
     """Review 5: each item was read alone, so the grammar's argument-list rule
     (#3189), which needs the client and ``-p`` in one text, never read it."""
@@ -1288,174 +1020,6 @@ def test_a_mysql_password_in_an_argument_list_is_redacted(spelling):
 
 
 # --- #3355: a second reading the budget refuses (#3392, review round 4) ------
-
-#: A MySQL command with two parses: `-pS3cret` lies past an unpaired quote.
-TWO_PARSE_PAIR = 'cmd=mysql "x -p3306 -pS3cret db'
-
-
-def _dsn(i: int) -> str:
-    return f"dsn_{i}=postgres://app@db{i}.internal:5432/app{i}"
-
-
-def _windows(i: int) -> str:
-    return f"path_{i}=C:\\\\srv\\\\app{i}\\\\bin password{i}=hunter{i}zz"
-
-
-def _mysql(i: int) -> str:
-    """A MySQL command with one parse: a client's word in every pair."""
-    return f"cmd_{i}=mysql -u root -pS3cret{i}zz db{i} --host=db{i}.internal"
-
-
-def _pairs(lines: list[str], filler, at: int, count: int = 1200) -> str:
-    """``count`` filler pairs with ``lines`` inserted at ``at``."""
-    body = [filler(i) for i in range(count)]
-    body[at:at] = lines
-    return "\n".join(body) + "\n"
-
-
-def _mapping(content: str, monkeypatch, budget: int | None = None):
-    """Every pair as it prints, uncut; the meta; how many readings were made;
-    what the grammar spent."""
-    readings, mappings, grammars = [], [], []
-    reading = secret_patterns._reading
-    redact = StructuredConfigExtractor._redact_secrets_counted
-    grammar = config_extractor._Grammar
-
-    def counted(text, patterns):
-        readings.append(text)
-        return reading(text, patterns)
-
-    def kept(self, *args):
-        found = redact(self, *args)
-        mappings.append(found[0])
-        return found
-
-    def made():
-        grammars.append(grammar())
-        return grammars[-1]
-
-    with monkeypatch.context() as patched:
-        patched.setattr(secret_patterns, "_reading", counted)
-        patched.setattr(StructuredConfigExtractor, "_redact_secrets_counted", kept)
-        patched.setattr(config_extractor, "_Grammar", made)
-        if budget is not None:
-            patched.setattr(config_extractor, "READ_BUDGET_UNITS", budget)
-        meta = _extract(content).file_meta
-    assert meta["format"] == "key-value"
-    return mappings[0], meta, len(readings), grammars[0].spent
-
-
-def _charge(content: str) -> int:
-    return secret_patterns.read_units(content) + config_extractor._CALL_UNITS
-
-
-def _fits_once(content: str) -> bool:
-    return _charge(content) <= config_extractor.READ_BUDGET_UNITS < 2 * _charge(content)
-
-
-#: The extract of a config with every pair redacted whole.
-FULLY_REDACTED = "[WARNING: Fully Redacted Config - No structural metadata available]"
-
-
-def _many_hosts(i: int) -> str:
-    return f"MYSQL_HOST_{i}=db{i}.internal"
-
-
-@pytest.mark.parametrize(
-    ("lines", "filler", "at", "count"),
-    [
-        ([TWO_PARSE_PAIR], _dsn, 0, 1200),
-        ([TWO_PARSE_PAIR], _mysql, 600, 1200),
-        ([TWO_PARSE_PAIR], _many_hosts, 0, 2600),
-        (["A=mysql -p3306 \\", "-pS3cret=x"], _dsn, 0, 1200),
-        (["A=mariadb \\", "K=-u db 'y -pS3cret mysql"], _dsn, 0, 1200),
-        (["cmd='mysql \"x -pS3'cr3t P4ss'"], _dsn, 0, 1200),
-        (['cmd="mysql \'x -pS3"cr3t P4ss"'], _dsn, 1199, 1200),
-    ],
-    ids=[
-        "the_reviews_file",
-        "among_one_parse_commands",
-        "among_client_words",
-        "continued_flag",
-        "client_on_the_line_before",
-        "single_quoted",
-        "double_quoted_last",
-    ],
-)
-def test_a_content_whose_second_reading_is_refused_is_redacted_whole(
-    lines, filler, at, count, monkeypatch
-):
-    """A key=value file that fits one reading and not two, with a line of
-    two parses: the content is unread, so no pair of it prints, as no value
-    past the budget does. One reading is made and one charge spent."""
-    content = _pairs(lines, filler, at, count)
-    assert _fits_once(content)
-    mapping, meta, readings, spent = _mapping(content, monkeypatch)
-    result = _extract(content)
-
-    assert len(mapping) == count + len(lines)
-    assert set(mapping.values()) == {"[REDACTED]"}
-    assert all(key.startswith("[REDACTED]") for key in mapping)
-    assert result.file_extract.strip() == FULLY_REDACTED
-    assert meta["read_budget_reached"] is True and meta["fully_redacted"] is True
-    assert (readings, spent) == (1, _charge(content))
-
-
-@pytest.mark.parametrize(
-    "lines",
-    [[], ["cmd=mysql -u root -pS3cret db"], ["note=restarting mysql now"]],
-    ids=["no_client", "one_parse", "client_word"],
-)
-def test_a_content_read_once_whose_parses_agree_prints_as_with_no_budget(
-    lines, monkeypatch
-):
-    """The same file with no line of two parses is never asked for a second
-    reading: it prints as with no budget, unflagged, at one charge."""
-    content = _pairs(lines, _dsn, at=600)
-    assert _fits_once(content)
-    mapping, meta, readings, spent = _mapping(content, monkeypatch)
-
-    assert mapping == _mapping(content, monkeypatch, budget=10**9)[0]
-    assert mapping["dsn_7"] == "[REDACTED]db7.internal:5432/app7"
-    assert "read_budget_reached" not in meta
-    assert (readings, spent) == (1, _charge(content))
-
-
-def test_a_content_whose_two_readings_fit_is_read_twice(monkeypatch):
-    content = _pairs([TWO_PARSE_PAIR], _dsn, at=0, count=400)
-    assert 2 * _charge(content) <= config_extractor.READ_BUDGET_UNITS
-    mapping, meta, readings, spent = _mapping(content, monkeypatch)
-
-    assert mapping["cmd"] == 'mysql "x -p3306 -p[REDACTED] db'
-    assert mapping["dsn_7"] == "[REDACTED]db7.internal:5432/app7"
-    assert "read_budget_reached" not in meta
-    assert (readings, spent) == (2, 2 * _charge(content))
-
-
-def test_a_content_past_its_first_charge_is_read_pair_by_pair(monkeypatch):
-    """Past one reading the content is not read, as on main: each pair is
-    read alone within the budget, a two-parse pair twice."""
-    content = _pairs([TWO_PARSE_PAIR], _dsn, at=0, count=2400)
-    assert _charge(content) > config_extractor.READ_BUDGET_UNITS
-    mapping, meta, readings, _ = _mapping(content, monkeypatch)
-
-    assert mapping["cmd"] == 'mysql "x -p3306 -p[REDACTED] db'
-    assert mapping["dsn_7"] == "[REDACTED]db7.internal:5432/app7"
-    assert meta["read_budget_reached"] is True and readings > 2
-
-
-def test_a_value_whose_second_reading_is_refused_is_redacted_whole():
-    """Past the budget's second charge a two-parse value is not printed as
-    its first reading left it: that reading stops at the unpaired quote."""
-    value = (
-        'mysql "x -p3306 -pS3cret db; password=hunter2 ' + "lorem ipsum dolor " * 3300
-    )
-    result = _extract(f"cmd: {value}\nhost: db\n")
-
-    assert result.file_meta["format"] == "yaml"
-    assert result.file_meta["read_budget_reached"] is True
-    assert "cmd: [REDACTED]" in result.file_extract.split("\n")
-    assert "S3cret" not in _every_field(result)
 
 
 @pytest.mark.parametrize(
@@ -1470,50 +1034,6 @@ def test_a_secret_used_as_a_key_is_masked_wherever_the_key_prints(content):
     assert "0000EXAMPLE" not in result.file_extract
     assert "0000EXAMPLE" not in result.file_meta["top_level_keys"]
     assert result.file_meta["top_level_keys"].startswith("[REDACTED], ")
-
-
-NUMBERS = """port: 8080
-ratio: -2.5e-07
-huge: 1234567890123456789012345
-token: 123456
-api_port: 9000
-password: 12345678
-db_password: 123
-ids: [1, 22, 1234567890123456789012345]
-tokens: [7, 8]
-passwords: [12345678]
-nested: {a: 1, b: [2, 3], secret: 99999}
-"""
-
-
-@pytest.mark.parametrize(
-    "content",
-    [f"{NUMBERS}long: {LONG_INT}\nnan: .nan\n", json.dumps(yaml.safe_load(NUMBERS))],
-    ids=["yaml", "json"],
-)
-def test_numbers_under_a_clear_key_skip_the_grammar_as_it_would_read_them(
-    content, monkeypatch
-):
-    """The numeric fast path (#3174 ruling) prints what the full read prints:
-    under a plain key, a trigger key (``token``, ``api_port``) and a key the
-    key rule names (``password``), in mappings and lists."""
-    assert config_extractor._NUMBERS_UNREAD  # the current grammar allows it
-    read = []
-    full = config_extractor.StructuredConfigExtractor._read
-    monkeypatch.setattr(
-        config_extractor.StructuredConfigExtractor,
-        "_read",
-        lambda self, *args: read.append(args[:2]) or full(self, *args),
-    )
-    fast = _extract(content)
-    taken = len(read)
-    monkeypatch.setattr(config_extractor, "_NUMBERS_UNREAD", False)
-    slow = _extract(content)
-
-    assert (fast.file_extract, fast.file_meta) == (slow.file_extract, slow.file_meta)
-    assert taken < len(read) - 8  # the fast path ran
-    assert ("token", "123456") in read[:taken]  # a trigger key is read
-    assert "huge: [REDACTED]" in fast.file_extract
 
 
 @pytest.mark.parametrize(
@@ -1534,17 +1054,6 @@ def test_aliases_inside_pairs_and_sets_are_bounded_as_in_a_list(content):
     assert "unparsed" in _extract(content).file_meta
 
 
-def test_each_set_is_read_for_itself():
-    """Delta 3: a set's sorted list is freed after its walk; its id was the
-    cache key, so the next set took the first one's spans."""
-    result = _extract(
-        'a: !!set {" mysql": null, -pA: null}\nb: !!set {" mysql": null, -pBBBBBB: null}\n'
-    )
-
-    assert "BBBBB" not in result.file_extract
-    assert result.file_extract.count("  - -p[REDACTED]") == 2
-
-
 GITHUB_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
 SECTION_NAMED_AS_A_KEY = (
     f"foo=bar\n[foo]\nx=1\nsigning_key=Zq8vT2mLk4Rw9xYb\ntoken={GITHUB_TOKEN}\n"
@@ -1560,7 +1069,7 @@ async def test_a_section_named_as_a_key_is_a_repeat_that_keeps_its_pairs():
     ``TypeError``, its first pair assigned into the key's string, and the
     upload took the error fallback. It is a repeat (#2791), stored on the
     unparsed route with a reason saying what happened; its pairs are counted
-    as under a section whose name is its own, and the grammar's secret is
+    as under a section whose name is its own, and its secret is
     stored masked."""
     ordinary = _extract(SECTION_NAMED_AS_A_KEY.replace("[foo]", "[bar]")).file_meta
     service = ps.PreprocessingService(
@@ -1585,8 +1094,7 @@ async def test_a_section_named_as_a_key_is_a_repeat_that_keeps_its_pairs():
 
 @pytest.mark.parametrize("after", ["", "x=1\n"], ids=["empty", "with-pairs"])
 def test_a_section_named_as_a_key_leaves_the_keys_masks_in_place(after):
-    """#3193 review: the header's location overwrote the key's, so the
-    grammar's mask landed at the wrong offset (``-pHunte[REDACTED]``)."""
+    """#3193 review: the header's pairs never overwrite the key's value."""
     key = "dsn=mysql -uroot -pHunter2Secret99 db\n"
 
     clashing = _extract(f"{key}[dsn]\n{after}")
@@ -1602,15 +1110,15 @@ def test_a_header_named_as_a_renamed_section_counts_its_own_pairs():
     """#3200 delta: a literal ``[foo#2]`` after ``[foo]`` was renamed merged
     into the renamed section, its pair overwriting the first."""
     content = (
-        "foo=bar\n[foo]\npw=mysql -pHunter2Secret99\n"
-        "[foo#2]\npw=mysql -pOther9Secret77\n"
+        "foo=bar\n[foo]\nrun=mysql -pHunter2Secret99\n"
+        "[foo#2]\nrun=mysql -pOther9Secret77\n"
     )
 
     clashing = _extract(content)
     ordinary = _extract(content.replace("[foo]", "[bar]"))
 
     assert _counts(clashing.file_meta) == _counts(ordinary.file_meta) == (5, 2)
-    assert clashing.file_extract.count("pw: mysql -p[REDACTED]") == 2
+    assert clashing.file_extract.count("run: mysql -p[REDACTED]") == 2
     assert "Hunter2" not in clashing.file_extract
     assert "Other9" not in clashing.file_extract
 
@@ -1625,7 +1133,7 @@ def test_a_renamed_section_a_key_took_back_is_renamed_again():
 
     result = _extract(content)
 
-    assert _counts(result.file_meta) == (5, 1)
+    assert _counts(result.file_meta) == (5, 2)
 
 
 # --- #3274: a value judged under its sibling name ------------------------------
@@ -1662,7 +1170,7 @@ def test_a_pod_env_value_is_read_under_its_name(dump):
         ("GITHUB_TOKEN", "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"),
         ("LOG_LEVEL", "debug"),
         ("PASSWORD_LENGTH", 12),
-        ("DB_PASSWORD", 98765432),  # judged before the numbers fast path
+        ("DB_PASSWORD", 98765432),
         ("password", True),
         ("Authorization", "Bearer abc.def.ghi"),
     ],
@@ -1691,3 +1199,102 @@ def test_a_value_is_never_counted_for_its_borrowed_name():
     assert pair.file_extract.split("\n")[-1] == "    value: debug"
     assert pair.file_meta["secrets_redacted"] == 1
     assert direct.file_meta["secrets_redacted"] == 1
+
+
+# --- a stand-in in each secret's place, before the parse ---
+
+#: What a value is written as, by format: the stand-in must parse as it did.
+_VALUES = {
+    "json": ['"%s"', "%d", "true", "null", '"a b %s"', '["%s", %d]', '{"x": "%s"}'],
+    "yaml": ["%s", '"%s"', "'%s'", "%d", "true", "null", "[%s, x]", "0x1F", "1.5e3"],
+    "toml": ['"%s"', "'%s'", "%d", "true", "1.5", '"""%s"""', "'''%s'''", "2024-01-01"],
+}
+_KEYS = ["password", "db_password", "api_key", "host", "port", "client_secret", "note"]
+_LOADERS = {"json": json.loads, "yaml": yaml.safe_load, "toml": tomli.loads}
+
+
+def _document(form: str, rng: random.Random) -> str:
+    pairs = []
+    for n in range(rng.randint(2, 8)):
+        value = rng.choice(_VALUES[form])
+        value = value.replace("%s", rng.choice(["Zx9kQ2w8Lm", "Pr0d-pass_7", "db01"]))
+        value = value.replace("%d", str(rng.randint(10, 99_999_999)))
+        pairs.append((f"{rng.choice(_KEYS)}_{n}", value))
+    if form == "json":
+        return "{" + ", ".join(f'"{k}": {v}' for k, v in pairs) + "}"
+    return "\n".join(k + (": " if form == "yaml" else " = ") + v for k, v in pairs)
+
+
+def _leaves(data, at=()) -> dict:
+    if isinstance(data, dict):
+        return {p: v for k in data for p, v in _leaves(data[k], (*at, k)).items()}
+    if isinstance(data, list):
+        return {
+            p: v for i, x in enumerate(data) for p, v in _leaves(x, (*at, i)).items()
+        }
+    return {at: data}
+
+
+@pytest.mark.parametrize("form", sorted(_LOADERS))
+def test_the_masked_text_parses_as_the_file_did(form):
+    """Where the file parses as a format, its text with the stand-ins parses as
+    that format too, with the same keys and the same ordinary values."""
+    rng, masked_leaves = random.Random(f"E-{form}"), 0
+    for _ in range(400):
+        content = _document(form, rng)
+        before = _leaves(_LOADERS[form](content))
+        stand_ins = _StandIns(content, reading.read(content, network=False).spans)
+        after = _leaves(_LOADERS[form](stand_ins.parsed))
+
+        assert list(before) == list(after), content
+        for path, value in after.items():
+            hidden = "[REDACTED]" in stand_ins.shown(str(value))
+            masked_leaves += hidden
+            assert hidden or value == before[path], content
+    assert masked_leaves > 400  # it is no property of clean files
+
+
+@pytest.mark.parametrize(
+    ("content", "detected", "extract"),
+    [
+        ('{"password": 12345678, "port": 1}', "json", "password: [REDACTED]\nport: 1"),
+        ("password = 12345678\nport = 1\n", "toml", "password: [REDACTED]\nport: 1"),
+        (
+            'password = """\nhunter2abc\n"""\nport = 1\n',
+            "toml",
+            "password: [REDACTED]\n\nport: 1",
+        ),
+        (
+            "note = '''x'''\npassword = '''Zx9 kQ2'''\n",
+            "toml",
+            "note: x\npassword: [REDACTED]",
+        ),
+    ],
+    ids=["json_number", "toml_number", "toml_long_basic", "toml_long_literal"],
+)
+def test_a_bare_or_long_value_keeps_the_format(content, detected, extract):
+    result = _extract(content)
+
+    assert result.file_meta["format"] == detected
+    assert result.file_extract == extract
+
+
+def test_text_that_looks_like_a_stand_in_prints_as_it_is():
+    """The stand-ins are spelled as nothing in the file is."""
+    content = "note: REDACTED_0_ 731000000009\npassword: hunter2xyz\n"
+
+    assert _extract(content).file_extract == (
+        "note: REDACTED_0_ 731000000009\npassword: [REDACTED]"
+    )
+
+
+@pytest.mark.parametrize("limit", ["cap", "deadline", "turn", "busy"])
+def test_a_file_the_finder_does_not_finish_is_not_parsed(limit, monkeypatch):
+    """Nothing prints: the caller stores the upload as a kept one (#3179)."""
+    unread = dataclasses.replace(reading.read("x: 1"), limit=limit)
+    monkeypatch.setattr(config_extractor.reading, "read", lambda *a, **k: unread)
+
+    result = _extract("password: hunter2xyz\nhost: db\n")
+
+    assert result.file_meta["unparsed"] == "it is too costly to read for secrets"
+    assert "hunter2" not in _every_field(result)

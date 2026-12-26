@@ -345,22 +345,13 @@
   ]
  },
  "pr3510-d1-H-1": {
-  "budget_not_reached": true,
   "secrets_redacted": 1
  },
  "pr3510-d2-1-1": {
-  "budget_not_reached": true,
   "secrets_redacted": 1
  },
  "pr3510-d2-1-2": {
-  "budget_not_reached": true,
   "secrets_redacted": 1
- },
- "pr3517-d1-B-1": {
-  "budget_not_reached": true
- },
- "pr3517-d1-B-2": {
-  "budget_not_reached": true
  },
  "pr3517-d2-1-2": {
   "output_lacks": [
@@ -368,7 +359,6 @@
   ]
  },
  "pr3517-d2-6-1": {
-  "budget_not_reached": true,
   "output_lacks": [
    "values.yaml: [REDACTED]"
   ]

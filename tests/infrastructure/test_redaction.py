@@ -15,14 +15,6 @@ from faultmaven.infrastructure.security.redaction import (
     DataSanitizer,
     RedactionUnavailableError,
 )
-from faultmaven.infrastructure.security.secret_patterns import (
-    SANITIZER_PATTERNS,
-    SECRET_PATTERNS,
-    find_redaction_spans,
-)
-from faultmaven.modules.preprocessing.extractors.config_extractor import (
-    StructuredConfigExtractor,
-)
 
 
 class TestDataSanitizer:

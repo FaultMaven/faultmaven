@@ -247,13 +247,6 @@ def _end_of(found: list[tuple[int, int, int, str]]) -> int:
     return -found[-1][1] if found else 0
 
 
-def _holds(view: str, trigger) -> bool:
-    """Whether ``view`` (lower case) holds ``trigger``."""
-    if isinstance(trigger, tuple):
-        return any(literal in view for literal in trigger)
-    return trigger.search(view) is not None
-
-
 def _merged(spans) -> list[tuple[int, int]]:
     """``spans`` as sorted, disjoint ``(start, end)`` intervals."""
     out: list[tuple[int, int]] = []
@@ -262,23 +255,6 @@ def _merged(spans) -> list[tuple[int, int]]:
             out[-1] = (out[-1][0], max(out[-1][1], b))
         else:
             out.append((a, b))
-    return out
-
-
-def _minus(runs, cover) -> list[tuple[int, int]]:
-    """The parts of ``runs`` that ``cover`` (sorted, disjoint) leaves."""
-    out, i = [], 0
-    for a, b in runs:
-        while i < len(cover) and cover[i][1] <= a:
-            i += 1
-        j, at = i, a
-        while j < len(cover) and cover[j][0] < b:
-            if cover[j][0] > at:
-                out.append((at, cover[j][0]))
-            at = max(at, cover[j][1])
-            j += 1
-        if at < b:
-            out.append((at, b))
     return out
 
 
@@ -392,11 +368,7 @@ def _withheld_from(text: str, atoms: list[tuple[int, int]], cap: int) -> int:
     else:
         # An atom is charged nothing: each of its characters is shown as a
         # NUL, whose weight is taken off again.
-        parts, at = [], 0
-        for a, b in atoms:
-            parts += [text[at:a], "\0" * (b - a)]
-            at = b
-        stood = "".join(parts) + text[at:]
+        stood = marks.stand_in(text, atoms, fill="\0")
 
         def weigh(part: str) -> int:
             return _weigh(part) - CHAR_WEIGHT * part.count("\0")
@@ -716,7 +688,7 @@ class _Pass:
             cover = _merged(
                 (a, -nb) for a, nb, _p, _t in carry + spans if a < end and -nb > start
             )
-            gaps = _minus(runs, cover)
+            gaps = marks.minus(runs, cover)
             new = []
             for a, b in clock.each(gaps):
                 if (a, b) in seen:
@@ -896,7 +868,7 @@ def _split(
     for span in _union(values):
         i = max(bisect.bisect_right(starts, span.start) - 1, 0)
         j = bisect.bisect_left(starts, span.end)
-        for a, b in _minus([(span.start, span.end)], shapes[i:j]):
+        for a, b in marks.minus([(span.start, span.end)], shapes[i:j]):
             if a > span.start:
                 a += len(m.group()) if (m := _AFTER_SHAPE.match(text, a, b)) else 0
             if b < span.end:

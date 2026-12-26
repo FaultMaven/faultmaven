@@ -64,6 +64,23 @@ def test_the_verdicts_on_the_shipped_runbooks():
     assert said == PACK_WARNINGS
 
 
+def test_a_urls_token_prefixes_are_the_finders_own():
+    """#3293: a prefix is stated once, on its shape. A URL's password takes the
+    ones a provider's token has there, as written: ``Asia$unrise9`` is a password,
+    no AWS key id."""
+    stated = {shape.prefix for shape in SHAPES if shape.prefix}
+    assert set(rv._URL_TOKEN_PREFIX_RE.pattern.split("|")) < set(
+        "|".join(stated).split("|")
+    )
+    for userinfo, real in (
+        ("u:ghp_xxxxxxxxxxxx", False),
+        ("u:ghp_xxxx$uperS3cret", True),
+        ("u:Asia$unrise9", True),
+        ("u:api_key_Horse9", True),
+    ):
+        assert rv._url_is_real(userinfo, True) is real, userinfo
+
+
 def test_every_type_the_finder_gives_has_a_name():
     assert {shape.type for shape in SHAPES} <= set(rv._CREDENTIAL_NAMES)
     assert rv._KEYED_TYPES | {"PRIVATE_KEY"} <= set(rv._CREDENTIAL_NAMES)

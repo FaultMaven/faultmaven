@@ -183,7 +183,7 @@ NAME_PATH = re.compile(
 #: (`token={token}&x=1`), and a SQL bind: a value of its own, and no secret.
 NAMED = re.compile(
     r"""(?<==)\{(?:[A-Za-z_.]++|[0-9]*+)\}(?=[\s,;)\]}"'`&/>]|$)"""
-    r"|\?(?=[ \t]++(?i:and|or|limit|order|group|returning)\b|[ \t]*+[,;)])"
+    r"|\?(?=[ \t]++(?i:and|or|limit|order|group|returning)\b|[ \t]*+[,;)](?:[\s,;)\"'?]|[A-Za-z_]++[ \t]*+=|$))"
 )
 #: A path of plain names: where a store keeps what a bare `secret` names
 #: (`secret=billing/db`).

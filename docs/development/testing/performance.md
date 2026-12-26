@@ -94,7 +94,7 @@ real-timing growth checks outside it carry the marker too
 `TestTheGrowthHelper`, the growth helper's self-tests), so one marker selects
 them all; the required jobs also `--ignore` the directory. Named to stay in
 the required jobs (#2090): by the owner's ruling, `test_runbook_regex_redos.py`,
-which pins the real ReDoS of #1395/#1405, and `test_secret_patterns_1980.py`;
+which pins the real ReDoS of #1395/#1405;
 by the plan, the revocation TTL tests in `test_revocation_store_contract.py`,
 which pin the deadline rule.
 `TestWorkflowWiring` evaluates both required jobs' `-m` expressions and

@@ -6,8 +6,8 @@ preview, but the thread ran on (8.6 s at 4.2 MB, measured for #2596), and
 native code holding the interpreter lock stalled the loop meanwhile. Under
 Principle 14 each extraction runs in a worker process (``worker_process``),
 killed and reaped at the deadline, which bounds ``extract`` alone: the wait for
-a slot has a bound of its own, and the start, the request with the extractor's
-``prepare`` (#3475) and the result have allowances inside the call's (#3236).
+a slot has a bound of its own, and the start, the request and the result
+have allowances inside the call's (#3236).
 
 The extractors here are classes in ``extraction_stubs``, which only the worker
 runs. Every worker is a real process, and the deadlines are short. The
@@ -338,9 +338,8 @@ async def test_a_failure_in_the_worker_is_kept_as_the_error(spawned, caplog):
 
 def _call_bound_of(monkeypatch, start: float) -> None:
     """Tier 1's call bound made ``start`` plus 0.3 s: the start's allowance,
-    0.1 s for each transfer and 0.1 s for the work, none for ``prepare``."""
+    0.1 s for each transfer and 0.1 s for the work."""
     monkeypatch.setattr(ps, "TIER1_START_SECONDS", start)
-    monkeypatch.setattr(ps, "TIER1_PREPARE_SECONDS", 0.0)
     monkeypatch.setattr(ps, "TIER1_TRANSFER_BASE_SECONDS", 0.1)
     monkeypatch.setattr(ps, "TIER1_TRANSFER_SECONDS_PER_MB", 0.0)
     monkeypatch.setattr(ps, "TIER1_TIMEOUT_SECONDS", 0.1)

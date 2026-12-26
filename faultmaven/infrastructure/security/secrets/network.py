@@ -1,8 +1,6 @@
 """Network identifiers (plan 7 §3, NW): internal IPv4 addresses and MAC
 addresses. Not credentials: the sanitizer redacts them too, and a grammar
-row does not score them. Copied from the old grammar
-(``secret_patterns.NETWORK_ADDRESS_PATTERNS``), which keeps its own until
-stage E.
+row does not score them.
 """
 
 from __future__ import annotations

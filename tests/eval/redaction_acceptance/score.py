@@ -1,6 +1,6 @@
 """Score an engine on the acceptance rows: rows, never characters.
 
-    python -m tests.eval.redaction_acceptance.score --engine main \\
+    python -m tests.eval.redaction_acceptance.score \\
         [--tiers issue,review,corpus,blind] [--local DIR] [--out results.jsonl]
 
 A grammar row passes when every secret character is covered, no clear
@@ -182,7 +182,7 @@ def summarise(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--engine", default="main")
+    ap.add_argument("--engine", default="secrets")
     ap.add_argument("--tiers", default=",".join(rowset.COMMITTED_TIERS))
     ap.add_argument("--local", type=pathlib.Path, help="directory of the local tiers")
     ap.add_argument("--out", type=pathlib.Path)

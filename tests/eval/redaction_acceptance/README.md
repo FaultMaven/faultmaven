@@ -1,12 +1,12 @@
 # Redaction acceptance set (plan 7, stage A)
 
-The rows and harness that judge a redaction engine: `main` today, and the
-single-pass engine plan 7 builds in stages B1–B5. Nothing here changes product
-code. The unit test `tests/unit/infrastructure/security/test_redaction_acceptance_set.py`
+The rows and harness that judge the secret finder
+(`faultmaven/infrastructure/security/secrets/`), or an engine meant to replace
+it. Nothing here changes product code. The unit test `tests/unit/infrastructure/security/test_redaction_acceptance_set.py`
 checks that the rows are well formed and safe to publish, and runs positive
 controls: an engine built to break the row scorer, six-style idempotency,
 atoms in key position, ownership invariance, cap stability, the step counter,
-the fail-closed floors and the differential's reasons, each made to fail. The
+and the fail-closed floors, each made to fail. The
 scores come from the commands below. Each exits non-zero when what it judges
 fails.
 
@@ -38,24 +38,22 @@ or its form showed it is no credential (PR #3521).
 ## Commands
 
 ```bash
-python -m tests.eval.redaction_acceptance.score --engine main \
+python -m tests.eval.redaction_acceptance.score \
     --tiers issue,review,corpus,blind,stored,turn,planted --local DIR   # rows + D8 floors
-python -m tests.eval.redaction_acceptance.properties --engine main --local DIR --excuse cap_stable  # the plan 7 properties, six styles; main has no cap
-python -m tests.eval.redaction_acceptance.bounds --engine main          # 205 hostile shapes grow linearly
+python -m tests.eval.redaction_acceptance.properties --local DIR  # the plan 7 properties, six styles
+python -m tests.eval.redaction_acceptance.bounds          # every hostile shape (`hostile.py`, its own) grows linearly
 python -m tests.eval.redaction_acceptance.timegate --engine secrets --local DIR   # median, p99, 1 MB, cost rows; paired with stage B6's finder, one verdict
-python -m tests.eval.redaction_acceptance.differential --candidate PATH # signed losses against main
 python -m tests.eval.redaction_acceptance.local_tiers --out DIR         # rebuild the local tiers
 ```
 
-An engine is `main`, a module name, or a `.py` path exposing
+An engine is `secrets` (the default), a module name, or a `.py` path exposing
 `find_secrets(text) -> [(start, end, type)]`. An engine with a whole-call cap
 also exposes `steps(text)` (the cap's counter, judged with time, never
 instead of it), `find_secrets_capped(text, cap)` or a `cap=` keyword (cap
 stability), and `reached_cap(text)` (no `large` text may reach it); it may
 expose its own `TOKEN_PREFIX_RE` and `SHAPE_PARTS`. Consumer rows (C1–C7) run
-each consumer's own entry point (`consumers.py`, `rows/consumer_checks.json`):
-all but C5 with `--engine secrets`, the finder they run on (C7 reads its header
-names), and C5 with `--engine main`, the grammar it keeps until stage E.
+each consumer's own entry point (`consumers.py`, `rows/consumer_checks.json`),
+which runs the finder: under another engine they are not scored.
 C3 has a scorer and no rows yet: its unit tests hold it. `wiring.md` lists the issues whose fix is
 wiring, with the test that covers each. Cost rows are judged by the time gate
 (each against the p99 rate), not by the row scorer.
@@ -67,10 +65,8 @@ worst case, a tier asked for that loaded no rows fails, and a fixed row left
 unscored for any reason but its kind keeps the fixed floor from holding.
 Tagged rows are out of every floor but idempotency, which covers every row.
 
-Fixed tiers: every untagged row passes, and a row that
-moves from pass to fail needs a signed reason in `differential_reasons.jsonl`
-(tagged rows included: a limit row `main` passes is a loss the owner signs, or a consensus the owner
-delegated, named as such in `signed`).
+Fixed tiers: every untagged row passes. A row changes its label only through
+`relabels.jsonl`, with the reason and who ruled it.
 Blind: ≥ 80% of positive rows fully redacted, ≤ 15% of negatives with any
 span, ≤ 5% of rows covering a clear value. Planted: ≥ 90% overall, every
 format ≥ 80%, 0 over-read. Idempotency: 0 failures in six styles. Time:

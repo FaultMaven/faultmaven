@@ -79,6 +79,7 @@ _MORE = re.compile(rf"\??\.{_WORD}(?:\??\.{_WORD})*+[!?]?+")
 STRING = re.compile(
     r"""(?P<p>[rbfuRBFU]{0,2}+)(?P<q>"(?:[^"\\\n]|\\.)*+"|'(?:[^'\\\n]|\\.)*+'|`[^`\n]*+`)"""
 )
+_MEMBER = re.compile(r"\??\.|::")
 _NUMBER = re.compile(r"-?[0-9][0-9_]*+(?:\.[0-9]++)?+(?![\w.])")
 _JOINS = re.compile(
     r"[ \t]*+(?:\|\||\?\?|&&)[ \t]*+|[ \t]++(?:or|and|if|else|\+|\?|:|==|!=)[ \t]++|(?<=[)\]\"'])\+(?=[\w\"'])"
@@ -234,7 +235,7 @@ def _term(
     if name is None:
         return None
     said = name.group(1)
-    parts = re.split(r"\??\.|::", said)
+    parts = _MEMBER.split(said)
     end, used = name.end(), 0
     if end < b and text[end] in "([":
         set_to = place.declared or text[at - 2 : at] == "= "

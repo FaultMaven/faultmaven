@@ -17,7 +17,6 @@ import pytest
 
 from tests.eval.redaction_acceptance import (
     bounds,
-    differential,
     floors,
     properties,
     rowset,
@@ -193,38 +192,6 @@ def test_ownership_invariance_is_caught():
     assert properties.ownership_redacted_neighbour(_engine(_keyed), cases) == []
 
 
-def test_the_differential_needs_a_signed_reason_for_every_loss(tmp_path):
-    rows = [_row("password=hunter2", ["hunter2"])]
-    out = differential.run(
-        _engine(_keyed, "main"), _engine(lambda t: [], "cand"), rows, []
-    )
-    assert out["unexplained_loss_rows"] == 1 and out["unexplained_regression_rows"] == 1
-    reasons = tmp_path / "r.jsonl"
-    reasons.write_text(
-        json.dumps(
-            dict(row="t", kind="loss", text="hunter2", reason="ruled", signed="owner")
-        )
-        + "\n"
-        + json.dumps(dict(row="t", kind="regression", reason="ruled", signed="owner"))
-        + "\n"
-    )
-    out = differential.run(
-        _engine(_keyed, "main"),
-        _engine(lambda t: [], "cand"),
-        rows,
-        differential.read_reasons(reasons),
-    )
-    assert out["passes"] and out["stale_reasons"] == []
-    reasons.write_text(
-        json.dumps(
-            dict(row="t", kind="loss", text="hunter2", reason="ruled", signed="")
-        )
-        + "\n"
-    )
-    with pytest.raises(ValueError):
-        differential.read_reasons(reasons)
-
-
 def test_the_floors_fail_closed_on_missing_measurements_and_absent_tiers():
     """A row the engine timed out on counts as the worst case, and a tier
     asked for that loaded nothing fails (stage-A review, finding 2)."""
@@ -260,16 +227,6 @@ def test_a_timed_out_or_raising_engine_fails_its_row():
 
     result = score.score_grammar(_engine(boom), _row("password=hunter2", ["hunter2"]))
     assert result["ok"] is False and result["leaked"] and result["any_span"]
-
-
-def test_a_reason_cannot_excuse_every_row():
-    with pytest.raises(ValueError):
-        differential.Reason("*", "loss", "x", "owner", "hunter2")
-    with pytest.raises(ValueError):
-        differential.Reason("C-1980-*", "loss", "x", "owner")
-    assert differential.Reason("C-1980-*", "loss", "x", "owner", "hunter2").covers(
-        "C-1980-7", "loss", "hunter2"
-    )
 
 
 def test_cap_stability_is_judged_for_an_engine_that_takes_a_cap():

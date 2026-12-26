@@ -649,7 +649,6 @@
   "tests/unit/infrastructure/security/test_case_redaction_one_context_1956.py": 0.009859,
   "tests/unit/infrastructure/security/test_model_boundary_redaction.py": 0.5401,
   "tests/unit/infrastructure/security/test_model_text_1998.py": 0.03551,
-  "tests/unit/infrastructure/security/test_secret_patterns_1980.py": 0.03971,
   "tests/unit/infrastructure/shims/test_metrics.py": 0.009668,
   "tests/unit/infrastructure/shims/test_observability.py": 0.008668,
   "tests/unit/infrastructure/shims/test_security.py": 0.03346,

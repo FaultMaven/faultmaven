@@ -4,7 +4,7 @@ The config extractor's secret redaction is always-on, but every route that
 stored the upload in place of its extract skipped it: the unparsed route, the
 timeout, busy and error fallbacks, and the small-file passthrough. Each now
 stores the upload through ``kept_upload`` when the extractor declares
-``REDACTS_SECRETS``: every span the shared grammar finds in the text kept is
+``REDACTS_SECRETS``: every span the secret finder finds in the text kept is
 ``[REDACTED]``, the rest as uploaded. A non-declaring extractor's routes are
 byte-identical to ``main`` at ``068799b8a``: the oracle digests below were
 captured by running these drivers there.
@@ -633,16 +633,17 @@ class TestTheCut:
         assert stored == ("x " * 95 + "token=[REDACTED]")[:200]
 
 
-async def test_the_unparsed_reason_is_redacted(monkeypatch):
-    """A repeated key quotes the key in the reason: here, a token."""
-    content = f"{TOKEN}: 1\nother: 2\n{TOKEN}: 3\n"
+async def test_no_unparsed_reason_quotes_a_secret(monkeypatch):
+    """A repeated key is quoted in the reason; a token used as a key is a key of
+    its own each time, so the reason names the other one."""
+    content = f"{TOKEN}: 1\nother: 2\n{TOKEN}: 3\nother: 4\n"
 
     extraction = await _route(
         "unparsed", StructuredConfigExtractor(), content, monkeypatch
     )
 
-    assert "[REDACTED]" in extraction.metadata["unparsed"]
-    assert TOKEN[:8] not in json.dumps(extraction.metadata)
+    assert "'other' repeats" in extraction.metadata["unparsed"]
+    assert TOKEN[:8] not in json.dumps(extraction.metadata) + extraction.content
 
 
 @pytest.mark.parametrize("route", ["unparsed", "timeout", "busy", "error"])

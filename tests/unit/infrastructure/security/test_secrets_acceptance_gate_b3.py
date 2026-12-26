@@ -170,8 +170,8 @@ def test_every_tagged_gate_row_names_its_limit():
 
 #: Rows that passed at B2 and are tagged now, by id: four tagged before B3
 #: (the R13 limits and rc4-1), and those of B3 (R2 costs a structure reader is
-#: the first to expose, each with a signed reason in
-#: `differential_reasons.jsonl`).
+#: the first to expose, each ruled in
+#: `relabels.jsonl`).
 TAGGED_SINCE_B2 = {
     "3231-23",
     "3231-24",

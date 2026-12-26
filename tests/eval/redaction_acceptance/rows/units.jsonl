@@ -229,6 +229,22 @@
 {"kind": "value", "row": "b6-lim-11", "key": "password", "value": "String", "query": false, "secret": true, "tag": "B6 part 2: a password that is the name of a type reads as one"}
 {"kind": "value", "row": "d-said-11", "key": "Kennwort", "value": "Zinnkrug&Hafer8", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "d-half-1", "key": "unseal_key", "value": "9sXkQ2v8LmT4pRw7Zb1Nc6Yd3Hf5Jg0A", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-glue-1", "key": "DB_PASSWORD", "value": "Hunter2x9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-glue-3", "key": "PASSWORD", "value": "Hunter2x9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-glue-4", "key": "PWD", "value": "Hunter2x9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-glue-5", "key": "password", "value": "Hunter2x9", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-var-1", "key": "PROD_REDISCLI_AUTH", "value": "Zx9kQ2w8Lm", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-var-2", "key": "PROD_REDIS_AUTH", "value": "Zx9kQ2w8Lm", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-var-3", "key": "PROD_CONSUL_HTTP_AUTH", "value": "Zx9kQ2w8Lm", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-var-4", "key": "PROD_NOMAD_HTTP_AUTH", "value": "Zx9kQ2w8Lm", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-long-3", "key": "token", "value": "Yz9kQ2mm", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-bind-2", "key": "password", "value": "?Zx9kQ2w8Lm", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-lim-2", "key": "password", "value": "Zx9kQ2w8Lm", "query": false, "secret": true, "tag": "E: a lone CR as a line end"}
+{"kind": "value", "row": "e-lim-3", "key": "password", "value": "ab", "query": false, "secret": true, "tag": "E: one short key alone after a password"}
+{"kind": "value", "row": "e-glue-6", "key": "S3_SECRET_KEY", "value": "Zx9kQ2w8LmQ7", "query": false, "secret": true, "tag": null}
+{"kind": "value", "row": "e-shape-1", "key": "host", "value": "db", "query": false, "secret": false, "tag": null}
+{"kind": "value", "row": "e-lim-9", "key": "session", "value": "q8Zr2kLmN9pQ3sT6uVwXyZaBcDeFgHiJ", "query": false, "secret": true, "tag": "E: a random value under a key that names no secret"}
+{"kind": "value", "row": "e-glue-7", "key": "DB_PASSWORD", "value": "Zx9kQ2w8Lm", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-12", "key": "password", "value": "{{ .Values.a }}-{{ .Values.b }}", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-20", "key": "password", "value": "set in vault, not here", "query": false, "secret": true, "tag": null}
 {"kind": "value", "row": "C-corpus-38", "key": "db_password", "value": "fake-db-pass-41", "query": false, "secret": true, "tag": null}

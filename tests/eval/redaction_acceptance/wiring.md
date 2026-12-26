@@ -29,7 +29,5 @@ These rows in `rows/issue.jsonl` and `rows/review.jsonl` have an empty
 - `1340-4` (C7): a known secret logged through a real log call, both a
   structlog-native record and a foreign stdlib record, is absent from the
   emitted record, and the processor never drops the line on error.
-- `3293-43` (C6): one pattern-stated token prefix is read in every slot, and
-  `_URL_TOKEN_PREFIX_RE` is retired.
-- `pr3499-r1-5-1` (C5, `process`): `read_units` charges the three readings.
-  The owner ruled this needs no change.
+- `pr3499-r1-5-1` (C5, `process`): `read_units`, which went with the pattern
+  grammar.

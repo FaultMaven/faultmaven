@@ -210,12 +210,7 @@ not routine hygiene.
 Values of **dict keys that name a secret** (`password`, `api_key`,
 `auth_token`, …) are fully redacted to a fixed `[TYPE_REDACTED]` marker instead
 — the value is discarded, not pseudonymized, because it should never be
-recoverable. A key names a secret when one of its word tokens is a secret
-word (`monkey` and `tokenizer` hold none), or when it ends in a secret word,
-glued or not, and a suffix, as the shared grammar reads a key (`password2`,
-`db_password_old`, `api_key2`; the rule is stated in
-[case-scoped-pii-redaction.md](case-scoped-pii-redaction.md), #3201), and so
-do the config extractor's own words (`credentials`, `private_key2`). A path
-under a key only `pwd`'s suffix rule reads is kept, as the grammar keeps it
-(`OLDPWD=/home/app`); a key holding the word `pwd` (`PWD`, `DB_PWD`), or one
-another word reads (`OLDPWD_PASSWORD2`), is redacted whatever its value.
+recoverable. Which keys name a secret, and which values under one are a
+secret's, is the finder's own rule
+([case-scoped-pii-redaction.md](case-scoped-pii-redaction.md#datasanitizer-detection-pipeline),
+"Dictionary keys").

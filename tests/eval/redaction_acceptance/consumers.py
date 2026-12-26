@@ -20,9 +20,8 @@ whose ``expect`` and labels disagree carries ``needs_label`` there and scores
 ``None``. ``cost`` rows are the time gate's; ``wiring`` and ``process`` rows
 name the test that pins them.
 
-The consumers are the checked-out tree's, and each runs one engine: ``FINDER``
-names those on the single-pass finder (``secrets``), the rest run ``main``'s
-grammar. A consumer's rows score ``None`` under any engine but its own.
+The consumers are the checked-out tree's, and run its finder: a consumer's rows
+score ``None`` under any engine but ``secrets``.
 """
 
 from __future__ import annotations
@@ -43,8 +42,6 @@ REPO = pathlib.Path(__file__).resolve().parents[3]
 FRAGMENT = 12
 #: Kinds whose behaviour is not a property of the row's text.
 UNSCORED_KINDS = frozenset({"wiring", "process"})
-#: The consumers on the single-pass finder (the log renderer: on its vocabulary).
-FINDER = frozenset({"C1", "C2", "C3", "C4", "C6", "C7"})
 #: Check keys this module reads; any other key in the file is an error.
 KNOWN_CHECKS = frozenset(
     {
@@ -72,7 +69,6 @@ KNOWN_CHECKS = frozenset(
         "warning_lacks",
         "total_redacted",
         "secrets_redacted",
-        "budget_not_reached",
     }
 )
 
@@ -468,7 +464,6 @@ def _c5_stored(text: str) -> tuple[str, dict[str, Any], str | None]:
     )
 
     extractor = StructuredConfigExtractor()
-    extractor.prepare()
     try:
         result = extractor.extract(text)
     except Exception as exc:  # the worker reports it; the dispatch falls back
@@ -520,8 +515,6 @@ def _c5(row: rowset.Row, check: dict[str, Any]) -> Result:
     file_meta = (
         json.loads(meta.get("extract_result_json") or "{}").get("file_meta") or {}
     )
-    if check.get("budget_not_reached") and file_meta.get("read_budget_reached"):
-        why.append("read_budget_reached")  # checked only where the flag exists
     want = check.get("secrets_redacted")
     if want is not None and file_meta.get("secrets_redacted") != want:
         why.append(f"secrets_redacted {file_meta.get('secrets_redacted')}, not {want}")
@@ -642,9 +635,8 @@ RUNNERS: dict[str, Callable[[rowset.Row, dict[str, Any]], Result]] = {
 
 def score(row: rowset.Row, engine: Any) -> Result:
     check = checks().get(row.id, {})
-    runs = "secrets" if row.consumer in FINDER else "main"
-    if (name := getattr(engine, "name", "main")) != runs:
-        return dict(ok=None, why=f"{row.consumer} runs {runs}, not {name}")
+    if engine.name != "secrets":
+        return dict(ok=None, why=f"{row.consumer} runs the finder, not {engine.name}")
     if "needs_label" in check:
         # Scored by the labels for information only, never counted.
         result = RUNNERS[row.consumer](row, check) if row.text else {}
