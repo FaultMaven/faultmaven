@@ -456,8 +456,8 @@ confined to the operator's enterprise.
 | GET | `/api/v1/admin/users/{id}` | User detail | `platform_admin`; 404 if out of enterprise |
 | POST | `/api/v1/admin/users/{id}/deactivate` | Deactivate an account | `platform_admin`; 404 if out of enterprise |
 | POST | `/api/v1/admin/users/{id}/activate` | Reactivate an account | `platform_admin`; 404 if out of enterprise |
-| POST | `/api/v1/admin/users/{id}/roles` | Assign an org-scoped role | `platform_admin`; 404 if out of enterprise |
-| DELETE | `/api/v1/admin/users/{id}/roles/{role}` | Remove an org-scoped role | `platform_admin`; 404 if out of enterprise |
+| POST | `/api/v1/admin/users/{id}/roles` | Assign an org-scoped role | `platform_admin`; 404 if out of enterprise; 409 `ACCOUNT_CHANGED` if the account's roles or enterprise changed meanwhile |
+| DELETE | `/api/v1/admin/users/{id}/roles/{role}` | Remove an org-scoped role | `platform_admin`; 404 if out of enterprise; 409 `ACCOUNT_CHANGED` if the account's roles or enterprise changed meanwhile |
 | GET | `/api/v1/auth/users` | List the operator's enterprise's accounts | `platform_admin`, own enterprise only |
 | POST | `/api/v1/auth/users/{id}/revoke-tokens` | Revoke every token for a user | `platform_admin`; 404 if out of enterprise |
 | DELETE | `/api/v1/auth/users/{username}` | Delete an account | `platform_admin`; 404 if out of enterprise; 409 `ACCOUNT_OWNS_CASES` if the account created cases (move them with `fm-reassign-cases` first) |

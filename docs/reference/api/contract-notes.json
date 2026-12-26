@@ -1,6 +1,12 @@
 {
-  "contractVersion": "18.4.0",
+  "contractVersion": "18.5.0",
   "entries": [
+    {
+      "body": "On `POST` and `DELETE` under `/admin/users/{user_id}/roles`.\nNothing was saved and no token was revoked: reload the user and try again. The\nearlier change used to be undone without a word. The code is the `x-error-code`;\nthe `POST`'s other 409, a role already held, has none and keeps its body. The\nstatus is new on the `DELETE`.",
+      "level": "MINOR",
+      "title": "A role change made while the account's roles or enterprise changed is refused with a 409 `ACCOUNT_CHANGED` (#3551).",
+      "version": "18.5.0"
+    },
     {
       "body": "On `POST /admin/users/{user_id}/deactivate`, `POST` and `DELETE` on\n`/admin/users/{user_id}/roles`, and `POST /auth/users/{user_id}/revoke-tokens`.\nThe status is the one sent before; the code and the sentence are new, and there\nis no `Retry-After`. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a\nsession started shortly before or during the request may still be active.\n`REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's\nexisting tokens as valid until they expire. With either code the first three\nroutes saved their change, so a client offers the revoke-tokens route, never a\nrepeat. A 500 with no code is unchanged.",
       "level": "MINOR",

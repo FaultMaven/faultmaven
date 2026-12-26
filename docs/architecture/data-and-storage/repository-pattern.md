@@ -155,8 +155,8 @@ signature, so call sites are otherwise identical:
 ```python
 from faultmaven.infrastructure.persistence.db_compat import dialect_insert
 
-stmt = dialect_insert(session, UserModel).values(**values)
-stmt = stmt.on_conflict_do_update(index_elements=["user_id"], set_={...})
+stmt = dialect_insert(session, ConfigOverrideModel).values(**values)
+stmt = stmt.on_conflict_do_update(index_elements=["key"], set_={...})
 await session.execute(stmt)
 ```
 
@@ -632,6 +632,19 @@ except StaleCaseException as e:
 
 - Per-entity OCC on `evidence`, `hypotheses`, `solutions` (each aggregate gets its own `version`). Today those tables are sub-collections of Case; a future DDD carve-up would make them stand-alone aggregates with their own concurrency guarantees — background tasks could then lock individual Evidence rows without contending on `cases.version`.
 - Explicit `CaseMessages` event-stream semantics (no OCC needed — already append-only at the domain level).
+
+---
+
+### 4.1.3 How an account row is written
+
+A `users` row has several independent writers: a sign-in, a deactivation, a role change, a password reset, an operator command. Each holds a copy while it does other work, so a save must not carry the rest of that copy back (#3551). `PostgreSQLUserRepository.save` is the one mechanism, and `update` adds the email and username uniqueness checks in front of it.
+
+- **What is written.** A `User` read from the database remembers the column values it was read with, and a save is one `UPDATE` of the columns that differ from those, plus `updated_at`. Columns that state one fact are written together: `is_active` with `deleted_at`, and `email` with `is_email_verified` and `email_verified_at`. A `User` built by hand is inserted; a save never re-creates a deleted account.
+- **What is compared.** A new role list or enterprise is computed from the old one. When `dev_roles` or `enterprise_id` is written, the `UPDATE` requires the row to hold the value that was read, or already the new one, so two replicas granting the same roles both succeed. Roles are compared as the stored text, null-safe, so an account whose value is NULL or malformed can still be given roles.
+- **What is not compared.** Every other column is set to an absolute value, and the last writer wins on that column alone, the password hash included. There is no version column: a deactivation, or a password reset whose one-time token is already spent, would then fail over an unrelated change.
+- **What a caller gets.** The `User` it passed, refreshed from the stored row, so it can be saved again and answered from. `ConflictError` (409 `ACCOUNT_CHANGED` on the role routes) when a compared column moved, `NotFoundError` when the account is gone; either way nothing was written.
+
+`DatabaseUserStore.update_user` follows the same rule: a `DevUser` keeps the `User` it was read as (an attribute, not a dataclass field, so nothing that serialises by fields sees it), and only the fields its caller changed are applied to it. `touch_last_login` stamps one column without reading the row. The in-memory repository, a test seam, stores the whole object.
 
 ---
 

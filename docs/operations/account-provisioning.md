@@ -401,6 +401,8 @@ so historical cases stay attached, and corrects both `account_kind` and
 `service_channel` if either is wrong (ADR-017 D6). Both, because the channel is
 what decides the derived `cases.source`: an account with the right kind and a
 NULL channel opens cases stamped `copilot`, and `cases.source` is immutable.
+Under `TENANT_PROVIDER=multi` it is refused for an account that belongs to another
+enterprise than the one named: use one username per enterprise.
 
 ---
 

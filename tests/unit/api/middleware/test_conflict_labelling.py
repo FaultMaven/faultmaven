@@ -65,7 +65,8 @@ UNLABELLED_BY_DESIGN = {
         "A domain `ConflictError` whose raiser named no `error_code`. The "
         "handler's labelled branch carries the code when one is named (a "
         "terminal case: CASE_TERMINAL; a case's lost version race: "
-        "CASE_VERSION_CONFLICT); the rest are told apart by `conflict_reason` "
+        "CASE_VERSION_CONFLICT; an account changed since it was read: "
+        "ACCOUNT_CHANGED); the rest are told apart by `conflict_reason` "
         "in the body. None is raised on the turn route, which answers an "
         "exception it does not map with a 500."
     ),
@@ -75,8 +76,12 @@ UNLABELLED_BY_DESIGN = {
     ): "Registration's only 409 (the username is taken); not a case route.",
     (
         "faultmaven/api/routes/admin.py",
-        "assign_role",
-    ): "Role assignment's only 409 (the role is already held); not a case route.",
+        "_role_conflict",
+    ): (
+        "The role routes' conflict that names no code: the role is already held. "
+        "The labelled branch carries the code when one is named (the account "
+        "changed meanwhile: ACCOUNT_CHANGED); not case routes."
+    ),
     (
         "faultmaven/api/routes/admin.py",
         "deactivate_user",

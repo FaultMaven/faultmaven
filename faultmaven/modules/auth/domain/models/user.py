@@ -67,9 +67,7 @@ class User:
 
     # NOTE: there is deliberately no update_last_login helper here. Login
     # stamps go through UserRepository.touch_last_login (a targeted UPDATE),
-    # because a read-modify-write of this object racing an admin action can
-    # revert it (#1127 review). A helper on this model had zero callers and
-    # advertised exactly that unsafe shape.
+    # which needs no copy of the account (#1127 review).
 
     def deactivate(self) -> None:
         """Deactivate user account (soft delete)."""
