@@ -340,7 +340,9 @@ class WorkOSIdentityProvider(ISSOIdentityProvider, ISSOTenantRetirementProvider)
                 memberships_deleted=0,
                 organization_deleted=False,
             )
-        deleted = self._delete_organization(provider_org_id)
+        deleted = self._delete_organization(
+            provider_org_id, memberships_deleted=memberships_deleted
+        )
         return RetiredIdPOrganization(
             organization_absent=not deleted,
             memberships_deleted=memberships_deleted,
@@ -397,12 +399,15 @@ class WorkOSIdentityProvider(ISSOIdentityProvider, ISSOTenantRetirementProvider)
                     error=type(exc).__name__,
                 )
                 raise SSOProvisioningError(
-                    "Personal organization membership could not be removed"
+                    "Personal organization membership could not be removed",
+                    memberships_deleted=deleted,
                 ) from exc
             deleted += 1
         return deleted, False
 
-    def _delete_organization(self, organization_id: str) -> bool:
+    def _delete_organization(
+        self, organization_id: str, *, memberships_deleted: int
+    ) -> bool:
         """True when this call deleted it; False when it was already gone."""
         from workos import NotFoundError
 
@@ -415,7 +420,8 @@ class WorkOSIdentityProvider(ISSOIdentityProvider, ISSOTenantRetirementProvider)
                 "workos_personal_org_delete_failed", error=type(exc).__name__
             )
             raise SSOProvisioningError(
-                "Personal organization could not be removed"
+                "Personal organization could not be removed",
+                memberships_deleted=memberships_deleted,
             ) from exc
         return True
 

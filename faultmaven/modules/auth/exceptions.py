@@ -55,7 +55,13 @@ class SSOProvisioningError(AuthException):
     Carries no provider-specific detail, for the same no-error-oracle reason.
     The login refuses; the next attempt can complete from where this one stopped
     because the IdP-side work is keyed on a deterministic external id.
+
+    ``memberships_deleted`` is how many a teardown removed before it failed.
     """
+
+    def __init__(self, message: str, *, memberships_deleted: int = 0):
+        self.memberships_deleted = memberships_deleted
+        super().__init__(message)
 
 
 class TokenError(AuthException):

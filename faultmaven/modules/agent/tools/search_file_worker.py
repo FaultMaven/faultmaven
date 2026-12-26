@@ -87,14 +87,15 @@ def _matched_lines(
     content: str, found: Callable[[str], Any], cap: int
 ) -> Tuple[List[Dict[str, Any]], int]:
     """The first ``cap`` lines ``found`` answers for, as
-    ``{"line": N, "content": "..."}``, and how many there are."""
+    ``{"line": N, "content": "N: ..."}``, numbered here so the API process
+    copies no line, and how many there are."""
     kept: List[Dict[str, Any]] = []
     total = 0
     for i, line in enumerate(_lines(content)):
         if found(line) is not None:
             total += 1
             if len(kept) < cap:
-                kept.append({"line": i + 1, "content": line})
+                kept.append({"line": i + 1, "content": f"{i + 1}: {line}"})
     return kept, total
 
 
@@ -213,11 +214,11 @@ def _fill_excerpts(content: str, windows: List[Dict[str, Any]]) -> None:
 def regex_lines(
     content: str, pattern: str, cap: int
 ) -> Tuple[List[Dict[str, Any]], int]:
-    """The first ``cap`` matched lines, as ``{"line": N, "content": "..."}``,
+    """The first ``cap`` matched lines, as ``_matched_lines`` gives them,
     and how many lines match."""
     regex = _compile(pattern)
     if isinstance(regex, str):
-        return [{"line": 0, "content": f"Invalid regex: {regex}"}], 1
+        return [{"line": 0, "content": f"0: Invalid regex: {regex}"}], 1
     return _matched_lines(content, regex.search, cap)
 
 

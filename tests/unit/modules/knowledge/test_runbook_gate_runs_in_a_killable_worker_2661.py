@@ -531,7 +531,7 @@ _GATE_ROUTES = [
 
 
 def _refuse_with(monkeypatch, refusal) -> None:
-    async def refuse(checks, principal, slot_wait=None):
+    def refuse(checks, principal, slot_wait=None):
         assert principal == USER
         raise refusal()
 
@@ -741,9 +741,9 @@ async def test_an_uploaded_draft_is_stored_with_its_score_and_read_without_a_che
     checks: list[str] = []
     real_run = runbook_gate._run
 
-    async def counted(check, *args, **kwargs):
+    def counted(check, *args, **kwargs):
         checks.append(check)
-        return await real_run(check, *args, **kwargs)
+        return real_run(check, *args, **kwargs)
 
     monkeypatch.setattr(runbook_gate, "_run", counted)
 
@@ -853,7 +853,7 @@ async def test_an_ingest_no_user_asked_for_checks_as_the_system(monkeypatch):
     key, and still runs."""
     principals: list[str] = []
 
-    async def run(checks, principal, slot_wait=None):
+    def run(checks, principal, slot_wait=None):
         principals.append(principal)
         raise GateBusy()
 
@@ -1143,9 +1143,9 @@ async def test_every_gate_check_runs_under_the_callers_principal(
     seen: list[tuple[list[str], str]] = []
     real_run = runbook_gate._run
 
-    async def run(checks, principal, slot_wait=None):
+    def run(checks, principal, slot_wait=None):
         seen.append(([name for name, _ in checks], principal))
-        return await real_run(checks, principal, slot_wait)
+        return real_run(checks, principal, slot_wait)
 
     monkeypatch.setattr(runbook_gate, "_run", run)
     from faultmaven.utils import runbook_id

@@ -890,11 +890,15 @@ class ContainerMemoryStatus(BaseModel):
     serving_processes: int = Field(description="WORKERS, or 1 under RELOAD.")
     upload_limit_mb: int = Field(description="MAX_UPLOAD_SIZE_MB.")
     tier1_slots: int = Field(description="Evidence Tier 1's slots in force.")
-    unbounded_terms: List[Literal["api", "supervisor", "encode_buffers"]] = Field(
+    unbounded_terms: List[
+        Literal["api", "supervisor", "encode_buffers", "held_answers"]
+    ] = Field(
         description=(
             "Terms no constant bounds: 'api', each serving process's resident "
             "memory; 'supervisor', uvicorn's, above one serving process or under "
-            "RELOAD; 'encode_buffers', an encode's texts in and output."
+            "RELOAD; 'encode_buffers', an encode's texts in and output; "
+            "'held_answers', what each request keeps of a worker's answer once "
+            "its slot is free, bounded by the requests at once, not the slots."
         )
     )
     memory_max_bytes: Optional[int] = Field(

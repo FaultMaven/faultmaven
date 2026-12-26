@@ -454,8 +454,8 @@ def _c4(row: rowset.Row, check: dict[str, Any]) -> Result:
 def _c5_stored(text: str) -> tuple[str, dict[str, Any], str | None]:
     """What the extraction dispatch stores for a config upload: the
     extractor's result through the dispatch's own steps after the worker
-    (``_keep_unparsed_content``, ``_redacted_passthrough`` on a failure,
-    ``_cap_stored_extract``), the worker's process boundary removed (its
+    (``_read_answer``, ``_keep_unparsed_content``, ``_redacted_passthrough`` on
+    a failure, ``_cap_stored_extract``), the worker's process boundary removed (its
     work is ``extract(content)``; a fresh process per row costs ~2 s). The
     third item is the exception ``extract`` raised, if any."""
     from faultmaven.modules.preprocessing import preprocessing_service as ps
@@ -477,17 +477,13 @@ def _c5_stored(text: str) -> tuple[str, dict[str, Any], str | None]:
         )
     else:
         raised = None
-        extraction = ps._keep_unparsed_content(
-            ps.ExtractionResult(
-                method=extractor.strategy_name,
-                content=result.file_extract,
-                metadata={"extract_result_json": result.to_json()},
-            ),
-            text,
-            "upload.txt",
-            type(extractor).__name__,
-            True,
+        extraction = ps._read_answer(
+            extractor.strategy_name, result.to_json(), result.file_extract, text, None
         )
+        if isinstance(extraction, ps._UnparsedAnswer):
+            extraction = ps._keep_unparsed_content(
+                extraction, text, "upload.txt", type(extractor).__name__, True
+            )
     capped = ps._cap_stored_extract(extraction)
     payload = capped.metadata.get("extract_result_json")
     stored = json.loads(payload)["file_extract"] if payload else capped.content

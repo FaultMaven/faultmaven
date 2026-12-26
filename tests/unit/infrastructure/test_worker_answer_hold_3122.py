@@ -26,12 +26,14 @@ import sys
 import threading
 import tracemalloc
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import suppress
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator, List, Tuple
 
 import pytest
 
 from faultmaven.infrastructure import embedding_guard, worker_process
+from faultmaven.models.api import DataType
 from faultmaven.modules.agent.tools import search_file_tool, search_file_worker
 from faultmaven.modules.knowledge.domain.services import (
     document_preprocessor,
@@ -146,7 +148,7 @@ def _gate(text: str) -> bytes:
 
 
 def _tier1(text: str) -> bytes:
-    result = ExtractResult(file_extract="f", search_map=text, file_meta={"lines": 1})
+    result = ExtractResult("METRICS ANALYSIS SUMMARY", text, {"lines": 1})
     return _phased(extraction_worker._parts(result))
 
 
@@ -160,6 +162,20 @@ def _preparation(text: str) -> bytes:
         "triage_sample": "t",
     }
     return _frame({"result": result})
+
+
+def _tier1_extract(text: str) -> bytes:
+    # The ``file_extract``, which both parts carry, as the metrics check reads it.
+    result = ExtractResult(f"METRICS ANALYSIS SUMMARY\n{text}", None, {"lines": 1})
+    return _phased(extraction_worker._parts(result))
+
+
+def _read_tier1(parts: List[str]) -> Any:
+    # A lone surrogate is refused where the extract's UTF-8 is measured, last.
+    with suppress(UnicodeEncodeError):
+        return preprocessing_service._read_answer(
+            "direct", *parts, "x" * 50, DataType.METRICS_AND_PERFORMANCE
+        )
 
 
 CALLERS = {
@@ -194,7 +210,15 @@ CALLERS = {
         _tier1,
         worker_process._parts,
         _PHASES,
-        lambda parts: ExtractResult.from_json(parts[0]),
+        _read_tier1,
+    ),
+    "tier1_extract": (
+        preprocessing_service.TIER1_ANSWER_HOLD,
+        preprocessing_service.tier1_limits(1)[2],
+        _tier1_extract,
+        worker_process._parts,
+        _PHASES,
+        _read_tier1,
     ),
     "preparation": (
         document_preprocessor.PREPARATION_ANSWER_HOLD,
