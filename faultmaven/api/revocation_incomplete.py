@@ -18,19 +18,20 @@ from faultmaven.modules.auth.exceptions import (
 
 logger = logging.getLogger(__name__)
 
-#: ``x-error-code`` when a watermark is in force: earlier tokens are refused.
+#: ``x-error-code`` when a watermark is in force: earlier tokens are refused,
+#: but one minted shortly before or during the request may survive.
 REVOCATION_UNCONFIRMED = "REVOCATION_UNCONFIRMED"
-#: ``x-error-code`` when none is known to be in force.
+#: ``x-error-code`` when none is known: every existing token may be valid.
 REVOCATION_NOT_IN_FORCE = "REVOCATION_NOT_IN_FORCE"
 
 REVOCATION_INCOMPLETE_RESPONSES: Dict[int | str, Dict[str, Any]] = {
     500: {
         "description": (
             "With `x-error-code`, the token revocation did not finish. "
-            f"`{REVOCATION_UNCONFIRMED}`: tokens issued before the request are "
-            "refused, but a session started in the same moment may still be "
+            f"`{REVOCATION_UNCONFIRMED}`: earlier tokens are refused, but a "
+            "session started shortly before or during the request may still be "
             f"active. `{REVOCATION_NOT_IN_FORCE}`: no revocation was confirmed; "
-            "treat existing access tokens as valid until they expire. With "
+            "treat the user's existing tokens as valid until they expire. With "
             "either code a role change or deactivation was saved: do not repeat "
             "it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, "
             "which is safe to repeat. Without a code, the answer says nothing "
@@ -49,8 +50,8 @@ REVOCATION_INCOMPLETE_RESPONSES: Dict[int | str, Dict[str, Any]] = {
 }
 
 _REFUSED = (
-    "before this request are refused. A session started in the same moment as "
-    "this request may still be active."
+    "are refused, but a session started shortly before or during this request "
+    "may still be active."
 )
 
 
@@ -70,7 +71,7 @@ def revocation_incomplete(
         exc_info=exc,
     )
     if saved:
-        in_force = f"{saved} Tokens issued {_REFUSED}"
+        in_force = f"{saved} Tokens issued earlier {_REFUSED}"
         none_known = f"{saved} {none_known}"
         remedy = (
             "Do not repeat this request. To finish, revoke the user's tokens with "
@@ -79,7 +80,7 @@ def revocation_incomplete(
             "change."
         )
     else:
-        in_force = f"Tokens issued to '{user_id}' {_REFUSED}"
+        in_force = f"Tokens issued earlier to '{user_id}' {_REFUSED}"
         none_known = (
             f"No revocation was confirmed for '{user_id}': treat that account's "
             "existing tokens as valid until they expire."

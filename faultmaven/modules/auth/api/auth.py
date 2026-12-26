@@ -1724,8 +1724,8 @@ async def revoke_user_tokens(
     request path and both token generators then reject every token for this
     user issued at or before that instant (#769). A store write failure is a
     500 — an admin must never get a revocation confirmation while the user's
-    tokens keep authenticating. Its `x-error-code` says whether earlier tokens
-    are refused.
+    tokens keep authenticating. Its `x-error-code` says whether a revocation
+    is known to be in force.
 
     Unknown ``user_id`` is a 404 rather than a vacuous success. The watermark
     write would succeed for any string, so an admin who pastes a username (or

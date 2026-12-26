@@ -40,8 +40,8 @@ IN_FORCE, NONE_KNOWN = "REVOCATION_UNCONFIRMED", "REVOCATION_NOT_IN_FORCE"
 MODES = {"first-write": NONE_KNOWN, "stamp": IN_FORCE, "late": IN_FORCE}
 
 REFUSED = (
-    "before this request are refused. A session started in the same moment as "
-    "this request may still be active."
+    "are refused, but a session started shortly before or during this request "
+    "may still be active."
 )
 ROLE_UNCONFIRMED = (
     "The user's sessions were not confirmed signed out: an access token already "
@@ -70,7 +70,7 @@ ROUTES = {
         f"/api/v1/admin/users/{TARGET}/roles",
         {"role": "admin"},
         {
-            IN_FORCE: f"{ASSIGNED} Tokens issued {REFUSED} {FINISH}",
+            IN_FORCE: f"{ASSIGNED} Tokens issued earlier {REFUSED} {FINISH}",
             NONE_KNOWN: f"{ASSIGNED} {ROLE_UNCONFIRMED} {FINISH}",
         },
         409,
@@ -80,7 +80,7 @@ ROUTES = {
         f"/api/v1/admin/users/{TARGET}/roles/member",
         None,
         {
-            IN_FORCE: f"{REMOVED} Tokens issued {REFUSED} {FINISH}",
+            IN_FORCE: f"{REMOVED} Tokens issued earlier {REFUSED} {FINISH}",
             NONE_KNOWN: f"{REMOVED} {ROLE_UNCONFIRMED} {FINISH}",
         },
         404,
@@ -90,7 +90,7 @@ ROUTES = {
         f"/api/v1/admin/users/{TARGET}/deactivate",
         None,
         {
-            IN_FORCE: f"{DEACTIVATED} Tokens issued {REFUSED} {FINISH}",
+            IN_FORCE: f"{DEACTIVATED} Tokens issued earlier {REFUSED} {FINISH}",
             NONE_KNOWN: (
                 f"{DEACTIVATED} Signing out the user's existing sessions could "
                 "not be confirmed: treat their access tokens as valid until they "
@@ -104,7 +104,7 @@ ROUTES = {
         f"/api/v1/auth/users/{TARGET}/revoke-tokens",
         None,
         {
-            IN_FORCE: f"Tokens issued to 'target-1' {REFUSED} {AGAIN}",
+            IN_FORCE: f"Tokens issued earlier to 'target-1' {REFUSED} {AGAIN}",
             NONE_KNOWN: (
                 "No revocation was confirmed for 'target-1': treat that account's "
                 f"existing tokens as valid until they expire. {AGAIN}"

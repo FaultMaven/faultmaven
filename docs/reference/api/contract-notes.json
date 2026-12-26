@@ -2,7 +2,7 @@
   "contractVersion": "18.3.0",
   "entries": [
     {
-      "body": "On `POST /admin/users/{user_id}/deactivate`, `POST` and `DELETE` on\n`/admin/users/{user_id}/roles`, and `POST /auth/users/{user_id}/revoke-tokens`.\nThe status is the one sent before; the code and the sentence are new, and there\nis no `Retry-After`. `REVOCATION_UNCONFIRMED`: tokens issued before the request\nare refused. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed. With either\ncode the first three routes saved their change, so a client offers the\nrevoke-tokens route, never a repeat. A 500 with no code is unchanged.",
+      "body": "On `POST /admin/users/{user_id}/deactivate`, `POST` and `DELETE` on\n`/admin/users/{user_id}/roles`, and `POST /auth/users/{user_id}/revoke-tokens`.\nThe status is the one sent before; the code and the sentence are new, and there\nis no `Retry-After`. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a\nsession started shortly before or during the request may still be active.\n`REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's\nexisting tokens as valid until they expire. With either code the first three\nroutes saved their change, so a client offers the revoke-tokens route, never a\nrepeat. A 500 with no code is unchanged.",
       "level": "MINOR",
       "title": "A role change, deactivation or token revocation whose revocation did not finish is a 500 with an `x-error-code` (#3220).",
       "version": "18.3.0"

@@ -667,7 +667,7 @@ Raises:
 
 - `200` — Successful Response ([`UserStatusResponse`](#userstatusresponse))
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
-- `500` — With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: tokens issued before the request are refused, but a session started in the same moment may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat existing access tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.
+- `500` — With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a session started shortly before or during the request may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's existing tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.
 
 ---
 
@@ -721,7 +721,7 @@ Raises:
 
 - `200` — Successful Response ([`RoleAssignmentResponse`](#roleassignmentresponse))
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
-- `500` — With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: tokens issued before the request are refused, but a session started in the same moment may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat existing access tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.
+- `500` — With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a session started shortly before or during the request may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's existing tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.
 
 ---
 
@@ -769,7 +769,7 @@ Raises:
 
 - `200` — Successful Response ([`RoleAssignmentResponse`](#roleassignmentresponse))
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
-- `500` — With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: tokens issued before the request are refused, but a session started in the same moment may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat existing access tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.
+- `500` — With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a session started shortly before or during the request may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's existing tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.
 
 ---
 
@@ -1466,8 +1466,8 @@ Writes a per-user revocation watermark to the shared revocation store; the
 request path and both token generators then reject every token for this
 user issued at or before that instant (#769). A store write failure is a
 500 — an admin must never get a revocation confirmation while the user's
-tokens keep authenticating. Its `x-error-code` says whether earlier tokens
-are refused.
+tokens keep authenticating. Its `x-error-code` says whether a revocation
+is known to be in force.
 
 Unknown ``user_id`` is a 404 rather than a vacuous success. The watermark
 write would succeed for any string, so an admin who pastes a username (or
@@ -1514,7 +1514,7 @@ neither confirms that the account exists.
 
 - `200` — Successful Response ([`RevokeUserTokensResponse`](#revokeusertokensresponse))
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
-- `500` — With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: tokens issued before the request are refused, but a session started in the same moment may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat existing access tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.
+- `500` — With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a session started shortly before or during the request may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's existing tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.
 
 ---
 
