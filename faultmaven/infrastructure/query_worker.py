@@ -15,9 +15,11 @@ and a count of the rest before its answer.
 """
 
 import base64
+import importlib.util
 import json
 import logging
 import os
+import runpy
 import sys
 from typing import Any, Callable, Dict
 
@@ -29,28 +31,31 @@ logger = logging.getLogger(__spec__.name)
 
 
 def _torch_is_cuda() -> bool:
+    """Read from torch's ``version.py``, torch not imported: a second import
+    after a failed one raises another error, which would hide the load's."""
     try:
-        from torch import version
-    except (ImportError, OSError):
-        return False  # the cache's load meets it too, and logs it
-    return version.cuda is not None
+        package = importlib.util.find_spec("torch").submodule_search_locations[0]
+        version = runpy.run_path(os.path.join(package, "version.py"))
+        return version["cuda"] is not None
+    except Exception:
+        return False  # unknown: the load meets the same torch, and logs it
 
 
 def _load(threads: int) -> Any:
-    """BGE-M3, or None, through the cache's load and its thread pin. None on a
-    CUDA torch, logged: its load aborts the process at the memory limit."""
+    """BGE-M3, or None, through the cache's load and its thread pin. A CUDA
+    torch is logged first: it can abort this process, which then logs nothing."""
     from faultmaven.infrastructure import model_cache
 
     if _torch_is_cuda():
         # Forced: over an installed torch, a plain install changes nothing.
-        logger.error(
-            "The query worker cannot run on the installed torch, a CUDA build: "
-            "its memory limit is measured for the CPU build. Searches that embed "
-            "a query are unavailable until the CPU build replaces it: pip install "
+        logger.warning(
+            "The installed torch is a CUDA build, and the query worker's memory "
+            "limit is measured for the CPU build. The worker can abort at that "
+            "limit, while it loads BGE-M3 or on a query, and the searches it "
+            "serves then fail. To replace the build: pip install "
             "--force-reinstall --no-deps torch "
             "--index-url https://download.pytorch.org/whl/cpu"
         )
-        return None
     model_cache.THREAD_COUNT = threads
     return model_cache.ModelCache().get_bge_m3_model("query-worker")
 

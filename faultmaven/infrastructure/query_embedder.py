@@ -73,7 +73,8 @@ QUERY_SEND_MIN_SECONDS = 5.0
 #: ``RLIMIT_AS`` of the query worker: 1.5 x its VmPeak at ``QUERY_MAX_TOKENS``,
 #: rounded up to 256 MiB. Measured in the image (#2905): 3,883 MiB at 2 CPUs,
 #: 4,359 MiB with no CPU quota (4 threads), with torch's CPU build. A CUDA
-#: build's passes the limit, so the worker refuses one (``query_worker._load``).
+#: build passes the limit as it loads at 4 threads, and not at 1 or 2 (#3545),
+#: so the worker logs a warning of one and loads it (``query_worker._load``).
 QUERY_MEMORY_BYTES = 6656 * 1024 * 1024
 
 #: What a caller waits past its deadline for the exchange's own end: a kill's
