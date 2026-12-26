@@ -153,8 +153,7 @@ class PostgreSQLEnterpriseRepository(IEnterpriseRepository):
             )
             await self.db.commit()
         except IntegrityError:
-            # A simultaneous sign-up from the domain may have created it. The live
-            # row says so, never the driver's text.
+            # A simultaneous sign-up may have created it: the live row says so.
             await self.db.rollback()
             winner = await self.find_live_by_domain(domain)
             if winner is None:
