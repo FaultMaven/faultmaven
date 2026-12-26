@@ -330,8 +330,7 @@ logs for the reason slug:
 - `reason=personal_anchor_enterprise_deleted` — the account is anchored to a
   soft-deleted enterprise that carries **no** retirement policy: a company that
   was removed, or a personal tenant retired while no binding named it. Decide
-  deliberately;
-  do not clear the anchor by hand.
+  deliberately; do not clear the anchor by hand.
 - `reason=personal_anchor_enterprise_missing` — the account's `enterprise_id`
   names a row that does not exist. A data fault; repair the row.
 
@@ -498,16 +497,23 @@ line if a step fails. Naming both is a cross-check; the command refuses if
 they disagree. An enterprise whose slug was not derived from an IdP subject is
 refused: it is not a personal tenant.
 
-**`--next-login` decides what that subject's next org-less sign-in gets:**
+**`--next-login` records a policy for an account still anchored to this tenant:**
 
-| Value | What is written | The next org-less login |
-| --- | --- | --- |
-| `refuse` (default) | the account stays anchored to the retired enterprise | refused, logging `reason=personal_tenant_retired` |
-| `fresh-tenant` | nothing on the account — `users.enterprise_id` is NOT NULL (ADR-017 D3) and is never cleared | provisions a brand-new personal tenant on the next org-less sign-in, which re-anchors the account itself |
+| Value | What it means for that account |
+| --- | --- |
+| `refuse` (default) | it is given no new personal enterprise; a sign-in refused for this logs `reason=personal_tenant_retired` |
+| `fresh-tenant` | an org-less sign-in may give it a new personal enterprise, and moves its anchor there |
 
-The choice is recorded on the tenant's `sso_personal_enterprises` row. A tenant
-that no row names, such as one whose account was re-anchored, has nowhere to
-record it: the run sets no next-login policy, and says so.
+The login reads the account's anchor first, so the policy does not count for an
+account anchored to another enterprise, nor for a subject that has no account
+yet. Neither policy moves an account: `users.enterprise_id` is NOT NULL
+(ADR-017 D3) and is never cleared. Neither applies to a sign-in from a company
+email domain: retiring a personal tenant is not a way to bar an account.
+
+The policy is recorded on the tenant's `sso_personal_enterprises` row.
+`re-anchor` deletes that row when it is live and keeps it when it is already
+retired. A tenant no row names has nowhere to record a policy: the run sets
+none, and says so.
 
 The whole retirement state is **typed columns**: `deleted_at` on the enterprise,
 and `sso_personal_enterprises.retired_at` / `retirement_state` for the
@@ -556,7 +562,7 @@ Read the exit code:
 | 0 | Done, or a dry run that reported what it would do |
 | 1 | Refused — nothing matched, a guard tripped, or a step failed with no write confirmed |
 | 2 | A bad flag (argparse usage error) — nothing was written |
-| 3 | No step is outstanding, and this run confirmed no change. `retire`, dry run included: there is no step to plan and no other `--next-login` policy is recorded; a token revocation that failed in an earlier run is not repeated (see "What it does, and in this order" above). `re-anchor`, dry run included: the account is already anchored to that enterprise, has no live personal-tenant binding, and drives no case in another enterprise. `purge-idp-org`, only with `--apply`: WorkOS now reports no organization with that id, and no membership removal was confirmed |
+| 3 | No step is outstanding, and this run confirmed no change. `retire`, dry run included: there is no step to plan and no other `--next-login` policy is recorded; the run does not repeat a token revocation that failed in an earlier one (see "What it does, and in this order" above). `re-anchor`, dry run included: the account is already anchored to that enterprise, has no live personal-tenant binding, and drives no case in another enterprise. `purge-idp-org`, only with `--apply`: WorkOS now reports no organization with that id, and no membership removal was confirmed |
 | 4 | Incomplete: a step failed after some writes landed, in earlier steps or in that one. To finish it, re-run the `--enterprise-id` command `retire` prints, or the same `re-anchor` or `purge-idp-org` command; when `retire` prints none (a failed revocation with nothing else outstanding), a re-run plans nothing |
 
 ### Re-anchoring a personal account to a company enterprise

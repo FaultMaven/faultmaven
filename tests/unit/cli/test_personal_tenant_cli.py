@@ -1238,17 +1238,17 @@ async def test_a_re_run_after_a_failed_revocation_does_not_claim_a_retirement(
 
     assert revoker.revoked == []
     out = capsys.readouterr().out
-    assert "revocation that failed in an earlier run is not repeated" in out
+    assert "does not repeat a token revocation that failed in an earlier one" in out
     assert "already retired" not in out.lower()
 
 
 @pytest.mark.parametrize("next_login", sorted(cli._NEXT_LOGIN_POLICIES))
 @pytest.mark.parametrize("bound", [True, False])
-async def test_a_next_login_promise_needs_a_binding_to_record_it_on(
+async def test_a_next_login_policy_needs_a_binding_to_record_it_on(
     db, capsys, bound, next_login
 ):
     """With no binding the login finds no policy: it refuses for another reason,
-    under ``fresh-tenant`` too, so the run promises nothing about it."""
+    under ``fresh-tenant`` too, so the run says it set none."""
     if not bound:
         await _exec(
             db,
@@ -1260,9 +1260,40 @@ async def test_a_next_login_promise_needs_a_binding_to_record_it_on(
 
     assert code == 0
     out = capsys.readouterr().out
-    assert (f"Next org-less login for this subject: {next_login}" in out) is bound
-    assert ("next org-less sign-in" in out) is bound
+    assert (f"Next-login policy: {next_login} (counts only" in out) is bound
+    assert (f"Recorded next-login policy: {next_login}." in out) is bound
     assert ("this run set no next-login policy" in out) is not bound
+
+
+@pytest.mark.parametrize("route", ["re_anchored_after_retiring", "re_anchor_stopped"])
+async def test_a_recorded_policy_is_not_a_promise_about_a_moved_account(
+    db, capsys, route
+):
+    """The binding still names this tenant, but the account is anchored to the
+    company, and the login reads the anchor first: it refuses, whatever policy
+    is recorded. The text says for whom the policy counts and predicts nothing."""
+    if route == "re_anchored_after_retiring":
+        assert await _retire(db) == 0
+        moved = await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True)
+        assert moved == 0
+    else:  # stopped after the anchor moved, before the binding was deleted
+        await _exec(
+            db,
+            "UPDATE users SET enterprise_id = :e WHERE user_id = :u",
+            {"e": ENT_CO, "u": USER_A},
+        )
+    assert await _anchor_and_binding(db) == (ENT_CO, 1)
+    capsys.readouterr()
+
+    code = await _retire(
+        db, subject=None, enterprise_id=ENT_A, next_login="fresh-tenant"
+    )
+
+    assert code == 0
+    out = " ".join(capsys.readouterr().out.split())
+    scope = "counts only for an account still anchored to this tenant"
+    assert out.count(scope) == 2  # the header line and the success text
+    assert "The subject's next" not in out and "provisions a NEW" not in out
 
 
 @pytest.mark.parametrize(
