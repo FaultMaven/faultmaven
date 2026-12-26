@@ -379,12 +379,6 @@ not a concurrent attempt by the same subject — start at the named key. Its
 sibling `sso_personal_tenant_race_adopted` is the benign case (a concurrent
 first login won; this one adopted its tenant) and needs no action.
 
-`sso_failed` with no `reason=` is a failed step, logged as an event: `workos_…`
-for a provider call, `sso_personal_tenant_failed` with its traceback for a
-database error, and `account_anchor_move_refused` when the account or its
-retirement policy changed while this login was creating the tenant. Have the
-person sign in again.
-
 Two more are informational rather than refusals: `sso_personal_membership_resuming`
 (a previous attempt committed the tenant but not the IdP membership; this login
 finished it) and `sso_personal_tenant_reanchored` (a login that resolved a
