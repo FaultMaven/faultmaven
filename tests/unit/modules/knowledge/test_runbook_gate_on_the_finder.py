@@ -9,10 +9,12 @@ and the verdict on the 91 shipped runbooks."""
 from __future__ import annotations
 
 import pathlib
+import time
+from types import SimpleNamespace
 
 import pytest
 
-from faultmaven.infrastructure.security.secrets import engine
+from faultmaven.infrastructure.security.secrets import clock, engine
 from faultmaven.infrastructure.security.secrets.shapes import SHAPES
 from faultmaven.modules.knowledge.domain.services import runbook_validator as rv
 from faultmaven.modules.knowledge.domain.services.runbook_validator import (
@@ -240,6 +242,21 @@ def test_the_gate_reads_with_its_own_deadline(monkeypatch):
     monkeypatch.setattr(rv.engine, "read", read)
     find_security_hazards("a plain body")
     assert asked["deadline"] is not None and asked["network"] is False
+
+
+def test_a_collection_during_a_read_does_not_refuse_a_clean_body(monkeypatch):
+    """#3544: a full garbage collection is charged to the thread that reads. Here
+    the finder's clock jumps 5 s after its third reading, as one would make it."""
+    readings = []
+
+    def thread_time():
+        readings.append(5.0 if len(readings) >= 3 else 0.0)
+        return time.thread_time() + readings[-1]
+
+    monkeypatch.setattr(clock, "time", SimpleNamespace(thread_time=thread_time))
+    errors, _ = find_security_hazards("password: <password>\n" * 5)
+    assert errors == []
+    assert 5.0 in readings, "the read ended before the clock jumped"
 
 
 @pytest.mark.parametrize(
