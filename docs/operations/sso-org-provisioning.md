@@ -329,7 +329,8 @@ logs for the reason slug:
   tenant](#retiring-a-personal-tenant)).
 - `reason=personal_anchor_enterprise_deleted` — the account is anchored to a
   soft-deleted enterprise that carries **no** retirement policy: a company that
-  was removed, not a personal tenant this command retired. Decide deliberately;
+  was removed, or a personal tenant retired while no binding named it. Decide
+  deliberately;
   do not clear the anchor by hand.
 - `reason=personal_anchor_enterprise_missing` — the account's `enterprise_id`
   names a row that does not exist. A data fault; repair the row.
@@ -346,7 +347,7 @@ logs one:
 | --- | --- | --- | --- |
 | `personal_account_already_anchored` | `sso_org_unmapped` | an account already in an enterprise arrived unscoped | scope the session in WorkOS |
 | `personal_tenant_retired` | `sso_org_unmapped` | an operator retired this subject's tenant with `--next-login refuse` | intended; re-retire with `--next-login fresh-tenant` to let them start over |
-| `personal_anchor_enterprise_deleted` | `sso_org_unmapped` | anchored to a soft-deleted enterprise carrying no retirement policy | a removed company, not a retirement — decide deliberately |
+| `personal_anchor_enterprise_deleted` | `sso_org_unmapped` | anchored to a soft-deleted enterprise carrying no retirement policy | a removed company, or a personal tenant retired while no binding named it — decide deliberately |
 | `personal_anchor_enterprise_missing` | `sso_org_unmapped` | `users.enterprise_id` names a row that does not exist | a data fault; repair the row |
 | `personal_no_subject` | `sso_failed` | the IdP returned no stable subject | a provider fault; nothing to fix here |
 | `signup_user_inactive` | `sso_user_inactive` | a pre-existing account (personal or domain arm) is deactivated or deleted | reactivate, or leave refused |
@@ -503,6 +504,10 @@ refused: it is not a personal tenant.
 | --- | --- | --- |
 | `refuse` (default) | the account stays anchored to the retired enterprise | refused, logging `reason=personal_tenant_retired` |
 | `fresh-tenant` | nothing on the account — `users.enterprise_id` is NOT NULL (ADR-017 D3) and is never cleared | provisions a brand-new personal tenant on the next org-less sign-in, which re-anchors the account itself |
+
+The choice is recorded on the tenant's `sso_personal_enterprises` row. A tenant
+that no row names, such as one whose account was re-anchored, has nowhere to
+record it: the run sets no next-login policy, and says so.
 
 The whole retirement state is **typed columns**: `deleted_at` on the enterprise,
 and `sso_personal_enterprises.retired_at` / `retirement_state` for the

@@ -20,6 +20,10 @@ Two operations
 * ``fresh-tenant`` — the next org-less login provisions a brand-new personal
   enterprise for that subject.
 
+The choice is recorded on the tenant's binding row. A tenant no binding names,
+such as one whose account was re-anchored, has nowhere to record it: the run
+sets no next-login policy, and says so.
+
 Both are about a **personal** enterprise, which is what a consumer-mail address
 derives (ADR-017 D3). An address at a company domain joins that domain's
 enterprise instead and signs in normally under either policy: a retirement takes
@@ -407,7 +411,10 @@ def _describe(state, *, policy_flag: str, accounts: list[str]) -> None:
     else:
         print("Binding:      none names this tenant")
     print(f"Anchored accounts: {len(accounts)}")
-    print(f"Next org-less login for this subject: {policy_flag}")
+    if state.binding is not None:
+        print(f"Next org-less login for this subject: {policy_flag}")
+    else:
+        print("Next-login policy: not set by this run (a binding records it)")
 
 
 def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> list[Step]:
@@ -680,7 +687,9 @@ async def retire(
         return code
 
     print("\n✅ Retired.")
-    if policy == RETIREMENT_POLICY_FRESH_TENANT:
+    if state.binding is None:
+        print("   No binding names this tenant, so this run set no next-login policy.")
+    elif policy == RETIREMENT_POLICY_FRESH_TENANT:
         print(
             "   The subject's next org-less sign-in provisions a NEW personal "
             "enterprise. Their retired one keeps its cases and is no longer "
@@ -1090,7 +1099,7 @@ def main() -> None:
             "What the subject's next org-less sign-in gets: 'refuse' (default) "
             "or 'fresh-tenant' — a brand-new personal enterprise. The account "
             "stays anchored to the retired one either way; this is the value "
-            "recorded on the binding"
+            "recorded on the binding, and a tenant no binding names records none"
         ),
     )
     _add_apply_flags(retire_parser)

@@ -1242,6 +1242,29 @@ async def test_a_re_run_after_a_failed_revocation_does_not_claim_a_retirement(
     assert "already retired" not in out.lower()
 
 
+@pytest.mark.parametrize("next_login", sorted(cli._NEXT_LOGIN_POLICIES))
+@pytest.mark.parametrize("bound", [True, False])
+async def test_a_next_login_promise_needs_a_binding_to_record_it_on(
+    db, capsys, bound, next_login
+):
+    """With no binding the login finds no policy: it refuses for another reason,
+    under ``fresh-tenant`` too, so the run promises nothing about it."""
+    if not bound:
+        await _exec(
+            db,
+            "DELETE FROM sso_personal_enterprises WHERE enterprise_id = :e",
+            {"e": ENT_A},
+        )
+
+    code = await _retire(db, subject=None, enterprise_id=ENT_A, next_login=next_login)
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert (f"Next org-less login for this subject: {next_login}" in out) is bound
+    assert ("next org-less sign-in" in out) is bound
+    assert ("this run set no next-login policy" in out) is not bound
+
+
 @pytest.mark.parametrize(
     ("fence", "hint"),
     [

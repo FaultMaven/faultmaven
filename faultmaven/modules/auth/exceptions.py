@@ -56,7 +56,8 @@ class SSOProvisioningError(AuthException):
     The login refuses; the next attempt can complete from where this one stopped
     because the IdP-side work is keyed on a deterministic external id.
 
-    ``memberships_deleted`` is how many a teardown removed before it failed.
+    ``memberships_deleted`` counts the removals a teardown had confirmed before it
+    failed.
     """
 
     def __init__(self, message: str, *, memberships_deleted: int = 0):
