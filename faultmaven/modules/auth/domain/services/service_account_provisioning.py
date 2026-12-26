@@ -215,6 +215,8 @@ async def provision_service_account_credential(
         # Through the display-name rule like every other writer (#1924): an
         # address-shaped username would put the address in the name, so the
         # store labels that account neutrally and the suffix is added after.
+        # Only an individual gets that far: the store refuses such a username
+        # for a service account, which must not hold a person's address.
         display_name = usable_display_name(f"{username}{_SERVICE_ACCOUNT_SUFFIX}")
         user = await user_store.create_user(
             username=username,

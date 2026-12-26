@@ -34,7 +34,7 @@ class DevLoginRequest(BaseModel):
         description="Username or email address (3-50 chars)",
     )
     email: Optional[str] = Field(
-        None, description="Optional email address (will auto-generate if not provided)"
+        None, description="Optional email (else the username, or one made from it)"
     )
     display_name: Optional[str] = Field(
         None,
@@ -70,7 +70,7 @@ class DevLoginRequest(BaseModel):
         json_schema_extra={
             "example": {
                 "username": "john.doe",
-                "email": "john.doe@faultmaven.local",
+                "email": "john.doe@example.com",
                 "display_name": "John Doe",
             }
         }
@@ -100,7 +100,7 @@ class UserProfile(BaseModel):
             "example": {
                 "user_id": "550e8400-e29b-41d4-a716-446655440000",
                 "username": "john.doe",
-                "email": "john.doe@faultmaven.local",
+                "email": "john.doe@example.com",
                 "display_name": "John Doe",
                 "created_at": "2025-01-15T10:00:00Z",
                 "is_dev_user": True,
@@ -160,7 +160,7 @@ class AuthTokenResponse(BaseModel):
                 "user": {
                     "user_id": "550e8400-e29b-41d4-a716-446655440000",
                     "username": "john.doe",
-                    "email": "john.doe@faultmaven.local",
+                    "email": "john.doe@example.com",
                     "display_name": "John Doe",
                     "created_at": "2025-01-15T10:00:00Z",
                     "is_dev_user": True,
@@ -360,7 +360,7 @@ class UserInfoResponse(UserProfile):
             "example": {
                 "user_id": "550e8400-e29b-41d4-a716-446655440000",
                 "username": "john.doe",
-                "email": "john.doe@faultmaven.local",
+                "email": "john.doe@example.com",
                 "display_name": "John Doe",
                 "created_at": "2025-01-15T10:00:00Z",
                 "is_dev_user": True,

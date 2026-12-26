@@ -71,7 +71,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 import structlog
-from pydantic import EmailStr, TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from faultmaven.config.tenant_context import set_current_enterprise_id, usable_tenant_id
 from faultmaven.exceptions import ConflictError, EnterpriseUnavailableError
@@ -87,6 +87,7 @@ from faultmaven.infrastructure.persistence.enterprise_liveness import (
 from faultmaven.infrastructure.persistence.user_repository import (
     User as RepositoryUser,
 )
+from faultmaven.infrastructure.persistence.user_repository import email_refusal
 from faultmaven.models.interfaces_user import AuditCategory, AuditEventType
 from faultmaven.modules.auth.contracts import (
     ISSOIdentityProvider,
@@ -160,12 +161,6 @@ _MAX_CODE_LENGTH = 512
 # falls back to a random tail so provisioning always terminates.
 _USERNAME_BASE_MAX = 64
 _USERNAME_SUFFIX_ATTEMPTS = 30
-_MAX_EMAIL_LENGTH = 255
-
-# The JIT path validates emails via User model construction; the profile-sync
-# path assigns onto an existing model (no validate_assignment), so it runs the
-# same EmailStr validation explicitly before applying an IdP email change.
-_EMAIL_VALIDATOR: TypeAdapter[str] = TypeAdapter(EmailStr)
 
 
 def _is_multi_tenant() -> bool:
@@ -219,17 +214,6 @@ def _personal_email_domains() -> list[str]:
     from faultmaven.config.settings import get_settings
 
     return list(get_settings().auth.personal_email_domains)
-
-
-def _is_usable_email(email: str) -> bool:
-    """True when the IdP-supplied email is present, bounded, and well-formed."""
-    if not email or len(email) > _MAX_EMAIL_LENGTH:
-        return False
-    try:
-        _EMAIL_VALIDATOR.validate_python(email)
-    except ValidationError:
-        return False
-    return True
 
 
 def derive_username(email: str) -> str:
@@ -703,7 +687,7 @@ class SSOLoginService:
             )
             return None, ERROR_FAILED
 
-        if not _is_usable_email(identity.email):
+        if email_refusal(identity.email):
             # The domain is derived from the email, so an unusable one decides
             # nothing and must not be guessed around.
             logger.warning(
@@ -881,7 +865,7 @@ class SSOLoginService:
         )
         taken = (
             user is None
-            and _is_usable_email(identity.email)
+            and not email_refusal(identity.email)
             and await self._users.get_by_email(identity.email) is not None
         )
         if taken:  # perhaps by its own account, just stored
@@ -901,7 +885,7 @@ class SSOLoginService:
                 return ERROR_USER_INACTIVE
             return None
 
-        if not _is_usable_email(identity.email):
+        if email_refusal(identity.email):
             logger.warning(
                 "sso_signup_refused",
                 reason="signup_unusable_email",
@@ -1559,7 +1543,7 @@ class SSOLoginService:
         the repository would otherwise fall back to, which under multi would
         pool every JIT account into the deployment's sentinel tenant.
         """
-        if not _is_usable_email(identity.email):
+        if email_refusal(identity.email):
             logger.warning(
                 "sso_jit_rejected", reason="unusable_email", provider=identity.provider
             )
@@ -1713,7 +1697,7 @@ class SSOLoginService:
         """
         now = datetime.now(UTC)
         if (
-            _is_usable_email(identity.email)
+            not email_refusal(identity.email)
             and identity.email.lower() != (user.email or "").lower()
         ):
             user.email = identity.email

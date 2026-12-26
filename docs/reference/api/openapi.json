@@ -645,7 +645,7 @@
           "user": {
             "created_at": "2025-01-15T10:00:00Z",
             "display_name": "John Doe",
-            "email": "john.doe@faultmaven.local",
+            "email": "john.doe@example.com",
             "is_dev_user": true,
             "roles": [
               "user",
@@ -3125,7 +3125,7 @@
         "description": "Request model for development login\n\nValidates user input for the dev-login endpoint.\nSupports username-based login with optional user details.",
         "example": {
           "display_name": "John Doe",
-          "email": "john.doe@faultmaven.local",
+          "email": "john.doe@example.com",
           "username": "john.doe"
         },
         "properties": {
@@ -3151,7 +3151,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional email address (will auto-generate if not provided)",
+            "description": "Optional email (else the username, or one made from it)",
             "title": "Email"
           },
           "username": {
@@ -8030,7 +8030,7 @@
         "example": {
           "created_at": "2025-01-15T10:00:00Z",
           "display_name": "John Doe",
-          "email": "john.doe@faultmaven.local",
+          "email": "john.doe@example.com",
           "is_dev_user": true,
           "last_login": "2025-01-15T14:30:00Z",
           "organization": {
@@ -8126,7 +8126,7 @@
         "example": {
           "created_at": "2025-01-15T10:00:00Z",
           "display_name": "John Doe",
-          "email": "john.doe@faultmaven.local",
+          "email": "john.doe@example.com",
           "is_dev_user": true,
           "roles": [
             "user",

@@ -5636,7 +5636,7 @@ Supports username-based login with optional user details.
 **Properties:**
 
 - `display_name` (object, optional) — Optional display name (will auto-generate if not provided)
-- `email` (object, optional) — Optional email address (will auto-generate if not provided)
+- `email` (object, optional) — Optional email (else the username, or one made from it)
 - `username` (string, required) — Username or email address (3-50 chars)
 
 ---

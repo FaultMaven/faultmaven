@@ -125,7 +125,7 @@ class TestDatabaseUserStoreTypedExceptions:
                 email="not-an-email",
                 enterprise_id=STANDALONE_ENTERPRISE_ID,
             )
-        assert "Invalid email format" in str(exc.value)
+        assert "'not-an-email' cannot be used" in str(exc.value)
 
     async def test_duplicate_username_raises_conflict_error(self):
         store = _make_db_store_with_repo(existing_username="alice")

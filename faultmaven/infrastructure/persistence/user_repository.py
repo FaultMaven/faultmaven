@@ -14,7 +14,14 @@ from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Collection, Dict, List, Optional, Sequence
 
-from pydantic import BaseModel, EmailStr, Field, PrivateAttr
+from pydantic import (
+    BaseModel,
+    EmailStr,
+    Field,
+    PrivateAttr,
+    TypeAdapter,
+    ValidationError,
+)
 
 # At module level, not inside a method like this file's other imports:
 # importing it registers SQLITE_CASEFOLD on every SQLite connection, and the
@@ -234,6 +241,30 @@ def _stored_roles(raw: Optional[str]) -> List[str]:
     if not raw or not _ROLES_ARRAY_RE.search(raw):
         return []
     return json.loads(raw)
+
+
+#: An account's email as the model stores it: validating one normalizes it.
+STORED_EMAIL: TypeAdapter[str] = TypeAdapter(User.model_fields["email"].annotation)
+
+
+def email_refusal(email: Optional[str]) -> Optional[str]:
+    """Why no account can be stored with ``email``, or ``None``: the one rule.
+
+    Assigning to a :class:`User` does not validate, so its writer asks here.
+    """
+    from faultmaven.infrastructure.persistence.models import UserModel
+
+    longest = UserModel.__table__.c.email.type.length
+    if not email:
+        return "It is empty."
+    if len(email) > longest:
+        return f"It is longer than {longest} characters."
+    try:
+        STORED_EMAIL.validate_python(email)
+    except ValidationError as error:
+        detail = error.errors()[0]
+        return detail.get("ctx", {}).get("reason") or detail["msg"]
+    return None
 
 
 def _cannot_match(**text_filters: Optional[str]) -> bool:

@@ -307,9 +307,8 @@ class TestServiceAccountProvisioning:
         assert credential.user.display_name == "slack-agent (service account)"
 
     async def test_an_address_username_is_labelled_neutrally(self):
-        """The Redis store: the database store cannot create an address
-        username without an email (it would mint ``x@y.com@faultmaven.example``),
-        and provisioning passes none."""
+        """The Redis store: the database store refuses an address username for
+        a service account (#3559)."""
         store = RedisUserStore(redis_client=fakeredis.FakeRedis(decode_responses=True))
 
         credential = await provision_service_account_credential(
