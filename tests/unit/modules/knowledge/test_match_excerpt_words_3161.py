@@ -1,7 +1,8 @@
-"""The KB search excerpt finds a phrase by words, as the scorer does (#3161).
+"""The KB search excerpt finds a phrase by words (#3161).
 
 The excerpt anchors on the first place the query's words stand as consecutive
-words, whatever joins them, and never inside longer words.
+words, whatever joins them: the scorer's phrase wherever the document has it,
+else the first place where only the last word continues (``timeouts``).
 """
 
 from __future__ import annotations
@@ -52,6 +53,23 @@ def test_words_far_apart_keep_the_excerpts_limit():
 
     assert excerpt == _cut(content, content.index("DISK"))
     assert len(excerpt) <= 2 * R + len("disk full") + len("......")
+
+
+def test_a_phrase_whose_last_word_continues_is_the_anchor():
+    phrase = "Connection timeouts surface in application logs"
+    content = "Check the connection first. " + LEAD + phrase + TAIL
+
+    excerpt = ks._match_excerpt(["connection", "timeout"], content)
+
+    assert excerpt == _cut(content, content.index(phrase), len("connection timeout"))
+
+
+def test_the_scorers_phrase_wins_over_an_earlier_continued_one():
+    content = "The disk fullness probe. " + LEAD + "disk, full" + TAIL
+
+    excerpt = ks._match_excerpt(QUERY, content)
+
+    assert excerpt == _cut(content, content.index("disk, full"))
 
 
 def test_a_phrase_only_inside_longer_words_is_no_anchor():

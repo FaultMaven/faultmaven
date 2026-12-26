@@ -4,14 +4,14 @@ The full-text search scores up to 500 documents in the API process. On ``main``
 its phrase test compared the query's token list at every offset of a document's
 (query tokens x content), and its excerpt ran one regex over the content for
 each query token until one was found. Now the phrase test is one substring
-search over the space-joined tokens, the excerpt finds the phrase by that same
-search and reads the content's words a fixed number of times, the service refuses a query over ``KB_QUERY_MAX_CHARS`` before anything runs,
+search over the space-joined tokens, the excerpt finds the phrase by at most
+two such searches and reads the content's words a fixed number of times, the service refuses a query over ``KB_QUERY_MAX_CHARS`` before anything runs,
 and the scoring runs on a thread.
 
 The answers within the limit are ``main``'s: ``_main_contains_phrase`` and
 ``_main_match_excerpt`` below are ``main``'s functions at ``78b0e8669``, copied
 unchanged, and are run as the oracle. The excerpt's is ``main``'s wherever
-``main`` found the phrase by words (``_main_anchors_by_words``, #3161).
+``main`` anchored where the words rule does (``_main_anchors_by_words``, #3161).
 """
 
 from __future__ import annotations
@@ -93,11 +93,12 @@ def _main_match_excerpt(query_tokens, content):
 
 
 def _main_anchors_by_words(query_tokens, content):
-    """Whether ``main``'s character search finds the phrase first where its words
-    stand as words, joined by one space, or finds none where they do not stand."""
+    """Whether ``main``'s character search finds the phrase where the words rule
+    does (its first place as whole words, else its first with the last word
+    continuing), or both find none."""
     lowered = content.lower()
-    phrase = r"\W+".join(map(re.escape, query_tokens))
-    words = re.search(rf"\b{phrase}\b", lowered)
+    phrase = r"\b" + r"\W+".join(map(re.escape, query_tokens))
+    words = re.search(rf"{phrase}\b", lowered) or re.search(phrase, lowered)
     at = words.start() if words else -1
     return len(query_tokens) < 2 or lowered.find(" ".join(query_tokens)) == at
 
@@ -150,11 +151,16 @@ def _late_phrase_payload(n: int):
     return query, content + "b"
 
 
-_EXCERPT_PAYLOADS = [_excerpt_payload, _dotted_excerpt_payload, _late_phrase_payload]
+_EXCERPT_PAYLOADS = [
+    _excerpt_payload,
+    _dotted_excerpt_payload,
+    _late_phrase_payload,
+    _phrase_payload,
+]
 
 
 def test_payloads_are_within_the_query_limit():
-    for payload in (_phrase_payload, *_EXCERPT_PAYLOADS):
+    for payload in _EXCERPT_PAYLOADS:
         query, content = payload(100_000)
         assert len(" ".join(query)) <= KB_QUERY_MAX_CHARS
         assert len(content) <= 100_000

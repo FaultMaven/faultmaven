@@ -543,12 +543,12 @@ def _score_text_match(query_tokens: List[str], title: str, content: str) -> floa
 def _match_excerpt(query_tokens: List[str], content: str) -> str:
     """A short body excerpt around the query, for the search result card.
 
-    Anchors on the whole query phrase where its words stand consecutively, as
-    ``_contains_phrase`` counts it, and otherwise on the first query TOKEN
-    present — a multi-word query rarely appears as a phrase, so anchoring only
-    on the full phrase returned the head of the document for the common case
-    (the endpoint's own documented example, "PostgreSQL connection timeout",
-    never occurs as one). The anchored length is the space-joined phrase's, so
+    Anchors on the whole query phrase where ``_phrase_position`` finds it: the
+    scorer's phrase, else one whose last word continues. Otherwise anchors on
+    the first query TOKEN present — a multi-word query rarely appears as a
+    phrase, so anchoring only on the full phrase returned the head of the
+    document for the common case (the endpoint's own documented example,
+    "PostgreSQL connection timeout", never occurs as one). The anchored length is the space-joined phrase's, so
     words standing far apart do not lengthen the excerpt. Falls back to the
     head only when no token occurs at all, which is what a title-only match
     looks like. The match is found in ``fold_text(content)`` and the excerpt
@@ -610,11 +610,17 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
 
 def _phrase_position(folded: str, query_tokens: List[str]) -> int:
     """Offset of the first place ``query_tokens`` are consecutive words of
-    ``folded``, or -1, in time linear in ``folded``. The spaces before a hit in
-    the ``_padded`` words are the number of words before it."""
+    ``folded``, as ``_contains_phrase`` counts them; where they never are, of the
+    first place they are but for a last word that continues (``timeouts``); else
+    -1. Linear in ``folded``. The spaces before a hit in the ``_padded`` words
+    are the number of words before it."""
     token_re = _token_re(folded)
     words = _padded(token_re.findall(folded))
-    hit = words.find(_padded(query_tokens))
+    phrase = _padded(query_tokens)
+    hit = words.find(phrase)
+    if hit < 0:
+        # Without its closing space, the last word may continue.
+        hit = words.find(phrase[:-1])
     if hit < 0:
         return -1
     matches = token_re.finditer(folded)
