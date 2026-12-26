@@ -965,6 +965,30 @@ async def test_purge_dry_run_makes_no_provider_call(db):
     assert idp.calls == []
 
 
+@pytest.mark.parametrize(("removed", "expected"), [(2, 0), (0, cli.EXIT_NOTHING_TO_DO)])
+async def test_purge_of_a_vanished_organization_reports_what_it_removed(
+    db, capsys, removed, expected
+):
+    """The IdP can report the organization absent after this run removed
+    memberships of it. Which delete removed it is unknown: the SDK retries one
+    that got no answer. So the text says only what the IdP reports."""
+    outcome = SimpleNamespace(
+        organization_absent=True,
+        memberships_deleted=removed,
+        organization_deleted=False,
+    )
+    idp = SimpleNamespace(retire_personal_organization=lambda **_: outcome)
+
+    code = await cli.purge_idp_org(provider_org_id="org_01ORPHAN", apply=True, idp=idp)
+
+    out = capsys.readouterr().out
+    assert code == expected
+    assert "the idp now reports no organization org_01orphan" in out.lower()
+    assert (f"memberships confirmed removed: {removed}" in out) is bool(removed)
+    assert ("No membership removal was confirmed" in out) is not bool(removed)
+    assert "already" not in out and "exists" not in out
+
+
 # =============================================================================
 # The command demands a provider that can actually tear down
 # =============================================================================
@@ -1198,6 +1222,93 @@ async def test_with_nothing_else_outstanding_no_re_run_is_promised(capsys):
     ) in out
 
 
+async def test_a_re_run_after_a_failed_revocation_does_not_claim_a_retirement(
+    db, capsys
+):
+    """It exits 3 without revoking, so it must not read as a finished one."""
+    for table in ("sso_personal_enterprises", "sso_org_mappings"):
+        await _exec(db, f"DELETE FROM {table} WHERE enterprise_id = :e", {"e": ENT_A})
+    by_id = {"subject": None, "enterprise_id": ENT_A}
+    failing = _RevokerFailingAt(0, RuntimeError("x"))
+    assert await _retire(db, revoker=failing, **by_id) == cli.EXIT_INCOMPLETE
+    capsys.readouterr()
+
+    revoker = RecordingRevoker()
+    assert await _retire(db, revoker=revoker, **by_id) == cli.EXIT_NOTHING_TO_DO
+
+    assert revoker.revoked == []
+    out = capsys.readouterr().out
+    assert "does not repeat a token revocation that failed in an earlier one" in out
+    assert "already retired" not in out.lower()
+
+
+@pytest.mark.parametrize("next_login", sorted(cli._NEXT_LOGIN_POLICIES))
+@pytest.mark.parametrize("bound", [True, False])
+async def test_a_next_login_policy_needs_a_binding_to_record_it_on(
+    db, capsys, bound, next_login
+):
+    """With no binding the login finds no policy: it refuses for another reason,
+    under ``fresh-tenant`` too, so the run says it set none."""
+    if not bound:
+        await _exec(
+            db,
+            "DELETE FROM sso_personal_enterprises WHERE enterprise_id = :e",
+            {"e": ENT_A},
+        )
+
+    code = await _retire(db, subject=None, enterprise_id=ENT_A, next_login=next_login)
+
+    assert code == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert (f"Next-login policy: {next_login} (counts only" in out) is bound
+    allowed = "An org-less sign-in may give that account a new personal enterprise."
+    refused = (
+        "That account is given no new personal enterprise; a sign-in refused for this "
+        "logs reason=personal_tenant_retired. To allow one: fm-personal-tenant retire "
+        f"--enterprise-id {ENT_A} --next-login fresh-tenant --apply"
+    )
+    said = (
+        f"Next-login policy: {next_login}, while a binding names this tenant. It counts "
+        "only for an account still anchored to this tenant. "
+        f"{allowed if next_login == 'fresh-tenant' else refused} Neither policy applies "
+        "to a sign-in from a company email domain: retiring a personal tenant is not a "
+        "way to bar an account."
+    )
+    unbound = "No binding names this tenant, so this run set no next-login policy."
+    assert out.endswith("✅ Retired. " + (said if bound else unbound))
+
+
+@pytest.mark.parametrize("route", ["re_anchored_after_retiring", "re_anchor_stopped"])
+async def test_a_recorded_policy_is_not_a_promise_about_a_moved_account(
+    db, capsys, route
+):
+    """The binding still names this tenant, but the account is anchored to the
+    company, and the login reads the anchor first: it refuses, whatever policy
+    is recorded. The text says for whom the policy counts and predicts nothing."""
+    if route == "re_anchored_after_retiring":
+        assert await _retire(db) == 0
+        moved = await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True)
+        assert moved == 0
+    else:  # stopped after the anchor moved, before the binding was deleted
+        await _exec(
+            db,
+            "UPDATE users SET enterprise_id = :e WHERE user_id = :u",
+            {"e": ENT_CO, "u": USER_A},
+        )
+    assert await _anchor_and_binding(db) == (ENT_CO, 1)
+    capsys.readouterr()
+
+    code = await _retire(
+        db, subject=None, enterprise_id=ENT_A, next_login="fresh-tenant"
+    )
+
+    assert code == 0
+    out = " ".join(capsys.readouterr().out.split())
+    scope = "counts only for an account still anchored to this tenant"
+    assert out.count(scope) == 2  # the header line and the success text
+    assert "The subject's next" not in out and "provisions a NEW" not in out
+
+
 @pytest.mark.parametrize(
     ("fence", "hint"),
     [
@@ -1279,7 +1390,7 @@ async def test_a_raced_retire_whose_revoke_stops_partway_is_incomplete(
 
     assert code == cli.EXIT_INCOMPLETE
     out = capsys.readouterr().out
-    assert "— already done" in out and "✅" not in out
+    assert "— nothing left to do" in out and "✅" not in out
 
 
 async def _leave_only_the_idp_steps(db):
@@ -1321,12 +1432,14 @@ async def test_a_provider_failure_counts_the_memberships_it_removed(
     assert purged == expected
     assert ("1 membership(s) were removed" in out) is bool(removed)
     assert ("Re-run the same command" in out) is bool(removed)
-    assert ("Nothing was written" in out) is not bool(removed)
+    assert ("No removal was confirmed" in out) is not bool(removed)
 
 
-async def test_memberships_removed_from_a_vanished_organization_count(db, monkeypatch):
-    """The organization went between this run's two deletes; the mapping step
-    then fails, and the membership this run removed is still a write."""
+async def test_memberships_removed_from_a_vanished_organization_count(
+    db, monkeypatch, capsys
+):
+    """The IdP reports the organization absent after this run removed a
+    membership; the mapping step then fails, and that removal is still a write."""
     await _leave_only_the_idp_steps(db)
     outcome = SimpleNamespace(
         organization_absent=True, memberships_deleted=1, organization_deleted=False
@@ -1341,6 +1454,9 @@ async def test_memberships_removed_from_a_vanished_organization_count(db, monkey
     assert await _retire(db, idp, subject=None, enterprise_id=ENT_A) == (
         cli.EXIT_INCOMPLETE
     )
+    out = capsys.readouterr().out
+    assert f"the IdP now reports no organization {IDP_ORG_A}" in out
+    assert "memberships confirmed removed: 1" in out and "already" not in out
 
 
 @pytest.mark.parametrize(
@@ -1379,3 +1495,96 @@ async def test_a_driver_release_that_stops_counts_the_cases_handed_back(
     assert "RuntimeError" in out and "secret-detail" not in out
     # Release-first: the anchor has not moved.
     assert [r.user_id for r in (await _snapshot(db, ENT_A))["users"]] == [USER_A]
+
+
+# =============================================================================
+# A move that did not happen stops re-anchor before the binding goes (#3542)
+# =============================================================================
+
+
+async def _anchor_and_binding(db) -> tuple[str, int]:
+    (user,) = await _rows(
+        db, "SELECT enterprise_id FROM users WHERE user_id = :u", {"u": USER_A}
+    )
+    bindings = await _rows(
+        db,
+        "SELECT 1 FROM sso_personal_enterprises WHERE subject = :s",
+        {"s": SUBJECT_A},
+    )
+    return user.enterprise_id, len(bindings)
+
+
+def _assert_reported_as_not_moved(out: str) -> None:
+    assert "❌ anchor_moved" in out
+    assert "account_anchor_move_refused or account_anchor_move_failed" in out
+    assert "did not delete the account's personal-tenant binding" in out
+    assert "nothing left to do" not in out and "Re-anchored." not in out
+
+
+@pytest.mark.parametrize(
+    ("drives_elsewhere", "expected"),
+    [(False, cli.EXIT_REFUSED), (True, cli.EXIT_INCOMPLETE)],
+)
+async def test_a_failed_anchor_write_keeps_the_binding_and_a_re_run_finishes(
+    db, capsys, drives_elsewhere, expected
+):
+    """The database itself refuses the account's write, once. Cases handed back
+    before it are writes that landed, so that run is incomplete, not refused."""
+    if drives_elsewhere:
+        await _seed_driven_cases(db)
+    trigger = (
+        "CREATE TRIGGER refuse_move BEFORE UPDATE OF enterprise_id ON users "
+        "BEGIN SELECT RAISE(ABORT, 'secret-detail'); END"
+    )
+    await _exec(db, trigger, {})
+
+    code = await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True)
+
+    out = capsys.readouterr().out
+    assert code == expected
+    _assert_reported_as_not_moved(out)
+    assert ("✅ hand the 1 case(s)" in out) is drives_elsewhere
+    assert await _anchor_and_binding(db) == (ENT_A, 1)
+
+    await _exec(db, "DROP TRIGGER refuse_move", {})
+    assert await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True) == 0
+    assert await _anchor_and_binding(db) == (ENT_CO, 0)
+
+
+async def test_a_move_refused_after_the_pre_check_keeps_the_binding(
+    db, monkeypatch, capsys
+):
+    """A ``retire`` running beside this one fences the personal enterprise after
+    the pre-check read it as live, so the mover's own read refuses the move."""
+    read_anchor = cli.account_anchor.read_anchor
+
+    async def _fenced_after_the_read(enterprise_id):
+        state = await read_anchor(enterprise_id)
+        await _exec(
+            db,
+            "UPDATE enterprises SET deleted_at = :t WHERE enterprise_id = :e",
+            {"t": "2026-12-26 00:00:00", "e": ENT_A},
+        )
+        return state
+
+    monkeypatch.setattr(cli.account_anchor, "read_anchor", _fenced_after_the_read)
+
+    code = await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True)
+
+    assert code == cli.EXIT_REFUSED
+    _assert_reported_as_not_moved(capsys.readouterr().out)
+    assert await _anchor_and_binding(db) == (ENT_A, 1)
+
+
+async def test_a_re_run_after_the_anchor_moved_deletes_the_binding(db, capsys):
+    """The run stopped between the two writes: only the binding is left."""
+    await _exec(
+        db,
+        "UPDATE users SET enterprise_id = :e WHERE user_id = :u",
+        {"e": ENT_CO, "u": USER_A},
+    )
+
+    assert await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True) == 0
+
+    assert "❌" not in capsys.readouterr().out
+    assert await _anchor_and_binding(db) == (ENT_CO, 0)
