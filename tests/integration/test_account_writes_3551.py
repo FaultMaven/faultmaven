@@ -385,13 +385,7 @@ async def test_an_address_or_name_another_account_holds_is_refused(accounts, fie
 
 # --- a unique key taken between the check and the write (#3557) ---------------
 
-OTHER = dict(
-    user_id="other",
-    username="kim",
-    email="kim@example.com",
-    sso_provider="workos",
-    sso_provider_id="subject-kim",
-)
+KIM = dict(username="kim", email="kim@example.com", sso_provider_id="subject-kim")
 LEE = dict(username="lee", email="lee@example.com", sso_provider_id="subject-lee")
 
 
@@ -408,19 +402,18 @@ LEE = dict(username="lee", email="lee@example.com", sso_provider_id="subject-lee
 async def test_a_key_another_writer_takes_first_is_a_conflict(
     accounts, monkeypatch, write, key, message
 ):
-    """``OTHER`` is stored between the checks and the write. The same session and
-    the same object then save with a free key."""
+    """Kim's is stored after the checks. Then the same object saves a free key."""
     user = _account(user_id="new", sso_provider="workos", **LEE)
     if write == "update":
         user = await accounts.repo.get(U)
     user.display_name = "Samuel"
     free = getattr(user, key)
-    setattr(user, key, OTHER[key])
+    setattr(user, key, KIM[key])
     save = PostgreSQLUserRepository.save
 
     async def other_first(self, user):
         monkeypatch.setattr(PostgreSQLUserRepository, "save", save)
-        await accounts.repo.save(_account(**OTHER))
+        await accounts.repo.save(_account(user_id="kim", sso_provider="workos", **KIM))
         return await save(self, user)
 
     monkeypatch.setattr(PostgreSQLUserRepository, "save", other_first)
@@ -428,8 +421,7 @@ async def test_a_key_another_writer_takes_first_is_a_conflict(
         repo = PostgreSQLUserRepository(session)
         with pytest.raises(ConflictError, match=message) as conflict:
             await getattr(repo, write)(user)
-        # ACCOUNT_CHANGED would say that the roles or the enterprise moved.
-        assert conflict.value.error_code is None
+        assert conflict.value.error_code is None  # not ACCOUNT_CHANGED
         assert conflict.value.conflict_reason.startswith("duplicate_")
         stored = await repo.get(user.user_id)
         assert stored is None or stored.display_name == "Sam Stone"

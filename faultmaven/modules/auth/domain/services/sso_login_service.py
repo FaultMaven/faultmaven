@@ -521,9 +521,9 @@ class SSOLoginService:
             return self._dashboard_redirect(
                 error=ERROR_USER_INACTIVE, return_to=return_to
             )
-        if enterprise is not None and not await self._ensure_enterprise_anchor(
-            user, enterprise
-        ):
+        if enterprise is not None:
+            user = await self._ensure_enterprise_anchor(user, enterprise)
+        if user is None:
             # Membership could not be established (or the account belongs to a
             # different enterprise): fail closed rather than let an org-less
             # login through. The next attempt heals — the ensure is idempotent.
@@ -827,10 +827,11 @@ class SSOLoginService:
             if record is None:
                 refusal = await self._signup_preflight_refusal(identity)
                 if refusal is None:
-                    refusal = await self._personal_anchor_refusal(identity)
+                    refusal, record = await self._personal_anchor_refusal(identity)
                 if refusal is not None:
                     return None, refusal
-                record = await self._provision_personal_tenant(identity)
+                if record is None:
+                    record = await self._provision_personal_tenant(identity)
             elif not record.membership_confirmed:
                 # A previous attempt committed the enterprise and stopped before
                 # the IdP membership.
@@ -976,10 +977,13 @@ class SSOLoginService:
         )
         return ERROR_ORG_UNMAPPED
 
-    async def _personal_anchor_refusal(self, identity: SSOIdentity) -> str | None:
+    async def _personal_anchor_refusal(
+        self, identity: SSOIdentity
+    ) -> tuple[str | None, PersonalEnterpriseRecord | None]:
         """May this account be given a NEW personal enterprise? Asked before any write.
 
-        Returns an error slug to refuse with, or None. The provisioning
+        Returns an error slug to refuse with, or None, and the live tenant to use
+        instead when a simultaneous sign-in just stored it. The provisioning
         transaction asks the same rule again on the rows it locks, so an answer
         that changed in between writes nothing
         (:func:`account_anchor.move_anchor_with_binding`).
@@ -1001,10 +1005,15 @@ class SSOLoginService:
             identity.provider, identity.provider_user_id
         )
         if user is None:
-            return None
+            return None, None
         anchor = await read_anchor(getattr(user, "enterprise_id", None))
         if anchor.releases_provisioning:
-            return None
+            return None, None
+        record = await self._personal_enterprises.get(
+            identity.provider, identity.provider_user_id
+        )
+        if record is not None:
+            return None, record  # what the next sign-in would resolve
         logger.warning(
             "sso_personal_refused",
             reason=_ANCHOR_REFUSAL_REASONS.get(
@@ -1013,7 +1022,7 @@ class SSOLoginService:
             provider=identity.provider,
             user_id=user.user_id,
         )
-        return ERROR_ORG_UNMAPPED
+        return ERROR_ORG_UNMAPPED, None
 
     async def _provision_personal_tenant(
         self, identity: SSOIdentity
@@ -1229,8 +1238,10 @@ class SSOLoginService:
             )
         return True
 
-    async def _ensure_enterprise_anchor(self, user: Any, enterprise: Any) -> bool:
-        """Anchor ``user`` to ``enterprise``; False means fail closed.
+    async def _ensure_enterprise_anchor(self, user: Any, enterprise: Any) -> Any | None:
+        """Anchor ``user`` to ``enterprise``; None means fail closed.
+
+        Returns ``user``, or the stored account a simultaneous sign-in moved there.
 
         Under ADR-017 D3 this is the ONLY membership a login establishes. The
         account's isolation membership is ``users.enterprise_id`` — one column,
@@ -1251,13 +1262,16 @@ class SSOLoginService:
             # between enterprises is a deliberate operator action, never an
             # implicit consequence of an IdP claim — except for the moves off a
             # personal tenant that ``_anchor_account_to`` lists.
-            if not await self._anchor_account_to(user, enterprise):
+            moved = await self._anchor_account_to(user, enterprise)
+            stored = user if moved else await self._users.get(user.user_id)
+            if stored is None or stored.enterprise_id != enterprise.enterprise_id:
                 logger.warning(
                     "sso_login_rejected",
                     reason="enterprise_mismatch",
                     user_id=user.user_id,
                 )
-                return False
+                return None
+            user = stored
 
         # Outside the branch above, and that placement is the whole of whether
         # ADR-017 D4's rule 4 works at all. A JIT-provisioned account is CREATED
@@ -1272,7 +1286,7 @@ class SSOLoginService:
         # AFTER the account existed resolve, and the statement is idempotent, so
         # the repeat costs one UPDATE matching nothing.
         await self._resolve_pending_invitations(user, enterprise)
-        return True
+        return user
 
     async def _resolve_pending_invitations(self, user: Any, enterprise: Any) -> None:
         """Name this account on the team invitations waiting for its address.

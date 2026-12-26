@@ -63,7 +63,7 @@ from datetime import UTC, datetime
 from typing import Optional
 
 import structlog
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from faultmaven.infrastructure.persistence.account_anchor import (
@@ -177,13 +177,14 @@ class SessionlessSSOPersonalEnterpriseRepository(ISSOPersonalEnterpriseRepositor
         record — the account no longer lives in a personal tenant at all, and a
         stamped row would tell the anchor check the opposite.
         """
+        # One statement: a simultaneous sign-in may drop the same row.
+        binding = delete(SSOPersonalEnterpriseModel).where(
+            SSOPersonalEnterpriseModel.provider == provider,
+            SSOPersonalEnterpriseModel.subject == provider_user_id,
+        )
         async with get_db_session() as session:
-            row = await session.get(
-                SSOPersonalEnterpriseModel, (provider_user_id, provider)
-            )
-            if row is None:
+            if not (await session.execute(binding)).rowcount:
                 return False
-            await session.delete(row)
         logger.info("sso_personal_tenant_retired", provider=provider)
         return True
 

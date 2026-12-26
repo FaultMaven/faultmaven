@@ -1433,7 +1433,7 @@ async def test_the_signup_hook_runs_when_the_account_is_already_anchored():
 
     admitted = await service._ensure_enterprise_anchor(user, _FakeEnterprise(ACME))
 
-    assert admitted is True
+    assert admitted is user
     assert teams.invitations["inv-1"].invited_user_id == "user-newhire", (
         "the sign-up hook did not run on a login that wrote no anchor — which "
         "is every first login of a JIT-provisioned account, and the only login "
@@ -1458,8 +1458,8 @@ async def test_a_failed_invitation_resolution_never_costs_the_login():
     service = SSOLoginService.__new__(SSOLoginService)
     service._teams = Exploding()
 
-    admitted = await service._ensure_enterprise_anchor(
-        FakeAccount("user-alice", "alice@acme.com", ACME), _FakeEnterprise(ACME)
-    )
+    user = FakeAccount("user-alice", "alice@acme.com", ACME)
 
-    assert admitted is True
+    admitted = await service._ensure_enterprise_anchor(user, _FakeEnterprise(ACME))
+
+    assert admitted is user
