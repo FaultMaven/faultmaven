@@ -351,6 +351,7 @@ the log is what tells these apart:
 | logged `reason` | slug shown | what it means | operator action |
 | --- | --- | --- | --- |
 | `personal_account_already_anchored` | `sso_org_unmapped` | an account already in an enterprise arrived unscoped | scope the session in WorkOS |
+| `domain_account_already_anchored` | `sso_org_unmapped` | an account that may not move arrived with an address at a company domain that has no enterprise yet | intended; `from_kind` on the log line says what the account is anchored to |
 | `personal_tenant_retired` | `sso_org_unmapped` | an operator retired this subject's tenant with `--next-login refuse` | intended; re-retire with `--next-login fresh-tenant` to let them start over |
 | `personal_anchor_enterprise_deleted` | `sso_org_unmapped` | anchored to a soft-deleted enterprise carrying no retirement policy | a removed company, or a personal tenant retired while no binding named it — see the entry above |
 | `personal_anchor_enterprise_missing` | `sso_org_unmapped` | `users.enterprise_id` names a row that does not exist | a data fault; repair the row |

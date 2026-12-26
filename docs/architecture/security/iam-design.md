@@ -1233,7 +1233,8 @@ code, which the dashboard immediately exchanges from its own backend.
   provisioning precedes the session mint at `/exchange`). Failed attempts (an
   email another account holds, a username lost twice, invalid identity) are
   **not** written to `user_audit_log` — only the log stream records them
-  (`sso_jit_rejected`) — nor are returning-subject logins, one that finds its
+  (`sso_jit_rejected`, or `sso_signup_refused` when the sign-up check refuses
+  first) — nor are returning-subject logins, one that finds its
   account just stored by a simultaneous sign-in included. The audit write itself
   fails open.
 - **Simultaneous sign-ins (#3557).** A refusal that another sign-in could have
