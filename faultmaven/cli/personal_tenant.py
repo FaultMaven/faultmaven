@@ -161,9 +161,10 @@ _SUMMARY = "Retire or re-anchor a personal tenant provisioned by an SSO login."
 #: successful no-op is how an operator concludes work was done that was not.
 EXIT_REFUSED = 1
 
-#: The end state already holds — the tenant is retired with this same policy, or
-#: the account is already re-anchored. Distinct from 0 so a scripted sweep can
-#: tell "this run did the work" from "somebody already had".
+#: The end state already holds and this run changed nothing — the tenant is fully
+#: retired (``retire``), the account is already re-anchored (``re-anchor``), or
+#: the IdP has no such organization (``purge-idp-org``). Distinct from 0 so a
+#: scripted sweep can tell "this run did the work" from "somebody already had".
 EXIT_NOTHING_TO_DO = 3
 
 #: A step failed after some writes landed, in earlier steps or in that one. It
@@ -1000,6 +1001,11 @@ async def purge_idp_org(
         print(f"\n❌ {refusal_text(exc)}\n   Nothing was written on either side.")
         return EXIT_REFUSED
     if outcome.organization_absent:
+        if outcome.memberships_deleted:
+            # It went between this run's two deletes, so this run did work.
+            print(f"\n  · idp organization {provider_org_id} was already gone")
+            print(f"  ✅ idp memberships removed: {outcome.memberships_deleted}")
+            return 0
         print(f"\nNo IdP organization {provider_org_id} exists. Nothing to do.")
         return EXIT_NOTHING_TO_DO
     print(

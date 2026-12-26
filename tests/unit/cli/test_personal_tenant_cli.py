@@ -965,6 +965,28 @@ async def test_purge_dry_run_makes_no_provider_call(db):
     assert idp.calls == []
 
 
+@pytest.mark.parametrize(("removed", "expected"), [(2, 0), (0, cli.EXIT_NOTHING_TO_DO)])
+async def test_purge_of_a_vanished_organization_reports_what_it_removed(
+    db, capsys, removed, expected
+):
+    """The organization can go between this run's two deletes: the memberships
+    it removed first are work it did, so that is not "nothing to do"."""
+    outcome = SimpleNamespace(
+        organization_absent=True,
+        memberships_deleted=removed,
+        organization_deleted=False,
+    )
+    idp = SimpleNamespace(retire_personal_organization=lambda **_: outcome)
+
+    code = await cli.purge_idp_org(provider_org_id="org_01ORPHAN", apply=True, idp=idp)
+
+    out = capsys.readouterr().out
+    assert code == expected
+    assert ("organization org_01ORPHAN was already gone" in out) is bool(removed)
+    assert (f"memberships removed: {removed}" in out) is bool(removed)
+    assert ("Nothing to do" in out) is not bool(removed)
+
+
 # =============================================================================
 # The command demands a provider that can actually tear down
 # =============================================================================
