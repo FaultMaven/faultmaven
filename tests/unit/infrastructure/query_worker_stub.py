@@ -3,7 +3,8 @@
 
 It runs the REAL ``query_worker.main`` over a stand-in model: the load is
 picked by ``FM_QUERY_STUB`` (``echo``, ``load_fails``, ``never_ready``,
-``gated_load``, ``chatty_load``, ``bad_start``), each query's behaviour by its
+``gated_load``, ``chatty_load``, ``bad_start``, and, naming the torch installed,
+``cuda_torch``, ``no_torch``), each query's behaviour by its
 first word (``hang``, ``gate:``, ``exit``, ``chatty``, ``loud``, ``raises``,
 ``nan``, and, in the answer, ``malformed``, ``mismatch``, ``huge``); any other
 query is echoed: its vector holds the code points of its first 1,024
@@ -15,6 +16,7 @@ import logging
 import os
 import sys
 import time
+from types import SimpleNamespace
 
 from faultmaven.infrastructure import model_cache, query_worker
 
@@ -22,6 +24,9 @@ logger = logging.getLogger(__spec__.name)
 
 #: The record the stub logs once it holds a query, with its pid.
 ENTERED = "the query stub has the query"
+
+#: The record the stub logs once its model loads in a mode naming a torch.
+LOADED = "the query stub loaded its model"
 
 
 def echo(text: str) -> list:
@@ -42,6 +47,8 @@ class StandIn:
             time.sleep(3600)
         if mode == "gated_load":
             _gate()
+        if mode.endswith("_torch"):
+            logger.warning(LOADED)
         if mode == "chatty_load":
             for i in range(60):
                 logger.warning("load chatter %d", i)
@@ -74,10 +81,12 @@ class StandIn:
 
 
 def _load(threads):
+    mode = os.environ.get("FM_QUERY_STUB")
+    version = SimpleNamespace(cuda="13.0" if mode == "cuda_torch" else None)
+    torch = None if mode == "no_torch" else SimpleNamespace(version=version)
+    sys.modules["torch"] = torch  # None: its import raises ImportError
     model_cache.configure_inference_threads = lambda: threads  # no torch
-    model_cache.SENTENCE_TRANSFORMERS_AVAILABLE = (
-        os.environ.get("FM_QUERY_STUB") != "load_fails"
-    )
+    model_cache.SENTENCE_TRANSFORMERS_AVAILABLE = mode != "load_fails"
     model_cache.SentenceTransformer = StandIn
     return query_worker._load(threads)
 

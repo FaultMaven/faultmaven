@@ -24,11 +24,33 @@ from typing import Any, Callable, Dict
 from faultmaven.infrastructure import worker_process
 from faultmaven.infrastructure.encode_worker import MODEL_NOT_LOADED, THREAD_KNOBS
 
+#: Its importable name: run as ``python -m``, ``__name__`` is ``__main__``.
+logger = logging.getLogger(__spec__.name)
+
+
+def _torch_is_cuda() -> bool:
+    try:
+        from torch import version
+    except (ImportError, OSError):
+        return False  # the cache's load meets it too, and logs it
+    return version.cuda is not None
+
 
 def _load(threads: int) -> Any:
-    """BGE-M3, or None, through the cache's load and its thread pin."""
+    """BGE-M3, or None, through the cache's load and its thread pin. None on a
+    CUDA torch, logged: its load aborts the process at the memory limit."""
     from faultmaven.infrastructure import model_cache
 
+    if _torch_is_cuda():
+        # Forced: over an installed torch, a plain install changes nothing.
+        logger.error(
+            "The query worker cannot run on the installed torch, a CUDA build: "
+            "its memory limit is measured for the CPU build. Searches that embed "
+            "a query are unavailable until the CPU build replaces it: pip install "
+            "--force-reinstall --no-deps torch "
+            "--index-url https://download.pytorch.org/whl/cpu"
+        )
+        return None
     model_cache.THREAD_COUNT = threads
     return model_cache.ModelCache().get_bge_m3_model("query-worker")
 

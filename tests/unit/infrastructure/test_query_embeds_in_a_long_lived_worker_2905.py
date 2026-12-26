@@ -23,6 +23,7 @@ from faultmaven.bootstrap import lifespan
 from faultmaven.infrastructure import embedding_guard, query_embedder, query_worker
 from faultmaven.infrastructure import model_cache as model_cache_module
 from faultmaven.infrastructure.embedding_guard import embed_query_or_raise
+from faultmaven.infrastructure.encode_worker import MODEL_NOT_LOADED
 from faultmaven.infrastructure.model_cache import BGE_M3_MODEL_ID, model_cache
 from faultmaven.infrastructure.query_embedder import (
     QueryEmbedTimeout,
@@ -271,6 +272,31 @@ async def test_a_slow_load_outlives_the_first_refusal_and_answers_the_second(stu
 
     assert await _query("second") == echo("second")
     assert _worker().proc is loading
+
+
+async def test_a_cuda_torch_is_named_and_never_loads_the_model(stub, caplog):
+    """The worker's limit is measured for torch's CPU build, and a CUDA build
+    aborted the worker mid-load, unexplained (#3545). Its record reaches the
+    log before the refusal, and names a command that replaces the build: over
+    an installed torch, pip skips a plain install."""
+    stub("cuda_torch")
+    with pytest.raises(QueryEmbedUnavailable, match=MODEL_NOT_LOADED):
+        await query_embedder.start()
+
+    records = [(r.name, r.levelname) for r in caplog.records]
+    named = records.index((query_worker.__name__, "ERROR"))
+    refused = records.index((query_embedder.__name__, "WARNING"))
+    message = caplog.messages[named]
+    assert named < refused
+    assert "CUDA build" in message and "--force-reinstall" in message
+    assert "https://download.pytorch.org/whl/cpu" in message
+    assert query_worker_stub.LOADED not in caplog.messages
+
+
+async def test_a_torch_that_does_not_import_is_left_to_the_load(stub, caplog):
+    stub("no_torch")
+    assert await _query("any") == echo("any")
+    assert query_worker_stub.LOADED in caplog.messages
 
 
 async def test_a_worker_that_never_sends_ready_is_killed_at_the_start_bound(
