@@ -32,6 +32,9 @@ source .venv/bin/activate
 # On Windows:
 .venv\Scripts\activate
 
+# torch's CPU build first: the knowledge-base search worker's memory limit is set for it
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+
 # Install FaultMaven (standalone)
 pip install -e .
 ```
@@ -259,6 +262,9 @@ source .venv/bin/activate  # Linux/macOS
 .venv\Scripts\activate      # Windows
 
 # Reinstall
+# torch's CPU build first: the knowledge-base search worker's memory limit is set for it
+# (forced, so it also replaces a CUDA build already installed)
+pip install --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e .
 ```
 
@@ -285,7 +291,7 @@ echo "OPENAI_API_KEY=sk-your-key-here" >> .env
 PORT=8080 python -m faultmaven.server
 
 # Or find and kill the process using port 8000
-lsof -ti:8090 | xargs kill -9  # Linux/macOS
+lsof -ti:8000 | xargs kill -9  # Linux/macOS
 ```
 
 ### Issue: `ImportError: cannot import name 'XXX' from 'pydantic'`
@@ -356,6 +362,9 @@ docker run -d \
 For active development:
 
 ```bash
+# torch's CPU build first: the knowledge-base search worker's memory limit is set for it
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+
 # Install dev dependencies
 pip install -e .[dev,test]
 

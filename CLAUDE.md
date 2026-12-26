@@ -107,6 +107,7 @@ cp .env.example .env                 # set CHAT_PROVIDER + its API key; both run
 ./faultmaven.sh start                # Docker: API :8090 + Dashboard :3333 from pre-built GHCR images
 ./faultmaven.sh start --build        # build the API from source instead (--build-dashboard for ../faultmaven-dashboard)
 ./faultmaven.sh restart | stop | logs [service] | health
+pip install torch --index-url https://download.pytorch.org/whl/cpu   # first: the KB search worker's memory limit is set for the CPU build
 pip install -e ".[dev]" && ./scripts/faultmaven-dev.sh start    # local process, no Docker (stop | health | logs | test)
 
 python scripts/tests.py --unit       # also --integration, --ci, --ci-full, --ci-nightly, --coverage

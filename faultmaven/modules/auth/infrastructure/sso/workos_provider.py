@@ -327,9 +327,11 @@ class WorkOSIdentityProvider(ISSOIdentityProvider, ISSOTenantRetirementProvider)
         aimed at a retired predecessor would then delete the live successor's
         organization, and report success for it.
 
-        Idempotent in both steps, and honest about which one did anything: an
-        organization that is already gone comes back ``organization_absent``,
-        never ``organization_deleted``. Only a call that FAILED raises.
+        Idempotent in both steps, and reports only what the IdP confirmed: an
+        organization it answers "not found" for comes back
+        ``organization_absent``, never ``organization_deleted``. The SDK retries a
+        delete that got no answer, so that delete may have been this call's own.
+        Only a call that FAILED raises.
         """
         memberships_deleted, absent = self._delete_memberships(
             organization_id=provider_org_id
@@ -350,7 +352,7 @@ class WorkOSIdentityProvider(ISSOIdentityProvider, ISSOTenantRetirementProvider)
         )
 
     def _delete_memberships(self, *, organization_id: str) -> tuple[int, bool]:
-        """Delete the organization's memberships. Returns (deleted, absent).
+        """Delete the memberships. Returns (confirmed deletes, organization absent).
 
         ``statuses`` covers every value the SDK's enum defines, for the same
         reason the provisioning check does: the default lists ``active`` only, so
@@ -390,8 +392,8 @@ class WorkOSIdentityProvider(ISSOIdentityProvider, ISSOTenantRetirementProvider)
                     membership_id
                 )
             except NotFoundError:
-                # Already gone: a completed step, and not counted as one this
-                # run performed.
+                # A completed step, but not counted: the SDK retries a delete
+                # that got no answer, so whose delete removed it is not known.
                 continue
             except Exception as exc:
                 logger.warning(
@@ -408,7 +410,7 @@ class WorkOSIdentityProvider(ISSOIdentityProvider, ISSOTenantRetirementProvider)
     def _delete_organization(
         self, organization_id: str, *, memberships_deleted: int
     ) -> bool:
-        """True when this call deleted it; False when it was already gone."""
+        """True when the IdP confirmed the delete, False when it said "not found"."""
         from workos import NotFoundError
 
         try:

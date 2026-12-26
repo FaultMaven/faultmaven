@@ -12,24 +12,27 @@ that lifecycle.
 
 Two operations
 --------------
-**retire** takes a personal tenant out of service and decides, with
-``--next-login``, what the subject's next org-less sign-in gets:
+**retire** takes a personal tenant out of service and records, with
+``--next-login``, a policy for an account still anchored to it:
 
-* ``refuse`` (default) — the login is refused with
-  ``reason=personal_tenant_retired``.
-* ``fresh-tenant`` — the next org-less login provisions a brand-new personal
-  enterprise for that subject.
+* ``refuse`` (default) — it is given no new personal enterprise; a sign-in
+  refused for this logs ``reason=personal_tenant_retired``.
+* ``fresh-tenant`` — an org-less sign-in may give it a new personal enterprise.
 
-Both are about a **personal** enterprise, which is what a consumer-mail address
-derives (ADR-017 D3). An address at a company domain joins that domain's
-enterprise instead and signs in normally under either policy: a retirement takes
-one tenant out of service, it is not a way to bar an account.
+The login reads the account's anchor first, so the policy does not count for an
+account anchored to another enterprise. It is recorded on the tenant's binding
+row, which ``re-anchor`` deletes when it is live and keeps when it is already
+retired. A tenant no binding names has nowhere to record a policy: the run sets
+none, and says so.
 
-In both cases the account **stays anchored to the retired enterprise**:
-``users.enterprise_id`` is NOT NULL under ADR-017 D3, so "anchored to nothing"
-is no longer a state, and the difference between the two policies is a value the
-operator chose rather than the presence or absence of a row. The whole
-retirement state is typed columns: ``deleted_at`` on the enterprise, and
+Neither policy applies to a sign-in from a company email domain (ADR-017 D3): a
+retirement takes one tenant out of service, it is not a way to bar an account.
+
+Neither moves an account: one anchored here **stays anchored to the retired
+enterprise**. ``users.enterprise_id`` is NOT NULL under ADR-017 D3, so "anchored
+to nothing" is no longer a state, and the difference between the two policies is
+a value the operator chose rather than the presence or absence of a row. The
+whole retirement state is typed columns: ``deleted_at`` on the enterprise, and
 ``sso_personal_enterprises.retired_at`` / ``retirement_state`` for the choice.
 Nothing is encoded in a settings blob and nothing is renamed; the slug
 uniqueness indexes are partial on ``deleted_at IS NULL``, so a retired tenant
@@ -99,7 +102,7 @@ Exit codes
 | 0 | done, or a dry run that reported what it would do |
 | 1 | refused: nothing matched, a guard tripped, or a step failed with no write confirmed |
 | 2 | argparse usage error (a bad flag), reserved by argparse — nothing written |
-| 3 | nothing to do: already fully retired / already re-anchored |
+| 3 | no step outstanding, no change confirmed: none for ``retire`` to plan (the run does not repeat a revocation that failed in an earlier one) / already re-anchored / the IdP reports no organization with the id to purge |
 | 4 | incomplete: a step failed after some writes landed, in earlier steps or in that one — re-run to finish, unless the failure says a re-run cannot |
 """
 
@@ -161,9 +164,11 @@ _SUMMARY = "Retire or re-anchor a personal tenant provisioned by an SSO login."
 #: successful no-op is how an operator concludes work was done that was not.
 EXIT_REFUSED = 1
 
-#: The end state already holds — the tenant is retired with this same policy, or
-#: the account is already re-anchored. Distinct from 0 so a scripted sweep can
-#: tell "this run did the work" from "somebody already had".
+#: No step is outstanding and this run confirmed no change — ``retire`` has none
+#: to plan (it does not repeat a revocation that failed in an earlier run, #3149),
+#: the account is already re-anchored (``re-anchor``), or the IdP reports no such
+#: organization (``purge-idp-org``). Distinct from 0, which is a run that finished
+#: the steps it planned, or a dry run that listed them.
 EXIT_NOTHING_TO_DO = 3
 
 #: A step failed after some writes landed, in earlier steps or in that one. It
@@ -184,8 +189,8 @@ class _Refused(Exception):
 
 
 class _StepIncomplete(Exception):
-    """A step that writes item by item stopped at one; ``wrote`` says whether
-    any write of it was confirmed."""
+    """A step could not do its work, or stopped partway through it; ``wrote``
+    says whether any write of it was confirmed."""
 
     def __init__(self, message: str, *, wrote: bool):
         self.wrote = wrote
@@ -200,7 +205,8 @@ class Step:
     executed from that same list, so what a dry run prints and what an
     ``--apply`` run does cannot drift into two descriptions of one procedure.
     ``run`` answers True when the call changed something; a step that finds its
-    work already done says so rather than claiming a write.
+    work already done says so rather than claiming a write. A step that could not
+    do its work raises, and never answers False: False lets the next step run.
     """
 
     name: str
@@ -402,22 +408,30 @@ def _describe(state, *, policy_flag: str, accounts: list[str]) -> None:
             f"(idp org {state.binding.provider_org_id})"
         )
     else:
-        print("Binding:      none (already retired, or never written)")
+        print("Binding:      none names this tenant")
     print(f"Anchored accounts: {len(accounts)}")
-    print(f"Next org-less login for this subject: {policy_flag}")
+    if state.binding is not None:
+        print(
+            f"Next-login policy: {policy_flag} (counts only for an account still "
+            "anchored to this tenant)"
+        )
+    else:
+        print("Next-login policy: not set by this run (a binding records it)")
 
 
 def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> list[Step]:
     """The pending side-effects, in the order they have to happen.
 
     Only the outstanding ones: a step whose state is already reached is left
-    out, which is what lets a finished retirement report "nothing to do" instead
-    of a list of no-ops.
+    out, which is what lets a run with none outstanding say so instead of listing
+    no-ops.
 
     The revocation is the one step with no observable end state — a watermark
     cannot be read back as "already bumped" — so it is included **only when some
     other step is outstanding**. Gating it on the rest is what keeps a re-run of
     a finished retirement a genuine no-op instead of a perpetual one-step plan.
+    The cost: a revocation that failed with nothing else outstanding is not
+    repeated by a re-run, so its failure says what stays valid (#3149).
     """
     fence: list[Step] = []
     binding: list[Step] = []
@@ -471,16 +485,19 @@ def _retirement_steps(state, *, policy: str, idp, auth_service, accounts) -> lis
                 )
             )
             if outcome.organization_absent:
-                print(f"  · idp organization {provider_org_id} was already gone")
+                print(f"  · the IdP now reports no organization {provider_org_id}")
+            print(
+                f"  · idp memberships confirmed removed: {outcome.memberships_deleted}"
+            )
+            if outcome.organization_absent:
                 return outcome.memberships_deleted > 0
-            print(f"  · idp memberships removed: {outcome.memberships_deleted}")
             return outcome.organization_deleted
 
         provider_steps.append(
             Step(
                 "idp_organization_deleted",
-                f"delete IdP organization {provider_org_id} and its memberships "
-                "(the id this tenant's mapping row records)",
+                f"request deletion of IdP organization {provider_org_id} and its "
+                "memberships (the id this tenant's mapping row records)",
                 _retire_idp,
             )
         )
@@ -572,7 +589,8 @@ async def _apply(steps: list[Step]) -> int:
             step.failed = True
             print(f"\n❌ {step.name}: {refusal_text(exc)}")
             print(
-                "   The identity provider could not be asked, or refused. "
+                "   The identity provider could not be asked, refused, or gave no "
+                "usable answer. "
                 "Nothing after this step ran."
             )
             if exc.memberships_deleted:
@@ -588,7 +606,7 @@ async def _apply(steps: list[Step]) -> int:
             wrote = True
             print(f"  ✅ {step.description}")
         else:
-            print(f"  · {step.description} — already done")
+            print(f"  · {step.description} — nothing left to do")
     return 0
 
 
@@ -638,8 +656,10 @@ async def retire(
 
     if not steps:
         print(
-            "\nAlready retired, with the same next-login policy — nothing to "
-            "do. Nothing was written."
+            "\nNo step of this retirement is outstanding, and no other next-login "
+            "policy is recorded. Nothing was written.\n"
+            "   This run does not repeat a token revocation that failed in an "
+            "earlier one."
         )
         return EXIT_NOTHING_TO_DO
 
@@ -670,26 +690,26 @@ async def retire(
         return code
 
     print("\n✅ Retired.")
+    if state.binding is None:
+        print("   No binding names this tenant, so this run set no next-login policy.")
+        return 0
+    print(
+        f"   Next-login policy: {next_login}, while a binding names this tenant. It "
+        "counts only\n   for an account still anchored to this tenant."
+    )
     if policy == RETIREMENT_POLICY_FRESH_TENANT:
-        print(
-            "   The subject's next org-less sign-in provisions a NEW personal "
-            "enterprise. Their retired one keeps its cases and is no longer "
-            "reachable by any login; the account stays anchored to it until "
-            "that sign-in re-points it."
-        )
+        print("   An org-less sign-in may give that account a new personal enterprise.")
     else:
         print(
-            "   The subject's next org-less sign-in is refused with "
-            "reason=personal_tenant_retired. Re-run with "
-            "--next-login fresh-tenant to let them start over."
+            "   That account is given no new personal enterprise; a sign-in refused "
+            "for this\n   logs reason=personal_tenant_retired. To allow one:\n"
+            f"     fm-personal-tenant retire --enterprise-id {state.enterprise_id} "
+            "--next-login fresh-tenant --apply"
         )
-        print(
-            "   This refuses a new PERSONAL enterprise, which is what a "
-            "consumer-mail\n   address derives. An address at a company domain "
-            "joins that domain's\n   enterprise instead (ADR-017 D3) and signs "
-            "in normally — retiring a\n   personal tenant is not a way to bar "
-            "an account."
-        )
+    print(
+        "   Neither policy applies to a sign-in from a company email domain: retiring "
+        "a\n   personal tenant is not a way to bar an account."
+    )
     return 0
 
 
@@ -854,13 +874,24 @@ async def reanchor(*, subject: str, enterprise_id: str, apply: bool) -> int:
     if not already_moved:
 
         async def _move() -> bool:
-            return await account_anchor.move_account_anchor(
+            if not await account_anchor.move_account_anchor(
                 users,
                 user,
                 to_enterprise_id=enterprise.enterprise_id,
                 destination_is_personal=False,
                 own_live_personal=own_live_personal,
-            )
+            ):
+                raise _StepIncomplete(
+                    f"account {user.user_id} is not confirmed as anchored to "
+                    f"enterprise {enterprise.enterprise_id}: the anchor rule refused "
+                    "the move, or writing the account failed.\n"
+                    "   This command's log (stderr) says which: "
+                    "account_anchor_move_refused or account_anchor_move_failed.\n"
+                    "   This run did not delete the account's personal-tenant "
+                    "binding. Re-run the same command once the cause is fixed.",
+                    wrote=False,
+                )
+            return True
 
         steps.append(
             Step(
@@ -985,14 +1016,25 @@ async def purge_idp_org(
             print(f"   {_memberships_removed(exc.memberships_deleted)}")
             print("   Re-run the same command to finish.")
             return EXIT_INCOMPLETE
-        print(f"\n❌ {refusal_text(exc)}\n   Nothing was written on either side.")
+        print(f"\n❌ {refusal_text(exc)}\n   No removal was confirmed.")
         return EXIT_REFUSED
     if outcome.organization_absent:
-        print(f"\nNo IdP organization {provider_org_id} exists. Nothing to do.")
+        if outcome.memberships_deleted:
+            # Who removed the organization is not known: the SDK retries a
+            # delete that got no answer, and the retry reports "not found".
+            print(f"\n  · the IdP now reports no organization {provider_org_id}")
+            print(
+                f"  ✅ idp memberships confirmed removed: {outcome.memberships_deleted}"
+            )
+            return 0
+        print(
+            f"\nThe IdP now reports no organization {provider_org_id}. No membership "
+            "removal was confirmed. Nothing is left to do."
+        )
         return EXIT_NOTHING_TO_DO
     print(
         f"\n  ✅ removed IdP organization {provider_org_id} "
-        f"(memberships removed: {outcome.memberships_deleted})"
+        f"(memberships confirmed removed: {outcome.memberships_deleted})"
     )
     return 0
 
@@ -1055,10 +1097,10 @@ def main() -> None:
         choices=sorted(_NEXT_LOGIN_POLICIES),
         default="refuse",
         help=(
-            "What the subject's next org-less sign-in gets: 'refuse' (default) "
-            "or 'fresh-tenant' — a brand-new personal enterprise. The account "
-            "stays anchored to the retired one either way; this is the value "
-            "recorded on the binding"
+            "The policy to record for an account still anchored to this tenant: "
+            "'refuse' (default) gives it no new personal enterprise, 'fresh-tenant' "
+            "lets an org-less sign-in give it one. Neither moves the account. It is "
+            "recorded on the binding, and a tenant no binding names records none"
         ),
     )
     _add_apply_flags(retire_parser)
