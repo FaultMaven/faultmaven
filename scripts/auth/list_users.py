@@ -40,7 +40,7 @@ async def main():
         return False
 
     # Get all users
-    print("\nFetching users from Redis...")
+    print("\nFetching users...")
     users = await user_store.list_users(limit=1000)  # Get up to 1000 users
     total_count = await user_store.count_users()
 

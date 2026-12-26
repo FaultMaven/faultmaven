@@ -440,9 +440,9 @@ fm-demote-platform-admin username
 ## Next Steps
 
 After creating users:
-1. Start the server: `./run_faultmaven.sh`
+1. Start the server: `./faultmaven.sh start`
 2. Test authentication with the API
 3. Verify role-based access control works
-4. See [Role-Based Access Control](../../docs/rbac.md) for more details
+4. See [Role-Based Access Control](../../docs/architecture/security/rbac.md) for more details
 
 For questions or issues, see the main FaultMaven documentation.

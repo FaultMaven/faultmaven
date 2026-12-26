@@ -5,7 +5,7 @@ Built-in Accounts Creation Script
 Purpose: Create essential built-in accounts for FaultMaven development and testing
 
 This script creates three built-in accounts:
-- admin@faultmaven.ai: Administrative access
+- admin@faultmaven.ai: created with the `user` role, like the others
 - dev@faultmaven.ai: Developer testing account
 - test@faultmaven.ai: Automated testing account
 
@@ -48,7 +48,7 @@ BUILTIN_ACCOUNTS = [
         "username": "admin@faultmaven.ai",
         "email": "admin@faultmaven.ai",
         "display_name": "System Administrator",
-        "description": "Administrative access account",
+        "description": "Administrator account (created with the user role)",
     },
     {
         "username": "dev@faultmaven.ai",
