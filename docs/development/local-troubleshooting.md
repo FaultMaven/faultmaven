@@ -8,6 +8,9 @@ setup problems are in the [quickstart](../getting-started/quickstart.md#troubles
 ## Import errors
 
 ```bash
+# torch's CPU build first: the knowledge-base search worker's memory limit is set for it
+# (forced, so it also replaces a CUDA build already installed)
+pip install --force-reinstall --no-deps torch --index-url https://download.pytorch.org/whl/cpu
 pip install -e ".[dev]"            # the editable install is what makes `import faultmaven` resolve
 export PYTHONPATH="${PYTHONPATH}:$(pwd)"   # only if you cannot install
 ```
