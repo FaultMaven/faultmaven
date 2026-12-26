@@ -1379,3 +1379,96 @@ async def test_a_driver_release_that_stops_counts_the_cases_handed_back(
     assert "RuntimeError" in out and "secret-detail" not in out
     # Release-first: the anchor has not moved.
     assert [r.user_id for r in (await _snapshot(db, ENT_A))["users"]] == [USER_A]
+
+
+# =============================================================================
+# A move that did not happen stops re-anchor before the binding goes (#3542)
+# =============================================================================
+
+
+async def _anchor_and_binding(db) -> tuple[str, int]:
+    (user,) = await _rows(
+        db, "SELECT enterprise_id FROM users WHERE user_id = :u", {"u": USER_A}
+    )
+    bindings = await _rows(
+        db,
+        "SELECT 1 FROM sso_personal_enterprises WHERE subject = :s",
+        {"s": SUBJECT_A},
+    )
+    return user.enterprise_id, len(bindings)
+
+
+def _assert_reported_as_not_moved(out: str) -> None:
+    assert "❌ anchor_moved" in out
+    assert "account_anchor_move_refused or account_anchor_move_failed" in out
+    assert "did not delete the account's personal-tenant binding" in out
+    assert "already done" not in out and "Re-anchored." not in out
+
+
+@pytest.mark.parametrize(
+    ("drives_elsewhere", "expected"),
+    [(False, cli.EXIT_REFUSED), (True, cli.EXIT_INCOMPLETE)],
+)
+async def test_a_failed_anchor_write_keeps_the_binding_and_a_re_run_finishes(
+    db, capsys, drives_elsewhere, expected
+):
+    """The database itself refuses the account's write, once. Cases handed back
+    before it are writes that landed, so that run is incomplete, not refused."""
+    if drives_elsewhere:
+        await _seed_driven_cases(db)
+    trigger = (
+        "CREATE TRIGGER refuse_move BEFORE UPDATE OF enterprise_id ON users "
+        "BEGIN SELECT RAISE(ABORT, 'secret-detail'); END"
+    )
+    await _exec(db, trigger, {})
+
+    code = await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True)
+
+    out = capsys.readouterr().out
+    assert code == expected
+    _assert_reported_as_not_moved(out)
+    assert ("✅ hand the 1 case(s)" in out) is drives_elsewhere
+    assert await _anchor_and_binding(db) == (ENT_A, 1)
+
+    await _exec(db, "DROP TRIGGER refuse_move", {})
+    assert await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True) == 0
+    assert await _anchor_and_binding(db) == (ENT_CO, 0)
+
+
+async def test_a_move_refused_after_the_pre_check_keeps_the_binding(
+    db, monkeypatch, capsys
+):
+    """A ``retire`` running beside this one fences the personal enterprise after
+    the pre-check read it as live, so the mover's own read refuses the move."""
+    read_anchor = cli.account_anchor.read_anchor
+
+    async def _fenced_after_the_read(enterprise_id):
+        state = await read_anchor(enterprise_id)
+        await _exec(
+            db,
+            "UPDATE enterprises SET deleted_at = :t WHERE enterprise_id = :e",
+            {"t": "2026-12-26 00:00:00", "e": ENT_A},
+        )
+        return state
+
+    monkeypatch.setattr(cli.account_anchor, "read_anchor", _fenced_after_the_read)
+
+    code = await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True)
+
+    assert code == cli.EXIT_REFUSED
+    _assert_reported_as_not_moved(capsys.readouterr().out)
+    assert await _anchor_and_binding(db) == (ENT_A, 1)
+
+
+async def test_a_re_run_after_the_anchor_moved_deletes_the_binding(db, capsys):
+    """The run stopped between the two writes: only the binding is left."""
+    await _exec(
+        db,
+        "UPDATE users SET enterprise_id = :e WHERE user_id = :u",
+        {"e": ENT_CO, "u": USER_A},
+    )
+
+    assert await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True) == 0
+
+    assert "❌" not in capsys.readouterr().out
+    assert await _anchor_and_binding(db) == (ENT_CO, 0)

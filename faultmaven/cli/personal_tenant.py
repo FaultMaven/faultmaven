@@ -184,8 +184,8 @@ class _Refused(Exception):
 
 
 class _StepIncomplete(Exception):
-    """A step that writes item by item stopped at one; ``wrote`` says whether
-    any write of it was confirmed."""
+    """A step could not do its work, or stopped partway through it; ``wrote``
+    says whether any write of it was confirmed."""
 
     def __init__(self, message: str, *, wrote: bool):
         self.wrote = wrote
@@ -200,7 +200,8 @@ class Step:
     executed from that same list, so what a dry run prints and what an
     ``--apply`` run does cannot drift into two descriptions of one procedure.
     ``run`` answers True when the call changed something; a step that finds its
-    work already done says so rather than claiming a write.
+    work already done says so rather than claiming a write. A step that could not
+    do its work raises, and never answers False: False lets the next step run.
     """
 
     name: str
@@ -854,13 +855,24 @@ async def reanchor(*, subject: str, enterprise_id: str, apply: bool) -> int:
     if not already_moved:
 
         async def _move() -> bool:
-            return await account_anchor.move_account_anchor(
+            if not await account_anchor.move_account_anchor(
                 users,
                 user,
                 to_enterprise_id=enterprise.enterprise_id,
                 destination_is_personal=False,
                 own_live_personal=own_live_personal,
-            )
+            ):
+                raise _StepIncomplete(
+                    f"account {user.user_id} is not confirmed as anchored to "
+                    f"enterprise {enterprise.enterprise_id}: the anchor rule refused "
+                    "the move, or writing the account failed.\n"
+                    "   This command's log (stderr) says which: "
+                    "account_anchor_move_refused or account_anchor_move_failed.\n"
+                    "   This run did not delete the account's personal-tenant "
+                    "binding. Re-run the same command once the cause is fixed.",
+                    wrote=False,
+                )
+            return True
 
         steps.append(
             Step(
