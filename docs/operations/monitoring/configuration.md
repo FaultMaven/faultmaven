@@ -67,9 +67,9 @@ FaultMaven implements a two-tier logging strategy for infrastructure operations 
 ```bash
 # No special environment variables needed - uses lightweight clients by default
 # Redis session operations use minimal logging for performance
-REDIS_HOST=192.168.0.111
-REDIS_PORT=30379
-REDIS_PASSWORD=faultmaven-dev-redis-2025
+REDIS_HOST=<redis-host>
+REDIS_PORT=<redis-port>
+REDIS_PASSWORD=<redis-password>
 ```
 
 **Characteristics**:
