@@ -56,6 +56,7 @@ from faultmaven.modules.case.contracts import (
     AnswerKind,
     ClosureEligibility,
     ConfirmationGap,
+    OfferKind,
     PendingCheckReason,
     ProblemStatus,
     ResolutionReason,
@@ -282,7 +283,7 @@ def test_the_switched_prose_renders_from_the_record_alone(monkeypatch, name):
     _stored(case, metadata)
     view, content = offer_view(case), resolution_content(case)
     monkeypatch.setattr(turn_narration, "offer_view", lambda _case: view)
-    monkeypatch.setattr(turn_narration, "summarize_offer", lambda *_a: True)
+    monkeypatch.setattr(turn_narration, "summarize_offer", lambda *_a: OfferKind.CLOSE)
     monkeypatch.setattr(turn_narration, "content_by_id", _unwrapped)
     monkeypatch.setattr(turn_narration, "resolution_content", lambda _c: content)
     rendered = _spy(monkeypatch)

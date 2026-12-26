@@ -183,7 +183,7 @@
   },
   "closure_pivot_named_with_solutions": {
     "verdict": "suggest_resolve",
-    "message": "This case qualifies for **resolved** status rather than closed. Closing would close it without marking it resolved; the confirmed fix stays on record.\n\nThe record shows:\n\n- **The cause** — max_connections is set to 20, below the worker pool size: After the provider client-ID correction the pods obtained credentials and the AssumeRole failures stopped (turn 1)\n- **The problem** — the reported problem, as first shown, re-checked: AssumeRoleWithWebIdentity succeeds for the data-processor pods (turn 1)\n- **Root cause**: max_connections is 20\n- **Solution**: Correct the OIDC provider client ID, raise the limit, Solution 3\n\nWould you like to mark it **resolved** instead?"
+    "message": "This case qualifies for **resolved** status rather than closed. Closing would close it without marking it resolved; the confirmed fix stays on record.\n\nThe record shows:\n\n- **The cause** — max_connections is set to 20, below the worker pool size: After the provider client-ID correction the pods obtained credentials and the AssumeRole failures stopped (turn 1)\n- **The problem** — the reported problem, as first shown, re-checked: AssumeRoleWithWebIdentity succeeds for the data-processor pods (turn 1)\n- **Root cause**: max_connections is 20\n- **Solution**: Correct the OIDC provider client ID; raise the limit; Solution 3\n\nWould you like to mark it **resolved** instead?"
   },
   "closure_unconfirmed": {
     "verdict": "has_substance",
@@ -199,7 +199,7 @@
   },
   "summary_named_cause_with_solutions": {
     "verdict": "has_substance",
-    "message": "Here's what was accomplished during this investigation:\n\n- **Evidence collected**: 3 items\n- **Hypotheses explored**: 1\n- **Milestones completed**: 2\n- **Root cause identified**: max_connections is 20\n- **Solutions on record**: Solution 1, raise the limit\n\nAre you sure you want to close this case without resolution?"
+    "message": "Here's what was accomplished during this investigation:\n\n- **Evidence collected**: 3 items\n- **Hypotheses explored**: 1\n- **Milestones completed**: 2\n- **Root cause identified**: max_connections is 20\n- **Solutions on record**: Solution 1; raise the limit\n\nAre you sure you want to close this case without resolution?"
   },
   "summary_unnamed_cause": {
     "verdict": "has_substance",
@@ -592,7 +592,7 @@
   },
   "cycle:offer:model_closure_pivot_named_with_solutions": {
     "prose": {},
-    "summary": "This case qualifies for **resolved** status rather than closed. Closing would close it without marking it resolved; the confirmed fix stays on record.\n\nThe record shows:\n\n- **The cause** — max_connections is set to 20, below the worker pool size: After the provider client-ID correction the pods obtained credentials and the AssumeRole failures stopped (turn 1)\n- **The problem** — the reported problem, as first shown, re-checked: AssumeRoleWithWebIdentity succeeds for the data-processor pods (turn 1)\n- **Root cause**: max_connections is 20\n- **Solution**: Correct the OIDC provider client ID, raise the limit, Solution 3\n\nWould you like to mark it **resolved** instead?",
+    "summary": "This case qualifies for **resolved** status rather than closed. Closing would close it without marking it resolved; the confirmed fix stays on record.\n\nThe record shows:\n\n- **The cause** — max_connections is set to 20, below the worker pool size: After the provider client-ID correction the pods obtained credentials and the AssumeRole failures stopped (turn 1)\n- **The problem** — the reported problem, as first shown, re-checked: AssumeRoleWithWebIdentity succeeds for the data-processor pods (turn 1)\n- **Root cause**: max_connections is 20\n- **Solution**: Correct the OIDC provider client ID; raise the limit; Solution 3\n\nWould you like to mark it **resolved** instead?",
     "basis": "model"
   },
   "cycle:offer:turn_model_proposal_confirmation_on_a_decaying_leg": {

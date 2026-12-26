@@ -110,6 +110,8 @@ from faultmaven.modules.case.contracts import (
     SolutionState,
     WorkingConclusion,
     WritePoint,
+    solution_display_title,
+    solution_display_titles,
 )
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -1499,21 +1501,6 @@ class ClosureReadiness:
         return self._message
 
 
-def _solution_display_titles(solutions: list) -> list[str]:
-    """Render solution titles for user-facing summaries.
-
-    Falls back to "Solution N" (1-indexed by list position) when a
-    solution lacks a title, instead of the literal string "Untitled".
-    Avoids "Solution: My fix, Untitled, Untitled" for multi-solution
-    cases where titles are sparse — the indexed fallback keeps each
-    entry distinguishable.
-    """
-    return [
-        getattr(s, "title", None) or f"Solution {i + 1}"
-        for i, s in enumerate(solutions)
-    ]
-
-
 def closure_verdict(case: "Case") -> str:
     """``assess_closure_readiness(case).verdict`` without building the message.
 
@@ -1698,7 +1685,7 @@ def _suggest_resolve_params(case: "Case", has_solutions: bool) -> dict:
             else None
         ),
         "solution_titles": (
-            _solution_display_titles(case.solutions) if has_solutions else []
+            solution_display_titles(case.solutions) if has_solutions else []
         ),
         "record_lines": resolution_record_lines(case),
         # The identification decided on, for the narration's conflict count.
@@ -1725,7 +1712,7 @@ def assess_close_summary(case: "Case") -> ClosureReadiness:
             or "the identified root cause"
         )
     has_solutions = bool(case.solutions and len(case.solutions) > 0)
-    titles = _solution_display_titles(case.solutions) if has_solutions else []
+    titles = solution_display_titles(case.solutions) if has_solutions else []
     trivial = not (
         evidence_count
         or hypothesis_count
@@ -2259,7 +2246,7 @@ async def _find_similar_runbooks_for_case(
             parts.append(rc)
     if case.solutions:
         sol = case.solutions[-1]
-        title = getattr(sol, "title", None)
+        title = solution_display_title(sol)
         if title:
             parts.append(title)
 

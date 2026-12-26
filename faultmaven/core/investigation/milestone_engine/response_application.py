@@ -105,6 +105,7 @@ from faultmaven.modules.case.contracts import (
     TurnOutcome,
     WritePoint,
     fix_identity,
+    solution_title,
 )
 
 from .affordances import (
@@ -1975,7 +1976,7 @@ class ResponseApplier:
                 sol = Solution(
                     solution_id=f"sol_{uuid4().hex[:12]}",
                     solution_type=s_item.solution_type,
-                    title=f"Solution: {s_item.solution_type}",
+                    title=solution_title(s_item.solution_type, s_item.description),
                     immediate_action=s_item.description,
                     commands=s_item.commands or [],
                     risks=[s_item.risks] if s_item.risks else [],

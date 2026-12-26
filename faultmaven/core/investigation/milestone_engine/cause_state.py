@@ -42,7 +42,13 @@ from faultmaven.core.investigation.verification_status import (
 from faultmaven.core.investigation.working_conclusion_generator import (
     is_early_stage_conclusion,
 )
-from faultmaven.modules.case.contracts import Case, CauseAssuranceGrade, CauseState
+from faultmaven.modules.case.contracts import (
+    Case,
+    CauseAssuranceGrade,
+    CauseState,
+    solution_display_title,
+    titled_by_type,
+)
 
 from .stage_gates import (
     _add_system_feedback,
@@ -92,24 +98,15 @@ def _get_root_cause_summary(case) -> str:
 
 
 def _get_solution_summary(case) -> str:
-    """Extract a brief solution description from the case for confirmation prompts."""
+    """The latest solution, for confirmation prompts: its own text before a
+    title the engine made from it, its display title last."""
     if case.solutions:
-        sol = case.solutions[-1]  # Most recent solution
-        # Try fields in order of specificity. Skip titles that look like
-        # raw enum references (e.g., "Solution: SolutionType.CONFIG_CHANGE")
-        # which indicate the LLM wrote a placeholder instead of a description.
-        title = getattr(sol, "title", None)
-        if title and "SolutionType." not in title:
-            return title[:200] + "..." if len(title) > 200 else title
-        longterm = getattr(sol, "longterm_fix", None)
-        if longterm:
-            return longterm[:200] + "..." if len(longterm) > 200 else longterm
-        immediate = getattr(sol, "immediate_action", None)
-        if immediate:
-            return immediate[:200] + "..." if len(immediate) > 200 else immediate
-        # Last resort: return title even if it has enum reference
-        if title:
-            return title[:200] + "..." if len(title) > 200 else title
+        sol = case.solutions[-1]
+        text = None if titled_by_type(sol) else sol.title
+        text = text or sol.longterm_fix or sol.immediate_action
+        text = text or solution_display_title(sol)
+        if text:
+            return text[:200] + "..." if len(text) > 200 else text
     return "Not yet documented"
 
 

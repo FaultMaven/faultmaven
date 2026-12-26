@@ -48,6 +48,7 @@ from faultmaven.core.investigation.narration.notices import (
     unbound_lines,
 )
 from faultmaven.core.investigation.narration.offers import (
+    OFFER_QUESTIONS,
     narrated_params,
     render_offer,
 )
@@ -63,6 +64,7 @@ from faultmaven.modules.case.contracts import (
     AnswerVia,
     CauseState,
     ClosureEligibility,
+    OfferKind,
     ResolutionReason,
     WritePoint,
 )
@@ -107,10 +109,22 @@ _NAMED_CAUSE = (
 )
 
 
+#: #2584: the engine's question a model proposal's reply ends with.
+_QUESTION = {
+    f"turn_model_proposal_{composer}_on_a_decaying_leg": OFFER_QUESTIONS[kind]
+    for composer, kind in (
+        ("confirmation", OfferKind.RESOLVE),
+        ("closure", OfferKind.CLOSE),
+    )
+}
+
+
 def _declared(name: str) -> dict:
     """``main``'s texts for a ``RECORD_RENDERED`` scenario with its summary's
-    cause lines the record's: no root named."""
+    cause lines the record's: no root named, and the engine's question."""
     texts = dict(oracle(name))
+    if name in _QUESTION:
+        texts["reply"] += f"\n\n---\n\n{_QUESTION[name]}"
     for old, new in _NAMED_CAUSE:
         texts["summary"] = texts["summary"].replace(old, new)
     return texts

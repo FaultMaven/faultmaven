@@ -243,7 +243,7 @@ def outcome_prose_sets(agent_text: str | None) -> tuple[str, ...]:
 #   - no resolve or close offer open — the plain over-claim (#668's shape):
 #     nothing is even on the table, so point at what resolution requires.
 #   - an offer IS open (the LLM narrated "resolved" AND emitted
-#     proposed_transition this turn, the branch that appends no gate prose):
+#     proposed_transition this turn, whose own question goes below this notice):
 #     the claim is premature, not false-forever — the confirm/decline
 #     affordances are right below, so point the user at them.
 _NARRATION_OVERCLAIM_NOTICE = (

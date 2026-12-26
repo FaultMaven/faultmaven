@@ -336,7 +336,11 @@ def _case_of_fixes(n: int) -> SimpleNamespace:
                 "contributing_factors": [],
             },
             "solutions": [
-                {"immediate_action": f"fix {i}", "commands": [f"run {i}"]}
+                {
+                    "title": None,
+                    "immediate_action": f"fix {i}",
+                    "commands": [f"run {i}"],
+                }
                 for i in range(n)
             ],
             "proposed_actions": [

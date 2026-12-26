@@ -85,10 +85,12 @@ from .terminal_replies import (
 )
 from .turn_application import record_turn
 from .turn_narration import (
+    MODEL_OFFER_KEY,
     NARRATED_RECORD_KEY,
     NARRATION_CONFLICTS_KEY,
     OUTCOME_STATED_KEY,
     OUTCOME_WRITTEN_KEY,
+    PLACEHOLDER_REPLY_KEY,
     mark_told,
     narrate_turn,
 )
@@ -137,9 +139,9 @@ def _narration_overclaim_notice(
     prose gate notice was already composed this turn (any of the
     ``_prose_with_gate_notice`` override branches, which already frame the
     not-yet-terminal state; ``gate_prose_appended`` is the caller's signal that
-    one fired). Critically it does **not** suppress on a bare open offer: the
-    model's own proposal opens one but appends no prose, so an over-claim there
-    would otherwise stand uncontradicted — the guard's most probable
+    one fired). Critically it does **not** suppress on the model's own proposal:
+    its offer's question goes below this notice and corrects no claim, so an
+    over-claim there would otherwise stand uncontradicted — the guard's most probable
     real-world shape (a model confident enough to over-claim is the same one
     that proposes). The notice wording adapts to whether a resolve or close
     offer is open. Returns ``None`` when there is nothing to correct.
@@ -262,6 +264,7 @@ async def _finalize_turn(
     commits once, at the service; the summary row this renders goes into
     ``plan`` and commits with the terminal state.
     """
+    metadata[PLACEHOLDER_REPLY_KEY] = is_agent_response_synthesized(response_obj)
     narrate_turn(case_updated, metadata)
     plan.narration_conflicts.extend(metadata.pop(NARRATION_CONFLICTS_KEY, []))
     record_turn(case_updated, metadata, record_inputs)
@@ -370,10 +373,11 @@ async def _compose_turn_reply(
     #
     # ``gate_prose_appended`` records whether one of the PROSE branches fired:
     # each frames the not-yet-terminal state below the LLM's reply, so the
-    # INV-40 guard suppresses on it. The model's own proposal appends NO prose,
-    # so the guard must still fire there (INV-40 — a proposed transition alone
-    # does not contradict a "Case resolved." narration).
+    # INV-40 guard suppresses on it. The model's own proposal leaves it unset:
+    # its offer's prose (``model_offer``) asks for the act and corrects no
+    # "Case resolved." narration, so the guard must still fire there.
     gate_prose_appended = False
+    model_offer: str | None = None
     # Set when Gate 1 composed its statement presentation, and checked
     # against the FINAL reply at the return boundary — see the counter there.
     _gate1_presentation: str | None = None
@@ -430,6 +434,11 @@ async def _compose_turn_reply(
         stated = _stated_by(offer_key)
         follow_ups = projection.pair
         gate_prose_appended = True
+    elif metadata.get(MODEL_OFFER_KEY):
+        # The model's own proposal: composed below the INV-40 notice, so a
+        # correction precedes the question the confirmation pair answers.
+        model_offer = metadata[MODEL_OFFER_KEY]
+        stated = _stated_by(MODEL_OFFER_KEY)
 
     # Engine-owned gate affordances. When a state-machine gate is
     # pending (Gate 1 — problem-statement confirmation; or an open
@@ -623,8 +632,8 @@ async def _compose_turn_reply(
     # construction; the guard fires only on the truth-split.
     # ``gate_prose_appended`` suppresses the guard on the branches
     # that already appended a state-framing gate notice — but NOT on the
-    # suggestions-only override branch, whose bare proposed_transition
-    # leaves an over-claim uncontradicted (the guard's likeliest shape).
+    # model's own proposal, whose question leaves an over-claim
+    # uncontradicted (the guard's likeliest shape).
     # Scans what the MODEL wrote, not the composed turn. Gate prose is
     # engine-authored, and Gate 1's carries the user's own problem
     # statement verbatim — a statement reading "users report the case
@@ -650,6 +659,9 @@ async def _compose_turn_reply(
                 "state": case_updated.state.value,
             },
         )
+
+    if model_offer is not None:
+        agent_response_text = _prose_with_gate_notice(agent_response_text, model_offer)
 
     # The outcome prose the model's own reply states (#2811 S2c-3b): counted,
     # never acted on, on an INVESTIGATING turn whose prompt was the

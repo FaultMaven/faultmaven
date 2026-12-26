@@ -42,6 +42,7 @@ from faultmaven.modules.case.contracts import (
     ClosureEligibility,
     ConfirmationGap,
     MitigationOutcome,
+    OfferKind,
     PoolEmptyReason,
     ResolutionReason,
 )
@@ -342,7 +343,7 @@ def suggest_resolve_message(
     D5.1), and only the root cause and fix the record holds."""
     detail = f"- **Root cause**: {root_cause}\n" if root_cause else ""
     if solution_titles:
-        detail += "- **Solution**: " + ", ".join(solution_titles) + "\n"
+        detail += "- **Solution**: " + "; ".join(solution_titles) + "\n"
     kept = "; the confirmed fix stays on record." if solution_titles else "."
     return (
         "This case qualifies for **resolved** status rather than closed. "
@@ -384,7 +385,7 @@ def close_summary_message(
     if root_cause is not None:
         parts.append(f"- **Root cause identified**: {root_cause}")
     if solution_titles:
-        parts.append(f"- **Solutions on record**: {', '.join(solution_titles)}")
+        parts.append(f"- **Solutions on record**: {'; '.join(solution_titles)}")
     return (
         "Here's what was accomplished during this investigation:\n\n"
         + "\n".join(parts)
@@ -536,6 +537,37 @@ TAKES_CONTENT = frozenset(
         (OfferCode.MODEL_PROPOSAL, "closure"),
     }
 )
+
+
+#: What an open offer asks, by its kind: the model's own proposal may ask
+#: another act above it.
+OFFER_QUESTIONS = {
+    OfferKind.RESOLVE: (
+        "To be clear about what is on offer: shall I mark this case **resolved**?"
+    ),
+    OfferKind.CLOSE: (
+        "To be clear about what is on offer: shall I **close** this case without "
+        "marking it resolved?"
+    ),
+}
+
+
+def model_offer_prose(
+    kind: OfferKind, params: dict, summary: str, *, placeholder: bool
+) -> str:
+    """What the reply says of the offer a model's proposal opened: the question
+    for its ``kind``. The offer's ``summary`` too, when the engine changed the
+    act the model proposed, or the reply is a ``placeholder`` with nothing
+    above it; the closure composer's summaries end with their own question."""
+    pivoted = (
+        params["composer"] == "readiness"
+        or params.get("verdict") == ClosureEligibility.SUGGEST_RESOLVE
+    )
+    if not (pivoted or placeholder):
+        return OFFER_QUESTIONS[kind]
+    if params["composer"] == "closure":
+        return summary
+    return f"{summary}\n\n{OFFER_QUESTIONS[kind]}"
 
 
 def _asks_readiness(code: str, params: dict) -> bool:

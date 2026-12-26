@@ -469,8 +469,17 @@ def _confirmation(params: dict, attempts: Sequence[AttemptOutcome]) -> set:
     return stated
 
 
-#: Every offer and request key. A model proposal's prose is its offer's
-#: summary, never the reply's, so it states nothing there.
+def _closure(params: dict, attempts) -> set:
+    """The closure composer: the root cause it names, and the window a resolve
+    pivot's record lines show seen gone."""
+    stated = _seen_gone(params.get("record_lines") or "", attempts)
+    if params["root_cause"]:
+        stated.add((OutcomeChange.CAUSE_IDENTIFIED, None))
+    return stated
+
+
+#: Every offer and request key. A model proposal's is read only when the reply
+#: carries its offer's summary (``offers.model_offer_prose``).
 STATED_BY: dict[tuple, _Stated] = {
     (OfferCode.RCA_INFEASIBLE_CLOSE, None): _rca_close,
     (OfferCode.DEFERRED_RESOLVE, None): _deferred_resolve,
@@ -482,9 +491,9 @@ STATED_BY: dict[tuple, _Stated] = {
     (OfferCode.NEEDS_INFO_UNMET_CLOSE, None): _unmet_close,
     (OfferCode.RESOLUTION_NEEDS_INFO, None): _readiness,
     (OfferCode.REQUEST_READY, None): _confirmation,
-    (OfferCode.MODEL_PROPOSAL, "readiness"): _nothing,
-    (OfferCode.MODEL_PROPOSAL, "confirmation"): _nothing,
-    (OfferCode.MODEL_PROPOSAL, "closure"): _nothing,
+    (OfferCode.MODEL_PROPOSAL, "readiness"): _readiness,
+    (OfferCode.MODEL_PROPOSAL, "confirmation"): _confirmation,
+    (OfferCode.MODEL_PROPOSAL, "closure"): _closure,
 }
 
 

@@ -106,7 +106,8 @@ class OfferCode(StrEnum):
     FALSE_ALARM_CLOSE = "false_alarm_close"
     NEEDS_INFO_UNMET_CLOSE = "needs_info_unmet_close"
     RESOLUTION_NEEDS_INFO = "resolution_needs_info"
-    # A summary only: the step-0 request turned READY, and the model's proposal.
+    # No key here: the step-0 request turned READY, and the model's proposal
+    # (``turn_narration.MODEL_OFFER_KEY``).
     REQUEST_READY = "request_ready"
     MODEL_PROPOSAL = "model_proposal"
 

@@ -20,6 +20,7 @@ from faultmaven.modules.case.contracts import (
     executed_actions,
     mechanism_for_display,
     solution_content_key,
+    solution_display_title,
     solution_outcome,
 )
 from faultmaven.modules.knowledge.domain.models.validation import (
@@ -415,7 +416,7 @@ class CaseConversionRequest(BaseModel):
                 parts.append("Outcome: applied — the user executed this fix")
             else:
                 parts.append("Outcome: proposed — not executed / not confirmed")
-            if t := getattr(sol, "title", None):
+            if t := solution_display_title(sol):
                 parts.append(f"Solution: {t}")
             if v := getattr(sol, "immediate_action", None):
                 parts.append(f"Immediate action: {v}")
