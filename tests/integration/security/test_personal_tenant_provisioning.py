@@ -54,19 +54,25 @@ nothing at all.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.config.tenant_context import (
     get_current_enterprise_id,
     set_current_enterprise_id,
+)
+from faultmaven.infrastructure.persistence.user_repository import (
+    PostgreSQLUserRepository,
+    SessionlessUserRepository,
 )
 from faultmaven.modules.auth.contracts import ISSOIdentityProvider, SSOIdentity
 from faultmaven.modules.auth.domain.personal_tenant import (
@@ -1433,6 +1439,189 @@ async def test_an_email_another_account_owns_refuses_the_signup_and_writes_nothi
     unclaimed, ok = await _sign_up(login_service, subject, f"bob@{domain}")
     assert ok is None
     assert unclaimed is not None
+
+
+async def _sign_in(login_service, idp, subject: str, email: str) -> dict:
+    """One whole callback, in a task of its own as a request is: the redirect's
+    query, with the signed-in ``user_id`` when it carries a code."""
+    idp.exchange_code = lambda code: _identity(*code.split())
+
+    async def callback() -> dict:
+        state = (await login_service.begin_login(None)).state
+        url = await login_service.complete_callback(
+            code=f"{subject} {email}", state=state, error=None, browser_state=state
+        )
+        answer = dict(parse_qsl(urlsplit(url).query))
+        if "code" in answer:
+            answer |= await login_service._store.consume_login(answer["code"])
+        return answer
+
+    return await asyncio.create_task(callback())
+
+
+async def _accounts_and_tenants(superuser_url: str, email: str) -> tuple:
+    """The subjects of the accounts with this address, and how many live
+    enterprises those accounts and its domain have."""
+    rows = await _as_owner(
+        superuser_url,
+        "SELECT u.sso_provider_id, "
+        "  (SELECT count(*) FROM enterprises e WHERE e.domain = :d "
+        "     OR e.enterprise_id = u.enterprise_id) "
+        "FROM users u WHERE u.email = :m",
+        m=email,
+        d=email.split("@")[1],
+    )
+    return tuple(map(tuple, rows))
+
+
+def _together(monkeypatch, owner, method: str) -> None:
+    """Hold the first two calls of ``method`` until both have arrived."""
+    real, calls, both = getattr(owner, method), itertools.count(), asyncio.Barrier(2)
+
+    async def held(self, *args, **kwargs):
+        if next(calls) < 2:
+            await both.wait()
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(owner, method, held)
+
+
+@pytest.mark.parametrize("arm", ["one-person", "two-colleagues", "personal"])
+async def test_two_simultaneous_first_sign_ins_both_succeed(
+    login_service, idp, subject, domain, limited_role_env, monkeypatch, arm
+):
+    """Neither finds the tenant before both insert it, nor the account (#3557)."""
+    subjects = [subject, f"{subject}-b" if arm == "two-colleagues" else subject]
+    at = PERSONAL_DOMAIN if arm == "personal" else domain
+    _together(monkeypatch, AsyncSession, "flush")
+    _together(monkeypatch, PostgreSQLUserRepository, "save")
+
+    async with asyncio.timeout(30):
+        answers = await asyncio.gather(
+            *(_sign_in(login_service, idp, s, f"{s}@{at}") for s in subjects)
+        )
+
+    signed_in = {answer.get("user_id") for answer in answers}
+    assert None not in signed_in and len(signed_in) == len(set(subjects))
+    for s in subjects:
+        rows = await _accounts_and_tenants(limited_role_env, f"{s}@{at}")
+        assert rows == ((s, 1),)
+
+
+async def test_a_domain_enterprise_stored_before_the_insert_is_adopted(
+    login_service, subject, domain, limited_role_env, monkeypatch
+):
+    winner, flush = str(uuid.uuid4()), AsyncSession.flush
+
+    async def overtaken(self, *args, **kwargs):
+        monkeypatch.setattr(AsyncSession, "flush", flush)
+        await _as_owner_write(
+            limited_role_env,
+            "INSERT INTO enterprises (enterprise_id, name, slug, domain) "
+            "VALUES (:e, :d, :e, :d)",
+            e=winner,
+            d=domain,
+        )
+        return await flush(self, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "flush", overtaken)
+    enterprise, error = await _sign_up(login_service, subject, f"{subject}@{domain}")
+
+    assert error is None and enterprise.enterprise_id == winner
+
+
+async def test_a_refused_domain_insert_nobody_won_leaves_as_itself(
+    login_service, domain, limited_role_env
+):
+    """The slug is taken, by an enterprise that is not this domain's."""
+    await _seed_enterprise(limited_role_env, slug=domain)
+
+    with pytest.raises(IntegrityError):
+        await login_service._enterprises.get_or_create_for_domain(
+            domain=domain, name=domain, slug=domain
+        )
+
+
+def _before_read(monkeypatch, owner, method: str, nth: int, action) -> None:
+    """Run ``action`` just before the ``nth`` call of ``method``."""
+    read, calls = getattr(owner, method), itertools.count(1)
+
+    async def overtaken(self, *args):
+        if next(calls) == nth:
+            monkeypatch.setattr(owner, method, read)
+            await action()
+        return await read(self, *args)
+
+    monkeypatch.setattr(owner, method, overtaken)
+
+
+EMAIL_LOOKUPS = [("get_by_email", 1), ("get_by_email", 2)]
+
+
+@pytest.mark.parametrize("read, nth", [*EMAIL_LOOKUPS, ("get_by_sso", 2)])
+@pytest.mark.parametrize("company", [True, False])
+async def test_an_own_account_stored_between_two_reads_signs_in(
+    login_service,
+    idp,
+    subject,
+    domain,
+    limited_role_env,
+    monkeypatch,
+    read,
+    nth,
+    company,
+):
+    """At the preflight's and the provisioning's email lookup, and at the anchor
+    check's read of the account."""
+    email = f"{subject}@{domain if company else PERSONAL_DOMAIN}"
+    other = {}
+
+    async def other_tab():
+        other.update(await _sign_in(login_service, idp, subject, email))
+
+    _before_read(monkeypatch, SessionlessUserRepository, read, nth, other_tab)
+    answer = await _sign_in(login_service, idp, subject, email)
+
+    assert other["user_id"] == answer.get("user_id")
+    assert await _accounts_and_tenants(limited_role_env, email) == ((subject, 1),)
+
+
+@pytest.mark.parametrize("read, nth", EMAIL_LOOKUPS)
+@pytest.mark.parametrize("holder", [None, "another-subject"])
+async def test_an_address_somebody_else_holds_is_never_linked(
+    login_service,
+    idp,
+    subject,
+    domain,
+    limited_role_env,
+    monkeypatch,
+    read,
+    nth,
+    holder,
+):
+    """``holder`` is a password account, or another sign-in identity."""
+    email = f"{subject}@{domain}"
+    enterprise = await _seed_enterprise(limited_role_env)
+
+    async def taken():
+        await _as_owner_write(
+            limited_role_env,
+            "INSERT INTO users (user_id, enterprise_id, username, email, "
+            " display_name, sso_provider, sso_provider_id) "
+            "VALUES (:u, :e, :u, :m, 'Kim', :p, :s)",
+            u=str(uuid.uuid4()),
+            e=enterprise,
+            m=email,
+            p=holder and PROVIDER,
+            s=holder and f"{holder}-{subject}",
+        )
+
+    _before_read(monkeypatch, SessionlessUserRepository, read, nth, taken)
+    answer = await _sign_in(login_service, idp, subject, email)
+
+    assert answer == {"error": "sso_failed"}
+    rows = await _accounts_and_tenants(limited_role_env, email)
+    assert [row[0] for row in rows] == [holder and f"{holder}-{subject}"]
 
 
 async def test_a_deactivated_account_is_refused_before_the_domain_arm_writes(

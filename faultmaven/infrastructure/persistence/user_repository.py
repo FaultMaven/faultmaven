@@ -806,6 +806,38 @@ class PostgreSQLUserRepository(UserRepository):
         changed -= {"user_id", "created_at"}
         return {name: value for name, value in columns.items() if name in changed}
 
+    async def _key_conflict(self, user: User, written: Collection[str]):
+        """The ``ConflictError`` for the first unique key in the ``written``
+        columns that another account holds, or ``None``."""
+        from sqlalchemy import select
+
+        from faultmaven.exceptions import ConflictError
+        from faultmaven.infrastructure.persistence.models import UserModel
+
+        email = "registered" if user._read_columns is None else "in use"
+        for reason, message, *key in (
+            ("duplicate_email", f"Email already {email}", "email"),
+            ("duplicate_username", "Username already taken", "username"),
+            (
+                "duplicate_sign_in_identity",
+                "Sign-in identity already registered",
+                "sso_provider",
+                "sso_provider_id",
+            ),
+        ):
+            values = [getattr(user, name) for name in key]
+            if None in values or not set(key) & set(written):
+                continue  # NULL is no key: ``== None`` would match every NULL
+            held = [getattr(UserModel, n) == v for n, v in zip(key, values)]
+            stmt = select(UserModel.user_id).where(
+                UserModel.user_id != user.user_id, *held
+            )
+            if (await self.db.execute(stmt)).first():
+                return ConflictError(
+                    message, resource_type="user", conflict_reason=reason
+                )
+        return None
+
     async def save(self, user: User) -> User:
         """Insert an account built by hand, or write what changed on one read
         from the database, and refresh ``user`` from the stored row.
@@ -815,10 +847,12 @@ class PostgreSQLUserRepository(UserRepository):
         writer wins. Reasons: ``repository-pattern.md`` §4.1.3.
 
         Raises:
-            ConflictError: the roles or the enterprise changed since the read.
+            ConflictError: the roles or the enterprise changed since the read, or
+                another account holds the email, username or sign-in identity.
             NotFoundError: the account was deleted since the read.
         """
         from sqlalchemy import insert, or_, select, update
+        from sqlalchemy.exc import IntegrityError
 
         from faultmaven.exceptions import ACCOUNT_CHANGED, ConflictError, NotFoundError
         from faultmaven.infrastructure.persistence.models import UserModel
@@ -836,9 +870,18 @@ class PostgreSQLUserRepository(UserRepository):
                     held = map(column.is_not_distinct_from, (read, values[column.key]))
                     stmt = stmt.where(or_(*held))
             stmt = stmt.values(**values).execution_options(synchronize_session=False)
-        result = await self.db.execute(
-            stmt.returning(UserModel), execution_options={"populate_existing": True}
-        )
+        try:
+            result = await self.db.execute(
+                stmt.returning(UserModel), execution_options={"populate_existing": True}
+            )
+        except IntegrityError as error:
+            # The whole transaction: ``save`` is its only writer, as its commit
+            # below assumes. The holder is read back, not taken from the driver.
+            await self.db.rollback()
+            conflict = await self._key_conflict(user, values)
+            if conflict is None:
+                raise
+            raise conflict from error
         model = result.scalar_one_or_none()
         if model is None:
             exists = select(UserModel.user_id).where(UserModel.user_id == user.user_id)

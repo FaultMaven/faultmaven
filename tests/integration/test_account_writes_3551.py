@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import delete, insert, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
@@ -43,6 +44,7 @@ from faultmaven.infrastructure.persistence.models import (
     UserModel,
 )
 from faultmaven.infrastructure.persistence.user_repository import (
+    PostgreSQLUserRepository,
     SessionlessUserRepository,
     User,
 )
@@ -376,6 +378,73 @@ async def test_an_address_or_name_another_account_holds_is_refused(accounts, fie
     setattr(user, field, getattr(other, field).upper())
     with pytest.raises(ConflictError, match="already"):
         await accounts.repo.update(user)
+
+
+# --- a unique key taken between the check and the write (#3557) ---------------
+
+OTHER = dict(
+    user_id="other",
+    username="kim",
+    email="kim@example.com",
+    sso_provider="workos",
+    sso_provider_id="subject-kim",
+)
+LEE = dict(username="lee", email="lee@example.com", sso_provider_id="subject-lee")
+
+
+@pytest.mark.parametrize(
+    "write, key, message",
+    [
+        ("create", "email", "Email already registered"),
+        ("create", "username", "Username already taken"),
+        ("create", "sso_provider_id", "Sign-in identity already registered"),
+        ("update", "email", "Email already in use"),
+        ("update", "username", "Username already taken"),
+    ],
+)
+async def test_a_key_another_writer_takes_first_is_a_conflict(
+    accounts, monkeypatch, write, key, message
+):
+    """``OTHER`` is stored between the checks and the write. The same session and
+    the same object then save with a free key."""
+    user = _account(user_id="new", sso_provider="workos", **LEE)
+    if write == "update":
+        user = await accounts.repo.get(U)
+    user.display_name = "Samuel"
+    free = getattr(user, key)
+    setattr(user, key, OTHER[key])
+    save = PostgreSQLUserRepository.save
+
+    async def other_first(self, user):
+        monkeypatch.setattr(PostgreSQLUserRepository, "save", save)
+        await accounts.repo.save(_account(**OTHER))
+        return await save(self, user)
+
+    monkeypatch.setattr(PostgreSQLUserRepository, "save", other_first)
+    async with database.get_db_session() as session:
+        repo = PostgreSQLUserRepository(session)
+        with pytest.raises(ConflictError, match=message) as conflict:
+            await getattr(repo, write)(user)
+        # ACCOUNT_CHANGED would say that the roles or the enterprise moved.
+        assert conflict.value.error_code is None
+        assert conflict.value.conflict_reason.startswith("duplicate_")
+        stored = await repo.get(user.user_id)
+        assert stored is None or stored.display_name == "Sam Stone"
+
+        setattr(user, key, free)
+        await getattr(repo, write)(user)
+        assert (await repo.get(user.user_id)).display_name == "Samuel"
+
+
+@pytest.mark.parametrize("bad", [{"display_name": " "}, {"enterprise_id": "missing"}])
+async def test_another_integrity_error_leaves_as_itself(accounts, request, bad):
+    """Both accounts have no sign-in identity, which is not one they share."""
+    if "enterprise_id" in bad and request.node.callspec.params["accounts"] == "sqlite":
+        pytest.skip("this SQLite does not enforce foreign keys")
+    new = _account(**{**LEE, "user_id": "new", "sso_provider_id": None, **bad})
+
+    with pytest.raises(IntegrityError):
+        await accounts.repo.create(new)
 
 
 # --- a service account serves one enterprise ---------------------------------

@@ -780,7 +780,7 @@ class SSOLoginService:
         # everybody the feature is for.
         existing = await self._enterprises.find_live_by_domain(domain)
         if existing is None:
-            refusal = await self._domain_anchor_refusal(identity)
+            refusal = await self._domain_anchor_refusal(identity, domain)
             if refusal is not None:
                 return None, refusal
 
@@ -911,7 +911,14 @@ class SSOLoginService:
                 provider=identity.provider,
             )
             return ERROR_FAILED
-        if await self._users.get_by_email(identity.email) is not None:
+        if (
+            await self._users.get_by_email(identity.email) is not None
+            # Its own account, just stored by a simultaneous sign-in, is no conflict.
+            and await self._users.get_by_sso(
+                identity.provider, identity.provider_user_id
+            )
+            is None
+        ):
             # A pre-existing, unlinked account owns this email. ADR-015 D4:
             # subject-match-or-create, never email-link — the login fails, and
             # now it fails before a tenant exists for it to strand.
@@ -923,7 +930,9 @@ class SSOLoginService:
             return ERROR_FAILED
         return None
 
-    async def _domain_anchor_refusal(self, identity: SSOIdentity) -> str | None:
+    async def _domain_anchor_refusal(
+        self, identity: SSOIdentity, domain: str
+    ) -> str | None:
         """May this account join a domain enterprise that does not exist yet?
 
         Asked only when admitting the login would CREATE the enterprise, because
@@ -943,6 +952,9 @@ class SSOLoginService:
         if user is None:
             # No account yet: the anchor will be a SET, which the rule always
             # permits. Nothing to refuse.
+            return None
+        if await self._enterprises.find_live_by_domain(domain) is not None:
+            # A simultaneous sign-in stored it, perhaps with this account.
             return None
 
         current = getattr(user, "enterprise_id", None)
@@ -1549,6 +1561,12 @@ class SSOLoginService:
             )
             return None
         if await self._users.get_by_email(identity.email) is not None:
+            # The subject's own account, just stored by a simultaneous sign-in.
+            own = await self._users.get_by_sso(
+                identity.provider, identity.provider_user_id
+            )
+            if own is not None:
+                return own
             # A pre-existing, unlinked account owns this email. ADR-015 D4:
             # subject-match-or-create, never email-link — fail the login.
             logger.warning(

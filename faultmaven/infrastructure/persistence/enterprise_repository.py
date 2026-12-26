@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.infrastructure.persistence.models import EnterpriseModel
@@ -146,10 +147,19 @@ class PostgreSQLEnterpriseRepository(IEnterpriseRepository):
             get_or_create_enterprise_for_domain,
         )
 
-        model, _ = await get_or_create_enterprise_for_domain(
-            self.db, domain=domain, name=name, slug=slug
-        )
-        await self.db.commit()
+        try:
+            model, _ = await get_or_create_enterprise_for_domain(
+                self.db, domain=domain, name=name, slug=slug
+            )
+            await self.db.commit()
+        except IntegrityError:
+            # A simultaneous sign-up from the domain may have created it. The live
+            # row says so, never the driver's text.
+            await self.db.rollback()
+            winner = await self.find_live_by_domain(domain)
+            if winner is None:
+                raise
+            return winner
         return _model_to_domain(model)
 
     async def update_enterprise(self, enterprise: Enterprise) -> bool:
