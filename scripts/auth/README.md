@@ -33,10 +33,10 @@ kubectl exec -it deploy/faultmaven-api -- fm-promote-platform-admin alice
 
 ## Dev-only scripts in this directory
 
-`create_user.py`, `list_users.py`, and `list_users_fast.py` are run from a
-checkout against a local database. They are deliberately **not** console
-entrypoints — they are not deployment procedures. Start FaultMaven once first:
-that creates the database and its `admin` account.
+`create_user.py` and `list_users.py` are run from a checkout against a local
+database. They are deliberately **not** console entrypoints — they are not
+deployment procedures. Start FaultMaven once first: that creates the database
+and its `admin` account.
 
 ## Quick Reference
 
@@ -341,19 +341,10 @@ curl http://localhost:8090/api/v1/auth/me \
 
 ## Storage Details
 
-**Where are users stored?**
-- Users are stored in Redis (not hard-coded)
-- Redis keys: `auth:user:{user_id}`, `auth:username:{username}`, `auth:email:{email}`
-- User data includes roles, which are persisted in Redis
-
-**Default behavior:**
-- New users created via API default to `['user']` role (since `DevUser.__post_init__()` sets it)
-- Use `fm-promote-platform-admin` to grant operator privileges
-
-**Data persistence:**
-- Users persist across server restarts (stored in Redis)
-- Tokens expire after 24 hours
-- Redis data persists according to Redis configuration
+- Users and their roles are rows of the `users` table in the database that
+  `DATABASE_URL` names. The default is the SQLite file `data/faultmaven.db`.
+- An account registered through the API has the `user` role. Use
+  `fm-promote-platform-admin` to grant operator privileges.
 
 ---
 
@@ -411,12 +402,9 @@ fm-demote-platform-admin username
 - Use different username or email
 - Check existing users with `list_users.py`
 
-### "Failed to get user store from container"
-- Ensure Redis is running
-- Check Redis connection settings in `.env`:
-  - `REDIS_HOST=192.168.0.111`
-  - `REDIS_PORT=30379`
-- Run with `SKIP_SERVICE_CHECKS=true` for local development
+### `UserLookupFailed`, or "configures no persistent database"
+- The first: the database has no tables yet. Start FaultMaven once
+- The second: `DATABASE_URL` is empty or in-memory. Unset it, or name a database
 
 ### No users in the system
 - Only `admin` is pre-seeded, when FaultMaven first starts
@@ -434,8 +422,7 @@ fm-demote-platform-admin username
    - Use secure token management
 
 2. **Token Security**:
-   - Tokens are stored as SHA-256 hashes
-   - Tokens expire after 24 hours
+   - Access tokens expire after 15 minutes by default, refresh tokens after 7 days
    - Never log tokens in production
 
 3. **Role Changes**:

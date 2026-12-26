@@ -466,7 +466,6 @@ deployment is an `fm-*` entrypoint instead
 python scripts/create_builtin_accounts.py  # Create default users
 python scripts/auth/create_user.py         # Create a new user
 python scripts/auth/list_users.py          # List all users
-python scripts/auth/list_users_fast.py     # Fast user listing
 
 # OAuth & security
 python scripts/generate_oauth_keys.py      # Generate OAuth RSA keys
