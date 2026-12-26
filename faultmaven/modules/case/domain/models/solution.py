@@ -201,35 +201,41 @@ SOLUTION_EXCERPT_CHARS = 80
 
 #: A stored title that names the enum member instead of its label.
 _MEMBER_TITLE = re.compile(r"Solution: SolutionType\.[A-Z_]+")
-_CODE_FENCE = re.compile(r"(?:`{3,}|~{3,})\s*[\w+.-]*")
-#: Not the ``*`` of a cron line, nor a ``>`` that redirects to a path.
+#: A code fence, with the list and quote markers before it.
+_CODE_FENCE = re.compile(
+    r"((?:(?:#{1,6}|[-+*]|\d{1,3}[.)]) |> ?)*)(?:`{3,}|~{3,})\s*[\w+.-]*"
+)
+#: The ``*`` of a cron line in digits stays, and so does a ``>`` before a path that
+#: starts with ``/``, ``~``, ``$`` or ``.``; any other ``>`` is a quote.
 _LINE_MARKERS = re.compile(
-    r"^(?:(?:#{1,6}|[-+]|\*(?!(?: [\d*/,-]+){3} \S+ )|>(?! [/~$.])|\d{1,3}[.)]) )+"
+    r"^(?:(?:#{1,6}|[-+]|\*(?!(?: [\d*/,-]+){3} \S+(?: |$))|>(?! [/~$.])"
+    r"|\d{1,3}[.)]) )+"
 )
 #: A code span, kept as written, or a ``**bold**`` run that no glob spells: other
 #: emphasis stays, since ``*old*`` and ``_id`` are names.
 _BOLD = re.compile(
-    r"(`[^`]*`)|(?<![^\s(\[])\*\*(?=[^\s*/.])((?:`[^`*]*`|[^`*])+)(?<=[^\s*/])\*\*"
-    r"(?=[.,;:!?)\]]*(?:\s|$))"
+    r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(?<![^\s(\[])\*\*(?=[^\s*/.])"
+    r"((?:`[^`*]*`|[^`*])+)(?<=[^\s*/])\*\*(?=[.,;:!?)\]]*(?:\s|$))"
 )
 
 
 def _excerpt(text: Optional[str]) -> str:
-    """The first line of ``text`` that says something, less its Markdown but as
-    written in a code fence, cut at ``SOLUTION_EXCERPT_CHARS``: at a space in the
-    second half, else hard. No pattern reads more than five times that."""
-    size, fenced = SOLUTION_EXCERPT_CHARS, False
+    """The first line of ``text`` that says something, less its Markdown, or as
+    written in a code block less the quote marks around the block; cut at
+    ``SOLUTION_EXCERPT_CHARS``. No pattern reads more than five times that."""
+    size, quotes = SOLUTION_EXCERPT_CHARS, None
     for raw in (text or "").splitlines():
         line = " ".join(raw.split())[: size * 5]
-        plain = _LINE_MARKERS.sub("", line)
-        if _CODE_FENCE.fullmatch(plain):
-            fenced = not fenced
+        if fence := _CODE_FENCE.fullmatch(line):
+            quotes = fence[1].count(">") if quotes is None else None
             continue
-        if not fenced:
-            line = _BOLD.sub(lambda m: m[1] or m[2], plain).replace("`", "").strip()
+        if quotes is None:
+            line = _BOLD.sub(lambda m: m[2] or m[0], _LINE_MARKERS.sub("", line))
+            line = line.replace("`", "").strip()
+        else:
+            line = re.sub(r"^(?:> ?){0,%d}" % quotes, "", line)
         if len(line) > size:
-            space = line.rfind(" ", size // 2 + 1, size + 1)
-            line = line[: space if space > 0 else size].rstrip(" ,;:") + "…"
+            line = line[:size].rstrip(" ,;:") + "…"
         if re.search(r"\w", line):
             return line
     return ""

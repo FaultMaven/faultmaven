@@ -37,6 +37,7 @@ pytestmark = pytest.mark.unit
 _CONFIG, _WORKAROUND = SolutionType.CONFIG_CHANGE, SolutionType.WORKAROUND
 _POOL = "Raise max_connections to 100"
 _URL = "https://example.com/"
+_ROLLOUT = "kubectl rollout restart deploy/api"
 
 
 def _stored(text, kind=_CONFIG, title=None, **fields):
@@ -90,10 +91,7 @@ async def test_the_solutions_step_mints_titles_a_reader_can_tell_apart():
     "text, excerpt",
     [
         (f"\n  {_POOL}   now \nthen restart", f"{_POOL} now"),
-        (
-            "```bash\nkubectl rollout restart deploy/api\n```",
-            "kubectl rollout restart deploy/api",
-        ),
+        (f"```bash\n{_ROLLOUT}\n```", _ROLLOUT),
         ("## Raise the limit\n1. edit it", "Raise the limit"),
         ("- **Raise** the *pool* limit", "Raise the *pool* limit"),
         ("1. > **Set `max_connections`:** 100", "Set max_connections: 100"),
@@ -126,13 +124,24 @@ def test_the_excerpt_is_the_first_line_that_says_something(text, excerpt):
                 "Delete **old**.log and **tmp/** first",
                 "* * * * * /opt/backup.sh",
                 "* 5 * * MON /opt/backup.sh",
+                "* 5 * * *",
                 "> /var/log/app.log",
+                "Exclude **/node_modules** from the sync",
+                "Exclude src/**test** from the sync",
                 "Bind to fe80::",
             )
         ),
         ("Use `**kwargs**` here", "Use **kwargs** here"),
         ("Pass `a** b` to **it**", "Pass a** b to it"),
+        ("Run `rm -rf **build** dist`", "Run rm -rf **build** dist"),
+        ("Use ``x **kwargs** y``", "Use x **kwargs** y"),
+        ("Use ``a` **b** c`` now", "Use a **b** c now"),
         ("```sh\nkill `pidof x` **y**\n```", "kill `pidof x` **y**"),
+        ("```\n> app.log\n```", "> app.log"),
+        ("- ```yaml\n  - name: x\n  ```", "- name: x"),
+        (f"> ```bash\n> {_ROLLOUT}\n> ```", _ROLLOUT),
+        (f"> ~~~bash\n> {_ROLLOUT}\n> ~~~", _ROLLOUT),
+        (f"- > ```bash\n  > {_ROLLOUT}\n  > ```", _ROLLOUT),
     ],
 )
 def test_the_excerpt_keeps_every_name_path_glob_and_command(text, stated):
@@ -161,12 +170,27 @@ def test_no_pattern_reads_a_long_line_whole(text, monkeypatch):
     assert read and max(read) <= 400
 
 
-def test_two_long_urls_read_differently_in_the_close_summary():
-    case = _case_with(*(_stored(f"Run {_URL}{x * 200}") for x in "ab"))
-    assert (
-        f"- **Solutions on record**: Config change: Run {_URL}{'a' * 56}…; "
-        f"Config change: Run {_URL}{'b' * 56}…"
-    ) in tt.assess_close_summary(case).message
+_STUCK = "Restart the orders service pods that are stuck in the namespace "
+
+
+@pytest.mark.parametrize(
+    "texts, excerpts",
+    [
+        (
+            [f"Run {_URL}{x * 200}" for x in "ab"],
+            [f"Run {_URL}{x * 56}…" for x in "ab"],
+        ),
+        (
+            [f"{_STUCK}{x}-production-us-east-1" for x in ("payments", "checkout")],
+            [f"{_STUCK}{x}-product…" for x in ("payments", "checkout")],
+        ),
+    ],
+    ids=["urls", "namespaces"],
+)
+def test_texts_that_differ_within_the_excerpt_read_differently(texts, excerpts):
+    titles = "; ".join(f"Config change: {e}" for e in excerpts)
+    message = tt.assess_close_summary(_case_with(*map(_stored, texts))).message
+    assert f"- **Solutions on record**: {titles}\n" in message
 
 
 @pytest.mark.parametrize("text", [None, "", " \n ", "```\n```"])
@@ -194,7 +218,7 @@ def test_the_list_names_one_fix_once_and_numbers_what_repeats():
             _stored("c", title="Fail over to the standby"),
         ]
     )
-    cut = "Raise the pool limit " * 3 + "Raise the pool…"
+    cut = "Raise the pool limit " * 3 + "Raise the pool li…"
     assert titles == [
         f"Config change: {_POOL}",
         "Workaround 1",
