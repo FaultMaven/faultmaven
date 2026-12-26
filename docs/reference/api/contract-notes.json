@@ -1,6 +1,12 @@
 {
-  "contractVersion": "18.2.0",
+  "contractVersion": "18.3.0",
   "entries": [
+    {
+      "body": "On `POST /admin/users/{user_id}/deactivate`, `POST` and `DELETE` on\n`/admin/users/{user_id}/roles`, and `POST /auth/users/{user_id}/revoke-tokens`.\nThe status is the one sent before; the code and the sentence are new, and there\nis no `Retry-After`. `REVOCATION_UNCONFIRMED`: tokens issued before the request\nare refused. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed. With either\ncode the first three routes saved their change, so a client offers the\nrevoke-tokens route, never a repeat. A 500 with no code is unchanged.",
+      "level": "MINOR",
+      "title": "A role change, deactivation or token revocation whose revocation did not finish is a 500 with an `x-error-code` (#3220).",
+      "version": "18.3.0"
+    },
     {
       "body": "* `POST /cases/{case_id}/turns`: a turn whose text redaction could not\n  read for secrets within its time limit answers **422** with `x-error-code:\n  REDACTION_LIMIT` and no `Retry-After`; nothing was sent to the AI provider\n  and nothing was saved. The remedy is a smaller message. The limit is reached\n  by text of several megabytes, or built to be slow to read. A 422 is already\n  this route's answer to a message it cannot take. The document conversion\n  route answers the same for a document.\n* `POST /knowledge/documents` and `PUT /knowledge/documents/{document_id}`: a\n  `title` over 512 characters is a **422** before anything is written. It was\n  cut to 512 without a word. No first-party form sends one.\n* `features.redaction_within_limits` is one more key in the existing\n  `Dict[str, FeatureStatus]`: false once redaction, on the replica that\n  answers, met a limit and withheld text unread; the description counts them.",
       "level": "MINOR",

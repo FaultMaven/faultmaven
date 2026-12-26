@@ -37,6 +37,10 @@ from faultmaven.api.operator_user_scope import (
     OperatorUserScope,
     get_operator_user_scope,
 )
+from faultmaven.api.revocation_incomplete import (
+    REVOCATION_INCOMPLETE_RESPONSES,
+    revocation_incomplete,
+)
 from faultmaven.api.v1.auth_dependencies import (
     check_auth_services_health,
     extract_bearer_token,
@@ -90,6 +94,7 @@ from faultmaven.modules.auth.domain.services.jwt_token_generator import (
 )
 from faultmaven.modules.auth.exceptions import (
     AccountOwnsCasesError,
+    TokenRevocationIncomplete,
     revocation_outcome,
     revocation_watermark,
 )
@@ -1700,7 +1705,11 @@ async def _end_idp_session_best_effort(
         logger.info("IdP session ended server-side on logout")
 
 
-@router.post("/users/{user_id}/revoke-tokens", response_model=RevokeUserTokensResponse)
+@router.post(
+    "/users/{user_id}/revoke-tokens",
+    response_model=RevokeUserTokensResponse,
+    responses=REVOCATION_INCOMPLETE_RESPONSES,
+)
 @trace("auth_revoke_user_tokens")
 async def revoke_user_tokens(
     user_id: str,
@@ -1715,7 +1724,8 @@ async def revoke_user_tokens(
     request path and both token generators then reject every token for this
     user issued at or before that instant (#769). A store write failure is a
     500 — an admin must never get a revocation confirmation while the user's
-    tokens keep authenticating.
+    tokens keep authenticating. Its `x-error-code` says whether earlier tokens
+    are refused.
 
     Unknown ``user_id`` is a 404 rather than a vacuous success. The watermark
     write would succeed for any string, so an admin who pastes a username (or
@@ -1773,7 +1783,7 @@ async def revoke_user_tokens(
                 detail="Authentication service unavailable. Please check server startup logs.",
             )
 
-        # Raises ServiceError on store failure, which surfaces as a 500 below.
+        # Raises TokenRevocationIncomplete on store failure, answered below.
         revoked_before = await auth_service.revoke_user_tokens(user_id)
 
         try:
@@ -1847,6 +1857,8 @@ async def revoke_user_tokens(
 
     except HTTPException:
         raise
+    except TokenRevocationIncomplete as e:
+        raise revocation_incomplete(e, user_id)
     except Exception as e:
         logger.error(f"Token revocation failed: {exception_log_name(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Token revocation failed")
