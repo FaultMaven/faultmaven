@@ -879,6 +879,15 @@ class SSOLoginService:
         user = await self._users.get_by_sso(
             identity.provider, identity.provider_user_id
         )
+        taken = (
+            user is None
+            and _is_usable_email(identity.email)
+            and await self._users.get_by_email(identity.email) is not None
+        )
+        if taken:  # perhaps by its own account, just stored
+            user = await self._users.get_by_sso(
+                identity.provider, identity.provider_user_id
+            )
 
         if user is not None:
             if getattr(user, "deleted_at", None) is not None or not getattr(
@@ -899,14 +908,7 @@ class SSOLoginService:
                 provider=identity.provider,
             )
             return ERROR_FAILED
-        if (
-            await self._users.get_by_email(identity.email) is not None
-            # Its own account, just stored by a simultaneous sign-in, is no conflict.
-            and await self._users.get_by_sso(
-                identity.provider, identity.provider_user_id
-            )
-            is None
-        ):
+        if taken:
             # A pre-existing, unlinked account owns this email. ADR-015 D4:
             # subject-match-or-create, never email-link — the login fails, and
             # now it fails before a tenant exists for it to strand.
@@ -941,9 +943,6 @@ class SSOLoginService:
             # No account yet: the anchor will be a SET, which the rule always
             # permits. Nothing to refuse.
             return None
-        if await self._enterprises.find_live_by_domain(domain) is not None:
-            # A simultaneous sign-in stored it, perhaps with this account.
-            return None
 
         current = getattr(user, "enterprise_id", None)
         own_live_personal = False
@@ -967,6 +966,8 @@ class SSOLoginService:
             own_live_personal=own_live_personal,
         ):
             return None
+        if await self._enterprises.find_live_by_domain(domain) is not None:
+            return None  # a simultaneous sign-in stored it
 
         logger.warning(
             "sso_signup_refused",
@@ -1239,9 +1240,7 @@ class SSOLoginService:
         return True
 
     async def _ensure_enterprise_anchor(self, user: Any, enterprise: Any) -> Any | None:
-        """Anchor ``user`` to ``enterprise``; None means fail closed.
-
-        Returns ``user``, or the stored account a simultaneous sign-in moved there.
+        """Anchor ``user`` to ``enterprise``: the account there, or None to refuse.
 
         Under ADR-017 D3 this is the ONLY membership a login establishes. The
         account's isolation membership is ``users.enterprise_id`` — one column,
@@ -1545,6 +1544,7 @@ class SSOLoginService:
         enterprise: Any | None = None,
         client_ip: str | None = None,
         user_agent: str | None = None,
+        retry: bool = True,
     ) -> Any | None:
         """Create a FaultMaven user for a first-time SSO subject, or None.
 
@@ -1565,12 +1565,11 @@ class SSOLoginService:
             )
             return None
         if await self._users.get_by_email(identity.email) is not None:
-            # The subject's own account, just stored by a simultaneous sign-in.
             own = await self._users.get_by_sso(
                 identity.provider, identity.provider_user_id
             )
             if own is not None:
-                return own
+                return own  # just stored by a simultaneous sign-in
             # A pre-existing, unlinked account owns this email. ADR-015 D4:
             # subject-match-or-create, never email-link — fail the login.
             logger.warning(
@@ -1629,6 +1628,14 @@ class SSOLoginService:
             )
             if existing is not None:
                 return existing
+            if retry:  # somebody else took the username: once more, with another
+                return await self._jit_provision(
+                    identity,
+                    enterprise=enterprise,
+                    client_ip=client_ip,
+                    user_agent=user_agent,
+                    retry=False,
+                )
             logger.warning(
                 "sso_jit_rejected",
                 reason="create_conflict",

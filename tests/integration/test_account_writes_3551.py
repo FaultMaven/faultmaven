@@ -431,6 +431,21 @@ async def test_a_key_another_writer_takes_first_is_a_conflict(
         assert (await repo.get(user.user_id)).display_name == "Samuel"
 
 
+@pytest.mark.parametrize("name", ["lee", "Lee"])
+async def test_a_generated_address_another_account_holds_is_a_conflict(accounts, name):
+    """In any letter case, which the unique index would let through."""
+    store, held = DatabaseUserStore(accounts.repo), "lee@faultmaven.example"
+    bob = await store.create_user("bob", held, enterprise_id=E1)
+
+    with pytest.raises(ConflictError, match=f"generated for '{name}'") as conflict:
+        await store.create_user(name, enterprise_id=E1)
+
+    assert conflict.value.conflict_reason == "duplicate_email"
+    assert (await store.get_user_by_email(held)).user_id == bob.user_id
+    kim = await store.create_user("Kim", enterprise_id=E1)  # a free one
+    assert kim.email == "Kim@faultmaven.example"
+
+
 @pytest.mark.parametrize("bad", [{"display_name": " "}, {"enterprise_id": "missing"}])
 async def test_another_integrity_error_leaves_as_itself(accounts, request, bad):
     """Both accounts have no sign-in identity, which is not one they share."""

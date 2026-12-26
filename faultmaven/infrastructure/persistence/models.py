@@ -322,6 +322,8 @@ class UserModel(Base):
         nullable=False,
         index=True,
     )
+    # The unique indexes on these two compare letter case and the lookups fold it,
+    # so every writer looks the value up before it stores it.
     username = Column(String(100), nullable=False, unique=True)
     email = Column(String(255), nullable=False, unique=True)
     display_name = Column(String(200), nullable=False)
