@@ -150,10 +150,12 @@ def test_a_key_reads_at_most_its_last_max_key_characters(monkeypatch):
 
 
 def test_the_key_rule_is_linear_in_key_length():
+    """What grows with the key is the loop that drops trailing numeric segments,
+    so the key is a secret name followed by many of them (#3547)."""
     assert_linear_growth(
         lambda k: keys._key_info(k, False),
-        lambda n: "aB" * (n // 2) + "_token",
-        small=20_000,
+        lambda n: "aB_token" + ".1" * n,
+        small=1_000,
         label="key_info",
     )
 
