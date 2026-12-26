@@ -15,6 +15,7 @@ import logging
 import re
 import threading
 import time
+from dataclasses import replace
 
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 
@@ -90,6 +91,13 @@ class DegenerateMetrics(_Answers):
     FILE_EXTRACT = "=== METRICS ANALYSIS SUMMARY ===\nTotal data points: 1\n"
 
 
+class DegenerateWithASurrogate(DegenerateMetrics):
+    """Fails the check, with a lone surrogate, which UTF-8 cannot encode."""
+
+    def extract(self, content: str) -> ExtractResult:
+        return replace(super().extract(content), search_map="\ud800")
+
+
 class TextFindings(_Answers):
     strategy_name = "direct"
     FILE_EXTRACT = "=== ERROR MESSAGES ===\nsome content here\n"
@@ -109,6 +117,33 @@ class UnknownSource(_Answers):
     FILE_EXTRACT = (
         "=== SOURCE CODE ANALYSIS (Pattern-based) ===\n\nDetected Language: Unknown\n"
     )
+
+
+class Unparsed(_Answers):
+    """Reports its shape unparsed (#2791), beside a ``search_map`` past the
+    stored bound whose JSON escapes characters; an upload it declares redacted
+    (#3179)."""
+
+    REDACTS_SECRETS = True
+    strategy_name = "direct"
+
+    def extract(self, content: str) -> ExtractResult:
+        return ExtractResult(
+            file_extract=self.FILE_EXTRACT,
+            search_map='"é"\t\\ 支付 \U0001f600\n' * 6_000,
+            file_meta={"unparsed": 'no "reader" for it', MARKER: "Unparsed"},
+        )
+
+
+class PastTheBound(_Answers):
+    """Both parts past the stored bound."""
+
+    def extract(self, content: str) -> ExtractResult:
+        return ExtractResult(
+            file_extract="支付 failed\n" * 9_000,
+            search_map='search: "x"\n' * 9_000,
+            file_meta={MARKER: type(self).__name__},
+        )
 
 
 class HoldsTheLockInC(_Answers):
