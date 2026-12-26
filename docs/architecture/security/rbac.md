@@ -656,7 +656,7 @@ curl -X POST http://localhost:8000/api/v1/auth/register \
   "user": {
     "user_id": "user-123",
     "username": "alice",
-    "email": "alice@dev.faultmaven.local",
+    "email": "alice@company.com",
     "display_name": "Alice",
     "roles": ["user"],
     "auth_mode": "local",
@@ -1071,7 +1071,7 @@ fm-promote-platform-admin username
 - Verify backend returns roles in UserProfile
 
 **Solution:**
-- Ensure using updated `faultmaven/models/api_auth.py`
+- Ensure using updated `faultmaven/modules/auth/domain/models/api_auth.py`
 - Verify `UserProfile` model has `roles: List[str]` field
 
 ### Frontend shows admin UI to non-admins

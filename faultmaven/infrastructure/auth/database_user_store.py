@@ -276,8 +276,7 @@ class DatabaseUserStore:
                 email = email.strip().lower()
                 taken = f"User with email '{email}' already exists"
             elif "@" in username:  # an address, by the username rule
-                # Never a service account's: it would hold a person's address,
-                # and that person's first sign-in would be refused.
+                # Held by a service account, it would refuse its owner's sign-in.
                 if account_kind != "individual":
                     raise ValidationException(
                         f"Username '{username}' is an email address, which a "
@@ -289,13 +288,13 @@ class DatabaseUserStore:
                 email = synthesized_email(username)
                 taken = f"The address generated for '{username}' is in use: '{email}'"
             if reason := email_refusal(email):
-                raise ValidationException(
-                    f"Email address '{email}' cannot be used: {reason}"
-                    if given
-                    else f"Username '{username}' does not make a usable email "
-                    f"address: {reason} Give an email address, or use another "
-                    "username."
-                )
+                refused = f"Email address '{email}' cannot be used: {reason}"
+                if not given:
+                    refused = (
+                        f"Username '{username}' does not make a usable email address: "
+                        f"{reason} Give an email address, or use another username."
+                    )
+                raise ValidationException(refused)
             # As stored, so that the lookup below finds its holder.
             email = STORED_EMAIL.validate_python(email)
 

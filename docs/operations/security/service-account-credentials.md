@@ -52,6 +52,8 @@ The script:
    because they answer different questions and only the second decides the
    derived `cases.source`: an account carrying the right kind and a NULL channel
    opens cases stamped `copilot`, permanently — `cases.source` is immutable.
+   A person's account is refused instead: an `individual` one with a real email
+   address, a password or an SSO identity. Use another username.
 3. Mints an initial refresh token and prints it **once**.
 
 There are exactly two account kinds — `individual` (a human) and `service` (an

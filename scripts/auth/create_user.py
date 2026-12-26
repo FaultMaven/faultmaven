@@ -28,6 +28,7 @@ sys.path.insert(0, str(project_root))
 
 from faultmaven.cli._container import run_with_container
 from faultmaven.cli._database_gate import require_persistent_database_or_exit
+from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.container import container
 from faultmaven.modules.auth.contracts import (
     PLATFORM_ADMIN_ROLE,
@@ -74,7 +75,7 @@ async def create_user(
     print(f"\nCreating user '{username}'...")
     try:
         user = await user_store.create_user(
-            username=username, email=email, display_name=display_name
+            username, email, display_name, enterprise_id=get_current_enterprise_id()
         )
 
         # Set roles based on the requested role

@@ -248,16 +248,12 @@ STORED_EMAIL: TypeAdapter[str] = TypeAdapter(User.model_fields["email"].annotati
 
 
 def email_refusal(email: Optional[str]) -> Optional[str]:
-    """Why no account can be stored with ``email``, or ``None``: the one rule.
-
-    Assigning to a :class:`User` does not validate, so its writer asks here.
-    """
+    """Why no account can be stored with ``email``, or ``None``: the one rule."""
     from faultmaven.infrastructure.persistence.models import UserModel
 
-    longest = UserModel.__table__.c.email.type.length
     if not email:
         return "It is empty."
-    if len(email) > longest:
+    if len(email) > (longest := UserModel.__table__.c.email.type.length):
         return f"It is longer than {longest} characters."
     try:
         STORED_EMAIL.validate_python(email)

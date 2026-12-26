@@ -34,8 +34,8 @@ usernames into one lookup without any test failing.
 import pytest
 from pydantic import ValidationError
 
-import faultmaven.models.api_auth as api_auth
 import faultmaven.models.contracts.core_contracts as contracts
+import faultmaven.modules.auth.domain.models.api_auth as api_auth
 
 # Minimum required fields per model, so the field under test is the only thing
 # that can fail. Without these the model errors on a missing sibling and every

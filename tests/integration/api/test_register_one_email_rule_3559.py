@@ -1,6 +1,10 @@
 """Registration stores an address the account can hold, or refuses it (#3559)."""
 
+import sqlite3
+import subprocess
+import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -12,9 +16,9 @@ from sqlalchemy import select
 from faultmaven.api.exception_handlers import get_exception_handlers
 from faultmaven.api.v1.dependencies import get_session_service
 from faultmaven.bootstrap.data_init import _create_admin_user
-from faultmaven.cli import provision_service_account as cli
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.config.settings import AuthMode
+from faultmaven.exceptions import ValidationException
 from faultmaven.infrastructure.auth.database_user_store import DatabaseUserStore
 from faultmaven.infrastructure.persistence.models import UserModel
 from faultmaven.infrastructure.persistence.user_repository import (
@@ -23,6 +27,10 @@ from faultmaven.infrastructure.persistence.user_repository import (
     email_refusal,
 )
 from faultmaven.modules.auth.api import auth as auth_routes
+from faultmaven.modules.auth.domain.services.service_account_provisioning import (
+    ServiceAccountProvisioningError,
+    provision_service_account_credential,
+)
 from tests.utils import InMemoryRevocationStore
 
 pytestmark = pytest.mark.integration
@@ -106,16 +114,56 @@ async def test_an_address_held_in_another_letter_case_is_refused(api, body):
     assert (answer.status_code, len(await api.rows())) == (409, 1), answer.text
 
 
-async def test_a_service_account_never_holds_an_address(api, monkeypatch, capsys):
-    oauth = SimpleNamespace(auth=SimpleNamespace(auth_mode=AuthMode.OAUTH))
-    monkeypatch.setattr(cli, "get_settings", lambda: oauth)
-    container = AsyncMock(get_user_store=lambda: api.store)
-    monkeypatch.setattr(cli, "container", container)
+async def _provision(store, username):
+    minted = AsyncMock(**{"generate_refresh_token.return_value": "credential"})
+    return await provision_service_account_credential(
+        username=username, user_store=store, token_generator=minted
+    )
 
-    assert not await cli.provision("bot@example.com", "service", "slack", True)
 
-    assert "which a service account cannot have" in capsys.readouterr().err
+async def test_a_service_account_never_holds_an_address(api):
+    with pytest.raises(ValidationException, match="a service account cannot have"):
+        await _provision(api.store, "bot@example.com")
     assert await api.rows() == []
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("email", "k@example.com"), ("hashed_password", "x"), ("sso_provider", "workos")],
+)
+async def test_a_person_never_becomes_a_service_account(api, column, value):
+    await api.store.create_user("kim", enterprise_id=STANDALONE_ENTERPRISE_ID)
+    kim = await api.store.user_repository.get_by_username("kim")
+    setattr(kim, column, value)
+    await api.store.user_repository.save(kim)
+    before = await api.rows()
+
+    with pytest.raises(ServiceAccountProvisioningError, match="belongs to a person"):
+        await _provision(api.store, "kim")
+    assert await api.rows() == before
+
+
+async def test_an_account_the_command_made_gets_its_kind_back(api):
+    made = (await _provision(api.store, "slack-agent")).user
+    made.account_kind, made.service_channel = "individual", None
+    await api.store.update_user(made)
+
+    assert (await _provision(api.store, "slack-agent")).refresh_token == "credential"
+    (row,) = await api.rows()
+    assert (row.account_kind, row.service_channel) == ("service", "slack")
+
+
+def test_create_user_py_stores_the_account_with_its_role(case_db_session, tmp_path):
+    file = tmp_path / "cases.db"
+    env = {"FAULTMAVEN_SKIP_DOTENV": "1", "DATABASE_URL": f"sqlite+aiosqlite:///{file}"}
+    script = Path(__file__).parents[3] / "scripts/auth/create_user.py"
+    argv = [sys.executable, script, "--username", "carol", "--role", "platform_admin"]
+    done = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
+
+    assert done.returncode == 0, done.stdout
+    with sqlite3.connect(file) as db:
+        (row,) = db.execute("SELECT username, dev_roles FROM users")
+    assert row == ("carol", '["user", "admin", "platform_admin"]')
 
 
 async def test_every_published_example_works(api):

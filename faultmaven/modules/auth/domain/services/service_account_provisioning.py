@@ -23,6 +23,7 @@ import jwt
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.exceptions import EnterpriseUnavailableError
+from faultmaven.infrastructure.auth.synthesized_email import is_synthesized_email
 from faultmaven.modules.auth.domain.display_name import (
     neutral_display_name,
     usable_display_name,
@@ -140,7 +141,7 @@ async def provision_service_account_credential(
 
     Raises:
         ServiceAccountProvisioningError: If the account is unusable (inactive)
-            or belongs to another enterprise, the requested enterprise is not
+            or belongs to a person or another enterprise, the enterprise is not
             one this deployment can mint for, or the credential cannot be minted.
     """
     if not username or not username.strip():
@@ -215,8 +216,7 @@ async def provision_service_account_credential(
         # Through the display-name rule like every other writer (#1924): an
         # address-shaped username would put the address in the name, so the
         # store labels that account neutrally and the suffix is added after.
-        # Only an individual gets that far: the store refuses such a username
-        # for a service account, which must not hold a person's address.
+        # (The store refuses such a username for a service account.)
         display_name = usable_display_name(f"{username}{_SERVICE_ACCOUNT_SUFFIX}")
         user = await user_store.create_user(
             username=username,
@@ -239,6 +239,11 @@ async def provision_service_account_credential(
             f"Account '{username}' belongs to enterprise '{user.enterprise_id}', and "
             "a username serves one enterprise. Nothing was changed; provision for "
             f"enterprise '{enterprise_id}' under another username."
+        )
+    elif account_kind == SERVICE_ACCOUNT_KIND and _is_a_persons(user):
+        raise ServiceAccountProvisioningError(
+            f"Account '{username}' belongs to a person, so it cannot become a "
+            "service account. Nothing was changed; use another username."
         )
     elif (
         getattr(user, "account_kind", None) != account_kind
@@ -298,6 +303,14 @@ async def provision_service_account_credential(
         account_created=account_created,
         account_kind_corrected=account_kind_corrected,
     )
+
+
+def _is_a_persons(user: Any) -> bool:
+    """An individual with a real address, a password or a sign-in identity."""
+    row = getattr(user, "stored", None)
+    signs_in = row and (row.hashed_password or row.sso_provider)
+    individual = getattr(user, "account_kind", None) == INDIVIDUAL_ACCOUNT_KIND
+    return bool(individual and (signs_in or not is_synthesized_email(user.email)))
 
 
 def _retired(enterprise_id: Optional[str]) -> str:

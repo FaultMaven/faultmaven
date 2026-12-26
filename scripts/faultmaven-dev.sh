@@ -784,11 +784,17 @@ create_user() {
             echo "  (venv without \`pip install -e .\`, so no console entrypoint:)"
             echo "    python -m faultmaven.cli.promote_platform_admin $username"
         fi
-    elif [ "$http_code" = "409" ]; then
+    elif [ "$http_code" = "409" ] || [ "$http_code" = "422" ]; then
         echo ""
-        print_error "User '$username' already exists"
+        print_error "$(python3 -c "import sys, json
+data = json.load(sys.stdin)
+print('; '.join(e['msg'] for e in data.get('errors', [])) or data['detail'])" <<< "$body")"
         echo ""
-        print_info "Use '$0 create-user' with a different username, or log in directly."
+        if [[ "$body" == *'"duplicate_email"'* ]]; then
+            print_info "Run '$0 create-user' again with another email address."
+        elif [ "$http_code" = "409" ]; then
+            print_info "Use '$0 create-user' with a different username, or log in directly."
+        fi
         exit 1
     else
         echo ""

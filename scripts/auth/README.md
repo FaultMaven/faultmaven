@@ -35,7 +35,8 @@ kubectl exec -it deploy/faultmaven-api -- fm-promote-platform-admin alice
 
 `create_user.py`, `list_users.py`, and `list_users_fast.py` are run from a
 checkout against a local database. They are deliberately **not** console
-entrypoints — they are not deployment procedures.
+entrypoints — they are not deployment procedures. Start FaultMaven once first:
+that creates the database and its `admin` account.
 
 ## Quick Reference
 
@@ -93,8 +94,8 @@ Found 5 user(s):
 #    USERNAME             EMAIL                          ROLES                USER_ID
 ----------------------------------------------------------------------------------------------------
 👑 1    admin@faultmaven.ai  admin@faultmaven.ai            admin                860e6629-1e12-4921-ac6a...
-   2    alice                alice@dev.faultmaven.local     user                 225bae2f-f459-4a54-9c08...
-   3    bob                  bob@dev.faultmaven.local       user                 3a94f837-013e-4538-a80c...
+   2    alice                alice@faultmaven.example       user                 225bae2f-f459-4a54-9c08...
+   3    bob                  bob@faultmaven.example         user                 3a94f837-013e-4538-a80c...
 
 ================================================================================
 Total: 3 user(s)
@@ -155,7 +156,7 @@ Creating user 'alice'...
 User Details:
   User ID: 225bae2f-f459-4a54-9c08-2da5c2b3a961
   Username: alice
-  Email: alice@dev.faultmaven.local
+  Email: alice@faultmaven.example
   Display Name: Alice
   Roles: ['user']
   Created: 2025-10-23 12:34:56+00:00
@@ -185,7 +186,7 @@ Promote User to Platform Admin
 
 Looking up user 'alice'...
 ✅ Found user: 225bae2f-f459-4a54-9c08-2da5c2b3a961
-   Email: alice@dev.faultmaven.local
+   Email: alice@faultmaven.example
    Current roles: ['user']
 
 Granting operator roles ['admin', 'platform_admin'] to user 'alice'...
@@ -224,7 +225,7 @@ Demote Platform Admin to Regular User
 
 Looking up user 'bob'...
 ✅ Found user: 3a94f837-013e-4538-a80c-07eacc5612ef
-   Email: bob@dev.faultmaven.local
+   Email: bob@faultmaven.example
    Current roles: ['user', 'admin', 'platform_admin']
 
 Removing 'platform_admin' role from user 'bob'...
@@ -299,7 +300,7 @@ curl -X POST http://localhost:8090/api/v1/auth/dev-register \
   "user": {
     "user_id": "225bae2f-f459-4a54-9c08...",
     "username": "alice",
-    "email": "alice@dev.faultmaven.local",
+    "email": "alice@faultmaven.example",
     "display_name": "Alice",
     "roles": ["user"],
     "is_dev_user": true,
@@ -326,7 +327,7 @@ curl http://localhost:8090/api/v1/auth/me \
 {
   "user_id": "225bae2f-f459-4a54-9c08...",
   "username": "alice",
-  "email": "alice@dev.faultmaven.local",
+  "email": "alice@faultmaven.example",
   "display_name": "Alice",
   "roles": ["user"],
   "is_dev_user": true,
@@ -360,13 +361,13 @@ curl http://localhost:8090/api/v1/auth/me \
 
 ### Initial Setup - Create First Admin
 ```bash
-# 1. Create an admin user
-python scripts/auth/create_user.py --username admin --role admin
+# 1. Create an admin user (`admin` is taken: the first start creates it)
+python scripts/auth/create_user.py --username myadmin --role admin
 
 # 2. Login to get token
 curl -X POST http://localhost:8090/api/v1/auth/dev-login \
   -H 'Content-Type: application/json' \
-  -d '{"username": "admin"}'
+  -d '{"username": "myadmin"}'
 
 # 3. Use token for admin operations
 ```
@@ -418,8 +419,8 @@ fm-demote-platform-admin username
 - Run with `SKIP_SERVICE_CHECKS=true` for local development
 
 ### No users in the system
-- Users are created on-demand (not pre-seeded)
-- Create first user with `create_user.py`
+- Only `admin` is pre-seeded, when FaultMaven first starts
+- Create another with `create_user.py`
 - Or use API registration endpoint
 
 ---
