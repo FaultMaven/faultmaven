@@ -291,7 +291,7 @@ echo "OPENAI_API_KEY=sk-your-key-here" >> .env
 PORT=8080 python -m faultmaven.server
 
 # Or find and kill the process using port 8000
-lsof -ti:8090 | xargs kill -9  # Linux/macOS
+lsof -ti:8000 | xargs kill -9  # Linux/macOS
 ```
 
 ### Issue: `ImportError: cannot import name 'XXX' from 'pydantic'`
