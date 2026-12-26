@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import sqlite3
 from contextlib import closing
+from unittest.mock import Mock
 
 import pytest
 
@@ -21,6 +22,7 @@ from faultmaven.infrastructure.persistence.sessionless_enterprise_repository imp
 from faultmaven.infrastructure.persistence.user_repository import (
     SessionlessUserRepository,
 )
+from faultmaven.modules.auth.domain.services import sso_login_service
 from faultmaven.modules.auth.domain.services.sso_login_service import (
     ERROR_FAILED,
     ERROR_ORG_UNMAPPED,
@@ -70,15 +72,19 @@ pytestmark = [
 
 
 class _Personal(SessionlessSSOPersonalEnterpriseRepository):
-    """The real repository, with a step run once between check and write."""
+    """The real repository, with a step run once before its write or after it."""
 
-    before_write = None
+    before_write = after_write = None
 
     async def provision(self, **kwargs):
         step, self.before_write = self.before_write, None
         if step is not None:
             await step()
-        return await super().provision(**kwargs)
+        written = await super().provision(**kwargs)
+        step, self.after_write = self.after_write, None
+        if step is not None:
+            await step()
+        return written
 
 
 class _Idp(FakeProvider):
@@ -282,6 +288,29 @@ async def test_a_sign_in_overtaken_by_another_adopts_its_tenant(
     assert await _sign_in(service) == "ok"
     assert [_assert_moved_together(await _placement(db))] == first
     assert idp.membership_calls == [(SUBJECT_A, "org_01WINNER")] * 2
+
+
+async def test_a_tenant_withdrawn_before_its_membership_gets_no_member(
+    db, service, monkeypatch  # noqa: F811
+):
+    """An operator retires the new tenant after its commit. The sign-in is
+    refused with a logged reason, and the next one starts over again."""
+    await _retire(db, next_login="fresh-tenant")
+
+    async def _withdrawn():
+        await _retire(db, next_login="fresh-tenant")
+
+    service._personal_enterprises.after_write = _withdrawn
+    log = Mock()
+    with monkeypatch.context() as patched:
+        patched.setattr(sso_login_service, "logger", log)
+        assert await _sign_in(service) == ERROR_FAILED
+
+    assert service._provider.membership_calls == []
+    reasons = [call.kwargs.get("reason") for call in log.warning.call_args_list]
+    assert "personal_tenant_withdrawn" in reasons
+    assert await _sign_in(service) == "ok"
+    _assert_moved_together(await _placement(db))
 
 
 async def test_a_subject_with_no_account_is_created_in_the_new_tenant(

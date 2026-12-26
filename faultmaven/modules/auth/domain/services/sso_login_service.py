@@ -842,7 +842,7 @@ class SSOLoginService:
             if not record.membership_confirmed:
                 await self._confirm_personal_membership(identity, record)
         except SSOProvisioningError:
-            # Already logged, without provider detail, at the adapter boundary.
+            # Already logged, without provider detail, where it was raised.
             return None, ERROR_FAILED
         except Exception:
             logger.exception("sso_personal_tenant_failed", provider=identity.provider)
@@ -1068,6 +1068,11 @@ class SSOLoginService:
             identity.provider, identity.provider_user_id
         )
         if record is None:
+            logger.warning(
+                "sso_personal_refused",
+                reason="personal_tenant_withdrawn",
+                provider=identity.provider,
+            )
             raise SSOProvisioningError("The new personal tenant is no longer live")
         logger.info(
             "sso_personal_tenant_resolved",

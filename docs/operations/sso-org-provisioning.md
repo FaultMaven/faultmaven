@@ -316,8 +316,9 @@ logs for the reason slug:
 - `reason=org_unmapped` — the `provider_org_id` in the log line has no mapping.
   Run step 2 with that id. Unaffected by the switch: a company is onboarded
   deliberately, never by whoever signs in first. **If WorkOS shows an external
-  id starting `personal-` on it, do not map it**: an earlier release made the
-  person a member before storing their tenant. [Remove
+  id starting `personal-` on it, do not map it**: it is left over from an
+  earlier release, which added the member before storing the tenant, or from
+  before a deployment wipe. [Remove
   it](#cleaning-up-a-provider-side-organization); their next sign-in creates the
   tenant.
 - `reason=personal_account_already_anchored` — the switch is on, and an account
@@ -359,6 +360,7 @@ logs one:
 | `signup_unusable_email` | `sso_failed` | the IdP supplied no usable email address (personal or domain arm) | fix the profile in WorkOS |
 | `signup_email_conflict` | `sso_failed` | another, unlinked account owns that email (personal or domain arm) | ADR-015 D4: never linked automatically; resolve the duplicate account |
 | `personal_provisioning_ceiling` | `sso_failed` | `SSO_JIT_PERSONAL_TENANT_MAX_PER_HOUR` reached | expected under abuse; raise the ceiling only if the traffic is legitimate |
+| `personal_tenant_withdrawn` | `sso_failed` | the new tenant was retired, or the account moved to a company, while this login was creating it | have the person sign in again; the next login answers for the state it finds |
 | `personal_is_sentinel` | `sso_failed` | the resolved enterprise is the Standalone sentinel (fm#850) | a data fault; investigate before clearing |
 | `personal_unavailable` | `sso_failed` | the personal enterprise is missing or soft-deleted | reactivate it, or retire the tenant properly — see below. Do NOT delete the subject row by hand: that mints a second tenant while the IdP organization still holds the derived external id |
 | `signup_repository_unwired` | `sso_failed` | the switch is on but the enterprise/personal-tenant repositories are not wired | a deployment fault; the login refuses rather than falling through |
@@ -640,7 +642,8 @@ UPDATE users
 
 A live replacement is finished by the person's next sign-in, which lands in it.
 A retired one is decided by its recorded policy: `fresh_tenant` gives the person
-a new tenant, `refuse` keeps refusing them. No cases move.
+a new tenant, `refuse` keeps refusing them. A deactivated or deleted account is
+found and moved like the others, and its sign-in stays refused. No cases move.
 
 ### Re-anchoring a personal account to a company enterprise
 
@@ -678,8 +681,9 @@ The single anchor-mover both the login and this command use refuses the rest.
 Provisioning creates the WorkOS organization *before* the database transaction,
 so an attempt that minted one and then failed to commit leaves an organization
 no tenant claims. It has no member, and the person's next sign-in reuses it. One
-left by an earlier release can have the person as its member, and then every
-sign-in of theirs is refused with `reason=org_unmapped`. Remove either by its
+left by an earlier release, or from before a deployment wipe, can have the person
+as its member, and then every sign-in of theirs is refused with
+`reason=org_unmapped`. Remove either by its
 **explicit** id, which that log line carries as `provider_org_id`:
 
 ```bash
