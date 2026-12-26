@@ -206,7 +206,7 @@ _CODE_FENCE = re.compile(
     r"((?:(?:#{1,6}|[-+*]|\d{1,3}[.)]) |> ?)*)(?:`{3,}|~{3,})\s*[\w+.-]*"
 )
 #: The ``*`` of a cron line in digits stays, and so does a ``>`` before a path that
-#: starts with ``/``, ``~``, ``$`` or ``.``; any other ``>`` is a quote.
+#: starts with ``/``, ``~``, ``$`` or ``.``; any other ``> `` is a quote.
 _LINE_MARKERS = re.compile(
     r"^(?:(?:#{1,6}|[-+]|\*(?!(?: [\d*/,-]+){3} \S+(?: |$))|>(?! [/~$.])"
     r"|\d{1,3}[.)]) )+"
