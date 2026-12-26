@@ -58,6 +58,7 @@ from faultmaven.modules.auth.domain.services.jwt_token_generator import (
     PasswordResetMint,
     capture_state_read_at,
 )
+from faultmaven.modules.auth.exceptions import TokenRevocationIncomplete
 from faultmaven.modules.case.contracts import ICaseCreatorCount, ICaseDriverRelease
 from faultmaven.services.base import BaseService
 from faultmaven.utils.password import (
@@ -239,6 +240,18 @@ class UserService(BaseService):
             return None
         return await self._case_creator_count.count_cases_created_by(user_id)
 
+    async def _revoke_after_role_change(self, *, user_id: str, **change) -> datetime:
+        """Revoke the tokens of a saved role change, then record the change
+        (``_audit_role_change``'s arguments), also when the revocation did not
+        finish: ``TokenRevocationIncomplete`` leaves after the record."""
+        try:
+            revoked_before = await self.auth_service.revoke_user_tokens(user_id)
+        except TokenRevocationIncomplete:
+            await self._audit_role_change(user_id=user_id, **change)
+            raise
+        await self._audit_role_change(user_id=user_id, **change)
+        return revoked_before
+
     async def _audit_role_change(
         self,
         *,
@@ -260,12 +273,12 @@ class UserService(BaseService):
         ``platform_admin`` grants cannot use this table for exactly that reason
         and are recorded by the operator-role CLIs instead.
 
-        **Fails open, loudly.** The role change and its token revocation are
-        already durable by the time this runs, so raising here could not undo
-        them — it would only turn a completed privilege change into a 500 that
-        invites a retry, and the retry would raise ``ConflictError`` because the
-        role is already assigned. The same posture, and for the same reason, as
-        the SSO JIT provisioning audit.
+        **Fails open, loudly.** The role change is already durable by the time
+        this runs, whether or not its token revocation finished, so raising here
+        could not undo it — it would only turn a completed privilege change into
+        a 500 that invites a retry, and the retry would raise ``ConflictError``
+        because the role is already assigned. The same posture, and for the same
+        reason, as the SSO JIT provisioning audit.
         """
         if self.audit_log is None:
             self.logger.warning(
@@ -1103,20 +1116,18 @@ class UserService(BaseService):
         # Revoke AFTER persisting (roles changed, tokens stale). Revoking first
         # would let a login in the gap mint a token carrying the OLD role with
         # an `iat` past the watermark — see reset_password.
-        revoked_before = await self.auth_service.revoke_user_tokens(user_id)
-
-        self.logger.info(
-            f"Role assigned: {user_id} -> {role}, "
-            f"tokens revoked before: {revoked_before.isoformat()}"
-        )
-
-        await self._audit_role_change(
+        revoked_before = await self._revoke_after_role_change(
             user_id=user_id,
             enterprise_id=enterprise_id,
             admin_user_id=admin_user_id,
             event_type=AuditEventType.ROLE_ASSIGNED,
             role=role,
             resulting_roles=updated_user.roles,
+        )
+
+        self.logger.info(
+            f"Role assigned: {user_id} -> {role}, "
+            f"tokens revoked before: {revoked_before.isoformat()}"
         )
         return updated_user
 
@@ -1190,20 +1201,18 @@ class UserService(BaseService):
         # Revoke AFTER persisting: revoking first would let a login in the gap
         # mint a token carrying the ELEVATED role with an `iat` past the
         # watermark — see reset_password.
-        revoked_before = await self.auth_service.revoke_user_tokens(user_id)
-
-        self.logger.info(
-            f"Role removed: {user_id}, role={role}, roles now={user.roles}, "
-            f"tokens revoked before: {revoked_before.isoformat()}"
-        )
-
-        await self._audit_role_change(
+        revoked_before = await self._revoke_after_role_change(
             user_id=user_id,
             enterprise_id=enterprise_id,
             admin_user_id=admin_user_id,
             event_type=AuditEventType.ROLE_REMOVED,
             role=role,
             resulting_roles=updated_user.roles,
+        )
+
+        self.logger.info(
+            f"Role removed: {user_id}, role={role}, roles now={user.roles}, "
+            f"tokens revoked before: {revoked_before.isoformat()}"
         )
         return updated_user
 

@@ -63,6 +63,10 @@ from faultmaven.api.operator_user_scope import (
     get_operator_user_scope,
     user_not_found,
 )
+from faultmaven.api.revocation_incomplete import (
+    REVOCATION_INCOMPLETE_RESPONSES,
+    revocation_incomplete,
+)
 from faultmaven.api.v1.dependencies import get_llm_provider
 from faultmaven.exceptions import (
     AuthorizationError,
@@ -78,10 +82,18 @@ from faultmaven.modules.auth.contracts import (
     effective_roles,
 )
 from faultmaven.modules.auth.domain.models.auth import AuthenticatedUser
+from faultmaven.modules.auth.exceptions import TokenRevocationIncomplete
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.serialization import to_json_compatible
 
 logger = logging.getLogger(__name__)
+
+#: What a saved role change says of the tokens when no watermark is known.
+_ROLE_TOKENS_UNCONFIRMED = (
+    "The user's sessions were not confirmed signed out: an access token already "
+    "issued keeps the old role until it expires; a refreshed one carries the new "
+    "role."
+)
 
 
 async def get_user_service(request: Request):
@@ -504,7 +516,11 @@ async def get_user_details(
         )
 
 
-@router.post("/users/{user_id}/deactivate", response_model=UserStatusResponse)
+@router.post(
+    "/users/{user_id}/deactivate",
+    response_model=UserStatusResponse,
+    responses=REVOCATION_INCOMPLETE_RESPONSES,
+)
 async def deactivate_user(
     user_id: str = Path(..., description="User ID to deactivate"),
     current_user: AuthenticatedUser = Depends(require_platform_admin),
@@ -562,6 +578,24 @@ async def deactivate_user(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
+        )
+    except ConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(e),
+        )
+    except TokenRevocationIncomplete as e:
+        raise revocation_incomplete(
+            e,
+            user_id,
+            saved=(
+                "The user was deactivated: no new sign-in or token refresh is "
+                "accepted while the account is inactive."
+            ),
+            none_known=(
+                "Signing out the user's existing sessions could not be confirmed: "
+                "treat their access tokens as valid until they expire."
+            ),
         )
     except Exception as e:
         logger.error(f"Failed to deactivate user: {exception_log_name(e)}", exc_info=e)
@@ -621,6 +655,11 @@ async def activate_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         )
+    except ConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(e),
+        )
     except Exception as e:
         logger.error(f"Failed to activate user: {exception_log_name(e)}", exc_info=e)
         raise HTTPException(
@@ -629,7 +668,11 @@ async def activate_user(
         )
 
 
-@router.post("/users/{user_id}/roles", response_model=RoleAssignmentResponse)
+@router.post(
+    "/users/{user_id}/roles",
+    response_model=RoleAssignmentResponse,
+    responses=REVOCATION_INCOMPLETE_RESPONSES,
+)
 async def assign_role(
     user_id: str = Path(..., description="User ID to assign role to"),
     request: RoleAssignmentRequest = Body(...),
@@ -703,6 +746,13 @@ async def assign_role(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(e),
         )
+    except TokenRevocationIncomplete as e:
+        raise revocation_incomplete(
+            e,
+            user_id,
+            saved=f"The role change was saved: the user now has role '{request.role}'.",
+            none_known=_ROLE_TOKENS_UNCONFIRMED,
+        )
     except Exception as e:
         logger.error(f"Failed to assign role: {exception_log_name(e)}", exc_info=e)
         raise HTTPException(
@@ -711,7 +761,11 @@ async def assign_role(
         )
 
 
-@router.delete("/users/{user_id}/roles/{role}", response_model=RoleAssignmentResponse)
+@router.delete(
+    "/users/{user_id}/roles/{role}",
+    response_model=RoleAssignmentResponse,
+    responses=REVOCATION_INCOMPLETE_RESPONSES,
+)
 async def remove_role(
     user_id: str = Path(..., description="User ID to remove role from"),
     role: str = Path(..., description="Role to remove (admin, member)"),
@@ -776,6 +830,13 @@ async def remove_role(
         raise HTTPException(
             status_code=422,
             detail=str(e),
+        )
+    except TokenRevocationIncomplete as e:
+        raise revocation_incomplete(
+            e,
+            user_id,
+            saved=f"The role change was saved: role '{role}' was removed.",
+            none_known=_ROLE_TOKENS_UNCONFIRMED,
         )
     except Exception as e:
         logger.error(f"Failed to remove role: {exception_log_name(e)}", exc_info=e)

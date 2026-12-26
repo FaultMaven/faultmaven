@@ -8301,7 +8301,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "18.3.0"
+    "version": "18.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -9558,6 +9558,21 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "description": "With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a session started shortly before or during the request may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's existing tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.",
+            "headers": {
+              "x-error-code": {
+                "description": "What the unfinished revocation left, when sent.",
+                "schema": {
+                  "enum": [
+                    "REVOCATION_UNCONFIRMED",
+                    "REVOCATION_NOT_IN_FORCE"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -9618,6 +9633,21 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "description": "With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a session started shortly before or during the request may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's existing tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.",
+            "headers": {
+              "x-error-code": {
+                "description": "What the unfinished revocation left, when sent.",
+                "schema": {
+                  "enum": [
+                    "REVOCATION_UNCONFIRMED",
+                    "REVOCATION_NOT_IN_FORCE"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -9679,6 +9709,21 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "description": "With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a session started shortly before or during the request may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's existing tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.",
+            "headers": {
+              "x-error-code": {
+                "description": "What the unfinished revocation left, when sent.",
+                "schema": {
+                  "enum": [
+                    "REVOCATION_UNCONFIRMED",
+                    "REVOCATION_NOT_IN_FORCE"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -10795,7 +10840,7 @@
     },
     "/api/v1/auth/users/{user_id}/revoke-tokens": {
       "post": {
-        "description": "Revoke all tokens for a user in the operator's own organization.\n\nWrites a per-user revocation watermark to the shared revocation store; the\nrequest path and both token generators then reject every token for this\nuser issued at or before that instant (#769). A store write failure is a\n500 \u2014 an admin must never get a revocation confirmation while the user's\ntokens keep authenticating.\n\nUnknown ``user_id`` is a 404 rather than a vacuous success. The watermark\nwrite would succeed for any string, so an admin who pastes a username (or\nmistypes an id) while containing a compromised account would otherwise get\na \"revoked\" confirmation while the real account kept authenticating \u2014\nthe same false-confirmation failure this endpoint was fixed for.\n\nThe revocation happens BEFORE that lookup and is never conditional on it.\nGating on it would let an auth-DB blip answer \"user not found\" to an admin\ncontaining a live compromise, having revoked nothing (see #703, where\nexactly that DB froze). Revocation only needs Redis, so it runs on Redis\nalone; the lookup only shapes the response. A watermark written for an id\nthat turns out not to exist is inert and expires on its own.\n\nSince #1043 the lookup distinguishes its two outcomes, so this endpoint\nreports them differently: a completed lookup that matched nothing is the\n404 above, while a lookup that could not run returns **200** naming the\nrevocation as landed and the identity as unverified. It has to be a 200 \u2014\nthe tokens really are dead, and a 5xx here would tell the admin the\ncontainment failed and send them to do it again.\n\n**Under multi-tenancy the tenant predicate runs FIRST, and that reorders the\nabove** (#1318). Writing a revocation watermark for another tenant's user is\nitself the cross-tenant mutation, so it cannot follow the check \u2014 the\ncontainment-before-identity ordering only holds where every account is the\noperator's to contain. The consequence is stated rather than hidden: under\n``multi`` a membership store that cannot answer refuses the revocation\ninstead of performing it, which is the fail-closed direction for an\nauthorization predicate and the opposite of the #703 trade-off this route\notherwise makes. Under ``single`` \u2014 the standalone deployment #703 was found\non, and what cloud runs today \u2014 nothing is consulted and the ordering below\nis exactly as it was. Both refusals answer what an unknown id answers, so\nneither confirms that the account exists.",
+        "description": "Revoke all tokens for a user in the operator's own organization.\n\nWrites a per-user revocation watermark to the shared revocation store; the\nrequest path and both token generators then reject every token for this\nuser issued at or before that instant (#769). A store write failure is a\n500 \u2014 an admin must never get a revocation confirmation while the user's\ntokens keep authenticating. Its `x-error-code` says whether a revocation\nis known to be in force.\n\nUnknown ``user_id`` is a 404 rather than a vacuous success. The watermark\nwrite would succeed for any string, so an admin who pastes a username (or\nmistypes an id) while containing a compromised account would otherwise get\na \"revoked\" confirmation while the real account kept authenticating \u2014\nthe same false-confirmation failure this endpoint was fixed for.\n\nThe revocation happens BEFORE that lookup and is never conditional on it.\nGating on it would let an auth-DB blip answer \"user not found\" to an admin\ncontaining a live compromise, having revoked nothing (see #703, where\nexactly that DB froze). Revocation only needs Redis, so it runs on Redis\nalone; the lookup only shapes the response. A watermark written for an id\nthat turns out not to exist is inert and expires on its own.\n\nSince #1043 the lookup distinguishes its two outcomes, so this endpoint\nreports them differently: a completed lookup that matched nothing is the\n404 above, while a lookup that could not run returns **200** naming the\nrevocation as landed and the identity as unverified. It has to be a 200 \u2014\nthe tokens really are dead, and a 5xx here would tell the admin the\ncontainment failed and send them to do it again.\n\n**Under multi-tenancy the tenant predicate runs FIRST, and that reorders the\nabove** (#1318). Writing a revocation watermark for another tenant's user is\nitself the cross-tenant mutation, so it cannot follow the check \u2014 the\ncontainment-before-identity ordering only holds where every account is the\noperator's to contain. The consequence is stated rather than hidden: under\n``multi`` a membership store that cannot answer refuses the revocation\ninstead of performing it, which is the fail-closed direction for an\nauthorization predicate and the opposite of the #703 trade-off this route\notherwise makes. Under ``single`` \u2014 the standalone deployment #703 was found\non, and what cloud runs today \u2014 nothing is consulted and the ordering below\nis exactly as it was. Both refusals answer what an unknown id answers, so\nneither confirms that the account exists.",
         "operationId": "revoke_user_tokens_api_v1_auth_users__user_id__revoke_tokens_post",
         "parameters": [
           {
@@ -10828,6 +10873,21 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "description": "With `x-error-code`, the token revocation did not finish. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a session started shortly before or during the request may still be active. `REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's existing tokens as valid until they expire. With either code a role change or deactivation was saved: do not repeat it; finish with `POST /api/v1/auth/users/{user_id}/revoke-tokens`, which is safe to repeat. Without a code, the answer says nothing about what was saved.",
+            "headers": {
+              "x-error-code": {
+                "description": "What the unfinished revocation left, when sent.",
+                "schema": {
+                  "enum": [
+                    "REVOCATION_UNCONFIRMED",
+                    "REVOCATION_NOT_IN_FORCE"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [

@@ -151,6 +151,23 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="18.4.0",
+        level="MINOR",
+        title=(
+            "A role change, deactivation or token revocation whose revocation "
+            "did not finish is a 500 with an `x-error-code` (#3220)."
+        ),
+        body=r"""On `POST /admin/users/{user_id}/deactivate`, `POST` and `DELETE` on
+`/admin/users/{user_id}/roles`, and `POST /auth/users/{user_id}/revoke-tokens`.
+The status is the one sent before; the code and the sentence are new, and there
+is no `Retry-After`. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a
+session started shortly before or during the request may still be active.
+`REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's
+existing tokens as valid until they expire. With either code the first three
+routes saved their change, so a client offers the revoke-tokens route, never a
+repeat. A 500 with no code is unchanged.""",
+    ),
+    ContractChange(
         version="18.3.0",
         level="MINOR",
         title=(
