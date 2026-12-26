@@ -150,6 +150,14 @@ The sanitizer has two detection stages, both configurable through `ProtectionSet
 - Sealed text (sops, Ansible Vault, `{cipher}`, sealed secrets) is made to be stored in the open and stays in clear. jasypt's `ENC(…)` is hidden: its default until jasypt-spring-boot 3.0.0 is a 56-bit DES key made with 1,000 rounds of MD5, and the text does not say which algorithm wrote it.
 - A client name glued to an address that is glued to another needs a second reading (`…:5510.0.0.5mysql -px`): titles are read until nothing changes, other text once.
 - Reading a redacted text again may hide more: a client's name inside a hidden value no longer says that the line is a command. It never shows more.
+- A `-p` holds a password only where a client is named with it (`mysql -pX`). `-pX` alone stays in clear, a port as often as not, and so does one whose client is named in another field of the same log line (`{"binary":"mysql","argv":"-uroot -pX"}`).
+- A pair split across two JSON log records (`- name: DB_PASSWORD` in one, `value: X` in the next) is not joined.
+- Text that parses as no format (quotes that do not pair, a list cut short) is read as lines, as far as they allow.
+- Under a key that names a secret, a YAML alias (`password: *pw`) is hidden though it holds no value, and an anchor (`password: &pw X`) stays in clear while its value is hidden.
+- A client's name written in `\u` escapes inside a string nested two levels deep is not recognised, so its `-p` value stays in clear.
+- MariaDB's `IDENTIFIED VIA … USING PASSWORD('X')` is not read; `IDENTIFIED BY 'X'` and `PASSWORD 'X'` are.
+- A token shorter than its provider's shape is not read as one, nor is a secret glued after it (`sk-ant-api03-xxxx@X`).
+- Spellings known to be unread and not accepted as limits (tool flags, directives, variables, list forms, escaped markup) are listed in #3489.
 
 **Stage 2 — Presidio NLP** (`_apply_presidio()`): Sends text to Presidio Analyzer/Anonymizer services for NLP-based entity detection. Two settings control behavior:
 
@@ -178,6 +186,8 @@ One finder reads secrets for every consumer: the sanitizer, case titles, the doc
 What holds the rules is the acceptance set, `tests/eval/redaction_acceptance/` (its `README.md` states the tiers, the floors and the commands): a labelled row for each claim of a redactor issue or review, properties over all of them, and hostile shapes whose cost must grow with their length alone. A rule changes with its row; a row tagged `limit` is a value the finder is known to miss, or to hide without need.
 
 **What it does not promise.** The finder is a set of rules, and a credential written in a way no rule reads is sent. How often is measured on texts written for it by authors who had not seen the rules, and recorded with the change that last moved it (the pull request of each finder change).
+
+An added local model (OpenAI Privacy Filter, run offline) was tested in December 2026 and not adopted. On documents written for the test it hid 17 of the 45 the finder missed and marked 5 more of 98 clean ones, short of both marks set beforehand; for chat it was too slow on a pod's 2 CPUs.
 
 **The config extractor** reads the file as written with the finder and puts a stand-in of its own in each secret's place before any parser sees the text, so what is parsed, counted and printed holds no secret, whatever a parser makes of it (an alias printed again, a merge, a nested string). A stand-in is a number where the secret reads as a bare value and a word elsewhere, so the file parses as it did, and prints as `[REDACTED]`. Named limits: a secret under a tag its stand-in does not fit (`password: !!binary …`) leaves the file unparsed, and an item of a list, or a `value:`, under a key that names a secret shows when nothing else says it is one. A long random value under a key that names no secret prints too, unless it has a provider's shape; so does a literal inside a reference (`$(echo …)`, `${{ secrets.X || '…' }}`), and now and then the tail of an unquoted password that holds separators of its own (`[`, `;`, `,`). A file no parser reads is then stored as an [upload kept in place of its extract](../data-processing/data-preprocessing-design-specification.md) is.
 
