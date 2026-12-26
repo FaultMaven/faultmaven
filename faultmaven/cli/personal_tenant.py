@@ -99,7 +99,7 @@ Exit codes
 | 0 | done, or a dry run that reported what it would do |
 | 1 | refused: nothing matched, a guard tripped, or a step failed with no write confirmed |
 | 2 | argparse usage error (a bad flag), reserved by argparse — nothing written |
-| 3 | nothing to do: already fully retired / already re-anchored |
+| 3 | nothing to do: already fully retired / already re-anchored / no such IdP organization to purge |
 | 4 | incomplete: a step failed after some writes landed, in earlier steps or in that one — re-run to finish, unless the failure says a re-run cannot |
 """
 
