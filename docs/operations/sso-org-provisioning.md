@@ -502,7 +502,7 @@ refused: it is not a personal tenant.
 | Value | What it means for that account |
 | --- | --- |
 | `refuse` (default) | it is given no new personal enterprise; a sign-in refused for this logs `reason=personal_tenant_retired` |
-| `fresh-tenant` | an org-less sign-in may give it a new personal enterprise, and moves its anchor there |
+| `fresh-tenant` | an org-less sign-in may give it a new personal enterprise and move its anchor there |
 
 The login reads the account's anchor first, so the policy does not count for an
 account anchored to another enterprise, nor for a subject that has no account
@@ -590,10 +590,10 @@ an account anchored to a personal enterprise whose subject row no longer names
 it. The personal tenant is left standing and dormant, and the command prints the
 `retire --enterprise-id …` line to retire it when you are ready.
 
-**No login ever moves an already-anchored account onto a personal enterprise.**
-Anchors move toward company enterprises only; setting an absent anchor is not a
-move. That direction is refused by the single anchor-mover both the login and
-this command use.
+**A login moves an already-anchored account onto a personal enterprise in one
+case only:** its own personal tenant was retired with `fresh-tenant`. Every other
+move goes toward a company enterprise; setting an absent anchor is not a move.
+The single anchor-mover both the login and this command use refuses the rest.
 
 ### Cleaning up a provider-side organization
 

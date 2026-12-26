@@ -1259,10 +1259,23 @@ async def test_a_next_login_policy_needs_a_binding_to_record_it_on(
     code = await _retire(db, subject=None, enterprise_id=ENT_A, next_login=next_login)
 
     assert code == 0
-    out = capsys.readouterr().out
+    out = " ".join(capsys.readouterr().out.split())
     assert (f"Next-login policy: {next_login} (counts only" in out) is bound
-    assert (f"Recorded next-login policy: {next_login}." in out) is bound
-    assert ("this run set no next-login policy" in out) is not bound
+    allowed = "An org-less sign-in may give that account a new personal enterprise."
+    refused = (
+        "That account is given no new personal enterprise; a sign-in refused for this "
+        "logs reason=personal_tenant_retired. To allow one: fm-personal-tenant retire "
+        f"--enterprise-id {ENT_A} --next-login fresh-tenant --apply"
+    )
+    said = (
+        f"Next-login policy: {next_login}, while a binding names this tenant. It counts "
+        "only for an account still anchored to this tenant. "
+        f"{allowed if next_login == 'fresh-tenant' else refused} Neither policy applies "
+        "to a sign-in from a company email domain: retiring a personal tenant is not a "
+        "way to bar an account."
+    )
+    unbound = "No binding names this tenant, so this run set no next-login policy."
+    assert out.endswith("✅ Retired. " + (said if bound else unbound))
 
 
 @pytest.mark.parametrize("route", ["re_anchored_after_retiring", "re_anchor_stopped"])

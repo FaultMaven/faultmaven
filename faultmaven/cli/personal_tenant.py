@@ -694,8 +694,8 @@ async def retire(
         print("   No binding names this tenant, so this run set no next-login policy.")
         return 0
     print(
-        f"   Recorded next-login policy: {next_login}. It counts only for an account "
-        "still\n   anchored to this tenant."
+        f"   Next-login policy: {next_login}, while a binding names this tenant. It "
+        "counts only\n   for an account still anchored to this tenant."
     )
     if policy == RETIREMENT_POLICY_FRESH_TENANT:
         print("   An org-less sign-in may give that account a new personal enterprise.")

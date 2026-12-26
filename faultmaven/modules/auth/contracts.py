@@ -738,12 +738,12 @@ class ISSOOrgMappingRepository(ABC):
 
 
 #: The operator's ``--next-login`` choice, as
-#: ``sso_personal_enterprises.retirement_state`` stores it. A retired subject's
-#: next org-less sign-in is refused.
+#: ``sso_personal_enterprises.retirement_state`` stores it. An account still
+#: anchored to the retired tenant is given no new personal enterprise.
 RETIREMENT_POLICY_REFUSE = "refuse"
 
-#: The retirement releases the account, so the next org-less sign-in provisions
-#: a brand-new personal enterprise for the same subject.
+#: The retirement releases an account still anchored to it: an org-less sign-in
+#: may provision a brand-new personal enterprise for the same subject.
 #:
 #: Under ADR-017 D3 ``users.enterprise_id`` is NOT NULL, so the release is this
 #: **recorded value** rather than the cleared anchor it used to be: the account
