@@ -13,7 +13,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import jwt
 import pytest
@@ -32,11 +32,10 @@ from faultmaven.exceptions import (
     NotFoundError,
 )
 from faultmaven.infrastructure.auth.database_user_store import DatabaseUserStore
-from faultmaven.infrastructure.persistence import database
+from faultmaven.infrastructure.persistence import account_anchor, database
 from faultmaven.infrastructure.persistence.account_anchor import (
     AnchorKind,
     AnchorState,
-    move_account_anchor,
 )
 from faultmaven.infrastructure.persistence.models import (
     Base,
@@ -250,14 +249,18 @@ async def test_an_anchor_move_beside_another_is_refused(accounts):
 
 
 async def _move(repo, user) -> bool:
-    return await move_account_anchor(
-        repo,
-        user,
-        to_enterprise_id=E2,
-        destination_is_personal=False,
-        own_live_personal=True,
-        current=AnchorState(AnchorKind.LIVE, E1, None),
-    )
+    with patch.object(
+        account_anchor,
+        "read_anchor",
+        AsyncMock(return_value=AnchorState(AnchorKind.LIVE, E1, None)),
+    ):
+        return await account_anchor.move_account_anchor(
+            repo,
+            user,
+            to_enterprise_id=E2,
+            destination_is_personal=False,
+            own_live_personal=True,
+        )
 
 
 # --- what the rule must not refuse -------------------------------------------

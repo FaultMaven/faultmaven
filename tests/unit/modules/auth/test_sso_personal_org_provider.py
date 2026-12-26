@@ -101,6 +101,8 @@ SUBJECT = "user_01SUBJECT"
 EXTERNAL_ID = "personal-0123456789abcdef0123456789abcdef"
 ORG_ID = "org_01PERSONAL"
 NAME = "Personal"
+ORGANIZATION = {"external_id": EXTERNAL_ID, "name": NAME}
+MEMBERSHIP = {"provider_user_id": SUBJECT, "organization_id": ORG_ID}
 
 
 def _organization(org_id: str = ORG_ID):
@@ -171,15 +173,17 @@ def test_the_adapter_calls_the_sdk_with_the_parameters_it_declares():
     provider, orgs, members = build_provider()
     orgs.get_organization_by_external_id.side_effect = _api_error(NotFoundError)
     orgs.create_organization.return_value = _organization()
-    members.create_organization_membership.return_value = SimpleNamespace(id="om_1")
 
-    result = provider.provision_personal_organization(
-        provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-    )
+    assert provider.ensure_personal_organization(**ORGANIZATION) == ORG_ID
 
-    assert result == ORG_ID
+    assert members.mock_calls == [], "a member before the tenant is stored"
     orgs.get_organization_by_external_id.assert_called_once_with(EXTERNAL_ID)
     orgs.create_organization.assert_called_once_with(name=NAME, external_id=EXTERNAL_ID)
+
+    orgs.reset_mock()
+    provider.ensure_personal_membership(**MEMBERSHIP)
+
+    assert orgs.mock_calls == [], "the membership step reached an organization"
     members.create_organization_membership.assert_called_once_with(
         user_id=SUBJECT, organization_id=ORG_ID
     )
@@ -192,39 +196,23 @@ def test_the_adapter_calls_the_sdk_with_the_parameters_it_declares():
 
 def test_an_existing_organization_is_reused_and_never_recreated():
     """The retry case: a previous attempt made it, this one must find it."""
-    provider, orgs, members = build_provider()
+    provider, orgs, _ = build_provider()
     orgs.get_organization_by_external_id.return_value = _organization()
-    members.create_organization_membership.return_value = SimpleNamespace(id="om_1")
 
-    assert (
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
-        == ORG_ID
-    )
+    assert provider.ensure_personal_organization(**ORGANIZATION) == ORG_ID
     orgs.create_organization.assert_not_called()
 
 
 def test_a_create_conflict_is_resolved_by_reading_the_winner_back():
     """Two concurrent first logins derive one external id; one org results."""
-    provider, orgs, members = build_provider()
+    provider, orgs, _ = build_provider()
     orgs.get_organization_by_external_id.side_effect = [
         _api_error(NotFoundError),  # nothing there when we looked
         _organization("org_01WINNER"),  # the winner created it meanwhile
     ]
     orgs.create_organization.side_effect = _api_error(ConflictError)
-    members.create_organization_membership.return_value = SimpleNamespace(id="om_1")
 
-    assert (
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
-        == "org_01WINNER"
-    )
-    # The member is added to the WINNER's organization, not a phantom one.
-    members.create_organization_membership.assert_called_once_with(
-        user_id=SUBJECT, organization_id="org_01WINNER"
-    )
+    assert provider.ensure_personal_organization(**ORGANIZATION) == "org_01WINNER"
 
 
 def test_an_unresolvable_conflict_refuses_rather_than_guessing():
@@ -237,9 +225,7 @@ def test_an_unresolvable_conflict_refuses_rather_than_guessing():
     orgs.create_organization.side_effect = _api_error(ConflictError)
 
     with pytest.raises(SSOProvisioningError):
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
+        provider.ensure_personal_organization(**ORGANIZATION)
 
 
 def test_a_lookup_outage_is_not_read_as_absent():
@@ -248,9 +234,7 @@ def test_a_lookup_outage_is_not_read_as_absent():
     orgs.get_organization_by_external_id.side_effect = _api_error(ServerError)
 
     with pytest.raises(SSOProvisioningError):
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
+        provider.ensure_personal_organization(**ORGANIZATION)
     orgs.create_organization.assert_not_called()
 
 
@@ -261,9 +245,7 @@ def test_a_create_returning_no_id_is_refused():
     orgs.create_organization.return_value = SimpleNamespace(id="")
 
     with pytest.raises(SSOProvisioningError):
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
+        provider.ensure_personal_organization(**ORGANIZATION)
 
 
 # =============================================================================
@@ -272,20 +254,14 @@ def test_a_create_returning_no_id_is_refused():
 
 
 def test_an_already_member_refusal_is_confirmed_by_listing():
-    """The retry case for the second call: confirmed, not inferred."""
-    provider, orgs, members = build_provider()
-    orgs.get_organization_by_external_id.return_value = _organization()
+    """The retry case: confirmed, not inferred."""
+    provider, _, members = build_provider()
     members.create_organization_membership.side_effect = _api_error(ConflictError)
     members.list_organization_memberships.return_value = _page(
         [SimpleNamespace(id="om_1")]
     )
 
-    assert (
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
-        == ORG_ID
-    )
+    provider.ensure_personal_membership(**MEMBERSHIP)
     members.list_organization_memberships.assert_called_once_with(
         organization_id=ORG_ID,
         user_id=SUBJECT,
@@ -299,28 +275,22 @@ def test_an_unconfirmed_membership_refusal_fails_the_login_closed():
 
     An organization the subject is not in is not a tenant they may land in.
     """
-    provider, orgs, members = build_provider()
-    orgs.get_organization_by_external_id.return_value = _organization()
+    provider, _, members = build_provider()
     members.create_organization_membership.side_effect = _api_error(ServerError)
     members.list_organization_memberships.return_value = _page([])
 
     with pytest.raises(SSOProvisioningError):
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
+        provider.ensure_personal_membership(**MEMBERSHIP)
 
 
 def test_a_membership_listing_outage_fails_closed():
     """The confirmation is fail-closed: unknown is not 'already a member'."""
-    provider, orgs, members = build_provider()
-    orgs.get_organization_by_external_id.return_value = _organization()
+    provider, _, members = build_provider()
     members.create_organization_membership.side_effect = _api_error(ConflictError)
     members.list_organization_memberships.side_effect = _api_error(ServerError)
 
     with pytest.raises(SSOProvisioningError):
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
+        provider.ensure_personal_membership(**MEMBERSHIP)
 
 
 # =============================================================================
@@ -348,16 +318,16 @@ def test_no_provider_detail_reaches_the_caller(wire):
         orgs.get_organization_by_external_id.side_effect = _api_error(NotFoundError)
         orgs.create_organization.side_effect = ServerError(secret, status_code=500)
     else:
-        orgs.get_organization_by_external_id.return_value = _organization()
         members.create_organization_membership.side_effect = ServerError(
             secret, status_code=500
         )
         members.list_organization_memberships.return_value = _page([])
 
     with pytest.raises(SSOProvisioningError) as excinfo:
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
+        if wire == "membership":
+            provider.ensure_personal_membership(**MEMBERSHIP)
+        else:
+            provider.ensure_personal_organization(**ORGANIZATION)
     assert secret not in str(excinfo.value)
 
 
@@ -389,8 +359,10 @@ def test_a_provider_cannot_be_constructed_without_implementing_it():
         def exchange_code(self, code: str):
             raise NotImplementedError
 
-    with pytest.raises(TypeError, match="provision_personal_organization"):
+    with pytest.raises(TypeError) as refused:
         MinimalProvider()
+    assert "ensure_personal_organization" in str(refused.value)
+    assert "ensure_personal_membership" in str(refused.value)
 
 
 # =============================================================================
@@ -421,19 +393,13 @@ def test_the_membership_check_covers_every_state_the_sdk_defines():
 @pytest.mark.parametrize("status", ["pending", "inactive"], ids=["pending", "inactive"])
 def test_a_non_active_membership_from_a_prior_attempt_is_accepted(status):
     """The retry case that used to refuse permanently."""
-    provider, orgs, members = build_provider()
-    orgs.get_organization_by_external_id.return_value = _organization()
+    provider, _, members = build_provider()
     members.create_organization_membership.side_effect = _api_error(ConflictError)
     members.list_organization_memberships.return_value = _page(
         [SimpleNamespace(id="om_1", status=status)]
     )
 
-    assert (
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
-        == ORG_ID
-    )
+    provider.ensure_personal_membership(**MEMBERSHIP)
     call = members.list_organization_memberships.call_args
     assert status in call.kwargs["statuses"]
 
@@ -454,20 +420,14 @@ def test_both_conflict_classes_are_resolved_by_re_reading(conflict_cls):
     retry into a permanent refusal; catching both costs nothing, because the
     recovery is a re-read that either finds the winner or re-raises.
     """
-    provider, orgs, members = build_provider()
+    provider, orgs, _ = build_provider()
     orgs.get_organization_by_external_id.side_effect = [
         _api_error(NotFoundError),
         _organization("org_01WINNER"),
     ]
     orgs.create_organization.side_effect = _api_error(conflict_cls)
-    members.create_organization_membership.return_value = SimpleNamespace(id="om_1")
 
-    assert (
-        provider.provision_personal_organization(
-            provider_user_id=SUBJECT, external_id=EXTERNAL_ID, name=NAME
-        )
-        == "org_01WINNER"
-    )
+    assert provider.ensure_personal_organization(**ORGANIZATION) == "org_01WINNER"
 
 
 def test_the_conflict_classes_are_the_sdks_own():

@@ -83,6 +83,7 @@ from faultmaven.modules.auth.domain.personal_tenant import (
     personal_enterprise_slug,
     personal_tenant_key,
 )
+from faultmaven.modules.auth.exceptions import SSOProvisioningError
 from faultmaven.modules.auth.infrastructure.repositories.sso_personal_enterprise_repository import (  # noqa: E501
     PersonalTenantCollision,
 )
@@ -404,11 +405,14 @@ class _RecordingProvider(ISSOIdentityProvider):
     def exchange_code(self, code: str) -> SSOIdentity:  # pragma: no cover - unused
         raise AssertionError("this module drives resolution, not the code exchange")
 
-    def provision_personal_organization(
-        self, *, provider_user_id: str, external_id: str, name: str
-    ) -> str:
+    def ensure_personal_organization(self, *, external_id: str, name: str) -> str:
         self.calls.append(external_id)
         return self.minted.setdefault(external_id, f"org_{uuid.uuid4().hex[:12]}")
+
+    def ensure_personal_membership(
+        self, *, provider_user_id: str, organization_id: str
+    ) -> None:
+        assert organization_id in self.minted.values()
 
 
 @pytest.fixture
@@ -1668,6 +1672,114 @@ async def test_an_account_anchored_elsewhere_is_not_handed_a_personal_tenant(
     )[0]
     assert residue.bindings == 0
     assert residue.ents == 0
+
+
+async def _seed_starting_over(superuser_url: str, subject: str) -> str:
+    """An account whose personal tenant was retired with ``fresh-tenant``, as a
+    completed retirement leaves it. Returns the retired enterprise's id."""
+    retired = await _seed_enterprise(
+        superuser_url,
+        slug=personal_enterprise_slug(personal_tenant_key(PROVIDER, subject)),
+    )
+    await _seed_user(superuser_url, subject=subject, enterprise_id=retired)
+    await _as_owner_write(
+        superuser_url,
+        "INSERT INTO sso_personal_enterprises (subject, provider, enterprise_id, "
+        " provider_org_id, membership_confirmed, retired_at, retirement_state) "
+        "VALUES (:s, 'workos', :e, 'org_old', true, now(), 'fresh_tenant')",
+        s=subject,
+        e=retired,
+    )
+    await _as_owner_write(
+        superuser_url,
+        "UPDATE enterprises SET deleted_at = now() WHERE enterprise_id = :e",
+        e=retired,
+    )
+    return retired
+
+
+async def _binding_and_anchor(superuser_url: str, subject: str) -> tuple:
+    rows = await _as_owner(
+        superuser_url,
+        "SELECT b.enterprise_id, u.enterprise_id FROM users u "
+        "JOIN sso_personal_enterprises b ON b.subject = u.sso_provider_id "
+        "WHERE b.subject = :s",
+        s=subject,
+    )
+    return tuple(rows[0])
+
+
+async def test_two_sign_ins_starting_over_at_once_share_one_new_tenant(
+    login_service, subject, limited_role_env
+):
+    """The binding and the anchor move together, once, whichever sign-in wins."""
+    retired = await _seed_starting_over(limited_role_env, subject)
+
+    email = f"{subject}@{PERSONAL_DOMAIN}"
+    results = await asyncio.gather(
+        *(asyncio.create_task(_sign_up(login_service, subject, email)) for _ in "ab")
+    )
+
+    assert [error for _, error in results] == [None, None]
+    (tenant,) = {enterprise.enterprise_id for enterprise, _ in results}
+    assert tenant != retired
+    assert await _binding_and_anchor(limited_role_env, subject) == (tenant, tenant)
+
+
+async def test_a_company_sign_in_does_not_overwrite_a_move_it_did_not_see(
+    login_service, subject, domain, limited_role_env, monkeypatch
+):
+    """The company sign-in judged the retired anchor; the starting-over one moved
+    the account before it saved. The binding and the anchor stay together."""
+    await _seed_starting_over(limited_role_env, subject)
+    company, _ = await _sign_up(login_service, f"{subject}-peer", f"peer@{domain}")
+    users = login_service._users
+    save, started_over = users.update, []
+
+    async def _overtaken(user):
+        email = f"{subject}@{PERSONAL_DOMAIN}"
+        started_over.append(await _sign_up(login_service, subject, email))
+        return await save(user)
+
+    monkeypatch.setattr(users, "update", _overtaken)
+    account = await users.get_by_sso(PROVIDER, subject)
+
+    assert not await login_service._ensure_enterprise_anchor(account, company)
+
+    ((tenant, error),) = started_over
+    assert error is None
+    assert await _binding_and_anchor(limited_role_env, subject) == (
+        tenant.enterprise_id,
+        tenant.enterprise_id,
+    )
+
+
+async def test_a_policy_change_in_flight_is_waited_for_and_honoured(
+    repository, subject, limited_role_env
+):
+    """The re-point locks the binding before it reads the policy. Without the
+    lock it would act on ``fresh_tenant`` while ``refuse`` was being committed."""
+    retired = await _seed_starting_over(limited_role_env, subject)
+    engine = create_async_engine(limited_role_env, future=True)
+    try:
+        async with engine.begin() as operator:
+            await operator.execute(
+                text(
+                    "UPDATE sso_personal_enterprises SET retirement_state = 'refuse' "
+                    "WHERE subject = :s"
+                ),
+                {"s": subject},
+            )
+            write = asyncio.create_task(_provision(repository, subject))
+            blocked = "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+            while not write.done() and not await _as_owner(limited_role_env, blocked):
+                await asyncio.sleep(0.05)
+        with pytest.raises(SSOProvisioningError):
+            await write
+    finally:
+        await engine.dispose()
+
+    assert await _binding_and_anchor(limited_role_env, subject) == (retired, retired)
 
 
 async def test_the_switch_off_refuses_the_orgless_branch_entirely(

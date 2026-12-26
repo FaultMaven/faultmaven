@@ -48,13 +48,12 @@ class SSOProvisioningError(AuthException):
 
     Distinct from :class:`SSOAuthenticationError` because the identity is not in
     doubt: the code exchange already succeeded and the subject is known. What
-    failed is creating (or confirming) the IdP organization that holds that one
-    member — a provider outage, a rejected request, or a provider with no such
-    concept at all.
+    failed is the IdP organization or its one membership — a provider outage or a
+    rejected request — or the new tenant itself was refused.
 
     Carries no provider-specific detail, for the same no-error-oracle reason.
-    The login refuses; the next attempt can complete from where this one stopped
-    because the IdP-side work is keyed on a deterministic external id.
+    The login refuses; the next attempt continues from where this one stopped,
+    unless the IdP has lost the organization: an operator then retires the tenant.
 
     ``memberships_deleted`` counts the removals a teardown had confirmed before it
     failed.

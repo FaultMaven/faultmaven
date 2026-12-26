@@ -24,10 +24,13 @@ What is pinned here:
   ``fresh-tenant``, moving onto the replacement that retirement authorised.
   Everything else is the reverse move the previous design allowed, where a
   partial state left by an interrupted re-anchor could be turned, by a user
-  action, into a demotion back into the tenant the account had left.
+  action, into a demotion back into the tenant the account had left. The
+  authorised move itself is pinned in ``test_sso_fresh_tenant_move.py``.
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
 
 import pytest
 
@@ -161,76 +164,6 @@ async def test_a_refuse_retirement_refuses_with_its_own_reason(
     assert "personal_account_already_anchored" not in _reasons(logged)
     assert provider.provision_calls == []
     assert personal.provisioned == []
-
-
-async def test_a_fresh_tenant_retirement_provisions_a_new_one(
-    store, as_tenant_provider, switch, anchor_db
-):
-    """The whole point of the flag: the subject starts over.
-
-    Under ADR-017 D3 the account is NOT unanchored while it waits — it stays on
-    the enterprise the retirement fenced, and the recorded ``fresh_tenant``
-    policy is what releases the next sign-in. Driven through the callback so it
-    also covers the half that is easy to miss: the anchor has to MOVE, from a
-    retired personal enterprise onto the new one, which is the single
-    authorised move toward a personal tenant.
-    """
-    as_tenant_provider(TenantProvider.MULTI)
-    switch(True)
-    await anchor_db(
-        RETIRED_ENTERPRISE, retired=True, policy=RETIREMENT_POLICY_FRESH_TENANT
-    )
-    service, provider, personal, users, user = _service(
-        store, anchor=RETIRED_ENTERPRISE
-    )
-
-    params = redirect_params(await run_callback(service))
-
-    assert "code" in params, params
-    assert len(personal.provisioned) == 1
-    assert provider.provision_calls
-    # The anchor MOVED off the retired enterprise onto the new one, and the move
-    # was persisted.
-    minted = personal.provisioned[0]["enterprise_id"]
-    assert user.enterprise_id == minted
-    assert user.enterprise_id != RETIRED_ENTERPRISE
-    assert users.updated and users.updated[-1] is user
-    # The new binding was not retired on the way through.
-    assert personal.retired == []
-
-
-async def test_a_fresh_tenant_retirement_repoints_the_one_subject_row(
-    store, as_tenant_provider, switch, anchor_db
-):
-    """``subject`` is the primary key, so there is one row and it moves.
-
-    Inserting beside the retired row is impossible, and leaving the retired one
-    in place would tell the next anchor read that the tenant this sign-in just
-    created is itself retired.
-    """
-    as_tenant_provider(TenantProvider.MULTI)
-    switch(True)
-    await anchor_db(
-        RETIRED_ENTERPRISE, retired=True, policy=RETIREMENT_POLICY_FRESH_TENANT
-    )
-    personal = FakePersonalEnterpriseRepository(
-        retired_rows={
-            ("workos", SUBJECT): PersonalEnterpriseRecord(
-                enterprise_id=RETIRED_ENTERPRISE,
-                provider_org_id="org_01OLD",
-                membership_confirmed=True,
-            )
-        }
-    )
-    service, _provider, personal, _users, _user = _service(
-        store, anchor=RETIRED_ENTERPRISE, personal=personal
-    )
-
-    assert "code" in redirect_params(await run_callback(service))
-
-    assert list(personal.rows) == [("workos", SUBJECT)]
-    assert personal.retired_rows == {}
-    assert personal.rows[("workos", SUBJECT)].enterprise_id != RETIRED_ENTERPRISE
 
 
 @pytest.mark.parametrize(
@@ -373,6 +306,7 @@ def test_the_direction_rule_is_one_expression():
     retired_fresh = AnchorState(
         AnchorKind.RETIRED_PERSONAL, "e", RETIREMENT_POLICY_FRESH_TENANT
     )
+    unfinished = replace(retired_fresh, retirement_complete=False)
     deleted = AnchorState(AnchorKind.DELETED, "e", None)
     dangling = AnchorState(AnchorKind.DANGLING, "e", None)
 
@@ -385,6 +319,7 @@ def test_the_direction_rule_is_one_expression():
     # onto the replacement that retirement authorised.
     assert move_is_permitted(retired_fresh, destination_is_personal=True)
     assert not move_is_permitted(retired_refuse, destination_is_personal=True)
+    assert not move_is_permitted(unfinished, destination_is_personal=True)
     assert not move_is_permitted(live, destination_is_personal=True)
     # And not even when the caller says the current anchor is the subject's own:
     # a LIVE personal anchor is #1320's switch, whose destination is a company.
@@ -470,13 +405,12 @@ async def test_a_retired_subject_invited_to_a_company_can_sign_in(
 async def test_the_login_tells_the_mover_when_the_destination_is_personal(
     store, as_tenant_provider, switch, anchor_db, monkeypatch
 ):
-    """The argument the one authorised personal move turns on.
+    """The argument the refusal of a move back onto a personal tenant turns on.
 
     ``destination_is_personal`` is established from this subject's own binding,
-    never from an enterprise's name or slug, and it is what stops the
-    ``fresh_tenant`` release from admitting a move onto somebody ELSE's personal
-    tenant. Pinning the argument keeps the pass-through from rotting while the
-    rule's own coverage lives in ``test_the_direction_rule_is_one_expression``.
+    never from an enterprise's name or slug. Pinning the argument keeps the
+    pass-through from rotting while the rule's own coverage lives in
+    ``test_the_direction_rule_is_one_expression``.
     """
     as_tenant_provider(TenantProvider.MULTI)
     switch(True)
