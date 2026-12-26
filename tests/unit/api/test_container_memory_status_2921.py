@@ -181,7 +181,7 @@ def test_the_worked_figures_at_ten_mb_one_process_two_cores(two_cores):
         10,
         2,
     )
-    assert status.unbounded_terms == ["api", "encode_buffers"]
+    assert status.unbounded_terms == ["api", "encode_buffers", "held_answers"]
     assert status.encode_without_host_lock_bytes == 12 * GIB
 
 
@@ -206,10 +206,7 @@ def test_a_second_serving_process_adds_its_pools_buffers_and_the_supervisor(
         two.job_caps_bytes - one.job_caps_bytes
         == 25_014_829_216 - 12_288 * MIB + 4_287_146_124 + 6_656 * MIB
     )
-    assert two.unbounded_terms == ["api", "supervisor", "encode_buffers"]
+    supervised = ["api", "supervisor", "encode_buffers", "held_answers"]
+    assert two.unbounded_terms == supervised
     assert two.encode_without_host_lock_bytes == 24 * GIB
-    assert container_memory_status(_settings(reload=True)).unbounded_terms == [
-        "api",
-        "supervisor",
-        "encode_buffers",
-    ]
+    assert container_memory_status(_settings(reload=True)).unbounded_terms == supervised

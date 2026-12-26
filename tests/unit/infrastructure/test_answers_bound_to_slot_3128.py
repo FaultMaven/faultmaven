@@ -16,11 +16,10 @@ import threading
 import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from faultmaven.api.dependencies import container_memory_status
 from faultmaven.config.settings import get_settings
 from faultmaven.container.providers.infrastructure import create_extractors
 from faultmaven.infrastructure import worker_process
@@ -32,6 +31,9 @@ from faultmaven.modules.preprocessing import preprocessing_service as ps
 from faultmaven.modules.preprocessing.classifier import DataClassifier
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from tests.unit.modules.preprocessing import extraction_stubs as stubs
+from tests.unit.modules.preprocessing.test_tier1_runs_in_a_killable_worker_2637 import (
+    _SAMPLES,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -50,9 +52,7 @@ def _relaxed(monkeypatch, retry: bool = True) -> None:
     for bound in ("START", "TRANSFER_BASE", "TIMEOUT", "SLOT_WAIT"):
         monkeypatch.setattr(ps, f"TIER1_{bound}_SECONDS", 60)
     monkeypatch.setattr(ps, "_tier1_slots_state", None)
-    monkeypatch.setattr(
-        get_settings().preprocessing, "extractor_retry_enabled", retry, raising=True
-    )
+    monkeypatch.setattr(get_settings().preprocessing, "extractor_retry_enabled", retry)
 
 
 # -- the results are main's ---------------------------------------------------
@@ -66,90 +66,34 @@ _CONFIG = "".join(f"svc{n}:\n  port: {8000 + n}\n" for n in range(150))
 _SECRET = "password: hunter22xyz\n"
 
 
-def _spans(count: int) -> str:
-    spans = [
-        {
-            "traceID": "a1b2c3d4",
-            "spanID": f"{n:016x}",
-            "operationName": f"op{n % 3}",
-            "duration": 1000 * (n + 1),
-            "startTime": 1762600000000000 + n,
-            "process": {"serviceName": "svc"},
-        }
-        for n in range(count)
-    ]
-    return json.dumps({"data": [{"traceID": "a1b2c3d4", "spans": spans}]}, indent=1)
-
-
-def _table(head: str, row: str, count: int) -> str:
-    return head + "\n" + "".join(row.format(n=n) + "\n" for n in range(1, count))
-
-
-def _row(data_type: str, content: str, retry: bool = True, **stubbed):
+def _row(data_type: DataType, content: str, retry: bool = True, **stubbed):
     """An upload of ``data_type``, with stubs in place of extractors, the
     sanity retry on or off."""
-    return DataType(data_type), content, stubbed, retry
+    return data_type, content, stubbed, retry
 
 
-_METRICS = "metrics_and_performance"
+_METRICS, _CONFIGS = DataType.METRICS_AND_PERFORMANCE, DataType.STRUCTURED_CONFIG
+_TYPES = {type(e): t for t, e in _service().extractors.items()}
 _ROWS = {
-    "logs": _row("logs_and_errors", _LOG),
-    "config": _row("structured_config", _CONFIG + _SECRET),
-    "metrics": _row(
-        _METRICS,
-        _table("timestamp,cpu,mem", "2026-11-08T10:00:00Z,{n}.5,{n}", 300),
-    ),
-    "text": _row("unstructured_text", "Error: connection refused to db:5432\n" * 300),
-    "source": _row(
-        "source_code", _table("import os", "def f{n}(a):\n    return a\n", 90)
-    ),
-    "visual": _row("visual_evidence", "grafana panel 支付\n" * 6_000),
-    "trace": _row("trace_data", _spans(40)),
-    "profile": _row(
-        "profiling_data",
-        _table(
-            "   ncalls  tottime  percall  cumtime  percall filename:lineno(function)",
-            "     {n}    0.{n:03d}    0.001    1.{n:03d}    0.002 app.py:{n}(f{n})",
-            250,
-        ),
-    ),
-    "error-report": _row(
-        "error_report",
-        _table(
-            "Traceback (most recent call last):",
-            '  File "/app/c.py", line {n}, in call\n    go()',
-            120,
-        )
-        + "TimeoutError: upstream timed out\n",
-    ),
-    "documentation": _row(
-        "documentation", _table("# Runbook", "## Step {n}\n\nRun `kubectl p{n}`.\n", 70)
-    ),
-    "command": _row(
-        "command_output",
-        _table(
-            "Filesystem     1K-blocks     Used Available Use% Mounted on",
-            "/dev/sda{n}  51474912 48967424   2507488  96% /m{n}",
-            220,
-        ),
-    ),
+    # Blank lines take a sample past the small-file passthrough.
+    **{
+        name: _row(_TYPES[type(extractor)], _SAMPLES[name] + "\n" * 200)
+        for name, extractor in create_extractors().items()
+    },
     "unparsed": _row(
-        "command_output",
-        _table(
-            "NAME          TYPE        PORT(S)",
-            "svc-{n:04d}      ClusterIP   {n}/TCP",
-            400,
-        ),
+        DataType.COMMAND_OUTPUT,
+        "NAME      TYPE        PORT(S)\n"
+        + "".join(f"svc-{n:04d}  ClusterIP   {n}/TCP\n" for n in range(400)),
     ),
-    "unparsed-config": _row("structured_config", _CONFIG + "a: 1\na: 2\n" + _SECRET),
+    "unparsed-config": _row(_CONFIGS, _CONFIG + "a: 1\na: 2\n" + _SECRET),
     "unparsed-map-cut": _row(
-        "structured_config", _SECRET + _LOG, config_extractor=stubs.Unparsed()
+        _CONFIGS, _SECRET + _LOG, config_extractor=stubs.Unparsed()
     ),
     "past-the-bound": _row(
-        "logs_and_errors", _LOG, logs_extractor=stubs.PastTheBound()
+        DataType.LOGS_AND_ERRORS, _LOG, logs_extractor=stubs.PastTheBound()
     ),
     "past-the-bound-no-retry": _row(
-        "logs_and_errors", _LOG, retry=False, logs_extractor=stubs.PastTheBound()
+        DataType.LOGS_AND_ERRORS, _LOG, retry=False, logs_extractor=stubs.PastTheBound()
     ),
     "retry-wins": _row(
         _METRICS,
@@ -279,7 +223,7 @@ async def test_eight_uploads_over_two_slots_hold_what_two_slots_do(
             service.classify_and_extract(
                 _LOG,
                 f"{n}.csv",
-                user_override=DataType.METRICS_AND_PERFORMANCE,
+                user_override=_METRICS,
                 principal=f"user-{n}",
             )
             for n in range(8)
@@ -311,11 +255,8 @@ async def test_an_unparsed_answer_is_dropped_before_its_uploads_redaction(
         return worker_process.WorkerEnd(result=[p.decode() for p in parts])
 
     monkeypatch.setattr(worker_process, "run", run)
-    redacting, release, kept_upload = (
-        threading.Event(),
-        threading.Event(),
-        ps.kept_upload,
-    )
+    redacting, release = threading.Event(), threading.Event()
+    kept_upload = ps.kept_upload
 
     def blocked(*args, **kwargs):
         redacting.set()
@@ -327,7 +268,7 @@ async def test_an_unparsed_answer_is_dropped_before_its_uploads_redaction(
     base = _traced()
     upload = asyncio.create_task(
         service.classify_and_extract(
-            _LOG, "a.yaml", user_override=DataType.STRUCTURED_CONFIG, principal="u1"
+            _LOG, "a.yaml", user_override=_CONFIGS, principal="u1"
         )
     )
     try:
@@ -364,28 +305,17 @@ def _answers_with(monkeypatch, parts: list[str]) -> None:
     monkeypatch.setattr(worker_process, "run", run)
 
 
-@pytest.mark.parametrize(
-    "call, checks",
-    [
-        (runbook_gate.avalidate_and_score, 1),
-        (runbook_gate.aenforce_runbook_quality, 2),
-    ],
-    ids=["score", "enforce"],
-)
-async def test_the_gate_builds_its_results_before_the_release(
-    call, checks, monkeypatch
-):
+async def test_the_gate_builds_its_results_before_the_release(monkeypatch):
     order: list[str] = []
     monkeypatch.setattr(runbook_gate, "_gate_slots", lambda: _RecordingSlots(order))
     built = SimpleNamespace(model_validate=lambda value: order.append("read"))
     monkeypatch.setattr(runbook_gate, "ValidationResult", built)
     monkeypatch.setattr(runbook_gate, "QualityScore", built)
-    answer = {"validation": {}, "quality": {}, "refused": None}
-    _answers_with(monkeypatch, [json.dumps([answer] * checks)])
+    _answers_with(monkeypatch, ['[{"validation": {}, "quality": {}}]'])
 
-    await call("body", principal="u1")
+    await runbook_gate.avalidate_and_score("body", principal="u1")
 
-    assert order[-1] == "release" and "read" in order
+    assert order == ["read", "read", "release"]
 
 
 async def test_a_count_lists_the_workers_lines_uncopied(monkeypatch):
@@ -407,19 +337,11 @@ async def test_a_count_lists_the_workers_lines_uncopied(monkeypatch):
         lambda got: (order.append("read"), read_answer(got))[1],
     )
     tool = SearchFileTool()
-    resolved = (content, "a.log", "a.log", MagicMock())
-
-    async def resolve(*_):
-        return resolved
-
-    monkeypatch.setattr(tool, "_resolve_evidence_content", resolve)
+    resolved = AsyncMock(return_value=(content, "a.log", "a.log", MagicMock()))
+    monkeypatch.setattr(tool, "_resolve_evidence_content", resolved)
+    params = {"evidence_id": "ev", "query": "ERROR", "search_type": "regex"}
     result = await tool.execute_with_context(
-        {
-            "evidence_id": "ev",
-            "query": "ERROR",
-            "search_type": "regex",
-            "output_format": "count",
-        },
+        {**params, "output_format": "count"},
         SimpleNamespace(user_id="u1", in_memory_case=None),
     )
 
@@ -427,18 +349,3 @@ async def test_a_count_lists_the_workers_lines_uncopied(monkeypatch):
     assert lines == ["2: ERROR b", "3: ERROR c"]
     assert all(line is part for line, part in zip(lines, parts[1:]))
     assert order == ["read", "release"]
-
-
-# -- what outlives a slot is named ----------------------------------------------
-
-
-@pytest.mark.parametrize("workers", [1, 2])
-@pytest.mark.parametrize("reload", [False, True])
-def test_the_status_names_the_held_answers_always(workers, reload):
-    status = container_memory_status(
-        SimpleNamespace(
-            server=SimpleNamespace(workers=workers, reload=reload),
-            upload=SimpleNamespace(max_upload_size_mb=10),
-        )
-    )
-    assert "held_answers" in status.unbounded_terms

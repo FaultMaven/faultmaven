@@ -52,9 +52,9 @@ MAX_STRUCTURAL_INDEX_CHARS = (
 # and ``search_map`` alike (so a stored index is at most about twice this, plus
 # its ``file_meta``), whichever path made it (#2789). The budget above is
 # each extractor's own target, and not every extractor holds to it; this
-# bound is enforced once, where every result is assembled
-# (``PreprocessingService._build_result``), and it is the small-file
-# passthrough's size rule. Sized to hold the largest extracts the design
+# bound is enforced on every path to the store (``_cap_stored_extract``,
+# ``preprocessing_service.py``), and it is the small-file passthrough's size
+# rule. Sized to hold the largest extracts the design
 # vectorizes (data-preprocessing-design-specification.md §5.6) whole, while a
 # multi-MB upload is no longer copied onto its row and read back each turn.
 MAX_STORED_EXTRACT_CHARS = 64 * 1024

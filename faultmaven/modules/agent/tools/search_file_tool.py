@@ -119,10 +119,10 @@ SEARCH_OUTPUT_BASE_BYTES = 1024 * 1024
 #: error text (``search_file_worker._compile``, prefixed in ``regex_lines``),
 #: which can carry raw characters of the pattern only in a fragment that does
 #: not grow with the pattern; a quote that grows with it, a group name, is
-#: ``repr``-escaped, so no lone surrogate. Measured on CPython 3.11.15: 7.0. What
-#: ``_regex_in_worker`` does with the answer after its slot's release is
-#: outside the term (#3128). An answer ``answer_parts`` cannot write is outside
-#: it.
+#: ``repr``-escaped, so no lone surrogate. Measured on CPython 3.11.15: 7.0. The
+#: answer is read under its slot (``read_answer``) and its strings are listed as
+#: they are; the result a request keeps is Principle 14's *held answers*. An
+#: answer ``answer_parts`` cannot write is outside it.
 SEARCH_ANSWER_HOLD = worker_process.PHASED_ANSWER_HOLD
 
 _MIB = 1024 * 1024
@@ -681,8 +681,8 @@ class SearchFileTool(AgentTool):
                 },
             )
 
-        # Format as compact "LINE: CONTENT" strings
-        matched_lines = [f"{m['line']}: {m['content']}" for m in returned]
+        # The worker module numbered them ("LINE: CONTENT"): nothing is copied.
+        matched_lines = [m["content"] for m in returned]
 
         data: dict[str, Any] = {
             "evidence_id": evidence_id,
