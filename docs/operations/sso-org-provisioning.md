@@ -346,8 +346,10 @@ logs for the reason slug:
 `SSO_JIT_PERSONAL_TENANT_ENABLED` adds one more way to reach the two existing
 error slugs. The **slugs are unchanged** — a browser-visible vocabulary is a
 cross-repo contract and this feature does not extend it — so the `reason=` in
-the log is the only thing that tells these apart. Every personal-path refusal
-logs one:
+the log is the only thing that tells these apart. A refusal that logs none has
+an event of its own: `workos_…` for a failed provider call, and
+`account_anchor_move_refused` when the account changed while the login was
+creating its tenant (the next login answers for the new state). The rest:
 
 | logged `reason` | slug shown | what it means | operator action |
 | --- | --- | --- | --- |

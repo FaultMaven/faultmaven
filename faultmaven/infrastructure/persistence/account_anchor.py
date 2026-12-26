@@ -245,8 +245,9 @@ async def move_account_anchor(
     """Set or move ``user``'s anchor to ``to_enterprise_id``. True when it is there.
 
     ``own_live_personal`` is passed straight through to
-    :func:`move_is_permitted`, which owns the whole rule. This function does the
-    I/O — read the current anchor, write the new one — and decides nothing.
+    :func:`move_is_permitted`, which owns the rule about where an account may go.
+    This function does the I/O, and refuses a retired enterprise: the caller
+    resolved it earlier, when it was live.
 
     Returns False without writing when the rule refuses, and also when the write
     failed, so a caller can turn either into its own refusal: False never means
@@ -257,7 +258,9 @@ async def move_account_anchor(
         return True
 
     current = await read_anchor(current_id)
-    if not move_is_permitted(
+    destination = await read_anchor(to_enterprise_id)
+    retired = destination.kind in (AnchorKind.DELETED, AnchorKind.RETIRED_PERSONAL)
+    if retired or not move_is_permitted(
         current,
         destination_is_personal=destination_is_personal,
         own_live_personal=own_live_personal,
@@ -266,6 +269,7 @@ async def move_account_anchor(
             "account_anchor_move_refused",
             user_id=getattr(user, "user_id", None),
             from_kind=current.kind.value,
+            to_kind=destination.kind.value,
             destination_is_personal=destination_is_personal,
             own_live_personal=own_live_personal,
         )

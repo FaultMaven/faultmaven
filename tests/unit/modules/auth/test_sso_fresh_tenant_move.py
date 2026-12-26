@@ -305,12 +305,36 @@ async def test_a_tenant_withdrawn_before_its_membership_gets_no_member(
     with monkeypatch.context() as patched:
         patched.setattr(sso_login_service, "logger", log)
         assert await _sign_in(service) == ERROR_FAILED
+        assert service._provider.membership_calls == []
+        assert await _sign_in(service) == "ok"
 
-    assert service._provider.membership_calls == []
     reasons = [call.kwargs.get("reason") for call in log.warning.call_args_list]
-    assert "personal_tenant_withdrawn" in reasons
-    assert await _sign_in(service) == "ok"
+    assert reasons.count("personal_tenant_withdrawn") == 1
     _assert_moved_together(await _placement(db))
+
+
+async def test_a_sign_in_does_not_return_an_account_to_a_retired_tenant(
+    db, service, monkeypatch  # noqa: F811
+):
+    """It resolved the old tenant while that was live. Before it reads the
+    account, the tenant is retired and another sign-in starts over."""
+    read, users = service._users.get_by_sso, service._users
+    started_over = []
+
+    async def _overtaken(provider, subject):
+        if not started_over:
+            started_over.append(None)
+            await _retire(db, next_login="fresh-tenant")
+            assert await _sign_in(service) == "ok"
+            started_over.append(await _placement(db))
+        return await read(provider, subject)
+
+    monkeypatch.setattr(users, "get_by_sso", _overtaken)
+
+    assert await _sign_in(service) == ERROR_FAILED
+    assert await _placement(db) == started_over[1]
+    _assert_moved_together(started_over[1])
+    assert await _sign_in(service) == "ok"
 
 
 async def test_a_subject_with_no_account_is_created_in_the_new_tenant(
