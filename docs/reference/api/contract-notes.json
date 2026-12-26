@@ -1,6 +1,12 @@
 {
-  "contractVersion": "18.4.0",
+  "contractVersion": "18.5.0",
   "entries": [
+    {
+      "body": "On `POST` and `DELETE` under `/admin/users/{user_id}/roles`.\nNothing was saved and no token was revoked; the remedy is to reload the user and\ntry again, which the `detail` says. The earlier change used to be undone without\na word. The `POST` already answered 409 for a role the user holds; the status is\nnew on the `DELETE`.",
+      "level": "MINOR",
+      "title": "A role change made while the user's roles changed is refused with a 409 (#3551).",
+      "version": "18.5.0"
+    },
     {
       "body": "On `POST /admin/users/{user_id}/deactivate`, `POST` and `DELETE` on\n`/admin/users/{user_id}/roles`, and `POST /auth/users/{user_id}/revoke-tokens`.\nThe status is the one sent before; the code and the sentence are new, and there\nis no `Retry-After`. `REVOCATION_UNCONFIRMED`: earlier tokens are refused, but a\nsession started shortly before or during the request may still be active.\n`REVOCATION_NOT_IN_FORCE`: no revocation was confirmed; treat the user's\nexisting tokens as valid until they expire. With either code the first three\nroutes saved their change, so a client offers the revoke-tokens route, never a\nrepeat. A 500 with no code is unchanged.",
       "level": "MINOR",

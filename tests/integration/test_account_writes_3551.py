@@ -1,0 +1,386 @@
+"""Saving an account writes only what its writer changed (#3551).
+
+An account is read, changed by another writer, then saved by the first, through
+the sessionless repository production composes: on a SQLite file, and on the
+PostgreSQL that ``DATABASE_URL`` names (migrated; see
+``tests/integration/test_user_list_paging_postgres.py`` for a local one).
+"""
+
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import delete, insert, select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from faultmaven.exceptions import ConflictError, NotFoundError
+from faultmaven.infrastructure.auth.database_user_store import DatabaseUserStore
+from faultmaven.infrastructure.persistence import database
+from faultmaven.infrastructure.persistence.account_anchor import (
+    AnchorKind,
+    AnchorState,
+    move_account_anchor,
+)
+from faultmaven.infrastructure.persistence.models import (
+    Base,
+    EnterpriseModel,
+    UserModel,
+)
+from faultmaven.infrastructure.persistence.user_repository import (
+    SessionlessUserRepository,
+    User,
+)
+from faultmaven.modules.auth.contracts import SSOIdentity
+from faultmaven.modules.auth.domain.services.service_account_provisioning import (
+    provision_service_account_credential,
+)
+from faultmaven.modules.auth.domain.services.sso_login_service import SSOLoginService
+from faultmaven.modules.auth.domain.services.user_service import UserService
+
+pytestmark = pytest.mark.integration
+
+U = "aaaaaaaa-0000-0000-0000-000000000001"
+E1, E2, E3 = (f"{n}{n}{n}{n}{n}{n}{n}{n}-0000-0000-0000-000000000000" for n in "123")
+NOW = datetime(2026, 12, 1, tzinfo=UTC)
+IDENTITY = SSOIdentity("workos", "subject-1", "sam-3551@example.com", True, "Samuel")
+
+
+def _account(**fields) -> User:
+    values = dict(
+        user_id=U,
+        username="sam-3551",
+        email="sam-3551@example.com",
+        display_name="Sam Stone",
+        enterprise_id=E1,
+        hashed_password="OLD",
+        is_email_verified=True,
+        email_verified_at=NOW,
+        roles=["user", "admin"],
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    return User(**{**values, **fields})
+
+
+_POSTGRES = os.environ.get("DATABASE_URL", "").startswith("postgresql")
+
+
+@pytest.fixture(
+    params=[
+        "sqlite",
+        pytest.param(
+            "postgres",
+            marks=[
+                pytest.mark.postgres,
+                pytest.mark.skipif(not _POSTGRES, reason="PostgreSQL-only"),
+            ],
+        ),
+    ]
+)
+async def accounts(request, tmp_path, monkeypatch):
+    """The repository over one stored account, with ``sql`` for the other writer
+    and ``row`` for what is stored."""
+    sqlite = request.param == "sqlite"
+    file = f"sqlite+aiosqlite:///{tmp_path / 'accounts.db'}"
+    engine = create_async_engine(file if sqlite else os.environ["DATABASE_URL"])
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def _session(database_url=None):
+        async with sessions() as session:
+            yield session
+
+    monkeypatch.setattr(database, "get_db_session", _session)
+    repo = SessionlessUserRepository()
+    enterprises = EnterpriseModel.__table__
+
+    async def sql(assignments: str) -> None:
+        change = text(f"UPDATE users SET {assignments} WHERE user_id = '{U}'")
+        async with engine.begin() as conn:
+            await conn.execute(change)
+
+    async def row() -> dict:
+        stored = select(UserModel.__table__).where(UserModel.user_id == U)
+        async with engine.connect() as conn:
+            return dict((await conn.execute(stored)).mappings().one_or_none() or {})
+
+    async with engine.begin() as conn:
+        if sqlite:
+            await conn.run_sync(Base.metadata.create_all)
+        for e in (E1, E2, E3):
+            values = dict(enterprise_id=e, name=e, slug=e)
+            await conn.execute(insert(enterprises).values(**values))
+    try:
+        await repo.create(_account())
+        yield SimpleNamespace(repo=repo, sql=sql, row=row)
+    finally:
+        # The accounts go with their enterprises (ON DELETE CASCADE).
+        async with engine.begin() as conn:
+            ours = enterprises.c.enterprise_id.in_([E1, E2, E3])
+            await conn.execute(delete(enterprises).where(ours))
+        await engine.dispose()
+
+
+def _login(repo) -> SSOLoginService:
+    service = SSOLoginService.__new__(SSOLoginService)
+    service._users = repo
+    return service
+
+
+# --- a change made in between stands -----------------------------------------
+
+
+async def test_a_login_leaves_a_deactivation_standing(accounts):
+    user = await accounts.repo.get(U)
+    await accounts.sql("is_active = false, deleted_at = '2026-12-02', dev_roles = '[]'")
+
+    await _login(accounts.repo)._sync_profile(user, IDENTITY)
+
+    row = await accounts.row()
+    assert not row["is_active"] and row["deleted_at"] and row["dev_roles"] == "[]"
+    assert row["display_name"] == "Samuel" and row["last_login_at"]
+    # The caller answers from the row, not from the copy it loaded.
+    assert user.is_active is False
+
+
+async def test_a_deactivation_leaves_a_role_removal_and_a_password_standing(accounts):
+    service = UserService(accounts.repo, AsyncMock())
+
+    async def hand_back(user_id, actor_user_id, phase):
+        if phase == "before":
+            await accounts.sql("dev_roles = '[\"viewer\"]', hashed_password = 'NEW'")
+
+    service._release_driven_cases = hand_back
+    returned = await service.deactivate_user(U)
+
+    row = await accounts.row()
+    assert not row["is_active"] and row["deleted_at"]
+    assert (row["dev_roles"], row["hashed_password"]) == ('["viewer"]', "NEW")
+    assert returned.roles == ["viewer"]
+
+
+async def test_a_dev_user_saved_twice_leaves_a_deactivation_standing(accounts):
+    store = DatabaseUserStore(accounts.repo)
+    user = await store.get_user(U)
+    await accounts.sql("is_active = false, deleted_at = '2026-12-02'")
+
+    for name in ("First Name", "Second Name"):
+        user.display_name = name
+        await store.update_user(user)
+
+    row = await accounts.row()
+    assert (row["is_active"], row["display_name"]) == (False, "Second Name")
+
+
+async def test_a_save_after_a_delete_inserts_nothing(accounts):
+    user = await accounts.repo.get(U)
+    await accounts.repo.delete(U)
+
+    user.display_name = "Back Again"
+    with pytest.raises(NotFoundError):
+        await accounts.repo.save(user)
+
+    assert await accounts.row() == {}
+
+
+# --- a value computed from the old one is refused ----------------------------
+
+
+@pytest.mark.parametrize("action, role", [("assign", "member"), ("remove", "admin")])
+async def test_a_role_change_beside_another_is_a_conflict(
+    accounts, monkeypatch, action, role
+):
+    service = UserService(accounts.repo, AsyncMock())
+    read = accounts.repo.get
+
+    async def read_then_the_other_writer(user_id):
+        user = await read(user_id)
+        await accounts.sql("dev_roles = '[\"viewer\"]'")
+        return user
+
+    monkeypatch.setattr(accounts.repo, "get", read_then_the_other_writer)
+    with pytest.raises(ConflictError, match="Reload the account and try again"):
+        await getattr(service, f"{action}_role")(U, role, E1, "operator-1")
+
+    assert (await accounts.row())["dev_roles"] == '["viewer"]'
+    service.auth_service.revoke_user_tokens.assert_not_awaited()
+
+
+async def test_an_anchor_move_beside_another_is_refused(accounts):
+    user = await accounts.repo.get(U)
+    await accounts.sql(f"enterprise_id = '{E3}'")
+
+    assert not await _move(accounts.repo, user)
+
+    assert (await accounts.row())["enterprise_id"] == E3
+
+
+async def _move(repo, user) -> bool:
+    return await move_account_anchor(
+        repo,
+        user,
+        to_enterprise_id=E2,
+        destination_is_personal=False,
+        own_live_personal=True,
+        current=AnchorState(AnchorKind.LIVE, E1, None),
+    )
+
+
+# --- what the rule must not refuse -------------------------------------------
+
+
+async def test_a_login_that_moves_the_anchor_saves_twice(accounts):
+    user = await accounts.repo.get(U)
+    user.organization_id = "org-runtime"
+
+    assert await _move(accounts.repo, user)
+    assert (await accounts.row())["enterprise_id"] == E2
+    # The second save starts from the row the first left, not from the read.
+    await accounts.sql(f"enterprise_id = '{E3}'")
+    await _login(accounts.repo)._sync_profile(user, IDENTITY)
+
+    row = await accounts.row()
+    assert (row["enterprise_id"], row["display_name"]) == (E3, "Samuel")
+    assert row["last_login_at"]
+    assert user.organization_id == "org-runtime"
+
+
+async def test_two_replicas_granting_the_same_roles_both_succeed(accounts):
+    store = DatabaseUserStore(accounts.repo)
+    replicas = [await store.get_user(U), await store.get_user(U)]
+
+    for replica in replicas:
+        replica.roles = replica.roles + ["platform_admin"]
+        await store.update_user(replica)
+
+    assert (await accounts.row())["dev_roles"] == '["user", "admin", "platform_admin"]'
+
+
+@pytest.mark.parametrize("stored", ["NULL", "'{broken'", "'[ \"user\" ]'"])
+async def test_roles_can_be_changed_whatever_text_holds_them(accounts, stored):
+    await accounts.sql(f"dev_roles = {stored}")
+    store = DatabaseUserStore(accounts.repo)
+    user = await store.get_user(U)
+
+    user.display_name = "Renamed"
+    await store.update_user(user)
+    unchanged = (await accounts.row())["dev_roles"]
+    user.roles = ["viewer"]
+    await store.update_user(user)
+
+    assert unchanged == (None if stored == "NULL" else stored.strip("'"))
+    assert (await accounts.row())["dev_roles"] == '["viewer"]'
+
+
+async def test_a_role_list_changed_in_place_is_written(accounts):
+    """As ``fm-demote-platform-admin`` does it."""
+    store = DatabaseUserStore(accounts.repo)
+    user = await store.get_user(U)
+    user.roles.remove("admin")
+    await store.update_user(user)
+
+    account = await accounts.repo.get(U)
+    account.roles.append("viewer")
+    await accounts.repo.save(account)
+
+    assert (await accounts.row())["dev_roles"] == '["user", "viewer"]'
+
+
+async def test_deactivating_an_inactive_copy_beside_an_activation(accounts):
+    await accounts.sql("is_active = false, deleted_at = '2026-12-02'")
+    copy = await accounts.repo.get(U)
+    await accounts.sql("is_active = true, deleted_at = NULL")
+
+    copy.is_active, copy.deleted_at = False, NOW
+    await accounts.repo.save(copy)
+
+    row = await accounts.row()
+    assert not row["is_active"] and row["deleted_at"]
+
+
+CHANGES = dict(
+    username="samuel",
+    email="samuel@example.com",
+    display_name="Samuel",
+    enterprise_id=E2,
+    hashed_password="NEW",
+    is_active=False,
+    is_email_verified=False,
+    email_verified_at=None,
+    avatar_url="https://example.com/a.png",
+    timezone="Europe/Paris",
+    locale="fr-FR",
+    sso_provider="workos",
+    sso_provider_id="subject-1",
+    last_login_at=NOW,
+    last_password_change_at=NOW,
+    deleted_at=NOW,
+    roles=["viewer"],
+    account_kind="service",
+    service_channel="slack",
+)
+
+
+@pytest.mark.parametrize("field", CHANGES)
+async def test_an_uncontended_change_is_stored_alone(accounts, field):
+    before = await accounts.repo.get(U)
+    user = await accounts.repo.get(U)
+
+    setattr(user, field, CHANGES[field])
+    await accounts.repo.update(user)
+
+    after = await accounts.repo.get(U)
+    assert after == user and after.updated_at > before.updated_at
+    moved = {f for f in User.model_fields if getattr(after, f) != getattr(before, f)}
+    assert moved == {field, "updated_at"}
+
+
+@pytest.mark.parametrize("field", ["email", "username"])
+async def test_an_address_or_name_another_account_holds_is_refused(accounts, field):
+    other = _account(user_id="other", username="kim", email="kim@example.com")
+    await accounts.repo.create(other)
+    user = await accounts.repo.get(U)
+
+    setattr(user, field, getattr(other, field).upper())
+    with pytest.raises(ConflictError, match="already"):
+        await accounts.repo.update(user)
+
+
+async def test_a_corrected_enterprise_reaches_the_row(accounts, monkeypatch):
+    """The correction ``fm-provision-service-account`` makes, on the real store."""
+    from faultmaven.providers.tenancy import factory
+
+    monkeypatch.setattr(
+        factory, "requested_tenant_provider", lambda: factory.BUILTIN_MULTI
+    )
+    await provision_service_account_credential(
+        username="sam-3551",
+        user_store=DatabaseUserStore(accounts.repo),
+        token_generator=AsyncMock(),
+        service_channel="slack",
+        enterprise_id=E2,
+    )
+
+    row = await accounts.row()
+    assert row["enterprise_id"] == E2
+    assert row["account_kind"] == "service"
+
+
+# --- what an object read from the database gives away ------------------------
+
+
+async def test_a_read_account_equals_a_built_one_and_hides_its_password(accounts):
+    read = await accounts.repo.get(U)
+    assert read == User(**read.model_dump())
+
+    dev_user = await DatabaseUserStore(accounts.repo).get_user(U)
+    assert dev_user.stored.hashed_password == "OLD"
+    assert "OLD" not in f"{dev_user!r}{dev_user.to_dict()}"
+    built = type(dev_user).from_dict(dev_user.to_dict())
+    built.created_at = dev_user.created_at
+    assert dev_user == built

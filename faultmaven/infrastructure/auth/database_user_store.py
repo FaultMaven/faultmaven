@@ -35,6 +35,18 @@ from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
 
+#: The stored columns a DevUser carries and ``update_user`` applies.
+_DEVUSER_COLUMNS = (
+    "username",
+    "email",
+    "display_name",
+    "is_active",
+    "roles",
+    "enterprise_id",
+    "account_kind",
+    "service_channel",
+)
+
 
 class DatabaseUserStore:
     """Database-backed user storage system.
@@ -98,6 +110,7 @@ class DatabaseUserStore:
             enterprise_id=user.enterprise_id,
             account_kind=user.account_kind,
             service_channel=user.service_channel,
+            stored=user,
         )
 
     async def get_user(self, user_id: str) -> Optional[DevUser]:
@@ -307,8 +320,7 @@ class DatabaseUserStore:
                 service_channel=service_channel,
             )
 
-            # Save via repository (upsert behavior - handles both insert and update)
-            # This will create the user or update if it already exists
+            # Built by hand, so the repository inserts it.
             saved_user = await self.user_repository.save(user)
 
             # Convert to DevUser for return
@@ -319,45 +331,45 @@ class DatabaseUserStore:
             raise
 
     async def update_user(self, user: DevUser) -> DevUser:
-        """Update the fields a DevUser carries, leaving the rest of the record.
+        """Write the fields the caller changed on a DevUser, and refresh it.
 
-        DevUser is a partial view of a stored user, and ``UserRepository.update``
-        writes every column. Rebuilding a User from a DevUser would therefore
-        write NULL over everything DevUser has no concept of — password hash,
-        SSO linkage, verification and login timestamps — silently locking the
-        account out of both auth modes. So the DevUser's fields are applied onto
-        the stored record instead.
+        DevUser is a partial view of a stored account, so its changes are
+        applied onto the account it was read as (``DevUser.stored``) and saved
+        from there: columns DevUser does not carry are untouched, and a role or
+        enterprise change is refused if that column moved since the read. For a
+        DevUser built by hand the row is read here, and every field that differs
+        from it counts as changed.
 
         Args:
             user: DevUser with updated fields
 
         Returns:
-            Updated DevUser
+            ``user``, as the account is now stored
 
         Raises:
             NotFoundError: If user not found.
+            ConflictError: The roles or the enterprise changed since ``user``
+                was read, or the new email or username is taken.
         """
         try:
-            # Get existing user from repository
-            existing_user = await self.user_repository.get(user.user_id)
-            if not existing_user:
+            stored = user.stored or await self.user_repository.get(user.user_id)
+            if not stored:
                 raise NotFoundError(
                     resource_type="user",
                     resource_id=user.user_id,
                     message=f"User {user.user_id} not found",
                 )
 
-            existing_user.username = user.username
-            existing_user.email = user.email
-            existing_user.display_name = user.display_name
-            existing_user.is_active = user.is_active
-            existing_user.roles = user.roles if user.roles else ["user"]
-            existing_user.account_kind = user.account_kind
-            existing_user.service_channel = user.service_channel
-            existing_user.updated_at = datetime.now(timezone.utc)
+            user.roles = user.roles or ["user"]
+            seen = self._user_to_devuser(stored)
+            for name in _DEVUSER_COLUMNS:
+                if getattr(user, name) != getattr(seen, name):
+                    setattr(stored, name, getattr(user, name))
 
-            saved_user = await self.user_repository.update(existing_user)
-            return self._user_to_devuser(saved_user)
+            saved = self._user_to_devuser(await self.user_repository.update(stored))
+            for name in (*_DEVUSER_COLUMNS, "stored"):
+                setattr(user, name, getattr(saved, name))
+            return user
 
         except Exception as e:
             logger.error(
@@ -374,9 +386,7 @@ class DatabaseUserStore:
         SSO login path writes (``sso_login_service``), and the row it writes is
         the one ``GET /auth/me`` (#1123) and the admin listing report from.
 
-        Delegates to ``touch_last_login`` — a targeted single-column UPDATE,
-        never a read-modify-write, so a login racing an admin's deactivation
-        or a password reset cannot write a stale snapshot back over it.
+        Delegates to ``touch_last_login``, a targeted single-column UPDATE.
         ``updated_at`` is left alone: a login does not modify the account.
 
         NOT called by ``create_user``: account creation (CLI, bootstrap admin)

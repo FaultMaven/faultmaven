@@ -20,9 +20,8 @@ review (the first cut was a full-row read-modify-write; see #1130):
    ERROR: that is a wiring defect that silently reproduces #1127.
 4. ``DatabaseUserStore.record_login`` delegates to the repository's
    ``touch_last_login`` — a targeted single-column write, never
-   ``get()``+``update()``, which upserts every column and can revert a
-   concurrent deactivation or password reset — and raises ``NotFoundError``
-   when the row is missing.
+   ``get()``+``update()``, since a stamp needs no copy of the account — and
+   raises ``NotFoundError`` when the row is missing.
 5. ``UserRepository.touch_last_login`` (in-memory reference implementation)
    moves ``last_login_at`` and nothing else — in particular NOT
    ``updated_at``, which keeps meaning "last material change to the account"

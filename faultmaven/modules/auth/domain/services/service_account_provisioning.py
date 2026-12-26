@@ -238,12 +238,9 @@ async def provision_service_account_credential(
         # source, so an account carrying the right kind and a lost channel
         # would stamp every case it opens as a copilot case.
         #
-        # The ANCHOR is corrected here too, and this is the write that was
-        # missing: the stamp below reached only the in-memory object the token
-        # generator reads, so the ROW kept whatever it had — the sentinel, for
-        # every account created before this parameter existed. The refresh paths
-        # mint the isolation claim from the row, so the credential worked once
-        # and then every request was 403.
+        # The ANCHOR is corrected here too, in the ROW: the refresh paths mint
+        # the isolation claim from it, so an anchor corrected only on this
+        # object would work once and then every request would be 403.
         user.account_kind = account_kind
         user.service_channel = service_channel
         user.enterprise_id = anchor_enterprise_id
@@ -259,11 +256,8 @@ async def provision_service_account_credential(
             "be rejected on first use. Reactivate the account first."
         )
 
-    # The object the generator reads carries the same anchor the row does. It is
-    # re-stamped rather than assumed because ``update_user`` writes only the
-    # columns ``DevUser`` knows about and returns a re-hydrated object; keeping
-    # the two in step here means the minted claim and the persisted row cannot
-    # disagree, which is the failure this whole path had.
+    # The object the generator reads carries the anchor the row was written
+    # with, so the minted claim and the persisted row cannot disagree.
     setattr(user, "enterprise_id", anchor_enterprise_id)
 
     try:

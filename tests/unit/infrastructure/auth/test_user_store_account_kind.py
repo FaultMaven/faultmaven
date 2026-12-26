@@ -1,7 +1,7 @@
 """Account identity survives a round-trip through the user store (ADR-017 D6).
 
 ``DatabaseUserStore`` converts repository ``User`` → ``DevUser`` on read and
-back on update, and ``UserRepository.update`` writes every column. A ``DevUser``
+back on update. A ``DevUser``
 that does not carry ``account_kind`` and ``service_channel`` therefore silently
 rewrites them to their defaults on ANY update — demoting the Slack service
 account to a human, which in turn flips the derived ``cases.source`` for every
@@ -126,7 +126,7 @@ class TestAccountKindRoundTrip:
 class TestUpdatePreservesTheStoredRecord:
     """``update_user`` must not write NULL over what DevUser doesn't model.
 
-    DevUser is a partial view; ``UserRepository.update`` writes every column.
+    DevUser is a partial view of the stored account.
     Rebuilding a User from a DevUser wiped the password hash, the SSO linkage
     and the verification/login timestamps — so a role change through
     fm-promote-platform-admin locked the account out of BOTH auth modes.

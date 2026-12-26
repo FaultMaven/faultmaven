@@ -1081,6 +1081,36 @@ async def test_re_anchor_releases_before_it_moves_the_anchor(db, capsys):
     assert row.driver_id == USER_A
 
 
+@pytest.mark.parametrize(
+    "between", [f"enterprise_id = '{ENT_B}'", "is_active = 0, hashed_password = 'NEW'"]
+)
+async def test_re_anchor_overwrites_no_change_made_while_it_hands_cases_back(
+    db, monkeypatch, between
+):
+    """#3551: a login that moved the account elsewhere keeps its anchor, and a
+    deactivation stands beside the move."""
+    await _seed_driven_cases(db)
+    release = cli.case_driver_sql.release_driver
+
+    async def release_then_the_other_writer(session, **kwargs):
+        released = await release(session, **kwargs)
+        await session.commit()
+        await _exec(db, f"UPDATE users SET {between} WHERE user_id = :u", {"u": USER_A})
+        return released
+
+    monkeypatch.setattr(
+        cli.case_driver_sql, "release_driver", release_then_the_other_writer
+    )
+    await cli.reanchor(subject=SUBJECT_A, enterprise_id=ENT_CO, apply=True)
+
+    rows = await _rows(
+        db,
+        f"SELECT 1 FROM users WHERE {between.replace(',', ' AND')} AND user_id = :u",
+        {"u": USER_A},
+    )
+    assert len(rows) == 1
+
+
 # =============================================================================
 # A revocation that stops at one account says what each account got (#3149)
 # =============================================================================

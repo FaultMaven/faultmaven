@@ -112,3 +112,25 @@ def test_the_state_the_account_is_already_in_is_a_409(
     resp = client.post(f"/api/v1/admin/users/target-1/{action}")
 
     assert (resp.status_code, resp.json()) == (409, {"detail": sentence})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("method", "path", "service_method"),
+    [
+        ("POST", "/roles", "assign_role"),
+        ("DELETE", "/roles/admin", "remove_role"),
+    ],
+)
+def test_a_role_change_beside_another_is_a_409(
+    client, user_service, method, path, service_method
+):
+    """#3551: the account's roles changed between the service's read and save."""
+    sentence = "The account's roles changed meanwhile. Reload it and try again."
+    conflict = AsyncMock(side_effect=ConflictError(sentence))
+    setattr(user_service, service_method, conflict)
+
+    body = {"json": {"role": "admin"}} if method == "POST" else {}
+    resp = client.request(method, f"/api/v1/admin/users/target-1{path}", **body)
+
+    assert (resp.status_code, resp.json()) == (409, {"detail": sentence})

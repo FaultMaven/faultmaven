@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 18.4.0
+**Version:** 18.5.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -702,7 +702,8 @@ Raises:
         or carries no organization to be confined to
     404 Not Found: User does not exist, or is not in the operator's
         organization — one answer for both, deliberately
-    409 Conflict: User already has this organization-scoped role
+    409 Conflict: User already has this organization-scoped role, or their
+        roles changed meanwhile and nothing was saved — reload and try again
     422 Unprocessable Entity: Invalid role
 
 **Tags:** `Admin - User Management`
@@ -754,6 +755,8 @@ Raises:
         or carries no organization to be confined to
     404 Not Found: User does not exist, does not hold this role, or is not
         in the operator's organization — one answer for all three
+    409 Conflict: Their roles changed meanwhile and nothing was saved —
+        reload and try again
     422 Unprocessable Entity: Invalid role or attempting to remove viewer role
 
 **Tags:** `Admin - User Management`

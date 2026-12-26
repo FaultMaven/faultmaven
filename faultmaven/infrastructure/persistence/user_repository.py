@@ -14,7 +14,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Collection, Dict, List, Optional, Sequence
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, PrivateAttr
 
 # At module level, not inside a method like this file's other imports:
 # importing it registers SQLITE_CASEFOLD on every SQLite connection, and the
@@ -144,6 +144,18 @@ class User(BaseModel):
         default_factory=list, description="User roles (development only)"
     )
 
+    #: The columns as the database held them at the read, which a save compares
+    #: against; None on an account built by hand. Roles are kept as the column's
+    #: own text too, since several texts read as one role list.
+    _read_columns: Optional[dict] = PrivateAttr(None)
+    _read_dev_roles: Optional[str] = PrivateAttr(None)
+
+    def __eq__(self, other: object) -> bool:
+        """The same account field by field, however either was obtained."""
+        if type(self) is not type(other):
+            return NotImplemented
+        return self.__dict__ == other.__dict__
+
 
 # ============================================================
 # The operator account list's columns
@@ -257,6 +269,15 @@ def _account_metadata(source) -> "AccountMetadata":
     )
 
 
+#: Columns that state one fact between them, so a write of one writes them all:
+#: an activation beside a deactivation must not leave an active account marked
+#: deleted, nor a verification stand beside an address it was not made for.
+_ONE_FACT = (
+    frozenset({"is_active", "deleted_at"}),
+    frozenset({"email", "is_email_verified", "email_verified_at"}),
+)
+
+
 # ============================================================
 # Repository Interface
 # ============================================================
@@ -267,7 +288,8 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def save(self, user: User) -> User:
-        """Save user to persistence layer (upsert)."""
+        """Insert an account built by hand, or write what changed on one read
+        from the store (:meth:`PostgreSQLUserRepository.save` states how)."""
         pass
 
     @abstractmethod
@@ -413,17 +435,16 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def update(self, user: User) -> User:
-        """Update existing user."""
+        """``save`` for an account that must exist, after checking that a
+        changed email or username is free."""
         pass
 
     @abstractmethod
     async def touch_last_login(self, user_id: str, at: datetime) -> bool:
         """Stamp ``last_login_at`` on one user row; True if the row existed.
 
-        The single write-path for login stamps (#1127 review): a targeted
-        single-column write, NOT a read-modify-write through ``update()`` —
-        that shape upserts every column and can silently revert a concurrent
-        deactivation, role change or password reset on the login hot path.
+        The write-path for a login that changes nothing else (#1127 review): a
+        targeted single-column write that reads no account first.
 
         Deliberately leaves ``updated_at`` alone: a login does not modify the
         account, and stamping it here would turn the admin-visible "last
@@ -687,7 +708,7 @@ class PostgreSQLUserRepository(UserRepository):
         """
         roles = _stored_roles(getattr(model, "dev_roles", None))
 
-        return User(
+        user = User(
             user_id=model.user_id,
             username=model.username,
             email=model.email,
@@ -711,6 +732,9 @@ class PostgreSQLUserRepository(UserRepository):
             account_kind=getattr(model, "account_kind", "individual"),
             service_channel=getattr(model, "service_channel", None),
         )
+        user._read_columns = self._columns(user)
+        user._read_dev_roles = getattr(model, "dev_roles", None)
+        return user
 
     def _domain_to_dict(self, user: User) -> dict:
         """Convert User domain object to dict for ORM model assignment.
@@ -735,10 +759,14 @@ class PostgreSQLUserRepository(UserRepository):
                 "anchored to exactly one enterprise (ADR-017 D3) and the caller "
                 "is the only one that can resolve which"
             )
-        enterprise_id = user.enterprise_id
+        return self._columns(user)
+
+    @staticmethod
+    def _columns(user: User) -> dict:
+        """``user`` as column values, whatever they are."""
         return {
             "user_id": user.user_id,
-            "enterprise_id": enterprise_id,
+            "enterprise_id": user.enterprise_id,
             "username": user.username,
             "email": user.email,
             "display_name": user.display_name,
@@ -766,24 +794,74 @@ class PostgreSQLUserRepository(UserRepository):
             "dev_roles": json.dumps(user.roles) if user.roles else None,
         }
 
+    def _changes(self, user: User) -> dict:
+        """The columns a save of ``user`` writes: every one for an account built
+        by hand, else those that differ from what was read, each with the
+        columns it states one fact with (:data:`_ONE_FACT`)."""
+        columns = self._domain_to_dict(user)
+        read = user._read_columns
+        if read is None:
+            return columns
+        changed = {name for name, value in columns.items() if value != read[name]}
+        for fact in _ONE_FACT:
+            if changed & fact:
+                changed |= fact
+        changed -= {"user_id", "created_at"}
+        return {name: value for name, value in columns.items() if name in changed}
+
     async def save(self, user: User) -> User:
-        """Save user via ORM merge (upsert)."""
-        from faultmaven.infrastructure.persistence.db_compat import dialect_insert
+        """Insert an account built by hand, or write what changed on one read
+        from the database, and refresh ``user`` from the stored row.
+
+        New roles or a new enterprise require the row to hold the value they
+        were computed from, or already the new one; on any other column the last
+        writer wins. Reasons: ``repository-pattern.md`` §4.1.3.
+
+        Raises:
+            ConflictError: the roles or the enterprise changed since the read.
+            NotFoundError: the account was deleted since the read.
+        """
+        from sqlalchemy import insert, or_, select, update
+
+        from faultmaven.exceptions import ConflictError, NotFoundError
         from faultmaven.infrastructure.persistence.models import UserModel
 
-        user.updated_at = datetime.now(timezone.utc)
-        values = self._domain_to_dict(user)
-
-        # Dialect-aware upsert (portable across SQLite and PostgreSQL)
-        stmt = dialect_insert(self.db, UserModel).values(**values)
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["user_id"],
-            set_={
-                k: v for k, v in values.items() if k not in ("user_id", "created_at")
-            },
+        values = {**self._changes(user), "updated_at": datetime.now(timezone.utc)}
+        if user._read_columns is None:
+            stmt = insert(UserModel).values(**values)
+        else:
+            stmt = update(UserModel).where(UserModel.user_id == user.user_id)
+            for column, read in (
+                (UserModel.enterprise_id, user._read_columns["enterprise_id"]),
+                (UserModel.dev_roles, user._read_dev_roles),
+            ):
+                if column.key in values:
+                    held = map(column.is_not_distinct_from, (read, values[column.key]))
+                    stmt = stmt.where(or_(*held))
+            stmt = stmt.values(**values).execution_options(synchronize_session=False)
+        result = await self.db.execute(
+            stmt.returning(UserModel), execution_options={"populate_existing": True}
         )
-        await self.db.execute(stmt)
+        model = result.scalar_one_or_none()
+        if model is None:
+            exists = select(UserModel.user_id).where(UserModel.user_id == user.user_id)
+            if (await self.db.execute(exists)).first() is None:
+                raise NotFoundError("User", user.user_id)
+            raise ConflictError(
+                "The account's roles or enterprise changed meanwhile, so nothing "
+                "was saved. Reload the account and try again.",
+                resource_type="User",
+                resource_id=user.user_id,
+                conflict_reason="account_changed",
+            )
+        stored = self._model_to_domain(model)
         await self.db.commit()
+
+        # Only what the row holds: ``organization_id`` is attached at runtime.
+        for name in stored.model_fields_set:
+            setattr(user, name, getattr(stored, name))
+        user._read_columns = stored._read_columns
+        user._read_dev_roles = stored._read_dev_roles
         return user
 
     async def get(self, user_id: str) -> Optional[User]:
@@ -1095,20 +1173,22 @@ class PostgreSQLUserRepository(UserRepository):
             raise ConflictError("Email already registered")
         if await self.get_by_username(user.username):
             raise ConflictError("Username already taken")
+        user._read_columns = None  # a new row, whatever ``user`` was read as
         return await self.save(user)
 
     async def update(self, user: User) -> User:
-        """Update existing user with uniqueness checks."""
+        """``save`` for an account that must exist, with uniqueness checks on
+        the email and the username it would write."""
         from sqlalchemy import func, select
 
         from faultmaven.exceptions import ConflictError, NotFoundError
         from faultmaven.infrastructure.persistence.models import UserModel
 
-        existing = await self.get(user.user_id)
-        if not existing:
+        if not await self.get(user.user_id):
             raise NotFoundError("User", user.user_id)
 
-        if existing.email.lower() != user.email.lower():
+        changes = self._changes(user)
+        if "email" in changes:
             stmt = select(UserModel.user_id).where(
                 func.lower(UserModel.email) == func.lower(user.email),
                 UserModel.user_id != user.user_id,
@@ -1117,7 +1197,7 @@ class PostgreSQLUserRepository(UserRepository):
             if result.first():
                 raise ConflictError("Email already in use")
 
-        if existing.username.lower() != user.username.lower():
+        if "username" in changes:
             stmt = select(UserModel.user_id).where(
                 func.lower(UserModel.username) == func.lower(user.username),
                 UserModel.user_id != user.user_id,
@@ -1131,10 +1211,8 @@ class PostgreSQLUserRepository(UserRepository):
     async def touch_last_login(self, user_id: str, at: datetime) -> bool:
         """Stamp ``last_login_at`` with a targeted single-column UPDATE.
 
-        NOT ``get()`` + ``save()``: that pair spans two statements with no
-        version check, and ``save()`` upserts every column — a login racing an
-        admin's deactivation or a password reset would write the stale snapshot
-        back over it. One UPDATE statement cannot revert anything else.
+        NOT ``get()`` + ``save()``: a stamp needs nothing from the row, so one
+        statement does it and there is no copy to go stale.
 
         ``updated_at`` is deliberately not touched (see the interface
         docstring) — and that takes the explicit self-assignment below, not
