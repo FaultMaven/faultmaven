@@ -65,7 +65,6 @@ import asyncio
 import re
 import secrets
 import uuid
-from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -89,7 +88,11 @@ from faultmaven.infrastructure.persistence.user_repository import (
     User as RepositoryUser,
 )
 from faultmaven.models.interfaces_user import AuditCategory, AuditEventType
-from faultmaven.modules.auth.contracts import ISSOIdentityProvider, SSOIdentity
+from faultmaven.modules.auth.contracts import (
+    ISSOIdentityProvider,
+    PersonalEnterpriseRecord,
+    SSOIdentity,
+)
 from faultmaven.modules.auth.domain.display_name import (
     neutral_display_name,
     usable_display_name,
@@ -132,17 +135,6 @@ ERROR_ACCESS_DENIED = "sso_access_denied"
 # nothing — it says only that this deployment does not know that IdP org.
 ERROR_ORG_UNMAPPED = "sso_org_unmapped"
 ERROR_FAILED = "sso_failed"
-
-#: The anchor state the personal sign-up arm read BEFORE it provisioned, carried
-#: to the anchor step later in the same callback (see
-#: ``account_anchor.move_account_anchor``'s ``current``). A ContextVar rather than
-#: an attribute on the service, which is a process-wide singleton: this is a fact
-#: about one request, and the callback runs in one task, so the contextvar's
-#: scope is exactly the fact's scope. ``None`` — the default, and what every
-#: other login path leaves it as — means "read it yourself".
-_anchor_verdict_at_provisioning: ContextVar[Any | None] = ContextVar(
-    "sso_anchor_verdict_at_provisioning", default=None
-)
 
 # Why an org-less login was refused, keyed on what the account's anchor is.
 # Distinct slugs because the remedies are opposite: an employee arriving
@@ -834,35 +826,30 @@ class SSOLoginService:
             record = await self._personal_enterprises.get(identity.provider, subject)
             if record is None:
                 refusal = await self._signup_preflight_refusal(identity)
-                anchor = None
                 if refusal is None:
-                    refusal, anchor = await self._personal_anchor_refusal(identity)
+                    refusal = await self._personal_anchor_refusal(identity)
                 if refusal is not None:
                     return None, refusal
-                enterprise_id = await self._provision_personal_tenant(identity)
-                # The anchor verdict was read from the subject row BEFORE
-                # provisioning re-pointed it. Carrying it forward is what lets
-                # the anchor step admit the move the operator authorised; a
-                # re-read now would see a soft-deleted enterprise no subject row
-                # names and refuse it forever. See
-                # ``account_anchor.move_account_anchor``.
-                _anchor_verdict_at_provisioning.set(anchor)
-            else:
-                enterprise_id = record.enterprise_id
-                if not record.membership_confirmed:
-                    # A previous attempt committed the enterprise and stopped
-                    # before the IdP membership. Finish it now: the ensure is
-                    # idempotent, and this is the only path that can.
-                    await self._finish_personal_membership(identity, record)
+                record = await self._provision_personal_tenant(identity)
+            elif not record.membership_confirmed:
+                # A previous attempt committed the enterprise and stopped before
+                # the IdP membership.
+                logger.info(
+                    "sso_personal_membership_resuming",
+                    provider=identity.provider,
+                    enterprise_id=record.enterprise_id,
+                )
+            if not record.membership_confirmed:
+                await self._confirm_personal_membership(identity, record)
         except SSOProvisioningError:
-            # Already logged, without provider detail, at the adapter boundary.
+            # Already logged, without provider detail, where it was raised.
             return None, ERROR_FAILED
         except Exception:
             logger.exception("sso_personal_tenant_failed", provider=identity.provider)
             return None, ERROR_FAILED
 
         return await self._bind_and_verify_enterprise(
-            enterprise_id, identity=identity, reason_prefix="personal"
+            record.enterprise_id, identity=identity, reason_prefix="personal"
         )
 
     async def _signup_preflight_refusal(self, identity: SSOIdentity) -> str | None:
@@ -977,15 +964,13 @@ class SSOLoginService:
         )
         return ERROR_ORG_UNMAPPED
 
-    async def _personal_anchor_refusal(
-        self, identity: SSOIdentity
-    ) -> tuple[str | None, Any | None]:
+    async def _personal_anchor_refusal(self, identity: SSOIdentity) -> str | None:
         """May this account be given a NEW personal enterprise? Asked before any write.
 
-        Returns ``(refusal_slug_or_None, the anchor state it read)``. The state
-        comes back because provisioning is about to invalidate the row it was
-        read from, and the anchor move that follows has to be judged against the
-        answer as of now — see :func:`account_anchor.move_account_anchor`.
+        Returns an error slug to refuse with, or None. The provisioning
+        transaction asks the same rule again on the rows it locks, so an answer
+        that changed in between writes nothing
+        (:func:`account_anchor.move_anchor_with_binding`).
 
         An account that is already anchored to something and arrives with no IdP
         organization must not be handed a personal tenant: provisioning would
@@ -1004,10 +989,10 @@ class SSOLoginService:
             identity.provider, identity.provider_user_id
         )
         if user is None:
-            return None, None
+            return None
         anchor = await read_anchor(getattr(user, "enterprise_id", None))
         if anchor.releases_provisioning:
-            return None, anchor
+            return None
         logger.warning(
             "sso_personal_refused",
             reason=_ANCHOR_REFUSAL_REASONS.get(
@@ -1016,24 +1001,28 @@ class SSOLoginService:
             provider=identity.provider,
             user_id=user.user_id,
         )
-        return ERROR_ORG_UNMAPPED, anchor
+        return ERROR_ORG_UNMAPPED
 
-    async def _provision_personal_tenant(self, identity: SSOIdentity) -> str:
+    async def _provision_personal_tenant(
+        self, identity: SSOIdentity
+    ) -> PersonalEnterpriseRecord:
         """Create this subject's IdP organization and FaultMaven enterprise.
 
-        Returns the FaultMaven enterprise id. Raises on any failure, which the
-        caller turns into a refused login — never a partial tenant.
+        Returns the committed binding, which is what the membership step reads.
+        Raises on any failure, which the caller turns into a refused login —
+        never a partial tenant.
 
-        **The order is IdP organization → database commit → IdP membership**,
-        and every step of it is chosen so that each partial state is recoverable
-        by simply signing in again:
+        **The order is IdP organization → database commit → IdP membership**
+        (:meth:`_confirm_personal_membership`), and every step of it is chosen
+        so that each partial state is recoverable by simply signing in again:
 
         * *stopped after the IdP organization* — nobody is a member of it, so the
           IdP still reports no organization on the next callback, which re-enters
           this branch and finds the organization again by its derived external
           id. Invisible, self-healing, no duplicate.
         * *stopped after the commit* — the tenant exists with
-          ``membership_confirmed`` false; the next callback resolves it from the
+          ``membership_confirmed`` false, and the account of a subject starting
+          over is already anchored to it; the next callback resolves it from the
           subject row and finishes the membership.
         * *stopped after the membership, before the flag* — the IdP may now echo
           the organization, which sends the next login down the **mapped**
@@ -1042,7 +1031,7 @@ class SSOLoginService:
 
         The membership is last for exactly that reason: it is the IdP-visible
         change, and an echoed organization whose mapping has NOT committed sends
-        every later login to a permanent ``sso_org_unmapped`` with no path back.
+        every later login to an ``sso_org_unmapped`` that no login can repair.
         Creating it before the commit is the cheaper order and the unrecoverable
         one.
         """
@@ -1056,17 +1045,16 @@ class SSOLoginService:
         #    slug IS the external id: one derivation, so a tenant is recognisable
         #    as the same thing from either side.
         provider_org_id = await asyncio.to_thread(
-            lambda: self._provider.provision_personal_organization(
-                provider_user_id=identity.provider_user_id,
-                external_id=slug,
-                name=PERSONAL_ENTERPRISE_NAME,
+            lambda: self._provider.ensure_personal_organization(
+                external_id=slug, name=PERSONAL_ENTERPRISE_NAME
             )
         )
 
         # 2. The FaultMaven enterprise, the mapping and the subject binding, in
         #    one transaction. Three rows, not five: a sign-up creates no
-        #    organization and no team (ADR-017 D5/D4).
-        enterprise_id = await self._personal_enterprises.provision(
+        #    organization and no team (ADR-017 D5/D4). The account of a subject
+        #    starting over moves onto the enterprise in that transaction too.
+        await self._personal_enterprises.provision(
             provider=identity.provider,
             provider_user_id=identity.provider_user_id,
             provider_org_id=provider_org_id,
@@ -1074,14 +1062,24 @@ class SSOLoginService:
             slug=slug,
         )
 
-        # 3. The IdP membership, last. See the docstring.
-        await self._confirm_personal_membership(identity)
+        # Re-read: a concurrent login may have won, and its row names the
+        # organization that is mapped, not necessarily the one from step 1.
+        record = await self._personal_enterprises.get(
+            identity.provider, identity.provider_user_id
+        )
+        if record is None:
+            logger.warning(
+                "sso_personal_refused",
+                reason="personal_tenant_withdrawn",
+                provider=identity.provider,
+            )
+            raise SSOProvisioningError("The new personal tenant is no longer live")
         logger.info(
             "sso_personal_tenant_resolved",
             provider=identity.provider,
-            enterprise_id=enterprise_id,
+            enterprise_id=record.enterprise_id,
         )
-        return enterprise_id
+        return record
 
     async def _refuse_over_provisioning_ceiling(self, identity: SSOIdentity) -> None:
         """Refuse a NEW tenant once the hourly ceiling is reached.
@@ -1114,19 +1112,14 @@ class SSOLoginService:
             )
             raise SSOProvisioningError("Personal tenant provisioning ceiling reached")
 
-    async def _finish_personal_membership(
-        self, identity: SSOIdentity, record: Any
+    async def _confirm_personal_membership(
+        self, identity: SSOIdentity, record: PersonalEnterpriseRecord
     ) -> None:
-        """Complete the IdP half for an enterprise whose commit outran it."""
-        logger.info(
-            "sso_personal_membership_resuming",
-            provider=identity.provider,
-            enterprise_id=record.enterprise_id,
-        )
-        await self._confirm_personal_membership(identity)
-
-    async def _confirm_personal_membership(self, identity: SSOIdentity) -> None:
         """Ensure the IdP membership, then record that it is done.
+
+        ``record`` is the committed binding, so the member joins the
+        organization that is mapped. If the IdP no longer has it, the login is
+        refused until an operator retires the tenant.
 
         The ensure is idempotent at the adapter (it confirms an existing
         membership in any state rather than trusting a refusal), so this is safe
@@ -1134,12 +1127,10 @@ class SSOLoginService:
         on purpose: if it is the step that fails, the next login simply repeats
         an ensure that is already satisfied.
         """
-        key = personal_tenant_key(identity.provider, identity.provider_user_id)
         await asyncio.to_thread(
-            lambda: self._provider.provision_personal_organization(
+            lambda: self._provider.ensure_personal_membership(
                 provider_user_id=identity.provider_user_id,
-                external_id=personal_enterprise_slug(key),
-                name=PERSONAL_ENTERPRISE_NAME,
+                organization_id=record.provider_org_id,
             )
         )
         await self._personal_enterprises.confirm_membership(
@@ -1149,10 +1140,9 @@ class SSOLoginService:
     async def _anchor_account_to(self, user: Any, enterprise: Any) -> bool:
         """Set or move ``user``'s anchor onto the enterprise this login resolved.
 
-        The login's **only** anchor write, and it delegates the rule to
-        ``infrastructure.persistence.account_anchor`` — one mover, shared with
-        the operator command, so the two cannot drift into different ideas of
-        which moves are legitimate.
+        It delegates the rule to ``infrastructure.persistence.account_anchor``,
+        shared with the operator command, so the two cannot drift into different
+        ideas of which moves are legitimate.
 
         What this method contributes is the one fact the rule cannot read for
         itself: whether the destination is **this subject's own personal
@@ -1171,9 +1161,10 @@ class SSOLoginService:
         * this subject's own **live** personal anchor → a company: the switch
           #1320 shipped, unchanged, and the one case that also retires the
           binding;
-        * an already-anchored account → a personal enterprise: **refused**. No
-          login may drag an account back onto a personal tenant, which is what a
-          half-finished re-anchor previously allowed.
+        * an already-anchored account → a personal enterprise: **refused** here.
+          A login makes that move in one case, a subject starting over after a
+          ``fresh_tenant`` retirement, and the provisioning transaction has then
+          already made it, so the account arrives anchored to ``enterprise``.
 
         Returns True when the account may proceed, False for an ordinary
         enterprise mismatch the caller refuses.
@@ -1208,7 +1199,6 @@ class SSOLoginService:
             to_enterprise_id=enterprise.enterprise_id,
             destination_is_personal=destination_is_personal,
             own_live_personal=own_live_personal,
-            current=_anchor_verdict_at_provisioning.get(),
         )
         if not moved:
             return False
@@ -1247,8 +1237,8 @@ class SSOLoginService:
         if user_enterprise != enterprise.enterprise_id:
             # The account belongs to a different enterprise. Moving an account
             # between enterprises is a deliberate operator action, never an
-            # implicit consequence of an IdP claim — with exactly one exception,
-            # inside ``_anchor_account_to``.
+            # implicit consequence of an IdP claim — except for the moves off a
+            # personal tenant that ``_anchor_account_to`` lists.
             if not await self._anchor_account_to(user, enterprise):
                 logger.warning(
                     "sso_login_rejected",

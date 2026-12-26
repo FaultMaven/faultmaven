@@ -140,6 +140,9 @@ ignore_imports =
     # SSO personal-tenant adapter implements the ISSOPersonalEnterpriseRepository port
     # defined in contracts (same DIP pattern as above). #1045.
     faultmaven.modules.auth.infrastructure.repositories.sso_personal_enterprise_repository -> faultmaven.modules.auth.contracts
+    # The same adapter moves the account's anchor in its own transaction, through
+    # account_anchor, which reads the retirement policy names from contracts. #3553.
+    faultmaven.infrastructure.persistence.account_anchor -> faultmaven.modules.auth.contracts
 
 # ============================================================================
 # CONTRACT 7: Agent Module Layer Boundaries

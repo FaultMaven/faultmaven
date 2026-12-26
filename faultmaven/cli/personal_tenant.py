@@ -40,7 +40,7 @@ keeps its slug and the subject's next tenant derives the same one.
 
 **re-anchor** moves an account off its personal enterprise onto a named,
 operator-provisioned company enterprise — the operator's version of what a
-mapped login now does by itself, for the cases where no mapped login is coming.
+login to a company now does by itself, for the cases where none is coming.
 
 **purge-idp-org** removes a provider-side *organization* by its **explicit** id
 (the IdP keeps its own vocabulary; ADR-017 D9 keeps the IdP organization beside
@@ -73,8 +73,8 @@ the ordering constraint, not narration about it. In short: the enterprise is
 fenced **first** and the subject's tokens revoked immediately after, so neither a
 callback nor a live refresh chain can still reach the tenant; the retirement is
 stamped on the binding before the provider calls, which is what stops the
-binding being live and so stops any login asking the provider to repair a
-membership and re-create the organization the next step deletes; and the IdP
+binding being live and so stops any login adding the member back to the
+organization the next step deletes; and the IdP
 organization is deleted **by the id its own mapping row records**, before that
 mapping row goes, so the derived external id is free for a later tenant.
 

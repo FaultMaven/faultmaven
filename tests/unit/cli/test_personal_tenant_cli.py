@@ -258,6 +258,10 @@ async def db(tmp_path, monkeypatch):
         ".get_db_session",
         "faultmaven.infrastructure.persistence.account_anchor.get_db_session",
         "faultmaven.cli.personal_tenant.get_db_session",
+        "faultmaven.modules.auth.infrastructure.repositories"
+        ".sso_personal_enterprise_repository.get_db_session",
+        "faultmaven.modules.auth.infrastructure.repositories"
+        ".sso_org_mapping_repository.get_db_session",
         "faultmaven.infrastructure.persistence.database.get_db_session",
     ):
         monkeypatch.setattr(target, _session)
