@@ -187,7 +187,19 @@ What holds the rules is the acceptance set, `tests/eval/redaction_acceptance/` (
 
 **What it does not promise.** The finder is a set of rules, and a credential written in a way no rule reads is sent. How often is measured on texts written for it by authors who had not seen the rules, and recorded with the change that last moved it (the pull request of each finder change).
 
-An added local model (OpenAI Privacy Filter, run offline) was tested in December 2026 and not adopted. On documents written for the test it hid 17 of the 45 the finder missed and marked 5 more of 98 clean ones, short of both marks set beforehand; for chat it was too slow on a pod's 2 CPUs.
+**Why no model is added.** OpenAI's Privacy Filter, an open model that labels private details and runs offline, was tested beside the finder in December 2026 and not adopted. Its marks were joined to the finder's on 193 documents written for the test, counted once against marks set beforehand:
+
+| Documents | Finder | Finder and model | Mark |
+| --- | --- | --- | --- |
+| The finder's misses it hides | – | 17 of 45 (37.8%) | at least 40% |
+| Clean ones marked | 9 of 98 (9.2%) | 14 of 98 (14.3%) | at most 5 points more |
+| Every secret hidden | 50 of 95 (52.6%) | 67 of 95 (70.5%) | target 80% |
+| A value the reader needs hidden | 1 of 193 (0.5%) | 16 of 193 (8.3%) | at most 5% |
+
+- It missed each of the first two marks by one document. The last row weighs most: a hidden value can be the one that explains the incident.
+- For chat it was too slow to count: 0.5 to 0.6 s for a 525-character message on 2 CPUs, against a limit of 0.3 s. A 64 KB document took about 36 s.
+- It needs 6 to 9 GB of memory at its peak, so a pod of its own, and those times need a rewrite of its published runtime that would be ours to maintain.
+- Reconsider when real use shows secrets passing in documents, or when a better or faster model exists. Training this one on such documents was not tried. A hosted model is no candidate: the text would leave before it is redacted.
 
 **The config extractor** reads the file as written with the finder and puts a stand-in of its own in each secret's place before any parser sees the text, so what is parsed, counted and printed holds no secret, whatever a parser makes of it (an alias printed again, a merge, a nested string). A stand-in is a number where the secret reads as a bare value and a word elsewhere, so the file parses as it did, and prints as `[REDACTED]`. Named limits: a secret under a tag its stand-in does not fit (`password: !!binary …`) leaves the file unparsed, and an item of a list, or a `value:`, under a key that names a secret shows when nothing else says it is one. A long random value under a key that names no secret prints too, unless it has a provider's shape; so does a literal inside a reference (`$(echo …)`, `${{ secrets.X || '…' }}`), and now and then the tail of an unquoted password that holds separators of its own (`[`, `;`, `,`). A file no parser reads is then stored as an [upload kept in place of its extract](../data-processing/data-preprocessing-design-specification.md) is.
 
