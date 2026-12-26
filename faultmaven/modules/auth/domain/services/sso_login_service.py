@@ -71,7 +71,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 import structlog
-from pydantic import EmailStr, TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from faultmaven.config.tenant_context import set_current_enterprise_id, usable_tenant_id
 from faultmaven.exceptions import ConflictError, EnterpriseUnavailableError
@@ -83,6 +83,10 @@ from faultmaven.infrastructure.persistence.account_anchor import (
 )
 from faultmaven.infrastructure.persistence.enterprise_liveness import (
     enterprise_is_usable,
+)
+from faultmaven.infrastructure.persistence.user_repository import (
+    STORED_EMAIL,
+    email_refusal,
 )
 from faultmaven.infrastructure.persistence.user_repository import (
     User as RepositoryUser,
@@ -160,12 +164,6 @@ _MAX_CODE_LENGTH = 512
 # falls back to a random tail so provisioning always terminates.
 _USERNAME_BASE_MAX = 64
 _USERNAME_SUFFIX_ATTEMPTS = 30
-_MAX_EMAIL_LENGTH = 255
-
-# The JIT path validates emails via User model construction; the profile-sync
-# path assigns onto an existing model (no validate_assignment), so it runs the
-# same EmailStr validation explicitly before applying an IdP email change.
-_EMAIL_VALIDATOR: TypeAdapter[str] = TypeAdapter(EmailStr)
 
 
 def _is_multi_tenant() -> bool:
@@ -219,17 +217,6 @@ def _personal_email_domains() -> list[str]:
     from faultmaven.config.settings import get_settings
 
     return list(get_settings().auth.personal_email_domains)
-
-
-def _is_usable_email(email: str) -> bool:
-    """True when the IdP-supplied email is present, bounded, and well-formed."""
-    if not email or len(email) > _MAX_EMAIL_LENGTH:
-        return False
-    try:
-        _EMAIL_VALIDATOR.validate_python(email)
-    except ValidationError:
-        return False
-    return True
 
 
 def derive_username(email: str) -> str:
@@ -703,7 +690,7 @@ class SSOLoginService:
             )
             return None, ERROR_FAILED
 
-        if not _is_usable_email(identity.email):
+        if email_refusal(identity.email):
             # The domain is derived from the email, so an unusable one decides
             # nothing and must not be guessed around.
             logger.warning(
@@ -881,8 +868,8 @@ class SSOLoginService:
         )
         taken = (
             user is None
-            and _is_usable_email(identity.email)
-            and await self._users.get_by_email(identity.email) is not None
+            and not email_refusal(identity.email)
+            and await self._address_is_taken(identity.email)
         )
         if taken:  # perhaps by its own account, just stored
             user = await self._users.get_by_sso(
@@ -901,7 +888,7 @@ class SSOLoginService:
                 return ERROR_USER_INACTIVE
             return None
 
-        if not _is_usable_email(identity.email):
+        if email_refusal(identity.email):
             logger.warning(
                 "sso_signup_refused",
                 reason="signup_unusable_email",
@@ -1537,6 +1524,14 @@ class SSOLoginService:
 
     # -- provisioning (ADR-015 D4/D5) ----------------------------------------- #
 
+    async def _address_is_taken(self, email: str) -> bool:
+        """Whether an account holds ``email``, a usable address, as the account model
+        stores it or as the provider sent it (rows an earlier sync wrote)."""
+        for form in dict.fromkeys((STORED_EMAIL.validate_python(email), email)):
+            if await self._users.get_by_email(form) is not None:
+                return True
+        return False
+
     async def _jit_provision(
         self,
         identity: SSOIdentity,
@@ -1559,12 +1554,12 @@ class SSOLoginService:
         the repository would otherwise fall back to, which under multi would
         pool every JIT account into the deployment's sentinel tenant.
         """
-        if not _is_usable_email(identity.email):
+        if email_refusal(identity.email):
             logger.warning(
                 "sso_jit_rejected", reason="unusable_email", provider=identity.provider
             )
             return None
-        if await self._users.get_by_email(identity.email) is not None:
+        if await self._address_is_taken(identity.email):
             own = await self._users.get_by_sso(
                 identity.provider, identity.provider_user_id
             )
@@ -1712,11 +1707,11 @@ class SSOLoginService:
         it was.
         """
         now = datetime.now(UTC)
-        if (
-            _is_usable_email(identity.email)
-            and identity.email.lower() != (user.email or "").lower()
-        ):
-            user.email = identity.email
+        email = None
+        if not email_refusal(identity.email):
+            email = STORED_EMAIL.validate_python(identity.email)  # as stored
+        if email and email.lower() != (user.email or "").lower():
+            user.email = email
             user.is_email_verified = identity.email_verified
             user.email_verified_at = now if identity.email_verified else None
         elif identity.email_verified and not getattr(user, "is_email_verified", False):

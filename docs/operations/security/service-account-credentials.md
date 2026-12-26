@@ -47,11 +47,18 @@ The script:
 
 1. Creates the account if it is missing, with `account_kind='service'` and
    `service_channel='slack'` (ADR-017 D6), or reuses the existing account —
-   keeping its `user_id`, so historical Slack cases stay attached to it.
+   keeping its `user_id`, so historical Slack cases stay attached to it. It
+   creates no account whose username contains `@`, whatever the kind: that
+   account's email would be the address, and its owner's sign-in would be refused.
 2. Corrects **both** fields if the account exists with either one wrong. Both,
    because they answer different questions and only the second decides the
    derived `cases.source`: an account carrying the right kind and a NULL channel
    opens cases stamped `copilot`, permanently — `cases.source` is immutable.
+   A person's or an administrator's account is refused instead. That is an
+   `individual` one with a password, an SSO identity, the `admin` or
+   `platform_admin` role, or an email address that is neither generated
+   (`<username>@faultmaven.example`) nor on `local.faultmaven`. Use another
+   username.
 3. Mints an initial refresh token and prints it **once**.
 
 There are exactly two account kinds — `individual` (a human) and `service` (an

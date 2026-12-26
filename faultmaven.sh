@@ -1427,11 +1427,19 @@ cmd_create_user() {
             echo "  (older images without the console entrypoint:)"
             echo "    docker compose exec api python -m faultmaven.cli.promote_platform_admin $username"
         fi
-    elif [ "$http_code" = "409" ]; then
+    # A refusal whose message cannot be read (no python3, no JSON) prints as the rest do.
+    elif [[ "$http_code" =~ ^(409|422)$ ]] && message=$(python3 -c "import sys, json
+data = json.load(sys.stdin)
+sys.stdout.write('; '.join(e['msg'] for e in data.get('errors') or []) or data['detail'])" \
+        <<< "$body" 2>/dev/null) && [[ "$message" == *[![:space:]]* ]]; then
         echo ""
-        print_error "User '$username' already exists"
+        print_error "$message"
         echo ""
-        print_info "Use './faultmaven.sh create-user' with a different username, or log in directly."
+        if [[ "$body" == *'"duplicate_email"'* ]]; then
+            print_info "Run './faultmaven.sh create-user' again with another email address."
+        elif [ "$http_code" = "409" ]; then
+            print_info "Use './faultmaven.sh create-user' with a different username, or log in directly."
+        fi
         exit 1
     else
         echo ""

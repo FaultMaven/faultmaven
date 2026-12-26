@@ -24,7 +24,12 @@ from faultmaven.infrastructure.auth.synthesized_email import (
     is_synthesized_email,
     synthesized_email,
 )
-from faultmaven.infrastructure.persistence.user_repository import User, UserRepository
+from faultmaven.infrastructure.persistence.user_repository import (
+    STORED_EMAIL,
+    User,
+    UserRepository,
+    email_refusal,
+)
 from faultmaven.modules.auth.domain.display_name import (
     neutral_display_name,
     usable_display_name,
@@ -85,7 +90,6 @@ class DatabaseUserStore:
         self.user_repository = user_repository
 
         # Validation patterns
-        self.email_pattern = re.compile(r"^[^@]+@[^@]+\.[^@]+$")
         self.username_pattern = re.compile(r"^([^@]+@[^@]+\.[^@]+|[a-zA-Z0-9._-]+)$")
 
     def _user_to_devuser(self, user: User) -> DevUser:
@@ -226,7 +230,7 @@ class DatabaseUserStore:
 
         Args:
             username: Unique username
-            email: User email address (optional, auto-generated if not provided)
+            email: User email address (else the username, or one made from it)
             display_name: Human-readable display name (optional, auto-generated if not provided)
             account_kind: ADR-017 D6 account kind — 'individual' (a human) or
                 'service' (an agent acting for an integration). Set at creation
@@ -247,7 +251,7 @@ class DatabaseUserStore:
             Created DevUser
 
         Raises:
-            ValidationException: Invalid username or email format.
+            ValidationException: Username or email that cannot be used.
             ConflictError: Username or email already exists.
             Exception: If user creation fails for unforeseen reasons.
         """
@@ -267,15 +271,26 @@ class DatabaseUserStore:
                     conflict_reason="duplicate_username",
                 )
 
-            # Auto-generate email if not provided
-            if not email:
+            given = bool(email)
+            if given:
+                email = email.strip().lower()
+                taken = f"User with email '{email}' already exists"
+            elif "@" in username:  # an address, by the username rule
+                email = username.lower()
+                taken = f"User with email '{email}' already exists"
+            else:
                 email = synthesized_email(username)
                 taken = f"The address generated for '{username}' is in use: '{email}'"
-            else:
-                email = email.strip().lower()
-                if not self._validate_email(email):
-                    raise ValidationException(f"Invalid email format: {email}")
-                taken = f"User with email '{email}' already exists"
+            if reason := email_refusal(email):
+                refused = f"Email address '{email}' cannot be used: {reason}"
+                if not given:
+                    refused = (
+                        f"Username '{username}' does not make a usable email address: "
+                        f"{reason} Give an email address, or use another username."
+                    )
+                raise ValidationException(refused)
+            # As stored, so that the lookup below finds its holder.
+            email = STORED_EMAIL.validate_python(email)
 
             # Check email uniqueness
             if await self.get_user_by_email(email):
@@ -491,12 +506,6 @@ class DatabaseUserStore:
         if not username or len(username) < 1:
             return False
         return bool(self.username_pattern.match(username))
-
-    def _validate_email(self, email: str) -> bool:
-        """Validate email format"""
-        if not email:
-            return False
-        return bool(self.email_pattern.match(email))
 
     def _display_name_for(
         self, user_id: str, username: str, email: str, display_name: Optional[str]

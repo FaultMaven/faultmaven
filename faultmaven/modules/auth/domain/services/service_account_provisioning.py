@@ -20,14 +20,16 @@ from typing import Any, Optional
 
 import jwt
 
-from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
+from faultmaven.config.constants import LOCAL_EMAIL_DOMAIN, STANDALONE_ENTERPRISE_ID
 from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.exceptions import EnterpriseUnavailableError
-from faultmaven.modules.auth.domain.display_name import (
-    neutral_display_name,
-    usable_display_name,
-)
+from faultmaven.infrastructure.auth.synthesized_email import is_synthesized_email
+from faultmaven.modules.auth.domain.display_name import usable_display_name
 from faultmaven.modules.auth.domain.models.auth import DevUser
+from faultmaven.modules.auth.domain.models.rbac import (
+    ORG_ADMIN_ROLE,
+    PLATFORM_ADMIN_ROLE,
+)
 from faultmaven.modules.auth.domain.services.jwt_token_generator import (
     account_may_hold_credentials,
     capture_state_read_at,
@@ -140,8 +142,9 @@ async def provision_service_account_credential(
 
     Raises:
         ServiceAccountProvisioningError: If the account is unusable (inactive)
-            or belongs to another enterprise, the requested enterprise is not
-            one this deployment can mint for, or the credential cannot be minted.
+            or belongs to a person, an administrator or another enterprise, a
+            new one's username contains "@", the enterprise is not one this
+            deployment can mint for, or the credential cannot be minted.
     """
     if not username or not username.strip():
         raise ServiceAccountProvisioningError("username is required")
@@ -212,22 +215,20 @@ async def provision_service_account_credential(
 
     user = await user_store.get_user_by_username(username)
     if user is None:
-        # Through the display-name rule like every other writer (#1924): an
-        # address-shaped username would put the address in the name, so the
-        # store labels that account neutrally and the suffix is added after.
-        display_name = usable_display_name(f"{username}{_SERVICE_ACCOUNT_SUFFIX}")
+        if "@" in username:
+            # Its email would be that address, and its owner's sign-in refused.
+            raise ServiceAccountProvisioningError(
+                f"No account '{username}' exists, and this command creates none "
+                "whose username contains '@'. Use another username."
+            )
         user = await user_store.create_user(
             username=username,
-            display_name=display_name,
+            # Through the display-name rule like every other writer (#1924).
+            display_name=usable_display_name(f"{username}{_SERVICE_ACCOUNT_SUFFIX}"),
             account_kind=account_kind,
             service_channel=service_channel,
             enterprise_id=anchor_enterprise_id,
         )
-        if display_name is None:
-            user.display_name = (
-                f"{neutral_display_name(user.user_id)}{_SERVICE_ACCOUNT_SUFFIX}"
-            )
-            user = await user_store.update_user(user)
         account_created = True
     elif enterprise_id and user.enterprise_id not in (
         enterprise_id,
@@ -237,6 +238,12 @@ async def provision_service_account_credential(
             f"Account '{username}' belongs to enterprise '{user.enterprise_id}', and "
             "a username serves one enterprise. Nothing was changed; provision for "
             f"enterprise '{enterprise_id}' under another username."
+        )
+    elif account_kind == SERVICE_ACCOUNT_KIND and _is_a_persons(user):
+        raise ServiceAccountProvisioningError(
+            f"Account '{username}' cannot become a service account: it has an "
+            "email address of its own, a password, a sign-in identity or an "
+            "administrator role. Nothing was changed; use another username."
         )
     elif (
         getattr(user, "account_kind", None) != account_kind
@@ -295,6 +302,20 @@ async def provision_service_account_credential(
         expires_at=_expiry_of(refresh_token),
         account_created=account_created,
         account_kind_corrected=account_kind_corrected,
+    )
+
+
+def _is_a_persons(user: Any) -> bool:
+    """An individual with an address neither generated nor on the local domain, a
+    password, a sign-in identity or an administrator role."""
+    if getattr(user, "account_kind", None) != INDIVIDUAL_ACCOUNT_KIND:
+        return False
+    row = getattr(user, "stored", None)
+    domain = (user.email or "").rpartition("@")[2].lower()
+    return bool(
+        not (is_synthesized_email(user.email) or domain == LOCAL_EMAIL_DOMAIN)
+        or (row and (row.hashed_password or row.sso_provider))
+        or {ORG_ADMIN_ROLE, PLATFORM_ADMIN_ROLE} & set(user.roles or ())
     )
 
 

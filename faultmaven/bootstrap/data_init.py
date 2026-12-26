@@ -36,6 +36,7 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
+from faultmaven.config.constants import LOCAL_EMAIL_DOMAIN
 from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.infrastructure.concurrency.bounded import wait_within
 from faultmaven.modules.auth.contracts import PLATFORM_ADMIN_ROLE_SET
@@ -45,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 # Default admin credentials for local development
 DEFAULT_ADMIN_USERNAME = "admin"
-DEFAULT_ADMIN_EMAIL = "admin@local.faultmaven"
+DEFAULT_ADMIN_EMAIL = f"admin@{LOCAL_EMAIL_DOMAIN}"
 DEFAULT_ADMIN_DISPLAY_NAME = "Local Admin"
 
 

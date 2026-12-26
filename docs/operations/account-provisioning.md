@@ -29,7 +29,8 @@ registration endpoint, no admin endpoint, and no script that does it:
   enterprise as metadata, each row marked `manageable` or not.
 - `scripts/auth/create_user.py` and `./faultmaven.sh create-user` are
   local/self-hosted development conveniences. They are not in the wheel, not in
-  the container image, and not a deployment procedure.
+  the container image, and not a deployment procedure. The script refuses unless
+  `AUTH_MODE=local`; the command calls the registration endpoint above.
 
 Human accounts are created **in WorkOS**. FaultMaven creates its own `users` row
 just-in-time on the first successful SSO callback. So "create an account" really
@@ -402,7 +403,10 @@ so historical cases stay attached, and corrects both `account_kind` and
 what decides the derived `cases.source`: an account with the right kind and a
 NULL channel opens cases stamped `copilot`, and `cases.source` is immutable.
 Under `TENANT_PROVIDER=multi` it is refused for an account that belongs to another
-enterprise than the one named: use one username per enterprise.
+enterprise than the one named: use one username per enterprise. It also refuses to
+turn a person's or an administrator's account into a service account, and to create
+an account whose username contains `@`
+([the rule](security/service-account-credentials.md#minting-a-credential)).
 
 ---
 

@@ -40,7 +40,7 @@ async def main():
         return False
 
     # Get all users
-    print("\nFetching users from Redis...")
+    print("\nFetching users...")
     users = await user_store.list_users(limit=1000)  # Get up to 1000 users
     total_count = await user_store.count_users()
 
@@ -92,6 +92,7 @@ if __name__ == "__main__":
     try:
         success = run_with_container(main(), container=container)
         # Force immediate exit to avoid hanging on background tasks
+        sys.stdout.flush()  # os._exit does not, and a pipe would get nothing
         os._exit(0 if success else 1)
     except KeyboardInterrupt:
         os._exit(1)

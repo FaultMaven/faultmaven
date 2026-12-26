@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Create New User Account
 
-This script creates a new user account in the FaultMaven system.
+This script creates a new user account in the FaultMaven system. It works only
+at AUTH_MODE=local, and refuses otherwise.
 
 Roles (ADR-012 D9 keeps these two axes distinct):
     user            baseline authenticated principal
@@ -28,6 +29,8 @@ sys.path.insert(0, str(project_root))
 
 from faultmaven.cli._container import run_with_container
 from faultmaven.cli._database_gate import require_persistent_database_or_exit
+from faultmaven.config.settings import AuthMode, get_settings
+from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.container import container
 from faultmaven.modules.auth.contracts import (
     PLATFORM_ADMIN_ROLE,
@@ -74,7 +77,7 @@ async def create_user(
     print(f"\nCreating user '{username}'...")
     try:
         user = await user_store.create_user(
-            username=username, email=email, display_name=display_name
+            username, email, display_name, enterprise_id=get_current_enterprise_id()
         )
 
         # Set roles based on the requested role
@@ -188,6 +191,16 @@ def main():
     args = parser.parse_args()
 
     require_persistent_database_or_exit()
+
+    mode = get_settings().auth.auth_mode
+    if mode != AuthMode.LOCAL:
+        sys.exit(
+            f"❌ AUTH_MODE is '{mode.value}', not 'local'. Nothing was created.\n"
+            "   A person's account is created by their first sign-in through the "
+            "identity\n"
+            "   provider (docs/operations/account-provisioning.md), an agent's by "
+            "fm-provision-service-account."
+        )
 
     # Interactive mode
     if args.interactive or not args.username:

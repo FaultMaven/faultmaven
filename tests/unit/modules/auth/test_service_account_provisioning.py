@@ -216,9 +216,12 @@ class TestProvisioning:
         assert store.updated == []
         assert credential.user.user_id == "user-123"
 
-    async def test_corrects_a_wrong_account_kind(self):
+    @pytest.mark.parametrize("domain", ["faultmaven.example", "Local.FaultMaven"])
+    async def test_corrects_a_wrong_account_kind(self, domain):
         """An account recorded as 'individual' is corrected, not left divergent."""
-        store = _FakeUserStore(_user(account_kind="individual", service_channel=None))
+        agent = _user(email=f"slack-agent@{domain}", account_kind="individual")
+        agent.service_channel = None
+        store = _FakeUserStore(agent)
 
         credential = await provision_service_account_credential(
             username="slack-agent",

@@ -14,7 +14,6 @@ Each module exposes a synchronous ``main()`` that parses ``sys.argv`` with
 arguments — and exits with a meaningful status code; ``asyncio.run`` is wrapped
 inside.
 
-Dev-only conveniences (``create_user.py``, ``list_users.py``,
-``list_users_fast.py``) deliberately stay in ``scripts/auth/`` — they are run
-from a checkout, not from a pod.
+Dev-only conveniences (``create_user.py``, ``list_users.py``) deliberately stay
+in ``scripts/auth/`` — they are run from a checkout, not from a pod.
 """

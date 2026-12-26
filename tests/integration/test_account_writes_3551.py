@@ -461,10 +461,13 @@ async def test_another_integrity_error_leaves_as_itself(accounts, request, bad):
 
 
 @pytest.fixture
-def agents(accounts, monkeypatch):
+async def agents(accounts, monkeypatch):
     """``fm-provision-service-account`` over the stored account, and the agent's
     refresh: ``provision`` answers a refresh token, ``claim`` the enterprise that
     token's next refresh is minted for."""
+    # With a password, a real address or an admin role it would be refused.
+    agent = "email = 'sam-3551@faultmaven.example', dev_roles = '[\"user\"]'"
+    await accounts.sql(f"{agent}, hashed_password = NULL")
     monkeypatch.setattr(
         factory, "requested_tenant_provider", lambda: factory.BUILTIN_MULTI
     )

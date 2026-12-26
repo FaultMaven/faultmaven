@@ -36,3 +36,6 @@ STANDALONE_ENTERPRISE_NAME = "Default Enterprise"
 # substrate is complete.
 STANDALONE_TEAM_ID = "00000000-0000-0000-0000-000000000003"
 STANDALONE_TEAM_NAME = "Default Team"
+
+# The email domain of an account made for a local deployment: the default admin's.
+LOCAL_EMAIL_DOMAIN = "local.faultmaven"
