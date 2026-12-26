@@ -270,20 +270,21 @@ class DatabaseUserStore:
             # Auto-generate email if not provided
             if not email:
                 email = synthesized_email(username)
+                taken = f"The address generated for '{username}' is in use: '{email}'"
             else:
                 email = email.strip().lower()
                 if not self._validate_email(email):
                     raise ValidationException(f"Invalid email format: {email}")
+                taken = f"User with email '{email}' already exists"
 
-                # Check email uniqueness
-                existing_by_email = await self.get_user_by_email(email)
-                if existing_by_email:
-                    raise ConflictError(
-                        f"User with email '{email}' already exists",
-                        resource_type="user",
-                        resource_id=email,
-                        conflict_reason="duplicate_email",
-                    )
+            # Check email uniqueness
+            if await self.get_user_by_email(email):
+                raise ConflictError(
+                    taken,
+                    resource_type="user",
+                    resource_id=email,
+                    conflict_reason="duplicate_email",
+                )
 
             # Generate UUID for user_id
             import uuid

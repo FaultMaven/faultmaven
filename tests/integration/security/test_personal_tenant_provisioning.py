@@ -54,19 +54,29 @@ nothing at all.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import os
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.config.tenant_context import (
     get_current_enterprise_id,
     set_current_enterprise_id,
+)
+from faultmaven.exceptions import ConflictError
+from faultmaven.infrastructure.persistence.user_repository import (
+    PostgreSQLUserRepository,
+    SessionlessUserRepository,
 )
 from faultmaven.modules.auth.contracts import ISSOIdentityProvider, SSOIdentity
 from faultmaven.modules.auth.domain.personal_tenant import (
@@ -77,6 +87,8 @@ from faultmaven.modules.auth.domain.personal_tenant import (
     personal_enterprise_slug,
     personal_tenant_key,
 )
+from faultmaven.modules.auth.domain.services import sso_login_service
+from faultmaven.modules.auth.domain.services.sso_login_service import SSOLoginService
 from faultmaven.modules.auth.exceptions import SSOProvisioningError
 from faultmaven.modules.auth.infrastructure.repositories.sso_personal_enterprise_repository import (  # noqa: E501
     PersonalTenantCollision,
@@ -452,9 +464,6 @@ def login_service(repository, idp, signup_enabled):
     )
     from faultmaven.infrastructure.persistence.user_repository import (
         SessionlessUserRepository,
-    )
-    from faultmaven.modules.auth.domain.services.sso_login_service import (
-        SSOLoginService,
     )
     from faultmaven.modules.auth.infrastructure.stores.sso_ephemeral_store import (
         SSOEphemeralStore,
@@ -1439,6 +1448,226 @@ async def test_an_email_another_account_owns_refuses_the_signup_and_writes_nothi
     assert unclaimed is not None
 
 
+async def _sign_in(login_service, idp, subject: str, email: str, org=None) -> dict:
+    """One whole callback, in a task of its own as a request is: the redirect's
+    query, with the signed-in ``user_id`` when it carries a code."""
+    idp.exchange_code = lambda code: replace(
+        _identity(*code.split()), organization_id=org
+    )
+
+    async def callback() -> dict:
+        state = (await login_service.begin_login(None)).state
+        url = await login_service.complete_callback(
+            code=f"{subject} {email}", state=state, error=None, browser_state=state
+        )
+        answer = dict(parse_qsl(urlsplit(url).query))
+        if "code" in answer:
+            answer |= await login_service._store.consume_login(answer["code"])
+        return answer
+
+    return await asyncio.create_task(callback())
+
+
+async def _accounts_and_tenants(superuser_url: str, email: str) -> tuple:
+    """Each account with the address: subject, and its and the domain's enterprises."""
+    rows = await _as_owner(
+        superuser_url,
+        "SELECT u.sso_provider_id, "
+        "  (SELECT count(*) FROM enterprises e WHERE e.domain = :d "
+        "     OR e.enterprise_id = u.enterprise_id) "
+        "FROM users u WHERE u.email = :m",
+        m=email,
+        d=email.split("@")[1],
+    )
+    return tuple(map(tuple, rows))
+
+
+def _together(monkeypatch, owner, method: str) -> None:
+    """Hold the first two calls of ``method`` until both have arrived."""
+    real, calls, both = getattr(owner, method), itertools.count(), asyncio.Barrier(2)
+
+    async def held(self, *args, **kwargs):
+        if next(calls) < 2:
+            async with asyncio.timeout(10):
+                await both.wait()
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(owner, method, held)
+
+
+def _before_read(monkeypatch, owner, method: str, nth: int, action) -> None:
+    """Run ``action`` just before the ``nth`` call of ``method``."""
+    read, calls = getattr(owner, method), itertools.count(1)
+
+    async def overtaken(self, *args, **kwargs):
+        if next(calls) == nth:
+            monkeypatch.setattr(owner, method, read)
+            await action()
+        return await read(self, *args, **kwargs)
+
+    monkeypatch.setattr(owner, method, overtaken)
+
+
+@pytest.mark.parametrize("arm", ["one-person", "two-colleagues", "personal"])
+async def test_two_simultaneous_first_sign_ins_both_succeed(
+    login_service, idp, subject, domain, limited_role_env, monkeypatch, arm
+):
+    """Neither finds the tenant before both insert it, nor the account (#3557)."""
+    subjects = [subject, f"{subject}-b" if arm == "two-colleagues" else subject]
+    at = PERSONAL_DOMAIN if arm == "personal" else domain
+    _together(monkeypatch, AsyncSession, "flush")
+    _together(monkeypatch, PostgreSQLUserRepository, "save")
+
+    answers = await asyncio.gather(
+        *(_sign_in(login_service, idp, s, f"{s}@{at}") for s in subjects)
+    )
+
+    signed_in = {answer.get("user_id") for answer in answers}
+    assert None not in signed_in and len(signed_in) == len(set(subjects))
+    for s in subjects:
+        rows = await _accounts_and_tenants(limited_role_env, f"{s}@{at}")
+        assert rows == ((s, 1),)
+
+
+async def test_a_domain_enterprise_stored_before_the_insert_is_adopted(
+    login_service, subject, domain, limited_role_env, monkeypatch
+):
+    winner = str(uuid.uuid4())
+    sql = "INSERT INTO enterprises (enterprise_id, name, slug, domain) "
+    sql += "VALUES (:e, :d, :e, :d)"
+
+    async def stored():
+        await _as_owner_write(limited_role_env, sql, e=winner, d=domain)
+
+    _before_read(monkeypatch, AsyncSession, "flush", 1, stored)
+    enterprise, error = await _sign_up(login_service, subject, f"{subject}@{domain}")
+
+    assert error is None and enterprise.enterprise_id == winner
+
+
+async def test_a_refused_domain_insert_nobody_won_leaves_as_itself(
+    login_service, domain, limited_role_env
+):
+    """The slug is taken, by an enterprise that is not this domain's."""
+    await _seed_enterprise(limited_role_env, slug=domain)
+
+    with pytest.raises(IntegrityError):
+        await login_service._enterprises.get_or_create_for_domain(
+            domain=domain, name=domain, slug=domain
+        )
+
+
+EMAIL_LOOKUPS = [("get_by_email", 1), ("get_by_email", 2)]
+
+
+@pytest.mark.parametrize("read", [*EMAIL_LOOKUPS, ("get_by_sso", 2)])
+@pytest.mark.parametrize("company", [True, False])
+async def test_an_own_account_stored_between_two_reads_signs_in(
+    login_service, idp, subject, domain, limited_role_env, monkeypatch, read, company
+):
+    """At both email lookups, and at the anchor check's read of the account."""
+    email = f"{subject}@{domain if company else PERSONAL_DOMAIN}"
+
+    async def other_tab():
+        assert "user_id" in await _sign_in(login_service, idp, subject, email)
+
+    _before_read(monkeypatch, SessionlessUserRepository, *read, other_tab)
+
+    assert "user_id" in await _sign_in(login_service, idp, subject, email)
+    assert await _accounts_and_tenants(limited_role_env, email) == ((subject, 1),)
+
+
+@pytest.mark.parametrize("read", [*EMAIL_LOOKUPS, ("create", 1)])
+@pytest.mark.parametrize("password", [True, False])
+@pytest.mark.parametrize("at", ["company", "personal"])
+async def test_an_address_somebody_else_holds_is_never_linked(
+    login_service, idp, subject, domain, limited_role_env, monkeypatch, read, password,
+    at, capsys, caplog
+):  # fmt: skip
+    """By a password account, or by another sign-in identity. At a company it is on
+    the enterprise this sign-in resolves, so no enterprise check refuses it."""
+    env, other = limited_role_env, f"{subject}-other"
+    email = f"{other}@{domain if at == 'company' else PERSONAL_DOMAIN}"
+    company, _ = await _sign_up(login_service, f"{subject}-peer", f"peer@{domain}")
+    enterprise = company.enterprise_id
+
+    async def taken():
+        user_id = await _seed_user(env, subject=other, enterprise_id=enterprise)
+        sql = "UPDATE users SET email = :m"
+        if password:
+            sql += ", sso_provider = NULL, sso_provider_id = NULL"
+        await _as_owner_write(env, sql + " WHERE user_id = :u", m=email, u=user_id)
+
+    _before_read(monkeypatch, SessionlessUserRepository, *read, taken)
+
+    answer = await _sign_in(login_service, idp, subject, email)
+    assert answer == {"error": "sso_failed"}
+    logs = _emitted_logs(capsys, caplog)
+    event = "sso_signup_refused" if read == EMAIL_LOOKUPS[0] else "sso_jit_rejected"
+    assert event in logs and "email_conflict" in logs
+    rows = await _accounts_and_tenants(env, email)
+    assert [row[0] for row in rows] == [None if password else other]
+
+
+@pytest.mark.parametrize("step", ["create", "save"])
+@pytest.mark.parametrize("swap", [False, True])
+async def test_two_people_whose_addresses_give_one_username_both_sign_in(
+    login_service, idp, subject, domain, limited_role_env, monkeypatch, step, swap
+):
+    """The other is stored after this one chose its username."""
+    people = [(subject, f"sam-{subject}@{domain}")]
+    people.append((f"{subject}-b", f"sam-{subject}@{PERSONAL_DOMAIN}"))
+    this, other = reversed(people) if swap else people
+
+    async def stored():
+        assert "user_id" in await _sign_in(login_service, idp, *other)
+
+    owner = PostgreSQLUserRepository if step == "save" else SessionlessUserRepository
+    _before_read(monkeypatch, owner, step, 1, stored)
+
+    assert "user_id" in await _sign_in(login_service, idp, *this)
+    sql = "SELECT username, enterprise_id FROM users WHERE sso_provider_id = :s"
+    ((name, home),) = await _as_owner(limited_role_env, sql, s=this[0])
+    ((others_name, others_home),) = await _as_owner(limited_role_env, sql, s=other[0])
+    assert (name, others_name) == (f"sam-{subject}-2", f"sam-{subject}")
+    assert home != others_home
+
+
+async def test_a_username_lost_twice_is_refused(
+    login_service, idp, subject, monkeypatch
+):
+    create = AsyncMock(side_effect=ConflictError("Username already taken"))
+    monkeypatch.setattr(SessionlessUserRepository, "create", create)
+
+    answer = await _sign_in(login_service, idp, subject, f"{subject}@{PERSONAL_DOMAIN}")
+
+    assert answer == {"error": "sso_failed"} and create.await_count == 2
+
+
+@pytest.mark.parametrize("company", [True, False])
+async def test_an_own_deactivated_account_stored_between_two_reads_is_refused(
+    login_service, idp, subject, domain, limited_role_env, monkeypatch, company
+):
+    """Its retired tenant would let either arm create another."""
+    env, email = limited_role_env, f"{subject}@{domain if company else PERSONAL_DOMAIN}"
+    seeded = []
+
+    async def stored():
+        seeded.append(await _seed_starting_over(env, subject))
+        sql = "UPDATE users SET is_active = false, email = :m "
+        await _as_owner_write(
+            env, sql + "WHERE sso_provider_id = :s", m=email, s=subject
+        )
+
+    _before_read(monkeypatch, SessionlessUserRepository, "get_by_email", 1, stored)
+
+    answer = await _sign_in(login_service, idp, subject, email)
+    assert answer == {"error": "sso_user_inactive"} and idp.calls == []
+    assert await _binding_and_anchor(env, subject) == (seeded[0], seeded[0])
+    sql = "SELECT 1 FROM enterprises WHERE domain = :d"
+    assert not await _as_owner(env, sql, d=domain)
+
+
 async def test_a_deactivated_account_is_refused_before_the_domain_arm_writes(
     login_service, subject, domain, limited_role_env
 ):
@@ -1537,8 +1766,8 @@ async def _binding_and_anchor(superuser_url: str, subject: str) -> tuple:
     rows = await _as_owner(
         superuser_url,
         "SELECT b.enterprise_id, u.enterprise_id FROM users u "
-        "JOIN sso_personal_enterprises b ON b.subject = u.sso_provider_id "
-        "WHERE b.subject = :s",
+        "LEFT JOIN sso_personal_enterprises b ON b.subject = u.sso_provider_id "
+        "WHERE u.sso_provider_id = :s",
         s=subject,
     )
     return tuple(rows[0])
@@ -1559,6 +1788,126 @@ async def test_two_sign_ins_starting_over_at_once_share_one_new_tenant(
     (tenant,) = {enterprise.enterprise_id for enterprise, _ in results}
     assert tenant != retired
     assert await _binding_and_anchor(limited_role_env, subject) == (tenant, tenant)
+
+
+async def test_a_sign_in_that_read_the_retired_anchor_uses_the_winners_tenant(
+    login_service, idp, subject, limited_role_env, monkeypatch
+):
+    """The other sign-in starts over after this one read the account, and before
+    it reads what the account's enterprise is."""
+    retired = await _seed_starting_over(limited_role_env, subject)
+    email = f"{subject}@{PERSONAL_DOMAIN}"
+
+    async def starts_over():
+        assert "user_id" in await _sign_in(login_service, idp, subject, email)
+
+    _before_read(monkeypatch, sso_login_service, "read_anchor", 1, starts_over)
+
+    assert "user_id" in await _sign_in(login_service, idp, subject, email)
+    binding, anchor = await _binding_and_anchor(limited_role_env, subject)
+    assert binding == anchor != retired
+
+
+@pytest.fixture
+async def moving(login_service, idp, repository, subject, domain, limited_role_env):
+    """A person on their live personal tenant, whose IdP now names a company:
+    ``sign_in`` by its domain, or by its mapped organization with ``org``."""
+    env = limited_role_env
+    personal = await _provision(repository, subject)
+    user_id = await _seed_user(env, subject=subject, enterprise_id=personal)
+    company, _ = await _sign_up(login_service, f"{subject}-peer", f"peer@{domain}")
+    mapping = AsyncMock(return_value=company.enterprise_id)
+    login_service._org_mappings = SimpleNamespace(get_enterprise_id=mapping)
+
+    async def sign_in(org=None) -> dict:
+        return await _sign_in(login_service, idp, subject, f"{subject}@{domain}", org)
+
+    async def change(columns: str) -> None:
+        sql = f"UPDATE users SET {columns} WHERE user_id = '{user_id}'"
+        await _as_owner_write(env, sql)
+
+    async def stored() -> tuple:
+        """Its enterprise, its name, and whether the personal binding stands."""
+        sql = (
+            "SELECT enterprise_id, display_name, EXISTS (SELECT 1 FROM "
+            " sso_personal_enterprises WHERE subject = sso_provider_id) "
+            "FROM users WHERE user_id = :u"
+        )
+        return tuple((await _as_owner(env, sql, u=user_id))[0])
+
+    to = company.enterprise_id
+    return SimpleNamespace(to=to, sign_in=sign_in, change=change, stored=stored)
+
+
+CHECK = (SSOLoginService, "_ensure_enterprise_anchor")
+SAVE = (SessionlessUserRepository, "update")
+
+
+async def test_two_simultaneous_moves_to_a_company_both_succeed(moving, monkeypatch):
+    _together(monkeypatch, *CHECK)
+    answers = await asyncio.gather(moving.sign_in(), moving.sign_in())
+
+    assert all("user_id" in answer for answer in answers), answers
+    assert await moving.stored() == (moving.to, "Sam Individual", False)
+
+
+@pytest.mark.parametrize("read", ["find_by_enterprise", "read_anchor"])
+async def test_a_first_move_to_a_domain_another_sign_in_made_first_is_gone_on_with(
+    login_service, idp, repository, subject, domain, limited_role_env, monkeypatch, read
+):
+    """The domain has no enterprise yet: the other sign-in stores it between
+    this one's reads of what the account may do."""
+    env, email = limited_role_env, f"{subject}@{domain}"
+    personal = await _provision(repository, subject)
+    await _seed_user(env, subject=subject, enterprise_id=personal)
+
+    async def other_tab():
+        assert "user_id" in await _sign_in(login_service, idp, subject, email)
+
+    owner = sso_login_service if read == "read_anchor" else type(repository)
+    _before_read(monkeypatch, owner, read, 1, other_tab)
+
+    assert "user_id" in await _sign_in(login_service, idp, subject, email)
+    sql = "SELECT enterprise_id FROM enterprises WHERE domain = :d"
+    ((company,),) = await _as_owner(env, sql, d=domain)
+    assert await _binding_and_anchor(env, subject) == (None, company)
+
+
+@pytest.mark.parametrize("step", [CHECK, SAVE], ids=["check", "save"])
+@pytest.mark.parametrize("org", [None, "org_acme"])
+async def test_a_move_another_sign_in_made_first_is_gone_on_with(
+    moving, monkeypatch, step, org
+):
+    """The profile is synced on the stored account: only its name is another."""
+    await moving.change("display_name = 'Sam Individual'")
+
+    async def other_tab():
+        assert "user_id" in await moving.sign_in(org)
+        await moving.change("display_name = 'x'")
+
+    _before_read(monkeypatch, *step, 1, other_tab)
+
+    assert "user_id" in await moving.sign_in(org)
+    assert await moving.stored() == (moving.to, "Sam Individual", False)
+
+
+@pytest.mark.parametrize("step", [CHECK, SAVE], ids=["check", "save"])
+async def test_an_account_moved_elsewhere_meanwhile_is_refused(
+    moving, repository, subject, monkeypatch, limited_role_env, step
+):
+    """At the check its binding is gone too, as after a move to a company."""
+    elsewhere = await _seed_enterprise(limited_role_env)
+
+    async def moved():
+        await moving.change(f"enterprise_id = '{elsewhere}'")
+        if step is CHECK:
+            await repository.retire(PROVIDER, subject)
+
+    _before_read(monkeypatch, *step, 1, moved)
+
+    assert await moving.sign_in() == {"error": "sso_failed"}
+    enterprise, _, bound = await moving.stored()
+    assert (enterprise, bound) == (elsewhere, step is SAVE)
 
 
 async def test_a_company_sign_in_does_not_overwrite_a_move_it_did_not_see(

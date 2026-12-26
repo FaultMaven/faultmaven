@@ -1230,10 +1230,21 @@ code, which the dashboard immediately exchanges from its own backend.
   entry to `user_audit_log` (provider, derived username, and transport IP /
   user-agent — never the IdP subject or email; the `success` / `session_id`
   columns were added in migration 032, with `session_id` null because
-  provisioning precedes the session mint at `/exchange`). Failed attempts (email
-  conflict, invalid identity, lost create-race) and returning-subject logins are
+  provisioning precedes the session mint at `/exchange`). Failed attempts (an
+  email another account holds, a username lost twice, invalid identity) are
   **not** written to `user_audit_log` — only the log stream records them
-  (`sso_jit_rejected`). The audit write itself fails open.
+  (`sso_jit_rejected`, or `sso_signup_refused` when the sign-up check refuses
+  first) — nor are returning-subject logins, one that finds its
+  account just stored by a simultaneous sign-in included. The audit write itself
+  fails open.
+- **Simultaneous sign-ins (#3557).** A refusal that another sign-in could have
+  caused is decided on a fresh read of what the next sign-in would resolve, made
+  last: the domain's enterprise, the personal binding, or the account — by
+  provider and subject or by its own user id, never by email. It comes last
+  because a sign-in never commits an account before the enterprise it is on, and
+  drops a personal binding only after the account has moved, so an earlier read
+  can show half of that. Two refusals are not reconsidered: the hourly limit on
+  new personal tenants, and a username lost twice in one sign-in.
 
 ### Discovery
 

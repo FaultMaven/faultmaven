@@ -924,7 +924,7 @@ async def test_a_fresh_tenant_login_completes_the_anchor_move_it_authorised(
 
     admitted = await service._ensure_enterprise_anchor(user, enterprise)
 
-    assert admitted is True, (
+    assert admitted is user, (
         "the account the operator authorised to start over was refused by the "
         "anchor step, and every retry repeats it"
     )
