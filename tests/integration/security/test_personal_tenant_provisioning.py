@@ -1460,9 +1460,11 @@ async def test_an_internationalized_address_somebody_holds_creates_nothing(
     login_service._org_mappings = SimpleNamespace(get_enterprise_id=mapping)
     shown = f"b\u00fccher{domain}"
     encoded = shown.encode("idna").decode()
-    stored, sent = f"kim@{shown}", f"kim@{encoded}"
+    stored, sent = f"{subject}@{shown}", f"{subject}@{encoded}"
     if held != "first sign-in":
-        await _sign_in(login_service, idp, subject, f"kim@{domain}", "org_company")
+        await _sign_in(
+            login_service, idp, subject, f"{subject}@{domain}", "org_company"
+        )
     holder = await _sign_in(login_service, idp, subject, sent, "org_company")
     if held == "as sent":  # by a sync before this rule
         change = "UPDATE users SET email = :m WHERE user_id = :u"
