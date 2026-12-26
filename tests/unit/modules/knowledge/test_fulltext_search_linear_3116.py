@@ -5,8 +5,9 @@ its phrase test compared the query's token list at every offset of a document's
 (query tokens x content), and its excerpt ran one regex over the content for
 each query token until one was found. Now the phrase test is one substring
 search over the space-joined tokens, the excerpt finds the phrase by at most
-two such searches and reads the content's words a fixed number of times, the service refuses a query over ``KB_QUERY_MAX_CHARS`` before anything runs,
-and the scoring runs on a thread.
+two such searches and reads the content's words a fixed number of times, the
+service refuses a query over ``KB_QUERY_MAX_CHARS`` before anything runs, and
+the scoring runs on a thread.
 
 The answers within the limit are ``main``'s: ``_main_contains_phrase`` and
 ``_main_match_excerpt`` below are ``main``'s functions at ``78b0e8669``, copied

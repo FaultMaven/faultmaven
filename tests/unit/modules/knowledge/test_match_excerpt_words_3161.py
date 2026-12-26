@@ -58,6 +58,7 @@ def test_words_far_apart_keep_the_excerpts_limit():
 def test_a_phrase_whose_last_word_continues_is_the_anchor():
     phrase = "Connection timeouts surface in application logs"
     content = "Check the connection first. " + LEAD + phrase + TAIL
+    content += " More connection timeouts" + TAIL  # not the first place
 
     excerpt = ks._match_excerpt(["connection", "timeout"], content)
 

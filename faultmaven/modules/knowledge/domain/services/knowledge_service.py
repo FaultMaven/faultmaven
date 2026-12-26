@@ -548,12 +548,13 @@ def _match_excerpt(query_tokens: List[str], content: str) -> str:
     the first query TOKEN present — a multi-word query rarely appears as a
     phrase, so anchoring only on the full phrase returned the head of the
     document for the common case (the endpoint's own documented example,
-    "PostgreSQL connection timeout", never occurs as one). The anchored length is the space-joined phrase's, so
-    words standing far apart do not lengthen the excerpt. Falls back to the
-    head only when no token occurs at all, which is what a title-only match
-    looks like. The match is found in ``fold_text(content)`` and the excerpt
-    is cut around it in ``content``, whose offsets differ when ``İ`` lowers to
-    two characters (#3154) or the fold changes more than case (#3160).
+    "PostgreSQL connection timeout", never occurs as one). The anchored length
+    is the space-joined phrase's, so words standing far apart do not lengthen
+    the excerpt. Falls back to the head only when no token occurs at all, which
+    is what a title-only match looks like. The match is found in
+    ``fold_text(content)`` and the excerpt is cut around it in ``content``,
+    whose offsets differ when ``İ`` lowers to two characters (#3154) or the fold
+    changes more than case (#3160).
     """
     if not content or not query_tokens:
         return ""
