@@ -5,11 +5,10 @@ The cloud lockfile pins ``hiredis``; the cloud deployment runs a real Redis
 server. That pairing — and only that pairing — is what ``Test Cloud`` is for.
 Neither half is self-evident at run time:
 
-* Redis is resolved by :func:`get_async_redis_client`, which **degrades to the
-  in-process FakeRedis** whenever the server is unreachable and
-  ``DEPLOYMENT_MODE`` is not ``cloud``. A wrong host, an unstarted service
-  container, a typo'd port — all of them produce a green job that tested the
-  stand-in. That silence is the whole of fm#1031.
+* Redis is resolved by :func:`get_async_redis_client`, which returns the
+  in-process FakeRedis when no server is named and ``DEPLOYMENT_MODE`` is not
+  ``cloud``: a job that lost its ``REDIS_*`` environment would test the stand-in
+  and stay green (fm#1031). A named server that does not answer is refused.
 * Which parser redis-py uses is decided by whether ``hiredis`` imports, and
   ``hiredis`` is a transitive extra (``redis[hiredis]``). Losing it swaps in the
   pure-Python parser, which behaves differently enough to hide a class of bug
@@ -62,18 +61,20 @@ def _live_parser_class(client) -> type:
 
 async def check() -> str:
     from faultmaven.infrastructure.redis_client import (
+        RedisUnavailableError,
         get_async_redis_client,
         is_fakeredis,
     )
 
-    client = await get_async_redis_client()
+    try:
+        client = await get_async_redis_client()
+    except RedisUnavailableError as exc:
+        raise PairingError(str(exc)) from exc
 
     if is_fakeredis(client):
         raise PairingError(
             "the app resolved Redis to the in-process FakeRedis, not a server. "
-            "get_async_redis_client() falls back silently, so this is what an "
-            "unreachable service container looks like: check REDIS_HOST / "
-            "REDIS_PORT / REDIS_DB and that the redis service is healthy"
+            "No server is named: check REDIS_HOST / REDIS_URL"
         )
 
     # A real command, not just the ping inside the factory: the read path is

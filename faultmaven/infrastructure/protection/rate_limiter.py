@@ -226,10 +226,6 @@ class RedisRateLimiter:
         # this is a *usable* client — but a re-attemptable one: the caller is
         # expected to keep retrying so the limiter can be promoted back.
         self._degraded = False
-        # Whether a real (non-stand-in) client has ever been held. Distinguishes
-        # "standalone chose FakeRedis by design" (terminal) from "the real Redis
-        # died and the factory handed back the stand-in" (a degrade to undo).
-        self._had_real_client = False
 
         # Liveness of the *current* client, tracked on the check path. A client
         # can die long after initialization — the ordinary production outage is
@@ -437,8 +433,8 @@ class RedisRateLimiter:
         try:
             resolved = await get_async_redis_client(redis_url=self.redis_url)
         except RedisUnavailableError as e:
-            # Cloud refuses to substitute an in-process FakeRedis for the
-            # deployment-wide Redis, and fails the boot. This subsystem is
+            # The factory refuses to substitute an in-process FakeRedis for a
+            # named Redis, and that fails the boot. This subsystem is
             # initialized lazily on the first request, long after the boot gate
             # could have acted, so the refusal cannot fail the boot from here —
             # and letting it propagate leaves self._redis None, which means no
@@ -469,23 +465,10 @@ class RedisRateLimiter:
         # The FakeRedis stand-in is shared with every other subsystem on this
         # event loop, so it is never this limiter's to close.
         stand_in = is_fakeredis(resolved)
-        # A stand-in is only a *degrade* if this limiter has held a real client
-        # before. On standalone with no Redis configured the factory returns
-        # FakeRedis by design and that rung is terminal; the same return value
-        # after a real client died means the factory fell back, and the limiter
-        # must keep retrying so it can be promoted when Redis recovers.
-        await self._adopt(
-            resolved,
-            owns=not stand_in,
-            degraded=stand_in and self._had_real_client,
-        )
-        if self._degraded:
-            self.logger.error(
-                "Rate limiter fell back to the in-process FakeRedis — rate "
-                "limits are per-replica until Redis is reachable"
-            )
-        else:
-            self.logger.info("Redis rate limiter initialized successfully")
+        # Nor is it a *degrade*: the factory returns it only when no Redis is
+        # named, and that rung is terminal.
+        await self._adopt(resolved, owns=not stand_in, degraded=False)
+        self.logger.info("Redis rate limiter initialized successfully")
 
     async def _adopt(self, client, *, owns: bool, degraded: bool) -> None:
         """Install a client and clear the liveness state tracked against the old one.
@@ -564,8 +547,6 @@ class RedisRateLimiter:
         self._consecutive_check_failures = 0
         self._client_declared_dead = False
         self._last_check_failure_log_at = None
-        if not is_fakeredis(client):
-            self._had_real_client = True
 
         if (
             owned_outgoing
@@ -625,7 +606,6 @@ class RedisRateLimiter:
         # The next client is judged on its own: nothing it does carries over
         # from the one being let go.
         self._degraded = False
-        self._had_real_client = False
         self._client_declared_dead = False
         self._consecutive_check_failures = 0
         running = asyncio.get_running_loop()

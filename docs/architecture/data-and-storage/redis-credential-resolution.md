@@ -183,9 +183,10 @@ So liveness is tracked on the check path:
   back in the dead state on every retry and never reach the stand-in. The very
   first initialization skips the ping — the composition root has already
   validated that client and a second ping is pure cost.
-- The factory rung distinguishes "standalone chose FakeRedis by design"
-  (terminal) from "the factory fell back to FakeRedis after a real client died"
-  (degraded, keep retrying), so recovery still promotes.
+- The factory returns FakeRedis only when no server is named, and that rung is
+  terminal. For a named server that does not answer it raises
+  `RedisUnavailableError`; the stand-in the limiter then adopts is degraded and
+  keeps retrying, so recovery still promotes.
 - Retries stay on the cooldown. The one immediate re-entry is the transition
   out of a healthy terminal client; everything after that waits out
   `INIT_RETRY_COOLDOWN_SECONDS`, so this is never a ping per request.

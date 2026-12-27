@@ -11,6 +11,7 @@ on the two ways a verification is allowed to fail.
 
 from __future__ import annotations
 
+import socket
 import sys
 
 import pytest
@@ -715,59 +716,53 @@ async def test_an_out_of_date_schema_is_residue(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-async def test_a_configured_but_unreachable_redis_is_not_reported_as_clean(monkeypatch):
-    """The sharpest false-clean. ``get_async_redis_client`` substitutes the
-    in-process FakeRedis whenever a *configured* real Redis fails its ping on a
-    non-cloud deployment. Trusting ``is_fakeredis`` then printed "nothing durable
-    to wipe" and --verify reported Redis clear, while the configured server still
-    held every session and revocation watermark.
-    """
-    from faultmaven.infrastructure import redis_client as rc
+@pytest.mark.parametrize("variable", ["REDIS_HOST", "CHROMADB_URL"])
+async def test_a_named_server_that_does_not_answer_is_neither_clean_nor_wiped(
+    monkeypatch, tmp_path, variable
+):
+    """The sharpest false-clean: reporting a local store clear while the server
+    still holds every session, revocation watermark or vector."""
+    from faultmaven.config.settings import get_settings, reset_settings
 
-    class _Fake:
-        __module__ = "fakeredis.aioredis"
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+    names = {
+        "REDIS_HOST": {"REDIS_HOST": "127.0.0.1", "REDIS_PORT": str(port)},
+        "CHROMADB_URL": {"CHROMADB_URL": f"http://127.0.0.1:{port}"},
+    }
+    for name, value in {
+        "SKIP_SERVICE_CHECKS": "false",
+        "CHROMADB_KB_PERSIST_DIR": str(tmp_path / "kb"),
+        "CHROMADB_EVIDENCE_PERSIST_DIR": str(tmp_path / "evidence"),
+        **names[variable],
+    }.items():
+        monkeypatch.setenv(name, value)
+    reset_settings()
+    settings = get_settings()
 
-        async def aclose(self):
-            pass
+    if variable == "REDIS_HOST":
+        surface = await wd.survey_redis(settings, verify=True)
+        deleted, error = await wd.wipe_redis(settings, all_keys=False)
+    else:
+        surface = await wd.survey_vectors(settings, verify=True)
+        deleted, error = wd.wipe_vectors(settings)
 
-    monkeypatch.setattr(rc, "REDIS_AVAILABLE", True)
-    monkeypatch.setattr(rc, "get_async_redis_client", lambda *a, **k: _ready(_Fake()))
-
-    surface = await wd.survey_redis(_Settings(), verify=True)
-
-    assert surface.unreachable is not None, "a substituted client is NOT a clean Redis"
-    assert "redis.internal:6379/0" in surface.unreachable
-    assert "NOT be wiped" in surface.unreachable
+    assert f"{variable} names a" in surface.unreachable
     assert surface.residue == [], "no verdict may be drawn from an uninspected surface"
-
-
-async def test_wiping_a_substituted_redis_reports_an_error_not_success(monkeypatch):
-    from faultmaven.infrastructure import redis_client as rc
-
-    class _Fake:
-        __module__ = "fakeredis.aioredis"
-
-        async def aclose(self):
-            pass
-
-    monkeypatch.setattr(rc, "REDIS_AVAILABLE", True)
-    monkeypatch.setattr(rc, "get_async_redis_client", lambda *a, **k: _ready(_Fake()))
-
-    deleted, error = await wd.wipe_redis(_Settings(), all_keys=False)
-    assert deleted == 0
-    assert error and "NOTHING was wiped" in error
+    assert deleted == 0 and f"{variable} names a" in error
+    assert list(tmp_path.iterdir()) == [], "no local store may take its place"
 
 
 async def test_genuine_standalone_fakeredis_is_benign(monkeypatch):
-    """The other half of the discrimination: with the redis package absent,
-    FakeRedis is the intended backend and there is nothing durable to wipe. That
-    must NOT be reported as a failure, or standalone could never verify."""
+    """With no server named, FakeRedis is the intended backend and there is
+    nothing durable to wipe. That must NOT be reported as a failure, or
+    standalone could never verify."""
     from faultmaven.infrastructure import redis_client as rc
 
     class _Fake:
         __module__ = "fakeredis.aioredis"
 
-    monkeypatch.setattr(rc, "REDIS_AVAILABLE", False)
     monkeypatch.setattr(rc, "get_async_redis_client", lambda *a, **k: _ready(_Fake()))
 
     surface = await wd.survey_redis(_Settings(), verify=True)
@@ -786,10 +781,7 @@ def _ready(value):
 
 
 def test_a_local_client_is_not_mistaken_for_the_external_server():
-    """``is_server_backed`` must answer from the client that was created.
-    ``chromadb.HttpClient`` raises at construction when the server is down, so
-    the factory falls back to a local PersistentClient — and a caller that
-    inferred "external" from CHROMADB_URL would sweep the wrong store."""
+    """``is_server_backed`` must answer from the client that was created."""
 
     class _Local:
         def get_settings(self):
@@ -810,61 +802,6 @@ def test_a_local_client_is_not_mistaken_for_the_external_server():
     # Unknown shapes answer False: the caller then keeps BOTH local clients
     # rather than collapsing to one and missing a store.
     assert is_server_backed(_Opaque()) is False
-
-
-async def test_a_chroma_fallback_is_reported_as_not_inspected(monkeypatch):
-    """With CHROMADB_URL set but unreachable, the vectors that matter live on a
-    server this process never reached. Counting the local trees and reporting
-    them clean is the false-clean bug."""
-    settings = _Settings()
-    settings.database.chromadb_url = "http://chroma.internal:8000"
-
-    class _Local:
-        def get_settings(self):
-            return _Ns(chroma_server_host=None)
-
-        def list_collections(self):
-            return []
-
-    monkeypatch.setattr(wd, "_chroma_clients", lambda s: ([_Local()], "local"))
-    monkeypatch.setattr(
-        "faultmaven.infrastructure.chroma_client.is_external_chroma_configured",
-        lambda s: True,
-    )
-
-    surface = await wd.survey_vectors(settings, verify=True)
-    assert surface.unreachable is not None
-    assert "NOT be wiped" in surface.unreachable
-
-
-def test_wiping_vectors_refuses_after_a_fallback(monkeypatch):
-    """Refuse rather than delete: sweeping the local trees would destroy a store
-    the deployment does not read from AND report success, leaving the server's
-    collections intact."""
-    settings = _Settings()
-    settings.database.chromadb_url = "http://chroma.internal:8000"
-    deleted_names = []
-
-    class _Local:
-        def get_settings(self):
-            return _Ns(chroma_server_host=None)
-
-        def list_collections(self):
-            return ["faultmaven_kb"]
-
-        def delete_collection(self, name):
-            deleted_names.append(name)
-
-    monkeypatch.setattr(wd, "_chroma_clients", lambda s: ([_Local()], "local"))
-    monkeypatch.setattr(
-        "faultmaven.infrastructure.chroma_client.is_external_chroma_configured",
-        lambda s: True,
-    )
-
-    deleted, error = wd.wipe_vectors(settings)
-    assert deleted == 0
-    assert deleted_names == [], "nothing may be deleted from the wrong store"
-    assert error and "Refusing to wipe" in error
 
 
 # ---------------------------------------------------------------------------

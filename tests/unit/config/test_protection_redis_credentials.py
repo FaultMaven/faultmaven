@@ -39,7 +39,7 @@ from tests.utils import reset_settings_singleton as reset_settings
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
 # Deliberately unlike every default: the settings default host is
-# "faultmaven-redis-master" and the default port 6379, so a loader that fell
+# empty and the default port 6379, so a loader that fell
 # back to its defaults could not accidentally satisfy these assertions.
 _HOST = "redis.cloud.internal"
 _PORT = "6381"

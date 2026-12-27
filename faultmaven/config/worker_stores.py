@@ -18,16 +18,13 @@ earliest point that can know it:
    configuration alone decides it: ``SKIP_SERVICE_CHECKS`` (no Redis server is even tried), no
    Redis server named, or no ChromaDB server selected. Nothing is migrated,
    seeded or opened first.
-2. **Right after the container builds its clients**, before the data layer
-   (:func:`refuse_built_per_process_stores`, from the composition root), for
-   what only the built clients can tell: standalone falls back to FakeRedis
-   when the named Redis does not answer (the default ``REDIS_HOST`` is a
-   Kubernetes service name), and to a local ``PersistentClient`` when the
-   ChromaDB server does not.
-3. **When composition fails in a mode that permits a partial API**
-   (:func:`refuse_partial_composition`): nothing then says which stores exist,
-   and the request middleware builds a FakeRedis per process when no client
-   was published.
+2. **When composition fails in a mode that permits a partial API**
+   (:func:`refuse_partial_composition`, and the composition root when the
+   container did not initialize): nothing then says which stores exist, and
+   the request middleware builds a client per process when none was published.
+
+A named server that does not answer is refused for any number of processes,
+when the container builds its client (#3582).
 
 Several processes over one **SQLite** database are refused too (#2281, owner
 ruling 2026-10-25): SQLite is the one-box install and serves one process.
@@ -37,16 +34,18 @@ uvicorn forks, so the workers do not race on a first boot.
 No storage-type setting decides any of this: ``SESSION_STORAGE_TYPE`` and
 ``CASE_STORAGE_TYPE`` selected nothing and are gone.
 
-This module reads settings only; the composition root classifies the built
-clients (``is_fakeredis``, ``chroma_client_kind``) and passes the answers in.
+This module reads settings only.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Iterable, List, Sequence
+from typing import Any, Iterable, List
 
-from faultmaven.config.deployment_coherence import is_external_chroma_configured
+from faultmaven.config.deployment_coherence import (
+    is_external_chroma_configured,
+    named_redis_variable,
+)
 from faultmaven.config.settings import _parse_database_url
 
 #: What each process would hold alone.
@@ -106,7 +105,6 @@ def configured_per_process_stores(settings: Any) -> List[PerProcessStore]:
     """
     found: List[PerProcessStore] = []
     skip = bool(settings.server.skip_service_checks)
-    db = settings.database
     if skip:
         found.append(
             PerProcessStore(
@@ -115,7 +113,7 @@ def configured_per_process_stores(settings: Any) -> List[PerProcessStore]:
                 f"SKIP_SERVICE_CHECKS=false with {REDIS_REMEDY}",
             )
         )
-    elif not (db.redis_url or db.redis_host):
+    elif named_redis_variable(settings) is None:
         found.append(
             PerProcessStore(
                 FAKEREDIS,
@@ -131,51 +129,6 @@ def configured_per_process_stores(settings: Any) -> List[PerProcessStore]:
                 CHROMA_REMEDY,
             )
         )
-    return found
-
-
-def built_per_process_stores(
-    settings: Any, *, redis: str, local_chroma: Sequence[str]
-) -> List[PerProcessStore]:
-    """The stores the built clients make process-local.
-
-    ``redis`` is ``"server"``, ``"fakeredis"`` or ``"missing"`` (no client was
-    built); ``local_chroma`` names the ChromaDB clients (``"KB"``,
-    ``"evidence"``) that are local ``PersistentClient``\\ s.
-    """
-    found: List[PerProcessStore] = []
-    if redis == "fakeredis":
-        found.append(
-            PerProcessStore(
-                FAKEREDIS,
-                "the Redis server the configuration names did not answer, so "
-                "the client fell back to FakeRedis",
-                REDIS_REMEDY,
-            )
-        )
-    elif redis == "missing":
-        found.append(
-            PerProcessStore(
-                FAKEREDIS,
-                "no Redis client was built, so each process's middleware "
-                "builds a FakeRedis of its own",
-                REDIS_REMEDY,
-            )
-        )
-    if local_chroma:
-        plural = len(local_chroma) > 1
-        clients = " and ".join(local_chroma) + (" clients" if plural else " client")
-        if is_external_chroma_configured(settings):
-            cause = (
-                "the ChromaDB server CHROMADB_URL names did not answer, so the "
-                f"{clients} fell back to {'local ones' if plural else 'a local one'}"
-            )
-        else:
-            cause = (
-                "CHROMADB_URL is unset or VECTOR_STORAGE_TYPE is not chromadb, "
-                f"so the {clients} {'are' if plural else 'is'} local"
-            )
-        found.append(PerProcessStore(LOCAL_CHROMA, cause, CHROMA_REMEDY))
     return found
 
 

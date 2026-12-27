@@ -22,11 +22,9 @@ Two of the three were dropped rather than repaired:
 * ``test_redis_connection`` was strictly weaker than a check that already
   gates the same job. ``scripts/check_redis_pairing.py`` runs as a step before
   the Test Cloud suite; it resolves Redis through the app's own
-  ``get_async_redis_client()`` and **fails on a silent FakeRedis fallback**,
-  which is fm#1031 and the failure that actually happens. A test that builds
-  ``redis.Redis(host=...)`` by hand cannot see that fallback at all — it would
-  pass green in exactly the scenario the script exists to catch — and its
-  set/get round-trip is a subset of what the script already does. Keeping it
+  ``get_async_redis_client()`` and **fails when the app resolves FakeRedis**
+  (fm#1031). A test that builds ``redis.Redis(host=...)`` by hand cannot see
+  that, and its set/get round-trip is a subset of what the script already does. Keeping it
   would have been coverage theatre.
 """
 

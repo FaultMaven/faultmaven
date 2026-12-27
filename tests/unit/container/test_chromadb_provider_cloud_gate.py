@@ -7,9 +7,10 @@ The provider used to answer an unreachable ChromaDB server with a WARNING and a
 Postgres rows landed in the shared database. Last of the fail-open trio after
 #885 (container init) and #893/#895 (FakeRedis).
 
-Cloud must refuse (``ChromaUnavailableError``, a ``DeploymentCoherenceError``,
-so the same boot-refusal path as the Redis gate); standalone keeps the
-fallback — ``PersistentClient`` is the intended backend there.
+A named server that is unusable is refused in every mode
+(``ChromaUnavailableError``, a ``DeploymentCoherenceError``, so the same
+boot-refusal path as the Redis gate, #3582). Cloud refuses to name none too;
+there standalone's intended backend is the ``PersistentClient``.
 
 Settings are the REAL ``FaultMavenSettings``: a stand-in's ``is_cloud`` is
 truthy in both modes, which would let the standalone half of each pair pass
@@ -120,20 +121,30 @@ def test_cloud_reachable_server_returns_the_http_client(monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# Standalone: the fallback is the intended backend
+# Standalone: a named server, or the local client
 # --------------------------------------------------------------------------- #
 
 
-def test_standalone_unreachable_server_falls_back_to_persistent(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        ("http://chromadb:8000", "[Errno 110] Connection timed out"),
+        ("http://u:hunter2@chromadb:8000", "[Errno 110] Connection timed out"),
+        ("http://u:hunter2/x@chromadb:8000", "the URL is not valid"),
+    ],
+)
+def test_standalone_unusable_server_is_refused(monkeypatch, tmp_path, url, reason):
     monkeypatch.setattr(chromadb, "HttpClient", _ExplodingHttpClient)
-    settings = _settings(cloud=False, chromadb_url="http://chromadb:8000")
+    settings = _settings(cloud=False, chromadb_url=url)
 
-    client = closed_at_teardown(
+    with pytest.raises(ChromaUnavailableError) as refused:
         _create_chromadb_client(settings, str(tmp_path / "chroma"), "KB")
-    )
 
-    assert type(client).__name__ != "_ExplodingHttpClient"
-    assert (tmp_path / "chroma").exists()
+    message = str(refused.value)
+    assert message.startswith("CHROMADB_URL names a ChromaDB server that did not")
+    assert reason in message and "hunter2" not in message
+    assert "set CHROMADB_URL blank to run on the local store" in message
+    assert not (tmp_path / "chroma").exists()
 
 
 def test_standalone_without_url_gets_persistent_client(tmp_path):

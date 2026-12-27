@@ -25,7 +25,10 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, ClassVar, List, Optional
 
-from faultmaven.config.deployment_coherence import DeploymentCoherenceError
+from faultmaven.config.deployment_coherence import (
+    DeploymentCoherenceError,
+    StoreUnavailableError,
+)
 from faultmaven.config.settings import FaultMavenSettings, get_settings
 from faultmaven.container.base import BaseDIContainer
 from faultmaven.container.errors import (
@@ -195,9 +198,12 @@ class DIContainer(BaseDIContainer):
             else:
                 is_tenancy_refusal = isinstance(e, TenancyConfigurationError)
 
-            # So does the gate's own refusal, raised by the signer (#2705); its
-            # subclasses, unavailable stores, keep the fail-fast channel below.
-            if is_tenancy_refusal or type(e) is DeploymentCoherenceError:
+            # So does the gate's own refusal, raised by the signer (#2705), and
+            # a store the deployment needs and cannot reach: in development too,
+            # a named server that does not answer ends the start (#3582).
+            if isinstance(e, StoreUnavailableError):
+                logger.error(e.logged)
+            if is_tenancy_refusal or isinstance(e, DeploymentCoherenceError):
                 raise
 
             # Nor does a ChromaDB client that must not be built (a malformed

@@ -186,11 +186,7 @@ def _remote_chroma_refusal(knob: str) -> str:
         "        `fm-wipe-deployment` (no flags) writes nothing and reports what\n"
         "        collections the configured store actually holds.\n"
         "      * `--keep-chroma` to wipe the SQL rows only, accepting the\n"
-        "        divergence above.\n"
-        "\n"
-        "    If instead the server has silently fallen back to a local store\n"
-        "    because the ChromaDB server is unreachable, fix connectivity first:\n"
-        "    the fallback tree is per-process and is not the deployment's KB."
+        "        divergence above."
     )
 
 

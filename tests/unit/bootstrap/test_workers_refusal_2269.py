@@ -7,14 +7,11 @@ that wrong is a store held inside the process: the in-process FakeRedis, or a
 local ChromaDB ``PersistentClient``.
 
 It is refused at the earliest point that can know it
-(``faultmaven/config/worker_stores.py``): before composition when the
-configuration decides it, right after the container builds its clients (before
-the data layer migrates or seeds anything) for a runtime fallback, and when a
-composition failure would leave a partial API.
+(``faultmaven/config/worker_stores.py``): before composition, since the
+configuration decides it, and when a composition failure would leave a partial
+API.
 """
 
-import logging
-import socket
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -22,7 +19,7 @@ import pytest
 from fastapi import FastAPI
 
 from faultmaven.bootstrap.composition import (
-    _refuse_built_per_process_stores,
+    _refuse_uninitialized_container,
     _wire_composition_root,
     compose_application,
 )
@@ -36,24 +33,6 @@ from faultmaven.config.worker_stores import (
 from tests.chroma_clients import closed_at_teardown
 
 pytestmark = pytest.mark.unit
-
-
-class _ChromaServerClient:
-    """Stands in for ``chromadb.HttpClient``, which cannot be built without a
-    reachable server. Its settings are chromadb's own, carrying the one field
-    ``is_server_backed`` reads."""
-
-    def get_settings(self):
-        from chromadb.config import Settings
-
-        return Settings(chroma_server_host="chroma.internal")
-
-
-def _closed_loopback_port() -> int:
-    """A port this process bound and closed: nothing answers on it."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 @pytest.fixture
@@ -104,16 +83,6 @@ def container(monkeypatch):
         AsyncMock(),
     )
     return instance
-
-
-def _built(*, redis=None, kb=None, evidence=None, initialized=True):
-    """What ``container.initialize()`` leaves for the refusal to read."""
-    return SimpleNamespace(
-        redis_client=redis,
-        kb_chromadb_client=kb,
-        evidence_chromadb_client=evidence,
-        is_initialized=initialized,
-    )
 
 
 # --- before composition: what the configuration decides ---------------------
@@ -257,208 +226,51 @@ async def test_the_lifespan_refuses_before_it_composes_anything(
     resolve_key.assert_not_called()
 
 
-# --- after the container builds its clients: what only they can tell -------
+# --- after the container builds its clients: one that did not initialize ---
 
 
-@pytest.fixture
-async def clients(tmp_path):
-    """Real clients of each kind; every Redis client opened here is closed."""
-    from fakeredis import aioredis as fake_aioredis
-    from redis.asyncio import Redis
+async def test_a_container_that_did_not_initialize_is_refused_before_the_data_layer(
+    settings_from, container, monkeypatch
+):
+    """Outside pytest a failed ``initialize()`` is tolerated, and may have failed
+    before building the Redis client a named REDIS_URL describes: naming
+    REDIS_URL as the remedy would send the operator to a setting already made.
+    A refused process never reaches ``bootstrap_application`` (migrations, the
+    admin seed)."""
+    monkeypatch.setattr(container, "initialize", AsyncMock())  # left uninitialized
+    bootstrap = AsyncMock()
+    monkeypatch.setattr("faultmaven.bootstrap.startup.bootstrap_application", bootstrap)
 
+    with pytest.raises(PerProcessStoresError, match="composition failed") as refused:
+        await _wire_composition_root(FastAPI(), settings_from())
+
+    assert "REDIS_URL" not in str(refused.value)
+    bootstrap.assert_not_called()
+
+
+@pytest.mark.parametrize("environ", [{"RELOAD": "true"}, {"WORKERS": "1"}])
+def test_one_serving_process_skips_the_uninitialized_check(settings_from, environ):
+    failed = SimpleNamespace(is_initialized=False)
+    _refuse_uninitialized_container(failed, settings_from(**environ))
+
+
+def test_a_local_chroma_client_is_local_whatever_chroma_server_host_says(
+    monkeypatch, tmp_path
+):
+    """chromadb's ``Settings`` read ``CHROMA_SERVER_HOST`` from the environment
+    (and the working directory's ``.env``), so a local client left to them
+    claimed a server. The one door for local clients pins the host empty."""
+    from faultmaven.api.dependencies import vector_storage_backend_name
     from faultmaven.infrastructure.persistence.chromadb_store import (
         create_persistent_client,
     )
 
-    opened = []
-
-    def fake_redis():
-        client = fake_aioredis.FakeRedis()
-        opened.append(client)
-        return client
-
-    def server_redis():
-        client = Redis(host="127.0.0.1", port=6390)  # never connects
-        opened.append(client)
-        return client
-
-    def local_chroma(name):
-        return closed_at_teardown(create_persistent_client(str(tmp_path / name)))
-
-    yield SimpleNamespace(
-        fake_redis=fake_redis,
-        server_redis=server_redis,
-        local_chroma=local_chroma,
-        server_chroma=_ChromaServerClient,
-    )
-    for client in opened:
-        await client.aclose()
-
-
-def test_a_fakeredis_fallback_is_refused(settings_from, clients):
-    built = _built(
-        redis=clients.fake_redis(),
-        kb=clients.server_chroma(),
-        evidence=clients.server_chroma(),
-    )
-
-    with pytest.raises(PerProcessStoresError) as refused:
-        _refuse_built_per_process_stores(built, settings_from())
-
-    assert "did not answer" in str(refused.value)
-    assert "REDIS_URL (or REDIS_HOST)" in str(refused.value)
-    assert "ChromaDB" not in str(refused.value)
-
-
-def test_no_redis_client_at_all_is_refused(settings_from, clients):
-    """With none built, each process's middleware would build its own FakeRedis."""
-    built = _built(kb=clients.server_chroma(), evidence=clients.server_chroma())
-
-    with pytest.raises(PerProcessStoresError, match="no Redis client was built"):
-        _refuse_built_per_process_stores(built, settings_from())
-
-
-def test_a_container_that_did_not_initialize_is_refused_as_a_partial_composition(
-    settings_from, clients
-):
-    """Outside pytest a failed ``initialize()`` is tolerated, and may have
-    failed before building the Redis client a named REDIS_URL describes:
-    naming REDIS_URL as the remedy would send the operator to a setting
-    already made."""
-    built = _built(kb=clients.server_chroma(), initialized=False)
-
-    with pytest.raises(PerProcessStoresError, match="composition failed") as refused:
-        _refuse_built_per_process_stores(built, settings_from())
-    assert "REDIS_URL" not in str(refused.value)
-
-
-@pytest.mark.parametrize(
-    ("local", "expected"),
-    [
-        (("kb", "evidence"), "KB and evidence clients fell back to local ones"),
-        (("evidence",), "evidence client fell back to a local one"),
-    ],
-    ids=["both", "one"],
-)
-def test_a_local_chroma_fallback_is_refused(settings_from, clients, local, expected):
-    stores = {
-        name: clients.local_chroma(name) if name in local else clients.server_chroma()
-        for name in ("kb", "evidence")
-    }
-    built = _built(redis=clients.server_redis(), **stores)
-
-    with pytest.raises(PerProcessStoresError) as refused:
-        _refuse_built_per_process_stores(built, settings_from())
-
-    assert expected in str(refused.value)
-    assert "CHROMADB_URL naming a ChromaDB server" in str(refused.value)
-    assert "REDIS_URL" not in str(refused.value)
-
-
-def test_a_local_chroma_client_is_local_whatever_chroma_server_host_says(
-    settings_from, clients, monkeypatch
-):
-    """chromadb's ``Settings`` read ``CHROMA_SERVER_HOST`` from the environment
-    (and the working directory's ``.env``), so a local client left to them
-    claimed a server and was admitted as one. The one door for local clients
-    pins the host empty."""
-    from faultmaven.api.dependencies import vector_storage_backend_name
-
     monkeypatch.setenv("CHROMA_SERVER_HOST", "chroma.internal")
-    local = clients.local_chroma("kb")
-    built = _built(redis=clients.server_redis(), kb=local)
+    local = closed_at_teardown(create_persistent_client(str(tmp_path / "kb")))
 
-    with pytest.raises(PerProcessStoresError, match="KB client fell back"):
-        _refuse_built_per_process_stores(built, settings_from())
     assert vector_storage_backend_name(local, None) == (
         "chromadb (kb: persistent, evidence: disabled)"
     )
-
-
-def test_server_clients_pass_and_the_log_says_only_what_was_checked(
-    settings_from, clients, caplog
-):
-    built = _built(
-        redis=clients.server_redis(),
-        kb=clients.server_chroma(),
-        evidence=clients.server_chroma(),
-    )
-
-    with caplog.at_level(logging.INFO, logger="faultmaven.bootstrap.composition"):
-        _refuse_built_per_process_stores(built, settings_from())  # must not raise
-
-    assert (
-        "this process's Redis client is a server connection, and no ChromaDB "
-        "client it built is a local PersistentClient"
-    ) in caplog.text
-
-
-def test_one_serving_process_skips_the_built_check(settings_from, clients):
-    built = _built(redis=clients.fake_redis(), kb=clients.local_chroma("kb"))
-
-    _refuse_built_per_process_stores(built, settings_from(RELOAD="true"))
-    _refuse_built_per_process_stores(built, settings_from(WORKERS="1"))
-
-
-async def test_a_named_but_unreachable_redis_is_refused_end_to_end(settings_from):
-    """The motivating path: the container's Redis factory pings the named server,
-    finds nothing, falls back to FakeRedis on standalone, and is refused."""
-    from faultmaven.container.providers.infrastructure import create_redis_client
-
-    settings = settings_from(REDIS_URL=f"redis://127.0.0.1:{_closed_loopback_port()}/0")
-    refuse_configured_per_process_stores(settings)  # it names a server
-
-    built = _built(redis=await create_redis_client(settings), kb=_ChromaServerClient())
-
-    with pytest.raises(PerProcessStoresError, match="did not answer"):
-        _refuse_built_per_process_stores(built, settings)
-
-
-def test_an_unreachable_chroma_server_is_refused_end_to_end(
-    settings_from, clients, monkeypatch, tmp_path
-):
-    """The container's ChromaDB factory falls back to a local client when the
-    server cannot be reached (simulated where ``HttpClient`` is built: it needs
-    a server), and that client is refused."""
-    from faultmaven.container.providers.infrastructure import _create_chromadb_client
-    from faultmaven.infrastructure import chroma_client
-
-    def unreachable(*args, **kwargs):
-        raise ValueError("Could not connect to a Chroma server")
-
-    monkeypatch.setattr(chroma_client, "build_http_client", unreachable)
-    settings = settings_from()
-    refuse_configured_per_process_stores(settings)  # it selects a server
-
-    kb = closed_at_teardown(
-        _create_chromadb_client(settings, str(tmp_path / "kb"), "KB")
-    )
-    built = _built(redis=clients.server_redis(), kb=kb)
-
-    with pytest.raises(PerProcessStoresError, match="KB client fell back"):
-        _refuse_built_per_process_stores(built, settings)
-
-
-async def test_composition_refuses_before_the_data_layer(
-    settings_from, container, clients, monkeypatch
-):
-    """Placed right after ``container.initialize()``: a refused process never
-    reaches ``bootstrap_application`` (migrations, the admin seed)."""
-    settings = settings_from()
-    fake = clients.fake_redis()
-
-    async def initialize():
-        container._initialized = True
-        container.redis_client = fake
-
-    monkeypatch.setattr(container, "initialize", initialize)
-    bootstrap = AsyncMock()
-    monkeypatch.setattr("faultmaven.bootstrap.startup.bootstrap_application", bootstrap)
-
-    with pytest.raises(PerProcessStoresError, match="FakeRedis"):
-        await _wire_composition_root(FastAPI(), settings)
-
-    bootstrap.assert_not_called()
 
 
 # --- a composition failure in a mode that permits a partial API ------------

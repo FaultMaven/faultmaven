@@ -64,8 +64,7 @@ def child_env(home: Path | str, **overrides: str) -> dict[str, str]:
         "HF_HUB_OFFLINE": "1",
         "TRANSFORMERS_OFFLINE": "1",
         # The parent's Redis, which the suite's steps leave empty
-        # (tests/conftest.py): unset, the client connects to the default host
-        # (faultmaven-redis-master) first.
+        # (tests/conftest.py).
         "REDIS_HOST": os.environ.get("REDIS_HOST", ""),
         **guarded,
         **overrides,

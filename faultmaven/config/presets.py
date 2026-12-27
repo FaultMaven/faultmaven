@@ -74,8 +74,8 @@ PRESETS: Dict[str, PresetDefinition] = {
             # container skip *creating* the ChromaDB vector stores (returns None),
             # which silently disables the knowledge base — the embedded
             # PersistentClient this preset relies on never gets built, so the KB
-            # pack cannot be ingested at startup. Redis already degrades to
-            # FakeRedis and ChromaDB defaults to a local PersistentClient, so no
+            # pack cannot be ingested at startup. Redis defaults to FakeRedis
+            # and ChromaDB to a local PersistentClient, so no
             # external service is required without skipping. SKIP_SERVICE_CHECKS
             # remains opt-in (e.g. pytest) for genuinely store-less runs.
             # Storage - minimal external deps (FakeRedis for sessions, local

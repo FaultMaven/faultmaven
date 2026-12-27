@@ -51,7 +51,7 @@ settings.is_standalone  # not is_cloud
 | `auth_mode == oauth` | Cloud is multi-user; `local` bypasses auth |
 | RS256 key material present (`JWT_PRIVATE_KEY`/`_PATH` + public) | OAuth tokens are RS256 |
 | `DATABASE_URL` is PostgreSQL | SQLite is single-writer / standalone |
-| real Redis (session storage `redis` + host/url) | FakeRedis is ephemeral / standalone |
+| real Redis (`REDIS_URL` or `REDIS_HOST` names a server) | FakeRedis is ephemeral / standalone |
 | WorkOS AuthKit configured (`WORKOS_API_KEY` + `WORKOS_CLIENT_ID` + `WORKOS_REDIRECT_URI`) | Cloud sign-in is AuthKit-only (ADR-015); without an IdP the deployment sits dark while looking healthy |
 | `STORAGE_BACKEND=s3` **with** `S3_BUCKET_NAME` | Filesystem storage is single-node (RWX-volume SPOF, infra#127); a bucket-less s3 config would only fail at first upload |
 | external ChromaDB (`CHROMADB_URL` + `VECTOR_STORAGE_TYPE=chromadb`) | A local PersistentClient writes vectors into one container's filesystem — per-replica search on web pods, silent vector loss in seeding jobs (#901). The client factories enforce the same refusal at build time (`ChromaUnavailableError`) when the configured server is unreachable |

@@ -307,10 +307,9 @@ on a half-wiped database and only fail later, at the first SSO login.
 - Redis has no keys.
 
 It also exits 5 when a surface could **not be inspected** — including a database
-the preflight could not reach, a ChromaDB server that fell back to a local tree,
-and a real Redis that was substituted by the in-process stand-in. Silence from a
-surface nobody could read is not a clean bill of health, which is the entire
-failure mode this procedure was built around.
+the preflight could not reach, and a ChromaDB or Redis server that is named and
+does not answer. Silence from a surface nobody could read is not a clean bill of
+health, which is the entire failure mode this procedure was built around.
 
 Tables are reported in three states, not two: counted, **absent** (the migration
 Job has not run), and **present but uncountable** (a permissions problem, say).
@@ -386,19 +385,12 @@ so the pack comes from the audited `kb_seed` job — not from a restart.
 
   The [store registry](../architecture/data-and-storage/store-registry.md)
   holds each family's row.
-- **FakeRedis has nothing to wipe — but only when it is the intended backend.**
-  In a base/standalone install the `redis` package is absent, the keyspace lives
-  inside the API process, and a CLI process has its own empty copy; the command
-  says so rather than reporting "0 keys deleted". **If a real Redis is configured
-  and merely unreachable**, the client factory silently substitutes that same
-  stand-in — so the command reports the surface as **NOT INSPECTED** and
-  `--verify` returns 5. Reading that as an empty Redis is the trap: the
-  configured server still holds every session and revocation watermark.
-- **A ChromaDB fallback is refused, not swept.** `HttpClient` raises at
-  construction when the server is unreachable, and on standalone the factory then
-  falls back to a local `PersistentClient`. In that state `--wipe` **refuses**:
-  sweeping the local tree would destroy a store the deployment does not read from
-  and report success while the server's collections survive intact.
+- **FakeRedis has nothing to wipe.** With no Redis server named, the keyspace
+  lives inside the API process, and a CLI process has its own empty copy; the
+  command says so rather than reporting "0 keys deleted".
+- **A named server that does not answer is never replaced by a local store.** The
+  command reports a Redis or ChromaDB it cannot reach as **NOT INSPECTED**, and
+  `--wipe` deletes nothing from it and exits 3.
 - **Counts distinguish objects from metadata sidecars.** The filesystem backend
   writes a `<key>.meta` beside every file, so a single count of `list_keys`
   roughly doubles the real figure.

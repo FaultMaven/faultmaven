@@ -1,8 +1,8 @@
 """
 Redis client configuration for FaultMaven.
 
-Provides a single factory function that returns either a real Redis client
-(cloud) or FakeRedis (standalone). All subsystems receive
+Provides a single factory function that returns a client of the Redis server
+the settings name, or FakeRedis when they name none. All subsystems receive
 the same async Redis interface — no dual code paths needed.
 
 Configuration is read from the unified settings system (faultmaven.config.settings).
@@ -15,7 +15,10 @@ import threading
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
-from faultmaven.config.deployment_coherence import DeploymentCoherenceError
+from faultmaven.config.deployment_coherence import (
+    StoreUnavailableError,
+    named_server_refusal,
+)
 from faultmaven.utils.exception_name import exception_log_name
 
 # Conditional Redis import — the redis package is installed for cloud; standalone uses FakeRedis
@@ -36,17 +39,16 @@ _fakeredis_clients: dict = {}
 _fakeredis_lock = threading.Lock()
 
 
-class RedisUnavailableError(DeploymentCoherenceError):
-    """Raised when Redis is unusable on a deployment that requires a real one.
-
-    A subclass of :class:`DeploymentCoherenceError` — the same boot-refusal
-    signal the deployment coherence gate raises, because this is the same
-    statement: the running configuration contradicts ``DEPLOYMENT_MODE``.
-    """
+class RedisUnavailableError(StoreUnavailableError):
+    """Raised when the Redis server the settings name is unusable, and under
+    cloud when they name none."""
 
 
 def fakeredis_or_fail(reason: str):
-    """Return the in-process FakeRedis, or refuse to run when cloud requires real Redis.
+    """Return the in-process FakeRedis, or refuse to run under cloud.
+
+    For a process whose settings ask for no Redis server; one they name and
+    that is unusable is refused in every mode (:func:`_refusal`).
 
     The client returned is the running event loop's (see
     :func:`get_fakeredis_client`).
@@ -57,33 +59,51 @@ def fakeredis_or_fail(reason: str):
     stand-in degrades every one of them to per-replica: a revoked token stays
     valid on the other pods, a rate limit is multiplied by the replica count.
     Nothing surfaces the substitution at request time, so cloud fails the boot
-    instead of serving a silently weakened deployment. Standalone is
-    single-process, where FakeRedis is the intended backend, so it warns.
+    instead of serving a silently weakened deployment.
     """
     from faultmaven.config.settings import get_settings
 
     if get_settings().is_cloud:
-        raise RedisUnavailableError(
-            f"Redis is required under DEPLOYMENT_MODE=cloud but is unusable: {reason}. "
+        raise _refusal({}, reason)
+    return get_fakeredis_client()
+
+
+def _refusal(
+    config: dict, reason: str, cause: Optional[BaseException] = None
+) -> RedisUnavailableError:
+    """The refusal to run without a usable Redis server; ``config`` is the one tried."""
+    from faultmaven.config.settings import get_settings
+
+    settings = get_settings()
+    if settings.is_cloud:
+        text = (
+            "Redis is required under DEPLOYMENT_MODE=cloud but is unusable: {reason}. "
             "Refusing to fall back to in-process FakeRedis — sessions, token "
             "revocation and rate limits would silently degrade to per-replica state. "
             "Check REDIS_URL / REDIS_HOST / REDIS_PORT / REDIS_DB / REDIS_PASSWORD."
         )
+    else:
+        variable = "REDIS_URL" if config["url"] else "REDIS_HOST"
+        text = named_server_refusal(variable, "Redis", settings)
+    return RedisUnavailableError(text, scrub_url_secrets(reason, config), cause)
 
-    logger.warning("Real Redis unavailable (%s), using FakeRedis", reason)
-    return get_fakeredis_client()
 
-
-def _scrub_redis_secrets(reason: str, config: dict) -> str:
-    """Strip Redis credentials out of an exception message.
+def scrub_url_secrets(reason: str, config: dict) -> str:
+    """Strip a server's credentials out of an exception message.
 
     A construction or connection failure can echo the whole URL back with the
-    password inline, and the reason string is both logged and embedded in the
-    boot-refusal message — so it is scrubbed before it leaves this module.
+    password inline, and the reason string is embedded in the boot-refusal
+    message, so it is scrubbed first.
     """
     url = config.get("url")
     url_password = None
     if url:
+        try:
+            urlparse(url).port
+        except ValueError:
+            # Its message quotes what it read as the port: the start of the
+            # password, when the password holds a "/".
+            return "the URL is not valid"
         reason = reason.replace(url, RedisClientFactory._mask_url(url))
         try:
             url_password = urlparse(url).password
@@ -191,7 +211,7 @@ def reset_fakeredis_client():
 class RedisClientFactory:
     """Factory for creating configured Redis clients.
 
-    Returns real Redis for cloud, FakeRedis for local deployment.
+    Returns real Redis when a server is named, else FakeRedis.
     """
 
     @staticmethod
@@ -205,15 +225,13 @@ class RedisClientFactory:
     ):
         """Create a Redis client with proper configuration.
 
-        For cloud deployment (redis package installed + config provided):
-            Returns a real redis.asyncio.Redis client.
-        For local deployment (no redis package or no config):
-            Returns a FakeRedis client (full Redis API, in-process) — unless the
-            deployment is cloud, where that substitution is fatal
-            (see :func:`fakeredis_or_fail`).
+        When a server is named: a real ``redis.asyncio.Redis`` client, or
+        :class:`RedisUnavailableError` when it cannot be built.
+        When none is named: a FakeRedis client (full Redis API, in-process),
+        which cloud refuses (see :func:`fakeredis_or_fail`).
 
         This is the single construction path: pool sizing, socket timeouts and
-        the fallback gate live here only, and :func:`get_async_redis_client`
+        both refusals live here only, and :func:`get_async_redis_client`
         delegates to it rather than repeating them.
 
         Args:
@@ -227,16 +245,14 @@ class RedisClientFactory:
         Returns:
             Configured async Redis-compatible client
         """
-        if not REDIS_AVAILABLE or redis is None:
-            return fakeredis_or_fail("the redis package is not installed")
-
         config = RedisClientFactory._build_config(redis_url, host, port, password, db)
 
         # Nothing to connect to. Checked here, on the shared construction path,
-        # so both entry points refuse identically (live for a deployment that
-        # sets REDIS_HOST explicitly empty; the settings default is non-empty).
+        # so both entry points answer identically.
         if not config["url"] and not config["host"]:
             return fakeredis_or_fail("no Redis URL or host is configured")
+        if not REDIS_AVAILABLE or redis is None:
+            raise _refusal(config, "the redis package is not installed")
 
         # Add connection pool settings for better performance
         pool_kwargs = {
@@ -272,9 +288,7 @@ class RedisClientFactory:
             return client
 
         except Exception as e:
-            return fakeredis_or_fail(
-                f"client construction failed: {_scrub_redis_secrets(str(e), config)}"
-            )
+            raise _refusal(config, f"client construction failed: {e}", e) from e
 
     @staticmethod
     def _build_config(
@@ -304,20 +318,20 @@ class RedisClientFactory:
         """
         empty = {"host": None, "port": None, "password": None, "db": None}
 
-        if redis_url:
-            return {"url": redis_url, **empty}
+        if url := (redis_url or "").strip():
+            return {"url": url, **empty}
 
         from faultmaven.config.settings import get_settings
 
         settings = get_settings()
         db_config = settings.database
 
-        if db_config.redis_url:
-            return {"url": db_config.redis_url, **empty}
+        if url := (db_config.redis_url or "").strip():
+            return {"url": url, **empty}
 
         config = {
             "url": None,
-            "host": host or db_config.redis_host,
+            "host": (host or db_config.redis_host or "").strip(),
             "port": port or db_config.redis_port,
             "password": password
             or (
@@ -366,9 +380,7 @@ class RedisClientFactory:
 def create_redis_client(**kwargs):
     """Convenience function to create a Redis client.
 
-    Returns a working async Redis-compatible client, falling back to FakeRedis
-    if real Redis is unavailable — standalone only; cloud raises
-    :class:`RedisUnavailableError` rather than degrade to per-replica state.
+    See :meth:`RedisClientFactory.create_client`.
     """
     return RedisClientFactory.create_client(**kwargs)
 
@@ -383,8 +395,7 @@ def resolve_redis_client(request, injected=None, redis_url: Optional[str] = None
     1. ``injected`` — an explicitly provided client (used by tests).
     2. ``app.state.redis_client`` — the single source of truth wired by the
        lifespan composition root (real Redis in cloud, FakeRedis in standalone).
-    3. The central factory as a last resort, which returns a working client
-       (FakeRedis fallback on standalone; cloud raises rather than degrade).
+    3. The central factory as a last resort (:func:`create_redis_client`).
 
     Returns a usable client (never None), so callers do not need to
     re-implement the fallback ladder.
@@ -409,8 +420,8 @@ async def get_async_redis_client(
     adds is the liveness check: a client that cannot ping is not a working
     client, and its pool is released rather than leaked.
 
-    Standalone returns FakeRedis when real Redis is unusable; cloud raises
-    :class:`RedisUnavailableError` (see :func:`fakeredis_or_fail`).
+    A named server that does not answer raises :class:`RedisUnavailableError`
+    in every deployment mode (#3582).
 
     ``on_built`` is handed a real client as soon as it is built, before the
     ping awaits anything: its owner records it there, so a cancellation during
@@ -419,7 +430,7 @@ async def get_async_redis_client(
     """
     client = RedisClientFactory.create_client(redis_url=redis_url)
     if is_fakeredis(client):
-        # Already through the gate: standalone chose the stand-in, cloud raised.
+        # No server is named, and the deployment is not cloud.
         return client
     if on_built is not None:
         on_built(client)
@@ -433,7 +444,7 @@ async def get_async_redis_client(
             except Exception:  # pragma: no cover - close failures are not actionable
                 pass
         config = RedisClientFactory._build_config(redis_url, None, None, None)
-        return fakeredis_or_fail(_scrub_redis_secrets(str(e), config))
+        raise _refusal(config, str(e), e) from e
 
     logger.info("✅ Redis connection verified (ping OK)")
     return client

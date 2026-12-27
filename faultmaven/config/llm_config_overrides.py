@@ -331,10 +331,8 @@ async def _get_redis():
     Raises if no shared Redis is available. A per-process ``FakeRedis`` CANNOT
     propagate across replicas: accepting one would make ``save_and_reload`` bump
     a fake counter (no warning, change never reaches other pods) and
-    ``watch_config_version`` poll fake state forever. Under cloud
-    ``get_async_redis_client`` now raises rather than substitute one, so this
-    sniff is defense in depth — it still fires on standalone, and it still
-    catches a factory regression that lets the substitution through under cloud.
+    ``watch_config_version`` poll fake state forever. The factory returns one
+    only on standalone, when no Redis server is named.
     """
     from faultmaven.config.settings import get_settings
     from faultmaven.infrastructure.redis_client import (
@@ -347,7 +345,7 @@ async def _get_redis():
     if is_fakeredis(client):
         raise RuntimeError(
             "config propagation requires a shared Redis, but the client resolved "
-            "to an in-process FakeRedis (Redis unset or unreachable)"
+            "to an in-process FakeRedis (no Redis server is named)"
         )
     return client
 

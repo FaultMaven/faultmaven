@@ -8,10 +8,9 @@ Two guarantees are pinned here:
    used to construct ``redis.Redis(host=..., port=...)`` with no password and no
    db, which authenticated anonymously and then fell back to FakeRedis.
 
-2. **The FakeRedis fallback is not silent under cloud.** FakeRedis is
-   in-process; under cloud the Redis store is deployment-wide (sessions, token
-   revocation, rate limits), so substituting it degrades those to per-replica.
-   Cloud must refuse to boot instead.
+2. **A named server that is unusable is refused in every deployment mode**
+   (#3582). FakeRedis is for settings that name none, and under cloud, where the
+   Redis store is deployment-wide, not even for those.
 
 3. **The FakeRedis stand-in never crosses event loops.** Its connections are
    bound to the loop that first reads on them, so each loop gets its own client
@@ -30,6 +29,7 @@ import weakref
 import pytest
 
 import faultmaven.infrastructure.redis_client as rc
+from faultmaven.config.deployment_coherence import named_redis_variable
 from faultmaven.config.settings import (
     DatabaseSettings,
     DeploymentMode,
@@ -289,7 +289,8 @@ def test_explicit_db_zero_is_not_swallowed(use_settings, fake_redis_module):
 
 
 # --------------------------------------------------------------------------- #
-# The FakeRedis fallback is fatal under cloud, warned under standalone
+# A named server that is unusable is refused; no server named is FakeRedis,
+# which cloud refuses
 # --------------------------------------------------------------------------- #
 
 
@@ -303,15 +304,57 @@ async def test_async_connection_failure_under_cloud_fails_the_boot(
         await get_async_redis_client()
 
 
-async def test_async_connection_failure_under_standalone_keeps_fakeredis(
-    use_settings, fake_redis_module
+_OUT_OF_REACH = (
+    " Refusing to start on a local stand-in: what that server holds would be out "
+    "of reach, and what is written meanwhile would be lost."
+)
+
+
+@pytest.mark.parametrize(
+    ("redis_url", "redis_host", "variable", "blank"),
+    [
+        ("redis://redis.internal:6379/0", "", "REDIS_URL", "REDIS_URL"),
+        (None, "redis.internal", "REDIS_HOST", "REDIS_HOST"),
+        (
+            "redis://redis.internal:6379/0",
+            "redis.internal",
+            "REDIS_URL",
+            "REDIS_URL and REDIS_HOST",
+        ),
+    ],
+)
+async def test_a_named_server_that_does_not_answer_is_refused_on_standalone(
+    use_settings, fake_redis_module, redis_url, redis_host, variable, blank
 ):
-    use_settings(cloud=False)
+    use_settings(redis_url=redis_url, redis_host=redis_host)
     fake_redis_module(ping_error=ConnectionError("connection refused"))
 
-    client = await get_async_redis_client()
+    with pytest.raises(RedisUnavailableError) as refused:
+        await get_async_redis_client()
 
-    assert is_fakeredis(client)
+    said = (
+        f"{variable} names a Redis server that did not answer at startup "
+        "({reason})." + _OUT_OF_REACH + f" Start the server, or set {blank} "
+        "blank to run on the local store."
+    )
+    assert str(refused.value) == said.format(reason="connection refused")
+    # What a log line may hold: the class, never the exception's text.
+    assert refused.value.logged == said.format(reason="ConnectionError")
+
+
+async def test_the_refusal_says_when_the_preset_named_the_server(
+    use_settings, fake_redis_module, monkeypatch
+):
+    """Under ``standard`` an operator may never have written the variable."""
+    monkeypatch.setenv("CONFIG_PRESET", "standard")
+    use_settings(redis_host="localhost")
+    fake_redis_module(ping_error=ConnectionError("connection refused"))
+
+    with pytest.raises(RedisUnavailableError) as refused:
+        await get_async_redis_client()
+
+    sets = "CONFIG_PRESET=standard sets REDIS_HOST when nothing else does."
+    assert sets in str(refused.value)
 
 
 def test_sync_construction_failure_under_cloud_fails_the_boot(
@@ -324,13 +367,14 @@ def test_sync_construction_failure_under_cloud_fails_the_boot(
         RedisClientFactory.create_client()
 
 
-def test_sync_construction_failure_under_standalone_keeps_fakeredis(
+def test_sync_construction_failure_under_standalone_is_refused(
     use_settings, fake_redis_module
 ):
     use_settings(cloud=False)
     fake_redis_module(construct_error=RuntimeError("bad redis config"))
 
-    assert is_fakeredis(RedisClientFactory.create_client())
+    with pytest.raises(RedisUnavailableError, match="REDIS_HOST.*bad redis config"):
+        RedisClientFactory.create_client()
 
 
 async def test_async_missing_redis_package_under_cloud_fails_the_boot(
@@ -355,14 +399,15 @@ def test_sync_missing_redis_package_under_cloud_fails_the_boot(
         RedisClientFactory.create_client()
 
 
-async def test_async_missing_redis_package_under_standalone_keeps_fakeredis(
+async def test_async_missing_redis_package_under_standalone_is_refused(
     use_settings, monkeypatch
 ):
     use_settings(cloud=False)
     monkeypatch.setattr(rc, "redis", None)
     monkeypatch.setattr(rc, "REDIS_AVAILABLE", False)
 
-    assert is_fakeredis(await get_async_redis_client())
+    with pytest.raises(RedisUnavailableError, match="redis package"):
+        await get_async_redis_client()
 
 
 async def test_async_no_redis_config_under_cloud_fails_the_boot(
@@ -377,12 +422,23 @@ async def test_async_no_redis_config_under_cloud_fails_the_boot(
 
 
 async def test_async_no_redis_config_under_standalone_keeps_fakeredis(
-    use_settings, fake_redis_module
+    use_settings, fake_redis_module, caplog
 ):
-    use_settings(cloud=False, redis_url=None, redis_host="")
-    fake_redis_module()
+    use_settings(cloud=False, redis_url=" ", redis_host=" ")
+    module = fake_redis_module()
 
-    assert is_fakeredis(await get_async_redis_client())
+    with caplog.at_level(logging.WARNING):
+        assert is_fakeredis(await get_async_redis_client())
+
+    assert module.clients == [] and caplog.records == []
+
+
+def test_the_default_settings_name_no_redis_server(monkeypatch):
+    for name in ("REDIS_URL", "REDIS_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    settings = FaultMavenSettings(_env_file=None)
+
+    assert named_redis_variable(settings) is None
 
 
 def test_sync_no_redis_config_under_cloud_fails_the_boot(
@@ -424,7 +480,8 @@ async def test_async_client_that_fails_ping_releases_its_pool(
     use_settings(cloud=False)
     module = fake_redis_module(ping_error=ConnectionError("connection refused"))
 
-    await get_async_redis_client()
+    with pytest.raises(RedisUnavailableError):
+        await get_async_redis_client()
 
     assert module.clients[0].closed is True
 
@@ -440,17 +497,29 @@ _URL_ECHOING_ERROR = f"Error connecting to {_URL_WITH_PASSWORD}: auth failed"
 async def test_url_password_is_not_logged_when_the_error_echoes_the_url(
     use_settings, fake_redis_module, caplog
 ):
-    """Redis errors quote the URL back with the password inline; standalone logs it."""
+    """Redis errors quote the URL back with the password inline."""
     use_settings(cloud=False, redis_url=_URL_WITH_PASSWORD)
     fake_redis_module(ping_error=ConnectionError(_URL_ECHOING_ERROR))
 
     with caplog.at_level(logging.DEBUG, logger=rc.logger.name):
-        client = await get_async_redis_client()
+        with pytest.raises(RedisUnavailableError) as refused:
+            await get_async_redis_client()
 
-    assert is_fakeredis(client)
-    messages = [r.getMessage() for r in caplog.records]
-    assert not any("s3cr3t" in m for m in messages), messages
-    assert any("***" in m for m in messages), messages
+    said = [r.getMessage() for r in caplog.records]
+    said += [str(refused.value), refused.value.logged]
+    assert not any("s3cr3t" in m for m in said), said
+    assert "***" in str(refused.value)
+
+
+async def test_a_password_read_as_the_port_is_not_in_the_refusal(use_settings):
+    """The real ``from_url`` quotes a password's start, up to a "/", as the port."""
+    use_settings(redis_url="redis://:s3cr3t/more@redis.internal:6379/0")
+
+    with pytest.raises(RedisUnavailableError) as refused:
+        await get_async_redis_client()
+
+    assert "s3cr3t" not in str(refused.value)
+    assert "the URL is not valid" in str(refused.value)
 
 
 async def test_url_password_is_not_in_the_cloud_refusal_message(

@@ -213,12 +213,13 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
 
     Args:
         settings: Application settings
-        persist_dir: Local persist directory (used for PersistentClient fallback)
+        persist_dir: Local persist directory (used by a PersistentClient)
         label: Human-readable label for logging (e.g., "KB", "evidence")
     """
     from faultmaven.infrastructure.chroma_client import (
         ChromaClientConfigError,
         build_http_client,
+        chroma_refusal,
         is_external_chroma_configured,
         local_chroma_or_fail,
     )
@@ -238,33 +239,27 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
         return None
 
     # Dispatch: canonical value is "chromadb" (default). If the caller
-    # configures CHROMADB_URL, we probe it via HttpClient; on failure,
-    # standalone falls back to a local PersistentClient and cloud refuses
-    # (ChromaUnavailableError — see local_chroma_or_fail for why the fallback
-    # is corruption, not degradation, under cloud). If CHROMADB_URL is unset
-    # (default empty) we skip the probe entirely: straight to PersistentClient
-    # on standalone, refusal on cloud. Any legacy value (including "inmemory")
-    # is accepted as a synonym for "local PersistentClient" on standalone.
+    # configures CHROMADB_URL, we probe it via HttpClient, and a failure is
+    # refused in every mode (ChromaUnavailableError, #3582). If CHROMADB_URL is
+    # unset (default empty) we skip the probe entirely: straight to
+    # PersistentClient on standalone, refusal on cloud. Any legacy value
+    # (including "inmemory") means a local PersistentClient on standalone.
     # `InMemoryVectorStore` no longer exists — chromadb is a base dependency
     # and PersistentClient is always available, same principle as FakeRedis.
-    fallback_reason = (
-        "no external ChromaDB is configured (CHROMADB_URL unset or "
-        "VECTOR_STORAGE_TYPE is not chromadb)"
-    )
     if is_external_chroma_configured(settings):
-        # Cloud: external ChromaDB server via HTTP
+        # External ChromaDB server via HTTP
         from urllib.parse import urlparse
 
-        parsed = urlparse(settings.database.chromadb_url.strip())
-        host = parsed.hostname or "localhost"
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-
+        url = settings.database.chromadb_url.strip()
         # Built through the one door, which applies the shared credential and
         # the request timeout (#1462, #2056). The old inline block imported
         # the pre-0.5 auth module path inside a bare ``except Exception:
         # pass``, so at every supported chromadb version it silently built an
         # unauthenticated client (#1173).
         try:
+            parsed = urlparse(url)
+            host = parsed.hostname or "localhost"
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
             client = build_http_client(
                 settings, host=host, port=port, ssl=parsed.scheme == "https"
             )
@@ -272,21 +267,23 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
             return client
         except ChromaClientConfigError:
             # A client that must not be built (a malformed credential, a
-            # chromadb with no session to bound) is not an unreachable server:
-            # falling back would swap the external store for an empty local
-            # one on standalone, and blame connectivity on cloud.
+            # chromadb with no session to bound) is not an unreachable server,
+            # which the refusal below would call it.
             raise
         except Exception as e:
-            # Don't log "falling back" here — under cloud the gate below
-            # refuses instead, and a fallback announcement followed by a
-            # refusal reads as a contradiction in the Job logs.
-            fallback_reason = f"{type(e).__name__}: {e}"
-            logger.warning(f"ChromaDB server unavailable ({exception_log_name(e)})")
+            from faultmaven.infrastructure.redis_client import scrub_url_secrets
+
+            reason = scrub_url_secrets(f"{type(e).__name__}: {e}", {"url": url})
+            raise chroma_refusal(reason, settings, e) from e
 
     # Local: in-process persistent ChromaDB. Standalone only — under cloud
     # this raises ChromaUnavailableError instead of silently forking the
     # vector store into this container's filesystem (#901).
-    local_chroma_or_fail(fallback_reason, settings)
+    local_chroma_or_fail(
+        "no external ChromaDB is configured (CHROMADB_URL unset or "
+        "VECTOR_STORAGE_TYPE is not chromadb)",
+        settings,
+    )
     from faultmaven.infrastructure.persistence.chromadb_store import (
         create_persistent_client,
     )
@@ -417,9 +414,10 @@ async def create_redis_client(
 
     Connection parameters are resolved from settings in ONE place — the factory —
     so nothing is relayed through here: a second path carrying the same values is
-    a second place one of them can be dropped. Cloud deployment: real Redis, or
-    a refusal to boot. Local deployment: FakeRedis (in-process). ``on_built``
-    is handed a real client before its first await (``get_async_redis_client``).
+    a second place one of them can be dropped. A named server: real Redis, or a
+    refusal to boot. None named: FakeRedis (in-process), which cloud refuses.
+    ``on_built`` is handed a real client before its first await
+    (``get_async_redis_client``).
     """
     if settings.server.skip_service_checks:
         # Skipping the service checks still needs a working client, so all

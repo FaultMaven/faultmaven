@@ -100,10 +100,9 @@ def _patch_underlying_redis(monkeypatch, client):
     """Make get_async_redis_client (what _get_redis calls) return `client`.
 
     Patches the REAL infrastructure factory rather than _get_redis itself, so the
-    FakeRedis-rejection guard inside _get_redis is actually exercised. This mirrors
-    a standalone Redis outage, where get_async_redis_client swallows the error and
-    returns a FakeRedis rather than raising (under cloud it raises instead, which
-    the caller's error handling already covers).
+    FakeRedis-rejection guard inside _get_redis is actually exercised. This is
+    a standalone with no Redis server named; a named one that does not answer
+    raises, which the caller's error handling covers.
     """
     import faultmaven.infrastructure.redis_client as rc
 
@@ -127,7 +126,7 @@ async def test_get_redis_rejects_fakeredis_fallback(fake_redis, monkeypatch):
 async def test_watcher_exits_when_redis_falls_back_to_fakeredis(
     fake_redis, monkeypatch
 ):
-    """The standalone outage path: get_async_redis_client returns FakeRedis, no raise.
+    """No server named: get_async_redis_client returns FakeRedis, no raise.
 
     _get_redis rejects it, so the watcher exits at startup instead of binding to
     fake state and polling it forever (the bug the guard prevents).

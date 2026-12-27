@@ -139,11 +139,8 @@ pytest_plugins = ["tests.ci_shard", "tests.hang_report"]
 # in-process FakeRedis without a connection (``redis_client.py``), the zero-
 # config preset reads it as unset, and a caller's value is left alone (Test
 # Cloud's real-Redis step sets ``REDIS_HOST`` to its service container, which
-# the guard allows; its suite step sets none). Unset, the settings default is
-# the in-cluster service name ``faultmaven-redis-master``: every test that
-# composed the container or ran the rate limiter looked that name up and tried
-# to connect to it before the same FakeRedis fallback, which is traffic to the
-# network that the fallback hid. Set here, before any settings object is built.
+# the guard allows; its suite step sets none). Set here, before any settings
+# object is built.
 os.environ.setdefault("REDIS_HOST", "")
 
 # No test boot preloads BGE-M3: the preload starts the query worker, which no

@@ -168,9 +168,7 @@ class TestTheStoreIsChosenByConfigurationNotByProbe:
     """Which store a deployment gets must be the SAME one every boot.
 
     Keying on ``is_fakeredis(cache_client)`` looked more precise and was worse:
-    ``get_async_redis_client`` substitutes FakeRedis whenever real Redis fails
-    its ping (standalone warns rather than raising), and
-    ``SKIP_SERVICE_CHECKS=true`` substitutes it outright — so a standalone
+    ``SKIP_SERVICE_CHECKS=true`` substitutes FakeRedis — so a standalone
     deployment with real Redis resolved the SQL store for that process's life,
     could not see anything already in Redis, and flipped back on the next
     healthy boot, orphaning whatever it wrote (#828 review). Configuration

@@ -28,12 +28,29 @@ from faultmaven.config.local_auth_refusal import (
     _cloud_without_oauth,
     _multi_tenant_outside_cloud,
 )
+from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
 
 
 class DeploymentCoherenceError(RuntimeError):
     """Raised at startup when configuration contradicts ``DEPLOYMENT_MODE``."""
+
+
+class StoreUnavailableError(DeploymentCoherenceError):
+    """The Redis or ChromaDB this deployment needs is unusable: it does not start.
+
+    ``text`` holds one ``{reason}``. ``str()`` puts ``reason`` there; ``logged``
+    puts ``cause``'s class name, because a log line holds no exception's text
+    (principles §7, rule 1).
+    """
+
+    def __init__(
+        self, text: str, reason: str = "", cause: Optional[BaseException] = None
+    ):
+        super().__init__(text.replace("{reason}", reason))
+        name = exception_log_name(cause) if cause else reason
+        self.logged = text.replace("{reason}", name)
 
 
 # The canonical VECTOR_STORAGE_TYPE value is "chromadb" (the default); the
@@ -57,6 +74,41 @@ def is_external_chroma_configured(settings: Any) -> bool:
     vector_storage_type = (db.vector_storage_type or "").strip().lower()
     chromadb_url = (db.chromadb_url or "").strip()
     return bool(chromadb_url) and vector_storage_type in CHROMA_STORAGE_SYNONYMS
+
+
+def named_redis_variable(settings: Any) -> Optional[str]:
+    """The variable that names the Redis server, or ``None`` when none does.
+
+    ``REDIS_URL`` unless it is blank, else ``REDIS_HOST`` unless it is blank.
+    ``REDIS_PORT``, ``REDIS_DB`` and ``REDIS_PASSWORD`` name nothing.
+    """
+    for variable in ("REDIS_URL", "REDIS_HOST"):
+        if (getattr(settings.database, variable.lower(), None) or "").strip():
+            return variable
+    return None
+
+
+def named_server_refusal(variable: str, server: str, settings: Any) -> str:
+    """:class:`StoreUnavailableError`'s ``text`` outside cloud, for a server
+    ``variable`` names."""
+    from faultmaven.config.presets import get_current_preset_name, get_preset
+
+    name = get_current_preset_name()
+    preset = get_preset(name) if name else None
+    value = getattr(settings.database, variable.lower(), None)
+    origin = ""
+    if preset and value and preset.defaults.get(variable) == value:
+        origin = f"CONFIG_PRESET={preset.name} sets {variable} when nothing else does. "
+    # With the URL blank, a host still names a server.
+    both = variable == "REDIS_URL" and (settings.database.redis_host or "").strip()
+    blank = "REDIS_URL and REDIS_HOST" if both else variable
+    return (
+        f"{variable} names a {server} server that did not answer at startup "
+        "({reason}). Refusing to start on a local stand-in: what that server "
+        "holds would be out of reach, and what is written meanwhile would be "
+        f"lost. {origin}Start the server, or set {blank} blank to run on the "
+        "local store."
+    )
 
 
 def _plain(obj: Any, name: str) -> str:
@@ -129,17 +181,10 @@ def _check_cloud(settings: Any) -> List[str]:
 
     # 3. A Redis server must be named. The session store is always
     # RedisSessionStore over the container's Redis client, real or FakeRedis;
-    # no setting selects it. The guard that matters is the client factory's:
-    # under cloud it refuses the FakeRedis fallback whenever the server it was
-    # given is unusable (``fakeredis_or_fail``, at composition). REDIS_HOST
-    # defaults to the in-cluster service name, so this check fires only when
-    # REDIS_HOST is set blank and REDIS_URL is unset, the one case the
-    # configuration alone decides; it refuses that before composition, with
-    # a configuration message, instead of at the client factory.
-    has_redis = bool(getattr(db, "redis_url", None)) or bool(
-        getattr(db, "redis_host", None)
-    )
-    if not has_redis:
+    # no setting selects it. This refuses a cloud deployment that names no
+    # server before composition; the client factory refuses one whose server
+    # does not answer.
+    if named_redis_variable(settings) is None:
         problems.append(
             "Cloud requires a real Redis server: set REDIS_URL or REDIS_HOST. "
             "FakeRedis is ephemeral and standalone-only."

@@ -440,10 +440,10 @@ shapes the response.
   property. Standalone, whose cache is the in-process FakeRedis stand-in, writes to
   the `token_revocations` table instead, because a revocation that a restart
   forgets is not a revocation. `create_token_revocation_store` chooses on
-  `DEPLOYMENT_MODE` and **not** on what the cache client turned out to be: a
-  Redis ping failure or `SKIP_SERVICE_CHECKS` substitutes FakeRedis at boot, so
-  the runtime probe made the store identity differ between two boots of one
-  deployment — and revocations written by one store are invisible to the other.
+  `DEPLOYMENT_MODE` and **not** on what the cache client turned out to be:
+  `SKIP_SERVICE_CHECKS` substitutes FakeRedis at boot, so the runtime probe made
+  the store identity differ between two boots of one deployment — and
+  revocations written by one store are invisible to the other.
   Both arms are held to one behaviour by a contract suite parametrised over the
   two implementations. Which store a process actually resolved is reported as
   `token_revocation_durable` by `GET /admin/config/status`.
