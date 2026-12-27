@@ -420,9 +420,12 @@ async def spawn(
 
     # A loop-wide cancel (asyncio.run's) cancels the spawn's own task: CPython
     # 3.11 then kills the child and waits forever on pipes it never connected
-    # (#3232), a wait a second cancellation breaks. That re-cancel can go once
-    # the minimum Python has ``_pipes_connected`` in asyncio/base_subprocess.py
-    # (3.13.12 has it, 3.11.15 does not).
+    # (#3232), a wait a second cancellation breaks. So a spawn itself cancelled is
+    # cancelled again whenever ``due`` passes, until it ends. ``due`` outlives
+    # each wait: a caller cancelled on every loop pass (an anyio scope's) cuts
+    # every wait short. The re-cancel can go once the minimum Python has
+    # ``_pipes_connected`` in asyncio/base_subprocess.py (3.13.12 has it, 3.11.15
+    # does not).
     spawning = asyncio.ensure_future(
         asyncio.create_subprocess_exec(
             sys.executable,
@@ -436,11 +439,20 @@ async def spawn(
         )
     )
     cancelled: Optional[asyncio.CancelledError] = None
+    due: Optional[float] = None
     while not spawning.done():
-        try:  # the wait never cancels it, never raises its error
-            again = 0.05 if spawning.cancelling() else None
-            if (await asyncio.wait({spawning}, timeout=again))[1]:
+        left = None
+        if spawning.cancelling():
+            now = asyncio.get_running_loop().time()
+            if due is not None and now >= due:
                 spawning.cancel()
+                due = None
+            # Time for the killed child's exit to be seen first: at most 204 ms in
+            # 400 spawns on a loop kept busy by such a caller.
+            due = due or now + 0.25
+            left = due - now
+        try:  # the wait never cancels it, never raises its error
+            await asyncio.wait({spawning}, timeout=left)
         except asyncio.CancelledError as e:
             cancelled = e
     try:
@@ -553,9 +565,10 @@ async def _reap(
     """Kill the worker and wait until it is reaped, a cancellation meanwhile
     included, so a caller's slot frees only once it is dead. The stderr drain
     stops first, then the output is read to the end, unread: a wait alone never
-    returns while a full pipe holds the worker open. Then its stderr's size and
-    exit code are logged: at INFO when it ended with its result or exit 0 and
-    wrote some, at WARNING when it ended any other way."""
+    returns while a full pipe holds the worker open. Then, for a worker whose
+    stderr is piped, its size and the exit code are logged: at INFO when it ended
+    with its result or exit 0 and wrote some, at WARNING when it ended any other
+    way."""
     import asyncio
 
     running = proc.returncode is None
@@ -576,7 +589,7 @@ async def _reap(
             cancelled = e
     reaping.result()
     abnormal = not seen.get("ended") if running else proc.returncode != 0
-    if abnormal or seen["stderr_bytes"]:
+    if proc.stderr is not None and (abnormal or seen["stderr_bytes"]):
         logging.getLogger(__name__).log(
             logging.WARNING if abnormal else logging.INFO,
             "Worker %s ended (exit %s) with %d bytes on its stderr, dropped",
