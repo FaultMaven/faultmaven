@@ -1766,7 +1766,7 @@ refine.
 ```typescript
 POST /api/v1/cases/{case_id}/turns
 Body (multipart/form-data):
-  query: "Yes"                       // the button's text, or the user's typed message
+  query: "Yes"                       // the card's `payload`, or the user's typed message
   intent_type, intent_data           // button only: the card's `intent` (§1.5.3)
 ```
 
@@ -1999,7 +1999,7 @@ All manual case actions use **existing endpoints** - no new APIs required:
 | Action | Endpoint | Method | Form fields |
 |--------|----------|--------|------|
 | Submit case action request | `/api/v1/cases/{case_id}/turns` | POST | `intent_type`: `status_transition`, with the `intent_data` of §1.5.2 Step 2 |
-| User clicks Yes or No button | `/api/v1/cases/{case_id}/turns` | POST | `query`: the button's text; `intent_type`, `intent_data`: the card's `intent` (§1.5.3) |
+| User clicks Yes or No button | `/api/v1/cases/{case_id}/turns` | POST | `query`: the card's `payload`; `intent_type`, `intent_data`: the card's `intent` (§1.5.3) |
 | User types qualified answer | `/api/v1/cases/{case_id}/turns` | POST | `query`: the user's typed message |
 
 **All messages appear in conversation history** - full audit trail maintained.

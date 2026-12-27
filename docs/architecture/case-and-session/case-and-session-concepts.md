@@ -348,9 +348,9 @@ GET    /api/v1/sessions/{session_id}        # Get session info (auth status only
 DELETE /api/v1/sessions/{session_id}        # End authentication session
 
 # Case Management (Top-Level Resources)
-POST   /api/v1/cases                       # Create new case (auth via X-Session-ID header)
-GET    /api/v1/cases                       # List user's cases (auth via X-Session-ID header)
-GET    /api/v1/cases/{case_id}             # Get specific case (auth via X-Session-ID header)
+POST   /api/v1/cases                       # Create new case
+GET    /api/v1/cases                       # List user's cases
+GET    /api/v1/cases/{case_id}             # Get specific case
 PUT    /api/v1/cases/{case_id}             # Update case metadata
 DELETE /api/v1/cases/{case_id}             # Delete case
 
@@ -363,7 +363,7 @@ GET    /api/v1/cases/{case_id}/uploaded-files            # List the case's files
 GET    /api/v1/cases/{case_id}/uploaded-files/{file_id}  # Get one file's details
 
 # Headers for ALL Case Operations:
-# X-Session-ID: {session_id}  # Required for authentication
+# Authorization: Bearer <token>
 ```
 
 **Key REST Principles**:

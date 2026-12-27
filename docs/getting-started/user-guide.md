@@ -197,9 +197,9 @@ For programmatic access, these are the core endpoints:
 ## 7. What a Turn Returns
 
 Each turn answers in prose in `agent_response`: an analysis, a question back to
-you, a request for more data, or a proposed solution. `suggested_actions` holds
-the replies you can pick from, when there are any, and `case_state` the case's
-state after the turn.
+you, a request for more data, or a proposed solution. `suggested_actions` lists
+what you can do next, when there is something: pick a reply, run a command, or
+send the data it names. `case_state` is the case's state after the turn.
 
 ## 8. Advanced Features
 
@@ -296,10 +296,10 @@ curl http://localhost:8090/health/dependencies
 
 ## 11. Next Steps
 
-- **[API Documentation](../api/README.md)** - Complete API reference
+- **[API Documentation](../reference/api/README.md)** - Complete API reference
 - **[Architecture Overview](../architecture/architecture-overview.md)** - System design
 - **[Contributing Guidelines](../CONTRIBUTING.md)** - Contributing to FaultMaven
-- **[Security Guide](../security/)** - Security and privacy features
+- **[Security Guide](../operations/security/README.md)** - Security and privacy features
 
 ## 12. Support
 

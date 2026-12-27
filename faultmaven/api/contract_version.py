@@ -165,8 +165,8 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
   answered 410.
 A case's files are read at `GET /cases/{case_id}/uploaded-files` and
 `/uploaded-files/{file_id}`; a question or a file is sent as a turn, `POST
-/cases/{case_id}/turns`. No route deletes one file from a case. No first-party
-client calls any of the five.""",
+/cases/{case_id}/turns`. No route deletes one file from a case. No released
+first-party client calls any of the five.""",
     ),
     ContractChange(
         version="18.5.0",
