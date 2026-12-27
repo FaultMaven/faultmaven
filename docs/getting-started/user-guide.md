@@ -96,29 +96,28 @@ curl -X POST \
 
 ### Step 2: Create a Case
 
-Cases represent specific investigations:
+Cases represent specific investigations. This call and the turns below need the
+bearer token from [Sign In](./quickstart.md#sign-in):
 
 ```bash
 curl -X POST \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -H "X-Session-ID: <your-session-id>" \
   -d '{
     "title": "API latency spike investigation",
-    "description": "Users reporting slow API responses",
-    "severity": "high"
+    "description": "Users reporting slow API responses"
   }' \
   http://localhost:8090/api/v1/cases
 
 # Response includes:
 # - case_id: Your case identifier
-# - state: Case state (e.g. investigating)
+# - state: Case state (a new case is in inquiry)
 ```
 
 ### Step 3: Upload Data (Optional)
 
-A question, a file, or both together is one turn. Turns need the bearer token
-from [Sign In](./quickstart.md#sign-in). Upload a log, metrics, or configuration
-file, one per turn:
+A question, a file, or both together is one turn. Upload a log, metrics, or
+configuration file, one per turn:
 
 ```bash
 curl -X POST \
@@ -195,17 +194,12 @@ For programmatic access, these are the core endpoints:
 - `GET /api/v1/knowledge/documents` - List your documents
 - `POST /api/v1/knowledge/search` - Search knowledge base
 
-## 7. Response Types
+## 7. What a Turn Returns
 
-FaultMaven uses 7 intelligent response types based on investigation context:
-
-1. **ANSWER** - Direct answer to your question
-2. **PLAN_PROPOSAL** - Investigation plan suggestion
-3. **CLARIFICATION_REQUEST** - Needs more information
-4. **CONFIRMATION_REQUEST** - Requests approval for actions
-5. **SOLUTION_READY** - Proposed solution ready
-6. **NEEDS_MORE_DATA** - Requires additional data from you
-7. **ESCALATION_REQUIRED** - Issue requires human escalation
+Each turn answers in prose in `agent_response`: an analysis, a question back to
+you, a request for more data, or a proposed solution. `suggested_actions` holds
+the replies you can pick from, when there are any, and `case_state` the case's
+state after the turn.
 
 ## 8. Advanced Features
 
@@ -219,15 +213,11 @@ FaultMaven uses 7 intelligent response types based on investigation context:
 - AI automatically searches relevant docs during investigations
 - Private, scoped to your user account
 
-### Investigation Phases
-FaultMaven guides you through 7 structured phases:
-0. **Intake** - Problem understanding
-1. **Blast Radius** - Impact assessment
-2. **Timeline** - Event reconstruction
-3. **Hypothesis** - Root cause theories
-4. **Validation** - Testing hypotheses
-5. **Solution** - Fix proposal
-6. **Documentation** - Post-mortem
+### Case Lifecycle
+A case starts in **inquiry**, where the problem is stated and confirmed, and
+moves to **investigating**, where causes are tested and a solution is proposed.
+It ends **resolved** or **closed**. See
+[investigation-lifecycle-logic.md](../architecture/investigation-engine/investigation-lifecycle-logic.md).
 
 ## 9. Configuration
 
