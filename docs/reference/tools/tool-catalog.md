@@ -33,9 +33,6 @@ Phase 5: "Show documented solutions for OOM kills"
 **Configuration**:
 ```env
 CHROMADB_URL=http://chromadb.faultmaven.local:30080
-EMBEDDING_MODEL=BAAI/bge-m3
-MAX_SEARCH_RESULTS=10
-SIMILARITY_THRESHOLD=0.7
 ```
 
 **See**: [Knowledge Base Tool Documentation](./implemented/knowledge-base-tool.md)
@@ -87,7 +84,6 @@ TAVILY_API_KEY=tvly-xxx
 WEB_SEARCH_API_KEY=your_google_api_key
 WEB_SEARCH_ENGINE_ID=your_search_engine_id
 WEB_SEARCH_API_ENDPOINT=https://www.googleapis.com/customsearch/v1
-WEB_SEARCH_MAX_RESULTS=3
 ```
 
 **Safety Features**:
@@ -212,12 +208,6 @@ When any search mode returns 0 results, vocabulary extraction runs on the file c
 - Known patterns: HTTP errors, exception names, host:port, IPs, file paths
 - Frequent tokens: statistical analysis of token frequency (2-10 occurrences)
 - Suggestion string with top 10 discovered terms
-
-**Configuration**:
-```env
-SEARCH_FILE_MAX_RESULTS=10
-SEARCH_FILE_CONTEXT_LINES=20
-```
 
 **Performance**:
 - Keyword/regex search: <2s on typical files

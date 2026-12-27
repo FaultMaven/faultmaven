@@ -132,7 +132,7 @@ Settings that require infrastructure changes or have security implications if ch
 | Category | Settings | Why |
 |----------|----------|-----|
 | **IAM** | `AUTH_MODE`, `JWT_SECRET_KEY`, `JWT_PRIVATE_KEY_PATH`, `JWT_PUBLIC_KEY_PATH`, OAuth settings | Determines deployment mode itself. Changing at runtime is dangerous. |
-| **Storage Backends** | `DATABASE_URL`, `DB_BACKEND`, `REDIS_URL`, `CACHE_BACKEND`, `CHROMADB_URL`, `VECTOR_BACKEND`, `STORAGE_BACKEND` | Requires actual infrastructure (PostgreSQL, Redis, S3) to be running. |
+| **Storage Backends** | `DATABASE_URL`, `DB_BACKEND`, `REDIS_URL`, `CACHE_BACKEND`, `CHROMADB_URL`, `VECTOR_STORAGE_TYPE`, `STORAGE_BACKEND` | Requires actual infrastructure (PostgreSQL, Redis, S3) to be running. |
 | **Network/Security** | `CORS_ALLOW_ORIGINS`, `CORS_ALLOW_CREDENTIALS` | Security-critical. Wrong CORS config could expose the API. |
 | **PII** | `SANITIZE_PII` | Enabling/disabling mid-session could leak previously-protected data. Requires deliberate restart. |
 | **Provider Base URLs** | `OPENAI_API_BASE`, `ANTHROPIC_API_BASE`, etc. | Rarely changed. Incorrect values break providers silently. |

@@ -516,8 +516,8 @@ Once added to the schema, users can immediately use the new provider:
 ```env
 # Together AI Configuration
 TOGETHER_API_KEY="your-together-api-key"
-TOGETHER_MODEL="meta-llama/Llama-2-70b-chat-hf"
 CHAT_PROVIDER="together"  # Set as primary
+CHAT_MODEL="meta-llama/Llama-2-70b-chat-hf"
 
 # Multiple providers for fallback
 FIREWORKS_API_KEY="fw_backup_key"  # Automatic fallback

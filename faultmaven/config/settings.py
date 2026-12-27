@@ -3718,8 +3718,9 @@ class FaultMavenSettings(BaseSettings):
             # GET /admin/config/status reports what was actually built.
             "storage": {"vector": self.database.vector_storage_type},
             "llm_provider": self.llm.chat_provider.value,
-            # ``protection_enabled`` here is PII redaction (ProtectionSettings
-            # in config/settings.py), not the request-path protections. Rate
+            # ``protection_enabled`` here is ProtectionSettings' Presidio switch,
+            # not PII redaction for a model (``sanitize_pii``) and not the
+            # request-path protections. Rate
             # limiting is absent on purpose: no setting governs it, so a
             # settings summary has nothing truthful to say about it. Ask
             # GET /admin/config/status, which reads the middleware stack.

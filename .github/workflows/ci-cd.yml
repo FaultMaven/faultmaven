@@ -330,9 +330,10 @@ jobs:
         # (text_sha256 / pair_sha256 / vectors_sha256, #1286).
         run: python scripts/check_kb_pack.py
 
-      - name: .env.example matches settings.py defaults
+      - name: .env.example and the documents match settings.py
         # The documented standalone defaults in .env.example must mirror the
         # settings.py Field defaults (single source of truth); fail on drift.
+        # The settings a document names must be ones the code reads (#3583).
         run: python scripts/check_env_example_sync.py
 
   # ============================================================================

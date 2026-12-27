@@ -97,58 +97,18 @@ if history_tokens > budget:
     conversation_history = truncate_history(conversation_history, budget)
 ```
 
-### Real-World Example: Intelligent Query Processor
-
-```python
-from faultmaven.utils.token_estimation import estimate_prompt_tokens
-from faultmaven.prompts import get_tiered_prompt
-
-# Build prompt components
-system_prompt = get_tiered_prompt(response_type, complexity)
-user_message = sanitized_query
-conversation_history = format_conversation_history(messages)
-
-# Estimate total tokens
-token_breakdown = estimate_prompt_tokens(
-    system_prompt=system_prompt,
-    user_message=user_message,
-    conversation_history=conversation_history,
-    provider="fireworks"
-)
-
-# Log for monitoring
-logger.info(
-    f"Prompt token usage: {token_breakdown['total']} tokens "
-    f"(system={token_breakdown['system']}, "
-    f"user={token_breakdown['user']}, "
-    f"history={token_breakdown['history']})"
-)
-
-# Track in metrics
-self.token_tracker.record_usage(
-    prompt_tokens=token_breakdown['total'],
-    response_type=response_type.value,
-    complexity=complexity,
-    breakdown=token_breakdown
-)
-```
-
 ## For Admins: Configuration and Monitoring
 
 ### Token Budget Configuration
 
-Set token budgets in `.env`:
+Set token budgets in `.env` (defaults shown):
 
 ```bash
-# Maximum tokens for conversation history
-MAX_CONVERSATION_TOKENS=4000
+# Target for the whole assembled prompt; a smaller model window lowers it
+PROMPT_TARGET_TOKENS=32000
 
-# Total context budget (system + user + history)
-CONTEXT_TOKEN_BUDGET=4000
-
-# Component limits
-SYSTEM_PROMPT_MAX_TOKENS=500
-PATTERN_TEMPLATE_MAX_TOKENS=300
+# Cap on the conversation-history section
+PROMPT_CONVERSATION_HISTORY_MAX_TOKENS=8000
 ```
 
 ### Monitoring Token Usage
@@ -209,26 +169,7 @@ Track these metrics in your observability platform:
 
 ### Cost Optimization Strategies
 
-#### 1. Tiered Prompts (81% Reduction Achieved)
-
-System automatically uses minimal prompts for simple queries:
-
-```python
-# ANSWER responses: 30 tokens (minimal prompt)
-# Simple troubleshooting: 90 tokens (brief prompt)
-# Complex troubleshooting: 210 tokens (standard prompt)
-```
-
-#### 2. Pattern Templates (87% Reduction Achieved)
-
-Compact pattern directives replace verbose examples:
-
-```python
-# Old: ~1,500 tokens per example
-# New: ~200 tokens per pattern
-```
-
-#### 3. Same-Provider Optimization
+#### 1. Same-Provider Optimization
 
 Skip redundant LLM classification when same provider handles both tasks:
 
@@ -240,7 +181,7 @@ CLASSIFIER_PROVIDER=fireworks  # or just use local classification
 
 Savings: **1 LLM call per query** (classification call eliminated)
 
-#### 4. Conversation History Truncation
+#### 2. Conversation History Truncation
 
 Implement smart truncation when history exceeds budget:
 
@@ -330,25 +271,14 @@ logger.info(f"Token breakdown: {token_breakdown}")
 
 # Look for:
 # - Large conversation_history tokens → implement truncation
-# - Large system_prompt tokens → verify tiered prompts are enabled
-# - Pattern templates being added → check if needed for simple queries
 ```
 
-**Solutions**:
+**Solution**: Reduce conversation history
 
-1. **Reduce conversation history**:
-   ```bash
-   # In .env
-   MAX_CONVERSATION_TOKENS=2000  # Reduce from 4000
-   ```
-
-2. **Enable tiered prompts** (if disabled):
-   ```bash
-   ENABLE_TIERED_PROMPTS=true
-   ```
-
-3. **Disable pattern templates for simple queries** (already implemented):
-   - Pattern templates skip ANSWER response type automatically
+```bash
+# In .env
+PROMPT_CONVERSATION_HISTORY_MAX_TOKENS=4000  # Reduce from 8000
+```
 
 ### Problem: Hitting Context Limits
 
@@ -458,14 +388,8 @@ CHAT_PROVIDER=fireworks        # openai, anthropic, fireworks, local, cohere
 CHAT_MODEL=accounts/fireworks/models/llama-v3p1-405b-instruct
 
 # Token Budgets
-MAX_CONVERSATION_TOKENS=4000
-CONTEXT_TOKEN_BUDGET=4000
-SYSTEM_PROMPT_MAX_TOKENS=500
-PATTERN_TEMPLATE_MAX_TOKENS=300
-
-# Feature Flags
-ENABLE_TIERED_PROMPTS=true     # Use minimal prompts for simple queries
-ENABLE_PATTERN_TEMPLATES=true  # Use compact pattern templates
+PROMPT_TARGET_TOKENS=32000
+PROMPT_CONVERSATION_HISTORY_MAX_TOKENS=8000
 ```
 
 ### Code Configuration

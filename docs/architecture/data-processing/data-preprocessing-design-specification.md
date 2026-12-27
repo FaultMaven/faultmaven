@@ -1118,9 +1118,7 @@ See also [Evidence Failure Modes](./evidence-failure-modes.md) for adjacent fail
 ```bash
 # Tier 4: Vectorization (on-demand)
 VECTORIZATION_MIN_SIZE_BYTES=50000       # Skip files smaller than this
-VECTORIZATION_MAX_SIZE_BYTES=50000000    # Skip files larger than this
 VECTORIZATION_REACTIVE_TIMEOUT_SECONDS=180  # Reactive bound (proactive: embed guard only)
-CHROMADB_COLLECTION_PREFIX=case_
 
 # Chunking (read at startup via faultmaven/config/settings.py)
 VECTOR_CHUNK_SIZE_TOKENS=500             # At least 16: no one character (at most 4 tokens) exceeds it
@@ -1506,32 +1504,6 @@ These items are out of scope for the initial v4.0 implementation but are documen
 # FILE INGESTION & VALIDATION (Tier 0)
 # ============================================================
 MAX_UPLOAD_SIZE_MB=10
-ALLOWED_MIME_TYPES=text/plain,text/csv,application/json,application/yaml,image/png,image/jpeg
-BLOCKED_EXTENSIONS=.exe,.dll,.zip,.bin
-CLASSIFICATION_SAMPLE_SIZE=5000
-
-# ============================================================
-# TIER 0+1: STRUCTURAL INDEXING
-# ============================================================
-
-# Log Structural Index
-LOG_CONTEXT_LINES=200
-LOG_TAIL_EXTRACTION_LINES=500
-LOG_CLUSTER_GAP=50
-LOG_BURST_THRESHOLD=10
-LOGS_SEVERITY_FATAL=100
-LOGS_SEVERITY_CRITICAL=90
-LOGS_SEVERITY_ERROR=50
-LOGS_SEVERITY_WARN=10
-
-# Metrics Statistical Profile
-METRICS_ANOMALY_Z_SCORE_THRESHOLD=3.0
-
-# ============================================================
-# TIER 2: MECHANICAL SEARCH
-# ============================================================
-SEARCH_FILE_MAX_RESULTS=10
-SEARCH_FILE_CONTEXT_LINES=20
 
 # ============================================================
 # TIER 3: DEEP LLM ANALYSIS
@@ -1543,28 +1515,21 @@ DEEP_ANALYSIS_MAX_TOKENS=2000        # 256–16000; deep-analysis LLM response c
 # VECTORIZATION (proactive primary, reactive fallback)
 # ============================================================
 VECTORIZATION_MIN_SIZE_BYTES=50000        # Min file size for auto-vectorization eligibility
-VECTORIZATION_MAX_SIZE_BYTES=50000000     # 50MB hard cap (not configurable)
 VECTORIZATION_REACTIVE_TIMEOUT_SECONDS=180 # 30–600; bound on synchronous reactive vectorize inside the DA tool loop, plus the encode worker's 30 s load (#2905). Proactive vectorize has no bound of its own; the embedding guard bounds its encode (#2055).
-CHROMADB_COLLECTION_PREFIX=case_
 VECTOR_CHUNK_SIZE_TOKENS=500
 VECTOR_CHUNK_OVERLAP_TOKENS=50
 
 # ============================================================
 # RAW FILE STORAGE
 # ============================================================
-STORAGE_BACKEND=local               # local | s3
-S3_BUCKET_EVIDENCE=faultmaven-evidence
+STORAGE_BACKEND=filesystem          # filesystem | s3
+S3_BUCKET_NAME=faultmaven-evidence  # needed with s3; no default
 S3_REGION=us-east-1
 
 # ============================================================
 # SANITIZATION
 # ============================================================
-SANITIZE_PII=true
-PII_REDACT_EMAILS=true
-PII_REDACT_PHONE_NUMBERS=true
-PII_REDACT_IP_ADDRESSES=false
-PII_REDACT_API_KEYS=true
-PII_REDACT_PASSWORDS=true
+SANITIZE_PII=false
 ```
 
 ---

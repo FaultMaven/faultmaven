@@ -6,15 +6,14 @@ FaultMaven provides case-scoped PII redaction that protects sensitive data when 
 
 ## Configuration
 
-Two settings control PII redaction:
+`SANITIZE_PII` decides whether what is sent to a model is redacted:
 
 ```bash
 # .env
-PROTECTION_ENABLED=true  # Master toggle for protection features (default: false)
-SANITIZE_PII=true        # Enable PII redaction (default: false)
+SANITIZE_PII=true        # default: false
 ```
 
-Both must be enabled for full PII protection. When `SANITIZE_PII=true`:
+When `SANITIZE_PII=true`:
 
 - All prompts are redacted before LLM calls
 - Tool results (search_file, deep_analysis) are redacted before returning to the LLM
@@ -22,13 +21,15 @@ Both must be enabled for full PII protection. When `SANITIZE_PII=true`:
 - User-facing responses have placeholders reversed back to original values
 - The same PII value gets the same placeholder across all files in a case
 
-When both are `false` (default): no redaction at any layer, and **Presidio health checks are skipped at startup** — no connection attempts to external Presidio services.
+`PROTECTION_ENABLED` (default: `false`) does not turn this redaction on. Some text is sanitized whatever either setting says: case titles, knowledge item titles and knowledge base search queries. Secrets in it are always hidden; `PROTECTION_ENABLED=true` makes those calls use Presidio too, as `SANITIZE_PII=true` does.
+
+When both are `false` (default), Presidio is not used and its health checks are skipped at startup.
 
 ### Deployment Modes
 
 | Deployment | PROTECTION_ENABLED | SANITIZE_PII | Presidio | Behavior |
 | --- | --- | --- | --- | --- |
-| Local / Community | false (default) | false (default) | Not needed | Presidio health checks skipped, secrets-only fallback available |
+| Local / Community | false (default) | false (default) | Not needed | Text sent to a model is not redacted |
 | Cloud / Enterprise | true | true | Required | Full Presidio NLP detection + the secret finder |
 | Self-hosted with local LLM | false | false | Not needed | Data never leaves the network, no redaction needed |
 
@@ -126,7 +127,6 @@ To re-enable any of these, add them to `ENTITIES_TO_PROTECT` in your `.env`.
 
 ```bash
 # Best for: Multi-tenant SaaS with external LLM providers
-PROTECTION_ENABLED=true
 SANITIZE_PII=true
 ```
 
@@ -136,7 +136,7 @@ The LLM sees `<IP_ADDRESS_1>` instead of `192.168.1.100`. The user sees `192.168
 
 ```bash
 # Best for: Enterprise on-prem — data never leaves the network
-LLM_PROVIDER=local
+CHAT_PROVIDER=local
 LOCAL_LLM_URL=http://localhost:11434
 # No redaction needed — data stays local
 ```
@@ -167,7 +167,7 @@ After expiry, a new registry starts and placeholders may renumber. This only aff
 
 ### Presidio Services
 
-Presidio NLP-based detection requires running Presidio Analyzer and Anonymizer services. These are only needed when protection is enabled — when both `PROTECTION_ENABLED` and `SANITIZE_PII` are `false` (the default), Presidio health checks are skipped entirely at startup and no connection attempts are made.
+Presidio NLP-based detection requires running Presidio Analyzer and Anonymizer services. They are used when `SANITIZE_PII` or `PROTECTION_ENABLED` is `true`.
 
 ```bash
 # K8s Ingress-based (cloud deployment)
@@ -179,11 +179,13 @@ PRESIDIO_ANALYZER_URL=http://presidio-analyzer.faultmaven.svc.cluster.local:3000
 PRESIDIO_ANONYMIZER_URL=http://presidio-anonymizer.faultmaven.svc.cluster.local:3001
 ```
 
-Without Presidio, only the in-process secret finder runs. Presidio adds NLP-based entity detection for the configured entity types.
+The API checks for the analyzer once, when it starts. If it does not answer then, only the in-process secret finder runs until the API is restarted. Presidio adds NLP-based entity detection for the configured entity types.
 
 ## Verification
 
-Check logs for redaction status at startup:
+`GET /api/v1/admin/config/status` reports the value of `SANITIZE_PII` as `pii_redaction_enabled`. It does not say whether Presidio answered.
+
+The startup logs do:
 
 ```text
 # When protection is disabled (default / local deployment):
@@ -195,16 +197,6 @@ Skipping Presidio health checks (protection disabled)
 # When protection is enabled but Presidio is unreachable:
 ⚠️ Limited Presidio connectivity - Analyzer: False, Anonymizer: False
 📝 Falling back to secrets-only sanitization
-```
-
-During investigation turns:
-
-```text
-# When SANITIZE_PII=true:
-🔒 LLM Router: Applying PII sanitization
-
-# When SANITIZE_PII=false (default):
-🔓 LLM Router: Skipping PII sanitization
 ```
 
 ## Troubleshooting

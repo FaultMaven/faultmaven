@@ -1033,12 +1033,11 @@ class PerformanceTracker:
     """Optimized performance tracking."""
 
     def __init__(self):
-        # Pre-compile performance thresholds
+        # Seconds; constants, no setting changes them
         self.thresholds = {
-            'api': float(os.getenv('LOG_PERF_THRESHOLD_API', '0.1')),
-            'service': float(os.getenv('LOG_PERF_THRESHOLD_SERVICE', '0.5')),
-            'core': float(os.getenv('LOG_PERF_THRESHOLD_CORE', '0.3')),
-            'infrastructure': float(os.getenv('LOG_PERF_THRESHOLD_INFRASTRUCTURE', '1.0'))
+            'service': 0.5,
+            'core': 0.3,
+            'infrastructure': 1.0,
         }
 
         # Use deque for efficient insertion/removal

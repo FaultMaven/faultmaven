@@ -310,12 +310,10 @@ The refusal names each credential's type and lines, never its text, and says to 
 
 ## Configuration
 
-Two settings control whether redaction is active:
+- `SANITIZE_PII=true/false` (default: `false`) — whether text is redacted before LLM calls
+- `PROTECTION_ENABLED=true/false` (default: `false`) — does not turn redaction before LLM calls on; it makes the sanitize calls outside that path use Presidio
 
-- `PROTECTION_ENABLED=true/false` (default: `false`) — master toggle for protection features
-- `SANITIZE_PII=true/false` (default: `false`) — controls PII redaction before LLM calls
-
-Both must be enabled for full PII protection. When both are `false` (the default for standalone, self-hosted deployments), Presidio health checks are skipped entirely at startup — no connection attempts are made to Presidio services.
+When both are `false`, Presidio is not used and its health checks are skipped at startup.
 
 Additional settings for detection tuning:
 
