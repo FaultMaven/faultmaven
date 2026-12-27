@@ -431,6 +431,7 @@ class TestSharingSurfacesAgree:
         case = MagicMock()
         case.case_id = "case_1"
         case.user_id = "u1"
+        case.deleting_since = None
         # ``share_case_with_team`` copies both onto the share row: the
         # enterprise is the isolation key (ADR-017 D1), the organization is
         # billing attribution (D2). Both are stated so the fixture says which
