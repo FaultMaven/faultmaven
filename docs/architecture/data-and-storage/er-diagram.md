@@ -1,12 +1,12 @@
 # FaultMaven Database ER Diagram
 
-> **Auto-generated** from SQLAlchemy models on 2026-11-01 04:06 UTC.
+> **Auto-generated** from SQLAlchemy models on 2026-12-27 08:15 UTC.
 > Do not edit manually — run `python scripts/generate_er_diagram.py --update` to regenerate.
 > Render with any Mermaid-compatible viewer (GitHub, VS Code, Mermaid Live Editor).
 
 ## Summary
 
-**43 tables** in the schema.
+**44 tables** in the schema.
 
 | Table | Columns | Primary Key | Foreign Keys |
 |-------|---------|-------------|--------------|
@@ -14,13 +14,14 @@
 | `case_entities` | 9 | `case_id, entity_type, entity_value, evidence_id` | cases, enterprises, evidence, organizations |
 | `case_messages` | 11 | `message_id` | cases, enterprises, organizations |
 | `case_tags` | 6 | `tag_id` | cases, enterprises, organizations |
-| `cases` | 28 | `case_id` | enterprises, organizations, users |
+| `cases` | 29 | `case_id` | enterprises, organizations, users |
 | `causal_edges` | 10 | `edge_id` | cases, causal_nodes, enterprises, organizations |
 | `causal_node_evidence` | 9 | `node_id, evidence_id` | causal_nodes, enterprises, evidence, organizations |
 | `causal_nodes` | 22 | `node_id` | cases, enterprises, organizations |
 | `config_overrides` | 6 | `key` | users |
 | `conversion_drafts` | 23 | `id` | conversion_jobs, enterprises, knowledge_items, organizations, users |
 | `conversion_jobs` | 15 | `id` | cases, enterprises, organizations, uploaded_files, users |
+| `deletion_records` | 8 | `record_id` | — |
 | `enterprises` | 12 | `enterprise_id` | — |
 | `evidence` | 25 | `evidence_id` | cases, enterprises, organizations, uploaded_files |
 | `evidence_need_fulfillment` | 6 | `need_id, evidence_id` | enterprises, evidence, evidence_needs, organizations |
@@ -28,7 +29,7 @@
 | `hypotheses` | 26 | `hypothesis_id` | cases, causal_nodes, enterprises, organizations, users |
 | `hypothesis_evidence` | 9 | `hypothesis_id, evidence_id` | enterprises, evidence, hypotheses, organizations, users |
 | `kb_request_receipts` | 10 | `enterprise_id, author_id, route, idempotency_key` | conversion_jobs, enterprises, knowledge_items |
-| `knowledge_items` | 30 | `item_id` | enterprises, organizations, users |
+| `knowledge_items` | 31 | `item_id` | enterprises, organizations, users |
 | `llm_turn_spend` | 17 | `enterprise_id, case_id, turn_number` | cases, enterprises |
 | `llm_usage_daily` | 15 | `enterprise_id, usage_date, billing_subject_kind, billing_subject_id, actor_user_id, provider, model, outcome` | enterprises |
 | `oauth_authorization_codes` | 8 | `code` | users |
@@ -108,6 +109,7 @@ erDiagram
         VARCHAR organization_id FK
         VARCHAR user_id FK
         VARCHAR driver_id FK
+        DATETIME deleting_since
         VARCHAR title
         TEXT description
         VARCHAR state
@@ -228,6 +230,16 @@ erDiagram
         JSON warnings
         DATETIME created_at
         DATETIME completed_at
+    }
+    deletion_records {
+        VARCHAR record_id PK
+        VARCHAR subject_kind
+        VARCHAR subject_id
+        VARCHAR enterprise_id
+        VARCHAR attempt_id
+        VARCHAR state
+        TEXT ids
+        DATETIME created_at
     }
     enterprises {
         VARCHAR enterprise_id PK
@@ -376,6 +388,7 @@ erDiagram
         BOOLEAN is_published
         BOOLEAN ingest_complete
         VARCHAR vector_generation
+        DATETIME deleting_since
         TEXT metadata
         DATETIME created_at
         DATETIME updated_at

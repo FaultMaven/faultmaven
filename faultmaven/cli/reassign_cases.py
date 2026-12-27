@@ -230,7 +230,8 @@ async def _resolve_user(user_store, identifier: str):
 
 
 async def _swept_case_ids(enterprise_id: str, from_user_id: str) -> set[str]:
-    """Every case id in this enterprise currently owned by ``from_user_id``.
+    """Every case id in this enterprise currently owned by ``from_user_id``,
+    leaving out a case being deleted, whose row takes no write.
 
     ``enterprise_id`` is in the predicate as well as bound into the RLS scope.
     Redundant against ``faultmaven_app`` — the policy already restricts it — but
@@ -246,7 +247,8 @@ async def _swept_case_ids(enterprise_id: str, from_user_id: str) -> set[str]:
         result = await session.execute(
             text(
                 "SELECT case_id FROM cases "
-                "WHERE user_id = :from_user_id AND enterprise_id = :enterprise_id"
+                "WHERE user_id = :from_user_id AND enterprise_id = :enterprise_id "
+                "AND deleting_since IS NULL"
             ),
             {"from_user_id": from_user_id, "enterprise_id": enterprise_id},
         )

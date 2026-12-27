@@ -487,6 +487,8 @@ async def test_rls_enabled_and_policy_present(superuser_engine):
             "turn_receipts",
             # the KB request receipt, revision 024 (#2433)
             "kb_request_receipts",
+            # what a delete reached, revision 027 (#3566)
+            "deletion_records",
             # no enterprise_id of its own: one hop through teams
             "team_members",
         ):

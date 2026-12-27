@@ -28,6 +28,7 @@ from faultmaven.core.investigation.suggestion_liveness import (
 from faultmaven.core.investigation.turn_uploads import report_turn_uploads
 from faultmaven.core.preprocessing.models import unified_data_type_of
 from faultmaven.exceptions import (
+    CaseBeingDeletedError,
     CaseNotDriverError,
     ConflictError,
     NotFoundError,
@@ -684,6 +685,8 @@ class EvidenceReclassifier:
             raise NotFoundError("Case", case.case_id)
         if case.effective_driver_id != user_id:
             raise CaseNotDriverError()
+        if case.deleting_since:
+            raise CaseBeingDeletedError(case.case_id)
 
         evidence_index: Optional[int] = None
         for i, ev in enumerate(case.evidence or []):

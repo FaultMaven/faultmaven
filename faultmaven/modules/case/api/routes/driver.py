@@ -24,7 +24,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Path
 
 from faultmaven.api.v1.auth_dependencies import require_authentication
-from faultmaven.exceptions import CASE_VERSION_CONFLICT
+from faultmaven.exceptions import CASE_DELETE_IN_PROGRESS, CASE_VERSION_CONFLICT
 from faultmaven.models.api_models import (
     CaseDriverCandidate,
     CaseDriverCandidateList,
@@ -99,7 +99,8 @@ async def list_driver_candidates(
             "description": (
                 f"`{CASE_VERSION_CONFLICT}`: the case kept changing; reload "
                 "and retry. A resolved or closed case is NOT refused: its driver "
-                "can still be changed."
+                f"can still be changed. `{CASE_DELETE_IN_PROGRESS}`: the case "
+                "is being deleted; reload it."
             )
         },
         422: {"description": "The target is not a candidate for this case"},

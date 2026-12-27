@@ -6,7 +6,8 @@ This module provides exception handlers for:
 - NotFoundError → 404 Not Found
 - AuthorizationError → 403 Forbidden
 - ValidationException → 422 Unprocessable Entity
-- ConflictError → 409 Conflict
+- ConflictError → 409 Conflict; a ``CaseBeingDeletedError`` also behind a
+  ``ServiceException`` or a route's own 5xx ``HTTPException`` (ADR-022)
 - ServiceError → 500 Internal Server Error
 - ServiceException / LLMException → 402 when billing is declared by type on
   the cause chain; the precise LLM-failure status
@@ -76,6 +77,7 @@ from faultmaven.exceptions import (
     TOKEN_LIMIT,
     TURN_BUDGET_EXHAUSTED,
     AuthorizationError,
+    CaseBeingDeletedError,
     ConflictError,
     DatabaseTimeout,
     DatabaseUnavailable,
@@ -1020,6 +1022,20 @@ async def validation_exception_handler(
     )
 
 
+def _refused_as_being_deleted(exc: BaseException) -> Optional[CaseBeingDeletedError]:
+    """The ``CaseBeingDeletedError`` behind a failure a caller wrapped, or
+    ``None``: a delete marked the case after the write's own check, and the
+    database refused the write (ADR-022). Found here once, for every route that
+    answers an unexpected failure with its own 500; such an ``HTTPException``
+    names what it was handling only as its context."""
+    if isinstance(exc, HTTPException) and exc.__cause__ is None:
+        exc = exc.__context__ or exc
+    return next(
+        (c for c in walk_cause_chain(exc) if isinstance(c, CaseBeingDeletedError)),
+        None,
+    )
+
+
 async def conflict_exception_handler(
     request: Request,
     exc: ConflictError,
@@ -1237,6 +1253,9 @@ def _detail_text(value: Any) -> str:
 
 async def http_exception_handler(request: Request, exc: HTTPException):
     """Custom HTTPException handler to ensure consistent error response format"""
+    if exc.status_code >= 500 and (refused := _refused_as_being_deleted(exc)):
+        return await conflict_exception_handler(request, refused)
+
     detail = exc.detail
 
     # Two dict-detail shapes reach here, and both must yield the human message
@@ -1401,6 +1420,8 @@ async def service_exception_handler(
     """
     if is_database_unavailable(exc):
         return await _database_unavailable_response(request, exc)
+    if refused := _refused_as_being_deleted(exc):
+        return await conflict_exception_handler(request, refused)
     logger.error(
         "Unhandled %s: %s %s",
         exception_log_name(exc),

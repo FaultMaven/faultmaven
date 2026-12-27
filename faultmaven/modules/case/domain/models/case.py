@@ -163,6 +163,14 @@ class Case(BaseModel):
         max_length=36,
     )
 
+    deleting_since: Optional[datetime] = Field(
+        default=None,
+        description=(
+            "When a delete of the case marked it (ADR-022). Read-only here: no "
+            "save writes it, and the database refuses every write once it is set."
+        ),
+    )
+
     enterprise_id: str = Field(
         description=(
             "Enterprise this case is isolated to (ADR-017 D1). The RLS key: "

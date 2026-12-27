@@ -15,6 +15,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from faultmaven.exceptions import CASE_DELETE_IN_PROGRESS
 from faultmaven.models.api import CaseMessagesResponse, Source
 from faultmaven.modules.case.contracts import (
     CLOSURE_REASON_LABELS,
@@ -395,6 +396,24 @@ class CaseOutcomeView(BaseModel):
         )
 
 
+#: The 409 of a write to a case being deleted (ADR-022), for the ``responses``
+#: of every write route on a case or a report that declares no other 409.
+CASE_BEING_DELETED_RESPONSE: dict = {
+    409: {
+        "description": (
+            f"`x-error-code: {CASE_DELETE_IN_PROGRESS}`: the case is being "
+            "deleted. Nothing was written and no retry succeeds; reload the case."
+        ),
+        "headers": {
+            "x-error-code": {
+                "description": "Which refusal.",
+                "schema": {"type": "string", "enum": [CASE_DELETE_IN_PROGRESS]},
+            }
+        },
+    }
+}
+
+
 class CaseDetail(BaseModel):
     """Detailed case information for single case view."""
 
@@ -497,12 +516,13 @@ class CaseDetail(BaseModel):
     deleting: bool = Field(
         default=False,
         description=(
-            "True while a delete of this case runs (#2510). Show the case "
-            "read-only and read it again, backing off from 2 s to at most "
+            "True while this case is marked as being deleted, which no "
+            "request undoes, and while a delete of it runs (#2510). Show the "
+            "case read-only and read it again, backing off from 2 s to at most "
             "every 10 s for at most 60 s, until it is gone (404) or this "
             "clears; then keep it read-only until the next user action reads "
-            "it again. Best-effort both ways: it reports the delete's "
-            "tombstone, which a delete writes before it checks for in-flight "
+            "it again. Unmarked, it is best-effort both ways: it reports the "
+            "delete's tombstone, which a delete writes before it checks for in-flight "
             "work and which lapses 30 s after its last renewal unless removed, "
             "so true can stand for up to 30 s with no delete running, and "
             "false means no delete is known to run. A turn can still meet 409 "

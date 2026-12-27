@@ -31,6 +31,7 @@ from faultmaven.config.idempotency_key import (
     IDEMPOTENCY_REQUEST_IN_PROGRESS,
 )
 from faultmaven.exceptions import (
+    CASE_DELETE_IN_PROGRESS,
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
     AuthorizationError,
@@ -45,7 +46,6 @@ from faultmaven.exceptions import (
     ValidationException,
 )
 from faultmaven.infrastructure.concurrency.inflight import (
-    CASE_DELETE_IN_PROGRESS,
     CASE_DELETE_UNAVAILABLE,
     CASE_WORK_IN_PROGRESS,
     DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS,
@@ -77,6 +77,7 @@ from faultmaven.modules.case.api.routes.dependencies import (
     _di_get_creator_service_channel,
     _di_get_session_service_dependency,
     _is_default_case_title,
+    case_being_deleted_http,
     case_not_driver_http,
     case_not_found_http,
     check_case_service_available,
@@ -831,10 +832,11 @@ async def get_case(
         detail.shared_team_ids = await case_service.get_case_team_ids(case_id)
         # Creator and driver names (ADR-020 D5).
         await case_service.fill_display_names([detail])
-        # A delete of the case runs (#2510): the client reads it again.
-        detail.deleting = await case_service.delete_in_progress(
-            case_id, case.enterprise_id
-        )
+        # Marked as being deleted, or a delete of it runs (#2510): the client
+        # reads it again.
+        detail.deleting = bool(
+            case.deleting_since
+        ) or await case_service.delete_in_progress(case_id, case.enterprise_id)
         return detail
 
     except HTTPException:
@@ -948,7 +950,9 @@ async def get_case_ui(
             "description": (
                 f"`x-error-code: {CASE_TERMINAL}`: the case is resolved or "
                 f"closed and read-only. `{CASE_VERSION_CONFLICT}`: the case "
-                "kept changing; reload and retry. Nothing was written. A "
+                "kept changing; reload and retry. "
+                f"`{CASE_DELETE_IN_PROGRESS}`: the case is being deleted; "
+                "reload it. Nothing was written. A "
                 "description edit that finds the case terminal, or a lost "
                 "race, after the case was read answers the shared conflict "
                 "body (`error`, `detail`, "
@@ -962,7 +966,11 @@ async def get_case_ui(
                     "description": "Which conflict.",
                     "schema": {
                         "type": "string",
-                        "enum": [CASE_TERMINAL, CASE_VERSION_CONFLICT],
+                        "enum": [
+                            CASE_TERMINAL,
+                            CASE_VERSION_CONFLICT,
+                            CASE_DELETE_IN_PROGRESS,
+                        ],
                     },
                 }
             },
@@ -1241,11 +1249,7 @@ async def generate_case_title(
                 (case.enterprise_id, case.case_id),
             )
         except CaseDeleteInProgress:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This case is being deleted. Reload the case.",
-                headers={"x-error-code": CASE_DELETE_IN_PROGRESS},
-            ) from None
+            raise case_being_deleted_http() from None
         try:
             generated_title, title_source, substance_length = (
                 await _generate_and_persist_title(

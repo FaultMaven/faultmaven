@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.0.0
+**Version:** 19.1.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -1719,6 +1719,7 @@ a previous troubleshooting conversation.
 - `200` — Successful Response (`object`)
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
+- `409` — `x-error-code: CASE_DELETE_IN_PROGRESS`: the case is being deleted. Nothing was written and no retry succeeds; reload the case.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -1784,7 +1785,7 @@ may update it (ADR-020 D2): a reader who does not drive it gets 403
 - `200` — Successful Response
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `409` — `x-error-code: CASE_TERMINAL`: the case is resolved or closed and read-only. `CASE_VERSION_CONFLICT`: the case kept changing; reload and retry. Nothing was written. A description edit that finds the case terminal, or a lost race, after the case was read answers the shared conflict body (`error`, `detail`, `status_code`, `resource_type`, `resource_id`, `conflict_reason`: `already_closed` or `concurrent_update`); the turn route's `x-expected-version` and `x-actual-version` are not sent.
+- `409` — `x-error-code: CASE_TERMINAL`: the case is resolved or closed and read-only. `CASE_VERSION_CONFLICT`: the case kept changing; reload and retry. `CASE_DELETE_IN_PROGRESS`: the case is being deleted; reload it. Nothing was written. A description edit that finds the case terminal, or a lost race, after the case was read answers the shared conflict body (`error`, `detail`, `status_code`, `resource_type`, `resource_id`, `conflict_reason`: `already_closed` or `concurrent_update`); the turn route's `x-expected-version` and `x-actual-version` are not sent.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -1915,7 +1916,7 @@ Returns:
 - `200` — Successful Response
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `409` — `x-error-code: CASE_TERMINAL`: the case is already resolved or closed. `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`): the case changed while closing; reload and retry.
+- `409` — `x-error-code: CASE_TERMINAL`: the case is already resolved or closed. `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`): the case changed while closing; reload and retry. `CASE_DELETE_IN_PROGRESS`: the case is being deleted; reload it.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -1945,7 +1946,7 @@ Hand the case's investigation writes to another account (ADR-020 D4). The caller
 - `200` — Successful Response ([`CaseSummary`](#casesummary))
 - `403` — The caller reads the case but neither created nor drives it
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `409` — `CASE_VERSION_CONFLICT`: the case kept changing; reload and retry. A resolved or closed case is NOT refused: its driver can still be changed.
+- `409` — `CASE_VERSION_CONFLICT`: the case kept changing; reload and retry. A resolved or closed case is NOT refused: its driver can still be changed. `CASE_DELETE_IN_PROGRESS`: the case is being deleted; reload it.
 - `422` — The target is not a candidate for this case
 
 ---
@@ -2075,6 +2076,7 @@ Error responses (dispatched by ``api/exception_handlers.py``):
 - `200` — Successful Response
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
+- `409` — `x-error-code: CASE_DELETE_IN_PROGRESS`: the case is being deleted. Nothing was written and no retry succeeds; reload the case.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -2226,6 +2228,7 @@ This endpoint allows regeneration if the original was missing or needs refresh.
 - `200` — Successful Response
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
+- `409` — `x-error-code: CASE_DELETE_IN_PROGRESS`: the case is being deleted. Nothing was written and no retry succeeds; reload the case.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -2288,6 +2291,7 @@ Share a case with a Team (ADR-013 §D4). Creator-only (ADR-020 D2); the Team mus
 
 - `201` — Successful Response
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
+- `409` — `x-error-code: CASE_DELETE_IN_PROGRESS`: the case is being deleted. Nothing was written and no retry succeeds; reload the case.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -2313,6 +2317,7 @@ Remove a case's share to a Team (ADR-013 §D4). Creator-only (ADR-020 D2). If th
 
 - `204` — Successful Response
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`. Without the label: the case is not shared with that team.
+- `409` — `x-error-code: CASE_DELETE_IN_PROGRESS`: the case is being deleted. Nothing was written and no retry succeeds; reload the case.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -3663,6 +3668,7 @@ Generate post-mortem, executive summary, or technical analysis reports using LLM
 
 - `201` — Successful Response ([`ReportGenerationResponse`](#reportgenerationresponse))
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
+- `409` — `x-error-code: CASE_DELETE_IN_PROGRESS`: the case is being deleted. Nothing was written and no retry succeeds; reload the case.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -3712,6 +3718,7 @@ Update report title or content
 
 - `200` — Successful Response ([`ReportResponse`](#reportresponse))
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
+- `409` — `x-error-code: CASE_DELETE_IN_PROGRESS`: the case is being deleted. Nothing was written and no retry succeeds; reload the case.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -3734,6 +3741,7 @@ Permanently delete a report (runbooks cannot be deleted)
 
 - `204` — Successful Response
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
+- `409` — `x-error-code: CASE_DELETE_IN_PROGRESS`: the case is being deleted. Nothing was written and no retry succeeds; reload the case.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -3762,6 +3770,7 @@ Mark case as closed and link final report
 
 - `200` — Successful Response ([`LinkCaseResponse`](#linkcaseresponse))
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
+- `409` — `x-error-code: CASE_DELETE_IN_PROGRESS`: the case is being deleted. Nothing was written and no retry succeeds; reload the case.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -5072,7 +5081,7 @@ Detailed case information for single case view.
 - `creator_display_name` (object, optional)
 - `current_stage` (object, required)
 - `current_turn` (integer, required) — The MESSAGE clock: every persisted exchange advances it, asides included. It is what `Message.turn_number`, evidence `uploaded_at_turn` and the conversation anchors are keyed on, so keep using it to ADDRESS a turn — and prefer `investigation_turn` to DISPLAY one.
-- `deleting` (boolean, optional) — True while a delete of this case runs (#2510). Show the case read-only and read it again, backing off from 2 s to at most every 10 s for at most 60 s, until it is gone (404) or this clears; then keep it read-only until the next user action reads it again. Best-effort both ways: it reports the delete's tombstone, which a delete writes before it checks for in-flight work and which lapses 30 s after its last renewal unless removed, so true can stand for up to 30 s with no delete running, and false means no delete is known to run. A turn can still meet 409 `CASE_DELETE_IN_PROGRESS` or 404. Set on `GET /cases/{case_id}`; false on every other surface that embeds `CaseDetail`.
+- `deleting` (boolean, optional) — True while this case is marked as being deleted, which no request undoes, and while a delete of it runs (#2510). Show the case read-only and read it again, backing off from 2 s to at most every 10 s for at most 60 s, until it is gone (404) or this clears; then keep it read-only until the next user action reads it again. Unmarked, it is best-effort both ways: it reports the delete's tombstone, which a delete writes before it checks for in-flight work and which lapses 30 s after its last renewal unless removed, so true can stand for up to 30 s with no delete running, and false means no delete is known to run. A turn can still meet 409 `CASE_DELETE_IN_PROGRESS` or 404. Set on `GET /cases/{case_id}`; false on every other surface that embeds `CaseDetail`.
 - `description` (string, required)
 - `driver_display_name` (object, optional)
 - `driver_id` (object, optional)

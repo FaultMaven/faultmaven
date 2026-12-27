@@ -12,7 +12,12 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, status
 
 from faultmaven.api.v1.auth_dependencies import require_authentication
-from faultmaven.exceptions import NotFoundError, ValidationException
+from faultmaven.exceptions import (
+    CaseBeingDeletedError,
+    NotFoundError,
+    ValidationException,
+)
+from faultmaven.models.api_models import CASE_BEING_DELETED_RESPONSE
 from faultmaven.models.interfaces_case import ICaseService
 from faultmaven.modules.auth.contracts import UserDTO
 from faultmaven.modules.case.api.routes.dependencies import (
@@ -49,7 +54,7 @@ logger = logging.getLogger(__name__)
     description="Share a case with a Team (ADR-013 §D4). Creator-only (ADR-020 "
     "D2); the Team must "
     "be one the caller belongs to. Idempotent.",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_BEING_DELETED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 async def share_case_with_team(
@@ -76,7 +81,7 @@ async def share_case_with_team(
         raise case_not_found_http() from e
     except ValidationException as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
-    except HTTPException:
+    except (HTTPException, CaseBeingDeletedError):
         raise
     except Exception as e:
         logger.error(
@@ -99,13 +104,14 @@ async def share_case_with_team(
         "case is handed back to its creator first (ADR-020 D3)."
     ),
     responses={
+        **CASE_BEING_DELETED_RESPONSE,
         404: {
             **CASE_NOT_FOUND_RESPONSE[404],
             "description": (
                 CASE_NOT_FOUND_RESPONSE[404]["description"]
                 + " Without the label: the case is not shared with that team."
             ),
-        }
+        },
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -135,7 +141,7 @@ async def unshare_case_from_team(
         raise case_not_found_http() from e
     except ValidationException as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
-    except HTTPException:
+    except (HTTPException, CaseBeingDeletedError):
         raise
     except Exception as e:
         logger.error(

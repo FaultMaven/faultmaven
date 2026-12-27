@@ -90,6 +90,7 @@ def _make_case(**overrides) -> Case:
     defaults = dict(
         user_id="user_alpha",
         driver_id=None,
+        deleting_since=None,
         enterprise_id="ent_alpha",
         organization_id=None,
         title="Clarification round-trip",
@@ -224,6 +225,7 @@ def _pg_row(metadata: dict) -> SimpleNamespace:
         case_id=f"case_{uuid4().hex[:12]}",
         user_id="user_alpha",
         driver_id=None,
+        deleting_since=None,
         enterprise_id="ent_alpha",
         organization_id=None,
         source="copilot",

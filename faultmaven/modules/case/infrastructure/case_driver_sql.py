@@ -27,9 +27,12 @@ _REASSIGN = text(
     "WHERE case_id = :case_id AND version = :expected_version"
 )
 
+# A case being deleted is left out of a release and of the list one is made
+# from: the row takes no write, and must not block what releases it.
 _RELEASE = text(
     "UPDATE cases SET driver_id = NULL, version = version + 1 "
-    "WHERE case_id = :case_id AND driver_id = :driver_id"
+    "WHERE case_id = :case_id AND driver_id = :driver_id "
+    "AND deleting_since IS NULL"
 )
 
 _VERSION = text("SELECT version FROM cases WHERE case_id = :case_id")
@@ -82,7 +85,7 @@ def scoped_outcome(
 
 _DRIVEN_BY = text(
     "SELECT case_id, enterprise_id, user_id, driver_id FROM cases "
-    "WHERE driver_id = :user_id ORDER BY case_id"
+    "WHERE driver_id = :user_id AND deleting_since IS NULL ORDER BY case_id"
 )
 
 _CREATED_BY = text("SELECT count(*) FROM cases WHERE user_id = :user_id")

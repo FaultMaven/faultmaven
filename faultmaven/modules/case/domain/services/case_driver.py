@@ -25,6 +25,7 @@ from typing import Dict, Iterable, List, Optional, Set
 from faultmaven.exceptions import (
     CASE_VERSION_CONFLICT,
     AuthorizationError,
+    CaseBeingDeletedError,
     ConflictError,
     NotFoundError,
     ValidationException,
@@ -208,6 +209,8 @@ class CaseDriverMixin:
             # driver-only writes — text questions, report regeneration and
             # edits — and refusing would freeze them on the last driver.
             case = await self._case_for_driver_governance(case_id, actor_user_id)
+            if case.deleting_since:
+                raise CaseBeingDeletedError(case_id)
             candidates = {c.user_id for c in await self._driver_candidates(case)}
             if target_user_id not in candidates:
                 raise ValidationException(

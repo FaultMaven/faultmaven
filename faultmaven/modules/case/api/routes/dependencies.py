@@ -23,9 +23,11 @@ from faultmaven.api.v1.auth_dependencies import (
 )
 from faultmaven.core.investigation.coverage_trust import RECORDED_CLOCK_ALLOWANCE
 from faultmaven.exceptions import (
+    CASE_DELETE_IN_PROGRESS,
     CASE_NOT_DRIVER,
     CASE_NOT_FOUND,
     CASE_TERMINAL,
+    CaseBeingDeletedError,
     CaseNotDriverError,
     NotFoundError,
 )
@@ -246,6 +248,17 @@ def case_not_driver_http(
     )
 
 
+def case_being_deleted_http() -> HTTPException:
+    """The 409 ``CASE_DELETE_IN_PROGRESS`` of a write to a case being deleted,
+    as an ``HTTPException``, for the reason ``case_not_found_http`` gives."""
+    refused = CaseBeingDeletedError()
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=str(refused),
+        headers={"x-error-code": CASE_DELETE_IN_PROGRESS},
+    )
+
+
 async def resolve_case(
     case_service: ICaseService,
     case_id: str,
@@ -258,7 +271,8 @@ async def resolve_case(
     Through ``CaseService.require_case``, the one lookup behind every case
     route's refusals: 404 ``CASE_NOT_FOUND`` for a case the caller cannot read,
     403 ``CASE_NOT_DRIVER`` for a reader who does not drive it when the route's
-    write is the driver's (``driver_only``). Raised as ``HTTPException`` so a
+    write is the driver's (``driver_only``), and 409 ``CASE_DELETE_IN_PROGRESS``
+    for such a write to a case being deleted. Raised as ``HTTPException`` so a
     route's ``except HTTPException: raise`` lets them through untouched. A
     repository failure propagates as itself, for the route to answer 5xx —
     never a 404 for a case that exists.
@@ -271,6 +285,8 @@ async def resolve_case(
         raise case_not_found_http() from absent
     except CaseNotDriverError as refused:
         raise case_not_driver_http(str(refused)) from refused
+    except CaseBeingDeletedError as refused:
+        raise case_being_deleted_http() from refused
 
 
 async def _di_get_creator_service_channel(

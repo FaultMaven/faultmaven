@@ -448,6 +448,17 @@ SITES = {
             "tests.unit.api.test_admin_config_endpoints", "_serves_the_authorize_leg"
         ),
     ),
+    "marked-case sweep (_routes_naming_a_case)": Site(
+        "tests/integration/api/test_marked_case_routes_3566.py"
+        "::_routes_naming_a_case",
+        lambda: _app("/direct"),
+        _api_canary("/api/v1/canary/{case_id}"),
+        lambda app: ("GET", "/canary/{case_id}")
+        in _call(
+            "tests.integration.api.test_marked_case_routes_3566",
+            "_routes_naming_a_case",
+        )(app),
+    ),
     "session-is-not-identity sweep (_case_routes)": Site(
         "tests/unit/modules/case/api/test_session_is_not_identity.py::_case_routes",
         lambda: None,  # the site builds its own app around the case router

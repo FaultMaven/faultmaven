@@ -16,12 +16,14 @@ from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.api.v1.dependencies import get_case_repository
 from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.exceptions import (
+    CASE_DELETE_IN_PROGRESS,
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
     CircuitBreakerError,
 )
 from faultmaven.infrastructure.knowledge.runbook_kb import RESULTS_UNREADABLE_CODE
 from faultmaven.infrastructure.observability.tracing import trace
+from faultmaven.models.api_models import CASE_BEING_DELETED_RESPONSE
 from faultmaven.models.exceptions import KnowledgeBaseError
 from faultmaven.models.interfaces_case import ICaseService
 from faultmaven.modules.auth.contracts import UserDTO
@@ -238,7 +240,11 @@ async def get_report_recommendations(
 
 @router.post(
     "/{case_id}/reports",
-    responses={**CASE_NOT_DRIVER_RESPONSE, **CASE_NOT_FOUND_RESPONSE},
+    responses={
+        **CASE_NOT_DRIVER_RESPONSE,
+        **CASE_NOT_FOUND_RESPONSE,
+        **CASE_BEING_DELETED_RESPONSE,
+    },
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_generate_case_reports")
@@ -512,14 +518,20 @@ async def download_case_report(
                 f"`x-error-code: {CASE_TERMINAL}`: the case is already "
                 f"resolved or closed. `{CASE_VERSION_CONFLICT}` (with "
                 "`conflict_reason: concurrent_update`): the case changed "
-                "while closing; reload and retry."
+                "while closing; reload and retry. "
+                f"`{CASE_DELETE_IN_PROGRESS}`: the case is being deleted; "
+                "reload it."
             ),
             "headers": {
                 "x-error-code": {
                     "description": "Which conflict.",
                     "schema": {
                         "type": "string",
-                        "enum": [CASE_TERMINAL, CASE_VERSION_CONFLICT],
+                        "enum": [
+                            CASE_TERMINAL,
+                            CASE_VERSION_CONFLICT,
+                            CASE_DELETE_IN_PROGRESS,
+                        ],
                     },
                 }
             },

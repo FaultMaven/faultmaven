@@ -722,7 +722,7 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
         """
         try:
             # Build WHERE clause dynamically
-            where_clauses = []
+            where_clauses = ["deleting_since IS NULL"]
             params = {"limit": limit, "offset": offset}
 
             # owned ∪ shared-to-my-teams (ADR-013 §D4). None when user_id is
@@ -1090,7 +1090,8 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
             # Note: Evidence search removed per Principle 3 (Database Boundaries)
             # Evidence full-text search should be done via IEvidenceQuery if needed
             where_clauses = [
-                "(to_tsvector('english', c.title || ' ' || COALESCE(c.inquiry->>'proposed_problem_statement', '')) @@ plainto_tsquery('english', :query) OR c.case_id ILIKE :case_id_pattern)"
+                "(to_tsvector('english', c.title || ' ' || COALESCE(c.inquiry->>'proposed_problem_statement', '')) @@ plainto_tsquery('english', :query) OR c.case_id ILIKE :case_id_pattern)",
+                "c.deleting_since IS NULL",
             ]
             params = {"query": query, "case_id_pattern": f"%{query}%", "limit": limit}
 

@@ -159,6 +159,8 @@ MUST_BE_EMPTY = frozenset(
         # KB request receipts (#2433): deleted with their knowledge item or
         # conversion job, so a surviving row means one survived too.
         "kb_request_receipts",
+        # What each delete of a case or knowledge item reached (#3566).
+        "deletion_records",
         # Identity / tenancy. ``sso_org_mappings`` and
         # ``sso_personal_enterprises`` are deliberately untenanted (the callback
         # that reads them is unauthenticated, so no tenant is bound yet — #869,

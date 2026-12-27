@@ -1141,7 +1141,7 @@ class InMemoryCaseRepository(CaseRepository):
     ) -> bool:
         """Hand the case back to its creator iff ``driver_id`` drives it."""
         case = self._cases.get(case_id)
-        if case is None or case.driver_id != driver_id:
+        if case is None or case.driver_id != driver_id or case.deleting_since:
             return False
         self._store_driver(case, None)
         self.driver_changes.append(change)
@@ -1157,7 +1157,7 @@ class InMemoryCaseRepository(CaseRepository):
                 driver_id=case.driver_id,
             )
             for case in sorted(self._cases.values(), key=lambda c: c.case_id)
-            if case.driver_id and case.driver_id == user_id
+            if case.driver_id and case.driver_id == user_id and not case.deleting_since
         ]
 
     async def count_cases_created_by(self, user_id: str) -> int:
@@ -1205,7 +1205,7 @@ class InMemoryCaseRepository(CaseRepository):
     ) -> tuple[List[Case], int]:
         """List cases with filters."""
         # Filter cases
-        filtered = list(self._cases.values())
+        filtered = [c for c in self._cases.values() if not c.deleting_since]
 
         if user_id:
             # owned ∪ shared-to-my-teams (ADR-013 §D4). Empty shared set leaves
@@ -1416,6 +1416,8 @@ class InMemoryCaseRepository(CaseRepository):
         # Filter cases
         filtered = []
         for case in self._cases.values():
+            if case.deleting_since:
+                continue
             # Search in title and description
             if (
                 query_lower in case.title.lower()
