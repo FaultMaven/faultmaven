@@ -547,8 +547,8 @@ _TURN_RESPONSES: Dict[int | str, Dict[str, Any]] = {
             f"`{CASE_TERMINAL}` (the case is resolved or closed and refuses "
             "new data, a status change or a file reclassification; a "
             "text-only question is still answered); "
-            f"`{CASE_DELETE_IN_PROGRESS}` (a delete of the case is "
-            "running; nothing of the turn committed: reload the case, and while it "
+            f"`{CASE_DELETE_IN_PROGRESS}` (the case is being deleted; "
+            "nothing of the turn committed: reload the case, and while it "
             "reads `deleting: true` show it read-only and read it again until "
             "it is gone (404) or `deleting` clears)."
         ),
@@ -787,12 +787,13 @@ async def submit_turn(
     `TURN_OUTCOME_UNKNOWN`. Without a key, every request runs as a new turn.
 
     **A case being deleted.** A turn holds the case's in-flight lease from
-    here to its end, so a delete of the case refuses while it runs; one that
-    starts while a delete runs → **409** `x-error-code:
+    here to its end, so a delete of the case refuses while it runs; one on a
+    case that is being deleted → **409** `x-error-code:
     CASE_DELETE_IN_PROGRESS`, with no `Retry-After`: nothing committed, reload the
     case (#2096). While `GET /cases/{case_id}` reads `deleting: true`, show
     the case read-only and read it again until it is gone (404) or `deleting`
-    clears (#2510).
+    clears (#2510). The other 409s, `CASE_VERSION_CONFLICT`, `CASE_TERMINAL` and
+    `IDEMPOTENCY_REPLAY_UNAVAILABLE`, are described with the 409 response.
 
     **Timing.** `limits.turnResponseBoundSeconds` on
     `GET /api/v1/meta/capabilities` is the NOMINAL bound on this route's answer
@@ -1419,7 +1420,9 @@ async def reclassify_evidence(
       caller, or evidence not in case (``NotFoundError``). Only the case's
       own carries ``CASE_NOT_FOUND`` (#2806).
     - ``409`` — evidence has no backing file (``ConflictError`` with
-      ``conflict_reason="no_backing_file"``).
+      ``conflict_reason="no_backing_file"``, no code), the case is being deleted
+      (``CASE_DELETE_IN_PROGRESS``), or this session sent the same request
+      moments ago (``DUPLICATE_REQUEST``).
     - ``403`` ``CASE_NOT_DRIVER`` — the caller reads the case but does not
       drive it (``CaseNotDriverError``, ADR-020 D2). A driver who can no
       longer read it gets the case's 404.

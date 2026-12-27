@@ -86,7 +86,7 @@ fails three times, is counted and listed, and the run goes on to the next case.
 
 Exit codes
 ----------
-| 0 | every case that needs a record has one, or a dry run that found nothing else |
+| 0 | every case that needs a record has one, but for a case being deleted, or a dry run that found nothing else |
 | 1 | refused (nothing written), or one or more cases failed (the rest written) |
 | 2 | argparse usage error (a bad flag), reserved by argparse |
 | 3 | one or more cases were skipped for work in flight and none failed (the rest written): re-run |

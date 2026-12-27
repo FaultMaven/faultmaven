@@ -545,8 +545,7 @@ async def close_case(
     validator rejects, and then called a service method that didn't exist).
 
     Then marks all latest reports as linked to the closure. Close-first
-    ordering: a refused close (404 unreadable, 403 not the driver, 409 already
-    terminal — mapped by the global exception handlers) must never mark
+    ordering: a refused close (a 404, 403 or 409) must never mark
     reports as closure-linked. The 404 carries ``CASE_NOT_FOUND`` and the
     403 ``CASE_NOT_DRIVER`` (#2806).
 

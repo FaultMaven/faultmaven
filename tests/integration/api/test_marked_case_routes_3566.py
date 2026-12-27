@@ -7,6 +7,7 @@ refuse a marked case fails here. They are driven in the world of
 drives it; ``test_deletion_mark_triggers.py`` holds the databases' refusals.
 """
 
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -200,14 +201,17 @@ def test_a_declared_409_lists_the_codes_the_middleware_answers_with():
             conflict = operation["responses"].get("409", {})
             headers = conflict.get("headers", {})
             codes = headers.get("x-error-code", {}).get("schema", {}).get("enum", [])
-            if CASE_DELETE_IN_PROGRESS not in codes or (
-                method == "post" and policy.templated(path).never_replayed
-            ):
+            # By its text too: a 409 that says so without a list must have one.
+            published = json.dumps(conflict)
+            if not (
+                CASE_DELETE_IN_PROGRESS in published or "being deleted" in published
+            ) or (method == "post" and policy.templated(path).never_replayed):
                 continue
             expected = {"DUPLICATE_REQUEST"}
             if method == "post":
                 expected |= {"IDEMPOTENCY_KEY_REUSE", "IDEMPOTENCY_REQUEST_IN_PROGRESS"}
             assert expected <= set(codes), (method, path)
+            assert all(code in conflict["description"] for code in codes), path
             assert "Retry-After" in headers, (method, path)
             checked.setdefault(method, []).append((path, conflict["description"]))
 

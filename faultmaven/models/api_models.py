@@ -425,8 +425,9 @@ _CONFLICTS = {
         "the `Idempotency-Key` was used for a different request body: use a new key"
     ),
     IDEMPOTENCY_REQUEST_IN_PROGRESS: (
-        "a request with this key is still being processed: wait, then reload; it "
-        "may already have gone through"
+        "a request with this key is still being processed: wait, then reload, or "
+        "retry with the same key, which waits again for the first request's "
+        "answer; it may already have gone through"
     ),
 }
 

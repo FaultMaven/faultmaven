@@ -61,6 +61,7 @@ from faultmaven.config.tenant_context import (
 )
 from faultmaven.container import container
 from faultmaven.exceptions import (
+    DUPLICATE_REQUEST,
     EnterpriseUnavailableError,
     FaultMavenException,
     UserLookupFailed,
@@ -990,8 +991,7 @@ ACCOUNT_OWNS_CASES = "ACCOUNT_OWNS_CASES"
 
 #: Such a case holds the refusal, and ``fm-reassign-cases`` refuses it (#3566).
 _CASES_BEING_DELETED = (
-    "A case being deleted cannot be moved and goes when its delete finishes: "
-    "then retry."
+    "A case being deleted cannot be moved; it goes when its delete ends: then retry."
 )
 
 
@@ -1004,13 +1004,21 @@ _CASES_BEING_DELETED = (
                 f"`x-error-code: {ACCOUNT_OWNS_CASES}`: the account created "
                 "cases, so it cannot be deleted until they are moved to another "
                 f"account with `fm-reassign-cases`. {_CASES_BEING_DELETED} "
-                "Nothing was deleted."
+                f"Nothing was deleted. `{DUPLICATE_REQUEST}`: this session sent "
+                "the same request moments ago; wait, then reload."
             ),
             "headers": {
                 "x-error-code": {
                     "description": "Which conflict.",
-                    "schema": {"type": "string", "enum": [ACCOUNT_OWNS_CASES]},
-                }
+                    "schema": {
+                        "type": "string",
+                        "enum": [ACCOUNT_OWNS_CASES, DUPLICATE_REQUEST],
+                    },
+                },
+                "Retry-After": {
+                    "description": f"Seconds, on `{DUPLICATE_REQUEST}` only.",
+                    "schema": {"type": "integer"},
+                },
             },
         }
     },
@@ -1033,7 +1041,8 @@ async def delete_user(
     `fm-reassign-cases` command that moves them, and nothing is revoked or
     deleted. A case being deleted cannot be moved and goes when its delete
     finishes: then retry. Deleting an account that only DRIVES other people's
-    cases hands each back to its creator.
+    cases hands each back to its creator. A repeat within moments, in one
+    session, is 409 `x-error-code: DUPLICATE_REQUEST`.
     """
     try:
         user_store = await get_user_store(request)

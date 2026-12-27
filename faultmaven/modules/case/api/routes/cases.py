@@ -340,7 +340,7 @@ async def create_case(
     overlapping the first waits for that answer. 409
     ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After`` when the first has
     not answered within the wait: wait, then reload, since the case may
-    already exist (#2655).
+    already exist (#2655). Another body under the key: 409 ``IDEMPOTENCY_KEY_REUSE``.
     """
     case_service = check_case_service_available(case_service)
 
@@ -1086,6 +1086,7 @@ async def generate_case_title(
     - 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request
       with this ``Idempotency-Key`` has not answered within the wait; nothing
       of this one ran, and the first may have (#2655).
+    - 409 ``DUPLICATE_REQUEST`` + ``Retry-After``: a repeat within moments, not run.
     - 422: ValidationException body — see ``api/exception_handlers.py``
       and ``docs/architecture/specifications/exception-contract.md``.
       Raised when there is insufficient meaningful context to generate
