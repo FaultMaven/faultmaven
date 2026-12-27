@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -19,12 +20,18 @@ import pytest
 from sqlalchemy import insert, make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from faultmaven.config.settings import reset_settings
 from faultmaven.config.tenant_context import (
     get_current_enterprise_id,
     set_current_enterprise_id,
 )
+from faultmaven.exceptions import ServiceException
 from faultmaven.infrastructure.concurrency.inflight import CaseDeleteGate, hold_case
 from faultmaven.infrastructure.deletion_records.database import DatabaseDeletionRecords
+from faultmaven.infrastructure.redis_client import (
+    RedisClientFactory,
+    get_fakeredis_client,
+)
 from faultmaven.infrastructure.tasks.finish_deletes import Pass, finish_deletes
 from faultmaven.modules.case.contracts import CaseDeletion
 from faultmaven.modules.case.domain.services import case_service
@@ -316,3 +323,100 @@ async def test_a_users_delete_writes_no_record_yet(here):
     assert await here.left(case) == GONE
     assert await here.records.list_requested() == []
     assert await here.completed() == []
+
+
+@pytest.mark.parametrize(
+    "progress", ['{"cause_state": "abandoned"}', '{"cau'], ids=["enum", "truncated"]
+)
+async def test_a_marked_case_that_no_longer_loads_is_finished(here, progress):
+    if progress == '{"cau' and here.db.kind == "postgresql":
+        pytest.skip("JSONB refuses it")
+    case = await here.case(marked=False)
+    values = {"now": datetime.now(timezone.utc), "p": progress, "c": case}
+    mark = "UPDATE cases SET deleting_since = :now, progress = :p WHERE case_id = :c"
+    await here.world.run(mark, values)
+    with pytest.raises(Exception):  # noqa: B017 - what a load of it does
+        await here.repository.get(case)
+
+    assert await here.run() == Pass(finished=1)
+
+    assert await here.left(case) == GONE
+    assert await here.completed() == [(case, {"uploads": 2})]
+
+
+@pytest.fixture
+async def composed(here, reset_container, monkeypatch, tmp_path):
+    """Composes the container over ``here``'s database, service checks on; returns
+    the case service and one pass over what was composed."""
+
+    async def compose(**environment):
+        values = {
+            "SKIP_SERVICE_CHECKS": "false",
+            "DEPLOYMENT_MODE": "standalone",
+            "VECTOR_STORAGE_TYPE": "chromadb",
+            "PROTECTION_ENABLED": "false",
+            "SANITIZE_PII": "false",
+            "CHROMADB_KB_PERSIST_DIR": str(tmp_path / "kb"),
+            "CHROMADB_EVIDENCE_PERSIST_DIR": str(tmp_path / "evidence"),
+            **environment,
+        }
+        for name, value in values.items():
+            monkeypatch.setenv(name, value)
+        reset_settings()
+        await reset_container.initialize()
+        service = reset_container.get_case_service()
+        records = reset_container.get_service("deletion_records")
+        return service, lambda: finish_deletes(records, {"case": service})
+
+    return compose
+
+
+_COMPOSED = pytest.mark.parametrize("here", ["table"], indirect=True)
+
+
+@_COMPOSED
+@pytest.mark.parametrize(
+    "named, stores",
+    [
+        ({"REDIS_HOST": "127.0.0.1", "REDIS_PORT": "{port}"}, "session_pointers"),
+        ({"REDIS_URL": "redis://:hunter2@127.0.0.1:{port}"}, "session_pointers"),
+        ({"CHROMADB_URL": "http://127.0.0.1:{port}"}, "case_vectors"),
+    ],
+    ids=["REDIS_HOST", "REDIS_URL", "CHROMADB_URL"],
+)
+async def test_a_named_server_that_was_down_at_startup_keeps_every_case(
+    here, composed, named, stores
+):
+    """Composed for real: a stand-in took the server's place, and is empty."""
+    marked, users = await here.case(), await here.case(marked=False, records=())
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+    environment = {name: value.format(port=port) for name, value in named.items()}
+    service, run = await composed(**environment)
+
+    assert await run() == Pass(failed=1)
+    creator = here.creators[here.enterprises[0]]
+    with pytest.raises(ServiceException) as refused:
+        await service.hard_delete_case(users, creator)
+
+    assert await here.left(marked) == await here.left(users) == KEPT
+    assert await here.completed() == []
+    variable = next(iter(named))
+    assert f"Cannot clear {stores} for case {users}" in str(refused.value)
+    assert variable in str(refused.value) and "hunter2" not in str(refused.value)
+
+
+@_COMPOSED
+async def test_a_plain_install_on_the_stand_ins_deletes(here, composed, monkeypatch):
+    """The default ``REDIS_HOST``, which no one set, names no server."""
+    marked, users = await here.case(), await here.case(marked=False, records=())
+    monkeypatch.delenv("REDIS_HOST", raising=False)
+    # Where the failed lookup of the default's name ends.
+    stand_in = staticmethod(lambda **_: get_fakeredis_client())
+    monkeypatch.setattr(RedisClientFactory, "create_client", stand_in)
+    service, run = await composed()
+
+    assert await run() == Pass(finished=1)
+    assert await service.hard_delete_case(users, here.creators[here.enterprises[0]])
+    assert await here.left(marked) == await here.left(users) == GONE

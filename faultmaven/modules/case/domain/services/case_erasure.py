@@ -3,8 +3,8 @@
 ``CaseService.hard_delete_case`` runs an ``ICaseStoreEraser`` per store before
 it deletes the row. The erasers of stores other modules own live in those
 modules; these two belong here: the session pointer is written by this module,
-and the stand-in for a store that failed to construct is the composition's
-way of failing every delete closed.
+and :class:`UnavailableStoreEraser` is the composition's way of failing every
+delete closed.
 """
 
 from faultmaven.exceptions import ServiceException
@@ -33,8 +33,8 @@ class SessionPointerEraser:
 
 
 class UnavailableStoreEraser:
-    """Bound for a configured store whose service failed to construct, so
-    every delete fails instead of skipping the store."""
+    """Bound for a configured store whose service failed to construct, or whose
+    server a stand-in replaces, so every delete fails instead of skipping it."""
 
     def __init__(self, store_name: str, reason: str):
         self.store_name = store_name

@@ -9,7 +9,11 @@ import pytest
 
 from faultmaven.cli import finish_deletes as cli
 from faultmaven.config.deployment_coherence import DeploymentCoherenceError
-from faultmaven.config.settings import DeletionRecordsSettings
+from faultmaven.config.settings import (
+    AuthMode,
+    DeletionRecordsSettings,
+    FaultMavenSettings,
+)
 from faultmaven.infrastructure.deletion_records.base import Subject
 
 pytestmark = pytest.mark.unit
@@ -24,12 +28,33 @@ _STORE = {
 }
 
 
-def _settings(tenancy="multi", skip=False, **store):
-    return SimpleNamespace(
-        providers=SimpleNamespace(tenant_provider=tenancy),
-        server=SimpleNamespace(skip_service_checks=skip),
-        deletion_records=DeletionRecordsSettings(**{**_STORE, **store}),
-    )
+def _settings(tenancy="multi", skip=False, storage="s3", **store):
+    """The settings of a coherent cloud deployment, changed as given."""
+    made = FaultMavenSettings(_env_file=None)
+    made.deployment_mode = "cloud"
+    values = {
+        "server": {"skip_service_checks": skip},
+        "auth": {
+            "auth_mode": AuthMode.OAUTH,
+            "workos_api_key": "k",
+            "workos_client_id": "c",
+            "workos_redirect_uri": "https://api.example.com/callback",
+        },
+        "security": {"jwt_private_key_path": "k", "jwt_public_key_path": "k"},
+        "database": {
+            "database_url": "postgresql+asyncpg://u:p@db/fm",
+            "redis_host": "redis",
+            "chromadb_url": "http://chroma",
+            "vector_storage_type": "chromadb",
+        },
+        "providers": {"tenant_provider": tenancy, "storage_backend": storage},
+        "evidence_storage": {"s3_bucket_name": "b"},
+    }
+    for section, fields in values.items():
+        for name, value in fields.items():
+            setattr(getattr(made, section), name, value)
+    made.deletion_records = DeletionRecordsSettings(**{**_STORE, **store})
+    return made
 
 
 @pytest.fixture
@@ -65,6 +90,8 @@ def deployment(monkeypatch):
     [
         ({"tenancy": "single"}, "the API finishes the deletes itself"),
         ({"skip": True}, "SKIP_SERVICE_CHECKS"),
+        # What the API refuses to start with (``validate_deployment_coherence``).
+        ({"storage": "filesystem"}, "Set STORAGE_BACKEND=s3 with S3_BUCKET_NAME"),
         ({"bucket": None}, "DELETION_RECORDS_BUCKET is not set"),
         ({"list_access_key_id": None}, "DELETION_RECORDS_LIST_ACCESS_KEY_ID"),
         ({"list_secret_access_key": " "}, "DELETION_RECORDS_LIST_SECRET_ACCESS_KEY"),

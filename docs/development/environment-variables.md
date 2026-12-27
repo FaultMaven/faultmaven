@@ -427,7 +427,7 @@ keeps it in its own database and reads none of these. Under
 `TENANT_PROVIDER=multi` it goes to an S3-compatible object store outside the
 deployment, and the API refuses to start, naming each one, while a required
 variable is unset or a value cannot work. A blank value counts as unset. Jobs and
-`fm-*` commands are not refused, except `fm-finish-deletes`, which reads the records.
+`fm-*` commands are not refused for this, except `fm-finish-deletes`, which reads the records.
 The object store must refuse a `PUT` with `If-None-Match: *` when the object
 exists (HTTP 412, code `PreconditionFailed`), and must return the SHA-256 checksum
 sent with a `PUT`: without it, a first write is reported as not confirmed although

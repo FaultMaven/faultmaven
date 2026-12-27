@@ -444,16 +444,18 @@ async def _start_serving(app: FastAPI, settings: "FaultMavenSettings") -> None:
 
     # A delete that stopped after its mark is finished here when the records are
     # in this database (#3566), whatever RUN_SCHEDULER says: only this process
-    # is sure to see the tombstones, whose Redis may be inside it.
+    # is sure to see the tombstones, whose Redis may be inside it. Not under
+    # SKIP_SERVICE_CHECKS, where a delete clears fewer stores.
     try:
         from faultmaven.infrastructure.tasks.finish_deletes import (
             start_finishing_deletes,
         )
 
-        finish_deletes_task = start_finishing_deletes(
+        if settings.server.skip_service_checks:
+            logger.info("SKIP_SERVICE_CHECKS=true: unfinished deletes are left")
+        elif finish_deletes_task := start_finishing_deletes(
             app.state.deletion_records, {"case": app.state.case_service}
-        )
-        if finish_deletes_task is not None:
+        ):
             app.state.finish_deletes_task = finish_deletes_task
     except Exception as e:
         logger.warning(

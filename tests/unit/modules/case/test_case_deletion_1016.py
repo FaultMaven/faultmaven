@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from faultmaven.api.middleware.idempotency import IdempotencyReplayEraser
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
-from faultmaven.config.settings import get_settings
+from faultmaven.config.settings import build_settings, get_settings
 from faultmaven.config.tenant_context import set_current_enterprise_id
 from faultmaven.container.providers.services import (
     case_store_erasers,
@@ -522,6 +522,64 @@ class TestComposition:
         )
         assert isinstance(erasers[-1], UnavailableStoreEraser)
         assert erasers[-1].store_name == "idempotency_replays"
+
+    @pytest.mark.parametrize(
+        "environment, named",
+        [
+            ({}, False),  # the default REDIS_HOST, which no one set
+            ({"REDIS_HOST": ""}, False),
+            ({"REDIS_HOST": "redis.internal"}, True),
+            ({"REDIS_HOST": "redis.internal", "SKIP_SERVICE_CHECKS": "true"}, False),
+            ({"REDIS_HOST": "", "REDIS_URL": "redis://redis.internal"}, True),
+            ({"CONFIG_PRESET": "local"}, False),
+            ({"CONFIG_PRESET": "enterprise"}, False),
+            ({"CONFIG_PRESET": "standard"}, True),
+        ],
+        ids=str,
+    )
+    def test_the_stand_in_is_refused_only_for_a_redis_someone_named(
+        self, monkeypatch, environment, named
+    ):
+        """Over the settings as they are built; a ``.env`` value is put in the
+        environment first, and so is a preset's."""
+        monkeypatch.setattr(os, "environ", dict(os.environ))
+        for name in ("REDIS_HOST", "REDIS_URL", "SKIP_SERVICE_CHECKS"):
+            os.environ.pop(name, None)
+        os.environ.update({"CONFIG_PRESET": "none", **environment})
+        settings = build_settings()
+        redis = fakeredis_aio.FakeRedis()
+        erasers, _ = case_store_erasers(
+            session_store=RedisSessionStore(redis, session_ttl_seconds=1800),
+            file_storage_service=object(),
+            case_vector_store=None,
+            redis_client=redis,
+            settings=settings,
+        )
+        refused = {
+            e.store_name
+            for e in erasers
+            if isinstance(e, UnavailableStoreEraser) and "stand-in" in e.reason
+        }
+        over_redis = {"session_pointers", "pii_redaction_registry"}
+        assert refused == ({*over_redis, "idempotency_replays"} if named else set())
+
+    def test_a_named_server_that_answered_is_the_one_cleared(self):
+        settings = get_settings().model_copy(deep=True)
+        settings.server.skip_service_checks = False
+        settings.database.redis_host = "redis.internal"
+        settings.database.chromadb_url = "http://chroma.internal"
+        settings.database.vector_storage_type = "chromadb"
+        server = SimpleNamespace(chroma_server_host="chroma.internal")
+        vectors = SimpleNamespace(client=SimpleNamespace(get_settings=lambda: server))
+        erasers, _ = case_store_erasers(
+            session_store=object(),
+            file_storage_service=object(),
+            case_vector_store=vectors,
+            redis_client=object(),
+            settings=settings,
+        )
+        assert not [e for e in erasers if isinstance(e, UnavailableStoreEraser)]
+        assert vectors in erasers
 
     async def test_an_unconstructed_store_fails_the_delete(self, tmp_path):
         absent = self._build(tmp_path, skip=False, case_vector_store=None)

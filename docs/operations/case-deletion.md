@@ -23,6 +23,14 @@ Then the row goes, in one transaction with its team shares and a
 `case_deleted` audit row. If a store cannot be cleared, the delete answers
 **500** `DELETE_CASE_ERROR` and keeps the row, so a retry can finish it (#1016).
 
+When the Redis or ChromaDB server a standalone deployment names (`REDIS_URL` or
+`REDIS_HOST`, `CHROMADB_URL`, or the `standard` preset, which names both) does not
+answer at startup, the API runs on a local stand-in for as long as the process
+lives. Every delete then fails, and the case stays, until the API is restarted
+with the server reachable. A Redis that only the default `REDIS_HOST` names
+cannot be told from no Redis at all: set `REDIS_HOST`, or an API that started
+while it was down deletes the case and leaves what that Redis holds.
+
 ### LLM traces
 
 Spans hold no content (#2616 K0): no prompt, no response, and no exception
@@ -174,7 +182,7 @@ removed or lapses, and the case answers 404 once a delete succeeds. No other
 read reports it.
 
 **The mark (#3566).** `cases.deleting_since`, once set, marks a case as being
-deleted for good. Nothing marks a case yet: a delete still runs as described above.
+deleted for good. Nothing marks a case yet: a delete runs as described above.
 Once a mark is committed, every write to the case answers 409
 `CASE_DELETE_IN_PROGRESS`, and the database refuses a new write to it or to its
 rows (revision 027's triggers). A report generation stops there, whichever
@@ -191,7 +199,8 @@ and finishes the ones the database still holds a marked case for: it clears
 every store again, then deletes the row, writing the `completed` record in the
 row's transaction. If that record cannot be written, or takes over 30 s, the
 row stays. The mark decides, never a record: a case that is not marked, or is of
-another enterprise than its record says, is left alone. The pass takes the same
+another enterprise than its record says, is left alone. A marked case whose row
+no longer loads is finished like any other. The pass takes the same
 tombstone as a delete, so a case with work in flight, or that another delete is
 clearing, is left for the next pass. A case that fails is logged by its id and
 the error's class, and the pass goes on. The `case_deleted` audit row names no
@@ -199,17 +208,19 @@ actor.
 
 | Where the records are | Who runs the pass |
 |---|---|
-| The deployment's own database (single tenant) | The API, at startup and every 5 minutes, whatever `RUN_SCHEDULER` says |
+| The deployment's own database (single tenant) | The API, at startup and every 5 minutes, whatever `RUN_SCHEDULER` says; never under `SKIP_SERVICE_CHECKS` |
 | The object store (`TENANT_PROVIDER=multi`) | `fm-finish-deletes`, one pass per run, scheduled by the deployment |
 
 Run `fm-finish-deletes` with the API's image, settings and database role, plus
 `DELETION_RECORDS_LIST_ACCESS_KEY_ID` and
 `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY`, which the API does not get. It clears
-only the stores its own settings name. It exits 0 when the pass ran, cases left
-for the next pass included, and 1 when the records could not be listed, when a
-delete failed, or when it refused: with the records in the database, under
-`SKIP_SERVICE_CHECKS`, without a usable store or a listing key (it names the
-variable), or as a database role that row-level security does not bind.
+the stores its own settings name, so they must be the API's. It exits 0 when the
+pass ran, cases left for the next pass included, and 1 when the records could not
+be listed, when a delete failed, when Redis or ChromaDB does not answer, or when
+it refused: with the records in the database, under `SKIP_SERVICE_CHECKS`,
+without a usable store or a listing key (it names the variable), with settings
+that contradict `DEPLOYMENT_MODE` (the API refuses to start with them too), or as
+a database role that row-level security does not bind.
 
 ## Residuals
 
@@ -259,8 +270,8 @@ variable), or as a database role that row-level security does not bind.
   `case_unleased_turns_total{reason}` (`no_store`, `store_error`; title calls
   included). A delete that passes meanwhile can race that work: a turn's
   vectors or upload, or a title call's registry save, can land after the
-  delete. Standalone cannot
-  reach this: its Redis runs in-process.
+  delete. A deployment that runs on
+  the in-process stand-in for Redis cannot reach this.
 - **A stalled holder.** A process that stops renewing for longer than 30 s
   (a frozen event loop, a paused pod) loses its lease, and a delete can then
   proceed under its work.

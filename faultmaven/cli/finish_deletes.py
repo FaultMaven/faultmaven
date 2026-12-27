@@ -3,7 +3,8 @@
 For a deployment that keeps the records of its deletes in the object store
 (``TENANT_PROVIDER=multi``): the API holds no key that can list them, so this
 runs on a schedule as its own process, with the API's settings and the two
-``DELETION_RECORDS_LIST_*`` keys. It is one pass of
+``DELETION_RECORDS_LIST_*`` keys. It refuses settings the API refuses as a
+deployment (``validate_deployment_coherence``). It is one pass of
 ``faultmaven/infrastructure/tasks/finish_deletes.py``. Nothing marks a case yet,
 so it finds nothing to do.
 
@@ -57,7 +58,10 @@ def refusal(settings: Any) -> Optional[str]:
 
 async def finish_deletes() -> int:
     """Run the pass. Returns the process exit code."""
-    from faultmaven.config.deployment_coherence import DeploymentCoherenceError
+    from faultmaven.config.deployment_coherence import (
+        DeploymentCoherenceError,
+        validate_deployment_coherence,
+    )
     from faultmaven.config.settings import get_settings
     from faultmaven.container import container
     from faultmaven.infrastructure.persistence.rls_role_guard import (
@@ -65,11 +69,13 @@ async def finish_deletes() -> int:
     )
     from faultmaven.infrastructure.tasks import finish_deletes as task
 
-    if why := refusal(get_settings()):
+    settings = get_settings()
+    if why := refusal(settings):
         print(f"❌ Refusing to run: {why}", file=sys.stderr)
         return 1
-    await container.initialize()
     try:
+        validate_deployment_coherence(settings)
+        await container.initialize()
         await assert_app_db_role_enforces_rls(is_multi_tenant=True)
     except DeploymentCoherenceError as exc:
         print(f"❌ Refusing to run: {refusal_text(exc)}", file=sys.stderr)

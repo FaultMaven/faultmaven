@@ -1258,14 +1258,10 @@ class CaseService(CaseDriverMixin, ICaseService):
         ``infrastructure/tasks/finish_deletes.py`` asks.
 
         ``nothing``, and nothing cleared, when the row is gone, is not marked,
-        or is not ``enterprise_id``'s. Raises when a store, the record or the
-        database failed: the row stays, and the next pass tries again."""
-        case = await self.repository.get(case_id)
-        if (
-            case is None
-            or not case.deleting_since
-            or case.enterprise_id != enterprise_id
-        ):
+        or is not ``enterprise_id``'s. The row is never loaded as a case, so one
+        that no longer loads is finished too. Raises when a store, the record or
+        the database failed: the row stays, and the next pass tries again."""
+        if case_id not in await self.marked_for_deletion(enterprise_id):
             return "nothing"
         try:
             async with self._deleting(case_id, enterprise_id):

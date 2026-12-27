@@ -47,12 +47,20 @@ async def test_a_pass_runs_at_once_and_again_after_one_that_failed(monkeypatch, 
     assert "db.internal" not in caplog.text
 
 
-@pytest.mark.parametrize("adapter", ["database", "object_store", None])
-async def test_the_api_runs_the_passes_only_over_the_table(monkeypatch, adapter):
-    """Through the lifespan's own start and stop, with ``RUN_SCHEDULER`` off."""
+@pytest.mark.parametrize(
+    "adapter, skip",
+    [("database", False), ("database", True), ("object_store", False), (None, False)],
+)
+async def test_the_api_runs_the_passes_only_over_the_table(
+    monkeypatch, caplog, adapter, skip
+):
+    """Through the lifespan's own start and stop, with ``RUN_SCHEDULER`` off; and
+    never under ``SKIP_SERVICE_CHECKS``."""
+    caplog.set_level("INFO")
     monkeypatch.setenv("RUN_SCHEDULER", "false")
-    settings = get_settings()
+    settings = get_settings().model_copy(deep=True)
     assert settings.server.run_scheduler is False
+    settings.server.skip_service_checks = skip
     for step in ("_preload_models", "_bootstrap_kb_step", "decompose_application"):
         monkeypatch.setattr(lifespan, step, AsyncMock())
     monkeypatch.setattr(apm_integration, "start_background_export", lambda: None)
@@ -63,7 +71,9 @@ async def test_the_api_runs_the_passes_only_over_the_table(monkeypatch, adapter)
 
     await lifespan._start_serving(app, settings)
     task = getattr(app.state, "finish_deletes_task", None)
-    if adapter != "database":
+    said = "SKIP_SERVICE_CHECKS=true: unfinished deletes are left"
+    assert caplog.text.count(said) == skip
+    if adapter != "database" or skip:
         assert task is None
         return
     assert records.listed == 0  # started, and the start did not wait for it
@@ -77,7 +87,9 @@ async def test_a_finisher_that_cannot_start_does_not_stop_the_api(monkeypatch, c
     for step in ("_preload_models", "_bootstrap_kb_step"):
         monkeypatch.setattr(lifespan, step, AsyncMock())
     monkeypatch.setattr(apm_integration, "start_background_export", lambda: None)
-    await lifespan._start_serving(FastAPI(), get_settings())  # with nothing composed
+    settings = get_settings().model_copy(deep=True)
+    settings.server.skip_service_checks = False
+    await lifespan._start_serving(FastAPI(), settings)  # with nothing composed
     assert "Unfinished deletes are not finished (non-fatal)" in caplog.text
 
 

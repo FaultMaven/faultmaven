@@ -4,8 +4,9 @@ A record names the subjects to ask about; the mark in the database decides. No
 code sets the mark yet, so a pass finds nothing to do.
 
 With the records in the deployment's own database (a single tenant), the API
-runs the passes (:func:`start_finishing_deletes`). With the object store it
-holds no key that can list them, and ``fm-finish-deletes`` runs one pass.
+runs the passes (:func:`start_finishing_deletes`), except under
+``SKIP_SERVICE_CHECKS``. With the object store it holds no key that can list
+them, and ``fm-finish-deletes`` runs one pass.
 """
 
 import asyncio

@@ -60,6 +60,41 @@ def llm_trace_eraser(settings: FaultMavenSettings) -> Any | None:
     return UnavailableTraceEraser(record.reason or opik_sdk.NOT_CONFIGURED)
 
 
+def _stood_in_for(
+    redis_client: Any | None,
+    case_vector_store: Any | None,
+    settings: FaultMavenSettings,
+) -> tuple[str | None, str | None]:
+    """Why a case delete cannot clear Redis, and why not the case vectors: the
+    client is a stand-in for a server the settings name. ``None`` for a client
+    that is what they name.
+
+    The default ``REDIS_HOST`` names no server: a plain install has it, and
+    runs on the stand-in by design. Under ``SKIP_SERVICE_CHECKS`` no server is
+    asked for.
+    """
+    from faultmaven.infrastructure.chroma_client import (
+        is_external_chroma_configured,
+        is_server_backed,
+    )
+    from faultmaven.infrastructure.redis_client import is_fakeredis
+
+    if settings.server.skip_service_checks:
+        return None, None
+    why = "this process runs on a stand-in for the server {} names"
+    redis = vectors = None
+    if is_fakeredis(redis_client):
+        db = settings.database
+        if db.redis_url:
+            redis = why.format("REDIS_URL")
+        elif db.redis_host and "redis_host" in db.model_fields_set:
+            redis = why.format("REDIS_HOST")
+    if case_vector_store is not None and is_external_chroma_configured(settings):
+        if not is_server_backed(case_vector_store.client):
+            vectors = why.format("CHROMADB_URL")
+    return redis, vectors
+
+
 def case_store_erasers(
     *,
     session_store: Any | None,
@@ -80,8 +115,8 @@ def case_store_erasers(
     vectors, and the replayed answers, as the idempotency middleware is not
     mounted (``bootstrap/middleware.py``); and the LLM traces
     (:func:`llm_trace_eraser`). Any other missing store is a construction
-    failure, bound as an eraser that raises so every delete fails instead of
-    skipping it.
+    failure. It, and a store behind a stand-in (:func:`_stood_in_for`), is bound
+    as an eraser that raises, so every delete fails instead of skipping it.
     """
     from faultmaven.api.middleware.idempotency import IdempotencyReplayEraser
     from faultmaven.infrastructure.persistence.database import get_db_session
@@ -96,9 +131,18 @@ def case_store_erasers(
         RunbookConversionEraser,
     )
 
-    def bound(store_name: str, store: Any | None, build=lambda store: store) -> Any:
+    no_redis, no_vectors = _stood_in_for(redis_client, case_vector_store, settings)
+
+    def bound(
+        store_name: str,
+        store: Any | None,
+        build=lambda store: store,
+        unavailable: str | None = None,
+    ) -> Any:
         if store is None:
-            return UnavailableStoreEraser(store_name, "its service was not constructed")
+            unavailable = "its service was not constructed"
+        if unavailable:
+            return UnavailableStoreEraser(store_name, unavailable)
         return build(store)
 
     erasers: list[Any] = []
@@ -109,22 +153,29 @@ def case_store_erasers(
     else:
         erasers.append(trace_eraser)
     erasers += [
-        bound("session_pointers", session_store, SessionPointerEraser),
+        bound("session_pointers", session_store, SessionPointerEraser, no_redis),
         RunbookConversionEraser(get_db_session),
         bound("uploads", file_storage_service),
     ]
     if case_vector_store is None and settings.server.skip_service_checks:
         not_configured += ("case_vectors",)
     else:
-        erasers.append(bound("case_vectors", case_vector_store))
+        erasers.append(bound("case_vectors", case_vector_store, unavailable=no_vectors))
     erasers.append(
-        bound("pii_redaction_registry", redis_client, CaseRedactionRegistryEraser)
+        bound(
+            "pii_redaction_registry",
+            redis_client,
+            CaseRedactionRegistryEraser,
+            no_redis,
+        )
     )
     if settings.server.skip_service_checks:
         not_configured += ("idempotency_replays",)
     else:
         erasers.append(
-            bound("idempotency_replays", redis_client, IdempotencyReplayEraser)
+            bound(
+                "idempotency_replays", redis_client, IdempotencyReplayEraser, no_redis
+            )
         )
     return erasers, not_configured
 
