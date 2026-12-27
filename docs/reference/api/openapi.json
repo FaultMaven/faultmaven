@@ -1572,7 +1572,7 @@
           },
           "deleting": {
             "default": false,
-            "description": "True while a delete of this case runs (#2510). Show the case read-only and read it again, backing off from 2 s to at most every 10 s for at most 60 s, until it is gone (404) or this clears; then keep it read-only until the next user action reads it again. Best-effort both ways: it reports the delete's tombstone, which a delete writes before it checks for in-flight work and which lapses 30 s after its last renewal unless removed, so true can stand for up to 30 s with no delete running, and false means no delete is known to run. A turn can still meet 409 `CASE_DELETE_IN_PROGRESS` or 404. Set on `GET /cases/{case_id}`; false on every other surface that embeds `CaseDetail`.",
+            "description": "True while this case is marked as being deleted, which no request undoes, and while a delete of it runs (#2510). Show the case read-only and read it again, backing off from 2 s to at most every 10 s for at most 60 s, until it is gone (404) or this clears; then keep it read-only until the next user action reads it again. Unmarked, it is best-effort both ways: it reports the delete's tombstone, which a delete writes before it checks for in-flight work and which lapses 30 s after its last renewal unless removed, so true can stand for up to 30 s with no delete running, and false means no delete is known to run. A turn can still meet 409 `CASE_DELETE_IN_PROGRESS` or 404. Set on `GET /cases/{case_id}`; false on every other surface that embeds `CaseDetail`.",
             "title": "Deleting",
             "type": "boolean"
           },
@@ -8301,7 +8301,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "19.0.0"
+    "version": "19.1.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -10929,7 +10929,7 @@
     },
     "/api/v1/auth/users/{username}": {
       "delete": {
-        "description": "Delete a user of the operator's own organization. Operator only.\n\nA user of another organization answers exactly what an unknown username\nanswers (#1318), and nothing is revoked or deleted \u2014 the refusal must not\nconfirm that the account exists.\n\nAn account that created cases cannot be deleted (#1923): the answer is 409\n`x-error-code: ACCOUNT_OWNS_CASES`, naming how many and the\n`fm-reassign-cases` command that moves them, and nothing is revoked or\ndeleted. Deleting an account that only DRIVES other people's cases hands\neach back to its creator.",
+        "description": "Delete a user of the operator's own organization. Operator only.\n\nA user of another organization answers exactly what an unknown username\nanswers (#1318), and nothing is revoked or deleted \u2014 the refusal must not\nconfirm that the account exists.\n\nAn account that created cases cannot be deleted (#1923): the answer is 409\n`x-error-code: ACCOUNT_OWNS_CASES`, naming how many and the\n`fm-reassign-cases` command that moves them, and nothing is revoked or\ndeleted. A case being deleted cannot be moved and goes when its delete\nfinishes: then retry. Deleting an account that only DRIVES other people's\ncases hands each back to its creator. A repeat within moments, in one\nsession, is 409 `x-error-code: DUPLICATE_REQUEST`.",
         "operationId": "delete_user_api_v1_auth_users__username__delete",
         "parameters": [
           {
@@ -10956,13 +10956,20 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "`x-error-code: ACCOUNT_OWNS_CASES`: the account created cases, so it cannot be deleted until they are moved to another account with `fm-reassign-cases`. Nothing was deleted.",
+            "description": "`x-error-code: ACCOUNT_OWNS_CASES`: the account created cases, so it cannot be deleted until they are moved to another account with `fm-reassign-cases`. A case being deleted cannot be moved; it goes when its delete ends: then retry. Nothing was deleted. `DUPLICATE_REQUEST`: this session sent the same request moments ago; wait, then reload.",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds, on `DUPLICATE_REQUEST` only.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
               "x-error-code": {
                 "description": "Which conflict.",
                 "schema": {
                   "enum": [
-                    "ACCOUNT_OWNS_CASES"
+                    "ACCOUNT_OWNS_CASES",
+                    "DUPLICATE_REQUEST"
                   ],
                   "type": "string"
                 }
@@ -11177,7 +11184,7 @@
         ]
       },
       "post": {
-        "description": "Create a new troubleshooting case (v2.0 milestone-based)\n\nCreates a new case with milestone-based investigation tracking.\nInitial status is INQUIRY (problem definition phase).\n\nReturns CaseSummary with basic case info and milestone progress.\n\nA retry under the same ``Idempotency-Key`` is answered with the first\nrequest's 201, ``X-Idempotency-Replayed: true``, and creates nothing; one\noverlapping the first waits for that answer. 409\n``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After`` when the first has\nnot answered within the wait: wait, then reload, since the case may\nalready exist (#2655).",
+        "description": "Create a new troubleshooting case (v2.0 milestone-based)\n\nCreates a new case with milestone-based investigation tracking.\nInitial status is INQUIRY (problem definition phase).\n\nReturns CaseSummary with basic case info and milestone progress.\n\nA retry under the same ``Idempotency-Key`` is answered with the first\nrequest's 201, ``X-Idempotency-Replayed: true``, and creates nothing; one\noverlapping the first waits for that answer. 409\n``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After`` when the first has\nnot answered within the wait: wait, then reload, since the case may\nalready exist (#2655). Another body under the key: 409 ``IDEMPOTENCY_KEY_REUSE``.",
         "operationId": "create_case_api_v1_cases_post",
         "requestBody": {
           "content": {
@@ -11201,10 +11208,10 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "Conflict; no case was created by this request. Told apart by `x-error-code`: `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload; it may already have gone through).",
+            "description": "Conflict; no case was created by this request. Told apart by `x-error-code`: `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).",
             "headers": {
               "Retry-After": {
-                "description": "Seconds, on `IDEMPOTENCY_REQUEST_IN_PROGRESS` only: how long to wait before reloading or retrying with the same key, which waits again for the first request's answer.",
+                "description": "Seconds, only on a conflict that says to wait.",
                 "schema": {
                   "type": "integer"
                 }
@@ -11377,6 +11384,29 @@
                 "schema": {
                   "enum": [
                     "CASE_NOT_FOUND"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST",
+                    "IDEMPOTENCY_KEY_REUSE",
+                    "IDEMPOTENCY_REQUEST_IN_PROGRESS"
                   ],
                   "type": "string"
                 }
@@ -11612,14 +11642,22 @@
             }
           },
           "409": {
-            "description": "`x-error-code: CASE_TERMINAL`: the case is resolved or closed and read-only. `CASE_VERSION_CONFLICT`: the case kept changing; reload and retry. Nothing was written. A description edit that finds the case terminal, or a lost race, after the case was read answers the shared conflict body (`error`, `detail`, `status_code`, `resource_type`, `resource_id`, `conflict_reason`: `already_closed` or `concurrent_update`); the turn route's `x-expected-version` and `x-actual-version` are not sent.",
+            "description": "Conflict; this request wrote nothing. A description edit that finds the case terminal, or a lost race, after the case was read answers the shared conflict body (`error`, `detail`, `status_code`, `resource_type`, `resource_id`, `conflict_reason`: `already_closed` or `concurrent_update`); the turn route's `x-expected-version` and `x-actual-version` are not sent. Told apart by `x-error-code`: `CASE_TERMINAL` (the case is already resolved or closed, and read-only); `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`: the case changed meanwhile; reload and retry); `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
               "x-error-code": {
                 "description": "Which conflict.",
                 "schema": {
                   "enum": [
                     "CASE_TERMINAL",
-                    "CASE_VERSION_CONFLICT"
+                    "CASE_VERSION_CONFLICT",
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST"
                   ],
                   "type": "string"
                 }
@@ -11714,7 +11752,7 @@
     },
     "/api/v1/cases/{case_id}/close": {
       "post": {
-        "description": "Close case and archive with reports.\n\nTransitions the case to CLOSED through the engine's terminal executor\n(CaseService.close_case \u2192 execute_user_closure): closure_reason is\nengine-derived, closed_at is stamped, and an action-history entry is\nrecorded \u2014 the same closure rule as the chat-confirmed flow (#915; the\nprevious body set ``case.state`` directly, which the terminal-state\nvalidator rejects, and then called a service method that didn't exist).\n\nThen marks all latest reports as linked to the closure. Close-first\nordering: a refused close (404 unreadable, 403 not the driver, 409 already\nterminal \u2014 mapped by the global exception handlers) must never mark\nreports as closure-linked. The 404 carries ``CASE_NOT_FOUND`` and the\n403 ``CASE_NOT_DRIVER`` (#2806).\n\nReturns:\n    CaseClosureResponse with list of archived reports",
+        "description": "Close case and archive with reports.\n\nTransitions the case to CLOSED through the engine's terminal executor\n(CaseService.close_case \u2192 execute_user_closure): closure_reason is\nengine-derived, closed_at is stamped, and an action-history entry is\nrecorded \u2014 the same closure rule as the chat-confirmed flow (#915; the\nprevious body set ``case.state`` directly, which the terminal-state\nvalidator rejects, and then called a service method that didn't exist).\n\nThen marks all latest reports as linked to the closure. Close-first\nordering: a refused close (a 404, 403 or 409) must never mark\nreports as closure-linked. The 404 carries ``CASE_NOT_FOUND`` and the\n403 ``CASE_NOT_DRIVER`` (#2806).\n\nReturns:\n    CaseClosureResponse with list of archived reports",
         "operationId": "close_case_api_v1_cases__case_id__close_post",
         "parameters": [
           {
@@ -11783,14 +11821,24 @@
             }
           },
           "409": {
-            "description": "`x-error-code: CASE_TERMINAL`: the case is already resolved or closed. `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`): the case changed while closing; reload and retry.",
+            "description": "Told apart by `x-error-code`: `CASE_TERMINAL` (the case is already resolved or closed, and read-only); `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`: the case changed meanwhile; reload and retry); `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
               "x-error-code": {
                 "description": "Which conflict.",
                 "schema": {
                   "enum": [
                     "CASE_TERMINAL",
-                    "CASE_VERSION_CONFLICT"
+                    "CASE_VERSION_CONFLICT",
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST",
+                    "IDEMPOTENCY_KEY_REUSE",
+                    "IDEMPOTENCY_REQUEST_IN_PROGRESS"
                   ],
                   "type": "string"
                 }
@@ -11875,7 +11923,26 @@
             }
           },
           "409": {
-            "description": "`CASE_VERSION_CONFLICT`: the case kept changing; reload and retry. A resolved or closed case is NOT refused: its driver can still be changed."
+            "description": "Conflict; this request did not change the driver. A resolved or closed case is NOT refused: its driver can still be changed. Told apart by `x-error-code`: `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`: the case changed meanwhile; reload and retry); `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_VERSION_CONFLICT",
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "description": "The target is not a candidate for this case"
@@ -12100,7 +12167,7 @@
     },
     "/api/v1/cases/{case_id}/evidence/{evidence_id}/classification": {
       "patch": {
-        "description": "Reclassify an existing evidence row under a user-specified data type.\n\nPhase 1.5 \u2014 the escape hatch for \"the classifier was confidently\nwrong\". Re-runs the preprocessing pipeline on the stored raw file\nwith ``user_override=data_type``, overwrites the evidence's\nstructural index, and appends to its extractor.attempts history.\n\nGated by ``FAULTMAVEN_RECLASSIFY_ENABLED``. Returns 404 when the\nflag is off so the endpoint is invisible in production by default.\n\nError responses (dispatched by ``api/exception_handlers.py``):\n\n- ``404`` \u2014 feature disabled, case not found or not readable by the\n  caller, or evidence not in case (``NotFoundError``). Only the case's\n  own carries ``CASE_NOT_FOUND`` (#2806).\n- ``409`` \u2014 evidence has no backing file (``ConflictError`` with\n  ``conflict_reason=\"no_backing_file\"``).\n- ``403`` ``CASE_NOT_DRIVER`` \u2014 the caller reads the case but does not\n  drive it (``CaseNotDriverError``, ADR-020 D2). A driver who can no\n  longer read it gets the case's 404.\n- ``422`` \u2014 invalid or missing ``data_type``, OR the case is terminal\n  (both ``ValidationException``). A closed or resolved investigation\n  accepts questions, not mutation; the terminal refusal is raised after\n  the evidence lookup, so a missing evidence id is still a ``404``.\n- ``500`` \u2014 storage/preprocessing failure (``ServiceException``).",
+        "description": "Reclassify an existing evidence row under a user-specified data type.\n\nPhase 1.5 \u2014 the escape hatch for \"the classifier was confidently\nwrong\". Re-runs the preprocessing pipeline on the stored raw file\nwith ``user_override=data_type``, overwrites the evidence's\nstructural index, and appends to its extractor.attempts history.\n\nGated by ``FAULTMAVEN_RECLASSIFY_ENABLED``. Returns 404 when the\nflag is off so the endpoint is invisible in production by default.\n\nError responses (dispatched by ``api/exception_handlers.py``):\n\n- ``404`` \u2014 feature disabled, case not found or not readable by the\n  caller, or evidence not in case (``NotFoundError``). Only the case's\n  own carries ``CASE_NOT_FOUND`` (#2806).\n- ``409`` \u2014 evidence has no backing file (``ConflictError`` with\n  ``conflict_reason=\"no_backing_file\"``, no code), the case is being deleted\n  (``CASE_DELETE_IN_PROGRESS``), or this session sent the same request\n  moments ago (``DUPLICATE_REQUEST``).\n- ``403`` ``CASE_NOT_DRIVER`` \u2014 the caller reads the case but does not\n  drive it (``CaseNotDriverError``, ADR-020 D2). A driver who can no\n  longer read it gets the case's 404.\n- ``422`` \u2014 invalid or missing ``data_type``, OR the case is terminal\n  (both ``ValidationException``). A closed or resolved investigation\n  accepts questions, not mutation; the terminal refusal is raised after\n  the evidence lookup, so a missing evidence id is still a ``404``.\n- ``500`` \u2014 storage/preprocessing failure (``ServiceException``).",
         "operationId": "reclassify_evidence_api_v1_cases__case_id__evidence__evidence_id__classification_patch",
         "parameters": [
           {
@@ -12184,6 +12251,27 @@
                 "schema": {
                   "enum": [
                     "CASE_NOT_FOUND"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Without an `x-error-code`: the evidence has no stored file to read again (`conflict_reason: no_backing_file`); nothing was written. Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST"
                   ],
                   "type": "string"
                 }
@@ -12536,6 +12624,29 @@
               }
             }
           },
+          "409": {
+            "description": "Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST",
+                    "IDEMPOTENCY_KEY_REUSE",
+                    "IDEMPOTENCY_REQUEST_IN_PROGRESS"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -12687,6 +12798,29 @@
               }
             }
           },
+          "409": {
+            "description": "Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST",
+                    "IDEMPOTENCY_KEY_REUSE",
+                    "IDEMPOTENCY_REQUEST_IN_PROGRESS"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -12755,6 +12889,27 @@
               }
             }
           },
+          "409": {
+            "description": "Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -12779,7 +12934,7 @@
     },
     "/api/v1/cases/{case_id}/title": {
       "post": {
-        "description": "Generate a concise, case-specific title from case messages and metadata.\n\n**Request body (optional):**\n- `max_words`: integer (3\u201312, default 8) - Maximum words in generated title\n- `hint`: string - Optional hint to guide title generation\n- `force`: boolean (default false) - Only overwrite non-default titles when true\n\n**Returns:**\n- 200: TitleResponse with X-Correlation-ID header\n- 403 ``CASE_NOT_DRIVER``: the caller reads the case but does not drive\n  it. Naming a case writes it, an investigation write that is the\n  driver's (ADR-020 D2), so any other reader is refused here before any\n  title is generated (#2806).\n- 404 ``CASE_NOT_FOUND``: the caller cannot read the case.\n- 409 ``CASE_DELETE_IN_PROGRESS``: the case is being deleted; nothing was\n  generated or written. The call holds the case's in-flight lease while it\n  generates and writes the title, as a turn does, so a delete of the case\n  meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).\n- 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a\n  different request body; nothing was generated or written.\n- 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request\n  with this ``Idempotency-Key`` has not answered within the wait; nothing\n  of this one ran, and the first may have (#2655).\n- 422: ValidationException body \u2014 see ``api/exception_handlers.py``\n  and ``docs/architecture/specifications/exception-contract.md``.\n  Raised when there is insufficient meaningful context to generate\n  a title (pre-LLM length gate, or LLM + fallback both fail).\n  Clients SHOULD keep the existing title unchanged and may retry\n  later.\n- 503: the check that keeps sensitive data out of titles could not run\n  (a server-side dependency is unavailable), so no title was written.\n  The detail is generic. Clients SHOULD keep the existing title and may\n  retry later.",
+        "description": "Generate a concise, case-specific title from case messages and metadata.\n\n**Request body (optional):**\n- `max_words`: integer (3\u201312, default 8) - Maximum words in generated title\n- `hint`: string - Optional hint to guide title generation\n- `force`: boolean (default false) - Only overwrite non-default titles when true\n\n**Returns:**\n- 200: TitleResponse with X-Correlation-ID header\n- 403 ``CASE_NOT_DRIVER``: the caller reads the case but does not drive\n  it. Naming a case writes it, an investigation write that is the\n  driver's (ADR-020 D2), so any other reader is refused here before any\n  title is generated (#2806).\n- 404 ``CASE_NOT_FOUND``: the caller cannot read the case.\n- 409 ``CASE_DELETE_IN_PROGRESS``: the case is being deleted; no title\n  was written. The call holds the case's in-flight lease while it\n  generates and writes the title, as a turn does, so a delete of the case\n  meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).\n- 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a\n  different request body; nothing was generated or written.\n- 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request\n  with this ``Idempotency-Key`` has not answered within the wait; nothing\n  of this one ran, and the first may have (#2655).\n- 409 ``DUPLICATE_REQUEST`` + ``Retry-After``: a repeat within moments, not run.\n- 422: ValidationException body \u2014 see ``api/exception_handlers.py``\n  and ``docs/architecture/specifications/exception-contract.md``.\n  Raised when there is insufficient meaningful context to generate\n  a title (pre-LLM length gate, or LLM + fallback both fail).\n  Clients SHOULD keep the existing title unchanged and may retry\n  later.\n- 503: the check that keeps sensitive data out of titles could not run\n  (a server-side dependency is unavailable), so no title was written.\n  The detail is generic. Clients SHOULD keep the existing title and may\n  retry later.",
         "operationId": "generate_case_title_api_v1_cases__case_id__title_post",
         "parameters": [
           {
@@ -12863,10 +13018,10 @@
             }
           },
           "409": {
-            "description": "Conflict; nothing was generated or written. Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted: reload the case); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload; it may already have gone through).",
+            "description": "Conflict; this request wrote no title. Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).",
             "headers": {
               "Retry-After": {
-                "description": "Seconds, on `IDEMPOTENCY_REQUEST_IN_PROGRESS` only: how long to wait before reloading or retrying with the same key, which waits again for the first request's answer.",
+                "description": "Seconds, only on a conflict that says to wait.",
                 "schema": {
                   "type": "integer"
                 }
@@ -12876,6 +13031,7 @@
                 "schema": {
                   "enum": [
                     "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST",
                     "IDEMPOTENCY_KEY_REUSE",
                     "IDEMPOTENCY_REQUEST_IN_PROGRESS"
                   ],
@@ -12908,7 +13064,7 @@
     },
     "/api/v1/cases/{case_id}/turns": {
       "post": {
-        "description": "Submit a turn to a case investigation.\n\nA turn consists of an optional query and/or optional attachments.\nAttachments are preprocessed through Tier 0+1 before the LLM sees them.\nIf no query is provided with attachments, an implicit query is generated.\n\n**One file per turn.** `files` accepts at most one item (`maxItems: 1`);\nmore than one is rejected with 422. Submit each additional file as its own\nturn. `pasted_content` is a separate field and does not count against this\nlimit, so a turn may legitimately carry one file *and* a paste.\n\n**Auto-titling:** a case still carrying its auto-generated `Case-YYMMDD-N`\nplaceholder is named from its own content as part of processing the turn, if\nit now has enough substance to name \u2014 so the name is already in place when\nthis responds. Clients do not need to call `POST /cases/{case_id}/title` for\nthis; that endpoint remains for user-initiated (re)naming. A case is\nauto-titled at most once \u2014 the moment a real title lands, later turns leave\nit alone. Naming is best-effort and time-bounded: it can never fail or\ndelay the turn itself.\n\n**Retries (`Idempotency-Key`).** A turn sent with an `Idempotency-Key`\ncommits a receipt with the turn, in the same transaction. A request with a\nkey this caller already used on this case:\n\n- for the same turn (same fields, same file content), once it committed \u2192\n  **200** with that turn's response, unchanged but for `sources`, gated\n  for this caller as a live answer's are, and\n  `X-Idempotency-Replayed: true`. Nothing runs and nothing is charged.\n- for a different turn \u2192 **409** `x-error-code: IDEMPOTENCY_KEY_REUSE`.\n- while the first is still running \u2192 **409** `x-error-code:\n  TURN_IN_PROGRESS` with `Retry-After`; retry with the same key after it.\n  `Retry-After` is the longest the first can still hold its claim, an upper\n  bound, not when it finishes.\n\nA response lost after the commit (a disconnect, a timeout on the client's\nside) is recovered by retrying with the same key, and so is a **500**\n`x-error-code: TURN_OUTCOME_UNKNOWN`: the turn may have committed (its\ncommit failed without the database saying it rolled back, or answering it\nfailed). A 500 with any other code means nothing of the turn committed; one\nwith no code failed outside the route and says nothing, so treat it as\n`TURN_OUTCOME_UNKNOWN`. Without a key, every request runs as a new turn.\n\n**A case being deleted.** A turn holds the case's in-flight lease from\nhere to its end, so a delete of the case refuses while it runs; one that\nstarts while a delete runs \u2192 **409** `x-error-code:\nCASE_DELETE_IN_PROGRESS`, with no `Retry-After`: nothing ran, reload the\ncase (#2096). While `GET /cases/{case_id}` reads `deleting: true`, show\nthe case read-only and read it again until it is gone (404) or `deleting`\nclears (#2510).\n\n**Timing.** `limits.turnResponseBoundSeconds` on\n`GET /api/v1/meta/capabilities` is the NOMINAL bound on this route's answer\n(the turn ceiling plus the commit reserve and the auto-title bound after\nit). It leaves out short steps (the case and receipt lookups before the\ndeadline starts, the commit's actual duration), so size a client timeout as\nthat plus a network margin that covers them, and re-read it per session,\nbecause an operator can switch the chat provider and with it the ceiling. A **504** commits nothing:\n`REQUEST_TIMEOUT` means the turn used its whole ceiling on this input and is\nlikely to do so again, so retry at most once (it carries no `Retry-After`);\n`LLM_TIMEOUT` is a transient provider timeout, retried after `Retry-After`.",
+        "description": "Submit a turn to a case investigation.\n\nA turn consists of an optional query and/or optional attachments.\nAttachments are preprocessed through Tier 0+1 before the LLM sees them.\nIf no query is provided with attachments, an implicit query is generated.\n\n**One file per turn.** `files` accepts at most one item (`maxItems: 1`);\nmore than one is rejected with 422. Submit each additional file as its own\nturn. `pasted_content` is a separate field and does not count against this\nlimit, so a turn may legitimately carry one file *and* a paste.\n\n**Auto-titling:** a case still carrying its auto-generated `Case-YYMMDD-N`\nplaceholder is named from its own content as part of processing the turn, if\nit now has enough substance to name \u2014 so the name is already in place when\nthis responds. Clients do not need to call `POST /cases/{case_id}/title` for\nthis; that endpoint remains for user-initiated (re)naming. A case is\nauto-titled at most once \u2014 the moment a real title lands, later turns leave\nit alone. Naming is best-effort and time-bounded: it can never fail or\ndelay the turn itself.\n\n**Retries (`Idempotency-Key`).** A turn sent with an `Idempotency-Key`\ncommits a receipt with the turn, in the same transaction. A request with a\nkey this caller already used on this case:\n\n- for the same turn (same fields, same file content), once it committed \u2192\n  **200** with that turn's response, unchanged but for `sources`, gated\n  for this caller as a live answer's are, and\n  `X-Idempotency-Replayed: true`. Nothing runs and nothing is charged.\n- for a different turn \u2192 **409** `x-error-code: IDEMPOTENCY_KEY_REUSE`.\n- while the first is still running \u2192 **409** `x-error-code:\n  TURN_IN_PROGRESS` with `Retry-After`; retry with the same key after it.\n  `Retry-After` is the longest the first can still hold its claim, an upper\n  bound, not when it finishes.\n\nA response lost after the commit (a disconnect, a timeout on the client's\nside) is recovered by retrying with the same key, and so is a **500**\n`x-error-code: TURN_OUTCOME_UNKNOWN`: the turn may have committed (its\ncommit failed without the database saying it rolled back, or answering it\nfailed). A 500 with any other code means nothing of the turn committed; one\nwith no code failed outside the route and says nothing, so treat it as\n`TURN_OUTCOME_UNKNOWN`. Without a key, every request runs as a new turn.\n\n**A case being deleted.** A turn holds the case's in-flight lease from\nhere to its end, so a delete of the case refuses while it runs; one on a\ncase that is being deleted \u2192 **409** `x-error-code:\nCASE_DELETE_IN_PROGRESS`, with no `Retry-After`: nothing committed, reload the\ncase (#2096). While `GET /cases/{case_id}` reads `deleting: true`, show\nthe case read-only and read it again until it is gone (404) or `deleting`\nclears (#2510). The other 409s, `CASE_VERSION_CONFLICT`, `CASE_TERMINAL` and\n`IDEMPOTENCY_REPLAY_UNAVAILABLE`, are described with the 409 response.\n\n**Timing.** `limits.turnResponseBoundSeconds` on\n`GET /api/v1/meta/capabilities` is the NOMINAL bound on this route's answer\n(the turn ceiling plus the commit reserve and the auto-title bound after\nit). It leaves out short steps (the case and receipt lookups before the\ndeadline starts, the commit's actual duration), so size a client timeout as\nthat plus a network margin that covers them, and re-read it per session,\nbecause an operator can switch the chat provider and with it the ceiling. A **504** commits nothing:\n`REQUEST_TIMEOUT` means the turn used its whole ceiling on this input and is\nlikely to do so again, so retry at most once (it carries no `Retry-After`);\n`LLM_TIMEOUT` is a transient provider timeout, retried after `Retry-After`.",
         "operationId": "submit_turn_api_v1_cases__case_id__turns_post",
         "parameters": [
           {
@@ -13020,7 +13176,7 @@
             }
           },
           "409": {
-            "description": "Conflict. Told apart by `x-error-code`: `TURN_IN_PROGRESS` (a turn with this `Idempotency-Key` is still running: retry with the same key after `Retry-After` seconds, the longest the running turn can still hold its claim \u2014 an upper bound, not when it finishes; it may finish sooner); `IDEMPOTENCY_KEY_REUSE` (the key was used for a different turn); `IDEMPOTENCY_REPLAY_UNAVAILABLE` (the turn committed but its response can no longer be replayed: reload the case); `CASE_VERSION_CONFLICT` (another writer changed the case while this turn ran; nothing committed); `CASE_TERMINAL` (the case is resolved or closed and refuses new data, a status change or a file reclassification; a text-only question is still answered); `CASE_DELETE_IN_PROGRESS` (a delete of the case is running; nothing of the turn ran: reload the case, and while it reads `deleting: true` show it read-only and read it again until it is gone (404) or `deleting` clears).",
+            "description": "Conflict. Told apart by `x-error-code`: `TURN_IN_PROGRESS` (a turn with this `Idempotency-Key` is still running: retry with the same key after `Retry-After` seconds, the longest the running turn can still hold its claim \u2014 an upper bound, not when it finishes; it may finish sooner); `IDEMPOTENCY_KEY_REUSE` (the key was used for a different turn); `IDEMPOTENCY_REPLAY_UNAVAILABLE` (the turn committed but its response can no longer be replayed: reload the case); `CASE_VERSION_CONFLICT` (another writer changed the case while this turn ran; nothing committed); `CASE_TERMINAL` (the case is resolved or closed and refuses new data, a status change or a file reclassification; a text-only question is still answered); `CASE_DELETE_IN_PROGRESS` (the case is being deleted; nothing of the turn committed: reload the case, and while it reads `deleting: true` show it read-only and read it again until it is gone (404) or `deleting` clears).",
             "headers": {
               "Retry-After": {
                 "description": "Seconds, on `TURN_IN_PROGRESS` only: the longest the running turn can still hold its claim (an upper bound, not when it finishes).",
@@ -15527,6 +15683,29 @@
               }
             }
           },
+          "409": {
+            "description": "Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST",
+                    "IDEMPOTENCY_KEY_REUSE",
+                    "IDEMPOTENCY_REQUEST_IN_PROGRESS"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -15578,6 +15757,27 @@
                 "schema": {
                   "enum": [
                     "CASE_NOT_DRIVER"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST"
                   ],
                   "type": "string"
                 }
@@ -15704,6 +15904,27 @@
               }
             }
           },
+          "409": {
+            "description": "Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -15772,6 +15993,29 @@
                 "schema": {
                   "enum": [
                     "CASE_NOT_DRIVER"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_DELETE_IN_PROGRESS",
+                    "DUPLICATE_REQUEST",
+                    "IDEMPOTENCY_KEY_REUSE",
+                    "IDEMPOTENCY_REQUEST_IN_PROGRESS"
                   ],
                   "type": "string"
                 }

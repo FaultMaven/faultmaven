@@ -26,6 +26,7 @@ from faultmaven.cli.reassign_cases import (
     describe_set_mismatch,
     read_case_ids,
 )
+from faultmaven.exceptions import CaseBeingDeletedError
 
 pytestmark = pytest.mark.unit
 
@@ -246,6 +247,50 @@ async def test_does_not_require_the_source_to_be_anchored_here(wiring):
     wiring.users["slack-agent"].enterprise_id = None
     assert await _run(wiring) == 0
     wiring.apply.assert_awaited()
+
+
+def _sweep(monkeypatch, *, owned, marked):
+    async def swept(_enterprise_id, _user_id, *, deleting=False):
+        return set(marked if deleting else owned)
+
+    monkeypatch.setattr(reassign_cases, "_swept_case_ids", swept)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_a_named_case_being_deleted_is_refused_as_that(
+    wiring, monkeypatch, capsys, dry_run
+):
+    """#3566: not as a typo or a wrong enterprise, which it is not."""
+    _sweep(monkeypatch, owned=[IDS[0]], marked=[IDS[1], "case_unnamed"])
+
+    assert await _run(wiring, dry_run=dry_run) == 1
+
+    wiring.apply.assert_not_awaited()
+    out = capsys.readouterr().out
+    assert f"are being deleted: {IDS[1]}\n" in out
+    assert "its delete has to finish first. Leave it out of the file" in out
+    assert "NOT owned" not in out and "case_unnamed" not in out
+
+
+@pytest.mark.asyncio
+async def test_an_unnamed_case_being_deleted_blocks_no_run(wiring, monkeypatch, capsys):
+    _sweep(monkeypatch, owned=IDS, marked=["case_unnamed"])
+
+    assert await _run(wiring) == 0
+
+    wiring.apply.assert_awaited_once()
+    assert "case_unnamed" not in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+async def test_a_delete_that_starts_during_the_run_is_a_refusal(wiring, capsys):
+    wiring.apply.side_effect = CaseBeingDeletedError()
+
+    assert await _run(wiring) == 1
+
+    out = capsys.readouterr().out
+    assert "started during this run" in out and "NOTHING was written" in out
 
 
 @pytest.mark.asyncio

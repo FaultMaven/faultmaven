@@ -17,9 +17,11 @@ from typing import Any, Dict, List, Mapping, NamedTuple, Optional
 
 from faultmaven.exceptions import (
     QUOTA_EXHAUSTED,
+    CaseBeingDeletedError,
     ServiceException,
     ValidationException,
     is_billing_error,
+    walk_cause_chain,
 )
 from faultmaven.infrastructure.concurrency import (
     LockAcquisitionError,
@@ -317,7 +319,7 @@ class ReportGenerationService:
     ) -> List[CaseReport]:
         """Render each admitted type; a type that fails is logged and skipped.
 
-        A billing/quota error aborts instead (see ``_skip_failed_report``).
+        An error that holds for every type aborts (see ``_skip_failed_report``).
         Each render's version counts the rows of its type the caller holds
         (``pending``) and the same-type rows rendered earlier in this call.
         """
@@ -354,8 +356,13 @@ class ReportGenerationService:
         Billing/quota exhaustion is permanent and affects every report type —
         it is not swallowed-and-continued (the next type would hit the same
         out-of-credits provider). It aborts as a ServiceException the route
-        maps to 402 instead of a misleading "no reports generated".
+        maps to 402 instead of a misleading "no reports generated". A refusal
+        because the case is being deleted holds for every type too, and is
+        raised as the 409 it is.
         """
+        for cause in walk_cause_chain(error):
+            if isinstance(cause, CaseBeingDeletedError):
+                raise cause
         if is_billing_error(error):
             raise ServiceException(
                 "Report generation failed: AI provider is out of " "quota or credits",
@@ -415,8 +422,8 @@ class ReportGenerationService:
                 )
 
             except Exception as e:
-                # Continue with other reports even if one fails; billing
-                # aborts (see ``_skip_failed_report``).
+                # Continue with other reports even if one fails; an error that
+                # holds for every type aborts (see ``_skip_failed_report``).
                 self._skip_failed_report(e, case, report_type)
                 continue
 

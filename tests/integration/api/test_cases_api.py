@@ -72,6 +72,7 @@ def mock_case():
     # driver is the creator — both read as plain values, not MagicMocks.
     mock.driver_id = None
     mock.effective_driver_id = "user_789"
+    mock.deleting_since = None
     mock.source = "copilot"
     mock.title = "Test Case"
     mock.description = "Test Description"

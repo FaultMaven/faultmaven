@@ -66,12 +66,9 @@ TOMBSTONE_RENEW_SECONDS = 10.0
 #: ``Retry-After`` of a delete refused because the store is unreachable.
 DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS = 10
 
-#: ``x-error-code``s. A delete refused while work on the case is in flight, a
-#: turn or a title call refused while a delete of its case runs (no
-#: ``Retry-After``: the client reloads the case), and a delete refused because
-#: the store is unreachable.
+#: ``x-error-code``s: a delete refused while work on the case is in flight, and
+#: one refused because the store is unreachable.
 CASE_WORK_IN_PROGRESS = "CASE_WORK_IN_PROGRESS"
-CASE_DELETE_IN_PROGRESS = "CASE_DELETE_IN_PROGRESS"
 CASE_DELETE_UNAVAILABLE = "CASE_DELETE_UNAVAILABLE"
 
 #: ``(enterprise_id, case_id)``.

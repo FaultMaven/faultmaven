@@ -322,6 +322,21 @@ PostgreSQL 18 with OpenSSL in FIPS mode (#2463); both gate the merge.
   `cases`, which the `users` trigger reads. A batch migration on any of these
   tables drops the affected SQLite triggers first and re-creates them
   afterwards.
+- **A case being deleted refuses writes, a migration's included.** Revision
+  027 (`027_deletion_mark`) puts triggers named `deleting_<table>_…` on `cases`,
+  `knowledge_items` and the tables that hold their rows, on both dialects: a row
+  of a case whose `deleting_since` is set cannot be inserted or updated (#3566).
+  - A later revision that updates one of these tables disables its triggers
+    within itself (PostgreSQL: `ALTER TABLE … DISABLE TRIGGER <name>`, then
+    `ENABLE`; SQLite: drop and re-create), or it fails on a database that holds
+    a marked case.
+  - One that adds a column to one of them re-creates its update trigger with the
+    column named, and one that adds a table of case rows gives it the triggers;
+    `tests/integration/test_deletion_mark_triggers.py` fails until it does.
+  - The SQLite rebuild rule above holds for them too: rebuilding a table drops
+    its own silently, and rebuilding `cases`, `knowledge_items`, `causal_nodes`,
+    `evidence_needs` or `hypotheses` fails at the rename, because other tables'
+    triggers read them.
 - **A new tenant-scoped table follows the baseline's pattern**: an
   `enterprise_id` column, `NOT NULL`, with a foreign key to `enterprises`, and
   on PostgreSQL RLS enabled with a policy keyed on

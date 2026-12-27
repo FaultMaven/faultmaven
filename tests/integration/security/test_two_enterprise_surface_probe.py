@@ -273,6 +273,8 @@ pytestmark = [
 #: request identity and the response its author was sent.
 #: ``kb_request_receipts`` joins it with revision 024 (#2433): the same for a
 #: published KB upload or conversion.
+#: ``deletion_records`` joins it with revision 027 (#3566): what a delete of a
+#: case or knowledge item reached, with the ids it covered.
 ENTERPRISE_SCOPED_TABLES = frozenset(
     {
         "case_actions",
@@ -285,6 +287,7 @@ ENTERPRISE_SCOPED_TABLES = frozenset(
         "causal_nodes",
         "conversion_drafts",
         "conversion_jobs",
+        "deletion_records",
         "evidence",
         "evidence_need_fulfillment",
         "evidence_needs",
@@ -308,6 +311,10 @@ ENTERPRISE_SCOPED_TABLES = frozenset(
         "user_audit_log",
     }
 )
+
+#: Keyed without a foreign key: a deletion record outlives the enterprise it
+#: names (#3566).
+ENTERPRISE_KEY_WITHOUT_FK = "deletion_records"
 
 #: The one table that carries no ``enterprise_id`` column of its own. Its policy
 #: reaches the key by a single hop through ``teams.enterprise_id`` (ADR-017's
@@ -545,7 +552,8 @@ def _enterprise_key_gaps(cat) -> list[str]:
             problems.append(f"is {data_type}({length}), not varchar(36)")
         if nullable:
             problems.append("is nullable")
-        if (table, _ENTERPRISE_ID_COLUMN) not in cat.enterprise_fks:
+        keyed = (table, _ENTERPRISE_ID_COLUMN) in cat.enterprise_fks
+        if not keyed and table != ENTERPRISE_KEY_WITHOUT_FK:
             problems.append("has no FK to enterprises")
         if problems:
             gaps.append(f"{table}.enterprise_id: " + ", ".join(problems))

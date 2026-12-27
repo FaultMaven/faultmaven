@@ -163,7 +163,7 @@ async def world():
                 json=body,
             )
 
-    return SimpleNamespace(call=call, repository=repository, service=service)
+    return SimpleNamespace(call=call, repository=repository, service=service, app=app)
 
 
 def _label(answer: httpx.Response):
@@ -436,7 +436,9 @@ async def test_a_turn_by_a_reader_who_does_not_drive_is_case_not_driver(world):
 
 def test_reclassifying_needs_the_read_then_the_wheel():
     """A non-reader was told 403, which confirmed a case hidden from them."""
-    case = SimpleNamespace(case_id=CASE_ID, effective_driver_id=DRIVER, evidence=[])
+    case = SimpleNamespace(
+        case_id=CASE_ID, effective_driver_id=DRIVER, evidence=[], deleting_since=None
+    )
     gate = EvidenceReclassifier._require_reclassifiable
 
     with pytest.raises(NotFoundError) as absent:

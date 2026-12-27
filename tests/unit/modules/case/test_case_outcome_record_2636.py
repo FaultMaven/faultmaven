@@ -348,6 +348,7 @@ def _pg_row(progress) -> SimpleNamespace:
         case_id=f"case_{uuid4().hex[:12]}",
         user_id="user_a",
         driver_id=None,
+        deleting_since=None,
         enterprise_id="ent_a",
         organization_id=None,
         source="copilot",

@@ -445,6 +445,14 @@ CASE_TERMINAL = "CASE_TERMINAL"
 # their retries are spent (#2825).
 CASE_VERSION_CONFLICT = "CASE_VERSION_CONFLICT"
 
+# Stable ``x-error-code`` of every 409 for a write refused because its case is
+# being deleted: reload it, and do not retry while it reads ``deleting: true``.
+# What the request had already saved goes with the case.
+CASE_DELETE_IN_PROGRESS = "CASE_DELETE_IN_PROGRESS"
+
+# Stable ``x-error-code`` of ``DeduplicationMiddleware``'s 409.
+DUPLICATE_REQUEST = "DUPLICATE_REQUEST"
+
 # Stable ``x-error-code`` of the 409 for an account whose roles or enterprise
 # changed since it was read: nothing was written; reload and decide (#3551).
 ACCOUNT_CHANGED = "ACCOUNT_CHANGED"
@@ -1366,6 +1374,23 @@ class ConflictError(ServiceError):
                 "conflict_reason": conflict_reason,
                 "error_code": error_code,
             },
+        )
+
+
+class CaseBeingDeletedError(ConflictError):
+    """A write to a case marked as being deleted (``cases.deleting_since``).
+
+    Raised by the service's gate before the write, and by ``get_db_session``
+    when the database's trigger refused it.
+    """
+
+    def __init__(self, case_id: Optional[str] = None):
+        super().__init__(
+            "This case is being deleted. Reload the case.",
+            resource_type="Case",
+            resource_id=case_id,
+            conflict_reason="being_deleted",
+            error_code=CASE_DELETE_IN_PROGRESS,
         )
 
 

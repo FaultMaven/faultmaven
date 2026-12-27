@@ -12,6 +12,7 @@ SQLAlchemy's DBAPI-level wrapper, and the driver exception carrying the fields
 is ``orig.__cause__``.
 """
 
+import sqlite3
 from typing import Optional
 
 from sqlalchemy.exc import DBAPIError
@@ -29,3 +30,15 @@ def driver_error(exc: BaseException) -> Optional[BaseException]:
 def sqlstate(exc: BaseException) -> Optional[str]:
     """The five-character SQLSTATE PostgreSQL sent, or ``None``."""
     return getattr(driver_error(exc), "sqlstate", None)
+
+
+def refused_as(exc: BaseException, name: str) -> bool:
+    """Whether a trigger refused the statement under the constraint ``name``.
+
+    PostgreSQL sends the name as a field. SQLite sends only text, so its
+    triggers abort with the name as the whole message."""
+    if not isinstance(exc, DBAPIError):
+        return False
+    return getattr(driver_error(exc), "constraint_name", None) == name or (
+        isinstance(exc.orig, sqlite3.IntegrityError) and str(exc.orig) == name
+    )

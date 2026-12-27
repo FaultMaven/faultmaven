@@ -151,6 +151,33 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.1.0",
+        level="MINOR",
+        title=(
+            "Every write to a case marked as being deleted answers 409 "
+            "`CASE_DELETE_IN_PROGRESS`, `GET /cases/{case_id}` reads "
+            "`deleting: true` for it, and it leaves every case list and search "
+            "(#3566)."
+        ),
+        body=r"""Nothing marks a case yet, so no answer changes until a later version does.
+* The write routes on a case and on its reports declare the 409 the turn and
+  title routes already answer: reload the case, and do not retry while it reads
+  `deleting: true`. What the request had already saved goes with the case.
+  `DELETE /cases/{case_id}` is not one of them.
+* The routes that declared no 409 before, with `PUT /cases/{case_id}`, the
+  driver, title and close routes and the user delete, now list each code the
+  request-protection layer already answered them with: `DUPLICATE_REQUEST`, and
+  on a POST `IDEMPOTENCY_KEY_REUSE` and `IDEMPOTENCY_REQUEST_IN_PROGRESS`, with
+  `Retry-After`. The classification route's 409 without a code, for evidence
+  with no stored file, is described.
+* `deleting` is true for a marked case for as long as the case exists, and
+  still best-effort for one that is not marked. The case's other reads answer
+  as before.
+
+MINOR because every client survives it: `deleting` keeps its type, and a client
+that does not know the code on these routes shows their existing error.""",
+    ),
+    ContractChange(
         version="19.0.0",
         level="MAJOR",
         title=(

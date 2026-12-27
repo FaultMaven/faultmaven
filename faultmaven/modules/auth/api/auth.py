@@ -61,6 +61,7 @@ from faultmaven.config.tenant_context import (
 )
 from faultmaven.container import container
 from faultmaven.exceptions import (
+    DUPLICATE_REQUEST,
     EnterpriseUnavailableError,
     FaultMavenException,
     UserLookupFailed,
@@ -988,6 +989,11 @@ async def list_users(
 #: ``x-error-code`` of the 409 for an account that created cases (#1923).
 ACCOUNT_OWNS_CASES = "ACCOUNT_OWNS_CASES"
 
+#: Such a case holds the refusal, and ``fm-reassign-cases`` refuses it (#3566).
+_CASES_BEING_DELETED = (
+    "A case being deleted cannot be moved; it goes when its delete ends: then retry."
+)
+
 
 @router.delete(
     "/users/{username}",
@@ -997,13 +1003,22 @@ ACCOUNT_OWNS_CASES = "ACCOUNT_OWNS_CASES"
             "description": (
                 f"`x-error-code: {ACCOUNT_OWNS_CASES}`: the account created "
                 "cases, so it cannot be deleted until they are moved to another "
-                "account with `fm-reassign-cases`. Nothing was deleted."
+                f"account with `fm-reassign-cases`. {_CASES_BEING_DELETED} "
+                f"Nothing was deleted. `{DUPLICATE_REQUEST}`: this session sent "
+                "the same request moments ago; wait, then reload."
             ),
             "headers": {
                 "x-error-code": {
                     "description": "Which conflict.",
-                    "schema": {"type": "string", "enum": [ACCOUNT_OWNS_CASES]},
-                }
+                    "schema": {
+                        "type": "string",
+                        "enum": [ACCOUNT_OWNS_CASES, DUPLICATE_REQUEST],
+                    },
+                },
+                "Retry-After": {
+                    "description": f"Seconds, on `{DUPLICATE_REQUEST}` only.",
+                    "schema": {"type": "integer"},
+                },
             },
         }
     },
@@ -1024,8 +1039,10 @@ async def delete_user(
     An account that created cases cannot be deleted (#1923): the answer is 409
     `x-error-code: ACCOUNT_OWNS_CASES`, naming how many and the
     `fm-reassign-cases` command that moves them, and nothing is revoked or
-    deleted. Deleting an account that only DRIVES other people's cases hands
-    each back to its creator.
+    deleted. A case being deleted cannot be moved and goes when its delete
+    finishes: then retry. Deleting an account that only DRIVES other people's
+    cases hands each back to its creator. A repeat within moments, in one
+    session, is 409 `x-error-code: DUPLICATE_REQUEST`.
     """
     try:
         user_store = await get_user_store(request)
@@ -1083,7 +1100,8 @@ async def delete_user(
                     "with: fm-reassign-cases --enterprise-id "
                     f"{user.enterprise_id} --from-user {username} --to-user "
                     "<account> --case-ids-file <file> (add --allow-no-team if "
-                    "<account> is in no Team). Nothing was revoked or deleted."
+                    f"<account> is in no Team). {_CASES_BEING_DELETED} Nothing "
+                    "was revoked or deleted."
                 ),
                 headers={"x-error-code": ACCOUNT_OWNS_CASES},
             )
@@ -1128,7 +1146,8 @@ async def delete_user(
                 detail=(
                     f"User '{username}' was not deleted: a case created by this "
                     "account was found at delete time. Their sessions were "
-                    "revoked. Move their cases with fm-reassign-cases, then retry."
+                    "revoked. Move their cases with fm-reassign-cases, then "
+                    f"retry. {_CASES_BEING_DELETED}"
                 ),
                 headers={"x-error-code": ACCOUNT_OWNS_CASES},
             )

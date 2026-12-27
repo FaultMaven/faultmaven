@@ -95,6 +95,7 @@ EXEMPT: Dict[str, Tuple[str, str]] = {
         NORMALIZED,
         "stored as Case.effective_current_turn (_case_record_params)",
     ),
+    "deleting_since": (NORMALIZED, "no save writes a delete's mark (#3566)"),
 }
 
 #: Child rows whose ``updated_at`` column the save stamps with now (the needs
@@ -103,6 +104,7 @@ _ROW_STAMPED = ("evidence_needs", "causal_nodes")
 
 #: What a normalized field must load as, from the fixture before its save.
 _NORMALIZED: Dict[str, Callable[[Case], Any]] = {
+    "deleting_since": lambda case: None,
     "current_turn": lambda before: before.effective_current_turn,
 }
 
@@ -136,6 +138,7 @@ def _investigating(
         case_id=case_id,
         user_id=user_id,
         driver_id=driver_id,
+        deleting_since=datetime(2026, 1, 1, tzinfo=UTC),
         enterprise_id=enterprise_id,
         organization_id=organization_id,
         source="slack",

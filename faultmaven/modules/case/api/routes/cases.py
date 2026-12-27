@@ -26,10 +26,6 @@ from fastapi.responses import JSONResponse
 
 from faultmaven.api.middleware.idempotency import declare_replay_case
 from faultmaven.api.v1.auth_dependencies import require_authentication
-from faultmaven.config.idempotency_key import (
-    IDEMPOTENCY_KEY_REUSE,
-    IDEMPOTENCY_REQUEST_IN_PROGRESS,
-)
 from faultmaven.exceptions import (
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
@@ -45,7 +41,6 @@ from faultmaven.exceptions import (
     ValidationException,
 )
 from faultmaven.infrastructure.concurrency.inflight import (
-    CASE_DELETE_IN_PROGRESS,
     CASE_DELETE_UNAVAILABLE,
     CASE_WORK_IN_PROGRESS,
     DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS,
@@ -57,6 +52,8 @@ from faultmaven.infrastructure.concurrency.inflight import (
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api import ErrorDetail, ErrorResponse, TitleResponse
 from faultmaven.models.api_models import (
+    CASE_BEING_DELETED_CODES,
+    KEYED_CODES,
     CaseAccess,
     CaseCreateRequest,
     CaseDetail,
@@ -66,6 +63,7 @@ from faultmaven.models.api_models import (
     CaseSummary,
     CaseUpdateRequest,
     bound_to_utc,
+    conflict_response,
 )
 from faultmaven.models.case_ui import CaseUIResponse
 from faultmaven.models.interfaces_case import ICaseService
@@ -77,6 +75,7 @@ from faultmaven.modules.case.api.routes.dependencies import (
     _di_get_creator_service_channel,
     _di_get_session_service_dependency,
     _is_default_case_title,
+    case_being_deleted_http,
     case_not_driver_http,
     case_not_found_http,
     check_case_service_available,
@@ -99,23 +98,6 @@ router = APIRouter(prefix="/cases", tags=["cases"])
 
 
 logger = logging.getLogger(__name__)
-
-#: The 409s ``IdempotencyMiddleware`` answers a keyed request with (#2655):
-#: the description's clauses, and the ``Retry-After`` the in-progress one sets.
-_KEYED_CONFLICTS = (
-    f"`{IDEMPOTENCY_KEY_REUSE}` (the `Idempotency-Key` was used for a "
-    "different request body: use a new key); "
-    f"`{IDEMPOTENCY_REQUEST_IN_PROGRESS}` (a request with this key is still "
-    "being processed: wait, then reload; it may already have gone through)"
-)
-_KEYED_RETRY_AFTER = {
-    "description": (
-        f"Seconds, on `{IDEMPOTENCY_REQUEST_IN_PROGRESS}` only: how long to "
-        "wait before reloading or retrying with the same key, which waits "
-        "again for the first request's answer."
-    ),
-    "schema": {"type": "integer"},
-}
 
 
 @router.delete(
@@ -330,27 +312,9 @@ async def delete_case(
     "",
     response_model=CaseSummary,
     status_code=status.HTTP_201_CREATED,
-    responses={
-        409: {
-            "description": (
-                "Conflict; no case was created by this request. Told apart by "
-                f"`x-error-code`: {_KEYED_CONFLICTS}."
-            ),
-            "headers": {
-                "x-error-code": {
-                    "description": "Which conflict.",
-                    "schema": {
-                        "type": "string",
-                        "enum": [
-                            IDEMPOTENCY_KEY_REUSE,
-                            IDEMPOTENCY_REQUEST_IN_PROGRESS,
-                        ],
-                    },
-                },
-                "Retry-After": _KEYED_RETRY_AFTER,
-            },
-        },
-    },
+    responses=conflict_response(
+        *KEYED_CODES, lead="Conflict; no case was created by this request. "
+    ),
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_create_case")
@@ -376,7 +340,7 @@ async def create_case(
     overlapping the first waits for that answer. 409
     ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After`` when the first has
     not answered within the wait: wait, then reload, since the case may
-    already exist (#2655).
+    already exist (#2655). Another body under the key: 409 ``IDEMPOTENCY_KEY_REUSE``.
     """
     case_service = check_case_service_available(case_service)
 
@@ -831,10 +795,11 @@ async def get_case(
         detail.shared_team_ids = await case_service.get_case_team_ids(case_id)
         # Creator and driver names (ADR-020 D5).
         await case_service.fill_display_names([detail])
-        # A delete of the case runs (#2510): the client reads it again.
-        detail.deleting = await case_service.delete_in_progress(
-            case_id, case.enterprise_id
-        )
+        # Marked as being deleted, or a delete of it runs (#2510): the client
+        # reads it again.
+        detail.deleting = bool(
+            case.deleting_since
+        ) or await case_service.delete_in_progress(case_id, case.enterprise_id)
         return detail
 
     except HTTPException:
@@ -944,29 +909,17 @@ async def get_case_ui(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        409: {
-            "description": (
-                f"`x-error-code: {CASE_TERMINAL}`: the case is resolved or "
-                f"closed and read-only. `{CASE_VERSION_CONFLICT}`: the case "
-                "kept changing; reload and retry. Nothing was written. A "
-                "description edit that finds the case terminal, or a lost "
-                "race, after the case was read answers the shared conflict "
-                "body (`error`, `detail`, "
-                "`status_code`, `resource_type`, `resource_id`, "
-                "`conflict_reason`: `already_closed` or `concurrent_update`); "
-                "the turn route's `x-expected-version` and `x-actual-version` "
-                "are not sent."
-            ),
-            "headers": {
-                "x-error-code": {
-                    "description": "Which conflict.",
-                    "schema": {
-                        "type": "string",
-                        "enum": [CASE_TERMINAL, CASE_VERSION_CONFLICT],
-                    },
-                }
-            },
-        },
+        **conflict_response(
+            CASE_TERMINAL,
+            CASE_VERSION_CONFLICT,
+            *CASE_BEING_DELETED_CODES,
+            lead="Conflict; this request wrote nothing. A description edit that "
+            "finds the case terminal, or a lost race, after the case was read "
+            "answers the shared conflict body (`error`, `detail`, `status_code`, "
+            "`resource_type`, `resource_id`, `conflict_reason`: `already_closed` "
+            "or `concurrent_update`); the turn route's `x-expected-version` and "
+            "`x-actual-version` are not sent. ",
+        ),
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -1087,27 +1040,11 @@ async def update_case(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        409: {
-            "description": (
-                "Conflict; nothing was generated or written. Told apart by "
-                f"`x-error-code`: `{CASE_DELETE_IN_PROGRESS}` (the case is "
-                f"being deleted: reload the case); {_KEYED_CONFLICTS}."
-            ),
-            "headers": {
-                "x-error-code": {
-                    "description": "Which conflict.",
-                    "schema": {
-                        "type": "string",
-                        "enum": [
-                            CASE_DELETE_IN_PROGRESS,
-                            IDEMPOTENCY_KEY_REUSE,
-                            IDEMPOTENCY_REQUEST_IN_PROGRESS,
-                        ],
-                    },
-                },
-                "Retry-After": _KEYED_RETRY_AFTER,
-            },
-        },
+        **conflict_response(
+            *CASE_BEING_DELETED_CODES,
+            *KEYED_CODES,
+            lead="Conflict; this request wrote no title. ",
+        ),
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -1140,8 +1077,8 @@ async def generate_case_title(
       driver's (ADR-020 D2), so any other reader is refused here before any
       title is generated (#2806).
     - 404 ``CASE_NOT_FOUND``: the caller cannot read the case.
-    - 409 ``CASE_DELETE_IN_PROGRESS``: the case is being deleted; nothing was
-      generated or written. The call holds the case's in-flight lease while it
+    - 409 ``CASE_DELETE_IN_PROGRESS``: the case is being deleted; no title
+      was written. The call holds the case's in-flight lease while it
       generates and writes the title, as a turn does, so a delete of the case
       meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).
     - 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a
@@ -1149,6 +1086,7 @@ async def generate_case_title(
     - 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request
       with this ``Idempotency-Key`` has not answered within the wait; nothing
       of this one ran, and the first may have (#2655).
+    - 409 ``DUPLICATE_REQUEST`` + ``Retry-After``: a repeat within moments, not run.
     - 422: ValidationException body — see ``api/exception_handlers.py``
       and ``docs/architecture/specifications/exception-contract.md``.
       Raised when there is insufficient meaningful context to generate
@@ -1241,11 +1179,7 @@ async def generate_case_title(
                 (case.enterprise_id, case.case_id),
             )
         except CaseDeleteInProgress:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This case is being deleted. Reload the case.",
-                headers={"x-error-code": CASE_DELETE_IN_PROGRESS},
-            ) from None
+            raise case_being_deleted_http() from None
         try:
             generated_title, title_source, substance_length = (
                 await _generate_and_persist_title(

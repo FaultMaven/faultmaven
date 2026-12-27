@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.0.0
+**Version:** 19.1.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -1537,8 +1537,10 @@ confirm that the account exists.
 An account that created cases cannot be deleted (#1923): the answer is 409
 `x-error-code: ACCOUNT_OWNS_CASES`, naming how many and the
 `fm-reassign-cases` command that moves them, and nothing is revoked or
-deleted. Deleting an account that only DRIVES other people's cases hands
-each back to its creator.
+deleted. A case being deleted cannot be moved and goes when its delete
+finishes: then retry. Deleting an account that only DRIVES other people's
+cases hands each back to its creator. A repeat within moments, in one
+session, is 409 `x-error-code: DUPLICATE_REQUEST`.
 
 **Tags:** `authentication`
 
@@ -1551,7 +1553,7 @@ each back to its creator.
 **Responses:**
 
 - `200` — Successful Response (`object`)
-- `409` — `x-error-code: ACCOUNT_OWNS_CASES`: the account created cases, so it cannot be deleted until they are moved to another account with `fm-reassign-cases`. Nothing was deleted.
+- `409` — `x-error-code: ACCOUNT_OWNS_CASES`: the account created cases, so it cannot be deleted until they are moved to another account with `fm-reassign-cases`. A case being deleted cannot be moved; it goes when its delete ends: then retry. Nothing was deleted. `DUPLICATE_REQUEST`: this session sent the same request moments ago; wait, then reload.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -1629,7 +1631,7 @@ request's 201, ``X-Idempotency-Replayed: true``, and creates nothing; one
 overlapping the first waits for that answer. 409
 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After`` when the first has
 not answered within the wait: wait, then reload, since the case may
-already exist (#2655).
+already exist (#2655). Another body under the key: 409 ``IDEMPOTENCY_KEY_REUSE``.
 
 **Tags:** `cases`
 
@@ -1642,7 +1644,7 @@ already exist (#2655).
 **Responses:**
 
 - `201` — Successful Response ([`CaseSummary`](#casesummary))
-- `409` — Conflict; no case was created by this request. Told apart by `x-error-code`: `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload; it may already have gone through).
+- `409` — Conflict; no case was created by this request. Told apart by `x-error-code`: `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -1719,6 +1721,7 @@ a previous troubleshooting conversation.
 - `200` — Successful Response (`object`)
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
+- `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -1784,7 +1787,7 @@ may update it (ADR-020 D2): a reader who does not drive it gets 403
 - `200` — Successful Response
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `409` — `x-error-code: CASE_TERMINAL`: the case is resolved or closed and read-only. `CASE_VERSION_CONFLICT`: the case kept changing; reload and retry. Nothing was written. A description edit that finds the case terminal, or a lost race, after the case was read answers the shared conflict body (`error`, `detail`, `status_code`, `resource_type`, `resource_id`, `conflict_reason`: `already_closed` or `concurrent_update`); the turn route's `x-expected-version` and `x-actual-version` are not sent.
+- `409` — Conflict; this request wrote nothing. A description edit that finds the case terminal, or a lost race, after the case was read answers the shared conflict body (`error`, `detail`, `status_code`, `resource_type`, `resource_id`, `conflict_reason`: `already_closed` or `concurrent_update`); the turn route's `x-expected-version` and `x-actual-version` are not sent. Told apart by `x-error-code`: `CASE_TERMINAL` (the case is already resolved or closed, and read-only); `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`: the case changed meanwhile; reload and retry); `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -1890,8 +1893,7 @@ previous body set ``case.state`` directly, which the terminal-state
 validator rejects, and then called a service method that didn't exist).
 
 Then marks all latest reports as linked to the closure. Close-first
-ordering: a refused close (404 unreadable, 403 not the driver, 409 already
-terminal — mapped by the global exception handlers) must never mark
+ordering: a refused close (a 404, 403 or 409) must never mark
 reports as closure-linked. The 404 carries ``CASE_NOT_FOUND`` and the
 403 ``CASE_NOT_DRIVER`` (#2806).
 
@@ -1915,7 +1917,7 @@ Returns:
 - `200` — Successful Response
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `409` — `x-error-code: CASE_TERMINAL`: the case is already resolved or closed. `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`): the case changed while closing; reload and retry.
+- `409` — Told apart by `x-error-code`: `CASE_TERMINAL` (the case is already resolved or closed, and read-only); `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`: the case changed meanwhile; reload and retry); `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -1945,7 +1947,7 @@ Hand the case's investigation writes to another account (ADR-020 D4). The caller
 - `200` — Successful Response ([`CaseSummary`](#casesummary))
 - `403` — The caller reads the case but neither created nor drives it
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `409` — `CASE_VERSION_CONFLICT`: the case kept changing; reload and retry. A resolved or closed case is NOT refused: its driver can still be changed.
+- `409` — Conflict; this request did not change the driver. A resolved or closed case is NOT refused: its driver can still be changed. Told apart by `x-error-code`: `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`: the case changed meanwhile; reload and retry); `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
 - `422` — The target is not a candidate for this case
 
 ---
@@ -2046,7 +2048,9 @@ Error responses (dispatched by ``api/exception_handlers.py``):
   caller, or evidence not in case (``NotFoundError``). Only the case's
   own carries ``CASE_NOT_FOUND`` (#2806).
 - ``409`` — evidence has no backing file (``ConflictError`` with
-  ``conflict_reason="no_backing_file"``).
+  ``conflict_reason="no_backing_file"``, no code), the case is being deleted
+  (``CASE_DELETE_IN_PROGRESS``), or this session sent the same request
+  moments ago (``DUPLICATE_REQUEST``).
 - ``403`` ``CASE_NOT_DRIVER`` — the caller reads the case but does not
   drive it (``CaseNotDriverError``, ADR-020 D2). A driver who can no
   longer read it gets the case's 404.
@@ -2075,6 +2079,7 @@ Error responses (dispatched by ``api/exception_handlers.py``):
 - `200` — Successful Response
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
+- `409` — Without an `x-error-code`: the evidence has no stored file to read again (`conflict_reason: no_backing_file`); nothing was written. Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -2226,6 +2231,7 @@ This endpoint allows regeneration if the original was missing or needs refresh.
 - `200` — Successful Response
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
+- `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -2288,6 +2294,7 @@ Share a case with a Team (ADR-013 §D4). Creator-only (ADR-020 D2); the Team mus
 
 - `201` — Successful Response
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
+- `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -2313,6 +2320,7 @@ Remove a case's share to a Team (ADR-013 §D4). Creator-only (ADR-020 D2). If th
 
 - `204` — Successful Response
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`. Without the label: the case is not shared with that team.
+- `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -2337,8 +2345,8 @@ Generate a concise, case-specific title from case messages and metadata.
   driver's (ADR-020 D2), so any other reader is refused here before any
   title is generated (#2806).
 - 404 ``CASE_NOT_FOUND``: the caller cannot read the case.
-- 409 ``CASE_DELETE_IN_PROGRESS``: the case is being deleted; nothing was
-  generated or written. The call holds the case's in-flight lease while it
+- 409 ``CASE_DELETE_IN_PROGRESS``: the case is being deleted; no title
+  was written. The call holds the case's in-flight lease while it
   generates and writes the title, as a turn does, so a delete of the case
   meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).
 - 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a
@@ -2346,6 +2354,7 @@ Generate a concise, case-specific title from case messages and metadata.
 - 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request
   with this ``Idempotency-Key`` has not answered within the wait; nothing
   of this one ran, and the first may have (#2655).
+- 409 ``DUPLICATE_REQUEST`` + ``Retry-After``: a repeat within moments, not run.
 - 422: ValidationException body — see ``api/exception_handlers.py``
   and ``docs/architecture/specifications/exception-contract.md``.
   Raised when there is insufficient meaningful context to generate
@@ -2375,7 +2384,7 @@ Generate a concise, case-specific title from case messages and metadata.
 - `200` — Successful Response ([`TitleResponse`](#titleresponse))
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `409` — Conflict; nothing was generated or written. Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted: reload the case); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload; it may already have gone through).
+- `409` — Conflict; this request wrote no title. Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -2429,12 +2438,13 @@ with no code failed outside the route and says nothing, so treat it as
 `TURN_OUTCOME_UNKNOWN`. Without a key, every request runs as a new turn.
 
 **A case being deleted.** A turn holds the case's in-flight lease from
-here to its end, so a delete of the case refuses while it runs; one that
-starts while a delete runs → **409** `x-error-code:
-CASE_DELETE_IN_PROGRESS`, with no `Retry-After`: nothing ran, reload the
+here to its end, so a delete of the case refuses while it runs; one on a
+case that is being deleted → **409** `x-error-code:
+CASE_DELETE_IN_PROGRESS`, with no `Retry-After`: nothing committed, reload the
 case (#2096). While `GET /cases/{case_id}` reads `deleting: true`, show
 the case read-only and read it again until it is gone (404) or `deleting`
-clears (#2510).
+clears (#2510). The other 409s, `CASE_VERSION_CONFLICT`, `CASE_TERMINAL` and
+`IDEMPOTENCY_REPLAY_UNAVAILABLE`, are described with the 409 response.
 
 **Timing.** `limits.turnResponseBoundSeconds` on
 `GET /api/v1/meta/capabilities` is the NOMINAL bound on this route's answer
@@ -2466,7 +2476,7 @@ likely to do so again, so retry at most once (it carries no `Retry-After`);
 - `200` — The turn's response. A retry of a committed turn under the same `Idempotency-Key` is answered with that turn's response, and carries `X-Idempotency-Replayed: true`. ([`TurnResponse`](#turnresponse))
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `409` — Conflict. Told apart by `x-error-code`: `TURN_IN_PROGRESS` (a turn with this `Idempotency-Key` is still running: retry with the same key after `Retry-After` seconds, the longest the running turn can still hold its claim — an upper bound, not when it finishes; it may finish sooner); `IDEMPOTENCY_KEY_REUSE` (the key was used for a different turn); `IDEMPOTENCY_REPLAY_UNAVAILABLE` (the turn committed but its response can no longer be replayed: reload the case); `CASE_VERSION_CONFLICT` (another writer changed the case while this turn ran; nothing committed); `CASE_TERMINAL` (the case is resolved or closed and refuses new data, a status change or a file reclassification; a text-only question is still answered); `CASE_DELETE_IN_PROGRESS` (a delete of the case is running; nothing of the turn ran: reload the case, and while it reads `deleting: true` show it read-only and read it again until it is gone (404) or `deleting` clears).
+- `409` — Conflict. Told apart by `x-error-code`: `TURN_IN_PROGRESS` (a turn with this `Idempotency-Key` is still running: retry with the same key after `Retry-After` seconds, the longest the running turn can still hold its claim — an upper bound, not when it finishes; it may finish sooner); `IDEMPOTENCY_KEY_REUSE` (the key was used for a different turn); `IDEMPOTENCY_REPLAY_UNAVAILABLE` (the turn committed but its response can no longer be replayed: reload the case); `CASE_VERSION_CONFLICT` (another writer changed the case while this turn ran; nothing committed); `CASE_TERMINAL` (the case is resolved or closed and refuses new data, a status change or a file reclassification; a text-only question is still answered); `CASE_DELETE_IN_PROGRESS` (the case is being deleted; nothing of the turn committed: reload the case, and while it reads `deleting: true` show it read-only and read it again until it is gone (404) or `deleting` clears).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `500` — `TURN_OUTCOME_UNKNOWN`: the turn may have committed. Its commit failed without the database saying it rolled back (it stopped answering during it, or the connection was lost), or answering it failed after the commit. Retry with the same `Idempotency-Key`: a committed turn is answered from its receipt, one that did not commit runs. Without a key, reload the case before sending the turn again. No `Retry-After` is sent. Any other `x-error-code` on a 500 means nothing of the turn committed. A 500 with no `x-error-code` failed outside the route (after it answered, or before it ran) and says nothing about the turn: treat it as `TURN_OUTCOME_UNKNOWN`.
 - `503` — Unavailable; nothing of the turn committed, and a retry after `Retry-After` seconds is safe. Told apart by `x-error-code`: `DATABASE_UNAVAILABLE` (the database could not be reached or did not answer while the turn was being prepared or before its commit); `TENANT_TURN_CAP_UNAVAILABLE` (the usage allowance could not be checked); `LLM_OVER_CAPACITY`, `LLM_PROVIDER_UNAVAILABLE` and `LLM_INVALID_RESPONSE` (the AI provider could not answer usably); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store). A 503 with neither header is an unlabelled one: a service the route depends on is not available.
@@ -3663,6 +3673,7 @@ Generate post-mortem, executive summary, or technical analysis reports using LLM
 
 - `201` — Successful Response ([`ReportGenerationResponse`](#reportgenerationresponse))
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
+- `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -3712,6 +3723,7 @@ Update report title or content
 
 - `200` — Successful Response ([`ReportResponse`](#reportresponse))
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
+- `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -3734,6 +3746,7 @@ Permanently delete a report (runbooks cannot be deleted)
 
 - `204` — Successful Response
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
+- `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -3762,6 +3775,7 @@ Mark case as closed and link final report
 
 - `200` — Successful Response ([`LinkCaseResponse`](#linkcaseresponse))
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
+- `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -5072,7 +5086,7 @@ Detailed case information for single case view.
 - `creator_display_name` (object, optional)
 - `current_stage` (object, required)
 - `current_turn` (integer, required) — The MESSAGE clock: every persisted exchange advances it, asides included. It is what `Message.turn_number`, evidence `uploaded_at_turn` and the conversation anchors are keyed on, so keep using it to ADDRESS a turn — and prefer `investigation_turn` to DISPLAY one.
-- `deleting` (boolean, optional) — True while a delete of this case runs (#2510). Show the case read-only and read it again, backing off from 2 s to at most every 10 s for at most 60 s, until it is gone (404) or this clears; then keep it read-only until the next user action reads it again. Best-effort both ways: it reports the delete's tombstone, which a delete writes before it checks for in-flight work and which lapses 30 s after its last renewal unless removed, so true can stand for up to 30 s with no delete running, and false means no delete is known to run. A turn can still meet 409 `CASE_DELETE_IN_PROGRESS` or 404. Set on `GET /cases/{case_id}`; false on every other surface that embeds `CaseDetail`.
+- `deleting` (boolean, optional) — True while this case is marked as being deleted, which no request undoes, and while a delete of it runs (#2510). Show the case read-only and read it again, backing off from 2 s to at most every 10 s for at most 60 s, until it is gone (404) or this clears; then keep it read-only until the next user action reads it again. Unmarked, it is best-effort both ways: it reports the delete's tombstone, which a delete writes before it checks for in-flight work and which lapses 30 s after its last renewal unless removed, so true can stand for up to 30 s with no delete running, and false means no delete is known to run. A turn can still meet 409 `CASE_DELETE_IN_PROGRESS` or 404. Set on `GET /cases/{case_id}`; false on every other surface that embeds `CaseDetail`.
 - `description` (string, required)
 - `driver_display_name` (object, optional)
 - `driver_id` (object, optional)

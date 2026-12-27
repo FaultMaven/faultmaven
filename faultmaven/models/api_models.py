@@ -15,6 +15,16 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from faultmaven.config.idempotency_key import (
+    IDEMPOTENCY_KEY_REUSE,
+    IDEMPOTENCY_REQUEST_IN_PROGRESS,
+)
+from faultmaven.exceptions import (
+    CASE_DELETE_IN_PROGRESS,
+    CASE_TERMINAL,
+    CASE_VERSION_CONFLICT,
+    DUPLICATE_REQUEST,
+)
 from faultmaven.models.api import CaseMessagesResponse, Source
 from faultmaven.modules.case.contracts import (
     CLOSURE_REASON_LABELS,
@@ -395,6 +405,65 @@ class CaseOutcomeView(BaseModel):
         )
 
 
+#: What each 409 code of a write route means to a client.
+_CONFLICTS = {
+    CASE_TERMINAL: "the case is already resolved or closed, and read-only",
+    CASE_VERSION_CONFLICT: (
+        "with `conflict_reason: concurrent_update`: the case changed meanwhile; "
+        "reload and retry"
+    ),
+    CASE_DELETE_IN_PROGRESS: (
+        "the case is being deleted, so a write was refused: reload it, and do not "
+        "retry while it reads `deleting: true`; what this request had already "
+        "saved goes with the case"
+    ),
+    DUPLICATE_REQUEST: (
+        "this session sent the same request moments ago: wait, then reload; it "
+        "may already have gone through"
+    ),
+    IDEMPOTENCY_KEY_REUSE: (
+        "the `Idempotency-Key` was used for a different request body: use a new key"
+    ),
+    IDEMPOTENCY_REQUEST_IN_PROGRESS: (
+        "a request with this key is still being processed: wait, then reload, or "
+        "retry with the same key, which waits again for the first request's "
+        "answer; it may already have gone through"
+    ),
+}
+
+
+def conflict_response(*codes: str, lead: str = "") -> dict:
+    """The ``responses`` 409 of a write route. ``codes`` is every code that can
+    arrive, the middleware's included: ``DUPLICATE_REQUEST`` on a write it
+    deduplicates, the two ``IDEMPOTENCY_*`` on a POST it replays (#2655)."""
+    meanings = "; ".join(f"`{code}` ({_CONFLICTS[code]})" for code in codes)
+    return {
+        409: {
+            "description": f"{lead}Told apart by `x-error-code`: {meanings}.",
+            "headers": {
+                "x-error-code": {
+                    "description": "Which conflict.",
+                    "schema": {"type": "string", "enum": list(codes)},
+                },
+                "Retry-After": {
+                    "description": "Seconds, only on a conflict that says to wait.",
+                    "schema": {"type": "integer"},
+                },
+            },
+        }
+    }
+
+
+#: A write to a case being deleted (ADR-022) whose route has no other 409 of
+#: its own: a PUT, PATCH or DELETE, and a POST, which can carry a key.
+CASE_BEING_DELETED_CODES = (CASE_DELETE_IN_PROGRESS, DUPLICATE_REQUEST)
+KEYED_CODES = (IDEMPOTENCY_KEY_REUSE, IDEMPOTENCY_REQUEST_IN_PROGRESS)
+CASE_BEING_DELETED_RESPONSE = conflict_response(*CASE_BEING_DELETED_CODES)
+CASE_BEING_DELETED_POST_RESPONSE = conflict_response(
+    *CASE_BEING_DELETED_CODES, *KEYED_CODES
+)
+
+
 class CaseDetail(BaseModel):
     """Detailed case information for single case view."""
 
@@ -497,12 +566,13 @@ class CaseDetail(BaseModel):
     deleting: bool = Field(
         default=False,
         description=(
-            "True while a delete of this case runs (#2510). Show the case "
-            "read-only and read it again, backing off from 2 s to at most "
+            "True while this case is marked as being deleted, which no "
+            "request undoes, and while a delete of it runs (#2510). Show the "
+            "case read-only and read it again, backing off from 2 s to at most "
             "every 10 s for at most 60 s, until it is gone (404) or this "
             "clears; then keep it read-only until the next user action reads "
-            "it again. Best-effort both ways: it reports the delete's "
-            "tombstone, which a delete writes before it checks for in-flight "
+            "it again. Unmarked, it is best-effort both ways: it reports the "
+            "delete's tombstone, which a delete writes before it checks for in-flight "
             "work and which lapses 30 s after its last renewal unless removed, "
             "so true can stand for up to 30 s with no delete running, and "
             "false means no delete is known to run. A turn can still meet 409 "

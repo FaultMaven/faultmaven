@@ -40,12 +40,13 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 
 from faultmaven.exceptions import (
+    CaseBeingDeletedError,
     CommitOutcomeUnknown,
     DatabaseTimeout,
     DatabaseUnavailable,
     walk_cause_chain,
 )
-from faultmaven.infrastructure.persistence.db_errors import sqlstate
+from faultmaven.infrastructure.persistence.db_errors import refused_as, sqlstate
 from faultmaven.infrastructure.persistence.models import Base
 from faultmaven.infrastructure.persistence.pg_connection import (
     PgBounds,
@@ -356,6 +357,8 @@ async def get_db_session(
     - A database timeout raised as ``DatabaseTimeout`` (#2280)
     - A connect failure before the transaction began raised as
       ``DatabaseUnavailable`` (#2670)
+    - A write the database refused because its case is being deleted raised as
+      ``CaseBeingDeletedError``
     - Session cleanup
 
     Args:
@@ -395,6 +398,8 @@ async def get_db_session(
         await session.commit()
     except Exception as failure:
         await session.rollback()
+        if any(refused_as(c, "case_being_deleted") for c in walk_cause_chain(failure)):
+            raise CaseBeingDeletedError() from failure
         # A timeout out of a session is the database's (#2280): a session body
         # awaits nothing else. Named here, at the one door every repository
         # goes through, so the callers above can tell it from their own

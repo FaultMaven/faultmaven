@@ -1476,6 +1476,10 @@ class CaseModel(Base):
         nullable=True,
         index=True,
     )
+    # The durable mark of a case delete (ADR-022), set before anything is
+    # erased. Once it is set, triggers (revision 027) refuse every write to
+    # the row and to the case's rows, and only the delete itself follows.
+    deleting_since = Column(DateTime(timezone=True), nullable=True)
 
     title = Column(String(200), nullable=False)
     description = Column(Text, nullable=False, server_default="")
@@ -2898,6 +2902,8 @@ class KnowledgeItemModel(Base):
     # change (``mint_vector_generation``), never defaulted. KB admission serves
     # a chunk only when it carries its row's generation.
     vector_generation = Column(String(32), nullable=False)
+    # The durable mark of a document delete, as ``cases.deleting_since``.
+    deleting_since = Column(DateTime(timezone=True), nullable=True)
 
     knowledge_metadata = Column(
         "metadata", JsonBlob, nullable=False, server_default="{}"
@@ -3312,6 +3318,38 @@ class ResourceShareModel(Base):
             "resource_type",
             "resource_id",
         ),
+    )
+
+
+class DeletionRecordModel(Base):
+    """That a delete was requested, or completed (ADR-022): ids, no content.
+
+    Append-only: a trigger refuses an UPDATE. No foreign key, so a record
+    outlives the subject and the enterprise it names."""
+
+    __tablename__ = "deletion_records"
+
+    record_id = Column(String(36), primary_key=True)
+    subject_kind = Column(String(20), nullable=False)
+    subject_id = Column(String(36), nullable=False)
+    enterprise_id = Column(String(36), nullable=False)
+    # One per run of a delete: a retried delete writes its own records.
+    attempt_id = Column(String(36), nullable=False)
+    state = Column(String(20), nullable=False)  # requested | completed
+    ids = Column(JsonBlob, nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "subject_kind",
+            "subject_id",
+            "attempt_id",
+            "state",
+            name="deletion_records_once_per_state",
+        ),
+        Index("ix_deletion_records_enterprise", "enterprise_id"),
     )
 
 

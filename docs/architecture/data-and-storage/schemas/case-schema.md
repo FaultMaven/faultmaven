@@ -329,7 +329,8 @@ class Case(BaseModel):
 > `cases.organization_id` → `organizations` (`ON DELETE SET NULL`), `cases.driver_id` (the
 > driver, ADR-020) → `users` (`ON DELETE SET NULL`: a deleted driver's cases go back to their
 > creators), and `cases.user_id` (the creator) → `users`, which refuses the delete (#1923): an
-> account that created cases cannot be deleted until `fm-reassign-cases` moves them. On
+> account that created cases cannot be deleted until `fm-reassign-cases` moves them (a case
+> being deleted cannot be moved: it goes when its delete finishes). On
 > PostgreSQL that is the key's `ON DELETE RESTRICT`; on SQLite the stored clause is still
 > `SET NULL`, the `users_delete_refuses_case_creator` trigger refuses the delete first, and
 > `cases_creator_never_nulled` refuses any write that turns a set creator NULL (the

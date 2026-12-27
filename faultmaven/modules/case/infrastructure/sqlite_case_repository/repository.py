@@ -487,7 +487,7 @@ class SQLiteCaseRepository(CaseRepository):
         fan-out (hypotheses/solutions/uploaded_files/messages/evidence).
         """
         try:
-            where_clauses = []
+            where_clauses = ["deleting_since IS NULL"]
             params: dict[str, Any] = {"limit": limit, "offset": offset}
 
             # owned ∪ shared-to-my-teams (ADR-013 §D4). None when user_id is
@@ -878,7 +878,8 @@ class SQLiteCaseRepository(CaseRepository):
         """Search cases using SQLite LIKE pattern matching (no full-text search)."""
         try:
             where_clauses = [
-                "(title LIKE :search_pattern OR title LIKE :search_pattern2 OR case_id LIKE :search_pattern)"
+                "(title LIKE :search_pattern OR title LIKE :search_pattern2 OR case_id LIKE :search_pattern)",
+                "deleting_since IS NULL",
             ]
             params = {
                 "search_pattern": f"%{query}%",

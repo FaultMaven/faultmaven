@@ -31,6 +31,7 @@ from faultmaven.exceptions import (
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
     AuthorizationError,
+    CaseBeingDeletedError,
     CaseNotDriverError,
     ConflictError,
     NotFoundError,
@@ -546,7 +547,10 @@ class CaseService(CaseDriverMixin, ICaseService):
           that it does not exist — the one answer a client could not tell
           from a deletion;
         - the caller reads it but the write is the creator's
-          (``creator_only``): ``AuthorizationError``, 403.
+          (``creator_only``): ``AuthorizationError``, 403;
+        - the caller may write it but it is being deleted:
+          ``CaseBeingDeletedError``, 409 ``CASE_DELETE_IN_PROGRESS``. Reading
+          it stays open.
 
         A repository failure propagates and the caller answers 5xx, never 404
         for a case that exists (the half-success-as-absence shape #1390 was
@@ -572,6 +576,8 @@ class CaseService(CaseDriverMixin, ICaseService):
             if driver_only:
                 raise CaseNotDriverError()
             raise AuthorizationError("Only the case's creator may do this")
+        if (driver_only or creator_only) and case.deleting_since:
+            raise CaseBeingDeletedError(case_id)
         return case
 
     @trace("case_service_update_case")
@@ -918,7 +924,7 @@ class CaseService(CaseDriverMixin, ICaseService):
             logger.info(f"Linked session {session_id} to case {case_id}")
             return True
 
-        except (ValidationException, NotFoundError, AuthorizationError):
+        except (ValidationException, NotFoundError, AuthorizationError, ConflictError):
             # NotFoundError / CaseNotDriverError are the ACCESS verdict, not a
             # link failure. The bare handler below converts anything it
             # catches into False, which the
@@ -1066,7 +1072,7 @@ class CaseService(CaseDriverMixin, ICaseService):
 
             return success
 
-        except (ValidationException, NotFoundError, AuthorizationError):
+        except (ValidationException, NotFoundError, AuthorizationError, ConflictError):
             raise
         except Exception as e:
             logger.error(
@@ -2134,6 +2140,8 @@ class CaseService(CaseDriverMixin, ICaseService):
             raise ValidationException(
                 "Only the case's creator can share it with a team"
             )
+        if case.deleting_since:
+            raise CaseBeingDeletedError(case_id)
         if not await is_team_member(self.team_service, actor_user_id, team_id):
             raise ValidationException(
                 "You can only share a case with a team you belong to"
@@ -2174,6 +2182,8 @@ class CaseService(CaseDriverMixin, ICaseService):
             raise ValidationException(
                 "Only the case's creator can unshare it from a team"
             )
+        if case.deleting_since:
+            raise CaseBeingDeletedError(case_id)
         # Release FIRST (ADR-020 D3): the share row commits in its own store,
         # so the driver is handed back before the write that would cost them
         # their last read path. If the unshare then fails, the case has gone

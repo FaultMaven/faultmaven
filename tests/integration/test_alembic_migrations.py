@@ -47,8 +47,8 @@ TEST_DB = os.path.join(os.environ[TEST_DATA_ROOT_ENV], "test_migration.db")
 # the 001-053 chain) plus additive revisions on top of it, so the seed
 # assertions below reverse the whole schema with "downgrade base" and each
 # additive revision is stepped over on its own.
-#: 026_scrub_convert_receipt_bodies
-HEAD_REVISION = "4492ab088c62"  # pragma: allowlist secret
+#: 027_deletion_mark
+HEAD_REVISION = "13ef220cadf4"  # pragma: allowlist secret
 #: The baseline, which every additive revision parents onto.
 BASELINE_REVISION = "a1e0c17bd001"  # 001_enterprise_baseline
 #: The first additive revision.
@@ -330,6 +330,7 @@ EXPECTED_TABLES = [
     "causal_nodes",
     "conversion_drafts",
     "conversion_jobs",
+    "deletion_records",
     "enterprises",
     "evidence",
     "evidence_need_fulfillment",
@@ -897,14 +898,14 @@ class TestLlmUsageLedgerRevision:
         result = run_alembic(f"downgrade {BASELINE_REVISION}", database_url)
         assert result.returncode == 0, result.stderr
         assert get_current_revision(database_url) == BASELINE_REVISION
-        # Less the ledger and 010's and 024's receipts; plus the tables the
-        # baseline creates and 009, 011 and 017 drop, which stepping down over
-        # them restores.
+        # Less the ledger, 010's and 024's receipts and 027's records; plus the
+        # tables the baseline creates and 009, 011 and 017 drop, which stepping
+        # down over them restores.
         assert get_tables(TEST_DB) == sorted(
             (
                 set(before)
                 - set(LLM_USAGE_TABLES)
-                - {"turn_receipts", "kb_request_receipts"}
+                - {"turn_receipts", "kb_request_receipts", "deletion_records"}
             )
             | {"case_checkpoints", "knowledge_suggestions", "investigation_sessions"}
         )

@@ -229,8 +229,12 @@ async def _resolve_user(user_store, identifier: str):
     return None
 
 
-async def _swept_case_ids(enterprise_id: str, from_user_id: str) -> set[str]:
-    """Every case id in this enterprise currently owned by ``from_user_id``.
+async def _swept_case_ids(
+    enterprise_id: str, from_user_id: str, *, deleting: bool = False
+) -> set[str]:
+    """Every case id in this enterprise currently owned by ``from_user_id``,
+    leaving out a case being deleted, whose row takes no write; those cases
+    alone with ``deleting``.
 
     ``enterprise_id`` is in the predicate as well as bound into the RLS scope.
     Redundant against ``faultmaven_app`` — the policy already restricts it — but
@@ -246,7 +250,8 @@ async def _swept_case_ids(enterprise_id: str, from_user_id: str) -> set[str]:
         result = await session.execute(
             text(
                 "SELECT case_id FROM cases "
-                "WHERE user_id = :from_user_id AND enterprise_id = :enterprise_id"
+                "WHERE user_id = :from_user_id AND enterprise_id = :enterprise_id "
+                f"AND deleting_since IS {'NOT NULL' if deleting else 'NULL'}"
             ),
             {"from_user_id": from_user_id, "enterprise_id": enterprise_id},
         )
@@ -498,7 +503,7 @@ async def reassign_cases(
     """Run the reassignment. Returns the process exit code."""
     from faultmaven.cli._tenant import EnterpriseRefused, bind_and_load_enterprise
     from faultmaven.container import container
-    from faultmaven.exceptions import UserLookupFailed
+    from faultmaven.exceptions import CaseBeingDeletedError, UserLookupFailed
 
     print("=" * 80)
     print("Reassign Cases")
@@ -607,6 +612,18 @@ async def reassign_cases(
     # or a case already moved. Nothing good comes of proceeding, so it is a hard
     # refusal with no flag.
     unowned = sorted(named_set - owned_ids)
+    # A case being deleted is out of the sweep and is no such mistake.
+    going = unowned and named_set & await _swept_case_ids(
+        enterprise_id, from_user.user_id, deleting=True
+    )
+    if going:
+        print(
+            f"\n❌ {len(going)} named case(s) are being deleted: "
+            f"{', '.join(sorted(going))}\n"
+            "   Such a case cannot be moved: its delete has to finish first. "
+            "Leave it out of the file and re-run. NOTHING was written."
+        )
+        return 1
     if unowned:
         print(
             f"\n❌ {len(unowned)} named case id(s) are NOT owned by "
@@ -694,6 +711,12 @@ async def reassign_cases(
         )
     except _Refused as exc:
         print(f"\n❌ {refusal_text(exc)}")
+        return 1
+    except CaseBeingDeletedError:
+        print(
+            "\n❌ A delete of a named case started during this run, so it cannot "
+            "be moved. NOTHING was written. Re-run: the sweep names the case."
+        )
         return 1
 
     print(f"\n✅ {len(named_ids)} case(s) now owned by {to_user.username}.")

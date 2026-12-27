@@ -22,6 +22,12 @@ from faultmaven.exceptions import (
 )
 from faultmaven.infrastructure.knowledge.runbook_kb import RESULTS_UNREADABLE_CODE
 from faultmaven.infrastructure.observability.tracing import trace
+from faultmaven.models.api_models import (
+    CASE_BEING_DELETED_CODES,
+    CASE_BEING_DELETED_POST_RESPONSE,
+    KEYED_CODES,
+    conflict_response,
+)
 from faultmaven.models.exceptions import KnowledgeBaseError
 from faultmaven.models.interfaces_case import ICaseService
 from faultmaven.modules.auth.contracts import UserDTO
@@ -238,7 +244,11 @@ async def get_report_recommendations(
 
 @router.post(
     "/{case_id}/reports",
-    responses={**CASE_NOT_DRIVER_RESPONSE, **CASE_NOT_FOUND_RESPONSE},
+    responses={
+        **CASE_NOT_DRIVER_RESPONSE,
+        **CASE_NOT_FOUND_RESPONSE,
+        **CASE_BEING_DELETED_POST_RESPONSE,
+    },
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_generate_case_reports")
@@ -507,23 +517,12 @@ async def download_case_report(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        409: {
-            "description": (
-                f"`x-error-code: {CASE_TERMINAL}`: the case is already "
-                f"resolved or closed. `{CASE_VERSION_CONFLICT}` (with "
-                "`conflict_reason: concurrent_update`): the case changed "
-                "while closing; reload and retry."
-            ),
-            "headers": {
-                "x-error-code": {
-                    "description": "Which conflict.",
-                    "schema": {
-                        "type": "string",
-                        "enum": [CASE_TERMINAL, CASE_VERSION_CONFLICT],
-                    },
-                }
-            },
-        },
+        **conflict_response(
+            CASE_TERMINAL,
+            CASE_VERSION_CONFLICT,
+            *CASE_BEING_DELETED_CODES,
+            *KEYED_CODES,
+        ),
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -546,8 +545,7 @@ async def close_case(
     validator rejects, and then called a service method that didn't exist).
 
     Then marks all latest reports as linked to the closure. Close-first
-    ordering: a refused close (404 unreadable, 403 not the driver, 409 already
-    terminal — mapped by the global exception handlers) must never mark
+    ordering: a refused close (a 404, 403 or 409) must never mark
     reports as closure-linked. The 404 carries ``CASE_NOT_FOUND`` and the
     403 ``CASE_NOT_DRIVER`` (#2806).
 
