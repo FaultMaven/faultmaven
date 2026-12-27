@@ -13,8 +13,10 @@ this pins the actual wiring between the two.
 """
 
 import logging
+from threading import Thread
 
 import pytest
+from fakeredis import TcpFakeServer
 
 import faultmaven.infrastructure.redis_client as rc
 from faultmaven.config.settings import (
@@ -22,8 +24,13 @@ from faultmaven.config.settings import (
     DeploymentMode,
     FaultMavenSettings,
 )
-from faultmaven.infrastructure.protection.rate_limiter import RedisRateLimiter
+from faultmaven.infrastructure.protection.rate_limiter import (
+    CHECK_FAILURE_DEMOTION_THRESHOLD,
+    RateLimitSpec,
+    RedisRateLimiter,
+)
 from faultmaven.infrastructure.redis_client import is_fakeredis
+from faultmaven.models.protection import LimitType, RateLimitConfig
 
 pytestmark = pytest.mark.unit
 
@@ -73,3 +80,37 @@ async def test_cloud_redis_refusal_leaves_the_limiter_limiting(
     assert any("FakeRedis" in m for m in messages), messages
     # Loud, but never at the cost of the credential.
     assert not any("s3cr3t" in m for m in messages), messages
+
+
+async def test_a_redis_that_dies_after_the_start_leaves_the_limiter_limiting(
+    monkeypatch,
+):
+    """Standalone, on a server that answered at startup and then went away."""
+    server = TcpFakeServer(("127.0.0.1", 0))
+    # The library closes each connection in a thread no test waits for.
+    server.daemon_threads, server.block_on_close = True, False
+    Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    settings = FaultMavenSettings(_env_file=None)
+    settings.database = DatabaseSettings(
+        _env_file=None, redis_url=f"redis://127.0.0.1:{server.server_address[1]}/0"
+    )
+    monkeypatch.setattr("faultmaven.config.settings.get_settings", lambda: settings)
+    spec = RateLimitSpec(key="ip", limit_type=LimitType.GLOBAL)
+    limiter = RedisRateLimiter(redis_url=settings.database.redis_url)
+    limiter.configure_limits({"global": RateLimitConfig(requests=1, window=60)})
+    shared = await rc.get_async_redis_client()
+    assert not is_fakeredis(shared)
+    await limiter.initialize(client=shared)
+
+    server.shutdown()
+    server.server_close()
+    await shared.connection_pool.disconnect()
+    for _ in range(CHECK_FAILURE_DEMOTION_THRESHOLD):
+        await limiter.check_rate_limits([spec])
+    assert limiter.demotion_generation == 1
+    await limiter.initialize(client=shared, verify_client=True)
+
+    assert is_fakeredis(limiter._redis) and limiter.is_degraded
+    verdicts = [await limiter.check_rate_limits([spec]) for _ in range(2)]
+    assert [verdict.allowed for [verdict] in verdicts] == [True, False]
+    await shared.aclose()
