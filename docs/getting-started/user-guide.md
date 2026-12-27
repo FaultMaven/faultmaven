@@ -116,18 +116,15 @@ curl -X POST \
 
 ### Step 3: Upload Data (Optional)
 
-Upload logs, metrics, or configuration files to a case:
+A question, a file, or both together is one turn. Turns need the bearer token
+from [Sign In](./quickstart.md#sign-in). Upload a log, metrics, or configuration
+file, one per turn:
 
 ```bash
 curl -X POST \
-  -F "file=@/path/to/your/logfile.log" \
-  -F "data_type=logs" \
-  -H "X-Session-ID: <your-session-id>" \
-  http://localhost:8090/api/v1/cases/<case-id>/data
-
-# Response includes:
-# - data_id: Uploaded data identifier
-# - status: Processing status
+  -H "Authorization: Bearer $TOKEN" \
+  -F "files=@/path/to/your/logfile.log" \
+  http://localhost:8090/api/v1/cases/<case-id>/turns
 ```
 
 ### Step 4: Submit Queries
@@ -136,18 +133,14 @@ Ask questions or request analysis within your case:
 
 ```bash
 curl -X POST \
-  -H "Content-Type: application/json" \
-  -H "X-Session-ID: <your-session-id>" \
-  -d '{
-    "query": "What are the most common errors in the uploaded logs?",
-    "include_plan": true
-  }' \
-  http://localhost:8090/api/v1/cases/<case-id>/queries
+  -H "Authorization: Bearer $TOKEN" \
+  -F "query=What are the most common errors in the uploaded logs?" \
+  http://localhost:8090/api/v1/cases/<case-id>/turns
 
 # Response includes:
-# - query_id: Query identifier for tracking
-# - status: Processing status (COMPLETED or PROCESSING)
-# - response: AI agent response with analysis
+# - agent_response: AI agent response with analysis
+# - turn_number: The turn's number in the case
+# - case_state: Case state after the turn
 ```
 
 ### Step 5: Continue the Investigation
@@ -157,13 +150,9 @@ Continue submitting queries to build your investigation:
 ```bash
 # Follow-up query
 curl -X POST \
-  -H "Content-Type: application/json" \
-  -H "X-Session-ID: <your-session-id>" \
-  -d '{
-    "query": "Can you propose a solution for the timeout errors?",
-    "include_evidence": true
-  }' \
-  http://localhost:8090/api/v1/cases/<case-id>/queries
+  -H "Authorization: Bearer $TOKEN" \
+  -F "query=Can you propose a solution for the timeout errors?" \
+  http://localhost:8090/api/v1/cases/<case-id>/turns
 ```
 
 ## 5. Using the Browser Extension
@@ -198,17 +187,13 @@ For programmatic access, these are the core endpoints:
 - `POST /api/v1/cases` - Create a new case
 - `GET /api/v1/cases/{case_id}` - Get case details
 - `GET /api/v1/cases` - List your cases
-- `POST /api/v1/cases/{case_id}/queries` - Submit query to case
-- `POST /api/v1/cases/{case_id}/data` - Upload data to case
+- `POST /api/v1/cases/{case_id}/turns` - Submit a question and/or a file to case
+- `GET /api/v1/cases/{case_id}/uploaded-files` - List a case's files
 
 ### Knowledge Base
 - `POST /api/v1/knowledge/documents` - Upload runbooks/docs
 - `GET /api/v1/knowledge/documents` - List your documents
 - `POST /api/v1/knowledge/search` - Search knowledge base
-
-### Data Processing
-- `POST /api/v1/data/upload` - Upload data for analysis
-- `GET /api/v1/data/{data_id}` - Get processed data
 
 ## 7. Response Types
 

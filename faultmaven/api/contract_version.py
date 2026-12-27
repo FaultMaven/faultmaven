@@ -151,6 +151,24 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.0.0",
+        level="MAJOR",
+        title=(
+            "The case data routes that did nothing are removed, with the "
+            "retired `POST /cases/{case_id}/queries` (#3564)."
+        ),
+        body=r"""MAJOR: five operations are gone.
+* `GET /cases/{case_id}/data` answered an empty list for a case with files.
+* `GET /cases/{case_id}/data/{data_id}` answered an invented record for any id.
+* `DELETE /cases/{case_id}/data/{data_id}` answered 204 and deleted nothing.
+* `POST /cases/{case_id}/data` and `POST /cases/{case_id}/queries` always
+  answered 410.
+A case's files are read at `GET /cases/{case_id}/uploaded-files` and
+`/uploaded-files/{file_id}`; a question or a file is sent as a turn, `POST
+/cases/{case_id}/turns`. No route deletes one file from a case. No first-party
+client calls any of the five.""",
+    ),
+    ContractChange(
         version="18.5.0",
         level="MINOR",
         title=(

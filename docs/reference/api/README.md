@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 18.5.0
+**Version:** 19.0.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -1920,109 +1920,6 @@ Returns:
 
 ---
 
-### `/api/v1/cases/{case_id}/data`
-
-#### GET
-
-**List Case Data**
-
-List data files associated with a case.
-
-Returns array of data records with pagination headers.
-Always returns 200 with empty array if no data exists.
-
-**Tags:** `cases`
-
-**Auth:** `HTTPBearer`
-
-**Parameters:**
-
-- `case_id` (path, required)
-- `limit` (query, optional) — Maximum number of items to return
-- `offset` (query, optional) — Number of items to skip
-
-**Responses:**
-
-- `200` — Successful Response
-- `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
-
----
-
-#### POST
-
-**Upload Case Data Gone**
-
-DELETED: Use POST /{case_id}/turns with file attachments instead.
-
-**Tags:** `cases`
-
-**Auth:** None — this operation is reachable unauthenticated.
-
-**Parameters:**
-
-- `case_id` (path, required)
-
-**Responses:**
-
-- `200` — Successful Response
-- `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
-
----
-
-### `/api/v1/cases/{case_id}/data/{data_id}`
-
-#### GET
-
-**Get Case Data**
-
-Get specific data file details for a case.
-
-**Tags:** `cases`
-
-**Auth:** `HTTPBearer`
-
-**Parameters:**
-
-- `case_id` (path, required)
-- `data_id` (path, required)
-
-**Responses:**
-
-- `200` — Successful Response (`object`)
-- `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
-
----
-
-#### DELETE
-
-**Delete Case Data**
-
-Remove data file from a case. Returns 204 No Content on success.
-
-Only the case's DRIVER may call it (ADR-020 D2): another reader gets 403
-``CASE_NOT_DRIVER``, a caller who cannot read the case 404
-``CASE_NOT_FOUND`` (#2806).
-
-**Tags:** `cases`
-
-**Auth:** `HTTPBearer`
-
-**Parameters:**
-
-- `case_id` (path, required)
-- `data_id` (path, required)
-
-**Responses:**
-
-- `204` — Data deleted successfully
-- `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
-- `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
-- `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
-
----
-
 ### `/api/v1/cases/{case_id}/driver`
 
 #### PUT
@@ -2208,29 +2105,6 @@ Supports pagination and includes metadata about message retrieval status.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `503` — Unavailable; the conversation could not be read, and a retry after `Retry-After` seconds is safe. Told apart by `x-error-code`: `DATABASE_UNAVAILABLE` (the database could not be reached or did not answer in time); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store). A 503 with neither header is an unlabelled one: a service the route depends on is not available.
-
----
-
-### `/api/v1/cases/{case_id}/queries`
-
-#### POST
-
-**Submit Case Query Gone**
-
-DELETED: Use POST /{case_id}/turns instead.
-
-**Tags:** `cases`
-
-**Auth:** None — this operation is reachable unauthenticated.
-
-**Parameters:**
-
-- `case_id` (path, required)
-
-**Responses:**
-
-- `200` — Successful Response
-- `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
 

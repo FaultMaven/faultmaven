@@ -1817,8 +1817,9 @@ curl -X POST http://localhost:8090/api/v1/cases \
   -d '{"title": "Test API integration"}'
 
 # Upload evidence
-curl -X POST http://localhost:8090/api/v1/cases/{case_id}/data \
-  -F "file=@test.log"
+curl -X POST http://localhost:8090/api/v1/cases/{case_id}/turns \
+  -H "Authorization: Bearer <token>" \
+  -F "files=@test.log"
 
 # Query case
 curl http://localhost:8090/api/v1/cases/{case_id}

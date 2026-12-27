@@ -2,10 +2,9 @@
 
 The message/turn surface of a case: the enhanced message history read,
 session resume, the unified turn endpoint (query + files + pasted content),
-the two 410-Gone legacy stubs the turn endpoint replaced, and evidence
-reclassification. Split out of ``case/api/routes.py`` as its own sub-router
-(A6); ``dependencies.py`` holds the DI accessors and parsing helpers every
-handler here uses.
+and evidence reclassification. Split out of ``case/api/routes.py`` as its own
+sub-router (A6); ``dependencies.py`` holds the DI accessors and parsing helpers
+every handler here uses.
 """
 
 import asyncio
@@ -1354,15 +1353,6 @@ async def submit_turn(
         finally:
             if case_hold is not None:
                 await case_hold.release()
-
-
-@router.post("/{case_id}/queries")
-async def submit_case_query_gone(case_id: str):
-    """DELETED: Use POST /{case_id}/turns instead."""
-    raise HTTPException(
-        status_code=410,
-        detail="This endpoint has been removed. Use POST /cases/{case_id}/turns instead.",
-    )
 
 
 @router.patch(

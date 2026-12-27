@@ -1643,7 +1643,7 @@ it. A case closed from INQUIRY confirmed no statement and carries none.
 | RESOLVED      | *(disabled - disposition)* |
 | CLOSED        | *(disabled - disposition)* |
 
-**API Support**: No direct API - uses existing query submission endpoint
+**API Support**: No direct API - uses the existing turn endpoint
 
 ---
 
@@ -1764,10 +1764,10 @@ refine.
 **API Call for all options**:
 
 ```typescript
-POST /api/v1/cases/{case_id}/queries
-Body: {
-  "message": "Yes"  // or "No" or user's typed message
-}
+POST /api/v1/cases/{case_id}/turns
+Body (multipart/form-data):
+  query: "Yes"                       // the button's text, or the user's typed message
+  intent_type, intent_data           // button only: the card's `intent` (§1.5.3)
 ```
 
 ---
@@ -1996,12 +1996,11 @@ Which would you like?"""
 
 All manual case actions use **existing endpoints** - no new APIs required:
 
-| Action | Endpoint | Method | Body |
+| Action | Endpoint | Method | Form fields |
 |--------|----------|--------|------|
-| Submit case action request | `/api/v1/cases/{case_id}/queries` | POST | `{"message": "[User requested to change case status to Investigating]"}` |
-| User clicks Yes button | `/api/v1/cases/{case_id}/queries` | POST | `{"message": "Yes"}` |
-| User clicks No button | `/api/v1/cases/{case_id}/queries` | POST | `{"message": "No"}` |
-| User types qualified answer | `/api/v1/cases/{case_id}/queries` | POST | `{"message": "<user's typed message>"}` |
+| Submit case action request | `/api/v1/cases/{case_id}/turns` | POST | `intent_type`: `status_transition`, with the `intent_data` of §1.5.2 Step 2 |
+| User clicks Yes or No button | `/api/v1/cases/{case_id}/turns` | POST | `query`: the button's text; `intent_type`, `intent_data`: the card's `intent` (§1.5.3) |
+| User types qualified answer | `/api/v1/cases/{case_id}/turns` | POST | `query`: the user's typed message |
 
 **All messages appear in conversation history** - full audit trail maintained.
 

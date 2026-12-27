@@ -100,7 +100,6 @@ _KNOWN_RESPONSE_PRODUCERS = frozenset(
         "faultmaven/modules/auth/api/teams.py",
         "faultmaven/modules/case/api/routes/cases.py",
         "faultmaven/modules/case/api/routes/conversation.py",
-        "faultmaven/modules/case/api/routes/data.py",
         "faultmaven/modules/case/api/routes/dependencies.py",
         "faultmaven/modules/case/api/routes/evidence.py",
         "faultmaven/modules/case/api/routes/reports.py",

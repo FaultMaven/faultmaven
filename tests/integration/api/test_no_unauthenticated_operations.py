@@ -265,22 +265,6 @@ PUBLIC_OPERATIONS: dict[tuple[str, str], tuple[str, str]] = {
         "liveness of the case subsystem, reported without reading any case; "
         "the case module's counterpart to ``/api/v1/auth/health``.",
     ),
-    # --- tombstones -------------------------------------------------------
-    #
-    # Both raise 410 unconditionally and reach no service. They authenticate
-    # nobody because they do nothing; adding a dependency would only make the
-    # refusal slower and give an anonymous caller a 401 where the honest answer
-    # is "this endpoint is gone".
-    ("POST", "/api/v1/cases/{case_id}/data"): (
-        _PUBLIC,
-        "a 410 Gone tombstone (``upload_case_data_gone``) pointing callers at "
-        "``POST /cases/{case_id}/turns``; it touches no case and no service.",
-    ),
-    ("POST", "/api/v1/cases/{case_id}/queries"): (
-        _PUBLIC,
-        "a 410 Gone tombstone (``submit_case_query_gone``) pointing callers at "
-        "``POST /cases/{case_id}/turns``; it touches no case and no service.",
-    ),
     # --- knowledge: optional auth, and the visibility that makes it safe ---
     #
     # These three take ``get_current_user_optional``, so they are open by

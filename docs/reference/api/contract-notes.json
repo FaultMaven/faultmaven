@@ -1,6 +1,12 @@
 {
-  "contractVersion": "18.5.0",
+  "contractVersion": "19.0.0",
   "entries": [
+    {
+      "body": "MAJOR: five operations are gone.\n* `GET /cases/{case_id}/data` answered an empty list for a case with files.\n* `GET /cases/{case_id}/data/{data_id}` answered an invented record for any id.\n* `DELETE /cases/{case_id}/data/{data_id}` answered 204 and deleted nothing.\n* `POST /cases/{case_id}/data` and `POST /cases/{case_id}/queries` always\n  answered 410.\nA case's files are read at `GET /cases/{case_id}/uploaded-files` and\n`/uploaded-files/{file_id}`; a question or a file is sent as a turn, `POST\n/cases/{case_id}/turns`. No route deletes one file from a case. No first-party\nclient calls any of the five.",
+      "level": "MAJOR",
+      "title": "The case data routes that did nothing are removed, with the retired `POST /cases/{case_id}/queries` (#3564).",
+      "version": "19.0.0"
+    },
     {
       "body": "On `POST` and `DELETE` under `/admin/users/{user_id}/roles`.\nNothing was saved and no token was revoked: reload the user and try again. The\nearlier change used to be undone without a word. The code is the `x-error-code`;\nthe `POST`'s other 409, a role already held, has none and keeps its body. The\nstatus is new on the `DELETE`.",
       "level": "MINOR",

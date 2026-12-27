@@ -495,7 +495,6 @@ def test_the_scan_reads_the_request_path_modules():
     assert {
         "modules/case/api/routes/cases.py",
         "modules/case/api/routes/conversation.py",
-        "modules/case/api/routes/data.py",
         "modules/auth/api/auth.py",
         "api/v1/auth_dependencies.py",
         "api/middleware/idempotency.py",
