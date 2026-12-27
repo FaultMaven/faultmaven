@@ -26,7 +26,6 @@ import json
 import logging
 import os
 import signal
-import sys
 import time
 from typing import Any, List, Optional
 
@@ -97,15 +96,8 @@ class QueryEmbedUnavailable(Exception):
 async def _spawn(module: str, start: dict) -> "asyncio.subprocess.Process":
     """The one spawn of a query worker: ``python -m module``, its start line
     written. Raises ``OSError`` when it cannot start."""
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        module,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        cwd=worker_process._PACKAGE_ROOT,
-        limit=QUERY_OUTPUT_LIMIT_BYTES,
+    proc = await worker_process.spawn(
+        module, stderr=asyncio.subprocess.DEVNULL, limit=QUERY_OUTPUT_LIMIT_BYTES
     )
     proc.stdin.write(json.dumps(start).encode("ascii") + b"\n")
     return proc

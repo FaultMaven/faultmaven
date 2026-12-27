@@ -410,6 +410,60 @@ def _log_expiry(
     )
 
 
+async def spawn(
+    module: str, *, stderr: int, limit: int
+) -> "asyncio.subprocess.Process":
+    """The one spawn of a worker, ``python -m module``. It runs to its end
+    through a caller's cancellation, which is then re-raised, any started worker
+    reaped and a failure logged; uncancelled, a failure raises as it is."""
+    import asyncio
+
+    # A loop-wide cancel (asyncio.run's) cancels the spawn's own task: CPython
+    # 3.11 then kills the child and waits forever on pipes it never connected
+    # (#3232), a wait a second cancellation breaks. That re-cancel can go once
+    # the minimum Python has ``_pipes_connected`` in asyncio/base_subprocess.py
+    # (3.13.12 has it, 3.11.15 does not).
+    spawning = asyncio.ensure_future(
+        asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            module,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=stderr,
+            cwd=_PACKAGE_ROOT,
+            limit=limit,
+        )
+    )
+    cancelled: Optional[asyncio.CancelledError] = None
+    while not spawning.done():
+        try:  # the wait never cancels it, never raises its error
+            again = 0.05 if spawning.cancelling() else None
+            if (await asyncio.wait({spawning}, timeout=again))[1]:
+                spawning.cancel()
+        except asyncio.CancelledError as e:
+            cancelled = e
+    try:
+        proc = spawning.result()
+    except Exception as e:
+        if cancelled is None:
+            raise
+        logging.getLogger(__name__).warning(
+            "Worker %s failed to start, its caller cancelled: %s",
+            module,
+            exception_log_name(e),
+        )
+        raise cancelled from e
+    if cancelled is None:
+        return proc
+    try:
+        no_drain = asyncio.get_running_loop().create_future()
+        await _reap(proc, no_drain, {"stderr_bytes": 0}, module)
+    except Exception as e:
+        raise cancelled from e  # the cancellation, whatever the reap raised
+    raise cancelled
+
+
 async def run(
     module: str,
     request: Dict[str, Any],
@@ -447,50 +501,13 @@ async def run(
     request_bytes = b"".join([line, b"\n", *raw])
     seen: Dict[str, Any] = {"stage": None, "received": 0, "stderr_bytes": 0}
     seen["module"] = module
-    # The spawn runs to its end through a cancellation, as _reap's wait does: a
-    # cancellation inside it can leave CPython 3.11's transport waiting forever
-    # on pipes it never connected, with no process handle to kill (#3232).
-    # Limit: a loop-wide cancel (asyncio.run's _cancel_all_tasks) cancels this
-    # task itself and can still wait forever under 3.11; closing that needs a
-    # spawn that bypasses create_subprocess_exec's cancel path.
-    spawning = asyncio.ensure_future(
-        asyncio.create_subprocess_exec(
-            sys.executable,
-            "-m",
-            module,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=_PACKAGE_ROOT,
-            limit=output_limit_bytes,
-        )
-    )
-    cancelled: Optional[asyncio.CancelledError] = None
-    while not spawning.done():
-        try:
-            await asyncio.wait({spawning})  # never cancels it, never raises its error
-        except asyncio.CancelledError as e:
-            cancelled = e
     try:
-        proc = spawning.result()
-    except Exception as e:
-        if cancelled is None and isinstance(e, OSError):
-            raise WorkerNotStarted(f"the worker could not start: {e!r}") from e
-        if cancelled is None:
-            raise
-        logging.getLogger(__name__).warning(
-            "Worker %s failed to start, its caller cancelled: %s",
-            module,
-            exception_log_name(e),
+        proc = await spawn(
+            module, stderr=asyncio.subprocess.PIPE, limit=output_limit_bytes
         )
-        raise cancelled from e
+    except OSError as e:
+        raise WorkerNotStarted(f"the worker could not start: {e!r}") from e
     drain = asyncio.ensure_future(_drain(proc.stderr, seen))
-    if cancelled is not None:
-        try:
-            await _reap(proc, drain, seen, module)
-        except Exception as e:
-            raise cancelled from e  # the cancellation, whatever the reap raised
-        raise cancelled
     if phases is not None:
         try:
             end = await _phased(proc, request_bytes, seen, output_limit_bytes, phases)
