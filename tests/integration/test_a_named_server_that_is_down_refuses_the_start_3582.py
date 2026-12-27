@@ -42,6 +42,9 @@ _CLOUD = {
     "CHROMADB_URL": "http://127.0.0.1:{port}",
     "STORAGE_BACKEND": "s3",
     "S3_BUCKET_NAME": "evidence",
+    # Without a key, boto3 asks the cloud's metadata address for one.
+    "AWS_ACCESS_KEY_ID": "unused",
+    "AWS_SECRET_ACCESS_KEY": "unused",
     "WORKOS_API_KEY": "unused",
     "WORKOS_CLIENT_ID": "unused",
     "WORKOS_REDIRECT_URI": "https://api.example.com/callback",
