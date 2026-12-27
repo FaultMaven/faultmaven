@@ -8,41 +8,53 @@ and deleted nothing. The two POSTs answered 410.
 import json
 from pathlib import Path
 
+import httpx
 import pytest
+from fastapi import FastAPI, HTTPException
 
-from faultmaven.api.route_enumeration import iter_served_routes
+from faultmaven.api.v1.auth_dependencies import require_authentication
+from faultmaven.modules.case.api.routes.router import router as case_router
 
 pytestmark = pytest.mark.integration
 
-REMOVED = {
+REMOVED = [
     ("GET", "/api/v1/cases/{case_id}/data"),
     ("POST", "/api/v1/cases/{case_id}/data"),
     ("GET", "/api/v1/cases/{case_id}/data/{data_id}"),
     ("DELETE", "/api/v1/cases/{case_id}/data/{data_id}"),
     ("POST", "/api/v1/cases/{case_id}/queries"),
-}
+]
 
-#: What replaced them, so an empty table cannot pass.
-SERVED_INSTEAD = {
+#: What replaced them. A served one refuses an anonymous caller with 401, so a
+#: 404 below is an absent route, not an unmounted router.
+SERVED_INSTEAD = [
     ("GET", "/api/v1/cases/{case_id}/uploaded-files"),
     ("GET", "/api/v1/cases/{case_id}/uploaded-files/{file_id}"),
     ("POST", "/api/v1/cases/{case_id}/turns"),
-}
+]
 
 CONTRACT = Path(__file__).resolve().parents[3] / "docs/reference/api/openapi.json"
 
 
-def test_the_app_does_not_serve_them():
-    from faultmaven.main import app
+def _refuse():
+    raise HTTPException(status_code=401)
 
-    served = {
-        (method, route.path)
-        for route in iter_served_routes(app)
-        for method in route.methods
-    }
 
-    assert served & REMOVED == set()
-    assert SERVED_INSTEAD <= served
+@pytest.mark.parametrize(
+    "method,path,status",
+    [(*operation, 404) for operation in REMOVED]
+    + [(*operation, 401) for operation in SERVED_INSTEAD],
+)
+async def test_an_anonymous_call_finds_no_route(method, path, status):
+    app = FastAPI()
+    app.include_router(case_router, prefix="/api/v1")
+    app.dependency_overrides[require_authentication] = _refuse
+    transport = httpx.ASGITransport(app=app)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        response = await client.request(method, path)
+
+    assert response.status_code == status, response.text
 
 
 def test_the_contract_does_not_publish_them():
@@ -52,5 +64,5 @@ def test_the_contract_does_not_publish_them():
         for method in item
     }
 
-    assert published & REMOVED == set()
-    assert SERVED_INSTEAD <= published
+    assert published.isdisjoint(REMOVED)
+    assert published.issuperset(SERVED_INSTEAD)
