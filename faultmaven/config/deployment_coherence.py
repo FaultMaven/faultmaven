@@ -42,7 +42,7 @@ class StoreUnavailableError(DeploymentCoherenceError):
 
     ``text`` holds one ``{reason}``. ``str()`` puts ``reason`` there; ``logged``
     puts ``cause``'s class name, because a log line holds no exception's text
-    (principles §7, rule 1).
+    (principles §7, rule 1). Without a ``cause``, ``reason`` is our own text.
     """
 
     def __init__(

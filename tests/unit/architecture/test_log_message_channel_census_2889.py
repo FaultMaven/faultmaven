@@ -98,7 +98,8 @@ attribute in :data:`SAFE_ATTRS`, off any receiver (``e.status_code``,
 sets on ``UserLookupFailed``, whose ``identifier`` stays unsafe,
 ``e.deadlines_spent``, the provider-configuration keys and deadline counts the
 tool loop sets on ``ToolCallingUnsupportedError``, and its
-``e.unaffordable_seconds``, a measured duration, ...); a pydantic error's
+``e.unaffordable_seconds``, a measured duration, and ``e.logged``, the text
+``StoreUnavailableError`` builds with its cause's class chain, ...); a pydantic error's
 ``loc`` or ``type`` read by key (:data:`SAFE_KEYS`: ``err.get("loc", ())``,
 ``err["type"]``) on a name holding pydantic error dicts (*Blind spots*); and,
 in a print's arguments in a file :data:`PRINT_SAFE_ATTRS` names, the ids our
@@ -246,6 +247,7 @@ SAFE_ATTRS = frozenset(
         "actual_version",
         "deadlines_spent",
         "unaffordable_seconds",
+        "logged",
     }
 )
 
