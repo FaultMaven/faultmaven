@@ -1008,6 +1008,38 @@ class TraceBackendStatus(BaseModel):
     )
 
 
+class DeletionRecordsStatus(BaseModel):
+    """The store for the record of a delete, and the deletes not finished (ADR-022)."""
+
+    adapter: Optional[Literal["database", "object_store"]] = Field(
+        description="Where the records are written. Null when no store was built."
+    )
+    last_write_at: Optional[datetime] = Field(
+        description="This process's last write in its own transaction. Null: none yet."
+    )
+    last_write_outcome: Optional[Literal["written", "unconfirmed"]] = Field(
+        description="'unconfirmed': the store did not confirm that write."
+    )
+    cases_marked_over_an_hour: Optional[int] = Field(
+        description=(
+            "Cases marked as being deleted over an hour ago, in every enterprise. "
+            "Null, never 0, when they could not be counted."
+        )
+    )
+    documents_marked_over_an_hour: Optional[int] = Field(
+        description="The same for knowledge documents."
+    )
+    count_unavailable: Optional[
+        Literal["function_missing", "not_granted", "query_failed"]
+    ] = Field(
+        description=(
+            "Why both counts are null: the database is not migrated, its role for "
+            "the API may not execute deletion_marks_older_than, or another failure, "
+            "named in the server log."
+        )
+    )
+
+
 class EnvConfigStatusResponse(BaseModel):
     """Read-only environment configuration status for dashboard display."""
 
@@ -1117,6 +1149,7 @@ class EnvConfigStatusResponse(BaseModel):
             "holds unsent."
         )
     )
+    deletion_records: DeletionRecordsStatus
     timestamp: datetime
 
 

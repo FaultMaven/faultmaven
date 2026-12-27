@@ -8,6 +8,7 @@ Tests:
 """
 
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -24,6 +25,7 @@ from faultmaven.api.routes.admin_config import (
     update_llm_config,
 )
 from faultmaven.config.settings import LLM_ROLES, Environment, LLMProvider
+from faultmaven.infrastructure.deletion_records.marked import Marked
 from faultmaven.infrastructure.llm.providers.registry import ProviderRegistry
 from faultmaven.modules.auth.domain.models.auth import AuthenticatedUser
 from tests.chroma_clients import closed_at_teardown
@@ -38,6 +40,14 @@ PROVIDER_NAMES = tuple(p.value for p in LLMProvider)
 # ============================================================
 # Fixtures
 # ============================================================
+
+
+@pytest.fixture(autouse=True)
+def _no_marked_deletes_counted(monkeypatch):
+    """The count reads a database, which these tests do not have."""
+    monkeypatch.setattr(
+        "faultmaven.api.dependencies.count_marked", AsyncMock(return_value=Marked())
+    )
 
 
 @pytest.fixture
@@ -3589,6 +3599,32 @@ class TestKnowledgeIndexingIsReported:
         }
         assert (busy.queued, busy.encoding_for_seconds) == (2, 42.5)
         assert (busy.host_lock_available, busy.waiting_for_host_lock) == (False, True)
+
+
+async def test_the_deletion_record_store_on_app_state_is_reported(
+    mock_admin_user, mock_settings, rate_limited_app, monkeypatch
+):
+    """``deletion_records`` (#3566): its adapter and last write, with the counts."""
+    at = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    rate_limited_app.state.deletion_records = SimpleNamespace(
+        adapter="object_store", last_write=(at, "unconfirmed")
+    )
+    counted = AsyncMock(return_value=Marked(3, 0))
+    monkeypatch.setattr("faultmaven.api.dependencies.count_marked", counted)
+    with patch(SETTINGS_PATCH, return_value=mock_settings):
+        result = await get_env_config_status(
+            request=_request_for(rate_limited_app), current_user=mock_admin_user
+        )
+
+    counted.assert_awaited_once_with(hours=1)
+    assert result.deletion_records.model_dump() == {
+        "adapter": "object_store",
+        "last_write_at": at,
+        "last_write_outcome": "unconfirmed",
+        "cases_marked_over_an_hour": 3,
+        "documents_marked_over_an_hour": 0,
+        "count_unavailable": None,
+    }
 
 
 class TestTheTraceBackendIsReported:

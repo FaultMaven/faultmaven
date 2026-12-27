@@ -151,6 +151,15 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.2.0",
+        level="MINOR",
+        title=(
+            "`GET /admin/config/status` gains `deletion_records`: the store for the "
+            "record of a delete, its last write, and the deletes not finished (#3566)."
+        ),
+        body="Nothing writes a record or marks a delete yet. MINOR: one added field.",
+    ),
+    ContractChange(
         version="19.1.0",
         level="MINOR",
         title=(

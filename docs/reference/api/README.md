@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.1.0
+**Version:** 19.2.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -5497,6 +5497,21 @@ the revocation read on the Redis store).
 
 ---
 
+### DeletionRecordsStatus
+
+The store for the record of a delete, and the deletes not finished (ADR-022).
+
+**Properties:**
+
+- `adapter` (object, required) — Where the records are written. Null when no store was built.
+- `cases_marked_over_an_hour` (object, required) — Cases marked as being deleted over an hour ago, in every enterprise. Null, never 0, when they could not be counted.
+- `count_unavailable` (object, required) — Why both counts are null: the database is not migrated, its role for the API may not execute deletion_marks_older_than, or another failure, named in the server log.
+- `documents_marked_over_an_hour` (object, required) — The same for knowledge documents.
+- `last_write_at` (object, required) — This process's last write in its own transaction. Null: none yet.
+- `last_write_outcome` (object, required) — 'unconfirmed': the store did not confirm that write.
+
+---
+
 ### DerivedEvidenceSummary
 
 Summary of evidence derived from an uploaded file.
@@ -5580,6 +5595,7 @@ Read-only environment configuration status for dashboard display.
 - `container_memory` (object, required) — The jobs' address-space caps for this configuration (Principle 14, Container memory) beside the container's cgroup memory limit and OOM grouping, and whether the caps alone exceed it.
 - `database_timeouts` (object, required) — The bounds in force on a database that stops answering: the PostgreSQL command, connect and statement timeouts the engine was built with, and the deadline on the token-revocation read.
 - `db_backend` (string, required) — 'sqlite' or 'postgresql' — the dialect of the database engine the running process built; 'not initialized' before it has built one
+- `deletion_records` (object, required)
 - `deployment` (string, required) — 'standalone' or 'cloud' — from DEPLOYMENT_MODE (ADR-004)
 - `features` (object, optional) — Optional features and their configuration status
 - `knowledge_indexing` (object, required) — The KB indexing request window, and this process's indexing slot: how many encodes it holds and how long the running one has run.

@@ -2612,14 +2612,16 @@ class TestPersistJobOrgStamp:
         ``ON DELETE SET NULL``), and this is what lets it.
         """
         assert (
-            UploadedFileModel.__table__.c.case_id.foreign_keys.pop().ondelete
+            next(iter(UploadedFileModel.__table__.c.case_id.foreign_keys)).ondelete
             == "CASCADE"
         )
         assert (
-            ConversionJobModel.__table__.c.source_file_id.foreign_keys.pop().ondelete
+            next(
+                iter(ConversionJobModel.__table__.c.source_file_id.foreign_keys)
+            ).ondelete
             == "RESTRICT"
         )
         assert (
-            ConversionJobModel.__table__.c.case_id.foreign_keys.pop().ondelete
+            next(iter(ConversionJobModel.__table__.c.case_id.foreign_keys)).ondelete
             == "SET NULL"
         )

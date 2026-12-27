@@ -611,6 +611,27 @@ def create_user_store(redis_client: Any, settings: FaultMavenSettings) -> Any:
     return store
 
 
+def create_deletion_records(settings: FaultMavenSettings) -> Any:
+    """The store for the record of a delete (ADR-022): objects outside the
+    deployment when multi-tenant, else a table.
+
+    ``None`` in a multi-tenant job or command whose settings name no usable store:
+    it writes no record. The API refuses to start then (``require_deletion_record_store``).
+    """
+    from faultmaven.providers.tenancy import factory as tenancy
+
+    requested = tenancy.coerce_provider_name(settings.providers.tenant_provider)
+    if requested != tenancy.BUILTIN_MULTI:
+        from faultmaven.infrastructure.deletion_records import database
+
+        return database.DatabaseDeletionRecords()
+    if settings.deletion_records.refusals():
+        return None
+    from faultmaven.infrastructure.deletion_records import object_store
+
+    return object_store.ObjectStoreDeletionRecords(settings.deletion_records)
+
+
 async def register_infrastructure(container: BaseDIContainer) -> None:
     """Register all infrastructure services with the container.
 
@@ -698,6 +719,11 @@ async def register_infrastructure(container: BaseDIContainer) -> None:
         )
         unbuilt_where_must_not_degrade("FileStorageService", e, settings)
         container._register_failed("file_storage_service", exception_log_name(e))
+
+    if deletion_records := create_deletion_records(settings):
+        container._register_service("deletion_records", deletion_records)
+    else:
+        container._register_disabled("deletion_records", "no usable record store")
 
     # Deep analysis service (Tier 3 deep LLM analysis)
     storage_service = getattr(container, "file_storage_service", None)

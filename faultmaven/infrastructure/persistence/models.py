@@ -3322,7 +3322,8 @@ class ResourceShareModel(Base):
 
 
 class DeletionRecordModel(Base):
-    """That a delete was requested, or completed (ADR-022): ids, no content.
+    """That a delete was requested, or completed (ADR-022): no content. ``ids``
+    holds the whole record (``deletion_records.base.DeletionRecord``).
 
     Append-only: a trigger refuses an UPDATE. No foreign key, so a record
     outlives the subject and the enterprise it names."""

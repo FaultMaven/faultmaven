@@ -1191,6 +1191,7 @@ A formula over the container's limit is reported, never refused at startup ([rul
 | `faultmaven/cli/personal_tenant.py` | The identity provider's organization calls | I/O |
 | `faultmaven/core/preprocessing/vector_storage.py` | Chunking a stored structural index (at most `MAX_STORED_EXTRACT_CHARS`) for `vectorize_file`: tiktoken's encodes and the split around them (#2936) | Native code that releases the lock for the encodes; the split around them linear inside its bound (`tests/unit/core/preprocessing/test_vector_split_growth_3116.py`, #3116 B3), measured at most about 0.9 s a call at 64 KiB (`ab\n` runs) with the event loop's lag 6–12 ms |
 | `faultmaven/infrastructure/base_client.py` | A blocking client's calls (the ChromaDB HTTP client) | I/O |
+| `faultmaven/infrastructure/deletion_records/object_store.py` | The object store's calls | I/O |
 | `faultmaven/infrastructure/health/component_monitor.py` | Health probes | I/O |
 | `faultmaven/infrastructure/index_slot.py` | An indexing encode's wait, KB or case evidence: the host lock, then its `encode_worker` (#2851, #2905) | I/O |
 | `faultmaven/infrastructure/observability/trace_erasure.py` | The trace backend's deletes | I/O |

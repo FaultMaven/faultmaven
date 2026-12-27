@@ -733,7 +733,9 @@ operator case list, revokes `EXECUTE` from `PUBLIC` and grants it to the runtime
 role `faultmaven_app` when that role exists, and is a no-op on SQLite
 ([break-glass-content-access.md](../architecture/security/break-glass-content-access.md#the-cross-enterprise-list-bounded-by-its-result-type-and-its-grant)).
 A deployment whose runtime role has another name grants `EXECUTE` on both
-functions itself.
+functions itself, and on `028_deletion_marks_count`'s
+`deletion_marks_older_than(interval)`, which `GET /admin/config/status` reads
+its `deletion_records` counts from.
 
 A `SECURITY DEFINER` function runs with its owner's rights, so every one is
 written the same way:

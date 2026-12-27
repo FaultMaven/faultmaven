@@ -19,12 +19,14 @@ from typing import Any, Optional
 from faultmaven.api.models import (
     ContainerMemoryStatus,
     DatabaseTimeoutsStatus,
+    DeletionRecordsStatus,
     FeatureStatus,
     KnowledgeIndexingStatus,
     TraceBackendStatus,
 )
 from faultmaven.infrastructure import index_slot
 from faultmaven.infrastructure.chroma_client import chroma_client_kind
+from faultmaven.infrastructure.deletion_records.marked import count_marked
 from faultmaven.infrastructure.persistence.database import (
     active_database_backend,
     active_database_bounds,
@@ -224,6 +226,20 @@ def trace_backend_status() -> TraceBackendStatus:
         ping_interval_s=record.ping_interval_s,
         server_connection=server_connection,
         parked_messages=parked_messages,
+    )
+
+
+async def deletion_records_status(records: Any) -> DeletionRecordsStatus:
+    """``records`` is the store the container built, or ``None``."""
+    marked = await count_marked(hours=1)
+    last_at, last_outcome = records.last_write if records else (None, None)
+    return DeletionRecordsStatus(
+        adapter=getattr(records, "adapter", None),
+        last_write_at=last_at,
+        last_write_outcome=last_outcome,
+        cases_marked_over_an_hour=marked.cases,
+        documents_marked_over_an_hour=marked.documents,
+        count_unavailable=marked.unavailable,
     )
 
 
