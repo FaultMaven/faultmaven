@@ -112,7 +112,8 @@ class _Bucket(BaseHTTPRequestHandler):
     """An S3-compatible bucket: ``writer`` may only create, ``lister`` only read,
     two keys a page. ``server.answer`` replaces every answer with a status and the
     page an ordinary web server sends, and ``server.silent`` with nothing.
-    ``server.cut`` ends every listing early, and ``server.name`` is its Name."""
+    ``server.cut`` ends every listing early, and ``server.name`` is its Name.
+    ``server.checksum`` is returned in place of the one sent."""
 
     protocol_version = "HTTP/1.1"
 
@@ -154,7 +155,7 @@ class _Bucket(BaseHTTPRequestHandler):
             self._reply(412, "<Error><Code>PreconditionFailed</Code></Error>")
         else:
             self.server.objects[self.path] = body.decode()
-            self._reply(200, checksum=digest)
+            self._reply(200, checksum=self.server.checksum or digest)
 
     def do_GET(self) -> None:
         if self._refused("lister"):
@@ -178,7 +179,7 @@ class _Bucket(BaseHTTPRequestHandler):
 def bucket():
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Bucket)
     server.objects, server.requests = {}, 0
-    server.name, server.cut = "bucket", False
+    server.name, server.cut, server.checksum = "bucket", False, None
     server.answer, server.silent, server.released = None, False, threading.Event()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
@@ -347,6 +348,16 @@ async def test_an_ordinary_web_server_stores_and_lists_nothing(bucket, answer, w
     assert records.last_write.outcome == "unconfirmed"
     with pytest.raises(Exception):  # noqa: B017 - a 412 is the client's own error
         await records.list_unfinished()
+
+
+@_REQUIRES_BOTO3
+async def test_a_write_answered_with_another_checksum_is_unconfirmed(bucket):
+    other = hashlib.sha256(b"other").digest()
+    bucket.checksum = base64.b64encode(other).decode()
+    records = _object_store(bucket)
+    with pytest.raises(DeletionRecordsError, match="no such checksum"):
+        await records.write(_record())
+    assert records.last_write.outcome == "unconfirmed"
 
 
 @_REQUIRES_BOTO3

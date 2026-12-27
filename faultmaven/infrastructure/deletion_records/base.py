@@ -19,8 +19,9 @@ Utc = Annotated[AwareDatetime, AfterValidator(lambda t: t.astimezone(timezone.ut
 
 
 class _Value(BaseModel):
-    # A refused value, which may be content, is not repeated. A refused dictionary
-    # key or field name, which code writes, is.
+    # A refused value, which may be content, is not in the error's text (str and
+    # repr). The error object still holds it: errors() and json() return it. A
+    # refused dictionary key or field name, which code writes, is in the text.
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
 
