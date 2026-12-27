@@ -1169,8 +1169,8 @@ def create_token_revocation_store(
     (#828 review). Asking ``is_fakeredis(cache_client)`` looks more precise and
     is worse, because it makes the store's identity a RUNTIME property that can
     differ between two boots of the same deployment: ``SKIP_SERVICE_CHECKS=true``
-    substitutes FakeRedis for a named server. A standalone deployment with real Redis would then resolve the
-    SQL store for that process's life, be unable to see anything already in
+    substitutes FakeRedis for a named server. A standalone deployment with real
+    Redis would then resolve the SQL store for that process's life, be unable to see anything already in
     Redis, and flip back on the next healthy boot — orphaning whatever it
     wrote. Configuration cannot flap, so the store is the same one every boot.
 

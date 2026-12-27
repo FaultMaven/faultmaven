@@ -510,7 +510,7 @@ def test_a_configured_redis_url_is_masked_before_it_leaves_the_process():
     endpoint that was never registered on any router (#974). Deleting it would
     have taken the only coverage of a *live* property with it: the masking is
     ``RedisClientFactory._mask_url``, and its real callers are the Redis
-    construction log line and ``_scrub_redis_secrets``, whose reason string is
+    construction log line and ``scrub_url_secrets``, whose reason string is
     both logged and embedded in the boot-refusal message. Pinned at the helper
     that does the work rather than at a caller that did not run.
     """
