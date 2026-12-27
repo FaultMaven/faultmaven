@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from faultmaven.config.deployment_coherence import StoreUnavailableError
+from faultmaven.config.settings import reset_settings
 from tests.child_process import assert_no_child_refusals, child_env
 
 pytestmark = pytest.mark.integration
@@ -104,6 +106,31 @@ def test_the_server_process_exits_and_says_why(variable, environment):
     assert f"{variable} names a " in output, output[-3000:]
     assert f"or set {variable} blank to run on the local store" in output
     assert "hunter2" not in output
+
+
+@pytest.mark.parametrize("variable", list(_NAMED))
+async def test_the_container_never_tolerates_it(
+    variable, reset_container, monkeypatch, tmp_path
+):
+    """In development it logs other failures and stays half composed, for the
+    caller to go on with."""
+    with socket.socket() as named:
+        named.bind(("127.0.0.1", 0))
+        port = named.getsockname()[1]
+    for name, value in {
+        "ENVIRONMENT": "development",
+        "SKIP_SERVICE_CHECKS": "false",
+        "PROTECTION_ENABLED": "false",
+        "SANITIZE_PII": "false",
+        "CHROMADB_KB_PERSIST_DIR": str(tmp_path / "kb"),
+        "CHROMADB_EVIDENCE_PERSIST_DIR": str(tmp_path / "evidence"),
+        **_NAMED[variable],
+    }.items():
+        monkeypatch.setenv(name, value.format(port=port))
+    reset_settings()
+
+    with pytest.raises(StoreUnavailableError, match=f"^{variable} names a "):
+        await reset_container.initialize()
 
 
 @pytest.mark.parametrize("variable", list(_NAMED))
