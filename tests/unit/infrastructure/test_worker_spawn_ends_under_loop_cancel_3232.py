@@ -144,13 +144,20 @@ async def test_a_query_worker_cancelled_mid_spawn_is_reaped_quietly(
     assert "stderr" not in caplog.text
 
 
-async def test_no_number_of_caller_cancellations_cancels_the_spawn(slow_spawn):
+async def test_no_number_of_caller_cancellations_cancels_the_spawn(
+    monkeypatch, slow_spawn
+):
+    """However long they last: the loop's clock, which times the re-cancel, moves
+    an hour on before each, so none depends on the machine's speed."""
     spawned, connected = slow_spawn
+    loop, hours = asyncio.get_running_loop(), 0
+    clock = loop.time
+    monkeypatch.setattr(loop, "time", lambda: clock() + 3600 * hours)
     limits = {"memory_bytes": 1 << 30, "cpu_seconds": 60, "output_limit_bytes": 1024}
     call = asyncio.ensure_future(worker_process.run("any.module", {}, **limits))
     while not spawned:
         await asyncio.sleep(0)
-    for _ in range(200):
+    for hours in range(1, 201):
         call.cancel()
         await asyncio.sleep(0)
     assert not call.done(), "the spawn was cut short"
