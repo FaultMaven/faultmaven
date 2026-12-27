@@ -8,6 +8,7 @@ drives it; ``test_deletion_mark_triggers.py`` holds the databases' refusals.
 """
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -17,6 +18,7 @@ from faultmaven.api.exception_handlers import (
     get_exception_handlers,
     http_exception_handler,
 )
+from faultmaven.api.middleware.route_policy import policy_for
 from faultmaven.api.route_enumeration import iter_served_routes
 from faultmaven.api.v1.dependencies import get_evidence_reclassifier
 from faultmaven.config.settings import get_settings
@@ -28,8 +30,16 @@ from faultmaven.exceptions import (
 from faultmaven.modules.agent.domain.services.investigation_service.reclassification import (
     EvidenceReclassifier,
 )
-from faultmaven.modules.case.contracts import CaseReport, ReportStatus, ReportType
+from faultmaven.modules.case.contracts import (
+    CaseReport,
+    CaseState,
+    ReportStatus,
+    ReportType,
+)
 from faultmaven.modules.report.api import routes as report_routes
+from faultmaven.modules.report.domain.services.report_generation_service import (
+    ReportGenerationService,
+)
 from tests.unit.modules.case.api.test_case_route_refusal_labels_2806 import (  # noqa: F401
     _tenant,
     world,
@@ -139,6 +149,70 @@ async def test_every_write_route_refuses_a_marked_case_and_every_read_answers(ma
         elif now.status_code == 200:
             assert now.content == before[route].content, route
     assert (await marked.ask(*delete)).status_code == 204
+
+
+@pytest.mark.parametrize("refused_at", [1, 2])
+@pytest.mark.parametrize(
+    "path", ["/reports/generate?case_id={id}", "/cases/{id}/reports"]
+)
+async def test_a_report_the_database_refuses_is_the_409_whichever_type_met_it(
+    marked, monkeypatch, path, refused_at
+):
+    """The mark lands while the reports are generated: ``add_report`` of the
+    first or of the second type is refused, behind the store's own error."""
+    repository, case_id = marked.repository, "case_00000000c105"
+    await _case(repository, case_id=case_id, state=CaseState.CLOSED)
+    service = ReportGenerationService(case_repository=repository)
+    marked.app.dependency_overrides[report_routes.get_report_generation_service] = (
+        lambda: service
+    )
+    marked.app.state.report_generation_service = service
+    marked.app.add_exception_handler(HTTPException, http_exception_handler)  # as main
+    stored, add_report = [], repository.add_report
+
+    async def refuse(report):
+        if len(stored) + 1 == refused_at:
+            raise RuntimeError("the store failed") from CaseBeingDeletedError()
+        stored.append(await add_report(report))
+
+    monkeypatch.setattr(repository, "add_report", refuse)
+    body = {"report_types": ["closure_summary", "closure_summary"]}
+
+    answer = await marked.call("POST", path, body, as_user=CREATOR, case_id=case_id)
+
+    assert (answer.status_code, answer.headers.get("x-error-code")) == (
+        409,
+        CASE_DELETE_IN_PROGRESS,
+    ), answer.text
+    assert len(stored) == refused_at - 1
+
+
+def test_a_declared_409_lists_the_codes_the_middleware_answers_with():
+    """``IdempotencyMiddleware`` answers any POST not declared
+    ``never_replayed``, and ``DeduplicationMiddleware`` the writes below."""
+    from faultmaven.main import app
+
+    def declared(method):
+        for path, operations in app.openapi()["paths"].items():
+            conflict = operations.get(method, {}).get("responses", {}).get("409", {})
+            headers = conflict.get("headers", {})
+            codes = headers.get("x-error-code", {}).get("schema", {}).get("enum", [])
+            if CASE_DELETE_IN_PROGRESS in codes:
+                yield path, set(codes), "Retry-After" in headers, conflict
+
+    policy = policy_for(SimpleNamespace(scope={"app": app}))
+    keyed = [p for p in declared("post") if not policy.templated(p[0]).never_replayed]
+    assert len(keyed) == 7, [path for path, *_ in keyed]
+    for path, codes, waits, _ in keyed:
+        assert codes >= {
+            "IDEMPOTENCY_KEY_REUSE",
+            "IDEMPOTENCY_REQUEST_IN_PROGRESS",
+            "DUPLICATE_REQUEST",
+        }, path
+        assert waits, path
+    ((_, codes, waits, reclassify),) = declared("patch")
+    assert codes == {CASE_DELETE_IN_PROGRESS, "DUPLICATE_REQUEST"} and waits
+    assert "Without an `x-error-code`" in reclassify["description"]
 
 
 @pytest.mark.parametrize("wrapped", [False, True])

@@ -446,8 +446,12 @@ CASE_TERMINAL = "CASE_TERMINAL"
 CASE_VERSION_CONFLICT = "CASE_VERSION_CONFLICT"
 
 # Stable ``x-error-code`` of every 409 for a write refused because its case is
-# being deleted: nothing was written, and no retry can succeed; reload the case.
+# being deleted: reload it, and do not retry while it reads ``deleting: true``.
+# What the request had already saved goes with the case.
 CASE_DELETE_IN_PROGRESS = "CASE_DELETE_IN_PROGRESS"
+
+# Stable ``x-error-code`` of ``DeduplicationMiddleware``'s 409.
+DUPLICATE_REQUEST = "DUPLICATE_REQUEST"
 
 # Stable ``x-error-code`` of the 409 for an account whose roles or enterprise
 # changed since it was read: nothing was written; reload and decide (#3551).

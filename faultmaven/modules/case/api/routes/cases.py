@@ -26,10 +26,6 @@ from fastapi.responses import JSONResponse
 
 from faultmaven.api.middleware.idempotency import declare_replay_case
 from faultmaven.api.v1.auth_dependencies import require_authentication
-from faultmaven.config.idempotency_key import (
-    IDEMPOTENCY_KEY_REUSE,
-    IDEMPOTENCY_REQUEST_IN_PROGRESS,
-)
 from faultmaven.exceptions import (
     CASE_DELETE_IN_PROGRESS,
     CASE_TERMINAL,
@@ -57,6 +53,8 @@ from faultmaven.infrastructure.concurrency.inflight import (
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api import ErrorDetail, ErrorResponse, TitleResponse
 from faultmaven.models.api_models import (
+    CASE_BEING_DELETED_CODES,
+    KEYED_CODES,
     CaseAccess,
     CaseCreateRequest,
     CaseDetail,
@@ -66,6 +64,7 @@ from faultmaven.models.api_models import (
     CaseSummary,
     CaseUpdateRequest,
     bound_to_utc,
+    conflict_response,
 )
 from faultmaven.models.case_ui import CaseUIResponse
 from faultmaven.models.interfaces_case import ICaseService
@@ -100,23 +99,6 @@ router = APIRouter(prefix="/cases", tags=["cases"])
 
 
 logger = logging.getLogger(__name__)
-
-#: The 409s ``IdempotencyMiddleware`` answers a keyed request with (#2655):
-#: the description's clauses, and the ``Retry-After`` the in-progress one sets.
-_KEYED_CONFLICTS = (
-    f"`{IDEMPOTENCY_KEY_REUSE}` (the `Idempotency-Key` was used for a "
-    "different request body: use a new key); "
-    f"`{IDEMPOTENCY_REQUEST_IN_PROGRESS}` (a request with this key is still "
-    "being processed: wait, then reload; it may already have gone through)"
-)
-_KEYED_RETRY_AFTER = {
-    "description": (
-        f"Seconds, on `{IDEMPOTENCY_REQUEST_IN_PROGRESS}` only: how long to "
-        "wait before reloading or retrying with the same key, which waits "
-        "again for the first request's answer."
-    ),
-    "schema": {"type": "integer"},
-}
 
 
 @router.delete(
@@ -331,27 +313,9 @@ async def delete_case(
     "",
     response_model=CaseSummary,
     status_code=status.HTTP_201_CREATED,
-    responses={
-        409: {
-            "description": (
-                "Conflict; no case was created by this request. Told apart by "
-                f"`x-error-code`: {_KEYED_CONFLICTS}."
-            ),
-            "headers": {
-                "x-error-code": {
-                    "description": "Which conflict.",
-                    "schema": {
-                        "type": "string",
-                        "enum": [
-                            IDEMPOTENCY_KEY_REUSE,
-                            IDEMPOTENCY_REQUEST_IN_PROGRESS,
-                        ],
-                    },
-                },
-                "Retry-After": _KEYED_RETRY_AFTER,
-            },
-        },
-    },
+    responses=conflict_response(
+        *KEYED_CODES, lead="Conflict; no case was created by this request. "
+    ),
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_create_case")
@@ -1095,27 +1059,11 @@ async def update_case(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        409: {
-            "description": (
-                "Conflict; nothing was generated or written. Told apart by "
-                f"`x-error-code`: `{CASE_DELETE_IN_PROGRESS}` (the case is "
-                f"being deleted: reload the case); {_KEYED_CONFLICTS}."
-            ),
-            "headers": {
-                "x-error-code": {
-                    "description": "Which conflict.",
-                    "schema": {
-                        "type": "string",
-                        "enum": [
-                            CASE_DELETE_IN_PROGRESS,
-                            IDEMPOTENCY_KEY_REUSE,
-                            IDEMPOTENCY_REQUEST_IN_PROGRESS,
-                        ],
-                    },
-                },
-                "Retry-After": _KEYED_RETRY_AFTER,
-            },
-        },
+        **conflict_response(
+            *CASE_BEING_DELETED_CODES,
+            *KEYED_CODES,
+            lead="Conflict; this request wrote no title. ",
+        ),
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -1148,8 +1096,8 @@ async def generate_case_title(
       driver's (ADR-020 D2), so any other reader is refused here before any
       title is generated (#2806).
     - 404 ``CASE_NOT_FOUND``: the caller cannot read the case.
-    - 409 ``CASE_DELETE_IN_PROGRESS``: the case is being deleted; nothing was
-      generated or written. The call holds the case's in-flight lease while it
+    - 409 ``CASE_DELETE_IN_PROGRESS``: the case is being deleted; no title
+      was written. The call holds the case's in-flight lease while it
       generates and writes the title, as a turn does, so a delete of the case
       meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).
     - 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a

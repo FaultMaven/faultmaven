@@ -63,7 +63,10 @@ from faultmaven.exceptions import (
     ValidationException,
 )
 from faultmaven.infrastructure.observability.tracing import trace
-from faultmaven.models.api_models import CASE_BEING_DELETED_RESPONSE
+from faultmaven.models.api_models import (
+    CASE_BEING_DELETED_POST_RESPONSE,
+    CASE_BEING_DELETED_RESPONSE,
+)
 from faultmaven.models.interfaces_case import ICaseService
 
 # Cross-module imports via contracts (Principle 2: Vertical Modules with Contracts)
@@ -368,7 +371,7 @@ async def authorize_case_access(
     "/generate",
     response_model=ReportGenerationResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_BEING_DELETED_RESPONSE},
+    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_BEING_DELETED_POST_RESPONSE},
     dependencies=[
         Depends(require_authentication),
         Depends(declare_replay_case_from_query),
@@ -912,7 +915,7 @@ async def get_report_versions(
 @router.post(
     "/{report_id}/link-case",
     response_model=LinkCaseResponse,
-    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_BEING_DELETED_RESPONSE},
+    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_BEING_DELETED_POST_RESPONSE},
     summary="Link report to case closure",
     description="Mark case as closed and link final report",
 )

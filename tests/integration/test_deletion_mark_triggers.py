@@ -19,7 +19,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from faultmaven.cli.reassign_cases import _swept_case_ids
+from faultmaven.cli.backfill_case_outcome import backfill_case_outcome
+from faultmaven.cli.reassign_cases import _apply, _swept_case_ids
 from faultmaven.exceptions import CaseBeingDeletedError
 from faultmaven.infrastructure.persistence import database
 from faultmaven.infrastructure.persistence.db_errors import refused_as
@@ -27,6 +28,9 @@ from faultmaven.infrastructure.persistence.models import Base
 from faultmaven.modules.case.domain.services.case_service import CaseService
 from faultmaven.modules.case.infrastructure.postgresql_hybrid_case_repository.repository import (
     PostgreSQLHybridCaseRepository,
+)
+from faultmaven.modules.case.infrastructure.sessionless_case_repository import (
+    SessionlessCaseRepository,
 )
 from faultmaven.modules.case.infrastructure.sqlite_case_repository.repository import (
     SQLiteCaseRepository,
@@ -395,6 +399,19 @@ async def test_a_marked_case_leaves_every_list_and_blocks_no_team_leave(
     )
 
     assert await _swept_case_ids(enterprise, creator) == {kept.case_id}
+    going = await _swept_case_ids(enterprise, creator, deleting=True)
+    assert going == {gone.case_id}
+    with pytest.raises(CaseBeingDeletedError):
+        await _apply(
+            enterprise_id=enterprise,
+            case_ids=[kept.case_id, gone.case_id],
+            from_user_id=creator,
+            to_user_id=driver,
+            team_ids=[],
+            revoke_team_ids=[],
+            actor="tester@host",
+        )
+    assert await _swept_case_ids(enterprise, creator) == {kept.case_id}
     async with database.get_db_session() as db:
         repository = repository_class(db)
         for cases, total in (
@@ -426,3 +443,50 @@ async def test_a_marked_case_leaves_every_list_and_blocks_no_team_leave(
     with pytest.raises(CaseBeingDeletedError):
         async with database.get_db_session() as db:
             await repository_class(db).save(gone)
+
+
+async def test_the_outcome_backfill_passes_over_a_marked_case(
+    world, monkeypatch, capsys
+):
+    """Marked before its load, and between its load and its save, where the
+    database refuses the save: neither written, failed nor skipped."""
+    enterprise = world.other["enterprise_id"]
+    sessions = async_sessionmaker(world.engine, expire_on_commit=False)
+    monkeypatch.setattr(database, "_session_factory", sessions)
+    before, between, kept = cases = [
+        make_case(user_id=world.other["user_id"], enterprise_id=enterprise)
+        for _ in range(3)
+    ]
+
+    async def mark(case):
+        await world.run(
+            "UPDATE cases SET deleting_since = :now WHERE case_id = :c",
+            {"now": datetime.now(timezone.utc), "c": case.case_id},
+        )
+
+    class Repository(SessionlessCaseRepository):
+        async def list_all_case_ids(self):
+            return [c.case_id for c in cases]
+
+        async def save_progress(self, case):
+            if case.case_id == between.case_id:
+                await mark(case)
+            return await super().save_progress(case)
+
+    repository = Repository()
+    for case in cases:
+        await repository.save(case)
+    await mark(before)
+
+    for dry_run, records in ((True, "would be written: 2"), (False, "written: 1")):
+        code = await backfill_case_outcome(
+            enterprise_id=None, dry_run=dry_run, repository=repository
+        )
+        out = capsys.readouterr().out
+        assert code == 0, out
+        assert f"Records {records} (" in out
+        assert "Have one:     0" in out
+        assert "Failed" not in out and "Skipped" not in out
+    assert {
+        c.case_id for c in cases if (await repository.get(c.case_id)).progress.outcome
+    } == {kept.case_id}

@@ -88,10 +88,12 @@ from faultmaven.infrastructure.protection.tenant_turn_cap import (
 )
 from faultmaven.models.api import CaseMessagesResponse, DataType, Source
 from faultmaven.models.api_models import (
-    CASE_BEING_DELETED_RESPONSE,
+    CASE_BEING_DELETED_CODES,
+    CASE_BEING_DELETED_POST_RESPONSE,
     IntentType,
     QueryIntent,
     TurnResponse,
+    conflict_response,
 )
 from faultmaven.models.interfaces_case import ICaseService
 from faultmaven.modules.auth.contracts import ISessionService, UserDTO
@@ -315,7 +317,7 @@ async def get_case_messages_enhanced(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        **CASE_BEING_DELETED_RESPONSE,
+        **CASE_BEING_DELETED_POST_RESPONSE,
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -546,7 +548,7 @@ _TURN_RESPONSES: Dict[int | str, Dict[str, Any]] = {
             "new data, a status change or a file reclassification; a "
             "text-only question is still answered); "
             f"`{CASE_DELETE_IN_PROGRESS}` (a delete of the case is "
-            "running; nothing of the turn ran: reload the case, and while it "
+            "running; nothing of the turn committed: reload the case, and while it "
             "reads `deleting: true` show it read-only and read it again until "
             "it is gone (404) or `deleting` clears)."
         ),
@@ -787,7 +789,7 @@ async def submit_turn(
     **A case being deleted.** A turn holds the case's in-flight lease from
     here to its end, so a delete of the case refuses while it runs; one that
     starts while a delete runs → **409** `x-error-code:
-    CASE_DELETE_IN_PROGRESS`, with no `Retry-After`: nothing ran, reload the
+    CASE_DELETE_IN_PROGRESS`, with no `Retry-After`: nothing committed, reload the
     case (#2096). While `GET /cases/{case_id}` reads `deleting: true`, show
     the case read-only and read it again until it is gone (404) or `deleting`
     clears (#2510).
@@ -1372,7 +1374,12 @@ async def submit_turn(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        **CASE_BEING_DELETED_RESPONSE,
+        **conflict_response(
+            *CASE_BEING_DELETED_CODES,
+            lead="Without an `x-error-code`: the evidence has no stored file to "
+            "read again (`conflict_reason: no_backing_file`); nothing was "
+            "written. ",
+        ),
     },
     # Route-level, ahead of every provider (#1494's shape): the handler also
     # resolves the case service now (ADR-020 D2), and an anonymous caller must

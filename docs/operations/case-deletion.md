@@ -155,7 +155,7 @@ renewal.
 | Answer | `x-error-code` | `Retry-After` | Meaning | Client action |
 |---|---|---|---|---|
 | Delete **409** | `CASE_WORK_IN_PROGRESS` | yes | A turn on the case, or work one started, or a title generation is still running, or another delete of the case is. Nothing was cleared. | Retry after `Retry-After`; the work may run longer, so the retry may be refused again. |
-| Any write to the case **409** | `CASE_DELETE_IN_PROGRESS` | no | A turn or a title call: a delete of the case is running. Any write: the case is marked as being deleted (below). Nothing of the turn ran, or nothing was written. | Reload the case. While it reads `deleting: true`, show it read-only and read it again (from 2 s, at most every 10 s, for at most 60 s) until it is gone (404) or `deleting` clears. |
+| Any write to the case **409** | `CASE_DELETE_IN_PROGRESS` | no | A turn or a title call: a delete of the case is running. Any write: the case is marked as being deleted (below). No retry succeeds while the mark stands, and what the request had already saved goes with the case. | Reload the case. While it reads `deleting: true`, show it read-only and read it again (from 2 s, at most every 10 s, for at most 60 s) until it is gone (404) or `deleting` clears. |
 | Delete **503** | `CASE_DELETE_UNAVAILABLE` | yes | Whether work is in flight could not be read: Redis is unreachable. Nothing was cleared. | Retry after `Retry-After`. |
 
 How the two sides avoid a race: the delete first writes a tombstone,
@@ -177,9 +177,12 @@ read reports it.
 deleted for good. Nothing sets it yet: a delete still runs as described above.
 Once a mark is committed, every write to the case answers 409
 `CASE_DELETE_IN_PROGRESS`, and the database refuses a new write to it or to its
-rows (revision 027's triggers). `GET /cases/{case_id}` reads `deleting: true`,
-its other reads answer as before, no list or search shows it, and it holds up
-no one's leaving a team.
+rows (revision 027's triggers). A report generation stops there, whichever
+report type met the refusal. The case cannot be moved to another account
+(`fm-reassign-cases` refuses it), so its creator's account cannot be deleted
+until the case is gone, and `fm-backfill-case-outcome` passes over it.
+`GET /cases/{case_id}` reads `deleting: true`, its other reads answer as before,
+no list or search shows it, and it holds up no one's leaving a team.
 
 ## Residuals
 

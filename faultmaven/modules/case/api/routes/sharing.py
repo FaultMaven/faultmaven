@@ -17,7 +17,10 @@ from faultmaven.exceptions import (
     NotFoundError,
     ValidationException,
 )
-from faultmaven.models.api_models import CASE_BEING_DELETED_RESPONSE
+from faultmaven.models.api_models import (
+    CASE_BEING_DELETED_POST_RESPONSE,
+    CASE_BEING_DELETED_RESPONSE,
+)
 from faultmaven.models.interfaces_case import ICaseService
 from faultmaven.modules.auth.contracts import UserDTO
 from faultmaven.modules.case.api.routes.dependencies import (
@@ -54,7 +57,7 @@ logger = logging.getLogger(__name__)
     description="Share a case with a Team (ADR-013 §D4). Creator-only (ADR-020 "
     "D2); the Team must "
     "be one the caller belongs to. Idempotent.",
-    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_BEING_DELETED_RESPONSE},
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_BEING_DELETED_POST_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 async def share_case_with_team(

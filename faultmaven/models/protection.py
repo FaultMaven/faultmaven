@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from faultmaven.exceptions import DUPLICATE_REQUEST
 from faultmaven.utils.serialization import to_json_compatible
 
 
@@ -244,7 +245,7 @@ class DuplicateRequestError(ProtectionError):
         self, original_timestamp: datetime, ttl_remaining: int, correlation_id: str = ""
     ):
         message = f"Duplicate request detected. Original request at {original_timestamp}. TTL: {ttl_remaining}s."
-        super().__init__(message, "DUPLICATE_REQUEST", correlation_id)
+        super().__init__(message, DUPLICATE_REQUEST, correlation_id)
         self.original_timestamp = original_timestamp
         self.ttl_remaining = ttl_remaining
 

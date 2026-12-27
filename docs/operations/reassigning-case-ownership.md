@@ -17,7 +17,9 @@ stored clause is still `SET NULL`, a `BEFORE DELETE` trigger on `users`
 (`users_delete_refuses_case_creator`) refuses the delete before it runs, and a
 `BEFORE UPDATE` trigger on `cases` (`cases_creator_never_nulled`) refuses a
 `REPLACE INTO users` that would null the creator. If the new owner belongs to no
-Team, the command needs `--allow-no-team`.
+Team, the command needs `--allow-no-team`. A case being deleted counts too and
+cannot be moved: it goes when its delete finishes, so retry the account's delete
+then.
 
 Before that rule, deleting a creator **nulled the owner**: the cases dropped out
 of every owner-scoped view, and every read of one failed. Rows orphaned that way
@@ -70,6 +72,9 @@ role rather than needing the RLS-exempt owner DSN.
 
 * **A named case the source does not own** — a typo, the wrong organization, or
   an already-completed run. Hard refusal; no flag.
+* **A named case being deleted** (`cases.deleting_since` set): it takes no write,
+  and its delete has to finish first. Leave it out of the file. One the file does
+  not name is not reported and blocks nothing.
 * **The source owns cases the file does not name** — under a shared account that
   is what a *second* Slack workspace's history looks like, and merging it would
   put two customers' investigations in one account. Refused unless you pass
