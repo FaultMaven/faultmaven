@@ -233,7 +233,7 @@ OPENAI_API_KEY=your_api_key
 ANTHROPIC_API_KEY=your_api_key
 
 # Services
-REDIS_URL=redis://localhost:6379
+# REDIS_URL=redis://redis.example:6379  # only for an external Redis server
 CHROMA_HOST=localhost
 CHROMA_PORT=8000
 

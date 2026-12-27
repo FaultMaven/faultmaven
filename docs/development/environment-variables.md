@@ -427,7 +427,7 @@ keeps it in its own database and reads none of these. Under
 `TENANT_PROVIDER=multi` it goes to an S3-compatible object store outside the
 deployment, and the API refuses to start, naming each one, while a required
 variable is unset or a value cannot work. A blank value counts as unset. Jobs and
-`fm-*` commands are not refused.
+`fm-*` commands are not refused for this, except `fm-finish-deletes`, which reads the records.
 The object store must refuse a `PUT` with `If-None-Match: *` when the object
 exists (HTTP 412, code `PreconditionFailed`), and must return the SHA-256 checksum
 sent with a `PUT`: without it, a first write is reported as not confirmed although
@@ -440,7 +440,7 @@ the store kept it.
 | `DELETION_RECORDS_BUCKET` | required | |
 | `DELETION_RECORDS_REGION` | default `us-east-1` | |
 | `DELETION_RECORDS_ACCESS_KEY_ID`, `DELETION_RECORDS_SECRET_ACCESS_KEY` | required | The writing key; it needs only to create an object |
-| `DELETION_RECORDS_LIST_ACCESS_KEY_ID`, `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY` | optional | A second key; it needs only to list. Without it the records cannot be listed |
+| `DELETION_RECORDS_LIST_ACCESS_KEY_ID`, `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY` | optional | A second key; it needs only to list. Without it the records cannot be listed. For `fm-finish-deletes` alone, not the API |
 
 ## Database Pool and Timeouts
 

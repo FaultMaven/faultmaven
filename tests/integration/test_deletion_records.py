@@ -122,6 +122,8 @@ class _Bucket(BaseHTTPRequestHandler):
 
     def _reply(self, status: int, body: str = "", checksum: str = "") -> None:
         self.send_response(status)
+        # An open connection would leave its thread to a later test's count of them.
+        self.send_header("Connection", "close")
         self.send_header("ETag", f'"{hashlib.md5(body.encode()).hexdigest()}"')
         if checksum:
             self.send_header("x-amz-checksum-sha256", checksum)
@@ -275,7 +277,8 @@ async def test_the_first_record_of_a_state_is_kept_whole(store):
     assert store.records.last_write.outcome == "written"
 
 
-async def test_the_list_is_every_subject_no_attempt_completed(store):
+async def test_the_list_is_every_subject_requested_once(store):
+    """A ``completed`` leaves none out: the row's commit after it can fail."""
     write, e = store.records.write, store.enterprise
     pending = [_record(e) for _ in range(5)]
     done = _record(e)
@@ -287,16 +290,17 @@ async def test_the_list_is_every_subject_no_attempt_completed(store):
         _record(e, done.subject.id, "a2", "completed"),
         # A document may have the id of a case that is gone.
         document := _record(e, done.subject.id, kind="document"),
+        _record(e, state="completed"),
     ):
         await write(record)
 
-    unfinished = await store.records.list_unfinished()
+    requested = await store.records.list_requested()
 
     def key(subject: Subject):
         return (subject.kind, subject.id, subject.enterprise_id)
 
-    expected = [r.subject for r in (*pending, document)]
-    assert sorted(unfinished, key=key) == sorted(expected, key=key)
+    expected = [r.subject for r in (*pending, done, document)]
+    assert sorted(requested, key=key) == sorted(expected, key=key)
 
 
 async def test_a_write_the_store_did_not_confirm_raises(store):
@@ -308,7 +312,7 @@ async def test_a_write_the_store_did_not_confirm_raises(store):
     assert record.subject.id not in str(refusal.value)
     assert store.records.last_write.outcome == "unconfirmed"
     with pytest.raises(Exception):  # noqa: B017 - each store's own error
-        await store.records.list_unfinished()
+        await store.records.list_requested()
 
 
 async def test_a_record_joins_the_callers_transaction(db):
@@ -320,7 +324,7 @@ async def test_a_record_joins_the_callers_transaction(db):
         async with database.get_db_session() as session:
             await records.write(undone, session=session)
             1 / 0
-    assert await records.list_unfinished() == [kept.subject]
+    assert await records.list_requested() == [kept.subject]
 
 
 @_REQUIRES_BOTO3
@@ -347,7 +351,7 @@ async def test_an_ordinary_web_server_stores_and_lists_nothing(bucket, answer, w
         await records.write(_record())
     assert records.last_write.outcome == "unconfirmed"
     with pytest.raises(Exception):  # noqa: B017 - a 412 is the client's own error
-        await records.list_unfinished()
+        await records.list_requested()
 
 
 @_REQUIRES_BOTO3
@@ -365,7 +369,7 @@ async def test_a_write_answered_with_another_checksum_is_unconfirmed(bucket):
 async def test_a_listing_that_is_not_the_whole_bucket_raises(bucket, fault):
     vars(bucket).update(fault)
     with pytest.raises(DeletionRecordsError):
-        await _object_store(bucket).list_unfinished()
+        await _object_store(bucket).list_requested()
 
 
 @_REQUIRES_BOTO3
@@ -390,7 +394,7 @@ async def test_a_stray_key_is_passed_over_and_counted(bucket, caplog, stray):
 
     caplog.set_level("DEBUG", logger="faultmaven")
     caplog.clear()
-    assert await records.list_unfinished() == [record.subject]
+    assert await records.list_requested() == [record.subject]
     assert [m for name, _, m in caplog.record_tuples if name.startswith("faultm")] == [
         "2 keys listed are not deletion records"
     ]
@@ -400,10 +404,11 @@ async def test_a_stray_key_is_passed_over_and_counted(bucket, caplog, stray):
 async def test_two_enterprises_do_not_share_an_object(bucket):
     records = _object_store(bucket)
     first, second = _record("e1", "c1"), _record("e2", "c1")
-    for record in (first, second, _record("e1", "c1", state="completed")):
+    for record in (first, second):
         await records.write(record)
-    assert len(bucket.objects) == 3
-    assert await records.list_unfinished() == [second.subject]
+    assert len(bucket.objects) == 2
+    listed = await records.list_requested()
+    assert {s.enterprise_id for s in listed} == {"e1", "e2"}
 
 
 @_REQUIRES_BOTO3
@@ -433,7 +438,7 @@ def test_the_tenancy_chooses_the_adapter_and_a_job_may_name_no_store():
 async def test_listing_without_its_own_key_says_what_is_missing(bucket, secret):
     records = _object_store(bucket, list_secret_access_key=secret)
     with pytest.raises(DeletionRecordsError, match="DELETION_RECORDS_LIST_ACCESS_KEY"):
-        await records.list_unfinished()
+        await records.list_requested()
     assert bucket.requests == 0
 
 

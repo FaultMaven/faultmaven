@@ -33,6 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.modules.case.contracts import (
+    BeforeCommit,
     Case,
     CaseDeletion,
     CaseDriverChange,
@@ -663,7 +664,16 @@ class SQLiteCaseRepository(CaseRepository):
         except Exception as e:
             raise RepositoryException(f"Failed to list storage refs: {e}") from e
 
-    async def delete(self, case_id: str, *, deletion: CaseDeletion) -> bool:
+    async def list_marked_case_ids(self, enterprise_id: str) -> Set[str]:
+        return await case_driver_sql.list_marked_case_ids(self.db, enterprise_id)
+
+    async def delete(
+        self,
+        case_id: str,
+        *,
+        deletion: CaseDeletion,
+        before_commit: Optional[BeforeCommit] = None,
+    ) -> bool:
         """Delete the row, its share rows and its ``case_deleted`` audit row in
         one transaction (#1016); child tables go by their FK cascade."""
         try:
@@ -673,6 +683,7 @@ class SQLiteCaseRepository(CaseRepository):
                 enterprise_id=deletion.enterprise_id,
                 actor_user_id=deletion.actor_user_id,
                 details=deletion.audit_details,
+                before_commit=before_commit,
             )
         except Exception as e:
             await self.db.rollback()

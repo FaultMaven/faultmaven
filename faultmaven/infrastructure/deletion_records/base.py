@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
-from typing import Annotated, Dict, List, Literal, NamedTuple, Optional
+from typing import Annotated, Dict, List, Literal, NamedTuple, Optional, Protocol, Set
 from uuid import uuid4
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
@@ -46,7 +46,7 @@ class DeletionRecord(_Value):
 
 class DeletionRecordsError(Exception):
     """The store did not confirm a write, has no key pair to list with, or did not
-    list the whole bucket. ``list_unfinished`` may also raise the client's or the
+    list the whole bucket. ``list_requested`` may also raise the client's or the
     database's own error.
 
     An unconfirmed write may have landed. Write the same attempt and state
@@ -59,7 +59,7 @@ class LastWrite(NamedTuple):
 
 
 class IDeletionRecords(ABC):
-    """Writes a record once and never over another; lists what is unfinished."""
+    """Writes a record once and never over another; lists what was requested."""
 
     adapter: Literal["database", "object_store"]
     #: This process's last write that did not join a caller's transaction.
@@ -89,6 +89,25 @@ class IDeletionRecords(ABC):
     async def _write(self, record: DeletionRecord) -> None: ...
 
     @abstractmethod
-    async def list_unfinished(self) -> List[Subject]:
-        """Every subject with a ``requested`` and, in no attempt, a ``completed``.
-        Raises when the store cannot be read to the end."""
+    async def list_requested(self) -> List[Subject]:
+        """Every subject with a ``requested``, once. Its delete may be finished,
+        or never have been marked: the mark in the database decides. A
+        ``completed`` does not leave a subject out, as the commit after it can
+        fail. Raises when the store cannot be read to the end."""
+
+
+#: ``later``: work on the subject is in flight, or another delete of it runs.
+#: ``nothing``: the subject is gone, or is not marked.
+FinishOutcome = Literal["finished", "later", "nothing"]
+
+
+class IDeleteFinisher(Protocol):
+    """Finishes the marked deletes of one kind of subject."""
+
+    async def marked_for_deletion(self, enterprise_id: str) -> Set[str]:
+        """The ids of the enterprise's marked subjects, in one query."""
+        ...
+
+    async def finish_delete(self, id: str, enterprise_id: str) -> FinishOutcome:
+        """Finish one delete, if the subject is marked. Raises when it could not."""
+        ...

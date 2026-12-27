@@ -2,7 +2,7 @@
 
 from typing import List, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.infrastructure.deletion_records import base
@@ -48,10 +48,9 @@ class DatabaseDeletionRecords(base.IDeletionRecords):
             .on_conflict_do_nothing(index_elements=once)
         )
 
-    async def list_unfinished(self) -> List[base.Subject]:
+    async def list_requested(self) -> List[base.Subject]:
         subject = (Row.subject_kind, Row.subject_id, Row.enterprise_id)
-        completed = func.count().filter(Row.state == "completed")
-        query = select(*subject).group_by(*subject).having(completed == 0)
+        query = select(*subject).where(Row.state == "requested").distinct()
         async with get_db_session() as session:
             rows = await session.execute(query)
             return [base.Subject(kind=k, id=i, enterprise_id=e) for k, i, e in rows]

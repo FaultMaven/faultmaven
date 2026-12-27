@@ -17,7 +17,7 @@ from faultmaven.modules.case.domain.models.conclusion import (
     RootCauseConclusion,
     WorkingConclusion,
 )
-from faultmaven.modules.case.domain.models.deletion import CaseDeletion
+from faultmaven.modules.case.domain.models.deletion import BeforeCommit, CaseDeletion
 from faultmaven.modules.case.domain.models.documentation import (
     DocumentationData,
     EscalationState,
@@ -475,7 +475,18 @@ class CaseRepository(ABC):
         pass
 
     @abstractmethod
-    async def delete(self, case_id: str, *, deletion: CaseDeletion) -> bool:
+    async def list_marked_case_ids(self, enterprise_id: str) -> Set[str]:
+        """See ``ICaseRepository.list_marked_case_ids``."""
+        pass
+
+    @abstractmethod
+    async def delete(
+        self,
+        case_id: str,
+        *,
+        deletion: CaseDeletion,
+        before_commit: Optional[BeforeCommit] = None,
+    ) -> bool:
         """Delete the case row with its share rows and its ``case_deleted``
         audit row, one transaction (#1016). See ``ICaseRepository.delete``."""
         pass
@@ -1311,10 +1322,25 @@ class InMemoryCaseRepository(CaseRepository):
 
         return count
 
-    async def delete(self, case_id: str, *, deletion: CaseDeletion) -> bool:
+    async def list_marked_case_ids(self, enterprise_id: str) -> Set[str]:
+        return {
+            c.case_id
+            for c in self._cases.values()
+            if c.enterprise_id == enterprise_id and c.deleting_since
+        }
+
+    async def delete(
+        self,
+        case_id: str,
+        *,
+        deletion: CaseDeletion,
+        before_commit: Optional[BeforeCommit] = None,
+    ) -> bool:
         """Delete case from memory, and its receipts with it (the table's
         ``ON DELETE CASCADE``), recording the audit row."""
         if case_id in self._cases:
+            if before_commit is not None:
+                await before_commit(None)
             del self._cases[case_id]
             self._receipts = {
                 key: receipt

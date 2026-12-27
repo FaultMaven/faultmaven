@@ -8,7 +8,7 @@ transaction: the row, its share rows and the ``case_deleted`` audit row.
 
 import json
 from dataclasses import dataclass, field
-from typing import Dict, Tuple
+from typing import Any, Awaitable, Callable, Dict, Tuple
 
 #: Content-bearing stores the delete does NOT clear, each a bounded cache that
 #: cannot be looked up by case (ruled 2026-10-19; ``cached_content_tokens`` on
@@ -25,6 +25,9 @@ NOT_CLEARED: Dict[str, str] = {
         "per process; evicted least recently used"
     ),
 }
+
+#: A step of ``ICaseRepository.delete``, given its transaction's session.
+BeforeCommit = Callable[[Any], Awaitable[None]]
 
 
 @dataclass(frozen=True)
