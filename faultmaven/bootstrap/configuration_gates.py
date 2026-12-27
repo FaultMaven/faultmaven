@@ -42,7 +42,10 @@ def validate_configuration(settings: Any, *, advisories: bool = True) -> None:
     module replaces it here too.
     """
     from faultmaven.bootstrap.composition import _is_test_environment
-    from faultmaven.config.deployment_coherence import validate_deployment_coherence
+    from faultmaven.config.deployment_coherence import (
+        require_deletion_record_store,
+        validate_deployment_coherence,
+    )
     from faultmaven.config.persistent_database import require_persistent_database
     from faultmaven.config.protection import refuse_wildcard_cors_on_a_deployed_box
     from faultmaven.config.worker_stores import refuse_configured_per_process_stores
@@ -61,6 +64,9 @@ def validate_configuration(settings: Any, *, advisories: bool = True) -> None:
     # The running config must match DEPLOYMENT_MODE (ADR-004): a cloud
     # deployment must present cloud identity, never silently run as standalone.
     validate_deployment_coherence(settings)
+
+    # A multi-tenant API has somewhere to record a delete (ADR-022).
+    require_deletion_record_store(settings)
 
     # A persistent database (fm#1647). An empty or in-memory DATABASE_URL used
     # to boot as far as the enterprise seed and die there as "Critical

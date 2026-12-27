@@ -60,6 +60,7 @@ _CHILD = textwrap.dedent("""
     try:
         with TestClient(app) as client:
             result["health_status"] = client.get("/health").status_code
+            result["deletion_records"] = app.state.deletion_records.adapter
             result["usage_ledger_serving"] = type(
                 get_installed_usage_ledger()
             ).__name__
@@ -219,6 +220,7 @@ class TestAFirstEverInstallBoots:
         that reason logs nothing."""
         assert fresh_boot["booted"] is True, fresh_boot.get("error")
         assert fresh_boot["llm_usage_tables"] == ["llm_turn_spend", "llm_usage_daily"]
+        assert fresh_boot["deletion_records"] == "database"  # with no setting (#3566)
         assert fresh_boot["usage_ledger_serving"] == "SqlUsageLedger"
         assert fresh_boot["usage_ledger_after_shutdown"] == "NoneType"
 

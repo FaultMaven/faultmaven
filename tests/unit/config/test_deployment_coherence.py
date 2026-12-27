@@ -4,16 +4,19 @@ The gate makes "a cloud deployment silently running as standalone" impossible:
 cloud incoherence is fatal, standalone incoherence only warns.
 """
 
+import re
 from enum import Enum
 from types import SimpleNamespace
 
 import pytest
 
+from faultmaven.bootstrap.configuration_gates import validate_configuration
 from faultmaven.config.deployment_coherence import (
     DeploymentCoherenceError,
+    require_deletion_record_store,
     validate_deployment_coherence,
 )
-from faultmaven.config.settings import AuthMode, StorageBackend
+from faultmaven.config.settings import AuthMode, DeletionRecordsSettings, StorageBackend
 
 
 def _cloud_ok() -> SimpleNamespace:
@@ -519,3 +522,45 @@ def test_chromadb_url_is_the_knob_that_puts_the_store_on_a_server(kwargs, extern
     from faultmaven.config.deployment_coherence import is_external_chroma_configured
 
     assert is_external_chroma_configured(_chroma(**kwargs)) is external
+
+
+_RECORD_STORE = {
+    "DELETION_RECORDS_ENDPOINT": "https://records.example.com",
+    "DELETION_RECORDS_BUCKET": "records",
+    "DELETION_RECORDS_ACCESS_KEY_ID": "writer",
+    "DELETION_RECORDS_SECRET_ACCESS_KEY": "s3cret-value",  # pragma: allowlist secret
+}
+
+
+def _multi_tenant(monkeypatch, tenant_provider="multi", **changes) -> SimpleNamespace:
+    settings = _cloud_ok()
+    settings.providers.tenant_provider = tenant_provider
+    for name, value in {**_RECORD_STORE, **changes}.items():
+        monkeypatch.setenv(name, value)
+    settings.deletion_records = DeletionRecordsSettings()
+    return settings
+
+
+@pytest.mark.parametrize("missing", _RECORD_STORE)
+def test_a_multi_tenant_start_names_the_missing_record_store_setting(
+    monkeypatch, missing
+):
+    """Refused by the gates every worker and the launcher run (ADR-022)."""
+    settings = _multi_tenant(monkeypatch, **{missing: ""})
+    monkeypatch.setattr(
+        "faultmaven.infrastructure.observability.opik_sdk.refuse_content_capture",
+        lambda settings: None,
+    )
+    with pytest.raises(DeploymentCoherenceError) as refusal:
+        validate_configuration(settings)
+    named = set(re.findall(r"DELETION_RECORDS_\w+", str(refusal.value)))
+    assert named == {missing}
+    assert "s3cret-value" not in str(refusal.value)
+
+
+def test_the_record_store_is_required_only_of_a_multi_tenant_api(monkeypatch):
+    require_deletion_record_store(_multi_tenant(monkeypatch))
+    none = dict.fromkeys(_RECORD_STORE, "")
+    require_deletion_record_store(_multi_tenant(monkeypatch, "single", **none))
+    # What the job runner checks: it writes no record.
+    validate_deployment_coherence(_multi_tenant(monkeypatch, **none))

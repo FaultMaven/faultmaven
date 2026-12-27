@@ -3442,6 +3442,28 @@ class EvidenceStorageSettings(BaseSettings):
     model_config = {"env_prefix": "", "extra": "ignore"}
 
 
+class DeletionRecordsSettings(BaseSettings):
+    """The object store the record of a delete goes to (ADR-022), used and
+    required only under ``TENANT_PROVIDER=multi``."""
+
+    endpoint: Optional[str] = None
+    bucket: Optional[str] = None
+    region: str = "us-east-1"
+    # This key needs only to create an object.
+    access_key_id: Optional[str] = None
+    secret_access_key: Optional[SecretStr] = None
+    # Optional, for listing the records: a key that can list and read.
+    list_access_key_id: Optional[str] = None
+    list_secret_access_key: Optional[SecretStr] = None
+
+    model_config = {"env_prefix": "DELETION_RECORDS_", "extra": "ignore"}
+
+    def missing(self) -> List[str]:
+        """The unset or empty variables a write needs, by name."""
+        needed = ("endpoint", "bucket", "access_key_id", "secret_access_key")
+        return [f"DELETION_RECORDS_{n.upper()}" for n in needed if not getattr(self, n)]
+
+
 # =============================================================================
 # MAIN SETTINGS CLASS
 # =============================================================================
@@ -3538,6 +3560,10 @@ class FaultMavenSettings(BaseSettings):
     # Evidence storage configuration (TASK-013)
     evidence_storage: EvidenceStorageSettings = Field(
         default_factory=EvidenceStorageSettings
+    )
+
+    deletion_records: DeletionRecordsSettings = Field(
+        default_factory=DeletionRecordsSettings
     )
 
     # Agent orchestration configuration (TASK-015)

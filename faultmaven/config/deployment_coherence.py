@@ -263,6 +263,22 @@ def _check_tenant_provider_coherent(settings: Any) -> None:
         raise DeploymentCoherenceError(MULTI_REQUIRES_CLOUD_MSG)
 
 
+def require_deletion_record_store(settings: Any) -> None:
+    """Refuse a multi-tenant API with no store for the record of a delete (ADR-022).
+
+    Not part of :func:`validate_deployment_coherence`, which the job runner
+    shares: a job or an ``fm-*`` command writes no record.
+    """
+    from faultmaven.providers.tenancy.factory import BUILTIN_MULTI, coerce_provider_name
+
+    tenancy = coerce_provider_name(settings.providers.tenant_provider)
+    if tenancy == BUILTIN_MULTI and (missing := settings.deletion_records.missing()):
+        raise DeploymentCoherenceError(
+            "TENANT_PROVIDER=multi needs an object store outside the deployment for "
+            f"the record of a delete. Not set: {', '.join(missing)}."
+        )
+
+
 def validate_deployment_coherence(settings: Any) -> None:
     """Raise :class:`DeploymentCoherenceError` if config contradicts ``DEPLOYMENT_MODE``.
 

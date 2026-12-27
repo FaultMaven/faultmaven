@@ -1,0 +1,87 @@
+"""The record of a delete, one shape in every store, and the port that writes it."""
+
+from abc import ABC, abstractmethod
+from datetime import datetime, timezone
+from typing import Annotated, Dict, List, Literal, NamedTuple, Optional
+from uuid import uuid4
+
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from faultmaven.utils.exception_name import exception_log_name
+
+#: An id, and a safe part of an object key: no separator, no space, and not
+#: only dots. It is what keeps a title or a file path out of a record.
+_ID = r"^[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$"
+Id = Annotated[str, Field(strict=True, max_length=128, pattern=_ID)]
+Utc = Annotated[AwareDatetime, AfterValidator(lambda t: t.astimezone(timezone.utc))]
+
+
+class _Value(BaseModel):
+    # A refusal never repeats the refused value, which may be content.
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+
+class Subject(_Value):
+    kind: Literal["case", "document"]
+    id: Id
+    enterprise_id: Id
+
+
+class DeletionRecord(_Value):
+    """One state of one attempt at deleting one subject: ids and numbers only."""
+
+    record_id: Id = Field(default_factory=lambda: str(uuid4()))
+    subject: Subject
+    attempt_id: Id
+    state: Literal["requested", "completed"]
+    created_at: Utc = Field(default_factory=lambda: datetime.now(timezone.utc))
+    requested_by: Optional[Id]  # an account id
+    counts: Dict[Id, Annotated[int, Field(strict=True, ge=0)]] = {}  # per store
+    ids: Dict[Id, List[Id]] = {}
+
+
+class DeletionRecordsError(Exception):
+    """The store did not confirm a write, or is not set up to be listed.
+
+    An unconfirmed write may have landed. Write the same attempt and state
+    again: the first one stored stays, and the repeat counts as written."""
+
+
+class LastWrite(NamedTuple):
+    at: Optional[datetime] = None
+    outcome: Optional[Literal["written", "unconfirmed"]] = None
+
+
+class IDeletionRecords(ABC):
+    """Writes a record once and never over another; lists what is unfinished."""
+
+    adapter: Literal["database", "object_store"]
+    #: This process's last write that did not join a caller's transaction.
+    last_write = LastWrite()
+
+    async def write(
+        self, record: DeletionRecord, *, session: Optional[AsyncSession] = None
+    ) -> None:
+        """Returns once the record is stored; raises ``DeletionRecordsError``.
+
+        ``session``: the caller's transaction, for an adapter that can join it.
+        The record is then stored when the caller commits, and a database error
+        reaches the caller as itself."""
+        outcome: Literal["written", "unconfirmed"] = "unconfirmed"
+        try:
+            await self._write(record)
+            outcome = "written"
+        except Exception as e:
+            name = exception_log_name(e)
+            raise DeletionRecordsError(f"A record was not confirmed: {name}") from e
+        finally:
+            self.last_write = LastWrite(datetime.now(timezone.utc), outcome)
+
+    @abstractmethod
+    async def _write(self, record: DeletionRecord) -> None: ...
+
+    @abstractmethod
+    async def list_unfinished(self) -> List[Subject]:
+        """Every subject with a ``requested`` and, in no attempt, a ``completed``.
+        Raises when the store cannot be read to the end."""

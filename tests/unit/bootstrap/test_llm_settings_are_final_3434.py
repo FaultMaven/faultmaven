@@ -11,7 +11,7 @@ The override store here is a real SQLite table. The container is a stub whose
 """
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
 
 import fakeredis.aioredis as fakeredis_aio
 import pytest
@@ -79,6 +79,9 @@ async def cloud(monkeypatch, tmp_path):
 
 def _container() -> MagicMock:
     container = MagicMock(is_initialized=True)
+    container.get_service.side_effect = lambda name, **_: (
+        None if name == "deletion_records" else DEFAULT
+    )
 
     async def initialize():
         container.llm_provider = LLMRouter()

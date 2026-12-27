@@ -1605,6 +1605,10 @@ async def get_env_config_status(
 
         trace_backend = await asyncio.to_thread(trace_backend_status)
 
+        from faultmaven.api.dependencies import deletion_records_status
+
+        records = getattr(request.app.state, "deletion_records", None)
+
         return EnvConfigStatusResponse(
             auth_mode=settings.auth.auth_mode,
             deployment=deployment,
@@ -1625,6 +1629,7 @@ async def get_env_config_status(
             knowledge_indexing=knowledge_indexing,
             container_memory=container_memory,
             trace_backend=trace_backend,
+            deletion_records=await deletion_records_status(records),
             timestamp=datetime.now(timezone.utc),
         )
 

@@ -420,6 +420,23 @@ for when that job runs.
 | `LLM_USAGE_DAILY_RETENTION_DAYS` | int (1–36500) | 400 | Days of `llm_usage_daily` rows kept; a row goes when its UTC `usage_date` is older than today minus this |
 | `LLM_USAGE_TURN_RETENTION_DAYS` | int (1–36500) | 90 | Days of `llm_turn_spend` rows kept; a row goes when its `occurred_at` is older than now minus this |
 
+## Deletion Records
+
+Where the record of a delete is written (ADR-022). A single-tenant deployment
+keeps it in its own database and reads none of these. Under
+`TENANT_PROVIDER=multi` it goes to an S3-compatible object store outside the
+deployment, and the API refuses to start, naming each one, while a required
+variable is unset or empty. Jobs and `fm-*` commands are not refused.
+`GET /admin/config/status` reports the store as `deletion_records`.
+
+| Variable | Under `multi` | Notes |
+|---|---|---|
+| `DELETION_RECORDS_ENDPOINT` | required | The store's URL; objects are addressed path-style |
+| `DELETION_RECORDS_BUCKET` | required | |
+| `DELETION_RECORDS_REGION` | default `us-east-1` | |
+| `DELETION_RECORDS_ACCESS_KEY_ID`, `DELETION_RECORDS_SECRET_ACCESS_KEY` | required | The writing key; it needs only to create an object |
+| `DELETION_RECORDS_LIST_ACCESS_KEY_ID`, `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY` | optional | A second key that can list and read; without it the records cannot be listed |
+
 ## Database Pool and Timeouts
 
 `DatabaseSettings` fields (`settings.database`). The pool and the PostgreSQL

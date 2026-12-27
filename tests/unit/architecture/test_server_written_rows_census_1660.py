@@ -157,10 +157,20 @@ PROMPT_READERS: dict[tuple[str, str], tuple[int, dict[str, frozenset[str]]]] = {
 }
 
 _PERSISTENCE = "persistence: stores or loads the rows, renders nothing"
+_DELETION_RECORDS = "faultmaven/infrastructure/deletion_records/"
+_DELETION_RECORD = "dumps the record of a delete, ids and numbers, not a turn record"
 _WIRE = "the LLM request payload's own `messages`, not a case's rows"
 
 #: (file, function) -> (read count, why it puts nothing in front of a model).
 OTHER_READERS: dict[tuple[str, str], tuple[int, str]] = {
+    (_DELETION_RECORDS + "database.py", "DatabaseDeletionRecords._insert"): (
+        2,
+        _DELETION_RECORD,
+    ),
+    (_DELETION_RECORDS + "object_store.py", "ObjectStoreDeletionRecords._write"): (
+        1,
+        _DELETION_RECORD,
+    ),
     (_INVESTIGATION_RECLASSIFICATION, "_handle_file_reclassification"): (
         1,
         "copies the list onto a shallow case copy",

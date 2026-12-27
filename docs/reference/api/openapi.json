@@ -3054,6 +3054,107 @@
         "title": "DatabaseTimeoutsStatus",
         "type": "object"
       },
+      "DeletionRecordsStatus": {
+        "description": "The store for the record of a delete, and the deletes not finished (ADR-022).",
+        "properties": {
+          "adapter": {
+            "anyOf": [
+              {
+                "enum": [
+                  "database",
+                  "object_store"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the records are written. Null when no store was built.",
+            "title": "Adapter"
+          },
+          "cases_marked_over_an_hour": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cases marked as being deleted over an hour ago, in every enterprise. Null, never 0, when they could not be counted.",
+            "title": "Cases Marked Over An Hour"
+          },
+          "count_unavailable": {
+            "anyOf": [
+              {
+                "enum": [
+                  "function_missing",
+                  "not_granted",
+                  "query_failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why both counts are null: the database is not migrated, its role for the API may not execute deletion_marks_older_than, or another failure, named in the server log.",
+            "title": "Count Unavailable"
+          },
+          "documents_marked_over_an_hour": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same for knowledge documents.",
+            "title": "Documents Marked Over An Hour"
+          },
+          "last_write_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "This process's last write in its own transaction. Null: none yet.",
+            "title": "Last Write At"
+          },
+          "last_write_outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "written",
+                  "unconfirmed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "'unconfirmed': the store refused that write or did not answer.",
+            "title": "Last Write Outcome"
+          }
+        },
+        "required": [
+          "adapter",
+          "last_write_at",
+          "last_write_outcome",
+          "cases_marked_over_an_hour",
+          "documents_marked_over_an_hour",
+          "count_unavailable"
+        ],
+        "title": "DeletionRecordsStatus",
+        "type": "object"
+      },
       "DerivedEvidenceSummary": {
         "description": "Summary of evidence derived from an uploaded file.",
         "properties": {
@@ -3304,6 +3405,9 @@
             "title": "Db Backend",
             "type": "string"
           },
+          "deletion_records": {
+            "$ref": "#/components/schemas/DeletionRecordsStatus"
+          },
           "deployment": {
             "description": "'standalone' or 'cloud' \u2014 from DEPLOYMENT_MODE (ADR-004)",
             "title": "Deployment",
@@ -3396,6 +3500,7 @@
           "knowledge_indexing",
           "container_memory",
           "trace_backend",
+          "deletion_records",
           "timestamp"
         ],
         "title": "EnvConfigStatusResponse",
@@ -8301,7 +8406,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "19.1.0"
+    "version": "19.2.0"
   },
   "openapi": "3.1.0",
   "paths": {

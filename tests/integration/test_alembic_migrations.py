@@ -47,8 +47,8 @@ TEST_DB = os.path.join(os.environ[TEST_DATA_ROOT_ENV], "test_migration.db")
 # the 001-053 chain) plus additive revisions on top of it, so the seed
 # assertions below reverse the whole schema with "downgrade base" and each
 # additive revision is stepped over on its own.
-#: 027_deletion_mark
-HEAD_REVISION = "13ef220cadf4"  # pragma: allowlist secret
+#: 028_deletion_marks_count
+HEAD_REVISION = "6f9e0008ac1d"  # pragma: allowlist secret
 #: The baseline, which every additive revision parents onto.
 BASELINE_REVISION = "a1e0c17bd001"  # 001_enterprise_baseline
 #: The first additive revision.
@@ -779,7 +779,7 @@ class TestAlembicMigrationInfrastructure:
 
 
 class TestFunctionOnlyRevisions:
-    """Revisions 003, 004, 005, 014 and 025 change PostgreSQL functions and nothing
+    """Revisions 003, 004, 005, 014, 025 and 028 change PostgreSQL functions and nothing
     else.
 
     SQLite has no row-level security to bypass and no definer functions, so on
@@ -789,7 +789,7 @@ class TestFunctionOnlyRevisions:
     ``tests/integration/security/test_definer_functions_postgres.py``, whose
     step test starts from what 004 leaves and asserts it, and steps 005 down to
     004 and back (005); ``test_admin_case_metadata_postgres.py`` again (014,
-    025).
+    025); ``tests/integration/test_deletion_records.py`` (028).
 
     015 is stepped here too: it adds no table on either dialect (a key change on
     PostgreSQL, two triggers on SQLite), so the same table-set check holds. Its

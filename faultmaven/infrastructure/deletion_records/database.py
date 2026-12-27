@@ -1,0 +1,57 @@
+"""Deletion records in the deployment's own database, for a single tenant."""
+
+from typing import List, Optional
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from faultmaven.infrastructure.deletion_records import base
+from faultmaven.infrastructure.persistence.database import get_db_session
+from faultmaven.infrastructure.persistence.db_compat import dialect_insert
+from faultmaven.infrastructure.persistence.models import DeletionRecordModel as Row
+
+
+class DatabaseDeletionRecords(base.IDeletionRecords):
+    """Reads and writes the one enterprise the session is bound to."""
+
+    adapter = "database"
+
+    async def write(
+        self, record: base.DeletionRecord, *, session: Optional[AsyncSession] = None
+    ) -> None:
+        if session is None:
+            await super().write(record)
+        else:
+            await self._insert(record, session)
+
+    async def _write(self, record: base.DeletionRecord) -> None:
+        async with get_db_session() as session:
+            await self._insert(record, session)
+
+    async def _insert(self, record: base.DeletionRecord, session: AsyncSession) -> None:
+        # JSONB takes the object, SQLite's TEXT its JSON.
+        jsonb = session.get_bind().dialect.name == "postgresql"
+        body = record.model_dump(mode="json") if jsonb else record.model_dump_json()
+        once = ["subject_kind", "subject_id", "attempt_id", "state"]
+        await session.execute(
+            dialect_insert(session, Row)
+            .values(
+                record_id=record.record_id,
+                subject_kind=record.subject.kind,
+                subject_id=record.subject.id,
+                enterprise_id=record.subject.enterprise_id,
+                attempt_id=record.attempt_id,
+                state=record.state,
+                created_at=record.created_at,
+                ids=body,
+            )
+            .on_conflict_do_nothing(index_elements=once)
+        )
+
+    async def list_unfinished(self) -> List[base.Subject]:
+        subject = (Row.subject_kind, Row.subject_id, Row.enterprise_id)
+        completed = func.count().filter(Row.state == "completed")
+        query = select(*subject).group_by(*subject).having(completed == 0)
+        async with get_db_session() as session:
+            rows = await session.execute(query)
+            return [base.Subject(kind=k, id=i, enterprise_id=e) for k, i, e in rows]

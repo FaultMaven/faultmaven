@@ -1,0 +1,462 @@
+"""The store for the record of a delete (ADR-022, #3566): one list of behaviours,
+passed by every adapter, and the count of the marked deletes.
+
+The database adapter runs on SQLite, and on PostgreSQL (CI's postgres job) as a
+role row security applies to. The object store is a server on a loopback port.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import threading
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+from urllib.parse import parse_qs, unquote, urlsplit
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+from sqlalchemy import insert, make_url, text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from faultmaven.api.dependencies import deletion_records_status
+from faultmaven.config.settings import DeletionRecordsSettings
+from faultmaven.config.tenant_context import (
+    get_current_enterprise_id,
+    set_current_enterprise_id,
+)
+from faultmaven.container.providers.infrastructure import create_deletion_records
+from faultmaven.infrastructure.deletion_records.base import (
+    DeletionRecord,
+    DeletionRecordsError,
+    Subject,
+)
+from faultmaven.infrastructure.deletion_records.database import DatabaseDeletionRecords
+from faultmaven.infrastructure.deletion_records.marked import Marked, count_marked
+from faultmaven.infrastructure.persistence import database
+from tests.integration.security.conftest import (
+    _execute,
+    alembic_on,
+    create_limited_role,
+    database_of_its_own,
+    drop_limited_role,
+    limited_url,
+)
+from tests.integration.test_deletion_mark_triggers import _TABLES, _World
+from tests.utils import reset_settings_singleton
+
+pytestmark = [pytest.mark.integration]
+
+_PG = os.environ.get("DATABASE_URL", "").startswith("postgresql")
+_BOTO3 = importlib.util.find_spec("boto3")
+_REQUIRES_BOTO3 = pytest.mark.skipif(
+    _BOTO3 is None or _BOTO3.origin is None, reason="boto3 is a cloud-only dependency"
+)
+_POSTGRESQL = pytest.param(
+    "postgresql",
+    marks=[
+        pytest.mark.postgres,
+        pytest.mark.security,
+        pytest.mark.skipif(not _PG, reason="set DATABASE_URL to a PG instance"),
+    ],
+)
+_GRANT = "EXECUTE ON FUNCTION public.deletion_marks_older_than(interval)"
+
+
+async def _reopen(monkeypatch, url: str) -> None:
+    """Point the application's engine at ``url``."""
+    await database.close_database()
+    monkeypatch.setenv("DATABASE_URL", url)
+    reset_settings_singleton()
+
+
+@asynccontextmanager
+async def _database(kind, tmp_path, monkeypatch):
+    enterprise, before = f"ent_{uuid4().hex[:8]}", get_current_enterprise_id()
+    owner, role = os.environ.get("DATABASE_URL"), f"fm_rec_{uuid4().hex[:8]}"
+    if kind == "sqlite":
+        owner = f"sqlite+aiosqlite:///{tmp_path / 'records.db'}"
+        url = owner
+        result = alembic_on(owner, "upgrade head")
+        assert result.returncode == 0, result.stderr
+    else:
+        await create_limited_role(owner, role, "fm_rec_pw")
+        await _execute(owner, f"GRANT {_GRANT} TO {role}")
+        url = limited_url(owner, role, "fm_rec_pw")
+    await _reopen(monkeypatch, url)
+    set_current_enterprise_id(enterprise)
+    yield SimpleNamespace(kind=kind, owner=owner, role=role, enterprise=enterprise)
+    await database.close_database()
+    set_current_enterprise_id(before)
+    monkeypatch.undo()
+    reset_settings_singleton()
+    if kind == "postgresql":
+        await drop_limited_role(owner, role)
+
+
+@pytest.fixture(params=["sqlite", _POSTGRESQL])
+async def db(request, tmp_path, monkeypatch):
+    """The application's engine on a migrated database, bound to a new enterprise."""
+    async with _database(request.param, tmp_path, monkeypatch) as db:
+        yield db
+
+
+class _Bucket(BaseHTTPRequestHandler):
+    """An S3-compatible bucket: ``writer`` may only create, ``lister`` only read,
+    two keys a page. ``server.answer`` replaces every answer with a status, and
+    ``server.silent`` with nothing."""
+
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def _reply(self, status: int, body: str = "") -> None:
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body.encode())))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def _refused(self, key_id: str) -> bool:
+        self.server.requests += 1
+        if self.server.silent:
+            self.server.released.wait(30)
+            self.close_connection = True
+        elif self.server.answer:
+            self._reply(self.server.answer)
+        elif f"Credential={key_id}/" not in self.headers["Authorization"]:
+            self._reply(403)
+        else:
+            return False
+        return True
+
+    def do_PUT(self) -> None:
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self._refused("writer"):
+            return
+        digest = base64.b64encode(hashlib.sha256(body).digest()).decode()
+        create_only = self.headers["If-None-Match"] == "*"
+        if not create_only or self.headers["x-amz-checksum-sha256"] != digest:
+            self._reply(400)
+        elif self.path in self.server.objects:
+            self._reply(412)
+        else:
+            self.server.objects[self.path] = body.decode()
+            self._reply(200)
+
+    def do_GET(self) -> None:
+        if self._refused("lister"):
+            return
+        url = urlsplit(self.path)
+        if url.path in self.server.objects:
+            return self._reply(200, self.server.objects[url.path])
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        start = int(query.get("continuation-token", 0))
+        keys = sorted(unquote(k).removeprefix("/bucket/") for k in self.server.objects)
+        keys = [k for k in keys if k.startswith(query["prefix"])]
+        page = "".join(
+            f"<Contents><Key>{k}</Key></Contents>" for k in keys[start : start + 2]
+        )
+        if more := len(keys) > start + 2:
+            page += f"<NextContinuationToken>{start + 2}</NextContinuationToken>"
+        page += f"<IsTruncated>{str(more).lower()}</IsTruncated>"
+        self._reply(200, f"<ListBucketResult>{page}</ListBucketResult>")
+
+
+@pytest.fixture
+def bucket():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Bucket)
+    server.objects, server.requests = {}, 0
+    server.answer, server.silent, server.released = None, False, threading.Event()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.released.set()
+    server.shutdown()
+    server.server_close()
+
+
+def _object_store(server, **changes):
+    from faultmaven.infrastructure.deletion_records import object_store
+
+    settings = {
+        "endpoint": f"http://127.0.0.1:{server.server_port}",
+        "bucket": "bucket",
+        "access_key_id": "writer",
+        "secret_access_key": "unused",
+        "list_access_key_id": "lister",
+        "list_secret_access_key": "unused",
+    }
+    return object_store.ObjectStoreDeletionRecords(
+        DeletionRecordsSettings(**{**settings, **changes})
+    )
+
+
+@pytest.fixture(
+    params=["sqlite", _POSTGRESQL, pytest.param("object", marks=_REQUIRES_BOTO3)]
+)
+async def store(request, bucket, tmp_path, monkeypatch):
+    """An adapter, the bodies it stored, and a way to make it refuse."""
+    if request.param == "object":
+
+        async def bodies():
+            return [json.loads(body) for body in bucket.objects.values()]
+
+        async def refuse():
+            bucket.answer = 403
+
+        yield SimpleNamespace(
+            records=_object_store(bucket), bodies=bodies, refuse=refuse, enterprise="e1"
+        )
+        return
+
+    async with _database(request.param, tmp_path, monkeypatch) as db:
+
+        async def bodies():
+            rows = await _execute(
+                db.owner,
+                "SELECT ids FROM deletion_records WHERE enterprise_id = :e",
+                params={"e": db.enterprise},
+            )
+            return [json.loads(b) if isinstance(b, str) else b for (b,) in rows]
+
+        async def refuse():
+            withdrawn = f"REVOKE INSERT, SELECT ON deletion_records FROM {db.role}"
+            if db.kind == "sqlite":
+                withdrawn = "ALTER TABLE deletion_records RENAME TO gone"
+            await _execute(db.owner, withdrawn)
+
+        yield SimpleNamespace(
+            records=DatabaseDeletionRecords(),
+            bodies=bodies,
+            refuse=refuse,
+            enterprise=db.enterprise,
+        )
+
+
+def _record(enterprise="e1", id="", attempt="a1", state="requested", **more):
+    subject = {"kind": "case", "id": id or uuid4().hex, "enterprise_id": enterprise}
+    subject["kind"] = more.pop("kind", "case")
+    values = {"subject": subject, "attempt_id": attempt, "state": state}
+    return DeletionRecord(**{**values, "requested_by": "u1", **more})
+
+
+async def test_the_first_record_of_a_state_is_kept_whole(store):
+    assert store.records.last_write == (None, None)
+    first = _record(store.enterprise, counts={"blobs": 2}, ids={"evidence": ["ev_1"]})
+    await store.records.write(first)
+    again = _record(store.enterprise, first.subject.id, counts={"blobs": 9})
+    await store.records.write(again)  # confirmed, and changes nothing
+
+    assert await store.bodies() == [
+        {
+            "record_id": first.record_id,
+            "subject": first.subject.model_dump(),
+            "attempt_id": "a1",
+            "state": "requested",
+            "created_at": first.created_at.isoformat().replace("+00:00", "Z"),
+            "requested_by": "u1",
+            "counts": {"blobs": 2},
+            "ids": {"evidence": ["ev_1"]},
+        }
+    ]
+    assert store.records.last_write.outcome == "written"
+
+
+async def test_the_list_is_every_subject_no_attempt_completed(store):
+    write, e = store.records.write, store.enterprise
+    pending = [_record(e) for _ in range(5)]
+    done = _record(e)
+    for record in (
+        *pending,
+        _record(e, pending[0].subject.id, "a2"),
+        done,
+        _record(e, done.subject.id, "a2"),
+        _record(e, done.subject.id, "a2", "completed"),
+        # A document may have the id of a case that is gone.
+        document := _record(e, done.subject.id, kind="document"),
+    ):
+        await write(record)
+
+    unfinished = await store.records.list_unfinished()
+
+    def key(subject: Subject):
+        return (subject.kind, subject.id, subject.enterprise_id)
+
+    expected = [r.subject for r in (*pending, document)]
+    assert sorted(unfinished, key=key) == sorted(expected, key=key)
+
+
+async def test_a_write_the_store_did_not_confirm_raises(store):
+    await store.refuse()
+    record = _record(store.enterprise)
+
+    with pytest.raises(DeletionRecordsError) as refusal:
+        await store.records.write(record)
+    assert record.subject.id not in str(refusal.value)
+    assert store.records.last_write.outcome == "unconfirmed"
+    with pytest.raises(Exception):  # noqa: B017 - each store's own error
+        await store.records.list_unfinished()
+
+
+async def test_a_record_joins_the_callers_transaction(db):
+    records = DatabaseDeletionRecords()
+    kept, undone = _record(db.enterprise), _record(db.enterprise)
+    async with database.get_db_session() as session:
+        await records.write(kept, session=session)
+    with pytest.raises(ZeroDivisionError):
+        async with database.get_db_session() as session:
+            await records.write(undone, session=session)
+            1 / 0
+    assert await records.list_unfinished() == [kept.subject]
+
+
+@_REQUIRES_BOTO3
+@pytest.mark.parametrize("fault", [{"answer": 500}, {"silent": True}], ids=str)
+async def test_an_object_store_that_fails_or_hangs_raises(bucket, monkeypatch, fault):
+    from faultmaven.infrastructure.deletion_records import object_store
+
+    assert object_store.TIMEOUTS == {"connect_timeout": 3, "read_timeout": 5}
+    monkeypatch.setitem(object_store.TIMEOUTS, "read_timeout", 0.2)
+    vars(bucket).update(fault)
+    records = _object_store(bucket)
+    with pytest.raises(DeletionRecordsError):
+        await records.write(_record())
+    assert bucket.requests == 2
+    assert records.last_write.outcome == "unconfirmed"
+
+
+@_REQUIRES_BOTO3
+def test_the_tenancy_chooses_the_adapter_and_a_job_may_name_no_store():
+    def built(tenancy, **store):
+        records = DeletionRecordsSettings(**store)
+        providers = SimpleNamespace(tenant_provider=tenancy)
+        return create_deletion_records(
+            SimpleNamespace(providers=providers, deletion_records=records)
+        )
+
+    store = {"endpoint": "http://127.0.0.1", "bucket": "b", "access_key_id": "k"}
+    assert built("single").adapter == "database"
+    assert built("multi", **store, secret_access_key="s").adapter == "object_store"
+    assert built("multi", **store) is None
+
+
+@_REQUIRES_BOTO3
+async def test_listing_without_its_own_key_says_what_is_missing(bucket):
+    records = _object_store(bucket, list_secret_access_key=None)
+    with pytest.raises(DeletionRecordsError, match="DELETION_RECORDS_LIST_ACCESS_KEY"):
+        await records.list_unfinished()
+    assert bucket.requests == 0
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"id": "Payment outage in checkout"},
+        {"id": "logs/app.log"},
+        {"id": ".."},
+        {"attempt": "a1\n"},
+        {"requested_by": "someone@example.com"},
+        {"ids": {"evidence": ["logs/app.log"]}},
+        {"ids": {"file name": ["ev_1"]}},
+        {"counts": {"blobs": "app.log"}},
+        {"counts": {"blobs": True}},
+        {"created_at": datetime(2026, 12, 27)},
+        {"title": "Payment outage"},
+    ],
+    ids=str,
+)
+def test_a_record_holds_ids_and_numbers_only(content):
+    with pytest.raises(ValidationError) as refusal:
+        _record(**content)
+    assert not re.search("Payment|app.log|someone", str(refusal.value))
+
+
+@pytest.fixture
+async def marked(db):
+    """In each of two enterprises: a case and a document marked two hours ago and
+    a case marked now. Returns the counts from before."""
+    before, enterprises = await count_marked(hours=1), [db.enterprise, uuid4().hex[:8]]
+    old = datetime.now(timezone.utc) - timedelta(hours=2)
+    engine = create_async_engine(make_url(db.owner))
+    world = _World(engine)
+    for enterprise in enterprises:
+        ids = {"enterprise_id": enterprise}
+        for name, since in (
+            ("enterprises", None),
+            ("organizations", None),
+            ("users", None),
+            ("cases", old),
+            ("knowledge_items", old),
+            ("cases", datetime.now(timezone.utc)),
+        ):
+            fixed = {"deleting_since": since} if since else {}
+            ids.pop("case_id", None)
+            values = world.row(name, ids, **fixed)
+            await world.run(insert(_TABLES[name]).values(values))
+    yield before
+    for enterprise in enterprises:
+        for name in ("cases", "users", "enterprises"):
+            await world.run(
+                f"DELETE FROM {name} WHERE enterprise_id = :e", {"e": enterprise}
+            )
+    await engine.dispose()
+
+
+async def test_the_marks_over_an_hour_are_counted_in_every_enterprise(db, marked):
+    expected = Marked(marked.cases + 2, marked.documents + 2)
+    assert await count_marked(hours=1) == expected
+    if db.kind == "postgresql":  # which this role cannot count for itself
+        async with database.get_db_session() as session:
+            seen = "SELECT count(*) FROM cases WHERE deleting_since IS NOT NULL"
+            assert await session.scalar(text(seen)) == 2
+
+
+async def test_a_count_that_failed_is_null_and_says_why(db):
+    if db.kind == "postgresql":
+        reason = "not_granted"
+        await _execute(db.owner, f"REVOKE {_GRANT} FROM {db.role}")
+    else:
+        reason = "query_failed"
+        await _execute(db.owner, "ALTER TABLE knowledge_items RENAME TO gone")
+
+    status = await deletion_records_status(DatabaseDeletionRecords())
+    assert status.model_dump() == {
+        "adapter": "database",
+        "last_write_at": None,
+        "last_write_outcome": None,
+        "cases_marked_over_an_hour": None,
+        "documents_marked_over_an_hour": None,
+        "count_unavailable": reason,
+    }
+
+
+@pytest.mark.postgres
+@pytest.mark.security
+@pytest.mark.skipif(not _PG, reason="set DATABASE_URL to a PG instance")
+async def test_revision_028_grants_the_runtime_role_and_steps_down(monkeypatch):
+    lane = os.environ["DATABASE_URL"]
+    async with database_of_its_own(lane, "fm_028", runtime_role=True) as url:
+        assert alembic_on(url, "upgrade head").returncode == 0
+        grantees = (
+            "SELECT DISTINCT grantee FROM information_schema.routine_privileges "
+            "WHERE routine_name = 'deletion_marks_older_than'"
+        )
+        owner = make_url(lane).username
+        assert {g for (g,) in await _execute(url, grantees)} == {
+            owner,
+            "faultmaven_app",
+        }
+        await _reopen(monkeypatch, url)
+        try:
+            assert await count_marked(hours=1) == Marked(0, 0)
+            assert alembic_on(url, "downgrade 13ef220cadf4").returncode == 0
+            assert await count_marked(hours=1) == Marked(unavailable="function_missing")
+        finally:
+            await _reopen(monkeypatch, lane)
