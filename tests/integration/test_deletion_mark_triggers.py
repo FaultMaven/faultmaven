@@ -9,14 +9,18 @@ fails here until a revision creates its triggers.
 
 from __future__ import annotations
 
+import gc
 import os
+import sqlite3
+import threading
+from contextlib import closing
 from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, insert, text
+from sqlalchemy import Insert, event, insert, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from faultmaven.cli.backfill_case_outcome import backfill_case_outcome
@@ -110,10 +114,42 @@ class _World:
 
     async def run(self, statement, params=None) -> None:
         async with self.engine.begin() as conn:
-            await conn.execute(
-                text(statement) if isinstance(statement, str) else statement,
-                *([params] if params else []),
-            )
+            try:
+                await conn.execute(
+                    text(statement) if isinstance(statement, str) else statement,
+                    *([params] if params else []),
+                )
+            except IntegrityError as exc:
+                if "FOREIGN KEY constraint failed" in str(exc.orig):  # SQLite's text
+                    exc.add_note(await self._facts(conn, statement, params))
+                raise
+
+    async def _facts(self, conn, statement, params) -> str:
+        """What tells the causes of #3579 apart. The gc and cursor numbers come
+        first: the queries below change them."""
+        facts = [f"gc.get_count()={gc.get_count()}"]
+        try:
+            cursors = sum(type(o) is sqlite3.Cursor for o in gc.get_objects())
+            facts += [f"live cursors={cursors}", f"threads={threading.active_count()}"]
+            facts += [f"SQLite {sqlite3.sqlite_version}", self.engine.pool.status()]
+            if isinstance(statement, Insert):
+                row = {**statement.compile().params, **(params or {})}
+                with closing(sqlite3.connect(self.engine.url.database)) as new:
+                    for key in statement.table.foreign_keys:
+                        name, parent = key.parent.name, key.column
+                        if (value := row.get(name)) is None:
+                            continue
+                        sql = f"SELECT count(*) FROM {parent.table} WHERE {parent} = ?"  # noqa: S608
+                        here = (await conn.exec_driver_sql(sql, (value,))).scalar()
+                        (there,) = new.execute(sql, (value,)).fetchone()
+                        found = f"{here} parent rows here, {there} on a new connection"
+                        facts.append(f"{name}={value!r}: {found}")
+            for pragma in ("foreign_keys", "foreign_key_check"):
+                rows = await conn.exec_driver_sql(f"PRAGMA {pragma}")
+                facts.append(f"{pragma}: {rows.fetchmany(5)}")
+        except Exception as error:
+            facts.append(f"the other facts could not be collected: {error!r}")
+        return "\n".join(facts)
 
     async def refusal(self, statement, params=None) -> str | None:
         """The mark's refusal, ``None`` when it was not what stopped it."""
@@ -325,6 +361,17 @@ async def test_a_conversion_does_not_start_from_a_marked_case_or_link_a_marked_i
         assert refusal == "knowledge_item_being_deleted"
     await world.run(link, {"item": other["item_id"]})
     await world.run("UPDATE conversion_drafts SET knowledge_item_id = NULL")
+
+
+@pytest.mark.parametrize("world", ["sqlite"], indirect=True)
+async def test_a_missing_parent_row_is_named_in_the_error(world):
+    fixed = {"scope": "personal", "source_type": "case", "source_file_id": "missing"}
+    row = world.row("conversion_jobs", world.other, **fixed)
+    with pytest.raises(IntegrityError) as refusal:
+        await world.run(insert(_TABLES["conversion_jobs"]).values(row))
+    (note,) = refusal.value.__notes__
+    assert "source_file_id='missing': 0 parent rows here, 0 on a new" in note
+    assert f"user_id='{row['user_id']}': 1 parent rows here, 1 on a new" in note
 
 
 async def test_a_marked_case_blocks_no_other_delete_and_is_deleted_itself(world):
