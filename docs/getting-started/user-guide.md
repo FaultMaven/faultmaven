@@ -198,8 +198,8 @@ For programmatic access, these are the core endpoints:
 
 Each turn answers in prose in `agent_response`: an analysis, a question back to
 you, a request for more data, or a proposed solution. `suggested_actions` lists
-what you can do next, when there is something: pick a reply, run a command, or
-send the data it names. `case_state` is the case's state after the turn.
+what you can do next, when there is something: pick a reply, answer in your own
+words, run a command, or send the data it names. `case_state` is the case's state after the turn.
 
 ## 8. Advanced Features
 

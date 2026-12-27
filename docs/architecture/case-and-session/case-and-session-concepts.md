@@ -844,7 +844,7 @@ User can switch devices without losing access to any cases.
 ### 1. True REST Compliance
 - **Cases as Resources**: Top-level resources with proper CRUD operations
 - **Clean URLs**: `/api/v1/cases/{case_id}` instead of nested routes
-- **Stateless Authentication**: X-Session-ID header for auth context only
+- **Stateless Authentication**: the bearer token carries the user
 
 ### 2. Clear Separation of Concerns
 - **User**: "Who owns the cases?"
@@ -906,7 +906,7 @@ User can switch devices without losing access to any cases.
   which removed the route (faultmaven#1431) — until then this document declared
   the endpoint gone in one section and specified its behaviour in another.
 - **IMPLEMENTED**: Cases as top-level resources (now: `/cases/{case_id}`)
-- **IMPLEMENTED**: X-Session-ID header authentication pattern
+- **IMPLEMENTED**: bearer token authentication
 - **IMPLEMENTED**: Client-based session resumption
 - **IMPLEMENTED**: Multi-session per user support
 - **IMPLEMENTED**: Complete ViewState response model
@@ -914,7 +914,7 @@ User can switch devices without losing access to any cases.
 
 ### API Contract Changes
 
-- All case operations use `X-Session-ID` header for authentication
+- All case operations authenticate with the bearer token
 - `case_id` always in URL path, never in request body
 - Single API calls return complete ViewState (no multiple requests needed)
 - Session management decoupled from case data storage
@@ -941,7 +941,7 @@ User can switch devices without losing access to any cases.
 
 - Generate and persist client_id in localStorage
 - Include client_id in session creation requests
-- Use `X-Session-ID` header for all API requests
+- Send the bearer token with every API request
 - Handle complete ViewState responses for UI rendering
 - Implement case navigation independent of session management
 - Support permanent case persistence beyond session expiry

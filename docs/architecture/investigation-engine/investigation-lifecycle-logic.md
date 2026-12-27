@@ -1686,7 +1686,7 @@ Body (multipart/form-data):
 **API Endpoint**: `POST /api/v1/cases/{case_id}/turns`
 
 - **Purpose**: Submit a turn — query text, attachments, and/or structured intent.
-- **Auth**: Requires Bearer token + X-Session-Id.
+- **Auth**: Requires a bearer token.
 - **Returns**: `TurnResponse` with the agent's reply.
 
 The structured-intent route was introduced in the 2026-02-09 bug fix
