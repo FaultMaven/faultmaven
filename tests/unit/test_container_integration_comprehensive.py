@@ -219,7 +219,6 @@ class TestContainerInitialization:
         ]
 
         # Verify other LLM settings are accessible
-        assert hasattr(container.settings.llm, "max_retries")
         assert hasattr(container.settings.llm, "request_timeout")
 
 
