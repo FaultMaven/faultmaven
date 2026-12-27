@@ -561,6 +561,8 @@ def test_a_multi_tenant_start_names_the_missing_record_store_setting(
 
 def test_the_record_store_is_required_only_of_a_multi_tenant_api(monkeypatch):
     require_deletion_record_store(_multi_tenant(monkeypatch))
+    ipv6 = {"DELETION_RECORDS_ENDPOINT": "http://[::1]:9000"}
+    require_deletion_record_store(_multi_tenant(monkeypatch, **ipv6))
     none = dict.fromkeys(_RECORD_STORE, "")
     require_deletion_record_store(_multi_tenant(monkeypatch, "single", **none))
     # What the job runner checks: it writes no record.
@@ -577,8 +579,15 @@ def test_the_record_store_is_required_only_of_a_multi_tenant_api(monkeypatch):
         ("ENDPOINT", "https://s3cret-value:port"),
         ("ENDPOINT", "https://s3cret_value"),
         ("ENDPOINT", "https://s3cret-value example.com"),
+        ("ENDPOINT", "https://s3cret-value\n"),
+        ("ENDPOINT", "https://s3cret-value?"),
+        ("ENDPOINT", "https://s3cret-value#x"),
+        ("ENDPOINT", f"https://{'s3cret.' * 40}com"),
+        ("ACCESS_KEY_ID", "s3cret-value\n"),
+        ("SECRET_ACCESS_KEY", "s3cret-value\n"),
         ("BUCKET", "s3cret value"),
         ("REGION", "s3cret value"),
+        ("REGION", "123"),
     ],
 )
 def test_a_record_store_setting_that_cannot_work_is_named(monkeypatch, name, value):

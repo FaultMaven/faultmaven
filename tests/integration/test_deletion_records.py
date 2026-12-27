@@ -111,16 +111,19 @@ async def db(request, tmp_path, monkeypatch):
 class _Bucket(BaseHTTPRequestHandler):
     """An S3-compatible bucket: ``writer`` may only create, ``lister`` only read,
     two keys a page. ``server.answer`` replaces every answer with a status and the
-    page an ordinary web server sends, and ``server.silent`` with nothing."""
+    page an ordinary web server sends, and ``server.silent`` with nothing.
+    ``server.cut`` ends every listing early, and ``server.name`` is its Name."""
 
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *args) -> None:
         pass
 
-    def _reply(self, status: int, body: str = "", etag: str = 'W/"16-5e"') -> None:
+    def _reply(self, status: int, body: str = "", checksum: str = "") -> None:
         self.send_response(status)
-        self.send_header("ETag", etag)
+        self.send_header("ETag", f'"{hashlib.md5(body.encode()).hexdigest()}"')
+        if checksum:
+            self.send_header("x-amz-checksum-sha256", checksum)
         self.send_header("Content-Length", str(len(body.encode())))
         self.end_headers()
         self.wfile.write(body.encode())
@@ -151,7 +154,7 @@ class _Bucket(BaseHTTPRequestHandler):
             self._reply(412, "<Error><Code>PreconditionFailed</Code></Error>")
         else:
             self.server.objects[self.path] = body.decode()
-            self._reply(200, etag=f'"{hashlib.md5(body).hexdigest()}"')
+            self._reply(200, checksum=digest)
 
     def do_GET(self) -> None:
         if self._refused("lister"):
@@ -161,10 +164,11 @@ class _Bucket(BaseHTTPRequestHandler):
         start = int(query.get("continuation-token", 0))
         keys = sorted(unquote(k).removeprefix("/bucket/") for k in self.server.objects)
         keys = [k for k in keys if k.startswith(query["prefix"])]
-        page = "<Name>bucket</Name>" + "".join(
+        page = f"<Name>{self.server.name}</Name>" + "".join(
             f"<Contents><Key>{k}</Key></Contents>" for k in keys[start : start + 2]
         )
-        if more := len(keys) > start + 2:
+        more = self.server.cut or len(keys) > start + 2
+        if more and not self.server.cut:
             page += f"<NextContinuationToken>{start + 2}</NextContinuationToken>"
         page += f"<IsTruncated>{str(more).lower()}</IsTruncated>"
         self._reply(200, f"<ListBucketResult>{page}</ListBucketResult>")
@@ -174,6 +178,7 @@ class _Bucket(BaseHTTPRequestHandler):
 def bucket():
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Bucket)
     server.objects, server.requests = {}, 0
+    server.name, server.cut = "bucket", False
     server.answer, server.silent, server.released = None, False, threading.Event()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
@@ -333,15 +338,23 @@ async def test_an_object_store_that_fails_or_hangs_raises(bucket, monkeypatch, f
 
 
 @_REQUIRES_BOTO3
-@pytest.mark.parametrize("answer", [200, 412])
-async def test_an_ordinary_web_server_stores_and_lists_nothing(bucket, answer):
+@pytest.mark.parametrize("answer, why", [(200, "no such checksum"), (412, "Client")])
+async def test_an_ordinary_web_server_stores_and_lists_nothing(bucket, answer, why):
     bucket.answer = answer
     records = _object_store(bucket)
-    with pytest.raises(DeletionRecordsError):
+    with pytest.raises(DeletionRecordsError, match=why):
         await records.write(_record())
     assert records.last_write.outcome == "unconfirmed"
     with pytest.raises(Exception):  # noqa: B017 - a 412 is the client's own error
         await records.list_unfinished()
+
+
+@_REQUIRES_BOTO3
+@pytest.mark.parametrize("fault", [{"name": "other"}, {"cut": True}], ids=str)
+async def test_a_listing_that_is_not_the_whole_bucket_raises(bucket, fault):
+    vars(bucket).update(fault)
+    with pytest.raises(DeletionRecordsError):
+        await _object_store(bucket).list_unfinished()
 
 
 @_REQUIRES_BOTO3
@@ -362,10 +375,13 @@ async def test_a_stray_key_is_passed_over_and_counted(bucket, caplog, stray):
     records = _object_store(bucket)
     await records.write(record := _record(id="c1"))
     bucket.objects[f"/bucket/records/v1/{stray}"] = ""
+    bucket.objects["/bucket/records/v1/another"] = ""
 
+    caplog.set_level("DEBUG", logger="faultmaven")
+    caplog.clear()
     assert await records.list_unfinished() == [record.subject]
-    assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == [
-        "1 keys listed are not deletion records"
+    assert [m for name, _, m in caplog.record_tuples if name.startswith("faultm")] == [
+        "2 keys listed are not deletion records"
     ]
 
 
@@ -417,6 +433,7 @@ async def test_listing_without_its_own_key_says_what_is_missing(bucket, secret):
         {"id": "logs/app.log"},
         {"id": ".."},
         {"id": "report.pdf"},
+        {"id": "x" * 129},
         {"attempt": "a1\n"},
         {"requested_by": "someone@example.com"},
         {"requested_by": "john.doe"},

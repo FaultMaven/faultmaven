@@ -44,8 +44,7 @@ PROVIDER_NAMES = tuple(p.value for p in LLMProvider)
 
 @pytest.fixture(autouse=True)
 def _no_marked_deletes_counted(monkeypatch):
-    """The report's one query. Unreplaced, it builds the process's engine, which
-    would stay behind for later tests, or opens one that no server answers."""
+    """The count reads a database, which these tests do not have."""
     monkeypatch.setattr(
         "faultmaven.api.dependencies.count_marked", AsyncMock(return_value=Marked())
     )

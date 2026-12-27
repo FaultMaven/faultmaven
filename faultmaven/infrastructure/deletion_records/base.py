@@ -19,7 +19,8 @@ Utc = Annotated[AwareDatetime, AfterValidator(lambda t: t.astimezone(timezone.ut
 
 
 class _Value(BaseModel):
-    # A refusal never repeats the refused value, which may be content.
+    # A refused value, which may be content, is not repeated. A refused dictionary
+    # key or field name, which code writes, is.
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
 
@@ -43,7 +44,9 @@ class DeletionRecord(_Value):
 
 
 class DeletionRecordsError(Exception):
-    """The store did not confirm a write, or could not be listed.
+    """The store did not confirm a write, has no key pair to list with, or did not
+    list the whole bucket. ``list_unfinished`` may also raise the client's or the
+    database's own error.
 
     An unconfirmed write may have landed. Write the same attempt and state
     again: the first one stored stays, and the repeat counts as written."""
@@ -73,6 +76,8 @@ class IDeletionRecords(ABC):
         try:
             await self._write(record)
             outcome = "written"
+        except DeletionRecordsError:
+            raise
         except Exception as e:
             name = exception_log_name(e)
             raise DeletionRecordsError(f"A record was not confirmed: {name}") from e

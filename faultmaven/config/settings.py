@@ -3448,14 +3448,14 @@ _HOST_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 
 
 def _is_http_url(url: str) -> bool:
-    """An http(s) URL whose host an S3 client accepts: a name or an address."""
+    """An http(s) URL whose host an S3 client accepts, with no query or fragment."""
     try:
         parts = urlsplit(url)
         host, _ = parts.hostname or "", parts.port
     except ValueError:  # a malformed IPv6 host or port
         return False
     named = re.fullmatch(rf"{_HOST_LABEL}(\.{_HOST_LABEL})*\.?", host)
-    http = parts.scheme in ("http", "https") and not re.search(r"\s", url)
+    http = parts.scheme in ("http", "https") and not re.search(r"[\s?#]", url)
     return http and len(host) < 256 and bool(named or ":" in host)
 
 
@@ -3489,11 +3489,16 @@ class DeletionRecordsSettings(BaseSettings):
         unset = [n.upper() for n in needed if not getattr(self, n)]
         wrong = [f"DELETION_RECORDS_{name} is not set" for name in unset]
         if self.endpoint and not _is_http_url(self.endpoint):
-            wrong.append("DELETION_RECORDS_ENDPOINT is not an http(s) URL with a host")
+            wrong.append("DELETION_RECORDS_ENDPOINT is not a plain http(s) URL")
         if self.bucket and not re.fullmatch(r"[A-Za-z0-9._-]{1,255}", self.bucket):
             wrong.append("DELETION_RECORDS_BUCKET is not a bucket name")
         if self.region.isdigit() or not re.fullmatch(_HOST_LABEL, self.region):
             wrong.append("DELETION_RECORDS_REGION is not a region name")
+        if re.search(r"\s", self.access_key_id or ""):
+            wrong.append("DELETION_RECORDS_ACCESS_KEY_ID has white space in it")
+        secret = self.secret_access_key
+        if secret and re.search(r"\s", secret.get_secret_value()):
+            wrong.append("DELETION_RECORDS_SECRET_ACCESS_KEY has white space in it")
         return wrong
 
 

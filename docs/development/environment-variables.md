@@ -432,7 +432,7 @@ variable is unset or a value cannot work. A blank value counts as unset. Jobs an
 
 | Variable | Under `multi` | Notes |
 |---|---|---|
-| `DELETION_RECORDS_ENDPOINT` | required | The store's `http` or `https` URL; objects are addressed path-style |
+| `DELETION_RECORDS_ENDPOINT` | required | The store's `http` or `https` URL, with no query or fragment; objects are addressed path-style |
 | `DELETION_RECORDS_BUCKET` | required | |
 | `DELETION_RECORDS_REGION` | default `us-east-1` | |
 | `DELETION_RECORDS_ACCESS_KEY_ID`, `DELETION_RECORDS_SECRET_ACCESS_KEY` | required | The writing key; it needs only to create an object |

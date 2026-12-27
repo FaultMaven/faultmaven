@@ -9,8 +9,9 @@ import base64
 import hashlib
 import logging
 import re
+from collections import defaultdict
 from functools import partial
-from typing import Any, List
+from typing import Any, List, get_args
 
 import boto3
 from botocore.config import Config
@@ -26,13 +27,12 @@ TIMEOUTS = {"connect_timeout": 3, "read_timeout": 5}
 RETRIES = {"mode": "standard", "total_max_attempts": 2}
 
 PREFIX = "records/v1/"
+_KIND = "|".join(get_args(base.Subject.model_fields["kind"].annotation))
+_STATE = "|".join(get_args(base.DeletionRecord.model_fields["state"].annotation))
 #: The keys ``_write`` makes: kind, enterprise, subject, attempt and state.
 _KEY = re.compile(
-    rf"{PREFIX}(case|document)/({base.ID})/({base.ID})/{base.ID}"
-    r"\.(requested|completed)\.json"
+    rf"{PREFIX}({_KIND})/({base.ID})/({base.ID})/{base.ID}\.({_STATE})\.json"
 )
-#: The form of an S3 ETag, which a web page's own ETag does not have.
-_ETAG = re.compile(r'"?[0-9a-fA-F]{32}(-\d+)?"?')
 
 
 class ObjectStoreDeletionRecords(base.IDeletionRecords):
@@ -58,13 +58,14 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
     async def _write(self, record: base.DeletionRecord) -> None:
         subject, body = record.subject, record.model_dump_json().encode()
         parts = (subject.kind, subject.enterprise_id, subject.id, record.attempt_id)
+        checksum = base64.b64encode(hashlib.sha256(body).digest()).decode()
         put = partial(
             self._writer.put_object,
             Bucket=self._bucket,
             Key=f"{PREFIX}{'/'.join(parts)}.{record.state}.json",
             Body=body,
             ContentType="application/json",
-            ChecksumSHA256=base64.b64encode(hashlib.sha256(body).digest()).decode(),
+            ChecksumSHA256=checksum,
             IfNoneMatch="*",
         )
         try:
@@ -75,9 +76,9 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
             if e.response["Error"]["Code"] != "PreconditionFailed":
                 raise
         else:
-            # Any web server may answer 200. S3 answers with the object's ETag.
-            if not _ETAG.fullmatch(answer.get("ETag", "")):
-                raise base.DeletionRecordsError("The answer has no S3 ETag.")
+            # Any web server may answer 200. The store returns the checksum.
+            if answer.get("ChecksumSHA256") != checksum:
+                raise base.DeletionRecordsError("The store returned no such checksum.")
 
     async def list_unfinished(self) -> List[base.Subject]:
         if self._reader is None:
@@ -88,13 +89,15 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
         return await asyncio.to_thread(self._read_unfinished)
 
     def _read_unfinished(self) -> List[base.Subject]:
-        subjects, passed_over = {"requested": set(), "completed": set()}, 0
+        subjects, passed_over = defaultdict(set), 0  # by state
         pages = self._reader.get_paginator("list_objects_v2").paginate(
             Bucket=self._bucket, Prefix=PREFIX
         )
         for page in pages:
-            if "Name" not in page:  # every S3 listing has it, an empty one too
-                raise base.DeletionRecordsError("The answer is not a bucket listing.")
+            if page.get("Name") != self._bucket:  # an empty page has it too
+                raise base.DeletionRecordsError("The answer does not list the bucket.")
+            if page.get("IsTruncated") and not page.get("NextContinuationToken"):
+                raise base.DeletionRecordsError("The listing was cut short.")
             for entry in page.get("Contents", ()):
                 if key := _KEY.fullmatch(entry["Key"]):
                     kind, enterprise, id, state = key.groups()
