@@ -188,31 +188,32 @@ async def test_a_report_the_database_refuses_is_the_409_whichever_type_met_it(
 
 
 def test_a_declared_409_lists_the_codes_the_middleware_answers_with():
-    """``IdempotencyMiddleware`` answers any POST not declared
-    ``never_replayed``, and ``DeduplicationMiddleware`` the writes below."""
+    """``DeduplicationMiddleware`` answers any write, and
+    ``IdempotencyMiddleware`` any POST, except on a route declared
+    ``never_replayed`` (which is never deduplicated either)."""
     from faultmaven.main import app
 
-    def declared(method):
-        for path, operations in app.openapi()["paths"].items():
-            conflict = operations.get(method, {}).get("responses", {}).get("409", {})
+    policy = policy_for(SimpleNamespace(scope={"app": app}))
+    checked = {}
+    for path, operations in app.openapi()["paths"].items():
+        for method, operation in operations.items():
+            conflict = operation["responses"].get("409", {})
             headers = conflict.get("headers", {})
             codes = headers.get("x-error-code", {}).get("schema", {}).get("enum", [])
-            if CASE_DELETE_IN_PROGRESS in codes:
-                yield path, set(codes), "Retry-After" in headers, conflict
+            if CASE_DELETE_IN_PROGRESS not in codes or (
+                method == "post" and policy.templated(path).never_replayed
+            ):
+                continue
+            expected = {"DUPLICATE_REQUEST"}
+            if method == "post":
+                expected |= {"IDEMPOTENCY_KEY_REUSE", "IDEMPOTENCY_REQUEST_IN_PROGRESS"}
+            assert expected <= set(codes), (method, path)
+            assert "Retry-After" in headers, (method, path)
+            checked.setdefault(method, []).append((path, conflict["description"]))
 
-    policy = policy_for(SimpleNamespace(scope={"app": app}))
-    keyed = [p for p in declared("post") if not policy.templated(p[0]).never_replayed]
-    assert len(keyed) == 7, [path for path, *_ in keyed]
-    for path, codes, waits, _ in keyed:
-        assert codes >= {
-            "IDEMPOTENCY_KEY_REUSE",
-            "IDEMPOTENCY_REQUEST_IN_PROGRESS",
-            "DUPLICATE_REQUEST",
-        }, path
-        assert waits, path
-    ((_, codes, waits, reclassify),) = declared("patch")
-    assert codes == {CASE_DELETE_IN_PROGRESS, "DUPLICATE_REQUEST"} and waits
-    assert "Without an `x-error-code`" in reclassify["description"]
+    assert set(checked) == {"post", "put", "patch", "delete"}
+    ((_, reclassify),) = (c for c in checked["patch"] if "/classification" in c[0])
+    assert "Without an `x-error-code`" in reclassify
 
 
 @pytest.mark.parametrize("wrapped", [False, True])

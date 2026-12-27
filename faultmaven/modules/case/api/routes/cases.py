@@ -27,7 +27,6 @@ from fastapi.responses import JSONResponse
 from faultmaven.api.middleware.idempotency import declare_replay_case
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.exceptions import (
-    CASE_DELETE_IN_PROGRESS,
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
     AuthorizationError,
@@ -910,35 +909,17 @@ async def get_case_ui(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        409: {
-            "description": (
-                f"`x-error-code: {CASE_TERMINAL}`: the case is resolved or "
-                f"closed and read-only. `{CASE_VERSION_CONFLICT}`: the case "
-                "kept changing; reload and retry. "
-                f"`{CASE_DELETE_IN_PROGRESS}`: the case is being deleted; "
-                "reload it. Nothing was written. A "
-                "description edit that finds the case terminal, or a lost "
-                "race, after the case was read answers the shared conflict "
-                "body (`error`, `detail`, "
-                "`status_code`, `resource_type`, `resource_id`, "
-                "`conflict_reason`: `already_closed` or `concurrent_update`); "
-                "the turn route's `x-expected-version` and `x-actual-version` "
-                "are not sent."
-            ),
-            "headers": {
-                "x-error-code": {
-                    "description": "Which conflict.",
-                    "schema": {
-                        "type": "string",
-                        "enum": [
-                            CASE_TERMINAL,
-                            CASE_VERSION_CONFLICT,
-                            CASE_DELETE_IN_PROGRESS,
-                        ],
-                    },
-                }
-            },
-        },
+        **conflict_response(
+            CASE_TERMINAL,
+            CASE_VERSION_CONFLICT,
+            *CASE_BEING_DELETED_CODES,
+            lead="Conflict; this request wrote nothing. A description edit that "
+            "finds the case terminal, or a lost race, after the case was read "
+            "answers the shared conflict body (`error`, `detail`, `status_code`, "
+            "`resource_type`, `resource_id`, `conflict_reason`: `already_closed` "
+            "or `concurrent_update`); the turn route's `x-expected-version` and "
+            "`x-actual-version` are not sent. ",
+        ),
     },
     dependencies=[Depends(require_authentication)],
 )

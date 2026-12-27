@@ -164,11 +164,12 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
   title routes already answer: reload the case, and do not retry while it reads
   `deleting: true`. What the request had already saved goes with the case.
   `DELETE /cases/{case_id}` is not one of them.
-* The routes that declared no 409 before, with the title and close routes, now
-  list each code the request-protection layer already answered them with:
-  `DUPLICATE_REQUEST`, and on a POST `IDEMPOTENCY_KEY_REUSE` and
-  `IDEMPOTENCY_REQUEST_IN_PROGRESS`, with `Retry-After`. The classification
-  route's 409 without a code, for evidence with no stored file, is described.
+* The routes that declared no 409 before, with `PUT /cases/{case_id}` and the
+  title and close routes, now list each code the request-protection layer
+  already answered them with: `DUPLICATE_REQUEST`, and on a POST
+  `IDEMPOTENCY_KEY_REUSE` and `IDEMPOTENCY_REQUEST_IN_PROGRESS`, with
+  `Retry-After`. The classification route's 409 without a code, for evidence
+  with no stored file, is described.
 * `deleting` is true for a marked case for as long as the case exists, and
   still best-effort for one that is not marked. The case's other reads answer
   as before.

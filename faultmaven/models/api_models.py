@@ -407,7 +407,7 @@ class CaseOutcomeView(BaseModel):
 
 #: What each 409 code of a write route means to a client.
 _CONFLICTS = {
-    CASE_TERMINAL: "the case is already resolved or closed",
+    CASE_TERMINAL: "the case is already resolved or closed, and read-only",
     CASE_VERSION_CONFLICT: (
         "with `conflict_reason: concurrent_update`: the case changed meanwhile; "
         "reload and retry"
