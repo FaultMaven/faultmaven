@@ -202,7 +202,6 @@ class TestShimSubmodulesAreIndependent:
         "shim, forbidden",
         [
             ("metrics", ("opik", "presidio_analyzer", "torch")),
-            ("security", ("opik",)),
         ],
     )
     def test_shim_does_not_import_siblings_dependencies(self, shim, forbidden):

@@ -2370,7 +2370,7 @@ describe('OAuth Flow Integration', () => {
 | `OAUTH_REDIRECT_URI_PATTERNS` | Cloud | JSON list of regexes a redirect must match | the two `launchWebAuthFlow` hosts |
 | `OAUTH_FIRST_PARTY_CLIENTS` | Cloud | JSON list of client IDs eligible to skip consent | `["faultmaven-copilot"]` |
 | `OAUTH_FIRST_PARTY_REDIRECT_PATTERNS` | Cloud | JSON list of regexes that identify a first-party client | `[]` (nothing skips consent) |
-| `DASHBOARD_URL` | Both | Dashboard URL for OAuth redirects | `http://localhost:3333` |
+| `DASHBOARD_URL` | Both | Dashboard URL for OAuth redirects | `https://app.faultmaven.ai` |
 
 The three list-valued OAuth variables are parsed as JSON, not as comma-separated
 text; a bare value fails at startup rather than being split.

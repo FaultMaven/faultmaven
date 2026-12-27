@@ -90,27 +90,6 @@ class TenantProvider(str, Enum):
     MULTI = "multi"
 
 
-class DbBackend(str, Enum):
-    """Database backend selector."""
-
-    SQLITE = "sqlite"
-    POSTGRES = "postgres"
-
-
-class CacheBackend(str, Enum):
-    """Cache backend selector."""
-
-    MEMORY = "memory"
-    REDIS = "redis"
-
-
-class VectorBackend(str, Enum):
-    """Vector database backend selector."""
-
-    CHROMA = "chroma"
-    PINECONE = "pinecone"
-
-
 class StorageBackend(str, Enum):
     """File storage backend selector."""
 
@@ -169,7 +148,6 @@ class ServerSettings(BaseSettings):
 
     # Environment and behavior
     environment: Environment = Field(default=Environment.DEVELOPMENT)
-    debug: bool = Field(default=False)
     skip_service_checks: bool = Field(default=False)
 
     # Testing configuration
@@ -469,8 +447,6 @@ class LLMSettings(BaseSettings):
     request_timeout: int = Field(
         default=30, gt=0, validation_alias="LLM_REQUEST_TIMEOUT"
     )
-    max_retries: int = Field(default=3, validation_alias="LLM_MAX_RETRIES")
-    retry_delay: float = Field(default=1.0, validation_alias="LLM_RETRY_DELAY")
 
     # Per-provider request_timeout overrides. Some providers/models are
     # systematically slower than others (e.g. Fireworks DeepSeek V4 Pro can
@@ -512,19 +488,6 @@ class LLMSettings(BaseSettings):
         default=True,  # Changed to True for predictability and transparency
         description="When enabled, only use the primary provider with no fallbacks. "
         "Default: True (single LLM for consistency). Set to false for automatic fallback to other providers.",
-    )
-
-    # Token limits
-    max_tokens: int = Field(default=4096, validation_alias="LLM_MAX_TOKENS")
-    context_window: int = Field(default=128000, validation_alias="LLM_CONTEXT_WINDOW")
-
-    # Phase/Tool response limits (separate from provider limits)
-    phase_response_max_tokens: int = Field(
-        default=2000,
-        validation_alias="LLM_PHASE_RESPONSE_MAX_TOKENS",
-        ge=500,
-        le=4096,
-        description="Maximum tokens for phase handler and tool responses",
     )
 
     @field_validator("anthropic_thinking_mode")
@@ -578,21 +541,6 @@ class LLMSettings(BaseSettings):
             ", ".join(OPENAI_REASONING_EFFORTS),
         )
         return None
-
-    @field_validator("max_tokens")
-    @classmethod
-    def validate_max_tokens(cls, v, info):
-        """Ensure max_tokens is reasonable and within context window"""
-        if v < 100:
-            raise ValueError("LLM_MAX_TOKENS must be >= 100 for useful responses")
-
-        values = info.data
-        context_window = values.get("context_window", 128000)
-        if v > context_window:
-            raise ValueError(
-                f"LLM_MAX_TOKENS ({v}) cannot exceed LLM_CONTEXT_WINDOW ({context_window})"
-            )
-        return v
 
     # No ``env_file``: built by ``FaultMavenSettings``' default_factory, which
     # ``_env_file=None`` never reaches, so a file here escaped the skip flag.
@@ -1160,11 +1108,6 @@ class DatabaseSettings(BaseSettings):
         ),
     )
 
-    # Vector Database Settings
-    embedding_model: str = Field(default="BAAI/bge-m3")
-    similarity_threshold: float = Field(default=0.7)
-    max_search_results: int = Field(default=10)
-
     # Vector chunking — one-shot deployment knobs.
     # Changing these AFTER the vector DB has been populated requires deleting
     # the existing ChromaDB collection(s) and re-ingesting all evidence + KB
@@ -1199,26 +1142,6 @@ class DatabaseSettings(BaseSettings):
                 f"of VECTOR_CHUNK_SIZE_TOKENS ({size})."
             )
         return self
-
-    # ============================================
-    # Pinecone Configuration (Optional Vector Backend)
-    # ============================================
-    pinecone_api_key: Optional[SecretStr] = Field(
-        default=None,
-        description="Pinecone API key (required if VECTOR_BACKEND=pinecone)",
-    )
-    pinecone_index: str = Field(
-        default="faultmaven",
-        description="Pinecone index name",
-    )
-    pinecone_environment: str = Field(
-        default="us-east-1",
-        description="Pinecone environment/region",
-    )
-    pinecone_dimension: int = Field(
-        default=1536,
-        description="Vector dimension for Pinecone index",
-    )
 
     # ============================================
     # Vector Storage Adapter Configuration
@@ -1850,21 +1773,6 @@ class AuthSettings(BaseSettings):
         description="Authorization code expiry (10 minutes default, PKCE-protected)",
     )
 
-    # OAuth storage configuration (cache layer only - codes are ephemeral)
-    # Authorization codes are short-lived (10 min) and should use cache layer:
-    # - Local: in-memory cache
-    # - Cloud: Redis cache
-    # Database persistence is optional for compliance/audit (not for code retrieval)
-    oauth_use_cache: bool = Field(
-        default=True,
-        description="Use cache layer for OAuth codes (in-memory local, Redis cloud)",
-    )
-
-    oauth_persist_codes_to_db: bool = Field(
-        default=False,
-        description="Persist OAuth codes to database for audit trail (optional)",
-    )
-
     # Allowed OAuth clients (extension IDs)
     oauth_allowed_clients: List[str] = Field(
         default=["faultmaven-copilot"],
@@ -2156,14 +2064,6 @@ class AuthSettings(BaseSettings):
         ),
     )
 
-    # Local mode settings (only used when auth_mode=local)
-    local_token_expiry_hours: int = Field(
-        default=24,
-        ge=1,
-        le=168,
-        description="Local mode token expiry (hours)",
-    )
-
     # JWT token expiry settings — the SINGLE source, effective in every auth
     # mode (#888). Every minting path takes these two values: the HS256/local
     # and RS256/cloud generators receive them as explicit constructor arguments,
@@ -2296,7 +2196,6 @@ class ProtectionSettings(BaseSettings):
 
     # PII Protection Settings
     min_score_threshold: float = Field(default=0.85)
-    supported_languages: List[str] = Field(default=["en"])
     entities_to_protect: List[str] = Field(
         default=[
             "CREDIT_CARD",
@@ -2348,7 +2247,7 @@ class ObservabilitySettings(BaseSettings):
     generic_apm_url: Optional[str] = Field(default=None)
     generic_apm_api_key: Optional[SecretStr] = Field(default=None)
 
-    # Workspace integration (merged from WorkspaceSettings)
+    # Workspace integration
     comet_workspace: Optional[str] = Field(default=None)
 
     # Performance monitoring (merged from EnhancedObservabilitySettings)
@@ -2458,17 +2357,6 @@ class UploadSettings(BaseSettings):
         default=10,
         description="Maximum file size for uploads (also used as document processing limit)",
     )
-    allowed_mime_types: List[str] = Field(
-        default=[
-            "text/plain",
-            "text/csv",
-            "application/json",
-            "application/xml",
-            "text/xml",
-            "application/yaml",
-        ],
-    )
-    temp_storage_path: str = Field(default="/tmp/faultmaven")
 
     model_config = {"env_prefix": "", "extra": "ignore"}
 
@@ -2511,18 +2399,7 @@ class KnowledgeSettings(BaseSettings):
     )
 
     enable_web_search: bool = Field(default=True)
-    serp_api_key: Optional[SecretStr] = Field(default=None)
     tavily_api_key: Optional[SecretStr] = Field(default=None)
-
-    # Search limits
-    max_search_results: int = Field(
-        default=5, validation_alias="KNOWLEDGE_MAX_SEARCH_RESULTS"
-    )
-    search_timeout_seconds: int = Field(default=30)
-
-    # Document processing (size limit now in UploadSettings.max_upload_size_mb)
-    chunk_size: int = Field(default=1000, validation_alias="DOCUMENT_CHUNK_SIZE")
-    chunk_overlap: int = Field(default=100, validation_alias="DOCUMENT_CHUNK_OVERLAP")
 
     # KB upload, update and verify index inside the request (#2055), so behind
     # a proxy read timeout a document that takes longer is cut off after all
@@ -2552,17 +2429,7 @@ class KnowledgeSettings(BaseSettings):
 
 
 class EmbeddingSettings(BaseSettings):
-    """Embedding and vector search configuration for RAG system."""
-
-    # OpenAI Embeddings
-    embedding_model: str = Field(
-        default="bge-m3",
-        description="Embedding model for knowledge base and evidence vectorization",
-    )
-    embedding_dimensions: int = Field(
-        default=1024,
-        description="Embedding vector dimensions (1024 for bge-m3)",
-    )
+    """When the embedding models load."""
 
     # NOTE: no ChromaDB persist directory here. There is exactly ONE knob for
     # the KB vector tree — ``DatabaseSettings.chromadb_kb_persist_dir`` — and
@@ -2598,21 +2465,8 @@ class EmbeddingSettings(BaseSettings):
 class FeatureSettings(BaseSettings):
     """Feature flags and toggles"""
 
-    # Token-Aware Context Management
-    enable_token_aware_context: bool = Field(default=True)
-    enable_conversation_summarization: bool = Field(default=True)
-
-    # Job Runner Configuration
-    job_runner_type: str = Field(
-        default="inmemory",
-        description="Background job scheduler type. Options: 'apscheduler' (production), "
-        "'inmemory' (development). APScheduler requires the apscheduler package.",
-    )
-
     # Experimental features
     enable_advanced_reasoning: bool = Field(default=False)
-    enable_multi_agent: bool = Field(default=False)
-    enable_workflow_optimization: bool = Field(default=False)
 
     # Precedence between the chain-derived conclusion mirror and an LLM-authored
     # RootCauseConclusion. ON: a standing validated, uncontested chain root is the
@@ -2649,7 +2503,6 @@ class ToolsSettings(BaseSettings):
         default="https://www.googleapis.com/customsearch/v1",
     )
     web_search_engine_id: str = Field(default="")
-    web_search_max_results: int = Field(default=3)
 
     model_config = {"env_prefix": "", "extra": "ignore"}
 
@@ -2678,49 +2531,8 @@ class AlertingSettings(BaseSettings):
     model_config = {"env_prefix": "", "extra": "ignore"}
 
 
-class WorkspaceSettings(BaseSettings):
-    """Workspace and collaboration settings (comet_workspace moved to ObservabilitySettings)"""
-
-    comet_api_key: Optional[SecretStr] = Field(default=None)
-
-    # Feature toggles for experimental features
-    enable_experimental_features: bool = Field(default=False)
-
-    model_config = {"env_prefix": "", "extra": "ignore"}
-
-
 class PreprocessingSettings(BaseSettings):
-    """Data preprocessing and chunking configuration"""
-
-    # Chunking thresholds
-    chunk_trigger_tokens: int = Field(
-        default=8000,
-        description="Documents >8K tokens trigger map-reduce chunking",
-    )
-
-    # Chunking parameters
-    chunk_size_tokens: int = Field(
-        default=4000,
-        description="Target chunk size for map-reduce (~16KB text)",
-    )
-
-    chunk_overlap_tokens: int = Field(
-        default=200,
-        description="Overlap between chunks for context preservation",
-    )
-
-    map_reduce_max_parallel: int = Field(
-        default=5,
-        ge=1,
-        le=10,
-        description="Maximum parallel LLM calls during MAP phase",
-    )
-
-    # Provider for chunking (defaults to synthesis provider)
-    chunking_provider: str = Field(
-        default="synthesis",
-        description="LLM provider for chunking operations (synthesis, chat, or specific provider)",
-    )
+    """Data preprocessing feature flags"""
 
     # Phase 1: Classifier confidence marker in agent context.
     # When True, the context_builder attaches `confidence="low"` to the
@@ -2809,44 +2621,6 @@ class PreprocessingSettings(BaseSettings):
             "they read an empty table (#1708)."
         ),
     )
-
-    @field_validator("chunk_size_tokens")
-    @classmethod
-    def validate_chunk_size(cls, v, info):
-        """Ensure chunk size is less than trigger"""
-        values = info.data
-        trigger = values.get("chunk_trigger_tokens", 8000)
-
-        if v >= trigger:
-            raise ValueError(
-                f"CHUNK_SIZE_TOKENS ({v}) must be < CHUNK_TRIGGER_TOKENS ({trigger}). "
-                f"Trigger must activate before reaching chunk size."
-            )
-        return v
-
-    @field_validator("chunk_overlap_tokens")
-    @classmethod
-    def validate_chunk_overlap(cls, v, info):
-        """Ensure overlap is reasonable percentage of chunk size"""
-        values = info.data
-        chunk_size = values.get("chunk_size_tokens", 4000)
-
-        if v >= chunk_size:
-            raise ValueError(
-                f"CHUNK_OVERLAP_TOKENS ({v}) must be < CHUNK_SIZE_TOKENS ({chunk_size}). "
-                f"Overlap is a subset of the chunk."
-            )
-
-        if v > chunk_size * 0.5:
-            raise ValueError(
-                f"CHUNK_OVERLAP_TOKENS ({v}) should not exceed 50% of CHUNK_SIZE_TOKENS ({chunk_size}). "
-                f"Recommended: 5-10% overlap for optimal context preservation."
-            )
-
-        if v < 0:
-            raise ValueError(f"CHUNK_OVERLAP_TOKENS must be >= 0, got {v}")
-
-        return v
 
     model_config = {"env_prefix": "", "extra": "ignore"}
 
@@ -2991,13 +2765,6 @@ class PromptBudgetSettings(BaseSettings):
             "should be file-ified at intake (→ compactable evidence); the chat "
             "text itself is truncated with a marker beyond this."
         ),
-    )
-    last_exchange_max_tokens: int = Field(
-        default=2000,
-        ge=200,
-        le=100_000,
-        validation_alias="PROMPT_LAST_EXCHANGE_MAX_TOKENS",
-        description="Cap on the reserved previous user+assistant exchange (continuity floor).",
     )
     journal_max_tokens: int = Field(
         default=1500,
@@ -3312,9 +3079,6 @@ class ProviderSettings(BaseSettings):
 
     Unified provider selection using deployment strategy vocabulary:
     - tenant_provider: Tenant isolation strategy (single/multi)
-    - db_backend: Database backend (sqlite/postgres)
-    - cache_backend: Cache backend (memory/redis)
-    - vector_backend: Vector database backend (chroma/pinecone)
     - storage_backend: File storage backend (filesystem/s3)
     """
 
@@ -3322,24 +3086,6 @@ class ProviderSettings(BaseSettings):
     tenant_provider: TenantProvider = Field(
         default=TenantProvider.SINGLE,
         description="Tenant isolation: 'single' (standalone) or 'multi' (cloud)",
-    )
-
-    # Database backend
-    db_backend: DbBackend = Field(
-        default=DbBackend.SQLITE,
-        description="Database backend: 'sqlite' (local) or 'postgres' (production)",
-    )
-
-    # Cache backend
-    cache_backend: CacheBackend = Field(
-        default=CacheBackend.MEMORY,
-        description="Cache backend: 'memory' (local) or 'redis' (production)",
-    )
-
-    # Vector database backend
-    vector_backend: VectorBackend = Field(
-        default=VectorBackend.CHROMA,
-        description="Vector DB backend: 'chroma' (local/cloud) or 'pinecone' (cloud)",
     )
 
     # File storage backend
@@ -3593,7 +3339,6 @@ class FaultMavenSettings(BaseSettings):
     # enhanced_observability merged into observability above
     # enhanced_database merged into database above
     alerting: AlertingSettings = Field(default_factory=AlertingSettings)
-    workspace: WorkspaceSettings = Field(default_factory=WorkspaceSettings)
 
     # Evidence storage configuration (TASK-013)
     evidence_storage: EvidenceStorageSettings = Field(

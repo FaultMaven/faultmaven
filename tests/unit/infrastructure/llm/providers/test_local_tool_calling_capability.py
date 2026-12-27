@@ -531,7 +531,6 @@ def test_registry_wires_local_llm_tool_calling_onto_provider_config(declared):
         chat_model="qwen3-32b",
         local_url=OPENAI_COMPATIBLE_URL,
         local_tool_calling=declared,
-        max_retries=1,
         request_timeout=30,
         provider_timeout_overrides={},
     )

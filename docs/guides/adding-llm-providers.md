@@ -310,7 +310,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "ANTHROPIC_API_KEY",
         "provider_class": AnthropicProvider,  # A BaseLLMProvider
         "confidence_score": 0.85,
-        "max_retries": 3,
         "timeout": 30
     },
     # ... 8 other providers
@@ -492,7 +491,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "TOGETHER_API_KEY",
         "default_base_url": "https://api.together.xyz/v1",
         "provider_class": OpenAIProvider,  # Reuse existing OpenAI class
-        "max_retries": 3,
         "timeout": 30,
         "confidence_score": 0.8
     },
@@ -502,7 +500,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "COHERE_API_KEY",
         "default_base_url": "https://api.cohere.ai/v1",
         "provider_class": CohereProvider,  # New custom class needed
-        "max_retries": 3,
         "timeout": 30,
         "confidence_score": 0.8
     }
@@ -729,7 +726,6 @@ PROVIDER_SCHEMA = {
         "api_key_var": "COHERE_API_KEY",
         "default_base_url": "https://api.cohere.ai/v1",
         "provider_class": CohereProvider,  # A BaseLLMProvider subclass
-        "max_retries": 3,
         "timeout": 30,
         "confidence_score": 0.8
     }
@@ -784,7 +780,6 @@ prices and context-window fallback go in the model spec file,
 | `api_key_var` | No | Environment variable for API key | `"ANTHROPIC_API_KEY"` |
 | `default_base_url` | Yes | Default API base URL | `"https://api.anthropic.com/v1"` |
 | `provider_class` | Yes | Python class to handle requests | `AnthropicProvider` |
-| `max_retries` | Yes | Number of retry attempts | `3` |
 | `timeout` | Yes | Request timeout in seconds | `30` |
 | `confidence_score` | Yes | Default confidence for responses | `0.85` |
 

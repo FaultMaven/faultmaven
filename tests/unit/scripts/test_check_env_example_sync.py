@@ -6,11 +6,13 @@ These tests cover the parser, normalize(), the in-sync invariant on the real
 files, and that drift / unknown vars are actually caught.
 """
 
+import ast
 import enum
 import importlib.util
 from pathlib import Path
 
 import pytest
+from pydantic_settings import BaseSettings
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "scripts" / "check_env_example_sync.py"
@@ -147,7 +149,35 @@ def test_an_exception_that_is_no_longer_needed_fails(mod, tmp_path):
     assert len(errors) == 1 and "EXCEPTED_DOCUMENTS" in errors[0], errors
 
 
+def test_a_field_nothing_reads_fails(mod, monkeypatch, shipped_data_defaults):
+    """Beside it, the committed fields pass, the role fields read by a built
+    name (``classifier_model``) among them."""
+    assert mod.unread_fields() == []
+
+    class PlantedSettings(BaseSettings):
+        planted_unread_knob: int = 1  # named nowhere else
+        allowed_mime_types: list = []  # another class's own attribute
+        request_timeout: int = 1  # read
+
+    monkeypatch.setattr(
+        mod.settings_module, "PlantedSettings", PlantedSettings, raising=False
+    )
+    assert mod.unread_fields() == [
+        "PlantedSettings.planted_unread_knob",
+        "PlantedSettings.allowed_mime_types",
+    ]
+    assert mod.main() == 1
+
+
+def test_a_validator_does_not_read_its_field(mod):
+    names: set = set()
+    validator = ast.parse('@field_validator("knob")\ndef check(cls, v): ...')
+    mod._collect_reads(validator, True, names, set())
+    assert "knob" not in names
+
+
 def test_main_fails_on_a_document_problem(mod, monkeypatch, shipped_data_defaults):
+    monkeypatch.setattr(mod, "unread_fields", lambda: [])  # its own test above
     assert mod.main() == 0
     monkeypatch.setattr(mod, "check_documents", lambda: (["page.md:1: dead"], 1))
     assert mod.main() == 1

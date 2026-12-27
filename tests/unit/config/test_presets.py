@@ -411,7 +411,7 @@ class TestZeroConfigDetection:
 
         The gate used to name ``production`` alone, so ``ENVIRONMENT=staging`` on
         a box with no LLM key and no Redis fell through and got the ``local``
-        preset — which carries ``DEBUG=true``, ``SANITIZE_PII=false`` and
+        preset — which carries ``LOG_LEVEL=DEBUG``, ``SANITIZE_PII=false`` and
         ``PROTECTION_ENABLED=false``. Naming an environment is an act of
         classification; "merely under-configured" must not silently reclassify a
         deployed box as a development one. The unrecognised value is the
@@ -477,7 +477,7 @@ class TestAnyConfiguredProviderDeclinesZeroConfig:
     ``detect_zero_config_preset`` used to ask a hand-kept list of five API keys,
     so a ``.env`` configuring only Gemini, OpenRouter, HuggingFace or a local
     server (``.env.example`` itself suggests ``CHAT_PROVIDER=gemini``) got the
-    ``local`` preset: ``DEBUG=true``, ``LOG_LEVEL=DEBUG``,
+    ``local`` preset: ``LOG_LEVEL=DEBUG``,
     ``PROTECTION_ENABLED=false``, ``127.0.0.1:8000`` with reload (#1984). The
     question is now answered from the provider registry. Every environment here
     is built with ``clear=True``: the box's own shell must not decide the

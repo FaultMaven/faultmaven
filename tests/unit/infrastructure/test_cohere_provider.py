@@ -24,7 +24,6 @@ class TestCohereProviderBasics:
             api_key="test-cohere-key",
             base_url="https://api.cohere.ai/v2",
             models=["command-r-plus"],
-            max_retries=3,
             timeout=30,
             confidence_score=0.82,
         )
@@ -58,7 +57,6 @@ class TestCohereProviderGenerate:
             api_key="test-key",
             base_url="https://api.cohere.ai/v2",
             models=["command-r-plus"],
-            max_retries=3,
             timeout=30,
             confidence_score=0.82,
         )

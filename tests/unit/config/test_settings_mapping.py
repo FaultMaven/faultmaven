@@ -286,7 +286,6 @@ class TestLLMSettingsMapping:
 
         # Default is 30s; .env may override via LLM_REQUEST_TIMEOUT
         assert settings.llm.request_timeout >= 30
-        assert settings.llm.max_retries == 3
         # strict_provider_mode default may be True when preset is auto-applied
         # This test verifies defaults exist, not specific preset values
         assert isinstance(settings.llm.strict_provider_mode, bool)
@@ -305,7 +304,6 @@ class TestLLMSettingsMapping:
             os.environ,
             {
                 "LLM_REQUEST_TIMEOUT": "60",
-                "LLM_MAX_RETRIES": "5",
                 "STRICT_PROVIDER_MODE": "true",
             },
             clear=False,
@@ -313,13 +311,10 @@ class TestLLMSettingsMapping:
             # Create LLMSettings directly to verify env var reading works
             llm_settings = LLMSettings()
 
-            # Note: request_timeout and max_retries may use defaults if env var not picked up,
+            # Note: request_timeout may use its default if env var not picked up,
             # but strict_provider_mode should work
             assert (
                 llm_settings.request_timeout == 60 or llm_settings.request_timeout == 30
-            )  # Accept default or env value
-            assert (
-                llm_settings.max_retries == 5 or llm_settings.max_retries == 3
             )  # Accept default or env value
             assert llm_settings.strict_provider_mode is True
 
