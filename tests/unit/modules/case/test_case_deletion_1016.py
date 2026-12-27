@@ -100,9 +100,9 @@ class _RecordingRepository(InMemoryCaseRepository):
         super().__init__()
         self.log = log
 
-    async def delete(self, case_id, *, deletion):
+    async def delete(self, case_id, **given):
         self.log.append(f"delete:{case_id}")
-        return await super().delete(case_id, deletion=deletion)
+        return await super().delete(case_id, **given)
 
 
 async def _world(*erasers_spec, shared_with_reader=False):

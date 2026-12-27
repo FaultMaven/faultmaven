@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.modules.case.contracts import (
+    BeforeCommit,
     Case,
     CaseDeletion,
     CaseDriverChange,
@@ -305,12 +306,25 @@ class SessionlessCaseRepository(CaseRepository):
             repo = get_repository_for_session(session)
             return await repo.list_by_user(user_id, limit, offset, status_filter)
 
-    async def delete(self, case_id: str, *, deletion: CaseDeletion) -> bool:
+    async def list_marked_case_ids(self, enterprise_id: str) -> set[str]:
+        async with get_db_session() as session:
+            repo = get_repository_for_session(session)
+            return await repo.list_marked_case_ids(enterprise_id)
+
+    async def delete(
+        self,
+        case_id: str,
+        *,
+        deletion: CaseDeletion,
+        before_commit: Optional[BeforeCommit] = None,
+    ) -> bool:
         """The row, its shares and its audit row: one session, one transaction
         (#1016)."""
         async with get_db_session() as session:
             repo = get_repository_for_session(session)
-            return await repo.delete(case_id, deletion=deletion)
+            return await repo.delete(
+                case_id, deletion=deletion, before_commit=before_commit
+            )
 
     async def upsert_case_entities(
         self,

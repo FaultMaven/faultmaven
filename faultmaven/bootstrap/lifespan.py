@@ -442,6 +442,24 @@ async def _start_serving(app: FastAPI, settings: "FaultMavenSettings") -> None:
             f"Event-loop lag monitor not started (non-fatal): {exception_log_name(e)}"
         )
 
+    # A delete that stopped after its mark is finished here when the records are
+    # in this database (#3566), whatever RUN_SCHEDULER says: only this process
+    # is sure to see the tombstones, whose Redis may be inside it.
+    try:
+        from faultmaven.infrastructure.tasks.finish_deletes import (
+            start_finishing_deletes,
+        )
+
+        finish_deletes_task = start_finishing_deletes(
+            app.state.deletion_records, {"case": app.state.case_service}
+        )
+        if finish_deletes_task is not None:
+            app.state.finish_deletes_task = finish_deletes_task
+    except Exception as e:
+        logger.warning(
+            f"Unfinished deletes are not finished (non-fatal): {exception_log_name(e)}"
+        )
+
     logger.info(
         "🚀 FaultMaven API server startup COMPLETE - ready to serve fast requests!"
     )
@@ -577,6 +595,10 @@ def _serving_stops(app: FastAPI) -> tuple[tuple[str, Callable[[], Any]], ...]:
         (
             "Stopping the LLM usage retention scheduler",
             _unpublish_then_stop(app, "llm_usage_retention_task", cancel_and_wait),
+        ),
+        (
+            "Stopping the finisher of deletes",
+            _unpublish_then_stop(app, "finish_deletes_task", cancel_and_wait),
         ),
         ("Phase 2 monitoring cleanup", _clean_up_monitoring),
         ("Stopping the query worker", _stop_query_worker),

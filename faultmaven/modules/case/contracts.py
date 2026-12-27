@@ -245,14 +245,28 @@ class ICaseRepository(Protocol):
         """
         ...
 
-    async def delete(self, case_id: str, *, deletion: "CaseDeletion") -> bool:
+    async def list_marked_case_ids(self, enterprise_id: str) -> Set[str]:
+        """The enterprise's cases marked as being deleted (``deleting_since``)."""
+        ...
+
+    async def delete(
+        self,
+        case_id: str,
+        *,
+        deletion: "CaseDeletion",
+        before_commit: Optional["BeforeCommit"] = None,
+    ) -> bool:
         """Delete the case row (#1016), in ONE transaction with its
         ``resource_shares`` rows and its ``case_deleted`` audit row, built from
         ``deletion``. Commits only when the row was there; otherwise rolls back
         and returns ``False``, so a second, concurrent delete audits nothing.
 
-        The row goes last: ``CaseService.hard_delete_case`` clears every other
-        store first and calls this only when all of them were cleared.
+        ``before_commit`` is awaited with the transaction's session once the row
+        is deleted, and never when there was none. If it raises, nothing is
+        deleted. The caller bounds it: the transaction is open meanwhile.
+
+        The row goes last: ``CaseService`` clears every other store first and
+        calls this only when all of them were cleared.
         """
         ...
 
@@ -538,7 +552,7 @@ from faultmaven.modules.case.domain.models.conclusion import (
     mechanism_for_display,
     normalize_stored_report_content,
 )
-from faultmaven.modules.case.domain.models.deletion import CaseDeletion
+from faultmaven.modules.case.domain.models.deletion import BeforeCommit, CaseDeletion
 from faultmaven.modules.case.domain.models.documentation import (
     STANDING_JOURNAL_TYPES,
     DocumentationData,
@@ -903,6 +917,7 @@ __all__ = [
     "TurnReceiptExistsError",
     "TurnReceiptKey",
     # Case domain models
+    "BeforeCommit",
     "Case",
     "CaseAction",
     "CaseDeletion",

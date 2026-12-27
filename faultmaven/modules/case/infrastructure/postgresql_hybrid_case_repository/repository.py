@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from faultmaven.exceptions import CommitOutcomeUnknown
 from faultmaven.infrastructure.persistence.db_errors import sqlstate
 from faultmaven.modules.case.domain.models.case import Case
-from faultmaven.modules.case.domain.models.deletion import CaseDeletion
+from faultmaven.modules.case.domain.models.deletion import BeforeCommit, CaseDeletion
 from faultmaven.modules.case.domain.models.driver import (
     CaseDriverChange,
     DrivenCase,
@@ -886,7 +886,16 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
         except Exception as e:
             raise RepositoryException(f"Failed to list storage refs: {e}") from e
 
-    async def delete(self, case_id: str, *, deletion: CaseDeletion) -> bool:
+    async def list_marked_case_ids(self, enterprise_id: str) -> Set[str]:
+        return await case_driver_sql.list_marked_case_ids(self.db, enterprise_id)
+
+    async def delete(
+        self,
+        case_id: str,
+        *,
+        deletion: CaseDeletion,
+        before_commit: Optional[BeforeCommit] = None,
+    ) -> bool:
         """Delete the row, its share rows and its ``case_deleted`` audit row in
         one transaction (#1016); child tables go by their FK cascade."""
         try:
@@ -896,6 +905,7 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
                 enterprise_id=deletion.enterprise_id,
                 actor_user_id=deletion.actor_user_id,
                 details=deletion.audit_details,
+                before_commit=before_commit,
             )
         except Exception as e:
             await self.db.rollback()

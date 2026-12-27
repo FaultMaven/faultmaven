@@ -368,6 +368,7 @@ fm-wipe-deployment = "faultmaven.cli.wipe_deployment:main"
 fm-llm-overrides = "faultmaven.cli.llm_overrides:main"
 fm-migrate = "faultmaven.cli.migrate:main"
 fm-purge-traces = "faultmaven.cli.purge_traces:main"
+fm-finish-deletes = "faultmaven.cli.finish_deletes:main"
 
 # ============================================================================
 # PROJECT METADATA AND URLS

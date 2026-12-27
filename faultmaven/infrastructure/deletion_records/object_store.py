@@ -9,7 +9,6 @@ import base64
 import hashlib
 import logging
 import re
-from collections import defaultdict
 from functools import partial
 from typing import Any, List, get_args
 
@@ -80,16 +79,16 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
             if answer.get("ChecksumSHA256") != checksum:
                 raise base.DeletionRecordsError("The store returned no such checksum.")
 
-    async def list_unfinished(self) -> List[base.Subject]:
+    async def list_requested(self) -> List[base.Subject]:
         if self._reader is None:
             raise base.DeletionRecordsError(
                 "Listing the deletion records needs DELETION_RECORDS_LIST_ACCESS_KEY_ID "
                 "and DELETION_RECORDS_LIST_SECRET_ACCESS_KEY."
             )
-        return await asyncio.to_thread(self._read_unfinished)
+        return await asyncio.to_thread(self._read_requested)
 
-    def _read_unfinished(self) -> List[base.Subject]:
-        subjects, passed_over = defaultdict(set), 0  # by state
+    def _read_requested(self) -> List[base.Subject]:
+        subjects, passed_over = set(), 0
         pages = self._reader.get_paginator("list_objects_v2").paginate(
             Bucket=self._bucket, Prefix=PREFIX
         )
@@ -101,10 +100,12 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
             for entry in page.get("Contents", ()):
                 if key := _KEY.fullmatch(entry["Key"]):
                     kind, enterprise, id, state = key.groups()
-                    subject = base.Subject(kind=kind, id=id, enterprise_id=enterprise)
-                    subjects[state].add(subject)
+                    if state == "requested":
+                        subjects.add(
+                            base.Subject(kind=kind, id=id, enterprise_id=enterprise)
+                        )
                 else:
                     passed_over += 1
         if passed_over:
             logger.warning("%d keys listed are not deletion records", passed_over)
-        return list(subjects["requested"] - subjects["completed"])
+        return list(subjects)

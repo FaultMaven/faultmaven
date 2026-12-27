@@ -557,6 +557,7 @@ async def test_the_shutdown_removes_every_background_handle_it_stops(
             "revocation_watermark_task",
             "loop_lag_task",
             "llm_usage_retention_task",
+            "finish_deletes_task",
         )
     }
     for name, task in tasks.items():
@@ -658,7 +659,7 @@ async def test_a_cancellation_during_a_metrics_task_stop_leaves_no_handle(
     assert handle not in app.state, f"{handle} left on app.state"
 
 
-#: The shutdown's nine stops, in order: a background task by its handle on
+#: The shutdown's ten stops, in order: a background task by its handle on
 #: ``app.state``, any other stop by what it stops.
 _STOPS = (
     "protection",
@@ -667,9 +668,15 @@ _STOPS = (
     "llm_config_watch_task",
     "case_cleanup_scheduler",
     "llm_usage_retention_task",
+    "finish_deletes_task",
     "monitoring",
 )
-_TASK_HANDLES = (*_METRICS_TASKS, "llm_config_watch_task", "llm_usage_retention_task")
+_TASK_HANDLES = (
+    *_METRICS_TASKS,
+    "llm_config_watch_task",
+    "llm_usage_retention_task",
+    "finish_deletes_task",
+)
 #: The stops with no await of their own: the cancellation is raised from them.
 _RAISED_FROM = ("case_cleanup_scheduler",)
 

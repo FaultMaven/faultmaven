@@ -174,7 +174,7 @@ removed or lapses, and the case answers 404 once a delete succeeds. No other
 read reports it.
 
 **The mark (#3566).** `cases.deleting_since`, once set, marks a case as being
-deleted for good. Nothing sets it yet: a delete still runs as described above.
+deleted for good. Nothing marks a case yet: a delete still runs as described above.
 Once a mark is committed, every write to the case answers 409
 `CASE_DELETE_IN_PROGRESS`, and the database refuses a new write to it or to its
 rows (revision 027's triggers). A report generation stops there, whichever
@@ -183,6 +183,33 @@ report type met the refusal. The case cannot be moved to another account
 until the case is gone, and `fm-backfill-case-outcome` passes over it.
 `GET /cases/{case_id}` reads `deleting: true`, its other reads answer as before,
 no list or search shows it, and it holds up no one's leaving a team.
+
+**Finishing a delete that stopped after its mark (#3566).** This runs already,
+and finds nothing to do while nothing marks a case. A pass lists every subject
+with a `requested` record ([where the records are](../development/environment-variables.md#deletion-records))
+and finishes the ones the database still holds a marked case for: it clears
+every store again, then deletes the row, writing the `completed` record in the
+row's transaction. If that record cannot be written, or takes over 30 s, the
+row stays. The mark decides, never a record: a case that is not marked, or is of
+another enterprise than its record says, is left alone. The pass takes the same
+tombstone as a delete, so a case with work in flight, or that another delete is
+clearing, is left for the next pass. A case that fails is logged by its id and
+the error's class, and the pass goes on. The `case_deleted` audit row names no
+actor.
+
+| Where the records are | Who runs the pass |
+|---|---|
+| The deployment's own database (single tenant) | The API, at startup and every 5 minutes, whatever `RUN_SCHEDULER` says |
+| The object store (`TENANT_PROVIDER=multi`) | `fm-finish-deletes`, one pass per run, scheduled by the deployment |
+
+Run `fm-finish-deletes` with the API's image, settings and database role, plus
+`DELETION_RECORDS_LIST_ACCESS_KEY_ID` and
+`DELETION_RECORDS_LIST_SECRET_ACCESS_KEY`, which the API does not get. It clears
+only the stores its own settings name. It exits 0 when the pass ran, cases left
+for the next pass included, and 1 when the records could not be listed, when a
+delete failed, or when it refused: with the records in the database, under
+`SKIP_SERVICE_CHECKS`, without a usable store or a listing key (it names the
+variable), or as a database role that row-level security does not bind.
 
 ## Residuals
 

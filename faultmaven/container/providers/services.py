@@ -139,6 +139,7 @@ def create_case_service(
     account_reader: Any | None = None,
     file_storage_service: Any | None = None,
     redis_client: Any | None = None,
+    deletion_records: Any | None = None,
 ) -> Any:
     """Create case service for case persistence and management.
 
@@ -181,6 +182,7 @@ def create_case_service(
             # The delete refuses while work on the case is in flight (#2096),
             # and fails closed without its store.
             delete_gate=CaseDeleteGate(redis_client),
+            deletion_records=deletion_records,
         )
     except Exception as e:
         raise RequiredServiceConstructionError(
@@ -1692,6 +1694,7 @@ def register_services(container: BaseDIContainer) -> None:
         # The stores a case delete clears before the row (#1016).
         file_storage_service=container.get_service("file_storage_service"),
         redis_client=redis_client,
+        deletion_records=container.get_service("deletion_records"),
     )
     container._register_service("case_service", case_service)
 

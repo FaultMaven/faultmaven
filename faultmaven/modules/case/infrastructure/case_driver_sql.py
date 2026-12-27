@@ -16,7 +16,7 @@ The functions take primitives, not domain objects, so this infrastructure
 module needs nothing from the domain layer.
 """
 
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, List, Optional, Set, Tuple
 
 from sqlalchemy import text
 
@@ -89,6 +89,11 @@ _DRIVEN_BY = text(
 )
 
 _CREATED_BY = text("SELECT count(*) FROM cases WHERE user_id = :user_id")
+
+_MARKED = text(
+    "SELECT case_id FROM cases "
+    "WHERE enterprise_id = :enterprise_id AND deleting_since IS NOT NULL"
+)
 
 _DELETE_SHARES = text(
     "DELETE FROM resource_shares WHERE resource_type = 'case' "
@@ -200,9 +205,11 @@ async def delete_case(
     enterprise_id: str,
     actor_user_id: Optional[str],
     details: Callable[[int], str],
+    before_commit: Optional[Callable[[Any], Awaitable[None]]] = None,
 ) -> bool:
-    """Delete the case's share rows and its row, audit it, commit. ``False``
-    (and a rollback) when there was no row, so nothing is audited.
+    """Delete the case's share rows and its row, audit it, await
+    ``before_commit``, commit. ``False`` (and a rollback) when there was no row,
+    so nothing is audited and the step does not run.
     ``details`` is given how many share rows this transaction deleted."""
     shares = await db.execute(_DELETE_SHARES, {"case_id": case_id})
     result = await db.execute(_DELETE_CASE, {"case_id": case_id})
@@ -218,6 +225,8 @@ async def delete_case(
         event_type=AuditEventType.CASE_DELETED,
         event_category=AuditCategory.DATA_ACCESS,
     )
+    if before_commit is not None:
+        await before_commit(db)
     await db.commit()
     return True
 
@@ -229,6 +238,12 @@ async def list_cases_driven_by(
     ``user_id`` drives by assignment."""
     rows = (await db.execute(_DRIVEN_BY, {"user_id": user_id})).fetchall()
     return [(row[0], row[1], row[2], row[3]) for row in rows]
+
+
+async def list_marked_case_ids(db: Any, enterprise_id: str) -> Set[str]:
+    """The enterprise's cases marked as being deleted."""
+    rows = await db.execute(_MARKED, {"enterprise_id": enterprise_id})
+    return set(rows.scalars())
 
 
 async def count_cases_created_by(db: Any, user_id: str) -> int:
