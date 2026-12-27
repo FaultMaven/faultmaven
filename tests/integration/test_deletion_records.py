@@ -122,6 +122,8 @@ class _Bucket(BaseHTTPRequestHandler):
 
     def _reply(self, status: int, body: str = "", checksum: str = "") -> None:
         self.send_response(status)
+        # An open connection would leave its thread to a later test's count of them.
+        self.send_header("Connection", "close")
         self.send_header("ETag", f'"{hashlib.md5(body.encode()).hexdigest()}"')
         if checksum:
             self.send_header("x-amz-checksum-sha256", checksum)
