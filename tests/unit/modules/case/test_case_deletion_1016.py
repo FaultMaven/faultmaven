@@ -520,14 +520,16 @@ class TestComposition:
             redis_client=None,
             settings=settings,
         )
-        assert isinstance(erasers[-1], UnavailableStoreEraser)
-        assert erasers[-1].store_name == "idempotency_replays"
+        assert isinstance(erasers[-2], UnavailableStoreEraser)
+        assert erasers[-2].store_name == "idempotency_replays"
 
     @pytest.mark.parametrize(
         "environment, named",
         [
             ({}, False),  # the default REDIS_HOST, which no one set
             ({"REDIS_HOST": ""}, False),
+            ({"REDIS_HOST": " "}, False),
+            ({"REDIS_HOST": "", "REDIS_URL": " "}, False),
             ({"REDIS_HOST": "redis.internal"}, True),
             ({"REDIS_HOST": "redis.internal", "SKIP_SERVICE_CHECKS": "true"}, False),
             ({"REDIS_HOST": "", "REDIS_URL": "redis://redis.internal"}, True),
@@ -585,7 +587,62 @@ class TestComposition:
         absent = self._build(tmp_path, skip=False, case_vector_store=None)
         assert absent.stores_not_configured == ("llm_traces",)
         with pytest.raises(ServiceException, match="Cannot clear case_vectors"):
-            await absent.store_erasers[3].erase_case("case_a", ENTERPRISE)
+            await absent.store_erasers[0].erase_case("case_a", ENTERPRISE)
+
+    @pytest.mark.parametrize(
+        "missing, refused",
+        [
+            ("session_store", ["session_pointers"]),
+            ("file_storage_service", ["uploads"]),
+            ("case_vector_store", ["case_vectors"]),
+            ("redis_client", ["pii_redaction_registry", "idempotency_replays"]),
+        ],
+    )
+    async def test_an_unconstructed_store_refuses_before_any_other_is_cleared(
+        self, monkeypatch, missing, refused
+    ):
+        """The LLM traces, first of the stores that can be cleared, included."""
+        self._record(monkeypatch, configured=True, project="fm-project")
+        settings = get_settings().model_copy(deep=True)
+        settings.server.skip_service_checks = False
+        settings.observability.opik_enabled = True
+        settings.observability.opik_use_local = True
+        stores = {
+            "session_store": object(),
+            "file_storage_service": SimpleNamespace(store_name="uploads"),
+            "case_vector_store": SimpleNamespace(store_name="case_vectors"),
+            "redis_client": object(),
+            missing: None,
+        }
+        erasers, _ = case_store_erasers(settings=settings, **stores)
+        cleared = []
+        for eraser in erasers:
+            if not isinstance(eraser, UnavailableStoreEraser):
+                eraser.erase_case = AsyncMock(
+                    side_effect=lambda *_, name=eraser.store_name: cleared.append(name)
+                )
+        repository = InMemoryCaseRepository()
+        case = await repository.save(
+            Case(user_id=CREATOR, enterprise_id=ENTERPRISE, title="Disk full")
+        )
+        service = CaseService(repository, store_erasers=erasers)
+
+        with pytest.raises(ServiceException, match=f"Cannot clear {refused[0]}"):
+            await service.hard_delete_case(case.case_id)
+
+        assert cleared == []
+        assert await repository.get(case.case_id) is not None
+        usual = [
+            "llm_traces",
+            "session_pointers",
+            "runbook_conversion",
+            "uploads",
+            "case_vectors",
+            "pii_redaction_registry",
+            "idempotency_replays",
+        ]
+        rest = [name for name in usual if name not in refused]
+        assert [e.store_name for e in erasers] == [*refused, *rest]
 
     # The LLM traces (#2102): the settings say whether a backend is named, so an
     # eraser is bound only where something can write a trace; the record

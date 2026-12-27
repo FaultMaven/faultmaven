@@ -1125,9 +1125,10 @@ class CaseService(CaseDriverMixin, ICaseService):
         ``store_erasers`` in their bound order: LLM traces, session pointers,
         runbook conversion, uploads, case vectors, PII registry, replayed
         answers (``idempotency:``, #2624). The traces go first, so a trace
-        backend that is down leaves the case untouched. The first eraser that
-        raises is logged by store and propagates, so the row stays and a retry
-        can finish the delete.
+        backend that is down leaves the case untouched. An eraser composition
+        bound only to raise goes before them all, so then nothing is cleared.
+        The first eraser that raises is logged by store and propagates, so the
+        row stays and a retry can finish the delete.
         The row then goes in one transaction with its share rows and its
         ``case_deleted`` audit row (``ICaseRepository.delete``); child tables
         go by their FK cascade. A save of a copy loaded before the delete is

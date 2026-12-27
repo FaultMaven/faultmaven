@@ -70,8 +70,8 @@ def _stood_in_for(
     that is what they name.
 
     The default ``REDIS_HOST`` names no server: a plain install has it, and
-    runs on the stand-in by design. Under ``SKIP_SERVICE_CHECKS`` no server is
-    asked for.
+    runs on the stand-in by design. A blank value names none either, and under
+    ``SKIP_SERVICE_CHECKS`` no server is asked for.
     """
     from faultmaven.infrastructure.chroma_client import (
         is_external_chroma_configured,
@@ -85,9 +85,9 @@ def _stood_in_for(
     redis = vectors = None
     if is_fakeredis(redis_client):
         db = settings.database
-        if db.redis_url:
+        if (db.redis_url or "").strip():
             redis = why.format("REDIS_URL")
-        elif db.redis_host and "redis_host" in db.model_fields_set:
+        elif (db.redis_host or "").strip() and "redis_host" in db.model_fields_set:
             redis = why.format("REDIS_HOST")
     if case_vector_store is not None and is_external_chroma_configured(settings):
         if not is_server_backed(case_vector_store.client):
@@ -106,9 +106,11 @@ def case_store_erasers(
     """The case delete's erasers (#1016) in the order it runs them, and the
     stores this deployment does not have.
 
-    The LLM traces clear first: they are telemetry derived from the case, and
-    their backend is the one store likely to be down, so its failure leaves the
-    case untouched. The delete's gate has already refused new turns.
+    An :class:`UnavailableStoreEraser` goes before every other, so a delete that
+    cannot succeed clears nothing. Of the others the LLM traces clear first:
+    they are telemetry derived from the case, and their backend is the one store
+    likely to be down, so its failure leaves the case untouched. The delete's
+    gate has already refused new turns.
 
     Three stores can be absent by configuration: under ``SKIP_SERVICE_CHECKS``
     the case vector store, as none is built, so nothing in the process writes
@@ -177,6 +179,7 @@ def case_store_erasers(
                 "idempotency_replays", redis_client, IdempotencyReplayEraser, no_redis
             )
         )
+    erasers.sort(key=lambda e: not isinstance(e, UnavailableStoreEraser))
     return erasers, not_configured
 
 

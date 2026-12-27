@@ -103,10 +103,31 @@ class _Deployment:
             e=enterprise,
         )
         if marked:
-            now = datetime.now(timezone.utc)
-            mark = "UPDATE cases SET deleting_since = :now WHERE case_id = :c"
-            await self.world.run(mark, {"now": now, "c": case.case_id})
+            await self.mark(case.case_id)
         return case.case_id
+
+    async def mark(self, case_id):
+        now = datetime.now(timezone.utc)
+        mark = "UPDATE cases SET deleting_since = :now WHERE case_id = :c"
+        await self.world.run(mark, {"now": now, "c": case_id})
+
+    async def upload_and_conversion(self, files, case_id):
+        """Give the case a stored upload and a runbook conversion."""
+        enterprise = self.enterprises[0]
+        stored = await files.store_file(
+            b"evidence", "a.log", enterprise, case_id, "text/plain"
+        )
+        ids = {"enterprise_id": enterprise, "user_id": self.creators[enterprise]}
+        for name, fixed in (
+            ("uploaded_files", {"upload_source": "conversion_source"}),
+            (
+                "conversion_jobs",
+                {"case_id": case_id, "source_type": "case", "scope": "personal"},
+            ),
+        ):
+            row = self.world.row(name, ids, **fixed)
+            await self.world.run(insert(_TABLES[name]).values(row))
+        return stored["storage_key"]
 
     async def rows(self, statement, **params):
         return await _execute(self.db.owner, statement, params=params)
@@ -157,8 +178,9 @@ async def here(request, db, bucket):  # noqa: F811
     here.completed = completed
     yield here
     for enterprise in here.enterprises:
-        written = "deletion_records resource_shares user_audit_log cases"
-        for name in (*written.split(), "users", "enterprises"):
+        written = "deletion_records resource_shares user_audit_log conversion_jobs"
+        rest = "uploaded_files cases users enterprises"
+        for name in (*written.split(), *rest.split()):
             query = f"DELETE FROM {name} WHERE enterprise_id = :e"  # noqa: S608
             await here.rows(query, e=enterprise)
     await here.world.engine.dispose()
@@ -325,23 +347,23 @@ async def test_a_users_delete_writes_no_record_yet(here):
     assert await here.completed() == []
 
 
-@pytest.mark.parametrize(
-    "progress", ['{"cause_state": "abandoned"}', '{"cau'], ids=["enum", "truncated"]
-)
-async def test_a_marked_case_that_no_longer_loads_is_finished(here, progress):
-    if progress == '{"cau' and here.db.kind == "postgresql":
-        pytest.skip("JSONB refuses it")
-    case = await here.case(marked=False)
-    values = {"now": datetime.now(timezone.utc), "p": progress, "c": case}
+async def test_marked_cases_that_no_longer_load_are_finished(here):
+    """An unknown enum value, and JSON cut short, which JSONB would refuse."""
+    damaged = ['{"cause_state": "abandoned"}']
+    if here.db.kind == "sqlite":
+        damaged.append('{"cau')
+    cases = [await here.case(marked=False) for _ in damaged]
     mark = "UPDATE cases SET deleting_since = :now, progress = :p WHERE case_id = :c"
-    await here.world.run(mark, values)
-    with pytest.raises(Exception):  # noqa: B017 - what a load of it does
-        await here.repository.get(case)
+    now = datetime.now(timezone.utc)
+    for case, progress in zip(cases, damaged):
+        await here.world.run(mark, {"now": now, "p": progress, "c": case})
+        with pytest.raises(Exception):  # noqa: B017 - what a load of it does
+            await here.repository.get(case)
 
-    assert await here.run() == Pass(finished=1)
+    assert await here.run() == Pass(finished=len(cases))
 
-    assert await here.left(case) == GONE
-    assert await here.completed() == [(case, {"uploads": 2})]
+    assert [await here.left(case) for case in cases] == [GONE] * len(cases)
+    assert dict(await here.completed()) == {case: {"uploads": 2} for case in cases}
 
 
 @pytest.fixture
@@ -385,23 +407,31 @@ _COMPOSED = pytest.mark.parametrize("here", ["table"], indirect=True)
     ids=["REDIS_HOST", "REDIS_URL", "CHROMADB_URL"],
 )
 async def test_a_named_server_that_was_down_at_startup_keeps_every_case(
-    here, composed, named, stores
+    here, composed, reset_container, named, stores
 ):
-    """Composed for real: a stand-in took the server's place, and is empty."""
-    marked, users = await here.case(), await here.case(marked=False, records=())
+    """Composed for real: a stand-in took the server's place, and is empty. The
+    delete that must fail leaves the uploads and the runbook conversions too."""
+    marked, users = [await here.case(marked=False) for _ in range(2)]
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))
         port = closed.getsockname()[1]
     environment = {name: value.format(port=port) for name, value in named.items()}
     service, run = await composed(**environment)
-
-    assert await run() == Pass(failed=1)
+    files = reset_container.get_service("file_storage_service")
     creator = here.creators[here.enterprises[0]]
+    keys = {c: await here.upload_and_conversion(files, c) for c in (marked, users)}
+    await here.mark(marked)
+
+    assert await run() == Pass(nothing=1, failed=1)
     with pytest.raises(ServiceException) as refused:
         await service.hard_delete_case(users, creator)
 
     assert await here.left(marked) == await here.left(users) == KEPT
     assert await here.completed() == []
+    jobs = "SELECT count(*) FROM conversion_jobs WHERE case_id = :c"
+    for case, key in keys.items():
+        assert await files.retrieve_file(key) == b"evidence"
+        assert await here.rows(jobs, c=case) == [(1,)]
     variable = next(iter(named))
     assert f"Cannot clear {stores} for case {users}" in str(refused.value)
     assert variable in str(refused.value) and "hunter2" not in str(refused.value)
