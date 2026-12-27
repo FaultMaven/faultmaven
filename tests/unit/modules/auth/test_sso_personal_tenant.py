@@ -1475,6 +1475,17 @@ def test_the_slug_is_prefixed_and_fits_the_column():
     assert all(c.isalnum() or c == "-" for c in slug)
 
 
+def test_a_personal_slug_reads_back_to_its_key_and_nothing_longer_does():
+    """The operator command retires what this accepts, so the match is exact."""
+    from faultmaven.modules.auth.domain.personal_tenant import personal_key_of_slug
+
+    key = personal_tenant_key("workos", SUBJECT)
+    slug = personal_enterprise_slug(key)
+    assert personal_key_of_slug(slug) == key
+    assert personal_key_of_slug(f"{slug}-retired-1") is None
+    assert personal_key_of_slug("personal-acme") is None
+
+
 def test_a_domain_slug_is_deterministic_slug_safe_and_not_a_personal_one():
     """The two derivations must not be confusable.
 
