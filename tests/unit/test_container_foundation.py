@@ -514,11 +514,13 @@ class TestDIContainerErrorHandling:
             assert knowledge_service is not None
 
     @pytest.mark.asyncio
-    async def test_optional_component_failure_handling(self):
+    async def test_optional_component_failure_handling(self, tmp_path):
         """Test that vector store failure doesn't prevent container initialization.
 
-        When ChromaDB vector store creation fails, the container registers it
-        as failed but continues — no InMemory fallback (Principle: no dual paths).
+        When ChromaDB vector store creation over the local client fails, the
+        container registers it as failed but continues — no InMemory fallback
+        (Principle: no dual paths). A named server that does not answer is
+        refused instead (#3582).
         """
         container = DIContainer()
 
@@ -526,7 +528,9 @@ class TestDIContainerErrorHandling:
             "os.environ",
             {
                 "VECTOR_STORAGE_TYPE": "chromadb",
-                "CHROMADB_URL": "http://localhost:8001",
+                "CHROMADB_URL": "",
+                "CHROMADB_KB_PERSIST_DIR": str(tmp_path / "kb"),
+                "CHROMADB_EVIDENCE_PERSIST_DIR": str(tmp_path / "evidence"),
                 "SKIP_SERVICE_CHECKS": "false",
                 # Checks on and protection on (the Cloud job) would also have
                 # the sanitizer health-check Presidio at its in-cluster URL.
@@ -538,15 +542,6 @@ class TestDIContainerErrorHandling:
                 patch(
                     "faultmaven.infrastructure.persistence.chromadb_store.ChromaDBVectorStore",
                     side_effect=Exception("ChromaDB unavailable"),
-                ),
-                # The URL above names a server nothing here runs. Without this
-                # the factory and the KB ingestion service each dial
-                # localhost:8001 to find that out; the network guard refuses
-                # it, and a test of "the container survives an unreachable
-                # store" must not depend on a real refusal.
-                patch(
-                    "chromadb.HttpClient",
-                    side_effect=ConnectionError("ChromaDB unavailable"),
                 ),
             ):
 

@@ -39,6 +39,11 @@ from faultmaven.models.protection import RateLimitConfig
 _GET_ASYNC_CLIENT = "faultmaven.infrastructure.redis_client.get_async_redis_client"
 
 
+async def _refusing_factory(redis_url=None):
+    """The factory's answer when the named Redis does not answer (#3582)."""
+    raise RedisUnavailableError("the named Redis does not answer")
+
+
 @pytest.fixture(autouse=True)
 def _isolated_fakeredis():
     """Give each test an empty in-process Redis.
@@ -683,13 +688,7 @@ async def test_a_client_that_dies_mid_life_demotes_and_keeps_enforcing(monkeypat
     """
     dead = _DeadClient()
 
-    async def _factory(redis_url=None):
-        # Standalone's answer when the configured Redis is unreachable.
-        from faultmaven.infrastructure.redis_client import get_fakeredis_client
-
-        return get_fakeredis_client()
-
-    monkeypatch.setattr(_GET_ASYNC_CLIENT, _factory)
+    monkeypatch.setattr(_GET_ASYNC_CLIENT, _refusing_factory)
 
     settings = _limited_settings(global_requests=1)
     mw = RateLimitMiddleware(app=_asgi_app, settings=settings)
@@ -732,10 +731,8 @@ async def test_a_dead_shared_client_is_not_blindly_re_adopted(monkeypatch):
     built = []
 
     async def _factory(redis_url=None):
-        from faultmaven.infrastructure.redis_client import get_fakeredis_client
-
         built.append(redis_url)
-        return get_fakeredis_client()
+        await _refusing_factory()
 
     monkeypatch.setattr(_GET_ASYNC_CLIENT, _factory)
 
@@ -766,12 +763,7 @@ async def test_promotion_still_works_after_a_mid_life_demotion(monkeypatch):
     dead = _DeadClient()
     recovered = fakeredis_aio.FakeRedis(decode_responses=True)
 
-    async def _factory(redis_url=None):
-        from faultmaven.infrastructure.redis_client import get_fakeredis_client
-
-        return get_fakeredis_client()
-
-    monkeypatch.setattr(_GET_ASYNC_CLIENT, _factory)
+    monkeypatch.setattr(_GET_ASYNC_CLIENT, _refusing_factory)
 
     settings = _limited_settings(global_requests=1)
     mw = RateLimitMiddleware(app=_asgi_app, settings=settings)
@@ -805,12 +797,7 @@ async def test_a_dying_client_does_not_log_per_request(monkeypatch, caplog):
     """
     dead = _DeadClient()
 
-    async def _factory(redis_url=None):
-        from faultmaven.infrastructure.redis_client import get_fakeredis_client
-
-        return get_fakeredis_client()
-
-    monkeypatch.setattr(_GET_ASYNC_CLIENT, _factory)
+    monkeypatch.setattr(_GET_ASYNC_CLIENT, _refusing_factory)
 
     settings = _limited_settings(global_requests=10_000)
     mw = RateLimitMiddleware(app=_asgi_app, settings=settings)
@@ -910,12 +897,7 @@ async def test_a_second_death_is_demoted_just_like_the_first(monkeypatch):
     ladder is entered once and never again.
     """
 
-    async def _factory(redis_url=None):
-        from faultmaven.infrastructure.redis_client import get_fakeredis_client
-
-        return get_fakeredis_client()
-
-    monkeypatch.setattr(_GET_ASYNC_CLIENT, _factory)
+    monkeypatch.setattr(_GET_ASYNC_CLIENT, _refusing_factory)
 
     killable = _KillableClient(fakeredis_aio.FakeRedis(decode_responses=True))
     settings = _limited_settings(global_requests=10_000)
@@ -999,12 +981,7 @@ async def test_a_stale_check_failure_does_not_kill_the_healthy_successor(monkeyp
     """
     dead = _DyingPoolClient()
 
-    async def _factory(redis_url=None):
-        from faultmaven.infrastructure.redis_client import get_fakeredis_client
-
-        return get_fakeredis_client()
-
-    monkeypatch.setattr(_GET_ASYNC_CLIENT, _factory)
+    monkeypatch.setattr(_GET_ASYNC_CLIENT, _refusing_factory)
 
     threshold = rate_limiter_module.CHECK_FAILURE_DEMOTION_THRESHOLD
     settings = _limited_settings(global_requests=1)
@@ -1067,12 +1044,7 @@ async def test_a_genuine_failure_run_on_the_current_client_still_demotes(monkeyp
     first = _DeadClient()
     second = _KillableClient(fakeredis_aio.FakeRedis(decode_responses=True))
 
-    async def _factory(redis_url=None):
-        from faultmaven.infrastructure.redis_client import get_fakeredis_client
-
-        return get_fakeredis_client()
-
-    monkeypatch.setattr(_GET_ASYNC_CLIENT, _factory)
+    monkeypatch.setattr(_GET_ASYNC_CLIENT, _refusing_factory)
 
     threshold = rate_limiter_module.CHECK_FAILURE_DEMOTION_THRESHOLD
     settings = _limited_settings(global_requests=10_000)
@@ -1210,12 +1182,7 @@ async def test_concurrent_arrivals_wait_for_an_in_flight_re_entry(monkeypatch):
     """
     dead = _SlowToRefuseClient()
 
-    async def _factory(redis_url=None):
-        from faultmaven.infrastructure.redis_client import get_fakeredis_client
-
-        return get_fakeredis_client()
-
-    monkeypatch.setattr(_GET_ASYNC_CLIENT, _factory)
+    monkeypatch.setattr(_GET_ASYNC_CLIENT, _refusing_factory)
 
     threshold = rate_limiter_module.CHECK_FAILURE_DEMOTION_THRESHOLD
     settings = _limited_settings(global_requests=1)
