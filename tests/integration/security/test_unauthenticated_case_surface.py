@@ -98,19 +98,12 @@ _CASE_SERVICES = (
 #: edit could put them back.
 DRIVEN: dict[tuple[str, str], dict] = {
     ("DELETE", "/api/v1/cases/{case_id}"): {"url": "/api/v1/cases/c1"},
-    ("DELETE", "/api/v1/cases/{case_id}/data/{data_id}"): {
-        "url": "/api/v1/cases/c1/data/d1"
-    },
     ("DELETE", "/api/v1/cases/{case_id}/team-shares/{team_id}"): {
         "url": "/api/v1/cases/c1/team-shares/t1"
     },
     ("GET", "/api/v1/cases"): {"url": "/api/v1/cases"},
     ("GET", "/api/v1/cases/{case_id}"): {"url": "/api/v1/cases/c1"},
     ("GET", "/api/v1/cases/{case_id}/analytics"): {"url": "/api/v1/cases/c1/analytics"},
-    ("GET", "/api/v1/cases/{case_id}/data"): {"url": "/api/v1/cases/c1/data"},
-    ("GET", "/api/v1/cases/{case_id}/data/{data_id}"): {
-        "url": "/api/v1/cases/c1/data/d1"
-    },
     ("GET", "/api/v1/cases/{case_id}/evidence"): {"url": "/api/v1/cases/c1/evidence"},
     ("GET", "/api/v1/cases/{case_id}/evidence/{evidence_id}"): {
         "url": "/api/v1/cases/c1/evidence/e1"

@@ -74,8 +74,6 @@ READ_ROUTES = [
     ("GET", "/cases/{id}/ui", None),
     ("GET", "/cases/{id}/analytics", None),
     ("GET", "/cases/{id}/messages", None),
-    ("GET", "/cases/{id}/data", None),
-    ("GET", "/cases/{id}/data/d1", None),
     ("GET", "/cases/{id}/report-recommendations", None),
     ("GET", "/cases/{id}/reports", None),
     ("GET", "/cases/{id}/reports/r1/download", None),
@@ -91,7 +89,6 @@ DRIVER_ROUTES = [
     ("PUT", "/cases/{id}", {"title": "Renamed"}),
     ("POST", "/cases/{id}/title", None),
     ("POST", "/cases/sessions/s1/resume/{id}", None),
-    ("DELETE", "/cases/{id}/data/d1", None),
     ("POST", "/cases/{id}/reports", {"report_types": ["closure_summary"]}),
     ("POST", "/cases/{id}/close", None),
 ]
@@ -305,8 +302,6 @@ async def test_an_unshare_from_a_team_the_case_is_not_shared_with_is_unlabelled(
     [
         ("GET", "/cases/{id}", None),
         ("PUT", "/cases/{id}", {"title": "Renamed"}),
-        # Its "never fail a list" fallback answered the failure 200 [].
-        ("GET", "/cases/{id}/data", None),
     ],
 )
 async def test_a_failed_lookup_is_never_the_cases_404(world, method, template, body):
@@ -526,8 +521,6 @@ def _spec():
 #: Under ``/cases/{case_id}`` and declaring no case 404 on purpose.
 _NO_CASE_LOOKUP = {
     ("delete", "/api/v1/cases/{case_id}"),  # idempotent: an absent case is 204
-    ("post", "/api/v1/cases/{case_id}/queries"),  # 410, removed
-    ("post", "/api/v1/cases/{case_id}/data"),  # 410, removed
 }
 
 
@@ -558,7 +551,6 @@ def test_every_case_route_declares_case_not_found():
         ("put", "/api/v1/cases/{case_id}"),
         ("post", "/api/v1/cases/{case_id}/title"),
         ("post", "/api/v1/cases/sessions/{session_id}/resume/{case_id}"),
-        ("delete", "/api/v1/cases/{case_id}/data/{data_id}"),
         ("post", "/api/v1/cases/{case_id}/reports"),
         ("post", "/api/v1/cases/{case_id}/close"),
         ("post", "/api/v1/cases/{case_id}/turns"),

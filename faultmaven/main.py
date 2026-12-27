@@ -164,7 +164,6 @@ StarletteRequest.form = _form_with_configured_limits
 setup_middleware(app)
 
 # Include API routers (only those in locked spec)
-# REMOVED: data.router - moved to modules/case (data ingestion)
 # REMOVED: knowledge.router - moved to modules/knowledge/api/routes.py
 # REMOVED: session.router - moved to modules/auth (session management)
 # REMOVED: auth.router - moved to faultmaven/api/routes/auth.py

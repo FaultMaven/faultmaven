@@ -96,38 +96,34 @@ curl -X POST \
 
 ### Step 2: Create a Case
 
-Cases represent specific investigations:
+Cases represent specific investigations. This call and the turns below need the
+bearer token from [Sign In](./quickstart.md#sign-in):
 
 ```bash
 curl -X POST \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -H "X-Session-ID: <your-session-id>" \
   -d '{
     "title": "API latency spike investigation",
-    "description": "Users reporting slow API responses",
-    "severity": "high"
+    "description": "Users reporting slow API responses"
   }' \
   http://localhost:8090/api/v1/cases
 
 # Response includes:
 # - case_id: Your case identifier
-# - state: Case state (e.g. investigating)
+# - state: Case state (a new case is in inquiry)
 ```
 
 ### Step 3: Upload Data (Optional)
 
-Upload logs, metrics, or configuration files to a case:
+A question, a file, or both together is one turn. Upload a log, metrics, or
+configuration file, one per turn:
 
 ```bash
 curl -X POST \
-  -F "file=@/path/to/your/logfile.log" \
-  -F "data_type=logs" \
-  -H "X-Session-ID: <your-session-id>" \
-  http://localhost:8090/api/v1/cases/<case-id>/data
-
-# Response includes:
-# - data_id: Uploaded data identifier
-# - status: Processing status
+  -H "Authorization: Bearer $TOKEN" \
+  -F "files=@/path/to/your/logfile.log" \
+  http://localhost:8090/api/v1/cases/<case-id>/turns
 ```
 
 ### Step 4: Submit Queries
@@ -136,18 +132,14 @@ Ask questions or request analysis within your case:
 
 ```bash
 curl -X POST \
-  -H "Content-Type: application/json" \
-  -H "X-Session-ID: <your-session-id>" \
-  -d '{
-    "query": "What are the most common errors in the uploaded logs?",
-    "include_plan": true
-  }' \
-  http://localhost:8090/api/v1/cases/<case-id>/queries
+  -H "Authorization: Bearer $TOKEN" \
+  -F "query=What are the most common errors in the uploaded logs?" \
+  http://localhost:8090/api/v1/cases/<case-id>/turns
 
 # Response includes:
-# - query_id: Query identifier for tracking
-# - status: Processing status (COMPLETED or PROCESSING)
-# - response: AI agent response with analysis
+# - agent_response: AI agent response with analysis
+# - turn_number: The turn's number in the case
+# - case_state: Case state after the turn
 ```
 
 ### Step 5: Continue the Investigation
@@ -157,13 +149,9 @@ Continue submitting queries to build your investigation:
 ```bash
 # Follow-up query
 curl -X POST \
-  -H "Content-Type: application/json" \
-  -H "X-Session-ID: <your-session-id>" \
-  -d '{
-    "query": "Can you propose a solution for the timeout errors?",
-    "include_evidence": true
-  }' \
-  http://localhost:8090/api/v1/cases/<case-id>/queries
+  -H "Authorization: Bearer $TOKEN" \
+  -F "query=Can you propose a solution for the timeout errors?" \
+  http://localhost:8090/api/v1/cases/<case-id>/turns
 ```
 
 ## 5. Using the Browser Extension
@@ -198,29 +186,20 @@ For programmatic access, these are the core endpoints:
 - `POST /api/v1/cases` - Create a new case
 - `GET /api/v1/cases/{case_id}` - Get case details
 - `GET /api/v1/cases` - List your cases
-- `POST /api/v1/cases/{case_id}/queries` - Submit query to case
-- `POST /api/v1/cases/{case_id}/data` - Upload data to case
+- `POST /api/v1/cases/{case_id}/turns` - Submit a question and/or a file to case
+- `GET /api/v1/cases/{case_id}/uploaded-files` - List a case's files
 
 ### Knowledge Base
 - `POST /api/v1/knowledge/documents` - Upload runbooks/docs
 - `GET /api/v1/knowledge/documents` - List your documents
 - `POST /api/v1/knowledge/search` - Search knowledge base
 
-### Data Processing
-- `POST /api/v1/data/upload` - Upload data for analysis
-- `GET /api/v1/data/{data_id}` - Get processed data
+## 7. What a Turn Returns
 
-## 7. Response Types
-
-FaultMaven uses 7 intelligent response types based on investigation context:
-
-1. **ANSWER** - Direct answer to your question
-2. **PLAN_PROPOSAL** - Investigation plan suggestion
-3. **CLARIFICATION_REQUEST** - Needs more information
-4. **CONFIRMATION_REQUEST** - Requests approval for actions
-5. **SOLUTION_READY** - Proposed solution ready
-6. **NEEDS_MORE_DATA** - Requires additional data from you
-7. **ESCALATION_REQUIRED** - Issue requires human escalation
+Each turn answers in prose in `agent_response`: an analysis, a question back to
+you, a request for more data, or a proposed solution. `suggested_actions` lists
+what you can do next, when there is something: pick a reply, answer in your own
+words, run a command, or send the data it names. `case_state` is the case's state after the turn.
 
 ## 8. Advanced Features
 
@@ -234,15 +213,11 @@ FaultMaven uses 7 intelligent response types based on investigation context:
 - AI automatically searches relevant docs during investigations
 - Private, scoped to your user account
 
-### Investigation Phases
-FaultMaven guides you through 7 structured phases:
-0. **Intake** - Problem understanding
-1. **Blast Radius** - Impact assessment
-2. **Timeline** - Event reconstruction
-3. **Hypothesis** - Root cause theories
-4. **Validation** - Testing hypotheses
-5. **Solution** - Fix proposal
-6. **Documentation** - Post-mortem
+### Case Lifecycle
+A case starts in **inquiry**, where the problem is stated and confirmed, and
+moves to **investigating**, where causes are tested and a solution is proposed.
+It ends **resolved** or **closed**. See
+[investigation-lifecycle-logic.md](../architecture/investigation-engine/investigation-lifecycle-logic.md).
 
 ## 9. Configuration
 
@@ -321,10 +296,10 @@ curl http://localhost:8090/health/dependencies
 
 ## 11. Next Steps
 
-- **[API Documentation](../api/README.md)** - Complete API reference
+- **[API Documentation](../reference/api/README.md)** - Complete API reference
 - **[Architecture Overview](../architecture/architecture-overview.md)** - System design
 - **[Contributing Guidelines](../CONTRIBUTING.md)** - Contributing to FaultMaven
-- **[Security Guide](../security/)** - Security and privacy features
+- **[Security Guide](../operations/security/README.md)** - Security and privacy features
 
 ## 12. Support
 

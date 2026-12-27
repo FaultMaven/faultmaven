@@ -1813,15 +1813,18 @@ DATABASE_URL=postgresql+asyncpg://faultmaven:<password>@localhost:5432/faultmave
 
 # Create case via API
 curl -X POST http://localhost:8090/api/v1/cases \
+  -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{"title": "Test API integration"}'
 
 # Upload evidence
-curl -X POST http://localhost:8090/api/v1/cases/{case_id}/data \
-  -F "file=@test.log"
+curl -X POST http://localhost:8090/api/v1/cases/{case_id}/turns \
+  -H "Authorization: Bearer <token>" \
+  -F "files=@test.log"
 
-# Query case
-curl http://localhost:8090/api/v1/cases/{case_id}
+# Read case
+curl http://localhost:8090/api/v1/cases/{case_id} \
+  -H "Authorization: Bearer <token>"
 
 # Verify database records match API response
 psql -U faultmaven -d faultmaven_cases -c "SELECT * FROM cases WHERE case_id = '{case_id}'"

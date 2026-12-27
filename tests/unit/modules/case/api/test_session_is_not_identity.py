@@ -93,9 +93,9 @@ def _case_routes() -> list[ServedRoute]:
     # router's auth would have read as absent.
     routes = iter_served_routes(app)
     # A floor, so a router that failed to mount cannot satisfy either test
-    # below by having nothing to inspect. 30 since #1897 removed
-    # ``POST /cases/{case_id}/extract-knowledge``.
-    assert len(routes) >= 30, f"only {len(routes)} case routes mounted"
+    # below by having nothing to inspect. 27 since #3564 removed the case data
+    # routes and ``POST /cases/{case_id}/queries``.
+    assert len(routes) >= 27, f"only {len(routes)} case routes mounted"
     return routes
 
 

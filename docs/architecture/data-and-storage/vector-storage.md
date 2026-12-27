@@ -150,78 +150,7 @@ and no `report_type` key (fm#1030). See
 
 ### 3.1 Case Evidence Upload Flow
 
-**Complete Pipeline** (Steps 1-8):
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│ POST /api/v1/cases/{case_id}/data (Evidence Upload)            │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Step 1: File Extraction                                         │
-│ - Read uploaded file content                                    │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Step 2: Classification (DataClassifier)                         │
-│ - Detect data type (LOGS, CONFIG, METRICS, TEXT, CODE, etc.)   │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Step 3: Content Extraction (Type-Specific Extractors)           │
-│ - JSON/YAML parsing, log parsing, metric parsing, etc.         │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Step 4: Large Document Handling (ChunkingService)               │
-│ - IF content >8K tokens:                                        │
-│   → MAP: Split into chunks (4K tokens each)                     │
-│   → MAP: Summarize each chunk in parallel                       │
-│   → REDUCE: Synthesize final summary                            │
-│ - ELSE: Pass through unchanged                                  │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Step 5: PII Sanitization (DataSanitizer)                        │
-│ - Remove sensitive data (emails, IPs, keys, etc.)              │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Step 6: Store in Data Storage (DataRepository)                  │
-│ - Save preprocessed content and metadata                        │
-│ - Return data_id and summary to client                         │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Step 7: Return 201 Response to Client                           │
-│ - Headers: Location: /api/v1/cases/{case_id}/data/{data_id}    │
-│ - Body: {data_id, summary, data_type, ...}                     │
-│ - Response time: ~3-4 seconds                                   │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ Step 8: Background Vectorization (_store_evidence_in_vector_db) │
-│ - Runs asynchronously AFTER response sent                      │
-│ - Stores in CaseVectorStore (ChromaDB collection)              │
-│ - Embeddings generated server-side by ChromaDB                 │
-│ - Silent failure if vector storage unavailable                 │
-│ - Processing time: ~0.5-1 second                               │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-**Key Design Decisions**:
-1. **Background Processing**: Uses FastAPI `BackgroundTasks` to ensure vectorization runs AFTER response is sent to client
-2. **Graceful Degradation**: Vector storage failures don't affect upload success (evidence still stored in data storage)
-3. **Map-Reduce for Large Documents**: Documents >8K tokens are chunked and summarized before vectorization
-4. **Pluggable Storage**: Works with both InMemory and ChromaDB backends via .env configuration
+A file or a paste enters a case as an attachment on a turn, `POST /api/v1/cases/{case_id}/turns`. Extraction and vectorization are specified in [data-preprocessing-design-specification.md](../data-processing/data-preprocessing-design-specification.md) (§2 and §5), and the per-case collection in [case-evidence-store.md](../case-and-session/case-evidence-store.md).
 
 ### 3.2 User KB Document Ingestion
 
@@ -444,39 +373,7 @@ await case_vector_store.add_documents(case_id, documents)
 
 ## 6. API Endpoints
 
-### 6.1 Case Evidence Vector Search
-
-**Endpoint**: `POST /api/v1/cases/{case_id}/data/search`
-
-```python
-# Request
-{
-  "query": "error on page 5 of PDF",
-  "k": 5,
-  "filters": {
-    "data_type": "TEXT"
-  }
-}
-
-# Response
-{
-  "results": [
-    {
-      "data_id": "data_abc123",
-      "content": "...",
-      "score": 0.92,
-      "metadata": {
-        "filename": "system_logs.pdf",
-        "page": 5
-      }
-    }
-  ],
-  "total": 12,
-  "processing_time_ms": 250
-}
-```
-
-### 6.2 User KB Semantic Search
+### 6.1 User KB Semantic Search
 
 **Endpoint**: `POST /api/v1/knowledge/search`
 
@@ -505,7 +402,7 @@ await case_vector_store.add_documents(case_id, documents)
 }
 ```
 
-### 6.3 KB Query (via Tool)
+### 6.2 KB Query (via Tool)
 
 **Agent Tool**: `answer_from_kb` (unified — serves all scopes via metadata filter)
 

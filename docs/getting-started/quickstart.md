@@ -130,12 +130,13 @@ Set `LOG_FORMAT=console` for human-readable lines.
 ### Sign In
 
 Standalone runs with `AUTH_MODE=local`, so signing in takes a username and no
-password. Every call below needs the returned token:
+password. The account must exist: `admin` is the one the first startup creates.
+Every call below needs the returned token:
 
 ```bash
 TOKEN=$(curl -sX POST http://localhost:8090/api/v1/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username": "you"}' | jq -r .access_token)
+  -d '{"username": "admin"}' | jq -r .access_token)
 ```
 
 ### Create a Troubleshooting Case

@@ -213,8 +213,6 @@ The resume route's case lookup drops                1: ``test_a_teammate_cannot_
                                                     absent_case_even_when_
                                                     terminal`` — 409
                                                     CASE_TERMINAL, not 404.
-``DELETE /cases/{id}/data/{id}`` drops              1: ``..._cannot_delete_the_
-``driver_only`` (ADR-020 D2)                        owners_case_data`` — 204.
 ==================================================  ============================
 """
 
@@ -2597,27 +2595,6 @@ async def test_uploaded_files_are_refused_to_the_other_party(world):
     assert_refused(await as_a(world, "GET", item), "GET .../uploaded-files/{file_id}")
 
 
-async def test_the_case_data_surface_is_refused_to_the_other_party(world):
-    """``/cases/{id}/data`` — read AND delete, both gated on the same case.
-
-    The control here proves only that B's request passes the case gate: the
-    id-addressed read returns a placeholder payload rather than the stored file,
-    so "B sees the content" is not assertable. What *is* assertable, and is the
-    property at issue, is that A does not get past the gate at all — including on
-    the DELETE, which is where a missing predicate destroys another party's row
-    rather than merely reading it.
-    """
-    listing = f"/api/v1/cases/{world.b.case.case_id}/data"
-    item = f"{listing}/{world.b.case.file_id}"
-
-    control = await as_b(world, "GET", listing)
-    assert control.status_code == 200, "control: B cannot reach its own case data"
-
-    assert_refused(await as_a(world, "GET", listing), "GET .../data")
-    assert_refused(await as_a(world, "GET", item), "GET .../data/{data_id}")
-    assert_refused(await as_a(world, "DELETE", item), "DELETE .../data/{data_id}")
-
-
 # =============================================================================
 # Surface 3 — reports and conversion drafts
 # =============================================================================
@@ -4987,10 +4964,10 @@ async def test_a_share_grants_read_not_write_on_the_derived_surfaces(shared_worl
 # (ADR-020 D2), and a teammate drives only once the case is handed to them.
 # The four surfaces below were the ones a teammate still reached: the turn (the
 # route admits them and the SERVICE refuses), and three routes that resolved the
-# case through the READ allowlist — resume, ``/title`` and ``PUT`` — plus the
-# ``DELETE /data/{id}`` stub. Each test drives the teammate first and asserts
-# the rows, then drives the OWNER through the same call as the positive control,
-# so "refused" cannot be satisfied by a route that refuses everybody.
+# case through the READ allowlist — resume, ``/title`` and ``PUT``. Each test
+# drives the teammate first and asserts the rows, then drives the OWNER through
+# the same call as the positive control, so "refused" cannot be satisfied by a
+# route that refuses everybody.
 
 
 class _RecordingTitleModel:
@@ -5377,34 +5354,6 @@ async def test_a_teammate_put_is_refused_as_not_the_driver_even_when_terminal(
     assert owner_terminal.headers.get("x-error-code") == "CASE_TERMINAL"
 
 
-async def test_a_teammate_cannot_delete_the_owners_case_data(shared_world):
-    """``DELETE /cases/{id}/data/{data_id}`` is DRIVER only (ADR-020 D2).
-
-    The route is a stub: it deletes nothing and answers 204. Through the read
-    allowlist it told a teammate "deleted"; driver-only, the teammate gets 403
-    ``CASE_NOT_DRIVER`` (#2806) and the driver (here the creator) keeps the
-    stub's 204.
-    """
-    world = shared_world
-    path = (
-        f"/api/v1/cases/{world.shared_case.case_id}/data/"
-        f"{world.shared_case.file_id}"
-    )
-
-    refused = await as_teammate(world, "DELETE", path)
-    assert refused.headers.get("x-error-code") == "CASE_NOT_DRIVER"
-    assert refused.status_code == 403, (
-        "a teammate's DELETE of the owner's case data was not refused "
-        f"({refused.status_code}): {refused.text[:300]}"
-    )
-    assert_no_private_content(refused, f"DELETE {path}")
-
-    owner = await as_owner(world, "DELETE", path)
-    assert (
-        owner.status_code == 204
-    ), f"control: the owner's own DELETE was refused: {owner.text[:300]}"
-
-
 # =============================================================================
 # The case driver (ADR-020, #1898): who may move it, and to whom
 # =============================================================================
@@ -5671,7 +5620,6 @@ TENANT_SCOPED_PATH_PARAMS = frozenset(
     {
         "case_id",
         "conversion_id",
-        "data_id",
         "document_id",
         "draft_id",
         "evidence_id",
@@ -5765,7 +5713,7 @@ SURFACE_INVENTORY: dict[tuple[str, str], tuple[str, str]] = {
         _PROBED,
         "both walls, the teammate's takeover (403), a non-candidate (422); rows",
     ),
-    # --- evidence, files, case data ---------------------------------------
+    # --- evidence, files --------------------------------------------------
     ("GET", "/api/v1/cases/{case_id}/evidence"): (_PROBED, "evidence listing"),
     ("GET", "/api/v1/cases/{case_id}/evidence/{evidence_id}"): (
         _PROBED,
@@ -5776,28 +5724,12 @@ SURFACE_INVENTORY: dict[tuple[str, str], tuple[str, str]] = {
         _PROBED,
         "file detail",
     ),
-    ("GET", "/api/v1/cases/{case_id}/data"): (_PROBED, "case data listing"),
-    ("GET", "/api/v1/cases/{case_id}/data/{data_id}"): (_PROBED, "case data read"),
-    ("DELETE", "/api/v1/cases/{case_id}/data/{data_id}"): (
-        _PROBED,
-        "case data delete",
-    ),
     ("PATCH", "/api/v1/cases/{case_id}/evidence/{evidence_id}/classification"): (
         _EXEMPT,
         "the route is feature-disabled — it answers 404 "
         "'Reclassification endpoint is not enabled' to its OWNER, so an "
         "attacker-side 404 would be indistinguishable from the tenant check. "
         "Re-probe when the flag is turned on.",
-    ),
-    ("POST", "/api/v1/cases/{case_id}/queries"): (
-        _EXEMPT,
-        "410 Gone — removed in favour of POST /cases/{case_id}/turns, which is "
-        "probed. The handler reads no case at all.",
-    ),
-    ("POST", "/api/v1/cases/{case_id}/data"): (
-        _EXEMPT,
-        "410 Gone — removed in favour of turn attachments; the handler reads "
-        "no case at all.",
     ),
     # --- auth session resume onto a case --------------------------------
     ("POST", "/api/v1/cases/sessions/{session_id}/resume/{case_id}"): (

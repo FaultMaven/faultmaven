@@ -348,23 +348,22 @@ GET    /api/v1/sessions/{session_id}        # Get session info (auth status only
 DELETE /api/v1/sessions/{session_id}        # End authentication session
 
 # Case Management (Top-Level Resources)
-POST   /api/v1/cases                       # Create new case (auth via X-Session-ID header)
-GET    /api/v1/cases                       # List user's cases (auth via X-Session-ID header)
-GET    /api/v1/cases/{case_id}             # Get specific case (auth via X-Session-ID header)
+POST   /api/v1/cases                       # Create new case
+GET    /api/v1/cases                       # List user's cases
+GET    /api/v1/cases/{case_id}             # Get specific case
 PUT    /api/v1/cases/{case_id}             # Update case metadata
 DELETE /api/v1/cases/{case_id}             # Delete case
 
-# Query Processing (Case-Specific)
-POST   /api/v1/cases/{case_id}/query       # Process query within specific case
-GET    /api/v1/cases/{case_id}/history     # Get case conversation history
+# Turns (Case-Specific)
+POST   /api/v1/cases/{case_id}/turns       # Submit a question and/or a file (multipart)
+GET    /api/v1/cases/{case_id}/messages    # Get case conversation history
 
-# Data Management (Case-Specific)
-POST   /api/v1/cases/{case_id}/data        # Upload data to specific case
-GET    /api/v1/cases/{case_id}/data        # List case data
-DELETE /api/v1/cases/{case_id}/data/{data_id}  # Remove data from case
+# Uploaded Files (Case-Specific)
+GET    /api/v1/cases/{case_id}/uploaded-files            # List the case's files
+GET    /api/v1/cases/{case_id}/uploaded-files/{file_id}  # Get one file's details
 
 # Headers for ALL Case Operations:
-# X-Session-ID: {session_id}  # Required for authentication
+# Authorization: Bearer <token>
 ```
 
 **Key REST Principles**:
@@ -623,7 +622,7 @@ async def create_session(user_id: str):
 ### Flow 3: Querying an Existing Case (Multi-Session Enhanced)
 
 1. User submits follow-up query in existing case from any active session
-2. Frontend sends: `POST /api/v1/cases/{case_id}/query` with `X-Session-ID: {session_id}` header
+2. Frontend sends: `POST /api/v1/cases/{case_id}/turns` with `X-Session-ID: {session_id}` header
 3. Backend validates:
    - Session is valid and not expired
    - User is authorized to access case (session.user_id == case.user_id)
@@ -768,7 +767,7 @@ Authentication Session: session_abc123 (User: john@company.com, TTL: configurabl
 
 API Flow:
 - POST /api/v1/cases (with X-Session-ID: session_abc123) → Create case_def456
-- POST /api/v1/cases/case_def456/query (with X-Session-ID) → Process each query
+- POST /api/v1/cases/case_def456/turns (with X-Session-ID) → Process each query
 - GET /api/v1/cases/case_def456 (with X-Session-ID) → Get complete case view
 ```
 
@@ -800,7 +799,7 @@ Authentication Session: session_xyz789 (User: mary@company.com, TTL: configurabl
 
 API Flow:
 - GET /api/v1/cases (with X-Session-ID: session_xyz789) → List all user's cases
-- POST /api/v1/cases/case_mno303/query (with X-Session-ID) → Continue active case
+- POST /api/v1/cases/case_mno303/turns (with X-Session-ID) → Continue active case
 - Case persistence: All cases remain accessible even after session_xyz789 expires
 ```
 
@@ -845,7 +844,7 @@ User can switch devices without losing access to any cases.
 ### 1. True REST Compliance
 - **Cases as Resources**: Top-level resources with proper CRUD operations
 - **Clean URLs**: `/api/v1/cases/{case_id}` instead of nested routes
-- **Stateless Authentication**: X-Session-ID header for auth context only
+- **Stateless Authentication**: the bearer token carries the user
 
 ### 2. Clear Separation of Concerns
 - **User**: "Who owns the cases?"
@@ -907,7 +906,7 @@ User can switch devices without losing access to any cases.
   which removed the route (faultmaven#1431) — until then this document declared
   the endpoint gone in one section and specified its behaviour in another.
 - **IMPLEMENTED**: Cases as top-level resources (now: `/cases/{case_id}`)
-- **IMPLEMENTED**: X-Session-ID header authentication pattern
+- **IMPLEMENTED**: bearer token authentication
 - **IMPLEMENTED**: Client-based session resumption
 - **IMPLEMENTED**: Multi-session per user support
 - **IMPLEMENTED**: Complete ViewState response model
@@ -915,7 +914,7 @@ User can switch devices without losing access to any cases.
 
 ### API Contract Changes
 
-- All case operations use `X-Session-ID` header for authentication
+- All case operations authenticate with the bearer token
 - `case_id` always in URL path, never in request body
 - Single API calls return complete ViewState (no multiple requests needed)
 - Session management decoupled from case data storage
@@ -942,7 +941,7 @@ User can switch devices without losing access to any cases.
 
 - Generate and persist client_id in localStorage
 - Include client_id in session creation requests
-- Use `X-Session-ID` header for all API requests
+- Send the bearer token with every API request
 - Handle complete ViewState responses for UI rendering
 - Implement case navigation independent of session management
 - Support permanent case persistence beyond session expiry
