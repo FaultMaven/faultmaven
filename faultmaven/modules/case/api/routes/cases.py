@@ -29,8 +29,10 @@ from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.exceptions import (
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
+    DUPLICATE_REQUEST,
     AuthorizationError,
     CaseNotDriverError,
+    CommitOutcomeUnknown,
     ConflictError,
     FaultMavenException,
     NotFoundError,
@@ -100,6 +102,11 @@ router = APIRouter(prefix="/cases", tags=["cases"])
 logger = logging.getLogger(__name__)
 
 
+#: ``x-error-code`` of the delete's 500 when the COMMIT that marks the case as
+#: being deleted was not answered (#3566).
+CASE_DELETE_OUTCOME_UNKNOWN = "CASE_DELETE_OUTCOME_UNKNOWN"
+
+
 @router.delete(
     "/{case_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -113,31 +120,61 @@ logger = logging.getLogger(__name__)
                 }
             },
         },
+        202: {
+            "description": (
+                "The case is not gone yet, and will be: it is marked as being "
+                "deleted, this request did not end the delete, and the server "
+                "finishes it later. No body. Until then the case is in no list "
+                "and takes no write."
+            )
+        },
+        403: {"description": "The caller can read the case but did not create it."},
         409: {
             "description": (
                 f"`{CASE_WORK_IN_PROGRESS}`: a turn on the case, or work one "
                 "started, or a title generation on the case is still running, "
                 "or another delete of it is. Nothing was cleared; retry after "
-                "`Retry-After` seconds."
+                f"`Retry-After` seconds. `{DUPLICATE_REQUEST}`: this session sent "
+                "the same request moments ago, and this one did nothing; the "
+                "first may already have gone through."
             ),
             "headers": {
                 "x-error-code": {
-                    "schema": {"type": "string", "enum": [CASE_WORK_IN_PROGRESS]}
+                    "schema": {
+                        "type": "string",
+                        "enum": [CASE_WORK_IN_PROGRESS, DUPLICATE_REQUEST],
+                    }
                 },
                 "Retry-After": {
                     "description": (
-                        "Seconds until the work's current lease lapses unless "
-                        "renewed: the work may run longer, and a retry may be "
-                        "refused again."
+                        f"Seconds. On `{CASE_WORK_IN_PROGRESS}`, until the "
+                        "work's current lease lapses unless renewed: the work "
+                        "may run longer, and a retry may be refused again."
                     ),
                     "schema": {"type": "integer"},
                 },
             },
         },
+        500: {
+            "description": (
+                f"`{CASE_DELETE_OUTCOME_UNKNOWN}`: the database did not answer "
+                "when the case was being marked as being deleted, so whether it "
+                "will be deleted is not known. Its stores are cleared. Deleting "
+                "it again is safe. No `Retry-After` is sent. Without an "
+                "`x-error-code`, `DELETE_CASE_ERROR` in the body: the delete "
+                "failed, and the case stays unless an earlier delete marked it."
+            ),
+            "headers": {
+                "x-error-code": {
+                    "schema": {"type": "string", "enum": [CASE_DELETE_OUTCOME_UNKNOWN]}
+                }
+            },
+        },
         503: {
             "description": (
                 f"`{CASE_DELETE_UNAVAILABLE}`: whether work on the case is in "
-                "flight could not be read. Nothing was cleared; retry after "
+                "flight could not be read, or the record that a delete starts "
+                "with could not be stored. Nothing was cleared; retry after "
                 "`Retry-After` seconds."
             ),
             "headers": {
@@ -157,7 +194,9 @@ async def delete_case(
     current_user: UserDTO = Depends(require_authentication),
 ):
     """
-    Permanently delete a case and all associated data, or fail and keep it.
+    Permanently delete a case and all associated data. A delete that fails before
+    the case is marked as being deleted keeps it; one that fails after is finished
+    by the server.
 
     Every store that holds the case's data is cleared before the case itself:
     its LLM traces, its evidence search index, its uploaded files, its PII
@@ -165,19 +204,30 @@ async def delete_case(
     replay of keyed requests (`Idempotency-Key`) that acted on it, its team
     shares and its runbook conversion jobs and drafts (a published runbook is
     kept).
-    An audit record names who deleted it and what was cleared.
+    An audit record names what was cleared and who deleted it, or no one when the
+    server finished the delete later.
 
-    If any store cannot be cleared, the request answers 500
+    The stores are cleared, then the case is marked as being deleted, then the
+    stores are cleared again and the case goes. If a store cannot be cleared
+    before the mark, the request answers 500
     `DELETE_CASE_ERROR` and the case stays, so the delete can be retried. A
     failed delete can leave a case that reads normally while some of its
     files and its evidence search are already gone, until a retry completes
     the delete. The case's LLM traces clear first, where a trace backend is
-    configured: when that backend is unreachable the request answers this 500
-    and the rest of the case is untouched.
+    configured: when that backend is unreachable at the start, the request
+    answers this 500 and the rest of the case is untouched.
 
-    The operation is idempotent - subsequent requests will return
-    204 No Content even if the case has already been deleted, and so does a
-    request naming a case the caller cannot see.
+    The mark is never taken off. Once it is set, this request, or a retry that
+    can read the case, answers 202 Accepted with no body when it does not end the
+    delete, and the server finishes the delete later (#3566).
+    Until then the case takes no write (409 `CASE_DELETE_IN_PROGRESS`), no list
+    or search shows it, and `GET /cases/{case_id}` reads `deleting: true`.
+    If the database does not answer when the case is being marked, the request
+    answers 500 `CASE_DELETE_OUTCOME_UNKNOWN`: whether the case will be deleted
+    is not known, and deleting it again is safe.
+
+    The operation is idempotent - a request naming a case that is gone, or one
+    the caller cannot see, returns 204 No Content.
 
     Only the case's CREATOR may delete it: delete is governance (ADR-020 D2).
     Any other reader — the driver included — is refused with 403.
@@ -189,10 +239,12 @@ async def delete_case(
     while the delete runs is refused with 409 `CASE_DELETE_IN_PROGRESS`, and
     `GET /cases/{case_id}` reads `deleting: true` while the delete's tombstone
     stands: until it is removed or lapses, or the case is gone (404) (#2510).
-    If whether work is in flight cannot be read, the delete answers 503
-    `CASE_DELETE_UNAVAILABLE` with `Retry-After` and clears nothing (#2096).
+    If whether work is in flight cannot be read (#2096), or the record that a
+    delete starts with cannot be stored (#3566), the delete answers 503
+    `CASE_DELETE_UNAVAILABLE` with `Retry-After` and clears nothing. For a case
+    that is already marked, 202 takes the place of this 409 and this 503.
 
-    Returns 204 No Content on success.
+    Returns 204 No Content when the case is gone.
     """
     case_service = check_case_service_available(case_service)
 
@@ -201,14 +253,14 @@ async def delete_case(
         # raises NotFoundError there (answered 204 below), indistinguishable
         # from "already gone", the refusal shape every other read here uses.
         #
-        # It answers **False** for exactly one situation — a case the caller CAN
+        # ``not_creator`` is exactly one situation — a case the caller CAN
         # see (a team share) but does not OWN. That is not an absence and must
         # not be reported as one: the caller demonstrably knows the case exists,
         # so 404 would be a lie they can detect, and 204 would be a lie about
-        # what happened. The route used to discard this boolean and answer 204
+        # what happened. The route used to discard this answer and send 204
         # to both, which said "deleted" about a row that is still there.
-        deleted = await case_service.hard_delete_case(case_id, current_user.user_id)
-        if not deleted:
+        outcome = await case_service.hard_delete_case(case_id, current_user.user_id)
+        if outcome == "not_creator":
             logger.warning(
                 f"Refused delete of case {case_id}: caller is not the owner",
             )
@@ -224,9 +276,30 @@ async def delete_case(
                 detail=error_response.model_dump(),
             )
 
+        if outcome == "will_finish":
+            return Response(status_code=status.HTTP_202_ACCEPTED)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     except HTTPException:
         raise
+    except CommitOutcomeUnknown as unknown:
+        logger.error(
+            f"Delete of case {case_id}: outcome unknown: {exception_log_name(unknown)}",
+            exc_info=unknown,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=ErrorResponse(
+                schema_version="3.1.0",
+                error=ErrorDetail(
+                    code=CASE_DELETE_OUTCOME_UNKNOWN,
+                    message=(
+                        "Whether the case will be deleted is not known. It is "
+                        "safe to delete it again."
+                    ),
+                ),
+            ).model_dump(),
+            headers={"x-error-code": CASE_DELETE_OUTCOME_UNKNOWN},
+        ) from unknown
     except CaseWorkInProgress as busy:
         logger.info(f"Refused delete of case {case_id}: work on it is in flight")
         raise HTTPException(
@@ -247,9 +320,9 @@ async def delete_case(
             },
         )
     except CaseDeleteUnavailable as unavailable:
-        # The cause is the lease store client's error: logged by class and
-        # frames only, as its text can carry the client's output (#2587); never
-        # sent.
+        # The cause is a store client's error or the record's: logged by class
+        # and frames only, as its text can carry the client's output (#2587);
+        # never sent.
         cause = unavailable.__cause__
         logger.error(
             f"Refused delete of case {case_id}: "

@@ -161,21 +161,24 @@ async def here(request, db, bucket):  # noqa: F811
             await here.world.run(insert(_TABLES[name]).values(row))
         here.creators[enterprise] = ids["user_id"]
 
-    async def completed():
-        """The ``completed`` records stored, as ``(case, counts)``."""
+    async def bodies():
+        """Every record stored in the first enterprise."""
         if table:
             query = "SELECT ids FROM deletion_records WHERE enterprise_id = :e"
-            bodies = [b for (b,) in await here.rows(query, e=db.enterprise)]
+            stored = [b for (b,) in await here.rows(query, e=db.enterprise)]
         else:
-            bodies = list(bucket.objects.values())
-        bodies = [json.loads(b) if isinstance(b, str) else b for b in bodies]
+            stored = list(bucket.objects.values())
+        return [json.loads(b) if isinstance(b, str) else b for b in stored]
+
+    async def completed():
+        """The ``completed`` records stored, as ``(case, counts)``."""
         return [
             (b["subject"]["id"], b["counts"])
-            for b in bodies
+            for b in await bodies()
             if b["state"] == "completed"
         ]
 
-    here.completed = completed
+    here.bodies, here.completed = bodies, completed
     yield here
     for enterprise in here.enterprises:
         written = "deletion_records resource_shares user_audit_log conversion_jobs"
@@ -272,8 +275,8 @@ async def test_a_completed_that_is_not_confirmed_keeps_the_row(
 
     monkeypatch.setattr(here.records, "write", failing)
     if fault == "hangs":
-        assert case_service.COMPLETED_WRITE_SECONDS == 30
-        monkeypatch.setattr(case_service, "COMPLETED_WRITE_SECONDS", 0.05)
+        assert case_service.RECORD_WRITE_SECONDS == 30
+        monkeypatch.setattr(case_service, "RECORD_WRITE_SECONDS", 0.05)
     with pytest.raises(Exception) as failure:  # noqa: B017
         await here.service.finish_delete(case, here.enterprises[0])
 
@@ -336,15 +339,6 @@ async def test_more_ids_than_a_statement_has_parameters_for(here):
     records = SimpleNamespace(list_requested=list_requested)
     done = await finish_deletes(records, {"case": here.service})
     assert done == Pass(finished=1, nothing=40_000)
-
-
-async def test_a_users_delete_writes_no_record_yet(here):
-    case = await here.case(marked=False, records=())
-    creator = here.creators[here.enterprises[0]]
-    assert await here.service.hard_delete_case(case, creator) is True
-    assert await here.left(case) == GONE
-    assert await here.records.list_requested() == []
-    assert await here.completed() == []
 
 
 async def test_marked_cases_that_no_longer_load_are_finished(here):
@@ -438,7 +432,9 @@ async def test_a_named_server_that_was_down_at_startup_keeps_every_case(
 
 
 @_COMPOSED
-async def test_a_plain_install_on_the_stand_ins_deletes(here, composed, monkeypatch):
+async def test_a_plain_install_on_the_stand_ins_deletes(
+    here, composed, monkeypatch, reset_container
+):
     """The default ``REDIS_HOST``, which no one set, names no server."""
     marked, users = await here.case(), await here.case(marked=False, records=())
     monkeypatch.delenv("REDIS_HOST", raising=False)
@@ -446,7 +442,19 @@ async def test_a_plain_install_on_the_stand_ins_deletes(here, composed, monkeypa
     stand_in = staticmethod(lambda **_: get_fakeredis_client())
     monkeypatch.setattr(RedisClientFactory, "create_client", stand_in)
     service, run = await composed()
+    files = reset_container.get_service("file_storage_service")
+    await here.upload_and_conversion(files, users)
+    jobs = "SELECT id, source_file_id FROM conversion_jobs WHERE case_id = :c"
+    ((job, source),) = await here.rows(jobs, c=users)
 
     assert await run() == Pass(finished=1)
-    assert await service.hard_delete_case(users, here.creators[here.enterprises[0]])
+    outcome = await service.hard_delete_case(users, here.creators[here.enterprises[0]])
+    assert outcome == "deleted"
+    # As composed, the record names what the delete clears outside the case.
+    (ids,) = [
+        b["ids"]
+        for b in await here.bodies()
+        if (b["subject"]["id"], b["state"]) == (users, "requested")
+    ]
+    assert ids == {"conversions": [job], "drafts": [], "source_files": [source]}
     assert await here.left(marked) == await here.left(users) == GONE

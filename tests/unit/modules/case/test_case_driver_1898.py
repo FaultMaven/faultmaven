@@ -40,6 +40,7 @@ from faultmaven.modules.case.infrastructure.case_repository import (
     InMemoryCaseRepository,
 )
 from tests.case_builders import investigating_case, make_case
+from tests.deletion_records import RecordsInMemory
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
@@ -180,6 +181,7 @@ def world():
         team_service=teams,
         share_repository=shares,
         account_reader=_Accounts(),
+        deletion_records=RecordsInMemory(),
     )
     return World(
         service=service, repository=repository, teams=teams, shares=shares, log=log
@@ -329,9 +331,9 @@ class TestTheWriteSplit:
     async def test_delete_is_the_creators(self, world):
         await _case(world.repository, driver_id=DRIVER)
 
-        assert await world.service.hard_delete_case(CASE_ID, DRIVER) is False
+        assert await world.service.hard_delete_case(CASE_ID, DRIVER) == "not_creator"
         assert await world.repository.get(CASE_ID) is not None
-        assert await world.service.hard_delete_case(CASE_ID, CREATOR) is True
+        assert await world.service.hard_delete_case(CASE_ID, CREATOR) == "deleted"
         assert await world.repository.get(CASE_ID) is None
 
     async def test_unshare_is_the_creators(self, world):

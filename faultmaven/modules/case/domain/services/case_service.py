@@ -42,6 +42,7 @@ from faultmaven.exceptions import (
 )
 from faultmaven.infrastructure.concurrency.inflight import (
     CaseDeleteGate,
+    CaseDeleteUnavailable,
     CaseWorkInProgress,
 )
 from faultmaven.infrastructure.deletion_records.base import (
@@ -70,7 +71,9 @@ from faultmaven.modules.case.contracts import (
     MESSAGE_METADATA_KB_SOURCES,
     AnswerKind,
     AnswerVia,
+    CaseDeleteOutcome,
     CaseDeletion,
+    CaseRecordIds,
     ICaseAccountReader,
     ICaseStoreEraser,
     MessageRowKind,
@@ -162,9 +165,10 @@ def _version_conflict(case_id: str, doing: str) -> ConflictError:
     )
 
 
-#: How long the ``completed`` record may hold the row's transaction open: the
-#: application's database role ends an idle one at 60 seconds.
-COMPLETED_WRITE_SECONDS = 30
+#: How long a delete waits for one of its records. ``completed`` holds the row's
+#: transaction open meanwhile, and the application's database role ends an idle
+#: one at 60 seconds.
+RECORD_WRITE_SECONDS = 30
 
 
 class CaseService(CaseDriverMixin, ICaseService):
@@ -183,6 +187,7 @@ class CaseService(CaseDriverMixin, ICaseService):
         stores_not_configured: Sequence[str] = (),
         delete_gate: Optional[CaseDeleteGate] = None,
         deletion_records: Optional[IDeletionRecords] = None,
+        record_ids: Optional[CaseRecordIds] = None,
     ):
         """
         Initialize the Case Service
@@ -208,7 +213,11 @@ class CaseService(CaseDriverMixin, ICaseService):
             delete_gate: Where a delete writes its tombstone and reads the
                 case's in-flight lease (#2096). The composition always wires
                 one; ``None`` (a service a test builds) leaves deletes ungated.
-            deletion_records: Where ``finish_delete`` writes its ``completed``.
+            deletion_records: Where a delete writes its ``requested`` and
+                ``completed``. The composition always wires it for the API;
+                without it an unmarked case cannot be deleted.
+            record_ids: The ids a ``requested`` holds. The composition always
+                wires it; ``None`` (a service a test builds) records none.
         """
         self.repository = case_repository
         self.session_store = session_store
@@ -216,6 +225,7 @@ class CaseService(CaseDriverMixin, ICaseService):
         self.stores_not_configured = tuple(stores_not_configured)
         self.delete_gate = delete_gate
         self.deletion_records = deletion_records
+        self.record_ids = record_ids
         self._settings = settings
         self.team_service = team_service
         self.share_repository = share_repository
@@ -1104,8 +1114,9 @@ class CaseService(CaseDriverMixin, ICaseService):
     @trace("case_service_hard_delete_case")
     async def hard_delete_case(
         self, case_id: str, user_id: Optional[str] = None
-    ) -> bool:
-        """Delete a case completely, or fail and keep it (#1016).
+    ) -> CaseDeleteOutcome:
+        """Delete a case completely, or fail and keep it (#1016); once the case is
+        marked as being deleted, finish or leave it to the finisher (#3566).
 
         First the delete writes the case's tombstone and reads its in-flight
         lease (``delete_gate``, #2096). A turn on the case, or a task one
@@ -1121,20 +1132,30 @@ class CaseService(CaseDriverMixin, ICaseService):
         renewed, and holds the case's turns and title generations off until
         then.
 
+        Then it reads the ids its record names and writes ``requested``, before
+        anything is cleared: only that record leads the finisher to the case. It
+        clears the stores and commits the mark (``mark_deleting``), from which on
+        the database refuses every write to the case. It clears the stores again,
+        for a write that landed in between, and deletes the row, writing
+        ``completed`` in the row's transaction. Whatever fails after the mark,
+        ``finish_delete`` ends the delete. A delete of a case that is marked
+        already starts at the second clearing.
+
         Every store that holds the case's data is cleared BEFORE the row, by
         ``store_erasers`` in their bound order: LLM traces, session pointers,
         runbook conversion, uploads, case vectors, PII registry, replayed
         answers (``idempotency:``, #2624). The traces go first, so a trace
-        backend that is down leaves the case untouched. An eraser composition
-        bound only to raise goes before them all, so then nothing is cleared.
-        The first eraser that raises is logged by store and propagates, so the
-        row stays and a retry can finish the delete.
+        backend that is down from the start leaves the case untouched. An
+        eraser composition bound only to raise goes before them all, so then
+        nothing is cleared.
+        The first eraser that raises is logged by store and ends the attempt, so
+        the row stays.
         The row then goes in one transaction with its share rows and its
         ``case_deleted`` audit row (``ICaseRepository.delete``); child tables
         go by their FK cascade. A save of a copy loaded before the delete is
         refused rather than re-inserting it.
 
-        Residual: writers that can land after the erasers ran:
+        Residual: writers that can land in a store after the erasers' last run:
 
         - a turn or a title generation whose lease write or tombstone read
           fails runs unguarded (ruled, 2026-11-04), and a delete that passes
@@ -1156,17 +1177,21 @@ class CaseService(CaseDriverMixin, ICaseService):
           title but caches its answer after it releases it (#2580).
 
         Returns:
-            True when deleted, False when ``user_id`` can see the case but did
-            not create it (delete is governance, ADR-020 D2).
+            ``deleted``; ``will_finish`` when the case is marked and this call did
+            not end it, whatever the reason; ``not_creator`` when ``user_id`` can
+            see the case but did not create it (delete is governance, ADR-020 D2).
 
-        Raises:
+        Raises, for a case not known to be marked:
             NotFoundError: no such case, or ``user_id`` cannot see it (the
                 route answers 204, as for a case already deleted).
             CaseWorkInProgress: work on the case is in flight, or another
                 delete of it runs; nothing is cleared.
-            CaseDeleteUnavailable: the lease store is unreachable; nothing is
-                cleared.
-            Anything a store or the repository raises: the case is kept.
+            CaseDeleteUnavailable: the lease store is unreachable, or
+                ``requested`` was not confirmed; nothing is cleared.
+            CommitOutcomeUnknown: the mark's COMMIT was not answered. The stores
+                are cleared; the finisher ends the delete if the mark landed.
+            Anything a store or the repository raises: the case is kept, and is
+                not marked.
         """
         if not case_id:
             raise ValidationException("Case ID cannot be empty")
@@ -1177,11 +1202,72 @@ class CaseService(CaseDriverMixin, ICaseService):
                 f"User {user_id} denied delete access to case {case_id} "
                 "(not the creator)"
             )
-            return False
+            return "not_creator"
 
-        async with self._deleting(case_id, case.enterprise_id):
-            await self._clear_and_delete(case_id, case.enterprise_id, user_id)
-        return True
+        enterprise_id, attempt_id = case.enterprise_id, str(uuid4())
+        cleared: Dict[str, int] = {}
+        marked = case.deleting_since is not None
+        try:
+            async with self._deleting(case_id, enterprise_id):
+                # Another delete may have marked it since it was loaded.
+                marked = marked or case_id in await self.marked_for_deletion(
+                    enterprise_id
+                )
+                if not marked:
+                    await self._request_delete(
+                        case_id, enterprise_id, user_id, attempt_id
+                    )
+                    await self._clear(case_id, enterprise_id, cleared)
+                    await self.repository.mark_deleting(case_id)
+                    marked = True
+                await self._clear_and_delete(
+                    case_id, enterprise_id, user_id, attempt_id, cleared
+                )
+        except Exception as e:
+            if not marked:
+                raise
+            logger.error(
+                f"The delete of case {case_id} is left to the finisher: "
+                f"{exception_log_name(e)}",
+                exc_info=e,
+            )
+            return "will_finish"
+        return "deleted"
+
+    async def _request_delete(
+        self,
+        case_id: str,
+        enterprise_id: str,
+        user_id: Optional[str],
+        attempt_id: str,
+    ) -> None:
+        """Write the delete's ``requested``, in no database transaction of the
+        caller's, or raise ``CaseDeleteUnavailable`` when it is not confirmed."""
+        ids = await self.record_ids(case_id) if self.record_ids else {}
+        record = DeletionRecord(
+            subject=Subject(kind="case", id=case_id, enterprise_id=enterprise_id),
+            attempt_id=attempt_id,
+            state="requested",
+            requested_by=user_id,
+            ids=ids,
+        )
+        try:
+            await self._write_record(record)
+        except DeletionRecordsError as e:
+            raise CaseDeleteUnavailable() from e
+
+    async def _write_record(self, record: DeletionRecord, session: Any = None) -> None:
+        """Write one record within ``RECORD_WRITE_SECONDS``."""
+        if self.deletion_records is None:
+            raise DeletionRecordsError("No store for deletion records was composed")
+        bound = asyncio.timeout(RECORD_WRITE_SECONDS)
+        try:
+            async with bound:
+                await self.deletion_records.write(record, session=session)
+        except TimeoutError:
+            if not bound.expired():  # the database's own
+                raise
+            raise DeletionRecordsError("A record was not confirmed") from None
 
     @asynccontextmanager
     async def _deleting(self, case_id: str, enterprise_id: str):
@@ -1198,25 +1284,32 @@ class CaseService(CaseDriverMixin, ICaseService):
             if tombstone is not None:
                 await tombstone.end(deleted=deleted)
 
+    async def _clear(
+        self, case_id: str, enterprise_id: str, cleared: Dict[str, int]
+    ) -> None:
+        """Run the erasers, adding what each removed to ``cleared``."""
+        for eraser in self.store_erasers:
+            name = eraser.store_name
+            try:
+                removed = await eraser.erase_case(case_id, enterprise_id)
+            except Exception:
+                logger.error(f"Could not clear {name} for case {case_id}")
+                raise
+            cleared[name] = cleared.get(name, 0) + removed
+
     async def _clear_and_delete(
         self,
         case_id: str,
         enterprise_id: str,
         actor_user_id: Optional[str],
-        attempt_id: Optional[str] = None,
+        attempt_id: str,
+        cleared: Dict[str, int],
     ) -> bool:
         """Run the erasers, then delete the row; whether there was one. The
-        caller holds the gate. With an ``attempt_id``, the attempt's
-        ``completed`` is written in the row's transaction, before its commit."""
-        cleared: Dict[str, int] = {}
-        for eraser in self.store_erasers:
-            try:
-                cleared[eraser.store_name] = await eraser.erase_case(
-                    case_id, enterprise_id
-                )
-            except Exception:
-                logger.error(f"Could not clear {eraser.store_name} for case {case_id}")
-                raise
+        caller holds the gate. The attempt's ``completed`` is written in the
+        row's transaction, before its commit. ``cleared``: what the attempt has
+        removed so far."""
+        await self._clear(case_id, enterprise_id, cleared)
 
         async def completed(session: Any) -> None:
             record = DeletionRecord(
@@ -1226,14 +1319,7 @@ class CaseService(CaseDriverMixin, ICaseService):
                 requested_by=actor_user_id,
                 counts=cleared,
             )
-            bound = asyncio.timeout(COMPLETED_WRITE_SECONDS)
-            try:
-                async with bound:
-                    await self.deletion_records.write(record, session=session)
-            except TimeoutError:
-                if not bound.expired():  # the database's own
-                    raise
-                raise DeletionRecordsError("A record was not confirmed") from None
+            await self._write_record(record, session)
 
         deletion = CaseDeletion(
             case_id=case_id,
@@ -1243,7 +1329,7 @@ class CaseService(CaseDriverMixin, ICaseService):
             not_configured=self.stores_not_configured,
         )
         deleted = await self.repository.delete(
-            case_id, deletion=deletion, before_commit=completed if attempt_id else None
+            case_id, deletion=deletion, before_commit=completed
         )
         if deleted:
             logger.info(f"Hard deleted case {case_id}: cleared {cleared}")
@@ -1267,7 +1353,7 @@ class CaseService(CaseDriverMixin, ICaseService):
         try:
             async with self._deleting(case_id, enterprise_id):
                 deleted = await self._clear_and_delete(
-                    case_id, enterprise_id, None, attempt_id=str(uuid4())
+                    case_id, enterprise_id, None, str(uuid4()), {}
                 )
         except CaseWorkInProgress:
             return "later"

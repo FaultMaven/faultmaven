@@ -480,6 +480,11 @@ class CaseRepository(ABC):
         pass
 
     @abstractmethod
+    async def mark_deleting(self, case_id: str) -> None:
+        """See ``ICaseRepository.mark_deleting``."""
+        pass
+
+    @abstractmethod
     async def delete(
         self,
         case_id: str,
@@ -1328,6 +1333,11 @@ class InMemoryCaseRepository(CaseRepository):
             for c in self._cases.values()
             if c.enterprise_id == enterprise_id and c.deleting_since
         }
+
+    async def mark_deleting(self, case_id: str) -> None:
+        case = self._cases.get(case_id)
+        if case is not None and case.deleting_since is None:
+            case.deleting_since = datetime.now(timezone.utc)
 
     async def delete(
         self,

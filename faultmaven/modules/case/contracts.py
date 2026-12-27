@@ -249,6 +249,14 @@ class ICaseRepository(Protocol):
         """The enterprise's cases marked as being deleted (``deleting_since``)."""
         ...
 
+    async def mark_deleting(self, case_id: str) -> None:
+        """Set ``deleting_since`` where it is null and commit, in a transaction
+        of its own. A row already marked, or gone, is not an error.
+
+        Raises ``CommitOutcomeUnknown`` itself when the COMMIT was not answered:
+        the mark may have landed. After any other error nothing was written."""
+        ...
+
     async def delete(
         self,
         case_id: str,
@@ -552,7 +560,12 @@ from faultmaven.modules.case.domain.models.conclusion import (
     mechanism_for_display,
     normalize_stored_report_content,
 )
-from faultmaven.modules.case.domain.models.deletion import BeforeCommit, CaseDeletion
+from faultmaven.modules.case.domain.models.deletion import (
+    BeforeCommit,
+    CaseDeleteOutcome,
+    CaseDeletion,
+    CaseRecordIds,
+)
 from faultmaven.modules.case.domain.models.documentation import (
     STANDING_JOURNAL_TYPES,
     DocumentationData,
@@ -823,8 +836,9 @@ class ICaseCreatorCount(Protocol):
 class ICaseStoreEraser(Protocol):
     """Clears one store of everything it holds for a case (#1016).
 
-    ``CaseService.hard_delete_case`` runs every eraser before the case row is
-    deleted, and deletes the row only when all of them returned. Each lives in
+    ``CaseService.hard_delete_case`` runs every eraser before it marks the case as
+    being deleted and again before the case row is deleted, and deletes the row
+    only when all of them returned. Each lives in
     the module that owns its store and is bound by the composition root.
     """
 
@@ -920,7 +934,9 @@ __all__ = [
     "BeforeCommit",
     "Case",
     "CaseAction",
+    "CaseDeleteOutcome",
     "CaseDeletion",
+    "CaseRecordIds",
     "CaseDriverChange",
     "CaseDriverChangeReason",
     "CaseMetadata",

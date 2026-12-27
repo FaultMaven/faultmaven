@@ -166,10 +166,10 @@ async def test_report_regeneration_serves_the_assigned_driver():
 
 
 async def test_a_refused_delete_is_not_reported_as_success():
-    """``hard_delete_case`` answers False for a visible case the caller did not
+    """``hard_delete_case`` answers ``not_creator`` for a visible case the caller did not
     create — its driver included (delete is governance, ADR-020 D2)."""
     case_service = MagicMock()
-    case_service.hard_delete_case = AsyncMock(return_value=False)
+    case_service.hard_delete_case = AsyncMock(return_value="not_creator")
 
     with pytest.raises(HTTPException) as exc:
         await delete_case(
@@ -182,9 +182,9 @@ async def test_a_refused_delete_is_not_reported_as_success():
 
 
 async def test_a_delete_the_service_performed_still_answers_204():
-    """The control, and the idempotent shape: an absent case answers True too."""
+    """The control."""
     case_service = MagicMock()
-    case_service.hard_delete_case = AsyncMock(return_value=True)
+    case_service.hard_delete_case = AsyncMock(return_value="deleted")
 
     response = await delete_case(
         case_id=CASE_ID,

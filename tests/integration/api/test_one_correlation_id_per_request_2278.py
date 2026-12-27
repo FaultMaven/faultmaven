@@ -184,7 +184,7 @@ def test_a_turns_500_names_the_requests_id_in_body_header_and_lines(client):
 def test_a_routes_4xx_carries_the_requests_id_on_header_and_lines(client, case_service):
     """A refused delete: the route's own warning line and the 403 carry the
     request's id."""
-    case_service.hard_delete_case = AsyncMock(return_value=False)
+    case_service.hard_delete_case = AsyncMock(return_value="not_creator")
 
     with _log_lines() as lines, _at_debug():
         response = client.delete(f"/api/v1/cases/{CASE_ID}")

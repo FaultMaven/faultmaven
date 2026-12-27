@@ -16,9 +16,10 @@ The functions take primitives, not domain objects, so this infrastructure
 module needs nothing from the domain layer.
 """
 
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, List, Optional, Set, Tuple
 
-from sqlalchemy import text
+from sqlalchemy import DateTime, bindparam, text
 
 from faultmaven.models.interfaces_user import AuditCategory, AuditEventType
 
@@ -94,6 +95,11 @@ _MARKED = text(
     "SELECT case_id FROM cases "
     "WHERE enterprise_id = :enterprise_id AND deleting_since IS NOT NULL"
 )
+
+_MARK = text(
+    "UPDATE cases SET deleting_since = :now "
+    "WHERE case_id = :case_id AND deleting_since IS NULL"
+).bindparams(bindparam("now", type_=DateTime(timezone=True)))
 
 _DELETE_SHARES = text(
     "DELETE FROM resource_shares WHERE resource_type = 'case' "
@@ -244,6 +250,11 @@ async def list_marked_case_ids(db: Any, enterprise_id: str) -> Set[str]:
     """The enterprise's cases marked as being deleted."""
     rows = await db.execute(_MARKED, {"enterprise_id": enterprise_id})
     return set(rows.scalars())
+
+
+async def mark_deleting(db: Any, case_id: str) -> None:
+    """Mark the case as being deleted, unless it is; the caller commits."""
+    await db.execute(_MARK, {"case_id": case_id, "now": datetime.now(timezone.utc)})
 
 
 async def count_cases_created_by(db: Any, user_id: str) -> int:

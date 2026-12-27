@@ -67,6 +67,7 @@ from faultmaven.modules.knowledge.domain.services.conversion_service.case_erasur
 )
 from tests.case_builders import investigating_case
 from tests.chroma_clients import closed_at_teardown
+from tests.deletion_records import RecordsInMemory
 
 pytestmark = [pytest.mark.unit]
 
@@ -125,6 +126,7 @@ async def _world(*erasers_spec, shared_with_reader=False):
         share_repository=shares,
         store_erasers=erasers,
         stores_not_configured=("case_vectors",),
+        deletion_records=RecordsInMemory(),
     )
     return SimpleNamespace(service=service, repository=repository, case=case, log=log)
 
@@ -138,17 +140,18 @@ class TestHardDeleteCase:
     async def test_every_store_is_cleared_before_the_row_and_audited(self):
         w = await _world(("uploads", {"removed": 3}), ("pii_redaction_registry", {}))
 
-        assert await w.service.hard_delete_case(w.case.case_id, CREATOR) is True
+        outcome = await w.service.hard_delete_case(w.case.case_id, CREATOR)
+        assert outcome == "deleted"
 
         cid = w.case.case_id
-        assert w.log == [
+        once = [
             f"erase:uploads:{cid}:{ENTERPRISE}",
             f"erase:pii_redaction_registry:{cid}:{ENTERPRISE}",
-            f"delete:{cid}",
         ]
+        assert w.log == [*once, *once, f"delete:{cid}"]
         (deletion,) = w.repository.deletions
         assert (deletion.case_id, deletion.actor_user_id) == (cid, CREATOR)
-        assert deletion.cleared == {"uploads": 3, "pii_redaction_registry": 1}
+        assert deletion.cleared == {"uploads": 6, "pii_redaction_registry": 2}
         assert deletion.not_configured == ("case_vectors",)
         assert set(json_of(deletion)["not_cleared"]) == {
             "llm_response_cache",
@@ -173,15 +176,19 @@ class TestHardDeleteCase:
             await w.service.hard_delete_case(w.case.case_id, CREATOR)
         assert w.log == []
 
-    async def test_an_unseen_case_is_not_found_and_a_reader_is_refused(self):
+    @pytest.mark.parametrize("marked", [False, True])
+    async def test_an_unseen_case_is_not_found_and_a_reader_is_refused(self, marked):
         w = await _world(("uploads", {}))
+        if marked:
+            await w.repository.mark_deleting(w.case.case_id)
         with pytest.raises(NotFoundError):
             await w.service.hard_delete_case(w.case.case_id, READER)
 
         shared = await _world(("uploads", {}), shared_with_reader=True)
-        assert (
-            await shared.service.hard_delete_case(shared.case.case_id, READER) is False
-        )
+        if marked:
+            await shared.repository.mark_deleting(shared.case.case_id)
+        outcome = await shared.service.hard_delete_case(shared.case.case_id, READER)
+        assert outcome == "not_creator"
         assert shared.log == []
 
 
@@ -423,6 +430,12 @@ class TestRunbookConversion:
         Session = async_sessionmaker(engine, expire_on_commit=False)
 
         eraser = RunbookConversionEraser(Session)
+        assert await eraser.ids_of_case("case_a") == {
+            "conversions": ["job_a"],
+            "drafts": ["d1", "d2"],
+            "source_files": ["src_a"],
+        }
+        assert await eraser.ids_of_case("case_none") == {}
         # A's job, its two drafts, its share row and its source row.
         assert await eraser.erase_case("case_a", "e") == 5
         assert await eraser.erase_case("case_a", "e") == 0
@@ -472,6 +485,7 @@ class TestComposition:
             settings,
             file_storage_service=storage,
             redis_client=redis,
+            deletion_records=RecordsInMemory(),
         )
 
     def test_the_test_profile_names_case_vectors_not_configured(self, tmp_path):
@@ -625,7 +639,9 @@ class TestComposition:
         case = await repository.save(
             Case(user_id=CREATOR, enterprise_id=ENTERPRISE, title="Disk full")
         )
-        service = CaseService(repository, store_erasers=erasers)
+        service = CaseService(
+            repository, store_erasers=erasers, deletion_records=RecordsInMemory()
+        )
 
         with pytest.raises(ServiceException, match=f"Cannot clear {refused[0]}"):
             await service.hard_delete_case(case.case_id)
@@ -753,6 +769,8 @@ class TestComposition:
         monkeypatch.setattr(LLMTraceEraser, "_erase", unreachable)
         uploads = AsyncMock(return_value=0)
         monkeypatch.setattr(FileStorageService, "erase_case", uploads)
+        no_ids = AsyncMock(return_value={})
+        monkeypatch.setattr(RunbookConversionEraser, "ids_of_case", no_ids)
         service = self._build(
             tmp_path,
             skip=True,

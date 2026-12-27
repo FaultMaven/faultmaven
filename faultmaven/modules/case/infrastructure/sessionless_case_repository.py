@@ -26,6 +26,7 @@ import logging
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
+from faultmaven.exceptions import CommitOutcomeUnknown
 from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.modules.case.contracts import (
     BeforeCommit,
@@ -310,6 +311,27 @@ class SessionlessCaseRepository(CaseRepository):
         async with get_db_session() as session:
             repo = get_repository_for_session(session)
             return await repo.list_marked_case_ids(enterprise_id)
+
+    async def mark_deleting(self, case_id: str) -> None:
+        """The mark, in a new session. What leaving the session raises never hides
+        how the mark's own COMMIT ended: it raises after one that landed, and
+        renames one that timed out."""
+        marked, unknown = False, None
+        try:
+            async with get_db_session() as session:
+                try:
+                    await get_repository_for_session(session).mark_deleting(case_id)
+                    marked = True
+                except CommitOutcomeUnknown as failure:
+                    unknown = failure
+                    raise
+        except Exception as failure:
+            if unknown is not None:
+                raise unknown
+            if not marked:
+                raise
+            name = exception_log_name(failure)
+            logger.warning(f"Case {case_id} is marked; closing its session: {name}")
 
     async def delete(
         self,

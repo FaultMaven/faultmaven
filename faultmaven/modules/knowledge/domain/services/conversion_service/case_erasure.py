@@ -12,11 +12,17 @@ Plain SQL over the session factory, needing no ``ConversionService``, so a
 failed construction of that service does not skip the erase.
 """
 
-from typing import Any, Callable
+from typing import Any, Callable, Dict, List
 
 from sqlalchemy import bindparam, text
 
 _JOBS = text("SELECT id, source_file_id FROM conversion_jobs WHERE case_id = :case_id")
+
+_IDS = text(
+    "SELECT j.id, d.id, j.source_file_id FROM conversion_jobs j "
+    "LEFT JOIN conversion_drafts d ON d.conversion_id = j.id "
+    "WHERE j.case_id = :case_id"
+)
 
 _SHARES = text(
     "DELETE FROM resource_shares WHERE resource_type = 'conversion_job' "
@@ -50,6 +56,17 @@ class RunbookConversionEraser:
 
     def __init__(self, db_session_factory: Callable[[], Any]):
         self.db_session_factory = db_session_factory
+
+    async def ids_of_case(self, case_id: str) -> Dict[str, List[str]]:
+        """The ids of the case's conversions, their drafts and their source
+        files, as its deletion record names them; empty when there are none."""
+        async with self.db_session_factory() as session:
+            rows = (await session.execute(_IDS, {"case_id": case_id})).fetchall()
+        names = ("conversions", "drafts", "source_files")
+        return {
+            name: sorted({id for id in column if id is not None})
+            for name, column in zip(names, zip(*rows))
+        }
 
     async def erase_case(self, case_id: str, enterprise_id: str) -> int:
         async with self.db_session_factory() as session:

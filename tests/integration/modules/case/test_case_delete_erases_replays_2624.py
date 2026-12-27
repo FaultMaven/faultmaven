@@ -55,6 +55,7 @@ from faultmaven.modules.knowledge.domain.services.conversion_service.case_erasur
     RunbookConversionEraser,
 )
 from tests.chroma_clients import closed_at_teardown
+from tests.deletion_records import RecordsInMemory
 
 pytestmark = [pytest.mark.integration]
 
@@ -76,6 +77,9 @@ async def world(tmp_path, monkeypatch):
     monkeypatch.setattr(
         RunbookConversionEraser, "erase_case", AsyncMock(return_value=0)
     )
+    monkeypatch.setattr(
+        RunbookConversionEraser, "ids_of_case", AsyncMock(return_value={})
+    )
     fake = fakeredis_aio.FakeRedis(decode_responses=True)
     settings = get_settings().model_copy(deep=True)
     settings.server.skip_service_checks = False
@@ -89,6 +93,7 @@ async def world(tmp_path, monkeypatch):
             backend=FilesystemStorageBackend(str(tmp_path / "blobs"))
         ),
         redis_client=fake,
+        deletion_records=RecordsInMemory(),
     )
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")

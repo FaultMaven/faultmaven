@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.2.0",
+  "contractVersion": "19.3.0",
   "entries": [
+    {
+      "body": "A case delete now marks its case, so what 19.1.0 says of a marked case applies.\n* 202, with no body: the case is not gone yet, and will be. It is in no list or\n  search, takes no write, and reads `deleting: true` until it answers 404. A\n  delete that ends in the request still answers 204.\n* 500 `CASE_DELETE_OUTCOME_UNKNOWN`, with no `Retry-After`: the database did not\n  answer when the case was being marked. A retry is safe.\n* 503 `CASE_DELETE_UNAVAILABLE` is also sent when the record a delete starts with\n  could not be stored. Nothing was cleared.\n* The 403 and the 409 `DUPLICATE_REQUEST` it already answered are declared.\n\nMINOR because the one client that deletes a case, the extension, survives it: it\ntakes any 2xx as deleted and reads no body, and by then the case has left every\nlist. It shows the new 500 as it shows any failed delete.",
+      "level": "MINOR",
+      "title": "`DELETE /cases/{case_id}` answers 202 when the case is marked as being deleted and the server will finish the delete, and 500 `CASE_DELETE_OUTCOME_UNKNOWN` when whether it was marked is not known (#3566).",
+      "version": "19.3.0"
+    },
     {
       "body": "Nothing writes a record or marks a delete yet. MINOR: one added field.",
       "level": "MINOR",

@@ -21,6 +21,7 @@ from faultmaven.modules.case.domain.services.case_service import CaseService
 from faultmaven.modules.case.infrastructure.case_repository import (
     InMemoryCaseRepository,
 )
+from tests.deletion_records import RecordsInMemory
 from tests.unit.modules.case.test_case_driver_1898 import (
     CASE_ID,
     CREATOR,
@@ -48,6 +49,7 @@ def stack(build_app):
         team_service=_Teams({"t1": {CREATOR, DRIVER, TEAMMATE}}),
         share_repository=_Shares({CASE_ID: {"t1"}}, []),
         account_reader=_Accounts(),
+        deletion_records=RecordsInMemory(),
     )
     app = build_app(case_service=service)
 
