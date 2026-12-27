@@ -615,8 +615,9 @@ def create_deletion_records(settings: FaultMavenSettings) -> Any:
     """The store for the record of a delete (ADR-022): objects outside the
     deployment when multi-tenant, else a table.
 
-    ``None`` in a multi-tenant job or command that names no store: it writes no
-    record. The API refuses to start then (``require_deletion_record_store``)."""
+    ``None`` in a multi-tenant job or command whose settings name no usable store:
+    it writes no record. The API refuses to start then (``require_deletion_record_store``).
+    """
     from faultmaven.providers.tenancy import factory as tenancy
 
     requested = tenancy.coerce_provider_name(settings.providers.tenant_provider)
@@ -624,7 +625,7 @@ def create_deletion_records(settings: FaultMavenSettings) -> Any:
         from faultmaven.infrastructure.deletion_records import database
 
         return database.DatabaseDeletionRecords()
-    if settings.deletion_records.missing():
+    if settings.deletion_records.refusals():
         return None
     from faultmaven.infrastructure.deletion_records import object_store
 
@@ -722,7 +723,7 @@ async def register_infrastructure(container: BaseDIContainer) -> None:
     if deletion_records := create_deletion_records(settings):
         container._register_service("deletion_records", deletion_records)
     else:
-        container._register_disabled("deletion_records", "no record store configured")
+        container._register_disabled("deletion_records", "no usable record store")
 
     # Deep analysis service (Tier 3 deep LLM analysis)
     storage_service = getattr(container, "file_storage_service", None)

@@ -10,10 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.utils.exception_name import exception_log_name
 
-#: An id, and a safe part of an object key: no separator, no space, and not
-#: only dots. It is what keeps a title or a file path out of a record.
-_ID = r"^[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$"
-Id = Annotated[str, Field(strict=True, max_length=128, pattern=_ID)]
+#: An id, and a safe part of an object key. With no separator, space, dot or @,
+#: it cannot be a path, a file name with an extension, an email address or a
+#: title of several words. A single word can still pass.
+ID = r"[A-Za-z0-9_-]{1,128}"
+Id = Annotated[str, Field(strict=True, pattern=f"^{ID}$")]
 Utc = Annotated[AwareDatetime, AfterValidator(lambda t: t.astimezone(timezone.utc))]
 
 
@@ -42,7 +43,7 @@ class DeletionRecord(_Value):
 
 
 class DeletionRecordsError(Exception):
-    """The store did not confirm a write, or is not set up to be listed.
+    """The store did not confirm a write, or could not be listed.
 
     An unconfirmed write may have landed. Write the same attempt and state
     again: the first one stored stays, and the repeat counts as written."""

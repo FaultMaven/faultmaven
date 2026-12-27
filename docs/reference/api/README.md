@@ -5508,7 +5508,7 @@ The store for the record of a delete, and the deletes not finished (ADR-022).
 - `count_unavailable` (object, required) — Why both counts are null: the database is not migrated, its role for the API may not execute deletion_marks_older_than, or another failure, named in the server log.
 - `documents_marked_over_an_hour` (object, required) — The same for knowledge documents.
 - `last_write_at` (object, required) — This process's last write in its own transaction. Null: none yet.
-- `last_write_outcome` (object, required) — 'unconfirmed': the store refused that write or did not answer.
+- `last_write_outcome` (object, required) — 'unconfirmed': the store did not confirm that write.
 
 ---
 

@@ -426,16 +426,17 @@ Where the record of a delete is written (ADR-022). A single-tenant deployment
 keeps it in its own database and reads none of these. Under
 `TENANT_PROVIDER=multi` it goes to an S3-compatible object store outside the
 deployment, and the API refuses to start, naming each one, while a required
-variable is unset or empty. Jobs and `fm-*` commands are not refused.
+variable is unset or a value cannot work. A blank value counts as unset. Jobs and
+`fm-*` commands are not refused.
 `GET /admin/config/status` reports the store as `deletion_records`.
 
 | Variable | Under `multi` | Notes |
 |---|---|---|
-| `DELETION_RECORDS_ENDPOINT` | required | The store's URL; objects are addressed path-style |
+| `DELETION_RECORDS_ENDPOINT` | required | The store's `http` or `https` URL; objects are addressed path-style |
 | `DELETION_RECORDS_BUCKET` | required | |
 | `DELETION_RECORDS_REGION` | default `us-east-1` | |
 | `DELETION_RECORDS_ACCESS_KEY_ID`, `DELETION_RECORDS_SECRET_ACCESS_KEY` | required | The writing key; it needs only to create an object |
-| `DELETION_RECORDS_LIST_ACCESS_KEY_ID`, `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY` | optional | A second key that can list and read; without it the records cannot be listed |
+| `DELETION_RECORDS_LIST_ACCESS_KEY_ID`, `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY` | optional | A second key; it needs only to list. Without it the records cannot be listed |
 
 ## Database Pool and Timeouts
 

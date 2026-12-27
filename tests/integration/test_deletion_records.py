@@ -110,16 +110,17 @@ async def db(request, tmp_path, monkeypatch):
 
 class _Bucket(BaseHTTPRequestHandler):
     """An S3-compatible bucket: ``writer`` may only create, ``lister`` only read,
-    two keys a page. ``server.answer`` replaces every answer with a status, and
-    ``server.silent`` with nothing."""
+    two keys a page. ``server.answer`` replaces every answer with a status and the
+    page an ordinary web server sends, and ``server.silent`` with nothing."""
 
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *args) -> None:
         pass
 
-    def _reply(self, status: int, body: str = "") -> None:
+    def _reply(self, status: int, body: str = "", etag: str = 'W/"16-5e"') -> None:
         self.send_response(status)
+        self.send_header("ETag", etag)
         self.send_header("Content-Length", str(len(body.encode())))
         self.end_headers()
         self.wfile.write(body.encode())
@@ -130,7 +131,8 @@ class _Bucket(BaseHTTPRequestHandler):
             self.server.released.wait(30)
             self.close_connection = True
         elif self.server.answer:
-            self._reply(self.server.answer)
+            page = "<html><body>Hello</body></html>"
+            self._reply(self.server.answer, page)
         elif f"Credential={key_id}/" not in self.headers["Authorization"]:
             self._reply(403)
         else:
@@ -146,22 +148,20 @@ class _Bucket(BaseHTTPRequestHandler):
         if not create_only or self.headers["x-amz-checksum-sha256"] != digest:
             self._reply(400)
         elif self.path in self.server.objects:
-            self._reply(412)
+            self._reply(412, "<Error><Code>PreconditionFailed</Code></Error>")
         else:
             self.server.objects[self.path] = body.decode()
-            self._reply(200)
+            self._reply(200, etag=f'"{hashlib.md5(body).hexdigest()}"')
 
     def do_GET(self) -> None:
         if self._refused("lister"):
             return
         url = urlsplit(self.path)
-        if url.path in self.server.objects:
-            return self._reply(200, self.server.objects[url.path])
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         start = int(query.get("continuation-token", 0))
         keys = sorted(unquote(k).removeprefix("/bucket/") for k in self.server.objects)
         keys = [k for k in keys if k.startswith(query["prefix"])]
-        page = "".join(
+        page = "<Name>bucket</Name>" + "".join(
             f"<Contents><Key>{k}</Key></Contents>" for k in keys[start : start + 2]
         )
         if more := len(keys) > start + 2:
@@ -333,6 +333,53 @@ async def test_an_object_store_that_fails_or_hangs_raises(bucket, monkeypatch, f
 
 
 @_REQUIRES_BOTO3
+@pytest.mark.parametrize("answer", [200, 412])
+async def test_an_ordinary_web_server_stores_and_lists_nothing(bucket, answer):
+    bucket.answer = answer
+    records = _object_store(bucket)
+    with pytest.raises(DeletionRecordsError):
+        await records.write(_record())
+    assert records.last_write.outcome == "unconfirmed"
+    with pytest.raises(Exception):  # noqa: B017 - a 412 is the client's own error
+        await records.list_unfinished()
+
+
+@_REQUIRES_BOTO3
+@pytest.mark.parametrize(
+    "stray",
+    [
+        "case/",
+        "case/e1/c1/",
+        "case/e1/c1/a1",
+        "case/e1/c1/a1.json",
+        "case/e1/c1/a1.started.json",
+        "case/e1/c1/a1.completed.json.bak",
+        "case/e1/c1/old/a1.completed.json",
+        "team/e1/c1/a1.completed.json",
+    ],
+)
+async def test_a_stray_key_is_passed_over_and_counted(bucket, caplog, stray):
+    records = _object_store(bucket)
+    await records.write(record := _record(id="c1"))
+    bucket.objects[f"/bucket/records/v1/{stray}"] = ""
+
+    assert await records.list_unfinished() == [record.subject]
+    assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == [
+        "1 keys listed are not deletion records"
+    ]
+
+
+@_REQUIRES_BOTO3
+async def test_two_enterprises_do_not_share_an_object(bucket):
+    records = _object_store(bucket)
+    first, second = _record("e1", "c1"), _record("e2", "c1")
+    for record in (first, second, _record("e1", "c1", state="completed")):
+        await records.write(record)
+    assert len(bucket.objects) == 3
+    assert await records.list_unfinished() == [second.subject]
+
+
+@_REQUIRES_BOTO3
 def test_the_tenancy_chooses_the_adapter_and_a_job_may_name_no_store():
     def built(tenancy, **store):
         records = DeletionRecordsSettings(**store)
@@ -345,11 +392,19 @@ def test_the_tenancy_chooses_the_adapter_and_a_job_may_name_no_store():
     assert built("single").adapter == "database"
     assert built("multi", **store, secret_access_key="s").adapter == "object_store"
     assert built("multi", **store) is None
+    store["secret_access_key"] = "s"
+    for unusable in (
+        {"endpoint": "records.example.com"},
+        {"endpoint": "http://a_b"},
+        {"region": "us east"},
+    ):
+        assert built("multi", **{**store, **unusable}) is None
 
 
 @_REQUIRES_BOTO3
-async def test_listing_without_its_own_key_says_what_is_missing(bucket):
-    records = _object_store(bucket, list_secret_access_key=None)
+@pytest.mark.parametrize("secret", [None, " "])
+async def test_listing_without_its_own_key_says_what_is_missing(bucket, secret):
+    records = _object_store(bucket, list_secret_access_key=secret)
     with pytest.raises(DeletionRecordsError, match="DELETION_RECORDS_LIST_ACCESS_KEY"):
         await records.list_unfinished()
     assert bucket.requests == 0
@@ -361,8 +416,10 @@ async def test_listing_without_its_own_key_says_what_is_missing(bucket):
         {"id": "Payment outage in checkout"},
         {"id": "logs/app.log"},
         {"id": ".."},
+        {"id": "report.pdf"},
         {"attempt": "a1\n"},
         {"requested_by": "someone@example.com"},
+        {"requested_by": "john.doe"},
         {"ids": {"evidence": ["logs/app.log"]}},
         {"ids": {"file name": ["ev_1"]}},
         {"counts": {"blobs": "app.log"}},
@@ -375,7 +432,7 @@ async def test_listing_without_its_own_key_says_what_is_missing(bucket):
 def test_a_record_holds_ids_and_numbers_only(content):
     with pytest.raises(ValidationError) as refusal:
         _record(**content)
-    assert not re.search("Payment|app.log|someone", str(refusal.value))
+    assert not re.search("Payment|app.log|someone|report|doe", str(refusal.value))
 
 
 @pytest.fixture

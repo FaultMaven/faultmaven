@@ -1018,7 +1018,7 @@ class DeletionRecordsStatus(BaseModel):
         description="This process's last write in its own transaction. Null: none yet."
     )
     last_write_outcome: Optional[Literal["written", "unconfirmed"]] = Field(
-        description="'unconfirmed': the store refused that write or did not answer."
+        description="'unconfirmed': the store did not confirm that write."
     )
     cases_marked_over_an_hour: Optional[int] = Field(
         description=(

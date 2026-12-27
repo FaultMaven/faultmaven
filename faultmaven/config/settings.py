@@ -15,6 +15,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 from datetime import timedelta
 from enum import Enum
@@ -31,8 +32,9 @@ from typing import (
     Type,
     Union,
 )
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, DotEnvSettingsSource, EnvSettingsSource
 
 from faultmaven.config.idempotency_key import IDEMPOTENCY_REPLAYED_HEADER
@@ -3442,6 +3444,21 @@ class EvidenceStorageSettings(BaseSettings):
     model_config = {"env_prefix": "", "extra": "ignore"}
 
 
+_HOST_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+
+
+def _is_http_url(url: str) -> bool:
+    """An http(s) URL whose host an S3 client accepts: a name or an address."""
+    try:
+        parts = urlsplit(url)
+        host, _ = parts.hostname or "", parts.port
+    except ValueError:  # a malformed IPv6 host or port
+        return False
+    named = re.fullmatch(rf"{_HOST_LABEL}(\.{_HOST_LABEL})*\.?", host)
+    http = parts.scheme in ("http", "https") and not re.search(r"\s", url)
+    return http and len(host) < 256 and bool(named or ":" in host)
+
+
 class DeletionRecordsSettings(BaseSettings):
     """The object store the record of a delete goes to (ADR-022), used and
     required only under ``TENANT_PROVIDER=multi``."""
@@ -3452,16 +3469,32 @@ class DeletionRecordsSettings(BaseSettings):
     # This key needs only to create an object.
     access_key_id: Optional[str] = None
     secret_access_key: Optional[SecretStr] = None
-    # Optional, for listing the records: a key that can list and read.
+    # Optional, for listing the records: a key that needs only to list.
     list_access_key_id: Optional[str] = None
     list_secret_access_key: Optional[SecretStr] = None
 
     model_config = {"env_prefix": "DELETION_RECORDS_", "extra": "ignore"}
 
-    def missing(self) -> List[str]:
-        """The unset or empty variables a write needs, by name."""
+    @field_validator("*", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: Any, info: ValidationInfo) -> Any:
+        # As config/llm_validation.py, which cannot be imported here, judges one.
+        raw = getattr(value, "get_secret_value", lambda: value)()
+        present = raw and str(raw).strip()
+        return value if present else cls.model_fields[info.field_name].default
+
+    def refusals(self) -> List[str]:
+        """Why nothing can be written, by variable and never with its value."""
         needed = ("endpoint", "bucket", "access_key_id", "secret_access_key")
-        return [f"DELETION_RECORDS_{n.upper()}" for n in needed if not getattr(self, n)]
+        unset = [n.upper() for n in needed if not getattr(self, n)]
+        wrong = [f"DELETION_RECORDS_{name} is not set" for name in unset]
+        if self.endpoint and not _is_http_url(self.endpoint):
+            wrong.append("DELETION_RECORDS_ENDPOINT is not an http(s) URL with a host")
+        if self.bucket and not re.fullmatch(r"[A-Za-z0-9._-]{1,255}", self.bucket):
+            wrong.append("DELETION_RECORDS_BUCKET is not a bucket name")
+        if self.region.isdigit() or not re.fullmatch(_HOST_LABEL, self.region):
+            wrong.append("DELETION_RECORDS_REGION is not a region name")
+        return wrong
 
 
 # =============================================================================

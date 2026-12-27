@@ -541,12 +541,13 @@ def _multi_tenant(monkeypatch, tenant_provider="multi", **changes) -> SimpleName
     return settings
 
 
+@pytest.mark.parametrize("blank", ["", "  "])
 @pytest.mark.parametrize("missing", _RECORD_STORE)
 def test_a_multi_tenant_start_names_the_missing_record_store_setting(
-    monkeypatch, missing
+    monkeypatch, missing, blank
 ):
     """Refused by the gates every worker and the launcher run (ADR-022)."""
-    settings = _multi_tenant(monkeypatch, **{missing: ""})
+    settings = _multi_tenant(monkeypatch, **{missing: blank})
     monkeypatch.setattr(
         "faultmaven.infrastructure.observability.opik_sdk.refuse_content_capture",
         lambda settings: None,
@@ -564,3 +565,33 @@ def test_the_record_store_is_required_only_of_a_multi_tenant_api(monkeypatch):
     require_deletion_record_store(_multi_tenant(monkeypatch, "single", **none))
     # What the job runner checks: it writes no record.
     validate_deployment_coherence(_multi_tenant(monkeypatch, **none))
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("ENDPOINT", "s3cret-value"),
+        ("ENDPOINT", "s3cret-value.example.com:9000"),
+        ("ENDPOINT", "ftp://s3cret-value"),
+        ("ENDPOINT", "https://"),
+        ("ENDPOINT", "https://s3cret-value:port"),
+        ("ENDPOINT", "https://s3cret_value"),
+        ("ENDPOINT", "https://s3cret-value example.com"),
+        ("BUCKET", "s3cret value"),
+        ("REGION", "s3cret value"),
+    ],
+)
+def test_a_record_store_setting_that_cannot_work_is_named(monkeypatch, name, value):
+    settings = _multi_tenant(monkeypatch, **{f"DELETION_RECORDS_{name}": value})
+    with pytest.raises(DeploymentCoherenceError) as refusal:
+        require_deletion_record_store(settings)
+    named = re.findall(r"DELETION_RECORDS_\w+", str(refusal.value))
+    assert named == [f"DELETION_RECORDS_{name}"]
+    assert "s3cret" not in str(refusal.value)
+
+
+@pytest.mark.parametrize("region", ["", " "])
+def test_a_blank_record_store_region_is_the_default(monkeypatch, region):
+    settings = _multi_tenant(monkeypatch, DELETION_RECORDS_REGION=region)
+    require_deletion_record_store(settings)
+    assert settings.deletion_records.region == "us-east-1"
