@@ -17,7 +17,7 @@ constraint regime production runs under (#378).
 """
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -432,9 +432,8 @@ class TestInventoryServiceDB:
             repo = DatabaseKnowledgeItemRepository(session)
             assert await repo.get_by_id(AUTHORED_ID) is None
 
-        # Before the mark and again after it (#3566).
-        cleared = svc._vector_store.delete_documents_by_parent_id.await_args_list
-        assert cleared == [call(AUTHORED_ID)] * 2
+        cleared = svc._vector_store.delete_documents_by_parent_id
+        cleared.assert_awaited_once_with(AUTHORED_ID)
 
     async def test_delete_missing_document_returns_failure(self, inventory_service):
         svc, _ = inventory_service

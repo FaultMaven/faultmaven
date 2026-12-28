@@ -913,7 +913,8 @@ class KnowledgeService(DocumentDeletionMixin):
             ValueError: empty ``document_id``.
             DocumentDeleteUnavailable, CommitOutcomeUnknown: see
                 :meth:`_delete_authored`.
-            RuntimeError: any other failure before the mark, or of an unpublish.
+            RuntimeError: any other failure of an unpublish, or before the mark of
+                a document that is still there and not marked.
         """
         batch = DeleteBatch(self._trace_eraser, requested_by)
         return await self._delete_document(document_id, batch)
@@ -1944,7 +1945,8 @@ class KnowledgeService(DocumentDeletionMixin):
         (PostgreSQL) or the database's writer lock (SQLite). It takes
         ``knowledge_items`` and then ``conversion_drafts`` (``verify_draft``'s
         compare-and-swap), the order ``delete_document`` takes them in
-        (``draft_retirement``), so the two form no deadlock pair; an upload's
+        (``draft_retirement``), and no conversion job, which that takes in between
+        (``lock_conversions``), so the two form no deadlock pair; an upload's
         record only inserts new rows. The cleanup's guarded delete in
         :meth:`_delete_knowledge_item_row` waits on the lock while its
         statement may run: on PostgreSQL until the ``statement_timeout`` that
@@ -3926,8 +3928,9 @@ class KnowledgeService(DocumentDeletionMixin):
         ``errors`` is returned verbatim to the caller in a 200 body (see
         ``bulk_update_documents``), so neither the raised exception nor the
         per-document ``error`` field — both of which carry driver text — is
-        echoed; the log line names the class. Each entry is the
-        constant "delete failed" per id. A document counted as deleted has no
+        echoed; the log line names the class. Each entry is a
+        constant per id: "delete failed", unless the document, read again, is
+        marked or gone; or "not found". A document counted as deleted has no
         chunk retrievable through a KB door (#2397); ``finishing_count`` of them are
         marked and may still be there (``will_finish``). A document whose LLM traces
         cannot be purged is a failed delete, left as it was (#2575). Each
@@ -3935,6 +3938,8 @@ class KnowledgeService(DocumentDeletionMixin):
         a document whose conversion is not yet erased fails without another
         call to the trace backend; one with nothing left to erase is deleted.
         After a refused deletion record every unmarked document fails (#3566).
+        One that failed is counted as deleted all the same when another delete has
+        marked it or ended (:meth:`_delete_authored`).
         """
         deleted_count = finishing_count = 0
         errors = []
@@ -3946,8 +3951,8 @@ class KnowledgeService(DocumentDeletionMixin):
                 if result.get("success"):
                     deleted_count += 1
                     finishing_count += result.get("action") == "will_finish"
-                else:
-                    errors.append(f"Document {doc_id}: delete failed")
+                else:  # as the route's 404
+                    errors.append(f"Document {doc_id} not found")
                     logger.error(
                         f"Failed to delete document {doc_id}: "
                         f"{result.get('error', 'Unknown error')}"

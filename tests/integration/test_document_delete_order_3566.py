@@ -22,23 +22,53 @@ from sqlalchemy import insert
 
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.bootstrap.kb_init import _read_rows
+from faultmaven.exceptions import ConflictError
 from faultmaven.infrastructure import index_slot
 from faultmaven.infrastructure.deletion_records import base
 from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.infrastructure.tasks.finish_deletes import Pass, finish_deletes
 from faultmaven.modules.auth.contracts import DevUser
 from faultmaven.modules.knowledge.api.routes import get_knowledge_service, router
+from faultmaven.modules.knowledge.domain.models.conversion import (
+    ConversionStatus,
+    SourceFileInfo,
+)
 from faultmaven.modules.knowledge.domain.services import document_deletion
+from faultmaven.modules.knowledge.domain.services.conversion_service import (
+    draft_retirement,
+)
+from faultmaven.modules.knowledge.domain.services.conversion_service import (
+    service as conversion_service,
+)
+from faultmaven.modules.knowledge.domain.services.conversion_service.case_erasure import (
+    RunbookConversionEraser,
+)
+from faultmaven.modules.knowledge.domain.services.conversion_service.job_persistence import (
+    _persist_job,
+)
+from faultmaven.modules.knowledge.domain.services.conversion_service.runbook_scan import (
+    _scan_for_runbooks_impl,
+)
+from faultmaven.modules.knowledge.domain.services.conversion_service.service import (
+    ConversionService,
+)
 from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     KnowledgeService,
 )
 from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repository import (
     DatabaseKnowledgeItemRepository,
 )
+from tests.integration.modules.knowledge.test_upload_writes_rows_after_ingest_2365 import (
+    _drafts,
+)
 from tests.integration.test_deletion_mark_triggers import _TABLES
 from tests.integration.test_deletion_records import bucket, db  # noqa: F401 - fixtures
 from tests.integration.test_finish_deletes_3566 import here  # noqa: F401
-from tests.utils import regex_only_sanitizer
+from tests.unit.modules.knowledge.test_conversion_service import (
+    _case_analysis,
+    _make_case_draft,
+)
+from tests.utils import arrived, regex_only_sanitizer
 
 pytestmark = [pytest.mark.integration, pytest.mark.knowledge_base]
 
@@ -47,6 +77,8 @@ UNKNOWN = (500, "KNOWLEDGE_DELETE_OUTCOME_UNKNOWN")
 UNAVAILABLE = (503, "KNOWLEDGE_DELETE_UNAVAILABLE")
 #: The enterprise's items, their shares, drafts, conversions and source files.
 KEPT, GONE = (1, 1, 1, 1, 1), (0, 0, 0, 0, 0)
+#: ``order.draft_now()`` before the mark, and from it on.
+PUBLISHED, DISCARDED = ("verified", True, True), ("discarded", True, False)
 _COUNTED = "knowledge_items resource_shares conversion_drafts conversion_jobs"
 
 
@@ -63,6 +95,13 @@ class _Vectors:
         if self.fault:
             await self.fault(self.runs[document_id])
         return self.held.pop(document_id, 0)
+
+    async def search(self, *, admit, **_):
+        """A hit for each document that has chunks and that the row check admits."""
+        return [
+            {"id": f"{id}#0", "metadata": {"parent_document_id": id}, "content": "c"}
+            for id in await admit(list(self.held))
+        ]
 
 
 @pytest.fixture
@@ -88,9 +127,9 @@ async def order(here):  # noqa: F811
         await here.world.run(insert(_TABLES[name]).values(row))
         return row
 
-    async def draft(job, item=None):
+    async def draft(job, item=None, status=None):
         """Another draft of ``job``: pending, or published as ``item``."""
-        status = "verified" if item else "draft"
+        status = status or ("verified" if item else "draft")
         named = {"conversion_id": job, "knowledge_item_id": item, "status": status}
         return (await add("conversion_drafts", **named))["id"]
 
@@ -109,6 +148,7 @@ async def order(here):  # noqa: F811
         if job is None:
             source = await add("uploaded_files", upload_source="conversion_source")
             made = {"source_file_id": source["file_id"], "failure_modes_detected": 1}
+            made |= {"source_type": "case", "live_case_id": f"case_{uuid4().hex[:8]}"}
             job = (await add("conversion_jobs", scope="personal", **made))["id"]
         here.job, here.draft_id = job, await draft(job, id)
         here.store.held[id] = 3
@@ -147,6 +187,22 @@ async def order(here):  # noqa: F811
     async def marked():
         return here.id in await here.knowledge.marked_for_deletion(here.enterprise)
 
+    async def found():
+        """Whether a search returns the document."""
+        said = await here.knowledge.search_documents("redis", user=user)
+        return here.id in [hit["document_id"] for hit in said["results"]]
+
+    async def draft_now():
+        """The draft's status, whether it names the document, and whether its
+        conversion holds its case's key."""
+        query = (
+            "SELECT d.status, d.knowledge_item_id, j.live_case_id FROM "
+            "conversion_drafts d JOIN conversion_jobs j ON j.id = d.conversion_id "
+            "WHERE d.id = :d"
+        )
+        ((status, item, key),) = await here.rows(query, d=here.draft_id)
+        return status, item == here.id, key is not None
+
     async def written(state="requested"):
         return [b for b in await here.bodies() if b["state"] == state]
 
@@ -160,6 +216,7 @@ async def order(here):  # noqa: F811
 
     here.document, here.draft, here.delete, here.left = document, draft, delete, left
     here.marked, here.written, here.mark, here.run = marked, written, mark, run
+    here.found, here.draft_now = found, draft_now
     here.id = await document()
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
@@ -171,20 +228,19 @@ async def order(here):  # noqa: F811
 
 
 async def test_a_healthy_delete(order):
-    """The traces and the vectors are cleared once the record is stored, and the
-    vectors again once the document is marked."""
+    """The vectors are cleared once, after the record, the traces and the mark."""
     seen = []
 
-    async def look(run):
+    async def look(_run):
         traced = order.traces.erase_conversion.await_count
         seen.append((traced, len(await order.written()), await order.marked()))
-        if run == 2:
-            order.store.held[order.id] = 1  # landed after the first clearing
+        assert await order.draft_now() == DISCARDED
 
     order.store.fault = look
+    assert await order.found()
     assert await order.delete() == DELETED
 
-    assert seen == [(1, 1, False), (1, 1, True)]
+    assert seen == [(1, 1, True)]
     order.traces.erase_conversion.assert_awaited_once_with(order.job, order.enterprise)
     assert await order.left() == GONE and order.store.held == {}
     (requested,), (completed,) = await order.written(), await order.written("completed")
@@ -192,7 +248,7 @@ async def test_a_healthy_delete(order):
     assert requested["requested_by"] == order.creators[order.enterprise]
     assert requested["subject"]["enterprise_id"] == order.enterprise
     assert requested["ids"] == {}
-    assert completed["counts"] == {"llm_traces": 5, "knowledge_vectors": 4}
+    assert completed["counts"] == {"llm_traces": 5, "knowledge_vectors": 3}
     assert completed["ids"]["drafts"] == [order.draft_id]
     assert completed["ids"]["conversions"] == [order.job]
     assert len(completed["ids"]["source_files"]) == 1
@@ -231,6 +287,7 @@ async def test_nothing_is_cleared_when_the_delete_cannot_start(
     order.traces.erase_conversion.assert_not_awaited()
     assert await order.bodies() == []
     assert await order.left() == KEPT and not await order.marked()
+    assert await order.found() and await order.draft_now() == PUBLISHED
     assert await order.delete() == DELETED
 
 
@@ -244,12 +301,7 @@ async def test_a_deployment_with_no_vector_store_deletes(order):
 
 def _stop(order, patch, step, error):
     """Make ``step`` of the delete raise ``error``."""
-    run = {"first clearing": 1, "second clearing": 2}.get(step)
     write = order.records.write
-
-    async def clearing(n):
-        if n == run:
-            await _raising(error)()
 
     async def completed(record, *args, **kwargs):
         if record.state == "completed":
@@ -259,8 +311,12 @@ def _stop(order, patch, step, error):
 
     if step == "traces":
         patch.setattr(order.traces, "erase_conversion", _raising(error))
-    elif run:
-        patch.setattr(order.store, "fault", clearing)
+    elif step == "vectors":
+        patch.setattr(order.store, "fault", _raising(error))
+    elif step == "requested":
+        patch.setattr(order.records, "_write", _raising(error))
+    elif step == "discard":
+        patch.setattr(document_deletion, "discard_drafts_naming_item", _raising(error))
     elif step == "drafts":
         patch.setattr(document_deletion, "delete_drafts_naming_item", _raising(error))
     elif step.startswith("completed"):
@@ -304,10 +360,11 @@ DIES = pytest.mark.parametrize("dies", [False, True], ids=["fails", "process die
 
 
 @DIES
-@pytest.mark.parametrize("step", ["traces", "first clearing", "mark"])
+@pytest.mark.parametrize("step", ["requested", "traces", "discard", "mark"])
 async def test_a_stop_before_the_mark_keeps_the_document(
     order, monkeypatch, step, dies
 ):
+    """Search still finds it, and the vector store was not called."""
     with monkeypatch.context() as patch:
         if dies:
             _stop(order, patch, step, asyncio.CancelledError)
@@ -315,20 +372,25 @@ async def test_a_stop_before_the_mark_keeps_the_document(
                 await order.knowledge.delete_document(order.id)
         else:
             _stop(order, patch, step, ConnectionError)
-            in_doubt = step == "mark" and order.db.kind == "postgresql"
-            assert await order.delete() == (UNKNOWN if in_doubt else FAILED)
+            said = {"requested": UNAVAILABLE}
+            if order.db.kind == "postgresql":
+                said["mark"] = UNKNOWN
+            assert await order.delete() == said.get(step, FAILED)
 
     assert await order.left() == KEPT and not await order.marked()
-    assert len(await order.written()) == 1
+    assert await order.draft_now() == PUBLISHED
+    assert not order.store.runs and await order.found()
+    recorded = int(step != "requested")
+    assert len(await order.written()) == recorded
     # A ``requested`` for a document that is not marked does nothing.
-    assert await order.run() == Pass(nothing=1)
-    assert await order.left() == KEPT
+    assert await order.run() == Pass(nothing=recorded)
+    assert await order.left() == KEPT and not order.store.runs
     assert await order.delete() == DELETED
 
 
 @DIES
 @pytest.mark.parametrize(
-    "step", ["second clearing", "drafts", "completed", "completed hangs", "commit"]
+    "step", ["vectors", "drafts", "completed", "completed hangs", "commit"]
 )
 async def test_a_stop_after_the_mark_ends_in_a_deleted_document(
     order, monkeypatch, step, dies
@@ -343,6 +405,7 @@ async def test_a_stop_after_the_mark_ends_in_a_deleted_document(
             assert await order.delete() == WILL_FINISH
 
     assert await order.left() == KEPT and await order.marked()
+    assert await order.draft_now() == DISCARDED and not await order.found()
     order.store.held[order.id] = 1
     assert await order.run() == Pass(finished=1)
     assert await order.left() == GONE and order.store.held == {}
@@ -352,7 +415,7 @@ async def test_a_stop_after_the_mark_ends_in_a_deleted_document(
 
 @pytest.mark.parametrize("fault", [None, "records", "no vector store"])
 async def test_a_retry_on_a_marked_document(order, monkeypatch, fault):
-    """It starts at the second clearing, and asks for no ``requested``."""
+    """It starts at the vectors, and asks for no ``requested``."""
     await order.mark(order.id)
     with monkeypatch.context() as patch:
         if fault == "records":
@@ -369,15 +432,101 @@ async def test_a_retry_on_a_marked_document(order, monkeypatch, fault):
 
 @pytest.mark.parametrize("failure", [TimeoutError(), ConnectionResetError()], ids=repr)
 async def test_a_mark_that_landed_with_no_answer(order, monkeypatch, failure):
-    """SQLite answers its COMMIT in-process, so there it is an ordinary failure."""
+    """Read again, the document is marked."""
     with monkeypatch.context() as patch:
         _failing_commit(order, patch, "_mark_deleting", failure, landed=True)
-        on_pg = order.db.kind == "postgresql"
-        assert await order.delete() == (UNKNOWN if on_pg else FAILED)
+        assert await order.delete() == WILL_FINISH
 
     assert await order.marked() and await order.left() == KEPT
+    assert not order.store.runs
     assert await order.run() == Pass(finished=1)
     assert await order.left() == GONE
+
+
+async def test_an_unanswered_mark_of_a_document_gone_since(order, monkeypatch):
+    """Whether this delete marked it stays unknown. SQLite answers its COMMIT
+    in-process, so there it is an ordinary failure."""
+    with monkeypatch.context() as patch:
+        _failing_commit(order, patch, "_mark_deleting", TimeoutError(), landed=True)
+        marking = order.knowledge._mark_deleting
+
+        async def then_finished(document_id):
+            try:
+                await marking(document_id)
+            finally:
+                assert await order.run() == Pass(finished=1)
+
+        patch.setattr(order.knowledge, "_mark_deleting", then_finished)
+        on_pg = order.db.kind == "postgresql"
+        assert await order.delete() == (UNKNOWN if on_pg else DELETED)
+    assert await order.left() == GONE
+
+
+@pytest.mark.parametrize("found", ["marked", "gone", "unreadable"])
+@pytest.mark.parametrize("fails", ["gate", "requested", "traces", "mark"])
+async def test_a_failure_while_another_delete_runs(order, monkeypatch, fails, found):
+    """The answer is what the document, read again, shows; and what was known
+    before when it cannot be read."""
+    names = {
+        "gate": (order.knowledge, "_db_session_factory"),
+        "requested": (order.records, "_write"),
+        "traces": (order.traces, "erase_conversion"),
+        "mark": (order.knowledge, "_mark_deleting"),
+    }
+    owner, name = names[fails]
+    broken, opened = [], []
+
+    @asynccontextmanager
+    async def sessions():
+        """The delete's first, after the route's own read, fails at the gate; the
+        ones after a failure do when the document is unreadable."""
+        opened.append(1)
+        if fails == "gate" and len(opened) == 2:
+            await overtaken()
+        if broken and found == "unreadable":
+            raise ConnectionError("postgresql://secret-host")
+        async with get_db_session() as session:
+            yield session
+
+    async def overtaken(*args, **kwargs):
+        with pytest.MonkeyPatch.context() as inner:
+            for whose, what in names.values():
+                inner.setattr(whose, what, real[what])
+            if found == "marked":
+                inner.setattr(order.store, "fault", _raising())
+            if found != "unreadable":
+                expected = WILL_FINISH if found == "marked" else DELETED
+                assert await order.delete() == expected
+        broken.append(fails)
+        raise ConnectionError("s3://secret-host")
+
+    real = {what: getattr(whose, what) for whose, what in names.values()}
+    with monkeypatch.context() as patch:
+        if fails != "gate":
+            patch.setattr(owner, name, overtaken)
+        patch.setattr(order.knowledge, "_db_session_factory", sessions)
+        said = {"marked": WILL_FINISH, "gone": DELETED}.get(found)
+        if fails == "gate" and found == "gone":
+            said = (404, None)
+        known = UNAVAILABLE if fails == "requested" else FAILED
+        assert await order.delete() == (said or known)
+
+    assert broken == [fails]
+    assert await order.left() == (GONE if found == "gone" else KEPT)
+    assert await order.marked() == (found == "marked")
+
+
+async def test_a_mark_lost_to_another_delete_discards_nothing(order, monkeypatch):
+    async def marked_meanwhile(*_):
+        await order.mark(order.id)
+        return 5
+
+    monkeypatch.setattr(order.traces, "erase_conversion", marked_meanwhile)
+    order.store.fault = _raising()
+    assert await order.delete() == WILL_FINISH
+    assert await order.draft_now() == PUBLISHED
+    order.store.fault = None
+    assert await order.delete() == DELETED and await order.left() == GONE
 
 
 async def test_a_session_that_fails_after_the_mark_landed(order, monkeypatch):
@@ -418,13 +567,19 @@ async def test_the_second_of_two_siblings_takes_their_conversion(order):
     assert await order.left() == GONE
 
 
+async def test_a_verified_draft_that_names_no_item_keeps_its_conversion(order):
+    """An older version left such drafts (#2369)."""
+    await order.draft(order.job, status="verified")
+    assert await order.delete() == DELETED
+    assert await order.left() == (0, 0, 1, 1, 1)
+
+
 async def test_two_siblings_deleted_at_once_take_their_conversion_once(order):
     second = await order.document(job=order.job)
     both = asyncio.Barrier(2)
 
-    async def together(run):
-        if run == 2:
-            await both.wait()
+    async def together(_run):
+        await both.wait()
 
     order.store.fault = together
     answers = await asyncio.gather(order.delete(), order.delete(second))
@@ -468,6 +623,134 @@ async def test_a_marked_document_is_in_no_read_and_takes_no_edit(order, monkeypa
     assert order.id not in (await order.client.get("/knowledge/documents")).text
     assert (await order.client.put(url, json={"title": "x"})).status_code == 404
     assert await order.knowledge.reindex_missing_vectors([order.id]) == {order.id: 0}
+
+
+async def test_from_the_mark_on_nothing_shows_the_documents_draft(order):
+    """While the vector store is down: not the drafts list, not the statistics; and
+    the draft holds neither its ``runbook_id`` nor its case."""
+    owner = order.creators[order.enterprise]
+    held = "SELECT runbook_id FROM conversion_drafts WHERE id = :d"
+    ((runbook_id,),) = await order.rows(held, d=order.draft_id)
+    case = await order.case(marked=False, records=())
+    owns = "UPDATE conversion_jobs SET case_id = :c, live_case_id = :c WHERE id = :j"
+    await order.world.run(owns, {"c": case, "j": order.job})
+
+    async def shown():
+        listed = await _drafts(get_db_session, owner)
+        stats = await order.knowledge.get_knowledge_stats()
+        return order.draft_id in [d["draft_id"] for d in listed], (
+            stats["total_documents"]
+        )
+
+    async def convert_again():
+        draft = _make_case_draft()
+        draft.runbook_id = runbook_id
+        await _persist_job(
+            get_db_session,
+            None,
+            conversion_id=f"conv_{uuid4().hex[:8]}",
+            user_id=owner,
+            enterprise_id=order.enterprise,
+            scope="personal",
+            team_id=None,
+            status=ConversionStatus.COMPLETED,
+            source_file=SourceFileInfo(filename="c", size_bytes=1, content_type="x"),
+            analysis=_case_analysis(),
+            drafts=[draft],
+            created_at=datetime.now(timezone.utc),
+            source_type="case",
+            case_id=case,
+            sanitizer=regex_only_sanitizer(),
+        )
+
+    listed, counted = await shown()
+    assert listed and counted
+    with pytest.raises(ConflictError):
+        await convert_again()
+
+    order.store.fault = _raising()
+    assert await order.delete() == WILL_FINISH
+    assert await order.draft_now() == DISCARDED
+    assert await shown() == (False, counted - 1)
+    await convert_again()
+
+    order.store.fault = None
+    assert await order.run() == Pass(finished=1)
+    # The new conversion, and the case's share.
+    assert await order.left() == (0, 1, 1, 1, 1)
+
+
+@pytest.mark.parametrize("discard", ["draft route", "scan", "reset"])
+async def test_a_discard_a_case_erase_and_a_document_delete_do_not_deadlock(
+    order, monkeypatch, tmp_path, discard
+):
+    """The discard has written the draft and is about to release its case's key,
+    and the other two wait for it (#3566)."""
+    if order.db.kind != "postgresql":
+        pytest.skip("SQLite has no row locks")
+    owner = order.creators[order.enterprise]
+    case = await order.case(marked=False, records=())
+    owns = "UPDATE conversion_jobs SET case_id = :c WHERE id = :j"
+    await order.world.run(owns, {"c": case, "j": order.job})
+    if discard == "scan":
+        pending = "UPDATE conversion_drafts SET status = 'draft' WHERE id = :d"
+        await order.world.run(pending, {"d": order.draft_id})
+    written, go_on = asyncio.Event(), asyncio.Event()
+    release = draft_retirement.release_live_case_key_if_drained
+
+    async def paused(session, *args):
+        if not written.is_set():
+            await session.flush()
+            written.set()
+            await go_on.wait()
+        return await release(session, *args)
+
+    for module in (draft_retirement, conversion_service):
+        monkeypatch.setattr(module, "release_live_case_key_if_drained", paused)
+
+    async def discarding():
+        if discard == "draft route":
+            conversions = ConversionService(
+                sanitizer=regex_only_sanitizer(),
+                llm_router=AsyncMock(),
+                db_session_factory=get_db_session,
+                trace_eraser=None,
+            )
+            return await conversions.delete_draft(order.job, order.draft_id, owner)
+        if discard == "scan":
+            return await _scan_for_runbooks_impl(
+                tmp_path,
+                get_db_session,
+                None,
+                owner,
+                order.enterprise,
+                sanitizer=regex_only_sanitizer(),
+            )
+        async with get_db_session() as session:
+            await draft_retirement.discard_drafts_naming_any_item(session)
+            await session.commit()
+
+    async def waiting(sessions):
+        query = (
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+            "AND datname = current_database()"
+        )
+        while (await order.rows(query))[0][0] < sessions:
+            await asyncio.sleep(0.02)
+
+    first = asyncio.create_task(discarding())
+    await arrived(written.wait(), first, "the discard")
+    eraser = RunbookConversionEraser(get_db_session)
+    erase = asyncio.create_task(eraser.erase_case(case, order.enterprise))
+    await arrived(waiting(1), erase, "the case erase's wait")
+    delete = asyncio.create_task(order.delete())
+    await arrived(waiting(2), delete, "the document delete's wait")
+    go_on.set()
+
+    _, erased, answer = await asyncio.gather(first, erase, delete)
+    assert erased == 3 and answer == DELETED
+    # The case's share is left.
+    assert await order.left() == (0, 1, 0, 0, 0)
 
 
 @pytest.mark.parametrize("when", ["embedding", "before its write"])
@@ -528,6 +811,19 @@ async def test_a_bulk_delete_after_a_record_is_refused(order, monkeypatch):
     said = answer.json()
     assert (said["deleted_count"], said["finishing_count"]) == (3, 0)
     assert await order.left() == GONE
+
+
+async def test_a_bulk_delete_while_the_vector_store_is_down(order):
+    ids = [order.id, await order.document()]
+    order.store.fault = _raising()
+    answer = await order.client.post(
+        "/knowledge/documents/bulk-delete", json={"document_ids": ids}
+    )
+    said = answer.json()
+    assert (said["deleted_count"], said["finishing_count"]) == (2, 2)
+    assert not said["errors"]
+    order.store.fault = None
+    assert await order.run() == Pass(finished=2) and await order.left() == GONE
 
 
 async def test_a_record_of_another_enterprise_finishes_nothing(order):

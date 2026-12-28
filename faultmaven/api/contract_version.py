@@ -165,7 +165,7 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
   Nothing was cleared.
 * 500 with that code: whether it was marked is not known. A retry is safe.
 * The delete also removes the drafts the document was published from, which it kept,
-  and it fails, where it answered 204, when its search index cannot be cleared.
+  and it answers 202, not 204, when its search index cannot be cleared.
 * `finishing_count` is how many of `deleted_count` the server may still finish.
 
 MINOR because the one client that deletes documents, the dashboard, survives it: it

@@ -2717,8 +2717,9 @@ status: draft
             await self._trace_eraser.erase_conversion(*owner)
 
         async with self._db_session_factory() as session:
+            # The job before its draft (``lock_conversions``).
             found = await self._owned_draft(
-                session, conversion_id, draft_id, user_id, is_platform_admin
+                session, conversion_id, draft_id, user_id, is_platform_admin, lock=True
             )
             if found is None:
                 return False
@@ -2737,20 +2738,21 @@ status: draft
         draft_id: str,
         user_id: str,
         is_platform_admin: bool,
+        lock: bool = False,
     ) -> Optional[Tuple[ConversionJobModel, ConversionDraftModel]]:
         """The job the caller owns (or the system made) and its draft, or None.
-        A global job's draft is behind the global-authoring gate."""
-        job = (
-            await session.execute(
-                select(ConversionJobModel).where(
-                    ConversionJobModel.id == conversion_id,
-                    (
-                        (ConversionJobModel.user_id == user_id)
-                        | (ConversionJobModel.user_id == "system")
-                    ),
-                )
-            )
-        ).scalar_one_or_none()
+        A global job's draft is behind the global-authoring gate. ``lock`` locks
+        the job's row before the draft is read."""
+        owned = select(ConversionJobModel).where(
+            ConversionJobModel.id == conversion_id,
+            (
+                (ConversionJobModel.user_id == user_id)
+                | (ConversionJobModel.user_id == "system")
+            ),
+        )
+        if lock:
+            owned = owned.with_for_update()
+        job = (await session.execute(owned)).scalar_one_or_none()
         if not job:
             return None
         if job.scope == "global":

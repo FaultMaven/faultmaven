@@ -1,22 +1,25 @@
 """The delete of an authored document, and what finishes one that stopped (#3566).
 
-The order of a case delete (ADR-022, ``CaseService.hard_delete_case``):
+It is marked before its vectors are cleared, unlike a case, so that no failure
+leaves a live document that no search finds:
 
 1. Whether this session may delete the row. The vector collection is every
    tenant's, so nothing is cleared for a row it may not.
 2. ``requested``: only that record leads the finisher to the document.
-3. The LLM traces of the conversions its drafts came from (#2575), and its vectors.
-4. The mark, ``deleting_since``. The database then refuses every write to the row,
-   and only the trusted load (``get_by_id``) returns it.
-5. The vectors again, for a write that landed in between. Not the traces: a
-   conversion's last model call is before its drafts are stored.
-6. One transaction: its drafts, the conversions that nothing else uses, its share
-   rows, its row and ``completed``.
+3. The LLM traces of the conversions its drafts came from (#2575). Not again
+   later: a conversion's last model call is before its drafts are stored.
+4. The mark, ``deleting_since``, and in its transaction the drafts that name the
+   document are discarded. The database then refuses every write to the row, only
+   the trusted load (``get_by_id``) returns it, and no list, count or ``runbook_id``
+   slot holds a draft of it.
+5. Its vectors.
+6. One transaction: its drafts, text included, the conversions that nothing else
+   uses, its share rows, its row and ``completed``.
 
-A failure before the mark is raised, and the document stays, without its vectors
-until the next start's repair if they were cleared. After the mark nothing is raised:
-``finish_delete``, or a retry, goes on at step 5. A vector write still in flight then
-can leave chunks that no door serves, for the authored-orphan sweep.
+A failure before the mark is raised, and leaves the document as it was apart from
+those traces. After the mark nothing is raised: ``finish_delete``, or a retry, goes on
+at step 5. A vector write still in flight then can leave chunks that no door serves,
+for the authored-orphan sweep.
 """
 
 import logging
@@ -44,6 +47,7 @@ from faultmaven.models.interfaces import IKnowledgeVectorStore
 from faultmaven.modules.knowledge.contracts import IConversionTraceEraser
 from faultmaven.modules.knowledge.domain.services.conversion_service.draft_retirement import (
     delete_drafts_naming_item,
+    discard_drafts_naming_item,
 )
 from faultmaven.modules.knowledge.domain.trace_purge import (
     TracePurge,
@@ -95,26 +99,29 @@ class DocumentDeletionMixin:
         when there is no row this session may delete; ``will_finish`` when it is
         marked and this call could not confirm that the delete ended.
 
-        Raises, for a document not known to be marked:
-            DocumentDeleteUnavailable: ``requested`` was not confirmed, and nothing
-                is cleared.
-            CommitOutcomeUnknown: the mark's COMMIT was not answered. The finisher
-                ends the delete if it landed.
+        A failure is raised only for a document that, read again, is still there and
+        not marked: another delete may have marked it, or ended.
+
+        Raises:
+            DocumentDeleteUnavailable: ``requested`` was not confirmed.
+            CommitOutcomeUnknown: the mark's COMMIT was not answered, and the
+                document is not seen marked. The finisher ends the delete if it is.
             Anything a store or the database raises."""
-        async with self._db_session_factory() as session:
-            # Under row security ``FOR UPDATE`` takes the UPDATE policy, which
-            # admits the rows the DELETE policy does.
-            held = select(_Item.enterprise_id, _Item.deleting_since).with_for_update()
-            found = await session.execute(held.where(_Item.item_id == document_id))
-            row = found.one_or_none()
-            await session.rollback()
-        if row is None:
-            return None
-        subject = Subject(
-            kind="document", id=document_id, enterprise_id=row.enterprise_id
-        )
-        attempt, marked = _Attempt(subject, batch), row.deleting_since is not None
+        attempt, marked = None, False
         try:
+            async with self._db_session_factory() as session:
+                # Under row security ``FOR UPDATE`` takes the UPDATE policy, which
+                # admits the rows the DELETE policy does.
+                held = select(_Item.enterprise_id, _Item.deleting_since)
+                held = held.where(_Item.item_id == document_id).with_for_update()
+                row = (await session.execute(held)).one_or_none()
+                await session.rollback()
+            if row is None:
+                return None
+            subject = Subject(
+                kind="document", id=document_id, enterprise_id=row.enterprise_id
+            )
+            attempt, marked = _Attempt(subject, batch), row.deleting_since is not None
             if not marked:
                 self._require_vector_store()
                 try:
@@ -122,20 +129,40 @@ class DocumentDeletionMixin:
                 except DeletionRecordsError as e:
                     raise DocumentDeleteUnavailable() from e
                 await self._clear_traces(attempt)
-                await self._clear_vectors(attempt)
                 await self._mark_deleting(document_id)
                 marked = True
             await self._clear_and_delete(attempt)
         except Exception as e:
-            if not marked:
+            name = exception_log_name(e)
+            now = "marked" if marked else await self._state_now(document_id)
+            if now == "gone" and not isinstance(e, CommitOutcomeUnknown):
+                logger.warning(f"Another delete ended document {document_id}: {name}")
+                return "deleted" if attempt else None
+            if now != "marked":
                 raise
             logger.error(
                 f"The delete of document {document_id} is not confirmed; the "
-                f"finisher ends it if it is still there: {exception_log_name(e)}",
+                f"finisher ends it if it is still there: {name}",
                 exc_info=e,
             )
             return "will_finish"
         return "deleted"
+
+    async def _state_now(
+        self, document_id: str
+    ) -> Literal["marked", "gone", "unmarked", "unknown"]:
+        """What a delete that failed before its mark finds, read again."""
+        state = select(_Item.deleting_since).where(_Item.item_id == document_id)
+        try:
+            async with self._db_session_factory() as session:
+                row = (await session.execute(state)).one_or_none()
+        except Exception as e:
+            name = exception_log_name(e)
+            logger.warning(f"Could not read document {document_id} again: {name}")
+            return "unknown"
+        if row is None:
+            return "gone"
+        return "marked" if row.deleting_since else "unmarked"
 
     async def _record(
         self, attempt: _Attempt, state: str, session: Any = None, **said: Any
@@ -176,17 +203,18 @@ class DocumentDeletionMixin:
         self._require_vector_store()
         if (store := self._vector_store) is not None:
             removed = await store.delete_documents_by_parent_id(attempt.subject.id)
-            removed += attempt.cleared.get("knowledge_vectors", 0)
             attempt.cleared["knowledge_vectors"] = removed
 
     async def _mark_deleting(self, document_id: str) -> None:
-        """Mark the row and commit. It updates no row when another delete has marked
-        it, or has ended."""
+        """Mark the row and discard the drafts that name it, and commit. When another
+        delete has marked it, or has ended, no row is updated and nothing written."""
         mark = update(_Item).where(_Item.item_id == document_id, ~_MARKED)
         now, in_doubt, landed = datetime.now(timezone.utc), False, False
         try:
             async with self._db_session_factory() as session:
-                await session.execute(mark.values(deleting_since=now))
+                marked = await session.execute(mark.values(deleting_since=now))
+                if marked.rowcount:
+                    await discard_drafts_naming_item(session, document_id)
                 # SQLite answers its COMMIT in-process.
                 in_doubt = session.get_bind().dialect.name == "postgresql"
                 await session.commit()
@@ -204,7 +232,7 @@ class DocumentDeletionMixin:
 
     async def _clear_and_delete(self, attempt: _Attempt) -> bool:
         """Steps 5 and 6; whether there was a row. The locks are taken in one order:
-        the item, the jobs, the drafts, the sources."""
+        the item, the jobs, the drafts, the sources (``lock_conversions``)."""
         await self._clear_vectors(attempt)
         document_id = attempt.subject.id
         row = (_Item.item_id == document_id, _MARKED)

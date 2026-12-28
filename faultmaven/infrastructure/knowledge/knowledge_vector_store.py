@@ -1744,8 +1744,8 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
 
         ``retries`` is the number of further attempts after a failed one, with
         backoff sleeps between them. ``KnowledgeService.delete_document`` calls
-        this before it marks the row and again after, with the default retries; a
-        failure stops the delete (#3566). No ``call_external`` timeout bounds it:
+        this once it has marked the row, with the default retries; a failure leaves
+        the delete to the finisher (#3566). No ``call_external`` timeout bounds it:
         this is a write, so it passes none and is awaited to its end. On the
         ``HttpClient`` arm the client's per-phase timeout bounds each request;
         on a local ``PersistentClient`` the calls run on the loop thread.

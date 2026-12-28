@@ -320,7 +320,7 @@ class TestBulkErrorsDoNotEchoExceptions:
 
         assert resp.status_code == 200
         assert "s3cr3t" not in resp.text
-        assert resp.json()["errors"] == [f"Document {OWN}: delete failed"]
+        assert resp.json()["errors"] == [f"Document {OWN} not found"]
 
 
 @pytest.mark.unit

@@ -840,22 +840,37 @@ async def test_a_tenant_delete_of_a_platform_row_is_refused_before_the_vectors(
 
 @pytest.mark.asyncio
 @pytest.mark.security
-async def test_the_policies_admit_an_update_and_a_delete_of_the_same_items(
-    superuser_engine,
+@pytest.mark.parametrize("bound_to", ["tenant", "standalone"])
+async def test_a_row_the_gate_of_a_delete_admits_can_be_marked_and_deleted(
+    limited_engine, kb_rows, bound_to
 ):
     """A delete learns that it may remove the row from ``SELECT ... FOR UPDATE``,
-    which row security filters with the ``UPDATE`` policy, before it clears the
-    shared vector store (#3566)."""
-    async with superuser_engine.connect() as conn:
-        found = await conn.execute(
-            text(
-                "SELECT cmd, permissive, roles, qual FROM pg_policies "
-                "WHERE tablename = 'knowledge_items' AND cmd IN ('UPDATE', 'DELETE')"
+    which row security filters with the ``UPDATE`` policy's ``USING`` (#3566). Its
+    mark must then pass that policy's ``WITH CHECK``, and its last step the
+    ``DELETE`` policy. The platform's row is the standalone session's to delete, the
+    tenant's row the tenant's."""
+    ent_a, _ent_b, global_id, personal_id = kb_rows
+    enterprise, own = (
+        (ent_a, personal_id)
+        if bound_to == "tenant"
+        else (STANDALONE_ENTERPRISE_ID, global_id)
+    )
+    either = "WHERE item_id IN (:g, :p)"
+    steps = (
+        f"SELECT item_id FROM knowledge_items {either} FOR UPDATE",  # noqa: S608
+        f"UPDATE knowledge_items SET deleting_since = now() {either} "  # noqa: S608
+        "RETURNING item_id",
+        f"DELETE FROM knowledge_items {either} RETURNING item_id",  # noqa: S608
+    )
+    maker = async_sessionmaker(limited_engine, expire_on_commit=False)
+    async with maker() as session:
+        await _bind(session, enterprise)
+        for step in steps:
+            found = await session.execute(
+                text(step), {"g": global_id, "p": personal_id}
             )
-        )
-        policies = found.all()
-    assert sorted(p.cmd for p in policies) == ["DELETE", "UPDATE"]
-    assert policies[0][1:] == policies[1][1:]
+            assert found.scalars().all() == [own], step
+        await session.rollback()
 
 
 _CONVERSION_ROWS = (

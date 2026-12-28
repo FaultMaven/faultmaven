@@ -6,8 +6,8 @@ later restart, reconcile, repair or kb_seed run. Every door admits a chunk only
 when its parent's row is complete, published and not marked as being deleted at
 query time (``KnowledgeService.admitted_generations``). An unpublish is a
 SQL-only flip, and its vectors are removed by the next pack-loading bootstrap's
-reconcile. An authored delete clears its vectors before it marks the row and
-again after (#3566; its order is ``test_document_delete_order_3566.py``'s).
+reconcile. An authored delete clears its vectors once it has marked the row
+(#3566; its order is ``test_document_delete_order_3566.py``'s).
 
 Before #1966 the row was committed first and the vector delete's failure was
 swallowed, with retrieval reading the vector store alone, so a chunk outliving
@@ -338,7 +338,7 @@ async def test_t3_an_authored_delete_removes_row_vectors_and_shares(kb):
     assert not await kb.admitted(AUTHORED_ID)
     assert AUTHORED_ID not in kb.store.parents
     assert await kb.shares(AUTHORED_ID) == []
-    assert [parent for parent, _ in kb.store.delete_calls] == [AUTHORED_ID] * 2
+    assert [parent for parent, _ in kb.store.delete_calls] == [AUTHORED_ID]
 
 
 async def test_a_builtin_unpublish_is_a_sql_only_flip(kb):
@@ -361,21 +361,20 @@ async def test_a_builtin_unpublish_is_a_sql_only_flip(kb):
 
 
 @pytest.mark.parametrize("failure", VECTOR_FAILURES)
-async def test_t1_an_authored_delete_whose_vectors_fail_keeps_the_document(
+async def test_t1_an_authored_delete_whose_vectors_fail_is_served_by_no_door(
     kb, caplog, failure
 ):
     await kb.seed(_item(AUTHORED_ID))
     await kb.share_to_team(AUTHORED_ID)
     kb.store.fail_for[AUTHORED_ID] = failure
 
-    with (
-        caplog.at_level(logging.WARNING),
-        pytest.raises(RuntimeError, match="Document removal failed"),
-    ):
-        await kb.svc.delete_document(AUTHORED_ID)
+    with caplog.at_level(logging.WARNING):
+        result = await kb.svc.delete_document(AUTHORED_ID)
 
-    assert (await kb.row(AUTHORED_ID)).deleting_since is None
-    assert await kb.admitted(AUTHORED_ID) and await kb.listed(AUTHORED_ID)
+    assert result["action"] == "will_finish"
+    assert (await kb.row(AUTHORED_ID)).deleting_since
+    assert kb.store.parents[AUTHORED_ID] == 3
+    assert not await kb.admitted(AUTHORED_ID) and not await kb.listed(AUTHORED_ID)
     assert await kb.shares(AUTHORED_ID) != []
     logged = [r.getMessage() for r in caplog.records if AUTHORED_ID in r.getMessage()]
     assert logged
@@ -517,7 +516,7 @@ async def test_t6_a_failed_commit_changes_nothing_and_touches_no_vector(kb):
 # ---------------------------------------------------------------------------
 
 
-async def test_t8_a_bulk_delete_reports_what_failed_in_a_constant_sentence(kb):
+async def test_t8_a_bulk_delete_counts_a_document_whose_vectors_fail(kb):
     await kb.seed(_item(AUTHORED_ID))
     await kb.seed(_item(OTHER_AUTHORED_ID))
     kb.store.fail_for[AUTHORED_ID] = RuntimeError(DRIVER_TEXT)
@@ -526,11 +525,9 @@ async def test_t8_a_bulk_delete_reports_what_failed_in_a_constant_sentence(kb):
         [AUTHORED_ID, OTHER_AUTHORED_ID, "absent-id"]
     )
 
-    assert (result["deleted_count"], result["finishing_count"]) == (1, 0)
-    assert result["errors"] == [
-        f"Document {failed}: delete failed" for failed in (AUTHORED_ID, "absent-id")
-    ]
-    assert await kb.admitted(AUTHORED_ID)
+    assert (result["deleted_count"], result["finishing_count"]) == (2, 1)
+    assert result["errors"] == ["Document absent-id not found"]
+    assert not await kb.admitted(AUTHORED_ID)
     assert await kb.row(OTHER_AUTHORED_ID) is None
     assert OTHER_AUTHORED_ID not in kb.store.parents
 
@@ -742,7 +739,7 @@ def _app(service, user):
     ("item_id", "make", "roles", "status"),
     [
         pytest.param(
-            AUTHORED_ID, lambda: _item(AUTHORED_ID), ("user",), 500, id="owner"
+            AUTHORED_ID, lambda: _item(AUTHORED_ID), ("user",), 202, id="owner"
         ),
         pytest.param(BUILTIN_ID, _builtin, ("platform_admin",), 204, id="operator"),
     ],
@@ -750,8 +747,8 @@ def _app(service, user):
 async def test_the_delete_route_when_the_vectors_fail(
     kb, monkeypatch, item_id, make, roles, status
 ):
-    """A 204 means no chunk of the document is retrievable through a KB door; a
-    500 that the document is still there (#3566)."""
+    """A 204, or a 202, means no chunk of the document is retrievable through a KB
+    door (#3566)."""
     monkeypatch.setattr(
         global_authoring, "requested_tenant_provider", lambda: BUILTIN_SINGLE
     )
@@ -764,6 +761,6 @@ async def test_the_delete_route_when_the_vectors_fail(
 
     assert answered.status_code == status, answered.text
     assert DRIVER_TEXT not in answered.text
-    assert await kb.admitted(item_id) is (status == 500)
-    assert await kb.listed(item_id) is (status == 500)
-    assert (await kb.row(item_id)).is_published is (status == 500)
+    assert not await kb.admitted(item_id)
+    assert not await kb.listed(item_id)
+    assert kb.store.parents[item_id] == 3

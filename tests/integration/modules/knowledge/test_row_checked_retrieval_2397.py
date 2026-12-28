@@ -646,7 +646,7 @@ async def test_a_marked_document_whose_vectors_are_kept_is_served_nowhere(kb):
     with patch.object(
         kb.store,
         "delete_documents_by_parent_id",
-        AsyncMock(side_effect=[0, TimeoutError("vector delete timed out")]),
+        AsyncMock(side_effect=TimeoutError("vector delete timed out")),
     ):
         result = await kb.service.delete_document(AUTHORED_LATE)
 

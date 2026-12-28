@@ -1145,7 +1145,8 @@ def _labelled(code: str, description: str, **headers: Any) -> Dict[str, Any]:
             f"`{KNOWLEDGE_DELETE_OUTCOME_UNKNOWN}`: the database did not confirm that "
             "the document was marked as being deleted, so whether it will be deleted is "
             "not known. Deleting it again is safe. No `Retry-After` is sent. Without an "
-            "`x-error-code`: the delete failed before the mark, and the document stays.",
+            "`x-error-code`: the delete failed before the mark, and the document stays, "
+            "unchanged; the model-call traces of its conversions may be gone.",
         ),
         503: _labelled(
             KNOWLEDGE_DELETE_UNAVAILABLE,
@@ -1183,9 +1184,11 @@ async def delete_document(
     First the model-call traces of the conversions its drafts came from are
     deleted (#2575). When they cannot be deleted (the trace backend is
     unreachable, or did not initialize) the request answers 500 "Failed to
-    delete document" and the document is untouched. When its index cannot be
-    cleared before the mark, the answer is the same and the document stays, but no
-    search may find it until the delete is retried or the server restarts.
+    delete document" and the document is untouched. A delete that stops later, but
+    before the document is marked as being deleted, leaves it as it was apart from
+    those traces. Its index is cleared after the mark: when that fails, the answer
+    is 202. Before a failure is answered the document is read again: another request
+    may have marked it (202) or ended its delete (204).
 
     Args:
         document_id: Document identifier
@@ -1226,17 +1229,19 @@ async def delete_document(
             exc_info=refusal,
         )
         if isinstance(refusal, CommitOutcomeUnknown):
-            code, status, retry = KNOWLEDGE_DELETE_OUTCOME_UNKNOWN, 500, {}
-            said = (
-                "Whether the document will be deleted is not known. It is safe to "
-                "delete it again."
-            )
-        else:
-            code, status = KNOWLEDGE_DELETE_UNAVAILABLE, 503
-            said = "The document could not be deleted just now; try again."
-            retry = {"Retry-After": str(DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS)}
+            raise HTTPException(
+                status_code=500,
+                detail="Whether the document will be deleted is not known. It is "
+                "safe to delete it again.",
+                headers={"x-error-code": KNOWLEDGE_DELETE_OUTCOME_UNKNOWN},
+            ) from refusal
         raise HTTPException(
-            status, said, headers={"x-error-code": code, **retry}
+            status_code=503,
+            detail="The document could not be deleted just now; try again.",
+            headers={
+                "x-error-code": KNOWLEDGE_DELETE_UNAVAILABLE,
+                "Retry-After": str(DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS),
+            },
         ) from refusal
     except Exception as e:
         logger.error(
@@ -1698,7 +1703,9 @@ async def bulk_delete_documents(
     was; after that, a document whose traces are not yet deleted is reported
     the same way without another call to the trace backend, and one with none
     left to delete is deleted. Once the record a delete starts with cannot be
-    stored, the rest of the batch is reported in ``errors``, unchanged (#3566).
+    stored, the rest of the batch is reported in ``errors``, unchanged (#3566). A
+    failed document is read again first: one that another request has marked as being
+    deleted, or whose delete has ended, is counted as deleted.
     ``finishing_count`` says how many of ``deleted_count`` the server may still
     finish, as a 202 of ``DELETE /documents/{id}`` does.
     """

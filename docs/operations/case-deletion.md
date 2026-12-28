@@ -120,7 +120,9 @@ conversion's traces, with the same steps and refusals as a case delete:
 - `DELETE /api/v1/knowledge/documents/{document_id}` purges the conversion of
   each draft that names the document, read under the caller's row-level
   security, before it clears anything else. A refusal answers **500** "Failed to
-  delete document" and leaves the document as it was. The document's `source_url` plays no part, as the
+  delete document" and leaves the document as it was, unless another request has
+  marked it meanwhile ([below](#the-delete-of-an-authored-document-3566)). The
+  document's `source_url` plays no part, as the
   uploader writes it. A document that no draft names purges nothing: a built-in,
   whose delete only unpublishes it, or a runbook published from a case whose
   drafts that case's delete removed.
@@ -148,39 +150,51 @@ eraser fails every purge rather than skip it.
 ## The delete of an authored document (#3566)
 
 A built-in runbook is unpublished, in one statement. Any other document is deleted
-in the order of a case delete ([below](#the-order-of-a-delete-3566)), with no
-tombstone and no lease:
+as a case is ([below](#the-order-of-a-delete-3566)), with no tombstone and no
+lease, and marked before its vectors are cleared, so that a delete that stops never
+leaves a live document that no search finds:
 
 1. The `requested` record: who asked, and the document.
-2. The LLM traces of its conversions, then its vectors.
-3. The mark, `knowledge_items.deleting_since`.
-4. Its vectors again. Then, in one transaction, the drafts it was published from,
-   text included; each of their conversions that no pending draft and no other
-   document uses, with its source file's row; its team shares; the document; and
-   the `completed` record, which names the drafts, conversions and source files.
+2. The LLM traces of its conversions.
+3. The mark, `knowledge_items.deleting_since`. The same transaction discards the
+   drafts the document was published from and releases their case's conversion, so
+   the runbook can be uploaded, or the case converted, again.
+4. Its vectors.
+5. In one transaction: those drafts, text included; each of their conversions that
+   no other document and no other undiscarded draft uses, with its source file's
+   row; its team shares; the document; and the `completed` record, which names the
+   drafts, conversions and source files.
 
 | The delete stops | Answer | The document |
 |---|---|---|
 | at step 1, unconfirmed within 30 s | **503** `KNOWLEDGE_DELETE_UNAVAILABLE` + `Retry-After` | Stays; nothing was cleared. |
-| before the mark, for another reason | **500** "Failed to delete document" | Stays, not marked. If its vectors were cleared, no search finds it until a retry deletes it or the next start's repair writes them again. |
-| at the mark, when PostgreSQL did not confirm its COMMIT | **500** `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`, no `Retry-After` | Marked or not. Deleting it again is safe. |
-| after the mark, for any reason | **202**, no body | Marked, and finished by a retry or the next pass (below); or gone already. |
+| before the mark, for another reason | **500** "Failed to delete document" | Stays as it was, searchable, apart from its conversions' LLM traces. |
+| at the mark, when PostgreSQL did not confirm its COMMIT and the document is not then read as marked | **500** `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`, no `Retry-After` | Marked or not. Deleting it again is safe. |
+| after the mark, for any reason, the vector store down included | **202**, no body | Marked, and finished by a retry or the next pass (below); or gone already. |
 
-A marked document is in no list, search or retrieval, an edit of it answers 404,
-and the database refuses a write to it. The pass that finishes case deletes
-finishes these too, from step 4. A bulk delete does the same for each document: one
-the server may still finish is in `deleted_count` and in `finishing_count`, and
-once a record is refused, every later document that is not marked is in `errors`,
-unchanged.
+Before one of the first three answers the document is read again. Another request
+may have marked it, which is answered **202**, or, for the first two, ended its
+delete, **204**. If it cannot be read, the answer stands.
+
+A marked document is in no list, count, search or retrieval, nor are its drafts; an
+edit of it answers 404, and the database refuses a write to it. The pass that
+finishes case deletes finishes these too, from step 4. A bulk delete does the same
+for each document: one the server may still finish is in `deleted_count` and in
+`finishing_count`, and once a record is refused, every later document that is not
+marked is in `errors`, unchanged.
 
 What this does not cover:
 
-- Until step 4 ends, the conversion routes still show a draft's text to whoever
-  could read it, and a keyed upload's receipt replays its answer.
+- Until step 5 ends, the conversion routes still show the conversion itself (its
+  source file's name and its analysis) to whoever could read it, and a keyed upload's
+  receipt replays its answer. The drafts' text is not shown after the mark.
 - A vector write still in flight at step 4 can leave chunks. No search serves them,
   and the authored-orphan sweep removes them where it is armed.
 - A document deleted while its first ingest runs can be removed by that ingest's
   own clean-up; its record then stays at `requested`.
+- During a rolling update, a server of an older version that deletes a document a
+  newer one has marked removes the row the old way: no `completed` is written, and
+  the discarded draft and its conversion stay.
 - `fm-reset-kb` writes no record and no mark, and keeps the drafts' text unless
   `--all-drafts` is passed.
 

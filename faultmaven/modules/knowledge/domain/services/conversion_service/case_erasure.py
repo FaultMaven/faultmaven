@@ -31,7 +31,7 @@ _OF_CASE = text("SELECT id FROM conversion_jobs WHERE case_id = :case_id")
 _NAMED = bindparam("ids", expanding=True)
 
 # SQLite has no row locks, and its dialect leaves ``FOR UPDATE`` out.
-LOCK_JOBS = (
+_LOCK_JOBS = (
     select(ConversionJobModel.id)
     .where(ConversionJobModel.id.in_(_NAMED))
     .order_by(ConversionJobModel.id)
@@ -65,26 +65,37 @@ _SOURCES = text(
 ).bindparams(_NAMED)
 
 
+async def _each(session: AsyncSession, statement: Any, ids: List[str]) -> List[str]:
+    """Run ``statement`` over ``ids``, ``_IDS_A_STATEMENT`` at a time."""
+    found: List[str] = []
+    for start in range(0, len(ids), _IDS_A_STATEMENT):
+        some = {"ids": ids[start : start + _IDS_A_STATEMENT]}
+        found += (await session.execute(statement, some)).scalars()
+    return found
+
+
+async def lock_conversions(
+    session: AsyncSession, conversion_ids: Iterable[str]
+) -> List[str]:
+    """Lock the conversion jobs, in id order, and return the ids of those there.
+
+    Every transaction that locks or writes two or more of knowledge items, jobs
+    and drafts takes them in that order, so none waits in a circle. One that writes
+    a draft and then its job (to release a case's key) locks the job here first."""
+    return await _each(session, _LOCK_JOBS, sorted(set(conversion_ids)))
+
+
 async def delete_conversions(
     session: AsyncSession, conversion_ids: Iterable[str]
 ) -> Dict[str, List[str]]:
     """Delete the conversion jobs, their share rows, their drafts and their source
-    upload rows in the caller's transaction; return the ids of each.
-
-    Every delete of a conversion comes through here, and locks the jobs before
-    anything else, in id order: two deletes that share a job wait for each other
-    instead of deadlocking."""
-
-    async def each(statement: Any, ids: List[str]) -> List[str]:
-        found: List[str] = []
-        for start in range(0, len(ids), _IDS_A_STATEMENT):
-            some = {"ids": ids[start : start + _IDS_A_STATEMENT]}
-            found += (await session.execute(statement, some)).scalars()
-        return found
-
-    jobs = await each(LOCK_JOBS, sorted(set(conversion_ids)))
-    shares, drafts = await each(_SHARES, jobs), await each(_DRAFTS, jobs)
-    sources = await each(_SOURCES, sorted(set(await each(_JOBS, jobs))))
+    upload rows in the caller's transaction; return the ids of each. The jobs are
+    locked first (:func:`lock_conversions`)."""
+    jobs = await lock_conversions(session, conversion_ids)
+    shares = await _each(session, _SHARES, jobs)
+    drafts = await _each(session, _DRAFTS, jobs)
+    files = await _each(session, _JOBS, jobs)
+    sources = await _each(session, _SOURCES, sorted(set(files)))
     return {
         "shares": shares,
         "conversions": jobs,

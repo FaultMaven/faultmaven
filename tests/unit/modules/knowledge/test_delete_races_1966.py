@@ -290,9 +290,9 @@ async def test_a_delete_during_the_repair_embed_leaves_nothing_admitted(
     assert removed["success"] is True
     assert race.store.parents[item_id] == 3  # left in the store, never served
     assert not await race.admitted(item_id)
-    # The authored delete's own vector deletes ran before the repair's late
+    # The authored delete's own vector delete ran before the repair's late
     # write; nothing deleted vectors after it.
-    expected = [item_id] * 2 if scope == KnowledgeScope.PERSONAL else []
+    expected = [item_id] if scope == KnowledgeScope.PERSONAL else []
     assert race.store.deleted == expected
     row = await race.row(item_id)
     assert row is None if scope == KnowledgeScope.PERSONAL else not row.is_published
