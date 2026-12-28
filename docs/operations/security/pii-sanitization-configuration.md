@@ -6,15 +6,14 @@ FaultMaven provides case-scoped PII redaction that protects sensitive data when 
 
 ## Configuration
 
-Two settings control PII redaction:
+`SANITIZE_PII` turns on the redaction of what is sent to a model:
 
 ```bash
 # .env
-PROTECTION_ENABLED=true  # Master toggle for protection features (default: false)
-SANITIZE_PII=true        # Enable PII redaction (default: false)
+SANITIZE_PII=true        # default: false
 ```
 
-Both must be enabled for full PII protection. When `SANITIZE_PII=true`:
+When `SANITIZE_PII=true`:
 
 - All prompts are redacted before LLM calls
 - Tool results (search_file, deep_analysis) are redacted before returning to the LLM
@@ -22,13 +21,21 @@ Both must be enabled for full PII protection. When `SANITIZE_PII=true`:
 - User-facing responses have placeholders reversed back to original values
 - The same PII value gets the same placeholder across all files in a case
 
-When both are `false` (default): no redaction at any layer, and **Presidio health checks are skipped at startup** — no connection attempts to external Presidio services.
+### While `SANITIZE_PII` Is Off
+
+Treat everything you type or upload as visible to the model, the contents of uploaded files included.
+
+A few steps still hide or refuse what the in-process finder recognises: secrets and, in some steps, private IP and MAC addresses. For example, a password in the title you give a knowledge item is replaced by a placeholder before the title is stored. These steps are not protection of what is sent to a model.
+
+`PROTECTION_ENABLED=true` (default: `false`) makes Presidio read some of those texts too. It does not turn redaction on.
+
+When both are `false` (default), Presidio is not used and its health checks are skipped at startup.
 
 ### Deployment Modes
 
 | Deployment | PROTECTION_ENABLED | SANITIZE_PII | Presidio | Behavior |
 | --- | --- | --- | --- | --- |
-| Local / Community | false (default) | false (default) | Not needed | Presidio health checks skipped, secrets-only fallback available |
+| Local / Community | false (default) | false (default) | Not needed | Text sent to a model is not redacted |
 | Cloud / Enterprise | true | true | Required | Full Presidio NLP detection + the secret finder |
 | Self-hosted with local LLM | false | false | Not needed | Data never leaves the network, no redaction needed |
 
@@ -114,11 +121,11 @@ To re-enable any of these, add them to `ENTITIES_TO_PROTECT` in your `.env`.
 
 ## Configuration Examples
 
-### Default: No Redaction
+### Default: `SANITIZE_PII` Off
 
 ```bash
 # Best for: Security investigations, troubleshooting
-# IPs, hostnames, usernames all visible to the LLM
+# IPs, hostnames, usernames visible to the LLM
 # No config needed — this is the default
 ```
 
@@ -126,7 +133,6 @@ To re-enable any of these, add them to `ENTITIES_TO_PROTECT` in your `.env`.
 
 ```bash
 # Best for: Multi-tenant SaaS with external LLM providers
-PROTECTION_ENABLED=true
 SANITIZE_PII=true
 ```
 
@@ -136,7 +142,7 @@ The LLM sees `<IP_ADDRESS_1>` instead of `192.168.1.100`. The user sees `192.168
 
 ```bash
 # Best for: Enterprise on-prem — data never leaves the network
-LLM_PROVIDER=local
+CHAT_PROVIDER=local
 LOCAL_LLM_URL=http://localhost:11434
 # No redaction needed — data stays local
 ```
@@ -167,7 +173,7 @@ After expiry, a new registry starts and placeholders may renumber. This only aff
 
 ### Presidio Services
 
-Presidio NLP-based detection requires running Presidio Analyzer and Anonymizer services. These are only needed when protection is enabled — when both `PROTECTION_ENABLED` and `SANITIZE_PII` are `false` (the default), Presidio health checks are skipped entirely at startup and no connection attempts are made.
+Presidio NLP-based detection requires running Presidio Analyzer and Anonymizer services. The API connects to them only when `SANITIZE_PII` or `PROTECTION_ENABLED` is `true`.
 
 ```bash
 # K8s Ingress-based (cloud deployment)
@@ -179,11 +185,13 @@ PRESIDIO_ANALYZER_URL=http://presidio-analyzer.faultmaven.svc.cluster.local:3000
 PRESIDIO_ANONYMIZER_URL=http://presidio-anonymizer.faultmaven.svc.cluster.local:3001
 ```
 
-Without Presidio, only the in-process secret finder runs. Presidio adds NLP-based entity detection for the configured entity types.
+The API checks for the analyzer once, when it starts. If it does not answer then, only the in-process secret finder runs until the API is restarted. Presidio adds NLP-based entity detection for the configured entity types.
 
 ## Verification
 
-Check logs for redaction status at startup:
+`GET /api/v1/admin/config/status` reports the value of `SANITIZE_PII` as `pii_redaction_enabled`. It does not say whether Presidio answered.
+
+The startup logs do:
 
 ```text
 # When protection is disabled (default / local deployment):
@@ -197,16 +205,6 @@ Skipping Presidio health checks (protection disabled)
 📝 Falling back to secrets-only sanitization
 ```
 
-During investigation turns:
-
-```text
-# When SANITIZE_PII=true:
-🔒 LLM Router: Applying PII sanitization
-
-# When SANITIZE_PII=false (default):
-🔓 LLM Router: Skipping PII sanitization
-```
-
 ## Troubleshooting
 
 ### Problem: User sees placeholders in responses
@@ -218,12 +216,14 @@ If users see `<IP_ADDRESS_1>` in agent responses, reverse-substitution may have 
 
 ### Problem: Redaction removes investigation-critical data
 
-Redaction is off by default. If you see redacted data unexpectedly:
+`SANITIZE_PII` is off by default. If what is sent to a model is redacted unexpectedly:
 
 ```bash
 # Check your .env — remove or set to false:
 # SANITIZE_PII=true  ← this enables redaction
 ```
+
+Turning `SANITIZE_PII` off does not stop placeholders for secrets and private IP addresses in a knowledge item's title: FaultMaven replaces those before it stores the title.
 
 ### Problem: Same IP gets different placeholders across files
 

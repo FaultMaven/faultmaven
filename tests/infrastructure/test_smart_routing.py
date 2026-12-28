@@ -49,7 +49,6 @@ def mock_settings():
     settings.llm.gemini_base_url = "https://api.test.com"
     settings.llm.fireworks_api_key.get_secret_value.return_value = "test_key"
     settings.llm.fireworks_base_url = "https://api.test.com"
-    settings.llm.max_retries = 1
     settings.llm.request_timeout = 30
     return settings
 

@@ -410,13 +410,12 @@ API_REQUEST_LOGGING_OVERHEAD = LatencyBudget(
 #                                (and ``processing_time < 10.0`` for
 #                                1000 lines: the same constraint)
 # SANITIZE_DOCUMENT_BATCH        ``documents_per_second > 10``         10/s
-# PII_PASSTHROUGH_CALL           1000 calls ``< 0.05`` s               50 us
 # VOCABULARY_EXTRACTION          ``< 0.5`` s on ~1 MB                  0.5 s
 # TIMESTAMP_EXTRACTION           1000 calls ``< 1.0`` s                1 ms
 # ADVERSARIAL_LINE_EXTRACTION    ``elapsed < TIER1_TIMEOUT_SECONDS``   2.0 s
 # =============================  ====================================  =========
 #
-# All six were already fastest-of-N statistics (N = 2 to 5) and keep it.
+# All five were already fastest-of-N statistics (N = 2 to 5) and keep it.
 # ``ADVERSARIAL_LINE_EXTRACTION`` is one row for every ``ADVERSARIAL_LINES``
 # shape, anchored on each job's worst shape. When it was anchored the worst were
 # ``tag-chain`` and ``sshd-word-chain``, on which the extractor was then
@@ -462,19 +461,6 @@ SANITIZE_DOCUMENT_BATCH = ThroughputBudget(
     regression=3000.0,
     product_target=10.0,
     reference=8822.5,
-)
-
-# tests/performance/test_shim_overhead.py
-#: Anchored on the WORST of the 26 jobs at the 3x end of the band
-#: (``ANCHOR_ON_WORST_JOB``), not on the p95. It does not track the
-#: calibration: normalised, its CI p95 is 3.7-3.9x the box term, and its CI
-#: utilisation of the old anchor was already 0.48. A p95 anchor at 2-2.5x would
-#: have failed the worst job.
-PII_PASSTHROUGH_CALL = LatencyBudget(
-    "test_pii_redactor_passthrough_minimal_overhead",
-    regression=9.3e-7,
-    product_target=5.0e-5,
-    reference=3.1315e-07,
 )
 
 # tests/performance/test_extraction_speed.py
@@ -557,7 +543,7 @@ TURN_COMMIT = LatencyBudget(
 #: Rows anchored on the WORST CI job at the 3x end of the band rather than on
 #: the p95 (``tests/wallclock/collect.py --propose``); each row's comment says
 #: why.
-ANCHOR_ON_WORST_JOB = frozenset({"PII_PASSTHROUGH_CALL"})
+ANCHOR_ON_WORST_JOB = frozenset()
 
 
 #: Every budget in this table, by constant name.

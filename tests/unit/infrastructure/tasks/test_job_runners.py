@@ -304,24 +304,3 @@ class TestAPSchedulerJobRunner:
 
             with pytest.raises(ImportError, match="APScheduler is not installed"):
                 APSchedulerJobRunner()
-
-
-class TestJobRunnerConfiguration:
-    """Test job runner configuration in settings."""
-
-    def test_default_job_runner_type(self):
-        """Test default job_runner_type setting."""
-        from faultmaven.config.settings import FeatureSettings
-
-        settings = FeatureSettings()
-        assert settings.job_runner_type == "inmemory"
-
-    def test_job_runner_type_from_env(self):
-        """Test job_runner_type from environment variable."""
-        import os
-
-        from faultmaven.config.settings import FeatureSettings
-
-        with patch.dict(os.environ, {"JOB_RUNNER_TYPE": "apscheduler"}):
-            settings = FeatureSettings()
-            assert settings.job_runner_type == "apscheduler"

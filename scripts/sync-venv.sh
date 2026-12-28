@@ -11,8 +11,8 @@
 #     ./scripts/sync-venv.sh test .venv     # explicit target
 #
 # Why a venv PER lockfile rather than one for everything: no lockfile is a
-# superset. mypy and import-linter are in dev only; boto3, opik and presidio are
-# in cloud only. CI has the same split — Architecture Boundary and API Contract
+# superset. mypy and import-linter are in dev only; boto3 and opik are in cloud
+# only. CI has the same split — Architecture Boundary and API Contract
 # Drift run on dev.txt, Test Cloud on cloud.txt — so one local environment cannot
 # mirror every job.
 #

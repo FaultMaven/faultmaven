@@ -223,28 +223,13 @@ It ends **resolved** or **closed**. See
 
 ### Environment Variables
 
-Key configuration options in `.env`:
+Settings go in `.env`. Start from [`.env.example`](../../.env.example); the
+[environment variable reference](../development/environment-variables.md) describes them.
 
-```env
-# LLM Provider (required - choose one)
-CHAT_PROVIDER=fireworks  # fireworks, openai, anthropic, gemini, local
-FIREWORKS_API_KEY=your_api_key
-OPENAI_API_KEY=your_api_key
-ANTHROPIC_API_KEY=your_api_key
-
-# Services
-# REDIS_URL=redis://redis.example:6379  # only for an external Redis server
-CHROMA_HOST=localhost
-CHROMA_PORT=8000
-
-# Security
-PII_REDACTION_ENABLED=true
-PRESIDIO_URL=http://localhost:3001
-
-# Observability (optional)
-OPIK_ENABLED=true
-OPIK_URL=http://localhost:5555
-```
+Redaction of the text sent to a model is off by default. `SANITIZE_PII=true` turns it on
+for secrets such as API keys. Finding personal data such as email addresses also needs a
+Presidio analyzer at `PRESIDIO_ANALYZER_URL` that answers when the API starts: see
+[PII Sanitization Configuration](../operations/security/pii-sanitization-configuration.md).
 
 ### Supported LLM Providers
 

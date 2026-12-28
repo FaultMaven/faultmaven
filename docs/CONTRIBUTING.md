@@ -42,7 +42,7 @@ To get started with local development for the `faultmaven` monolith:
         ```bash
         ./scripts/sync-venv.sh dev     # creates .venv-dev
         ```
-    * There is no single environment that mirrors all of CI, because no lockfile is a superset — `mypy` and `import-linter` are in `dev` only, `boto3`/`opik`/`presidio` in `cloud` only. Build the one matching the job you care about:
+    * There is no single environment that mirrors all of CI, because no lockfile is a superset — `mypy` and `import-linter` are in `dev` only, `boto3`/`opik` in `cloud` only. Build the one matching the job you care about:
 
         | lockfile | CI jobs that install it |
         |----------|-------------------------|

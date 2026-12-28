@@ -68,12 +68,12 @@ output {
 
 **Filebeat Configuration:**
 ```yaml
-# filebeat.yml
+# filebeat.yml, on each node: the API's logs are its container output
 filebeat.inputs:
-- type: log
+- type: container
   enabled: true
   paths:
-    - /app/logs/*.log
+    - /var/log/containers/faultmaven-api-*.log
   fields:
     service: faultmaven
   fields_under_root: true
@@ -358,6 +358,14 @@ groups:
 
 ## Log Analysis Patterns
 
+The API writes its logs to its output, not to a file. The commands in this runbook
+that read `logs/app.log` need the output saved first, once for each pod:
+
+```bash
+mkdir -p logs
+kubectl logs <pod> -n faultmaven --since=1h > logs/app.log
+```
+
 ### 1. Request Tracing
 
 **Find all logs for a specific request:**
@@ -530,9 +538,8 @@ grep -E "operation_start|operation_end" logs/app.log | \
 
 1. **Adjust log levels:**
 ```bash
-# Temporarily increase log level
-export LOG_LEVEL=WARNING
-kubectl set env deployment/faultmaven LOG_LEVEL=WARNING
+# Temporarily increase log level (restarts the pods)
+kubectl set env deployment/faultmaven-api -n faultmaven LOG_LEVEL=WARNING
 ```
 
 2. **Enable log filtering:**
@@ -626,13 +633,6 @@ async def optimize_slow_operation(data):
     result = await perform_operation(data)
     await cache.set(cache_key, result, ttl=300)
     return result
-```
-
-3. **Adjust performance thresholds:**
-```bash
-# Temporarily adjust thresholds if realistic
-export LOG_PERF_THRESHOLD_SERVICE=1.0  # Increase from 0.5s
-kubectl set env deployment/faultmaven LOG_PERF_THRESHOLD_SERVICE=1.0
 ```
 
 ### 3. Missing Correlation IDs
@@ -859,51 +859,9 @@ class AsyncLogWriter:
 
 ### 1. Log Rotation and Retention
 
-**Daily Maintenance Script:**
-```bash
-#!/bin/bash
-# daily-log-maintenance.sh
-
-set -e
-
-LOG_DIR="/app/logs"
-RETENTION_DAYS=30
-ARCHIVE_DAYS=7
-
-echo "Starting daily log maintenance - $(date)"
-
-# Rotate current logs
-logrotate /etc/logrotate.d/faultmaven
-
-# Archive logs older than 7 days
-find "$LOG_DIR" -name "*.log" -mtime +$ARCHIVE_DAYS -exec gzip {} \;
-
-# Delete logs older than retention period
-find "$LOG_DIR" -name "*.log.gz" -mtime +$RETENTION_DAYS -delete
-
-# Clean up Elasticsearch indices
-curl -X DELETE "elasticsearch:9200/faultmaven-logs-$(date -d '-30 days' +%Y.%m.%d)"
-
-echo "Log maintenance completed - $(date)"
-```
-
-**Logrotate Configuration:**
-```
-# /etc/logrotate.d/faultmaven
-/app/logs/*.log {
-    daily
-    rotate 30
-    compress
-    delaycompress
-    missingok
-    notifempty
-    create 0644 app app
-    postrotate
-        # Signal application to reopen log files
-        kill -USR1 $(cat /app/faultmaven.pid) 2>/dev/null || true
-    endscript
-}
-```
+The API writes no log file, so there is nothing in its container to rotate or delete.
+The container runtime rotates the output it keeps on the node, and the system that
+collects the output decides how long to keep it. No FaultMaven setting changes either.
 
 ### 2. Index Optimization
 
@@ -992,13 +950,8 @@ async def check_logging_system_health():
 
 1. **Disable non-critical logging:**
 ```bash
-# Emergency log level adjustment
-export LOG_LEVEL=ERROR
-kubectl set env deployment/faultmaven LOG_LEVEL=ERROR
-
-# Disable performance tracking temporarily
-export LOG_ENABLE_PERFORMANCE_TRACKING=false
-kubectl set env deployment/faultmaven LOG_ENABLE_PERFORMANCE_TRACKING=false
+# Emergency log level adjustment (restarts the pods)
+kubectl set env deployment/faultmaven-api -n faultmaven LOG_LEVEL=ERROR
 ```
 
 2. **Switch to minimal logging:**
@@ -1023,13 +976,10 @@ def emergency_log_error(message, **kwargs):
 
 **Emergency Response:**
 
-1. **Disable expensive logging features:**
+1. **Log less:**
 ```bash
-# Disable operation context managers
-export LOG_ENABLE_OPERATION_TRACKING=false
-
-# Disable boundary logging
-export LOG_ENABLE_BOUNDARY_LOGGING=false
+# Default: INFO (restarts the pods)
+kubectl set env deployment/faultmaven-api -n faultmaven LOG_LEVEL=WARNING
 ```
 
 To stop shim-created collectors recording, set `ENABLE_METRICS=false` in the Deployment's environment and restart (roll) the pods. The variable is read when collectors are created at import, so an `export` in a running shell does nothing.
@@ -1047,81 +997,27 @@ kubectl scale deployment/faultmaven --replicas=10
 
 **Immediate Actions:**
 
-1. **Emergency log cleanup:**
+1. **Find what is using the space.** The API writes no log file, so its pods hold none to delete:
 ```bash
-# Delete old logs immediately
-find /app/logs -name "*.log" -mtime +1 -delete
-find /app/logs -name "*.log.gz" -mtime +7 -delete
-
-# Truncate current log files
-truncate -s 100M /app/logs/app.log
+kubectl exec deployment/faultmaven-api -n faultmaven -- df -h
+kubectl describe node <node>   # DiskPressure under Conditions
 ```
 
-2. **Redirect logs to external system:**
+2. **Log less**, if container output is filling the node:
 ```bash
-# Pipe logs to external syslog
-export LOG_HANDLER=syslog
-export SYSLOG_SERVER=external-log-server:514
+# Default: INFO (restarts the pods)
+kubectl set env deployment/faultmaven-api -n faultmaven LOG_LEVEL=WARNING
 ```
 
 ### 4. Elasticsearch Outage
 
-**Fallback Procedures:**
+The API does not send its logs to Elasticsearch and keeps running without it. Nothing in
+FaultMaven has to be switched over.
 
-1. **Switch to file-based logging:**
+1. **Save the output** of each pod before the container runtime rotates it away:
 ```bash
-# Disable Elasticsearch output
-export LOG_OUTPUT=file
-export LOG_FILE_PATH=/app/logs/emergency.log
-
-# Restart Filebeat to use file output
-kubectl restart daemonset/filebeat
-```
-
-2. **Enable local log aggregation:**
-```python
-# Emergency local log aggregation
-import json
-import gzip
-from pathlib import Path
-
-class EmergencyLogAggregator:
-    def __init__(self, output_dir="/app/emergency-logs"):
-        self.output_dir = Path(output_dir)
-        self.output_dir.mkdir(exist_ok=True)
-
-    def aggregate_logs(self, timeframe_hours=24):
-        """Aggregate logs for emergency analysis."""
-        log_files = list(Path("/app/logs").glob("*.log"))
-
-        aggregated_data = {
-            "errors": [],
-            "performance_violations": [],
-            "circuit_breaker_events": []
-        }
-
-        for log_file in log_files:
-            with open(log_file) as f:
-                for line in f:
-                    try:
-                        entry = json.loads(line)
-
-                        if entry.get("level") == "ERROR":
-                            aggregated_data["errors"].append(entry)
-                        elif entry.get("performance_violation"):
-                            aggregated_data["performance_violations"].append(entry)
-                        elif "circuit_breaker" in entry.get("event_type", ""):
-                            aggregated_data["circuit_breaker_events"].append(entry)
-
-                    except json.JSONDecodeError:
-                        continue
-
-        # Write aggregated data
-        output_file = self.output_dir / f"emergency-aggregate-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json.gz"
-        with gzip.open(output_file, 'wt') as f:
-            json.dump(aggregated_data, f, indent=2)
-
-        return str(output_file)
+kubectl logs <pod> -n faultmaven > <pod>.log
+kubectl logs <pod> -n faultmaven --previous > <pod>-previous.log   # if it restarted
 ```
 
 This operations runbook provides comprehensive guidance for monitoring, troubleshooting, and maintaining the FaultMaven logging system in production environments. Regular review and practice of these procedures ensures reliable operation and quick response to issues.

@@ -2364,13 +2364,13 @@ describe('OAuth Flow Integration', () => {
 | `JWT_PUBLIC_KEY_PATH` | Cloud | Path to RS256 public key | Required |
 | `JWT_ACCESS_TOKEN_EXPIRY_MINUTES` | Both | Access token lifetime in **minutes** (1–1440) | `15` |
 | `JWT_REFRESH_TOKEN_EXPIRY_DAYS` | Both | Refresh token lifetime in **days**, not minutes (1–90) | `7` |
-| `OAUTH_CODE_EXPIRY` | Cloud | Authorization code lifetime (minutes) | `10` |
+| `OAUTH_CODE_EXPIRY_SECONDS` | Cloud | Authorization code lifetime in seconds (60–1800) | `600` |
 | `OAUTH_REQUIRE_CONSENT` | Cloud | Require user consent screen | `true` |
 | `OAUTH_REQUIRE_HTTPS_REDIRECT` | Cloud | Require HTTPS redirect URIs | `true` |
 | `OAUTH_REDIRECT_URI_PATTERNS` | Cloud | JSON list of regexes a redirect must match | the two `launchWebAuthFlow` hosts |
 | `OAUTH_FIRST_PARTY_CLIENTS` | Cloud | JSON list of client IDs eligible to skip consent | `["faultmaven-copilot"]` |
 | `OAUTH_FIRST_PARTY_REDIRECT_PATTERNS` | Cloud | JSON list of regexes that identify a first-party client | `[]` (nothing skips consent) |
-| `DASHBOARD_URL` | Both | Dashboard URL for OAuth redirects | `http://localhost:3333` |
+| `DASHBOARD_URL` | Both | Dashboard URL for OAuth redirects | `https://app.faultmaven.ai` |
 
 The three list-valued OAuth variables are parsed as JSON, not as comma-separated
 text; a bare value fails at startup rather than being split.

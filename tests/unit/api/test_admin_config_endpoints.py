@@ -227,6 +227,7 @@ def mock_settings():
     settings.model_context.prompt_target_tokens = 32_000
     settings.database.vector_storage_type = "chromadb"
     settings.protection.protection_enabled = False
+    settings.protection.sanitize_pii = False
 
     # Per-role routing (#1206), explicit for the same reason as every field
     # above: the resolver reads `<role>_provider` and `<role>_model` by name,
@@ -1027,7 +1028,7 @@ class TestGetEnvConfigStatus:
         mock_settings.auth.auth_mode = "oauth"
         mock_settings.is_cloud = True
         mock_settings.server.environment = MagicMock(value="production")
-        mock_settings.protection.protection_enabled = True
+        mock_settings.protection.sanitize_pii = True
         (tmp_path / "alembic.ini").write_text(
             "[alembic]\nsqlalchemy.url = sqlite:///data/faultmaven.db\n"
         )
@@ -1051,6 +1052,28 @@ class TestGetEnvConfigStatus:
         assert result.session_storage == "redis"
         assert result.vector_storage == "chromadb (server)"
         assert result.pii_redaction_enabled is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("protection_enabled", [False, True])
+    @pytest.mark.parametrize("sanitize_pii", [False, True])
+    async def test_pii_redaction_is_what_sanitize_pii_says(
+        self,
+        mock_admin_user,
+        mock_settings,
+        rate_limited_app,
+        sanitize_pii,
+        protection_enabled,
+    ):
+        """``sanitize_pii`` alone decides whether text sent to a model is redacted."""
+        mock_settings.protection.sanitize_pii = sanitize_pii
+        mock_settings.protection.protection_enabled = protection_enabled
+
+        with patch(SETTINGS_PATCH, return_value=mock_settings):
+            result = await get_env_config_status(
+                request=_request_for(rate_limited_app), current_user=mock_admin_user
+            )
+
+        assert result.pii_redaction_enabled is sanitize_pii
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

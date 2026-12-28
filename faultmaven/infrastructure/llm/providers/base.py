@@ -676,7 +676,6 @@ class ProviderConfig:
     api_key: Optional[str] = None
     base_url: Optional[str] = None
     models: List[str] = None
-    max_retries: int = 3
     timeout: int = 30
     default_model: Optional[str] = None
     confidence_score: float = 0.8

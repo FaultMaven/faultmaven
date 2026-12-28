@@ -203,7 +203,6 @@ class TestContainerInitialization:
 
         # Test that settings are readable (values come from .env file)
         assert container.settings.server.environment is not None
-        assert isinstance(container.settings.server.debug, bool)
 
         # LLM provider comes from .env file (not environment override)
         # Verify it's one of the supported providers
@@ -220,7 +219,6 @@ class TestContainerInitialization:
         ]
 
         # Verify other LLM settings are accessible
-        assert hasattr(container.settings.llm, "max_retries")
         assert hasattr(container.settings.llm, "request_timeout")
 
 
