@@ -1,5 +1,7 @@
 """The time gate's reading: paired with the control, one verdict."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from tests.eval.redaction_acceptance import timegate
@@ -60,10 +62,25 @@ def test_a_reference_over_other_texts_is_refused():
         timegate.judge(_run(), {"a": 0.3})
 
 
-def test_a_slower_engine_reads_slower():
-    def work(n):
-        return lambda text: [sum(range(n))] and []
+def test_each_side_reads_its_own_fastest_run(monkeypatch):
+    """On a clock only the two engines move, so the machine decides nothing:
+    a run costs what its engine says, and the first of each side is slower."""
+    clock = SimpleNamespace(ns=0, runs=[])
+    monkeypatch.setattr(
+        timegate, "time", SimpleNamespace(thread_time_ns=lambda: clock.ns)
+    )
 
-    slow, fast = (Engine(str(n), work(n), lambda t, m: t) for n in (60_000, 20_000))
-    got = timegate.time_pair(slow, fast, [("stored", "a", "x")])["a"]
-    assert got["engine"] > 2 * got["control"]
+    def engine(name, ms):
+        def find(text):
+            first = name not in clock.runs
+            clock.runs.append(name)
+            clock.ns += int((ms + 5 * first) * 1e6)
+            return []
+
+        return Engine(name, find, lambda t, m: t)
+
+    rows = [("stored", "a", "x" * 1024)]
+    got = timegate.time_pair(engine("engine", 3.0), engine("control", 1.0), rows)
+    assert got == {"a": dict(kind="stored", kb=1.0, engine=3.0, control=1.0)}
+    assert clock.runs[:4] == ["engine", "control", "control", "engine"]
+    assert len(clock.runs) == 2 * timegate.REPS["stored"]

@@ -183,10 +183,9 @@ def test_the_oracle_covers_every_shape_it_pins():
 async def _ticks_during(call) -> tuple[int, object]:
     """How many times the event loop ran while ``call()`` ran, and its result.
 
-    A count, as ``test_gate_stays_off_the_event_loop.py`` takes it: a call
-    that holds the loop gives it no turn at all, however fast the machine;
-    one that waits on a worker gives it turns, fewer on a loaded box but never
-    none."""
+    A count, not a duration: a call that holds the loop gives it no turn at
+    all, however fast the machine; one that waits on a worker gives it turns,
+    fewer on a loaded box but never none."""
     ticks: list[float] = []
     stop = asyncio.Event()
 

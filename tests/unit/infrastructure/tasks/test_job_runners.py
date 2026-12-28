@@ -9,11 +9,14 @@ Tests cover:
 
 import asyncio
 import threading
-import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+#: How long a test waits for a job that never runs. A job that runs ends the
+#: wait at once, so the bound decides no result.
+_HANG_SECONDS = 60
 
 
 class TestInMemoryJobRunner:
@@ -68,20 +71,16 @@ class TestInMemoryJobRunner:
         runner = InMemoryJobRunner()
         runner.start()
 
-        executed = {"done": False}
-
-        def task():
-            executed["done"] = True
+        executed = threading.Event()
 
         run_at = datetime.now(timezone.utc) + timedelta(seconds=0.1)
-        job_id = runner.schedule_once(task_func=task, run_at=run_at, job_id="test_once")
+        job_id = runner.schedule_once(
+            task_func=executed.set, run_at=run_at, job_id="test_once"
+        )
 
         assert job_id == "test_once"
 
-        # Wait for job to execute
-        time.sleep(0.3)
-
-        assert executed["done"] is True
+        assert executed.wait(_HANG_SECONDS)
 
         runner.shutdown()
 
@@ -159,19 +158,16 @@ class TestInMemoryJobRunner:
         runner = InMemoryJobRunner()
         runner.start()
 
-        executed = {"done": False}
+        executed = threading.Event()
 
         async def async_task():
-            await asyncio.sleep(0.05)
-            executed["done"] = True
+            await asyncio.sleep(0)
+            executed.set()
 
         run_at = datetime.now(timezone.utc) + timedelta(seconds=0.1)
         runner.schedule_once(task_func=async_task, run_at=run_at)
 
-        # Wait for job to execute
-        time.sleep(0.5)
-
-        assert executed["done"] is True
+        assert executed.wait(_HANG_SECONDS)
 
         runner.shutdown()
 

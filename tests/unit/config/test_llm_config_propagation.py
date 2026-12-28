@@ -76,17 +76,34 @@ async def test_save_and_reload_bumps_shared_version(fake_redis, monkeypatch):
 @pytest.mark.asyncio
 async def test_watcher_reloads_when_version_advances(fake_redis, monkeypatch):
     reloads = []
+    polled = asyncio.Queue()
+    read = cfg._read_config_version
+
+    async def _read_and_tell(redis):
+        version = await read(redis)
+        polled.put_nowait(version)
+        return version
+
+    async def _polls_until(version):
+        """Return once a poll that read ``version`` is over: the next has begun."""
+        while await polled.get() != version:
+            pass
+        await polled.get()
+
     monkeypatch.setattr(cfg, "_get_redis", lambda: _coro(fake_redis))
+    monkeypatch.setattr(cfg, "_read_config_version", _read_and_tell)
     monkeypatch.setattr(cfg, "reload_llm_config", lambda: _coro(reloads.append(True)))
 
     task = asyncio.create_task(
         cfg.watch_config_version(poll_interval=0.01, applied_version=0)
     )
-    await asyncio.sleep(0.03)
-    assert reloads == []  # nothing to do yet
+    async with asyncio.timeout(60):  # ends a watcher that never polls
+        await _polls_until(0)
+        assert reloads == []  # nothing to do yet
 
-    await fake_redis.incr(cfg.CONFIG_VERSION_KEY)  # another replica wrote config
-    await asyncio.sleep(0.05)  # let a poll observe the bump
+        await fake_redis.incr(cfg.CONFIG_VERSION_KEY)  # another replica wrote config
+        await _polls_until(1)
+        await _polls_until(1)  # and a poll after the reload, which reloads nothing
 
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

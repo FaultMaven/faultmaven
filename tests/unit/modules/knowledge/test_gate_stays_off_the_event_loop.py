@@ -22,10 +22,13 @@ handed to one, and its message names ``runbook_gate``'s async entry points.
 from __future__ import annotations
 
 import ast
+import asyncio
 import pathlib
+import signal
 
 import pytest
 
+from tests.runbook_samples import valid_runbook
 from tests.source_tree import parse_file
 
 pytestmark = [pytest.mark.unit, pytest.mark.knowledge_base]
@@ -374,104 +377,41 @@ def test_the_async_forms_exist_and_are_coroutines():
 # --------------------------------------------------------------------------
 
 
-async def _ticks_during(coro_factory) -> int:
-    """How many times the event loop got to run WHILE ``coro_factory()`` ran.
-
-    A COUNT, not a duration ratio. The first version of this test asserted
-    ``async_stall < sync_stall / 3`` on wall-clock, and that is a CI flake: the
-    margin is ~12% on a quiet 2-core box and inverts under contention — it was
-    measured failing 2 of 8 runs beside three CPU-bound neighbours, and it
-    failed once in development on a loaded machine. CI runs on a shared 2-vCPU
-    runner where steal is routine.
-
-    A count does not compress under load, because the distinction is STRUCTURAL
-    rather than temporal: a coroutine that burns CPU inline gives the loop no
-    scheduling opportunity at all, so the tick count during it is zero however
-    slow or fast the machine is. One that hands the work to a thread yields
-    immediately, so the loop keeps running — fewer ticks on a contended box, but
-    never zero.
-    """
-    import asyncio
-    import time
-
-    ticks: list[float] = []
-    stop = asyncio.Event()
-
-    async def heartbeat() -> None:
-        # Tick AFTER the stop is set as well, or the gap that SPANS a blocking
-        # call is never recorded: the heartbeat wakes to find `stop` already set
-        # and exits without appending. A first draft did exactly that and made
-        # the positive control claim the payload was too small.
-        while True:
-            ticks.append(time.perf_counter())
-            if stop.is_set():
-                return
-            await asyncio.sleep(0.005)
-
-    beat = asyncio.create_task(heartbeat())
-    await asyncio.sleep(0.02)  # settle into a rhythm
-    started = time.perf_counter()
-    try:
-        await coro_factory()
-    finally:
-        finished = time.perf_counter()
-        stop.set()
-        await beat
-
-    return sum(1 for t in ticks if started < t < finished)
-
-
-def _payload() -> str:
-    """Runbook-shaped content big enough for the difference to be structural."""
-    book = max(
-        sorted((_repo_root() / "resources/knowledge/pack/runbooks").rglob("*.md")),
-        key=lambda p: len(p.read_bytes()),
-    ).read_text(encoding="utf-8")
-    return book * 6
-
-
 @pytest.mark.asyncio
-async def test_the_gate_does_not_stall_the_event_loop():
-    """The acceptance criterion, measured rather than inferred.
-
-    The inline measurement is the POSITIVE CONTROL. Without it a payload too
-    small to stall anything would make this pass while proving nothing — which
-    is the failure mode every guard in this area has shipped at least once, this
-    one included: its first draft reported a 5.2 ms stall for the BLOCKING path
-    because of the heartbeat bug noted above, and would have certified the fix
-    while measuring nothing.
-
-    The gate runs in a worker process (#2661), so no regex call of the check
-    holds this process's interpreter lock; a thread only reduced the stall to
-    the longest single regex call.
-    """
+async def test_the_gate_does_not_stall_the_event_loop(monkeypatch):
+    """The loop runs while the gate's worker cannot: the worker is stopped as
+    it starts, before the gate has written its request, and only turns of this
+    loop let it go on. No clock is read, so no machine is too slow for it. A
+    gate that checks in this process starts no worker, and records no turn."""
     from faultmaven.modules.knowledge.domain.services.runbook_gate import (
         avalidate_and_score,
     )
-    from faultmaven.modules.knowledge.domain.services.runbook_validator import (
-        validate_and_score,
-    )
 
-    content = _payload()
+    spawn = asyncio.create_subprocess_exec
+    pending: list[bool] = []
+    releases: list[asyncio.Task] = []
 
-    async def blocking():
-        return validate_and_score(content)  # inline: what main did
+    async def release(proc) -> None:
+        try:
+            for _ in range(3):
+                await asyncio.sleep(0)
+                pending.append(not call.done())
+        finally:
+            proc.send_signal(signal.SIGCONT)
 
-    async def hopped():
-        return await avalidate_and_score(content, principal="u1")
+    async def spawn_stopped(*args, **kwargs):
+        proc = await spawn(*args, **kwargs)
+        proc.send_signal(signal.SIGSTOP)
+        releases.append(asyncio.create_task(release(proc)))
+        return proc
 
-    inline_ticks = await _ticks_during(blocking)
-    hopped_ticks = await _ticks_during(hopped)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn_stopped)
+    call = asyncio.create_task(avalidate_and_score(valid_runbook(), principal="u1"))
+    validation, _ = await call
+    await asyncio.gather(*releases)
 
-    assert inline_ticks == 0, (
-        f"positive control failed: the loop ran {inline_ticks} times during the "
-        "INLINE gate, so the payload is not big enough for this test to mean "
-        "anything (or the gate stopped being CPU-bound)"
-    )
-    assert hopped_ticks >= 3, (
-        f"the loop ran only {hopped_ticks} times during the hopped gate — the "
-        "worker is not handing control back"
-    )
+    assert validation.passed, validation.errors
+    assert pending == [True, True, True], "the loop did not run beside the check"
 
 
 @pytest.mark.asyncio
