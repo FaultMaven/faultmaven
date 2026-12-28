@@ -41,7 +41,9 @@ SEARCH_FILE_TOOL = [
 ]
 
 
-class SampleResponse(BaseModel):
+# Stand-ins named as an engine schema is: any other name is counted as ``other``
+# (#2749).
+class InquiryResponse(BaseModel):
     agent_response: str = "test response"
     next_action: str = "continue"
 
@@ -67,7 +69,7 @@ def _tool_call(name: str, arguments, call_id: str = "call_1") -> ToolCall:
 def _schema_response() -> LLMResponse:
     return _response_with_calls(
         _tool_call(
-            "SampleResponse",
+            "InquiryResponse",
             json.dumps({"agent_response": "done", "next_action": "continue"}),
             call_id="call_schema",
         )
@@ -90,7 +92,7 @@ def _engine(first_response: LLMResponse, tool_result: ToolResult):
 async def _run(engine):
     return await engine.generator._tool_augmented_generate(
         prompt=vetted("Search"),
-        schema_model=SampleResponse,
+        schema_model=InquiryResponse,
         investigation_tools=SEARCH_FILE_TOOL,
         tool_context=MagicMock(),
         redaction_ctx=disabled_redaction(),
@@ -178,7 +180,8 @@ class _Item(BaseModel):
     value: int
 
 
-class _LadderSchema(BaseModel):
+# Named as ``InquiryResponse`` above is.
+class TerminalResponse(BaseModel):
     agent_response: str
     state_updates: Dict[str, int] = {}
     items: List[_Item] = []
@@ -198,14 +201,14 @@ class TestSchemaValidationLadder:
         engine = _bare_engine()
         with patch.object(me, "schema_validation_total") as validations:
             try:
-                _validate_with_degradation(content_obj, _LadderSchema)
+                _validate_with_degradation(content_obj, TerminalResponse)
             except Exception:
                 pass
         return [c.kwargs for c in validations.labels.call_args_list]
 
     def test_clean(self):
         labels = self._validate({"agent_response": "ok"})
-        assert labels == [{"schema": "_LadderSchema", "outcome": "clean"}]
+        assert labels == [{"schema": "TerminalResponse", "outcome": "clean"}]
 
     def test_pruned_invalid_sub_record(self):
         labels = self._validate(
@@ -214,18 +217,18 @@ class TestSchemaValidationLadder:
                 "items": [{"value": 1}, {"value": "not-an-int"}],
             }
         )
-        assert labels == [{"schema": "_LadderSchema", "outcome": "pruned"}]
+        assert labels == [{"schema": "TerminalResponse", "outcome": "pruned"}]
 
     def test_state_dropped_on_unrepairable_state_updates(self):
         labels = self._validate(
             {"agent_response": "ok", "state_updates": {"k": "not-an-int"}}
         )
-        assert labels == [{"schema": "_LadderSchema", "outcome": "state_dropped"}]
+        assert labels == [{"schema": "TerminalResponse", "outcome": "state_dropped"}]
 
     def test_response_synthesized_when_agent_response_missing(self):
         labels = self._validate({"state_updates": {"k": 1}})
         assert labels == [
-            {"schema": "_LadderSchema", "outcome": "response_synthesized"}
+            {"schema": "TerminalResponse", "outcome": "response_synthesized"}
         ]
 
     def test_response_synthesized_state_dropped_is_its_own_outcome(self):
@@ -237,7 +240,7 @@ class TestSchemaValidationLadder:
         labels = self._validate({"state_updates": {"k": "not-an-int"}})
         assert labels == [
             {
-                "schema": "_LadderSchema",
+                "schema": "TerminalResponse",
                 "outcome": "response_synthesized_state_dropped",
             }
         ]
@@ -246,7 +249,7 @@ class TestSchemaValidationLadder:
         """A non-prunable defect outside state_updates with a valid
         agent_response exhausts every rung — counted, then re-raised."""
         labels = self._validate({"agent_response": "ok", "title": 123})
-        assert labels == [{"schema": "_LadderSchema", "outcome": "failed"}]
+        assert labels == [{"schema": "TerminalResponse", "outcome": "failed"}]
 
     def test_exactly_one_disposition_per_body(self):
         """The ladder must record its FINAL disposition once — a body that
@@ -400,10 +403,10 @@ class TestNonToolStructuredPathIsCounted:
         engine = self._engine_for(json.dumps({"agent_response": "hi"}))
         with patch.object(me, "schema_validation_total") as validations:
             await engine.generator._generate_structured_output_inner(
-                "p", SampleResponse, redaction_ctx=disabled_redaction()
+                "p", InquiryResponse, redaction_ctx=disabled_redaction()
             )
         assert [c.kwargs for c in validations.labels.call_args_list] == [
-            {"schema": "SampleResponse", "outcome": "clean"}
+            {"schema": "InquiryResponse", "outcome": "clean"}
         ]
 
     @pytest.mark.asyncio
@@ -415,11 +418,11 @@ class TestNonToolStructuredPathIsCounted:
         engine = self._engine_for(json.dumps({"agent_response": 123}))
         with patch.object(me, "schema_validation_total") as validations:
             parsed = await engine.generator._generate_structured_output_inner(
-                "p", SampleResponse, redaction_ctx=disabled_redaction()
+                "p", InquiryResponse, redaction_ctx=disabled_redaction()
             )
-        assert isinstance(parsed, SampleResponse)
+        assert isinstance(parsed, InquiryResponse)
         assert [c.kwargs for c in validations.labels.call_args_list] == [
-            {"schema": "SampleResponse", "outcome": "response_synthesized"}
+            {"schema": "InquiryResponse", "outcome": "response_synthesized"}
         ]
 
     @pytest.mark.asyncio
@@ -429,8 +432,8 @@ class TestNonToolStructuredPathIsCounted:
         with patch.object(me, "schema_validation_total") as validations:
             with pytest.raises(Exception):
                 await engine.generator._generate_structured_output_inner(
-                    "p", SampleResponse, redaction_ctx=disabled_redaction()
+                    "p", InquiryResponse, redaction_ctx=disabled_redaction()
                 )
         assert [c.kwargs for c in validations.labels.call_args_list] == [
-            {"schema": "SampleResponse", "outcome": "failed"}
+            {"schema": "InquiryResponse", "outcome": "failed"}
         ]

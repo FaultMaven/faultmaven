@@ -45,7 +45,8 @@ from tests.model_content import disabled_redaction
 
 pytestmark = pytest.mark.unit
 
-_PROVIDER = "test-provider"
+# An ``LLMProvider`` value: any other name is counted as ``unknown`` (#2749).
+_PROVIDER = "openai"
 
 #: One stored-corpus shape per set (#2811 S2c-3b measurement), each a claim.
 _CLAIMS = {
@@ -192,9 +193,9 @@ def counted(monkeypatch):
     return tally
 
 
-_FULL = ("turns", "test-provider", "none")
-_STARVED = ("turns", "test-provider", "starvation")
-_RETRIED = ("turns", "test-provider", "context_length")
+_FULL = ("turns", _PROVIDER, "none")
+_STARVED = ("turns", _PROVIDER, "starvation")
+_RETRIED = ("turns", _PROVIDER, "context_length")
 
 
 def _engine(response) -> MilestoneEngine:
