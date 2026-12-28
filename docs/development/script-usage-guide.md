@@ -72,6 +72,7 @@ By default `start` runs **pre-built images from GHCR** (`ghcr.io/faultmaven/faul
 | `start --build-dashboard` | Also build the Dashboard from `../faultmaven-dashboard` | `./faultmaven.sh start --build --build-dashboard` |
 | `build [--build-dashboard]` | Build image(s) from source without starting | `./faultmaven.sh build` |
 | `ps` | Show running containers | `./faultmaven.sh ps` |
+| `version` | Show the CLI version and the build each running container uses | `./faultmaven.sh version` |
 | `kill` | Force-kill all containers | `./faultmaven.sh kill` |
 | `clean` | Remove data (keep images) | `./faultmaven.sh clean` |
 | `clean --wipe-data` | Remove data and wipe database | `./faultmaven.sh clean --wipe-data` |
@@ -123,6 +124,9 @@ Container Status:
 NAME                 IMAGE              STATUS
 faultmaven-api-1     faultmaven-api     Up 5 minutes
 faultmaven-dash-1    faultmaven-dash    Up 5 minutes
+
+ℹ API build: sha-2d2d63f built 2026-12-17T01:40:39Z, started as ghcr.io/faultmaven/faultmaven:latest
+ℹ Dashboard build: sha-be47eb6 built 2026-12-26T07:13:44Z, started as ghcr.io/faultmaven/faultmaven-dashboard:latest
 
 HTTP Health Checks:
 -------------------
