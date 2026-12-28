@@ -136,23 +136,6 @@ def _node_evidence_tally(
     )
 
 
-def _tally_refutes(supports: int, refutes: int, counterfactual_refutes: int) -> bool:
-    """THE refutation bar over a node's tally: a counterfactual disconfirmation
-    (§7.2/§7.3) refutes decisively, a correlational majority is the lesser bar."""
-    return counterfactual_refutes >= 1 or refutes > supports
-
-
-def refuted_by_its_rows(
-    node: CausalNode, evidence_by_id: dict[str, EvidenceCategory | None]
-) -> bool:
-    """``node``'s links refute it as they stand now. Its ``node_state`` says so
-    only once ``derive_node_states`` has run on them."""
-    supports, refutes, _, _, counterfactual, _ = _node_evidence_tally(
-        node, evidence_by_id
-    )
-    return _tally_refutes(supports, refutes, counterfactual)
-
-
 def _causal_evidence_tokens(case: Case) -> dict[str, frozenset[str]]:
     """``evidence_id -> content tokens`` for the case's CAUSAL_EVIDENCE rows —
     the raw material of the §7.1 independence count. Content = the LLM-declared
@@ -301,7 +284,7 @@ def root_support_block_reasons(case: Case) -> dict[str, str]:
             counterfactual_refutes,
             _hedged_refutes,
         ) = _node_evidence_tally(node, evidence_by_id)
-        if _tally_refutes(supports, refutes, counterfactual_refutes):
+        if counterfactual_refutes >= 1 or refutes > supports:
             continue  # refuted territory — nothing to complete
         if raw_causal_links < 1:
             continue  # never causally supported — not this bar's population

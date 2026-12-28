@@ -357,9 +357,7 @@ def _apply_chain_emission(
     # another entry of the same hypothesis named, records on the hypothesis's
     # current root; a hypothesis still flat here may gain its root in the
     # orphan pass (``_nudge_ambiguous_orphan_chains``), and the verdict waits
-    # for that. A dropped verdict joins its hypothesis's note (#3029). One
-    # already recorded is not dropped: the orphan pass carries it to the root
-    # it adopts, save INV-48's exceptions (#3028).
+    # for that. A dropped verdict joins its hypothesis's note (#3029).
     pending: dict[str, tuple] = {}
     for hyp_id, (verdict, cited, named_ref) in verdicts.items():
         hyp = case.hypotheses.get(hyp_id)
@@ -433,12 +431,10 @@ def _record_verdict_on_root(
     row showing a mechanism that produces it again (``_mechanism_basis``,
     any row on record: the mechanism need not postdate the root). Its new
     rows extend a standing verdict of the same value, and one that adds
-    none leaves it as it is. The rows it cited are then named as not
-    qualifying when none qualifies and none already stands in the verdict: a
-    verdict the orphan pass carried stands on rows that may predate the
-    root's floor (#3028). One citing none that qualifies on a root without a
-    standing verdict of that value is refused with a feedback line and leaves
-    the root's verdict as it was."""
+    none leaves it as it is (rows it cited that do not qualify are named
+    only when none it cited qualifies). One citing none that qualifies on a
+    root without a standing verdict of that value is refused with a feedback
+    line and leaves the root's verdict as it was."""
     node = case.causal_nodes.get(hyp.root_node_id or "")
     if node is None or node.node_type != NodeType.ROOT:
         return
@@ -462,7 +458,7 @@ def _record_verdict_on_root(
                 else emission_turn(case, metadata)
             )
             node.record_root_terminal(verdict, standing + added, turn)
-        if refused and not kept and not set(cited) & set(standing):
+        if refused and not kept:
             record_decision(
                 metadata,
                 NoticeCode.ROOT_TERMINAL_NOT_QUALIFYING,

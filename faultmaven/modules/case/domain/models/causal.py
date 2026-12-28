@@ -275,8 +275,7 @@ class CausalNode(BaseModel):
     # it came to be. The writer in chain emission checks them against the
     # case's evidence, which this module cannot read. Only a standing
     # ``False`` holds the cause (``re_produced``): an origin no row shows is
-    # a follow-up, never a hold (#3382). The orphan pass's carry copies rows
-    # that writer checked when the verdict was given (#3028).
+    # a follow-up, never a hold (#3382).
 
     @property
     def root_terminal(self) -> Optional[bool]:

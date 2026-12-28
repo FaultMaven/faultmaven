@@ -37,7 +37,6 @@ from .support import (
     _node_evidence_tally,
     _restating_root_ids,
     _support_block_reason,
-    _tally_refutes,
 )
 
 if TYPE_CHECKING:
@@ -169,7 +168,9 @@ def derive_node_states(case: Case) -> bool:
                 node.node_id, nodes, edges
             )
             would_validate = causally_grounded and generic_ok
-            if _tally_refutes(supports, refutes, counterfactual_refutes):
+            # A counterfactual disconfirmation (§7.2/§7.3) refutes decisively; a
+            # correlational tie/majority is the lesser ``refutes > supports`` bar.
+            if counterfactual_refutes >= 1 or refutes > supports:
                 target_state = NodeState.REFUTED
             elif deductively_valid:
                 continue  # owned by the deductive lane — never demote here
