@@ -43,7 +43,9 @@ from faultmaven.infrastructure.observability import opik_sdk
 from faultmaven.infrastructure.observability.trace_erasure import LLMTraceEraser
 from faultmaven.infrastructure.persistence.models import (
     ConversionDraftModel,
+    ConversionJobModel,
     KnowledgeItemModel,
+    UploadedFileModel,
 )
 from faultmaven.modules.auth.contracts import DevUser
 from faultmaven.modules.knowledge.api import conversion_routes
@@ -709,7 +711,7 @@ class TestTheKbReset:
         drafts, items = await _state(kb.factory)
         assert items == set()
         # The upload's draft goes too: its conversion made no model call.
-        assert (drafts == {}) is all_drafts
+        assert drafts == ({} if all_drafts else {"pending": "draft"})
 
     @pytest.mark.parametrize("all_drafts", [False, True], ids=["default", "all-drafts"])
     async def test_what_lands_during_the_purge_is_kept_and_reported(
@@ -737,10 +739,91 @@ class TestTheKbReset:
         drafts, items = await _state(kb.factory)
         assert items == {landed["item"]}
         assert (drafts["d_conv_new"], drafts["late"]) == ("verified", "draft")
-        assert "d_conv_a" in drafts or all_drafts
+        assert "d_conv_a" not in drafts
         out = capsys.readouterr().out
         assert "Kept 1 knowledge_items rows written while the reset ran" in out
-        assert ("Kept 2 conversion_drafts rows written while" in out) is all_drafts
+        assert (
+            "Kept 2 conversion_drafts rows and 2 conversion_jobs" in out
+        ) is all_drafts
+
+    async def test_a_sibling_that_lands_during_the_purge_keeps_the_conversion(
+        self, reset_eraser, monkeypatch
+    ):
+        """A second draft of a purged conversion: pending, it keeps the conversion,
+        whose published draft goes. One naming the document from a conversion that
+        was not purged keeps the document, and all that names it."""
+        kb = reset_eraser
+        first = await _published(kb, "conv_a", "Redis Evictions Under Pressure")
+        second = await _published(kb, "conv_b", "Kafka Consumer Lag")
+
+        async def meanwhile():
+            kb.eraser.meanwhile = None
+            late = _draft("d_new", "conv_new", item_id=second)
+            await _add(
+                kb.factory, _draft("pending", "conv_a"), *_model_job("conv_new"), late
+            )
+
+        kb.eraser.meanwhile = meanwhile
+        assert await _reset(kb.factory, monkeypatch, all_drafts=False) == 0
+
+        drafts, items = await _state(kb.factory)
+        assert first not in items and items == {second}
+        kept = {"pending": "draft", "d_conv_b": "verified", "d_new": "verified"}
+        assert drafts == kept
+
+    async def test_all_drafts_keeps_what_a_kept_document_uses(
+        self, reset_eraser, monkeypatch, capsys
+    ):
+        """A document that a conversion not purged also names stays, and so does
+        its purged conversion."""
+        kb = reset_eraser
+        item_id = await _published(kb, "conv_a", "Redis Evictions Under Pressure")
+
+        async def meanwhile():
+            kb.eraser.meanwhile = None
+            late = _draft("d_new", "conv_new", item_id=item_id)
+            await _add(kb.factory, *_model_job("conv_new"), late)
+
+        kb.eraser.meanwhile = meanwhile
+        assert await _reset(kb.factory, monkeypatch, all_drafts=True) == 0
+
+        drafts, items = await _state(kb.factory)
+        assert (items, set(drafts)) == ({item_id}, {"d_conv_a", "d_new"})
+        assert "and 2 conversion_jobs rows" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("all_drafts", [False, True], ids=["default", "all-drafts"])
+    async def test_a_conversion_with_no_draft(
+        self, reset_eraser, monkeypatch, capsys, all_drafts
+    ):
+        """A failed conversion holds its analysis and no draft. ``--all-drafts``
+        purges and deletes it, and one that made no model call; the default reset
+        does neither. One written since the survey is kept and reported."""
+        kb = reset_eraser
+        await _published(kb, "conv_a", "Redis Evictions Under Pressure")
+        await _add(kb.factory, *_model_job("conv_failed"))
+        await _add(kb.factory, *_job("conv_plain", kind="document"))
+
+        async def meanwhile():
+            kb.eraser.meanwhile = None
+            await _add(kb.factory, *_model_job("conv_late"))
+
+        kb.eraser.meanwhile = meanwhile
+        capsys.readouterr()
+        assert await _reset(kb.factory, monkeypatch, all_drafts=all_drafts) == 0
+
+        assert (("conv_failed", ENT) in kb.eraser.owners) is all_drafts
+        assert ("conv_late", ENT) not in kb.eraser.owners
+        async with kb.factory() as session:
+            jobs = set((await session.execute(select(ConversionJobModel.id))).scalars())
+            files = (await session.execute(select(UploadedFileModel.file_id))).scalars()
+            assert set(files) == {f"file_{job}" for job in jobs}
+        kept = {"conv_late"} | (set() if all_drafts else {"conv_failed", "conv_plain"})
+        assert jobs == kept
+        out = capsys.readouterr().out
+        assert "conversion_jobs rows: 3" in out
+        assert ("deletes every one, failed conversions included" in out) is all_drafts
+        assert ("Kept 0 conversion_drafts rows" in out) is all_drafts
+        assert ("and 1 conversion_jobs rows" in out) is all_drafts
 
     async def test_a_refused_purge_deletes_nothing(self, reset_eraser, monkeypatch):
         kb = reset_eraser

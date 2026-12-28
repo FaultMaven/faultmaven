@@ -39,9 +39,7 @@ import pytest
 
 from faultmaven.bootstrap import kb_init
 from faultmaven.cli import reset_kb
-from faultmaven.modules.knowledge.domain.services.conversion_service import (
-    draft_retirement,
-)
+from faultmaven.modules.knowledge.domain.services import kb_reset
 
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("shipped_data_defaults")]
 
@@ -74,13 +72,6 @@ _KNOBS = (
 )
 
 
-class _FakeResult:
-    """Stands in for a DELETE result: the CLI reads ``.rowcount``."""
-
-    def __init__(self, rowcount):
-        self.rowcount = rowcount
-
-
 class _FakeSession:
     def __init__(self, rows):
         self._rows = rows
@@ -95,10 +86,6 @@ class _FakeSession:
     async def scalar(self, _stmt):
         return self._rows
 
-    async def execute(self, _stmt):
-        self.deletes += 1
-        return _FakeResult(self._rows)
-
     async def commit(self):
         return None
 
@@ -112,18 +99,14 @@ def stub_db(monkeypatch):
         from faultmaven.infrastructure.persistence import database
 
         monkeypatch.setattr(database, "get_db_session", lambda: session)
-        # The draft discard ahead of the DELETE (#2369) is not a DELETE, and
-        # neither is the key release after the draft step (#2387).
-        monkeypatch.setattr(
-            draft_retirement,
-            "discard_drafts_naming_any_item",
-            AsyncMock(return_value=([], [], 0)),
-        )
-        monkeypatch.setattr(
-            draft_retirement,
-            "release_case_keys_without_a_live_draft",
-            AsyncMock(return_value=0),
-        )
+        # What the wipe deletes is ``kb_reset``'s; here only whether it ran.
+        done = kb_reset.ResetCounts(items=rows, drafts=rows, conversions=rows)
+
+        async def wipe(*args, **kwargs):
+            session.deletes += 1
+            return done
+
+        monkeypatch.setattr(kb_reset, "delete_knowledge_base", wipe)
         return session
 
     return _stub

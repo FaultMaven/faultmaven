@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from faultmaven.exceptions import DatabaseUnavailable
 from faultmaven.modules.auth.contracts import DevUser
 from faultmaven.modules.knowledge.domain import global_authoring
 from faultmaven.modules.knowledge.domain.models.knowledge_item import (
@@ -439,7 +440,7 @@ def _service_over(factory):
     svc._db_session_factory = factory
     svc._vector_store = MagicMock()
     svc._tracer = MagicMock()
-    svc._share_repo = None
+    svc._share_repo = svc._trace_eraser = None
     return svc
 
 
@@ -473,6 +474,69 @@ class TestGetDocumentVisibleService:
             _mk_item("p-1", scope=KnowledgeScope.PERSONAL, owner_id="user-1"),
         )
         assert await svc.get_document("p-1") is not None
+
+
+_ONE = "/knowledge/documents/p-1"
+_BULK = "/knowledge/documents/bulk-"
+
+
+@pytest.mark.unit
+@pytest.mark.knowledge_base
+class TestADocumentThatCannotBeRead:
+    """A failed read is an error, never "Document not found" (#3566)."""
+
+    @pytest.mark.parametrize("error", [RuntimeError, DatabaseUnavailable])
+    @pytest.mark.parametrize("fails", ["first read", "visibility read"])
+    @pytest.mark.parametrize(
+        "method, path, body",
+        [
+            ("GET", _ONE, None),
+            ("GET", f"{_ONE}/snippet", None),
+            ("PUT", _ONE, {"title": "t"}),
+            ("DELETE", _ONE, None),
+            ("POST", f"{_BULK}update", {"document_ids": ["p-1"], "updates": {}}),
+            ("POST", f"{_BULK}delete", {"document_ids": ["p-1"]}),
+        ],
+    )
+    async def test_it_is_not_answered_as_absent(
+        self, db_factory, method, path, body, fails, error
+    ):
+        """Also when the write policy refused the caller and whether they may see
+        the document cannot be read. Nothing is written."""
+        from httpx import ASGITransport, AsyncClient
+
+        item = _mk_item("p-1", scope=KnowledgeScope.PERSONAL, owner_id="user-2")
+        await _seed(db_factory, item)
+        opened = []
+
+        def sessions():
+            opened.append(1)
+            if len(opened) > (fails != "first read" and method != "GET"):
+                raise error("postgres://user:secret@host/db")
+            return db_factory()
+
+        transport = ASGITransport(
+            app=_app(_service_over(sessions), _user()), raise_app_exceptions=False
+        )
+        async with AsyncClient(transport=transport, base_url="http://t") as client:
+            answer = await client.request(method, path, json=body)
+
+        assert answer.status_code in (500, 503)
+        assert "secret" not in answer.text and "not found" not in answer.text
+        async with db_factory() as session:
+            found = await DatabaseKnowledgeItemRepository(session).get_by_id("p-1")
+        assert found.title == "Runbook"
+
+    @pytest.mark.parametrize("method", ["GET", "PUT", "DELETE"])
+    async def test_an_absent_one_is_still_404(self, db_factory, method):
+        from httpx import ASGITransport, AsyncClient
+
+        transport = ASGITransport(app=_app(_service_over(db_factory), _user()))
+        async with AsyncClient(transport=transport, base_url="http://t") as client:
+            answer = await client.request(
+                method, _ONE, json={"title": "t"} if method == "PUT" else None
+            )
+        assert answer.status_code == 404
 
 
 # ===========================================================================

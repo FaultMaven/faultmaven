@@ -1173,8 +1173,9 @@ async def _repair_unserved_rows(
             "treating as a bulk-loss anomaly (e.g. the vector collection was wiped), "
             "not the crash recovery this pass handles. Re-embedding all of them on "
             "the boot path would reintroduce the on-pod embedding timeout. Rows left "
-            "unretrievable; recover by re-provisioning the KB (fm-reset-kb, or the "
-            "deployment wipe under multi), or raise KB_REPAIR_MAX_ROWS.",
+            "unretrievable; raise KB_REPAIR_MAX_ROWS, or re-provision the KB "
+            "(fm-reset-kb, which deletes authored runbooks and their text, or the "
+            "deployment wipe under multi).",
             len(unserved_rows),
             max_rows,
         )

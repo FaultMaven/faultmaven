@@ -151,6 +151,16 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.5.0",
+        level="MINOR",
+        title="A document that could not be read answers 500 or 503, not 404 (#3566).",
+        body=r"""`GET /knowledge/documents/{document_id}` and `/snippet` answer 500. `PUT` and
+`DELETE` answer 503 `DATABASE_UNAVAILABLE` when the database could not be reached
+or did not answer in time, else 500. Bulk update and bulk delete, which listed the
+document as not found, answer 500 with nothing changed. 404 means only absent or
+not visible. MINOR: clients treat a 404 of these routes as a failed request.""",
+    ),
+    ContractChange(
         version="19.4.0",
         level="MINOR",
         title=(

@@ -9,19 +9,22 @@ state introduced by an earlier ingestion bug.
 
 What it does
 ------------
-0. Purges the LLM traces of each conversion that made model calls and has a
-   draft it deletes or discards, before any row changes (#2575). If one cannot
-   be purged it stops with nothing written, as the delete routes do. The wipe
-   then acts only on what the purge covered: a runbook or draft written since,
-   from a conversion it did not purge, is kept and reported.
-1. Deletes every row from ``knowledge_items`` that it locks; a row written
-   while it runs (only a running API writes one) is kept and reported.
-2. Keeps ``conversion_drafts`` rows, discarding first the ones that
-   published a runbook it deletes (their text kept, #2369), so none stays
-   listed as verified naming nothing. ``--all-drafts`` deletes every draft
-   instead: upload, document and case drafts alike. On either path it then
-   releases each case key held by a conversion job with no live draft left,
-   so that case can be converted again (#2387).
+0. Purges the LLM traces of each conversion that made model calls and that it
+   may delete, before any row changes (#2575). If one cannot be purged, nothing
+   is written. With a trace backend configured, one not purged is kept, written
+   before the reset or since, with a runbook published from it meanwhile.
+1. Deletes every other row from ``knowledge_items`` that it locks, and with
+   each, as a document's delete does (#3566): the drafts that published it,
+   text included, the conversions nothing else uses, with their source files'
+   rows, and its team shares. A runbook first written after that is kept, and
+   reported if written before the run counts what is left: on SQLite, a write
+   that waited for the reset is not. Each authored runbook's delete is recorded
+   in the same transaction: if one cannot be, nothing is deleted.
+2. Keeps every other conversion and draft. ``--all-drafts`` deletes every
+   conversion instead (upload, document and case ones, and failed ones, which
+   have no draft), with its drafts, its source file's row and its shares. On
+   either path it then releases each case key held by a conversion job with no
+   live draft left, so that case can be converted again (#2387).
 3. Removes ChromaDB collections backing global/team/personal KB so
    they're recreated empty on next API start.
 4. Optionally invokes the bootstrap directly (``--rebuild``) for
@@ -95,17 +98,23 @@ is refused with it too.
 Exit codes
 ----------
 | 0 | the run did what it said |
-| 1 | refused; **nothing was written** |
+| 1 | refused, or a delete's record could not be written; **nothing was
+      written** (LLM traces purged before that stay purged) |
 | 2 | wiped, then ``--rebuild`` ingested with failures or not at all — once
       the cause is fixed, an API start rebuilds the KB |
 | 3 | wiped the SQL rows, could NOT remove the vector store: the KB is
-      DIVERGED and needs a human before the API goes back up |
+      DIVERGED and needs a human before the API goes back up. With the cause
+      fixed, running the command again removes it |
 
 3 exists because the contract had no code for "the destructive half ran and
 the recoverable half did not", and the one path that reaches it printed a
 DIVERGE warning and then exited 0 — which the documented runbook
 (``fm-reset-kb --yes && kubectl … scale --replicas=1``) walks straight past.
 It is not 2: there the wipe succeeded and an API start fixes it.
+
+A run stopped after the rows were deleted and before the vector store's removal
+is finished by running it again. One stopped during the removal can leave a
+directory without ``chroma.sqlite3``, which it refuses (1): remove it by hand.
 
 ``--dry-run`` writes nothing and therefore always exits **0**, even when it
 prints the refusal a real run would give — the exit code reports what happened,
@@ -129,7 +138,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from sqlalchemy import delete, func, select, true
+from sqlalchemy import func, select
 
 from faultmaven.bootstrap.data_init import (
     UnusableDataDirError,
@@ -369,17 +378,14 @@ async def reset_kb(
     from faultmaven.infrastructure.persistence.database import get_db_session
     from faultmaven.infrastructure.persistence.models import (
         ConversionDraftModel,
+        ConversionJobModel,
         KnowledgeItemModel,
     )
-    from faultmaven.modules.knowledge.domain.services.conversion_service.draft_retirement import (  # noqa: E501
-        discard_drafts_naming_any_item,
-        release_case_keys_without_a_live_draft,
-    )
+    from faultmaven.modules.knowledge.domain.services import kb_reset
     from faultmaven.modules.knowledge.domain.trace_purge import (
         TracePurge,
         conversions_with_drafts,
-        drafts_purged_or_untraced,
-        items_purged_or_untraced,
+        conversions_with_model_calls,
     )
     from faultmaven.providers.tenancy.factory import (
         BUILTIN_MULTI,
@@ -454,7 +460,9 @@ async def reset_kb(
         _print_refusal(unusable, refusal)
         return 1
 
+    from faultmaven.container.providers.infrastructure import create_deletion_records
     from faultmaven.container.providers.services import llm_trace_eraser
+    from faultmaven.infrastructure.deletion_records.base import DeletionRecordsError
 
     # ``run_with_container`` configured the trace backend before this ran.
     purge = TracePurge(llm_trace_eraser(settings))
@@ -464,24 +472,23 @@ async def reset_kb(
     async with get_db_session() as session:
         ki_count = await _count_rows(session, KnowledgeItemModel)
         draft_count = await _count_rows(session, ConversionDraftModel)
-        # What the routes would purge for the same rows: every draft's
-        # conversion with ``--all-drafts``, else those naming an item.
-        owners = (
-            await conversions_with_drafts(
-                session,
-                (
-                    true()
-                    if all_drafts
-                    else ConversionDraftModel.knowledge_item_id.is_not(None)
-                ),
-            )
-            if purge.eraser is not None
-            else []
-        )
+        job_count = await _count_rows(session, ConversionJobModel)
+        # As the document delete purges; every conversion with ``--all-drafts``.
+        if purge.eraser is None:
+            owners = []
+        elif all_drafts:
+            owners = await conversions_with_model_calls(session)
+        else:
+            naming = ConversionDraftModel.knowledge_item_id.is_not(None)
+            owners = await conversions_with_drafts(session, naming)
 
         print("Current state:")
         print(f"  knowledge_items rows: {ki_count}")
         print(f"  conversion_drafts rows: {draft_count}")
+        print(f"  conversion_jobs rows: {job_count}")
+        if all_drafts:
+            print("    --all-drafts deletes every one, failed conversions included,")
+            print("    with its drafts and its source file's row")
         if remote_knob:
             # Naming the local path here would invite exactly the mistake this
             # refuses: it is not the store, and printing it beside "ChromaDB"
@@ -521,80 +528,53 @@ async def reset_kb(
     if owners:
         print(f"Purged the LLM traces of {len(owners)} conversions.")
 
+    # SQL wipe, in one transaction (what ``purged`` does: ``delete_knowledge_base``).
     async with get_db_session() as session:
-        # SQL wipe. Report the DELETEs' own rowcounts rather than the counts
-        # read above, so the numbers printed are what the database actually did.
-        # The drafts that published these runbooks are discarded first: their
-        # key to the item is ON DELETE SET NULL, so after the DELETE each would
-        # stay listed as verified, naming nothing (#2369). Only the items the
-        # discard locked are deleted: the drafts of one written since were not
-        # discarded.
-        #
-        # The released-key count is the keys the discard releases plus the
-        # helper's rowcount after the draft step, both written in this
-        # transaction, so a key another session takes or frees meanwhile is
-        # never counted as this reset's.
-        #
-        # Only what the purge covered (#2575): an item or draft written since
-        # the survey, from a conversion whose traces were not purged, is kept.
-        # With no trace backend there was nothing to purge.
-        items = drafts = None
-        if purge.eraser is not None:
-            items = items_purged_or_untraced(purge.erased)
-            drafts = drafts_purged_or_untraced(purge.erased)
-        locked, discarded, released_keys = await discard_drafts_naming_any_item(
-            session, items
-        )
-        deleted_items = (
-            await session.execute(
-                delete(KnowledgeItemModel).where(KnowledgeItemModel.item_id.in_(locked))
+        try:
+            done = await kb_reset.delete_knowledge_base(
+                session,
+                create_deletion_records(settings),
+                purged=purge.erased if purge.eraser is not None else None,
+                all_drafts=all_drafts,
+                counts={"vector_store_kept": 1} if keep_chroma else {},
             )
-        ).rowcount
-        kept_items = await _count_rows(session, KnowledgeItemModel)
-        # Drafts carry no mark of being bootstrap-generated, so by default
-        # every row is KEPT. ``--all-drafts`` deletes every row the purge
-        # covered (every row, with no trace backend).
-        deleted_drafts = (
-            (
-                await session.execute(
-                    delete(ConversionDraftModel).where(
-                        true() if drafts is None else drafts
-                    )
-                )
-            ).rowcount
-            if all_drafts
-            else None
-        )
-        kept_drafts = (
-            await _count_rows(session, ConversionDraftModel) if all_drafts else 0
-        )
-        # After the draft step on either path, so a key whose drafts this run
-        # or an earlier one deleted is released (#2387).
-        released_keys += await release_case_keys_without_a_live_draft(session)
+        except DeletionRecordsError as exc:
+            await session.rollback()
+            print(
+                "ERROR: the KB was not reset.\n\n"
+                "    The record of a document's delete could not be written: "
+                f"{exception_log_name(exc.__cause__ or exc)}\n\n"
+                "    Nothing was written. LLM traces already purged stay purged."
+            )
+            return 1
         await session.commit()
     # Printed after the commit, so a reset that rolled back reports no deletion
     # and no release.
-    print(f"Deleted {deleted_items} knowledge_items rows.")
+    print(f"Deleted {done.items} knowledge_items rows.")
     if all_drafts:
-        print(f"Deleted {deleted_drafts} conversion_drafts rows (--all-drafts).")
+        print(f"Deleted {done.drafts} conversion_drafts rows (--all-drafts).")
+        print(f"Deleted {done.conversions} conversion_jobs rows (--all-drafts).")
     else:
         print(
-            f"Kept conversion_drafts rows, discarding the {len(discarded)} "
-            "that published a deleted runbook (use --all-drafts to delete "
-            "every draft)."
+            f"Deleted the {done.drafts} conversion_drafts rows that published them "
+            f"and the {done.conversions} conversion_jobs rows nothing else uses "
+            "(use --all-drafts to delete every conversion and draft)."
         )
-    print(f"Released {released_keys} case conversion keys held with no live draft.")
-    if kept_items:
+    print(
+        f"Released {done.released_keys} case conversion keys held with no live draft."
+    )
+    if done.kept_items:
         print(
-            f"Kept {kept_items} knowledge_items rows written while the reset ran, "
+            f"Kept {done.kept_items} knowledge_items rows written while the reset ran, "
             "so the API is still up: stop it first. If the vector store is "
             "removed below, the API's startup repair re-indexes them."
         )
-    if kept_drafts:
+    if done.kept_conversions:
         print(
-            f"Kept {kept_drafts} conversion_drafts rows written while the reset "
-            "ran, whose LLM traces it did not purge: stop the API, then run it "
-            "again."
+            f"Kept {done.kept_drafts} conversion_drafts rows and "
+            f"{done.kept_conversions} conversion_jobs rows: their LLM traces were not "
+            "purged, a runbook that was kept uses them, or the API wrote them while "
+            "the reset ran. Stop the API, then run it again."
         )
 
     # ChromaDB wipe
@@ -628,7 +608,8 @@ async def reset_kb(
             print("    knowledge_items rows were deleted but NO vector collections")
             print("    were removed, so SQL and the vector store now DIVERGE —")
             print("    searches can still return chunks whose rows no longer exist.")
-            print("    Remove that directory by hand, then restart the API so the")
+            print("    Fix the cause and run this command again, or remove that")
+            print("    directory by hand. Then restart the API so the")
             print("    bootstrap re-ingests the pack. (A symlinked persist")
             print("    directory is the common cause: rmtree refuses symlinks.)")
             print()
@@ -704,9 +685,10 @@ def main() -> None:
         "--all-drafts",
         action="store_true",
         help=(
-            "Delete every conversion_drafts row: upload, document and case "
-            "drafts (default: keep them). Either way, the reset releases the "
-            "case keys left without a live draft."
+            "Delete every conversion, failed ones included, with its drafts and "
+            "its source file's row: upload, document and case ones (default: only "
+            "those of the runbooks deleted that nothing else uses). Either way, "
+            "the reset releases the case keys left without a live draft."
         ),
     )
     parser.add_argument(

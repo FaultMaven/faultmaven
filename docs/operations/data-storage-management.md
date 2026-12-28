@@ -169,11 +169,11 @@ warnings after restart. Full build + delivery detail: [`kb-pack-architecture.md`
 fm-reset-kb --dry-run             # See counts; no changes
 fm-reset-kb --yes                 # Wipe; bootstrap reruns on API restart
 fm-reset-kb --yes --rebuild       # Wipe + immediate in-process rebuild
-fm-reset-kb --yes --all-drafts    # Also delete every draft (upload, document, case)
+fm-reset-kb --yes --all-drafts    # Also delete every conversion, failed ones included, with its drafts
 fm-reset-kb --yes --keep-chroma   # Wipe SQL only; keep ChromaDB collections
 ```
 
-Defaults are conservative — `conversion_drafts` is preserved unless `--all-drafts` is passed. A draft that published a deleted runbook is discarded, its text kept, so it leaves the Drafts list (#2369). `--all-drafts` deletes every draft instead (upload, document and case drafts alike; for an authored runbook whose item the reset deletes, its draft holds the last copy of its text). On either path the reset then releases each case key held by a conversion job with no live draft left, so that case can be converted again (#2387). Only the items the reset locked are deleted; one a running API writes meanwhile is kept and reported.
+A runbook is deleted as its own delete does it ([case-deletion.md](./case-deletion.md#the-delete-of-an-authored-document-3566)): with it go the drafts that published it, text included, the conversions that nothing else uses, their source files' rows and its team shares, and each authored runbook's delete is recorded. Every other conversion and draft is kept: a pending draft keeps its conversion, whatever else that published. `--all-drafts` deletes **every** conversion instead, not only drafts: upload, document and case ones, and failed ones, which have no draft, each with its drafts, its source upload row and its shares. The state the command prints first, on a dry run too, gives the number of conversions (`conversion_jobs rows`). The reset keeps no draft of a deleted runbook, so back the database up first if you may need its text. On either path the reset then releases each case key held by a conversion job with no live draft left, so that case can be converted again (#2387). A runbook or conversion that a running API first writes once the reset has its locks is kept. With a trace backend configured, so is a conversion whose model-call traces the reset did not purge, written before the reset or since, with a runbook published from it meanwhile. The command reports the runbooks, and with `--all-drafts` the conversions and drafts, that are there when it counts what is left. On SQLite the reset holds the one writer lock until it commits, so a write that waited for it comes after that count and is not reported.
 
 `fm-reset-kb` is a console entrypoint shipped with the installed package (`faultmaven/cli/reset_kb.py`), so it is available both in a local checkout (after `pip install -e .`) and inside the API pod.
 
@@ -218,14 +218,21 @@ server that the settings name and that cannot be used, `SKIP_SERVICE_CHECKS=true
 settings that contradict `DEPLOYMENT_MODE`, and, when no ChromaDB server is named,
 a blank `CHROMADB_KB_PERSIST_DIR` or `CHROMADB_EVIDENCE_PERSIST_DIR`.
 
-**Exit codes:** `0` did what it said · `1` refused, nothing written · `2` wiped,
+**Exit codes:** `0` did what it said · `1` refused, or a delete's record could not be
+written; nothing written, though LLM traces already purged stay purged · `2` wiped,
 then `--rebuild` ingested with failures or not at all: once the cause is fixed,
 an API start rebuilds the KB · `3` wiped the SQL rows but could **not** remove
 the vector store — the KB is diverged and needs a human before the API goes back
-up. A runbook chaining `fm-reset-kb --yes && kubectl …
+up; once the cause is fixed, running it again removes the store. A runbook
+chaining `fm-reset-kb --yes && kubectl …
 scale --replicas=1` stops on 3, which is the point of it having a code at all.
 `--dry-run` writes nothing and always exits 0, even when it prints the refusal a
 real run would give.
+
+A run that was stopped after the rows were deleted and before it began to remove the
+vector store is finished by running it again: it finds no rows, removes the directory
+and exits 0. One stopped during the removal can leave a directory without
+`chroma.sqlite3`, which it refuses: remove that directory by hand.
 
 Before this, the path was re-derived from the project root while the server
 opened `CHROMADB_KB_PERSIST_DIR`, *and* the startup bootstrap created an empty
@@ -302,7 +309,7 @@ built-in is **unpublished**: its row is kept and flagged, and the next bootstrap
 reconcile removes its vectors. To retire a built-in for good, remove it from the
 pack (the bootstrap then prunes the row).
 
-For bulk removal, `fm-reset-kb --yes` (without `--rebuild`) wipes the full KB state; the next API restart re-ingests the KB pack and nothing else (no startup step reads `data/knowledge/`). A runbook authored through the Dashboard exists only as database rows, so the wipe removes its `knowledge_items` row and vectors along with the built-ins. It keeps the `conversion_drafts` rows (and so the draft text) unless `--all-drafts` is passed; back up `data/faultmaven.db` first (see [Backup Strategy](#backup-strategy)).
+For bulk removal, `fm-reset-kb --yes` (without `--rebuild`) wipes the full KB state; the next API restart re-ingests the KB pack and nothing else (no startup step reads `data/knowledge/`). A runbook authored through the Dashboard exists only as database rows, so the wipe removes it and the drafts that published it, along with the built-ins; back up `data/faultmaven.db` first (see [Backup Strategy](#backup-strategy)).
 
 ---
 

@@ -6,11 +6,11 @@ A published draft keeps its row: ``verified``, naming its item through
 ``list_all_drafts`` went on listing a verified draft that named nothing. Both
 now retire it in their own transaction, before their ``DELETE`` runs, with the
 item rows locked, and a case job's live key is released once its last live draft
-goes. The reset discards it, its text kept; a document's delete deletes it, with
-its conversion once nothing else uses that (#3566; a delete that stops is
+goes. Both delete it, text included, with its conversion once nothing else uses
+that (#3566; a delete that stops, and what a reset leaves and records, are
 ``test_document_delete_order_3566.py``'s).
 
-``fm-reset-kb --all-drafts`` deletes the drafts instead. On either path the
+``fm-reset-kb --all-drafts`` deletes every conversion instead. On either path the
 reset then releases the live key of each case job left with no live draft, so a
 case whose pending draft this reset or an earlier one deleted converts again
 through ``convert_from_case`` (#2387). The count it prints is the keys it
@@ -58,6 +58,7 @@ from faultmaven.modules.knowledge.domain.models.conversion import (
     ConversionStatus,
     SourceFileInfo,
 )
+from faultmaven.modules.knowledge.domain.services import kb_reset
 from faultmaven.modules.knowledge.domain.services.conversion_service import (
     draft_retirement,
     runbook_scan,
@@ -229,8 +230,10 @@ async def _convert(
 
 
 async def _key_of(factory, job_id: str):
+    """The key the job holds; ``None`` too when the job is gone."""
     async with factory() as session:
-        return (await session.get(ConversionJobModel, job_id)).live_case_id
+        job = await session.get(ConversionJobModel, job_id)
+        return job and job.live_case_id
 
 
 async def _reset(factory, monkeypatch, *, all_drafts: bool, dry_run=False) -> int:
@@ -346,18 +349,19 @@ async def test_the_key_release_counts_discards_not_yet_flushed(session_factory):
     assert (await _draft_and_key(session_factory, "a"))[1] is None
 
 
-async def test_a_kb_reset_discards_the_drafts_of_what_it_deletes(
+async def test_a_kb_reset_deletes_the_drafts_of_what_it_deletes(
     session_factory, monkeypatch, capsys
 ):
-    """``fm-reset-kb`` deletes every item and by default keeps the drafts: the
-    ones that published those items are discarded first. One the scan already
-    discarded, which still names its item, is not counted again."""
+    """``fm-reset-kb`` deletes every item and the drafts that name one, one the
+    scan already discarded included, with their conversions and sources. A draft
+    discarded earlier that names nothing keeps no conversion."""
     knowledge = _knowledge(session_factory)
-    item_id, case_draft = await _publish(session_factory, knowledge, "case")
-    _, upload_draft = await _publish(session_factory, knowledge, "upload")
+    item_id, _ = await _publish(session_factory, knowledge, "case")
+    await _publish(session_factory, knowledge, "upload")
     await _add(
         session_factory,
         _draft("old", "conv_2369", item_id=item_id, status="discarded"),
+        _draft("older", "conv_2369", status="discarded"),
     )
     monkeypatch.setattr(database, "get_db_session", session_factory)
 
@@ -366,13 +370,12 @@ async def test_a_kb_reset_discards_the_drafts_of_what_it_deletes(
     )
 
     assert code == 0
-    assert await _drafts(session_factory) == []
-    for draft_id in (case_draft, upload_draft):
-        draft, key = await _draft_and_key(session_factory, draft_id)
-        assert (draft.status, draft.knowledge_item_id, key) == ("discarded", None, None)
+    assert await _rows(session_factory) == NOTHING
     out = capsys.readouterr().out
-    assert "discarding the 2 that published" in out
-    # The case job's key, released by the discard ahead of the DELETE.
+    assert "Deleted 2 knowledge_items rows." in out
+    assert "Deleted the 4 conversion_drafts rows" in out
+    assert "the 2 conversion_jobs rows nothing else uses" in out
+    # The case job's key, which went with the job.
     assert "Released 1 case conversion keys held with no live draft." in out
 
 
@@ -463,16 +466,14 @@ async def test_a_default_reset_releases_the_dead_keys_and_keeps_the_live_one(
         _draft("gone", "conv_discarded", status="discarded"),
         *_job("conv_document", kind="document"),
     )
-    release = draft_retirement.release_case_keys_without_a_live_draft
+    release = kb_reset.release_case_keys_without_a_live_draft
     matched: list[int] = []
 
     async def record(session):
         matched.append(await release(session))
         return matched[-1]
 
-    monkeypatch.setattr(
-        draft_retirement, "release_case_keys_without_a_live_draft", record
-    )
+    monkeypatch.setattr(kb_reset, "release_case_keys_without_a_live_draft", record)
 
     assert await _reset(session_factory, monkeypatch, all_drafts=False) == 0
 
@@ -659,23 +660,20 @@ async def own_pg():
 async def test_a_runbook_published_during_a_kb_reset_is_kept_whole(
     own_pg, monkeypatch, capsys
 ):
-    """An upload lands between the reset's discard and its ``DELETE``. The
+    """An upload lands between the reset's locks and its ``DELETE``. The
     reset deletes only the items it locked, so the new runbook and its draft
     stand together; a ``DELETE`` of every row would have left that draft
     verified, naming nothing."""
     knowledge = _knowledge(own_pg)
     _, before = await _publish(own_pg, knowledge, "upload")
-    discard = draft_retirement.discard_drafts_naming_any_item
+    hangs_on = kb_reset.delete_what_hangs_on
     landed: dict[str, str] = {}
 
-    async def discard_then_upload(session, items=None):
-        retired = await discard(session, items)
+    async def upload_then_delete(session, document_id):
         landed["item"], landed["draft"] = await _publish(own_pg, knowledge, "upload")
-        return retired
+        return await hangs_on(session, document_id)
 
-    monkeypatch.setattr(
-        draft_retirement, "discard_drafts_naming_any_item", discard_then_upload
-    )
+    monkeypatch.setattr(kb_reset, "delete_what_hangs_on", upload_then_delete)
     monkeypatch.setattr(database, "get_db_session", own_pg)
 
     code = await reset_kb.reset_kb(
@@ -683,8 +681,8 @@ async def test_a_runbook_published_during_a_kb_reset_is_kept_whole(
     )
 
     assert code == 0
-    draft, _ = await _draft_and_key(own_pg, before)
-    assert (draft.status, draft.knowledge_item_id) == ("discarded", None)
+    async with own_pg() as session:
+        assert await session.get(ConversionDraftModel, before) is None
     draft, _ = await _draft_and_key(own_pg, landed["draft"])
     assert (draft.status, draft.knowledge_item_id) == ("verified", landed["item"])
     assert "Kept 1 knowledge_items rows written while" in capsys.readouterr().out
@@ -711,16 +709,14 @@ async def _reset_while_a_case_converts(
     if orphan:
         await _open_case(factory)
         orphaned = await _orphan_a_key(factory)
-    discard = draft_retirement.discard_drafts_naming_any_item
+    wipe = kb_reset.delete_knowledge_base
     landed: list[str] = []
 
-    async def convert_then_discard(session, items=None):
+    async def convert_then_wipe(*args, **kwargs):
         landed.append((await _convert(factory, "case-concurrent")).conversion_id)
-        return await discard(session, items)
+        return await wipe(*args, **kwargs)
 
-    monkeypatch.setattr(
-        draft_retirement, "discard_drafts_naming_any_item", convert_then_discard
-    )
+    monkeypatch.setattr(kb_reset, "delete_knowledge_base", convert_then_wipe)
     capsys.readouterr()
 
     assert await _reset(factory, monkeypatch, all_drafts=all_drafts) == 0

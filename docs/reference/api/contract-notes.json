@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.4.0",
+  "contractVersion": "19.5.0",
   "entries": [
+    {
+      "body": "`GET /knowledge/documents/{document_id}` and `/snippet` answer 500. `PUT` and\n`DELETE` answer 503 `DATABASE_UNAVAILABLE` when the database could not be reached\nor did not answer in time, else 500. Bulk update and bulk delete, which listed the\ndocument as not found, answer 500 with nothing changed. 404 means only absent or\nnot visible. MINOR: clients treat a 404 of these routes as a failed request.",
+      "level": "MINOR",
+      "title": "A document that could not be read answers 500 or 503, not 404 (#3566).",
+      "version": "19.5.0"
+    },
     {
       "body": "For a document that is not a shipped runbook, as 19.3.0 for a case:\n* 202, with no body: the document is marked as being deleted. It is gone already, or\n  the server finishes the delete later; no read or search returns it meanwhile.\n* 503, with `Retry-After`: the record a delete starts with could not be stored.\n  Nothing was cleared.\n* 500 with that code: whether it was marked is not known. A retry is safe.\n* The delete also removes the drafts the document was published from, which it kept,\n  and it answers 202, not 204, when its search index cannot be cleared.\n* `finishing_count` is how many of `deleted_count` the server may still finish.\n\nMINOR because the one client that deletes documents, the dashboard, survives it: it\ntakes any 2xx as deleted and reads no body.",
       "level": "MINOR",
