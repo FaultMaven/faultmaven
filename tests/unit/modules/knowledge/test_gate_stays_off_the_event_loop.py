@@ -379,8 +379,9 @@ def test_the_async_forms_exist_and_are_coroutines():
 # --------------------------------------------------------------------------
 
 
-#: How long a stalled loop, or a worker that never answers, takes to fail the
-#: test below. A run that works waits for neither.
+#: How long a stalled loop takes to fail the test below, and each of the gate's
+#: three wall-clock limits in it, which end a worker that never answers. A run
+#: that works waits for none of them.
 _HANG_SECONDS = 60
 
 
@@ -388,9 +389,10 @@ _HANG_SECONDS = 60
 async def test_the_gate_does_not_stall_the_event_loop(monkeypatch):
     """The loop runs while the gate's worker cannot: the worker is stopped as
     it starts, before the gate has written its request, and only turns of this
-    loop let it go on. The gate's own time limits, which a busy machine can
-    pass, are out of the way. On a loop that stands still, a timer ends the
-    worker, so the test fails and does not hang. A gate that checks in this
+    loop let it go on. The gate's wall-clock limits on the worker, which a busy
+    machine can pass, are raised out of the way. If the loop stands still while
+    the worker is stopped, a timer ends the worker, so the test fails and does
+    not hang. A stall after that is not seen here. A gate that checks in this
     process starts no worker, and records no turn."""
     from faultmaven.modules.knowledge.domain.services import runbook_gate
 
