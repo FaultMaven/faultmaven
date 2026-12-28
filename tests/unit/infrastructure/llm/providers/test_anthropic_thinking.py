@@ -543,7 +543,6 @@ class TestRegistryWiring:
         llm.anthropic_thinking_budget_tokens = 2048
         llm.request_timeout = 30
         llm.provider_timeout_overrides = {}
-        llm.max_retries = 3
         settings = MagicMock()
         settings.llm = llm
 
@@ -569,7 +568,6 @@ class TestRegistryWiring:
         llm.gemini_base_url = "https://generativelanguage.googleapis.com/v1beta"
         llm.request_timeout = 30
         llm.provider_timeout_overrides = {}
-        llm.max_retries = 3
         settings = MagicMock()
         settings.llm = llm
 

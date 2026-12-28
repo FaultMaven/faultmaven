@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Guard: .env.example must stay in sync with settings.py defaults.
+"""Guard: .env.example must stay in sync with settings.py defaults, and the
+documents must name only settings, each of which the code reads.
 
 Standalone config contract (agreed design):
   - settings.py Field(default=...) is the RUNTIME source of truth.
@@ -20,11 +21,24 @@ Scope (what is value-checked):
   - Variables in .env.example that are NOT settings fields must be in ALLOWLIST
     (e.g. compose-only knobs); otherwise they're flagged as unknown (typo guard).
 
+The documents (#3583): the Markdown files DOCUMENT_GLOBS lists, outside any
+archive/ or working/ directory. Only names are checked, not values. A name is read from
+  - a fenced sample: ``NAME=``, and ``NAME:`` at the start of a line of a YAML
+    one. Names with an underscore only: PORT= is not told from a shell variable;
+  - a settings table (its first header cell says variable, setting, flag or
+    env): each backticked upper-case name in the first column.
+Each must be a settings field, or in ALLOWLIST or DOCUMENT_ALLOWLIST.
+
+Every settings field must have a reader in faultmaven/ or scripts/ (#3583,
+``unread_fields``). It cannot see that a read name belongs to another object
+(``item.embedding_model``), nor that a reader does nothing with the value.
+
 Usage:  python scripts/check_env_example_sync.py        # exit 1 on drift
 """
 
 from __future__ import annotations
 
+import ast
 import enum
 import inspect
 import re
@@ -86,23 +100,65 @@ ALLOWLIST = {
     "PROTECTION_TRUSTED_PROXIES",
 }
 
+# Names a document's sample or settings table may show that are neither a
+# settings field nor in ALLOWLIST, by what reads them.
+DOCUMENT_NAMES = {
+    "config/presets.py": "CONFIG_PRESET",
+    "infrastructure/shims/metrics.py": "ENABLE_METRICS",
+    "tests/wallclock/calibration.py": "FM_BENCHMARK_ABSOLUTE",
+    "tests/network_guard.py": "FM_TEST_ALLOW_LIVE_NETWORK",
+    "pyproject.toml, [tool.coverage.run]": "FM_COVERAGE_CONCURRENCY",
+    "scripts/refactor/": "POISON_KIND POISON_TARGET TRAIN_BASE TRAIN_MODULE_MAP",
+    "Ollama": "OLLAMA_HOST",
+    "the PostgreSQL images": "OPENSSL_FIPS POSTGRES_DB POSTGRES_PASSWORD POSTGRES_USER",
+    "faultmaven-dashboard": "VITE_API_URL",
+    "the sample that sets it, a shell variable": "BACKUP_DIR OWNER_DSN",
+    "the setting a guide tells its reader to add": "MY_TOOL_API_KEY "
+    "MY_TOOL_ENDPOINT MY_TOOL_TIMEOUT TOGETHER_API_KEY",
+}
+DOCUMENT_ALLOWLIST = set(" ".join(DOCUMENT_NAMES.values()).split())
+
+DOCUMENT_GLOBS = ("*.md", "docs/**/*.md", ".claude/rules/*.md", "faultmaven/**/*.md")
+
+# Not checked. The owner's ruling on #1335 (2026-11-16) corrects the monitoring
+# runbook's procedures only; whether the dead settings go from these two is the
+# owner's to answer (#3583). An entry whose file names none fails the check.
+EXCEPTED_DOCUMENTS = (
+    "docs/operations/monitoring/configuration.md",
+    "docs/operations/monitoring/implementation-guide.md",
+)
+
+_NAME = r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+"
+FENCE_RE = re.compile(r"[\s>]*(`{3,}|~{3,})\s*(\S*)")
+SAMPLE_RE = re.compile(rf"(?<![\w$*./?&{{-])({_NAME})=(?!=)")
+YAML_RE = re.compile(rf"\s*(?:#\s*)?({_NAME}):(?:\s|$)")
+TABLE_RULE_RE = re.compile(r"[\s>]*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?)?\s*")
+SETTINGS_HEADER_RE = re.compile(r"\b(?:variable|setting|flag|env)s?\b", re.I)
+CELL_NAME_RE = re.compile(r"`([A-Z][A-Z0-9_]+)(?:=[^`]*)?`")
+
 # Capture optional leading "#": commented lines document the DEFAULT (checked
 # against settings.py); active lines are user overrides/placeholders (not checked).
 ASSIGN_RE = re.compile(r"^\s*(#\s*)?([A-Z][A-Z0-9_]+)\s*=\s*(.*?)\s*$")
 
 
+def settings_classes() -> list[type[BaseSettings]]:
+    return [
+        obj
+        for obj in vars(settings_module).values()
+        if inspect.isclass(obj)
+        and issubclass(obj, BaseSettings)
+        and obj is not BaseSettings
+    ]
+
+
 def collect_settings_defaults() -> dict[str, dict]:
     """env-name -> {default, is_secret, is_complex, has_factory}."""
     out: dict[str, dict] = {}
-    for _, obj in vars(settings_module).items():
-        if not (inspect.isclass(obj) and issubclass(obj, BaseSettings)):
-            continue
-        if obj is BaseSettings:
-            continue
+    for obj in settings_classes():
         for fname, field in obj.model_fields.items():
             env = field.validation_alias
             if not isinstance(env, str):
-                env = fname.upper()
+                env = (obj.model_config.get("env_prefix", "") + fname).upper()
             is_secret = "SecretStr" in str(field.annotation)
             has_factory = field.default_factory is not None
             default = None if has_factory else field.default
@@ -228,7 +284,114 @@ def run_checks(
     return errors, checked, defaults_shown, skipped
 
 
+def names_in_document(text: str) -> list[tuple[int, str]]:
+    """Return [(lineno, NAME)] for each name a sample or a settings table shows."""
+    found: list[tuple[int, str]] = []
+    fence, info, first_cell, in_settings_table = "", "", "", False
+    for lineno, line in enumerate(text.splitlines(), 1):
+        mark = FENCE_RE.match(line)
+        names: list[str] = []
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2]:
+                fence = ""
+                continue
+            names = SAMPLE_RE.findall(line)
+            if info in ("yaml", "yml"):
+                names += YAML_RE.findall(line)
+        elif mark:
+            fence, info, in_settings_table = mark[1], mark[2].lower(), False
+        elif TABLE_RULE_RE.fullmatch(line):
+            in_settings_table = bool(SETTINGS_HEADER_RE.search(first_cell))
+        else:
+            first_cell = line.strip(" >").removeprefix("|").split("|")[0]
+            in_settings_table = in_settings_table and "|" in line
+            if in_settings_table:
+                names = CELL_NAME_RE.findall(first_cell)
+        found.extend((lineno, name) for name in names)
+    return found
+
+
+def check_documents(
+    root: Path = ROOT, excepted: tuple[str, ...] = EXCEPTED_DOCUMENTS
+) -> tuple[list[str], int]:
+    """Return (errors, names seen) for the documents under ``root``."""
+    known = {*collect_settings_defaults(), *ALLOWLIST, *DOCUMENT_ALLOWLIST}
+    errors: list[str] = []
+    seen: set[str] = set()
+    still_needed: set[str] = set()
+    for path in sorted({p for glob in DOCUMENT_GLOBS for p in root.glob(glob)}):
+        relative = path.relative_to(root)
+        if {"archive", "working", "CHANGELOG.md"} & set(relative.parts):
+            continue
+        for lineno, name in names_in_document(path.read_text(encoding="utf-8")):
+            seen.add(name)
+            if name in known:
+                continue
+            if relative.as_posix() in excepted:
+                still_needed.add(relative.as_posix())
+            else:
+                errors.append(f"{relative}:{lineno}: {name} is not a setting")
+    errors.extend(
+        f"{name} names no unknown setting: remove it from EXCEPTED_DOCUMENTS"
+        for name in excepted
+        if name not in still_needed
+    )
+    return errors, len(seen)
+
+
+def _collect_reads(tree: ast.AST, own_module: bool, names: set, built: set) -> None:
+    """Add to ``names`` what a module may read from a settings object, and to
+    ``built`` a pattern for each name it builds: ``getattr(llm, f"{role}_model")``."""
+    keys = {
+        id(k) for n in ast.walk(tree) if isinstance(n, ast.Dict) for k in n.keys if k
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+            # Another class's ``self.name`` is that class's own attribute.
+            if own_module or getattr(node.value, "id", "") != "self":
+                names.add(node.attr)
+        elif own_module:
+            continue  # a validator names its field in a string
+        elif isinstance(node, ast.Constant) and id(node) not in keys:
+            names.add(node.value)
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "getattr":
+            if isinstance(node.args[1], ast.JoinedStr):
+                text = ast.unparse(node.args[1])[2:-1]
+                built.add(re.sub(r"\{.*?\}", ".+", text))
+
+
+def unread_fields() -> list[str]:
+    """Return the settings fields nothing in faultmaven/ or scripts/ reads."""
+    names: set = set()
+    built: set[str] = set()
+    for folder in ("faultmaven", "scripts"):
+        for path in (ROOT / folder).rglob("*.py"):
+            own_module = path.samefile(settings_module.__file__)
+            _collect_reads(ast.parse(path.read_bytes()), own_module, names, built)
+    return [
+        f"{cls.__name__}.{field}"
+        for cls in settings_classes()
+        for field in cls.model_fields
+        if field not in names and not any(re.fullmatch(p, field) for p in built)
+    ]
+
+
 def main() -> int:
+    unread = unread_fields()
+    print(f"settings: {len(unread)} field(s) without a reader")
+    for e in unread:
+        print(f"  ✗ {e}: remove it")
+
+    document_errors, names_seen = check_documents()
+    print(f"documents: {names_seen} name(s), {len(document_errors)} problem(s)")
+    for e in document_errors:
+        print(f"  ✗ {e}")
+    if document_errors:
+        print(
+            "\nFix: name the setting that does it, or delete the statement; a name "
+            "something else reads goes in DOCUMENT_ALLOWLIST.\n"
+        )
+
     errors, checked, defaults_shown, skipped = run_checks()
     print(
         f"checked {checked} scalar default(s) + {defaults_shown} model spec "
@@ -245,7 +408,7 @@ def main() -> int:
         )
         return 1
     print("✓ .env.example matches settings.py for every documented scalar default")
-    return 0
+    return 1 if document_errors or unread else 0
 
 
 if __name__ == "__main__":

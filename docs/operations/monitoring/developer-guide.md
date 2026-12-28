@@ -462,9 +462,6 @@ async with api_logger.operation("handle_request") as ctx:
 # Service layer operations should complete within 500ms
 async with service_logger.operation("business_logic") as ctx:
     await complex_business_logic()  # If > 500ms, logs performance violation
-
-# Custom thresholds can be set via environment variables:
-# LOG_PERF_THRESHOLD_API=0.05  # 50ms threshold for API
 ```
 
 ### 4. Error Cascade Prevention

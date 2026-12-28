@@ -337,15 +337,7 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
                     await self._raise_if_receipt_exists(case, receipt, refused)
                     raise
 
-            try:
-                await self.db.commit()
-            except Exception as failure:
-                if not _commit_rolled_back(failure):
-                    raise CommitOutcomeUnknown(
-                        f"The COMMIT of case {case.case_id} was not answered: "
-                        f"{failure!r}"
-                    ) from failure
-                raise
+            await self._commit(case.case_id)
             case.mark_persisted()
             return case
 
@@ -888,6 +880,22 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
 
     async def list_marked_case_ids(self, enterprise_id: str) -> Set[str]:
         return await case_driver_sql.list_marked_case_ids(self.db, enterprise_id)
+
+    async def mark_deleting(self, case_id: str) -> None:
+        await case_driver_sql.mark_deleting(self.db, case_id)
+        await self._commit(case_id)
+
+    async def _commit(self, case_id: str) -> None:
+        """COMMIT. Raises ``CommitOutcomeUnknown`` when it raised and is not known
+        to have rolled back (#2813)."""
+        try:
+            await self.db.commit()
+        except Exception as failure:
+            if not _commit_rolled_back(failure):
+                raise CommitOutcomeUnknown(
+                    f"The COMMIT of case {case_id} was not answered: {failure!r}"
+                ) from failure
+            raise
 
     async def delete(
         self,

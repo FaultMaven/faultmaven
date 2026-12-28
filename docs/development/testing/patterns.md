@@ -208,7 +208,12 @@ import pytest
 @pytest.mark.asyncio
 async def test_cross_layer_integration(reset_container):
     """Pattern for testing complete architectural workflows."""
-    from faultmaven.config.settings import LLMProvider, get_settings, reset_settings
+    from faultmaven.config.settings import (
+        LLMProvider,
+        LogLevel,
+        get_settings,
+        reset_settings,
+    )
 
     # Step 1: The reset_container fixture (tests/conftest.py) resets the
     # container, and shuts it down after the test
@@ -217,7 +222,7 @@ async def test_cross_layer_integration(reset_container):
     test_environment = {
         'CHAT_PROVIDER': 'openai',
         'OPENAI_API_KEY': 'sk-test-key',
-        'DEBUG': 'true'
+        'LOG_LEVEL': 'DEBUG'
     }
 
     with patch.dict(os.environ, test_environment):
@@ -226,7 +231,7 @@ async def test_cross_layer_integration(reset_container):
             # Step 3: Validate Settings layer
             settings = get_settings()
             assert settings.llm.chat_provider == LLMProvider.OPENAI
-            assert settings.server.debug is True
+            assert settings.logging.level == LogLevel.DEBUG
 
             # Step 4: Compose the container (a getter never does, #2249) and
             # validate the Container layer (dependency resolution)
@@ -505,7 +510,6 @@ def test_configuration_pattern(clean_env):
     # Test 1: Development configuration
     dev_config = {
         'ENVIRONMENT': 'development',
-        'DEBUG': 'true',
         'LOG_LEVEL': 'DEBUG',
         'CHAT_PROVIDER': 'openai',
         'OPENAI_API_KEY': 'sk-dev-key'
@@ -515,13 +519,11 @@ def test_configuration_pattern(clean_env):
         reset_settings()  # each scenario builds its own settings
         settings = get_settings()
         assert settings.server.environment == Environment.DEVELOPMENT
-        assert settings.server.debug is True
         assert settings.logging.level == LogLevel.DEBUG
 
     # Test 2: Production configuration
     prod_config = {
         'ENVIRONMENT': 'production',
-        'DEBUG': 'false',
         'LOG_LEVEL': 'INFO',
         'CHAT_PROVIDER': 'fireworks',
         'FIREWORKS_API_KEY': 'fw-prod-key',
@@ -534,7 +536,6 @@ def test_configuration_pattern(clean_env):
         reset_settings()
         settings = get_settings()
         assert settings.server.environment == Environment.PRODUCTION
-        assert settings.server.debug is False
         assert settings.logging.level == LogLevel.INFO
         assert settings.database.redis_host == 'redis.test'
 

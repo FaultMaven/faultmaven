@@ -1617,7 +1617,7 @@ async def get_env_config_status(
             llm_provider=_routed_provider(
                 getattr(request.app.state, "llm_provider", None)
             ),
-            pii_redaction_enabled=settings.protection.protection_enabled,
+            pii_redaction_enabled=settings.protection.sanitize_pii,
             rate_limit_enabled=_rate_limiting_installed(request.app),
             features=features,
             prompt_budget=prompt_budget,

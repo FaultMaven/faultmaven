@@ -1,8 +1,7 @@
 # Logging Policy (Modular Monolith)
 
 ## Default levels
-- Production: INFO
-- Non-prod: INFO with optional DEBUG via FAULTMAVEN_DEBUG=1
+- INFO in every environment; `LOG_LEVEL` sets it, and the `local` preset sets DEBUG
 
 ## Error Logging Standards
 

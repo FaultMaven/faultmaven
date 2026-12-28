@@ -35,6 +35,7 @@ from faultmaven.modules.case.domain.services.case_service import CaseService
 from faultmaven.modules.case.infrastructure.case_repository import (
     InMemoryCaseRepository,
 )
+from tests.deletion_records import RecordsInMemory
 from tests.unit.modules.case.test_case_delete_gate_2096 import _GatedEraser
 from tests.unit.modules.case.test_turn_receipt_1888 import _user
 
@@ -71,6 +72,7 @@ async def world():
         ),
         store_erasers=[gate],
         delete_gate=CaseDeleteGate(redis),
+        deletion_records=RecordsInMemory(),
     )
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")

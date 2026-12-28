@@ -137,7 +137,8 @@ def is_database_unavailable(exc: BaseException) -> bool:
 
     The one test of "the database could not serve this", read by the request
     boundary and by every site that answers it. Only the case repository's
-    save marks a COMMIT it cannot vouch for as ``CommitOutcomeUnknown`` (which
+    save and ``mark_deleting`` mark a COMMIT they cannot vouch for as
+    ``CommitOutcomeUnknown`` (which
     ``get_db_session`` then wraps as a ``DatabaseTimeout`` on a timeout): that
     commit may have landed, so it is never "unavailable". ``get_db_session``'s
     own exit COMMIT is not marked: its timeout is a plain ``DatabaseTimeout``,
@@ -157,14 +158,16 @@ class CommitOutcomeUnknown(Exception):
     SQLSTATE that refuses the transaction (a serialization failure, a deferred
     constraint) says it rolled back, and that is not this. Errs toward unknown:
     a client-side error raised before the COMMIT reached the server is this
-    too. Raised by ``PostgreSQLHybridCaseRepository.save`` around its
-    ``db.commit()``; SQLite answers its COMMIT in-process, so its repository
+    too. Raised by ``PostgreSQLHybridCaseRepository``'s ``save`` and
+    ``mark_deleting`` around their ``db.commit()``; SQLite answers its COMMIT
+    in-process, so its repository
     has no such case.
 
     Found by type on the ``__cause__`` chain, like ``DatabaseTimeout``, which a
     COMMIT timeout is also wrapped in by ``get_db_session``. The turn route
     answers it 500 ``TURN_OUTCOME_UNKNOWN``; ``InvestigationService
-    .commit_turn`` passes it through as itself.
+    .commit_turn`` passes it through as itself. The case delete answers the
+    mark's 500 ``CASE_DELETE_OUTCOME_UNKNOWN`` (#3566).
     """
 
 

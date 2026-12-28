@@ -147,7 +147,6 @@ def mock_provider_classes():
             api_key="test-key",
             base_url="http://test.com",
             models=["test-model"],
-            max_retries=3,
             timeout=30,
             confidence_score=0.8,
         )
@@ -283,9 +282,7 @@ class TestProviderConfiguration:
                     field in schema
                 ), f"Provider {provider_name} missing required field: {field}"
 
-            # max_retries and timeout are optional - they default to settings.llm.max_retries and settings.llm.request_timeout
-            # Only providers with custom retry/timeout logic (like 'local') need to specify them
-            # See registry.py lines 272-274 for how defaults are applied
+            # timeout is optional: provider_timeout resolves it
 
     def test_get_valid_provider_names(self):
         """Test getting list of valid provider names."""
@@ -309,7 +306,6 @@ class TestProviderConfiguration:
         mock_settings.llm.chat_provider = "fireworks"
         mock_settings.llm.chat_model = "custom-model"
         mock_settings.llm.fireworks_base_url = "https://api.fireworks.ai/inference/v1"
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
 
@@ -323,7 +319,6 @@ class TestProviderConfiguration:
         assert config.name == "fireworks"
         assert config.api_key == "fw-test-123"
         assert config.models == ["custom-model"]
-        assert config.max_retries == 3
         assert config.timeout == 30
         assert config.confidence_score == schema["confidence_score"]
 
@@ -336,7 +331,6 @@ class TestProviderConfiguration:
         mock_settings.llm.chat_provider = "fireworks"
         mock_settings.llm.chat_model = "test-model"
         mock_settings.llm.fireworks_base_url = "http://test.com"
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
 
@@ -356,7 +350,6 @@ class TestProviderConfiguration:
         mock_settings.llm.local_url = "http://localhost:11434"
         mock_settings.llm.chat_provider = "local"
         mock_settings.llm.chat_model = "llama2:7b"
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
 
@@ -371,9 +364,7 @@ class TestProviderConfiguration:
         assert config.api_key is None
         assert config.base_url == "http://localhost:11434"
         assert config.models == ["llama2:7b"]
-        # Local provider has custom retries from schema; its timeout is the
-        # base, as every provider's with no override (#2983)
-        assert config.max_retries == 1  # Local schema specifies 1
+        # Its timeout is the base, as every provider's with no override (#2983)
         assert config.timeout == 30
 
     def test_local_provider_missing_requirements(self):
@@ -384,7 +375,6 @@ class TestProviderConfiguration:
         mock_settings.llm.local_url = None  # Missing required URL
         mock_settings.llm.chat_provider = "local"
         mock_settings.llm.chat_model = None  # Missing required model
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
 
@@ -417,7 +407,6 @@ class TestProviderConfiguration:
         mock_settings.llm.chat_provider = "fireworks"
         mock_settings.llm.chat_model = "deepseek-v3"
         mock_settings.llm.fireworks_base_url = "https://api.fireworks.ai/inference/v1"
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {"fireworks": 180}
 
@@ -436,7 +425,6 @@ class TestProviderConfiguration:
         mock_settings.llm.local_url = "http://localhost:11434"
         mock_settings.llm.chat_provider = "local"
         mock_settings.llm.chat_model = "llama3.2"
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {"local": 999}
 
@@ -458,7 +446,6 @@ class TestProviderConfiguration:
         mock_settings.llm.chat_provider = "openai"
         mock_settings.llm.chat_model = "gpt-4o"
         mock_settings.llm.openai_base_url = "https://api.openai.com/v1"
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 45
         mock_settings.llm.provider_timeout_overrides = {"fireworks": 180}
 
@@ -485,7 +472,6 @@ class TestProviderConfiguration:
                 api_key="test-key",
                 base_url="http://test.com",
                 models=["test-model"],
-                max_retries=3,
                 timeout=30,
                 confidence_score=0.8,
             )
@@ -512,7 +498,6 @@ class TestProviderConfiguration:
                 api_key="test-key",
                 base_url="http://test.com",
                 models=["test-model"],
-                max_retries=3,
                 timeout=30,
                 confidence_score=0.8,
             )
@@ -551,7 +536,6 @@ class TestFallbackChain:
         mock_settings.llm.knowledge_provider = "local"
         mock_settings.llm.knowledge_model = "llama2:7b"
 
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
 
@@ -608,7 +592,6 @@ class TestFallbackChain:
         # local is built only for a role on it (#3436)
         mock_settings.llm.knowledge_provider = "local"
         mock_settings.llm.knowledge_model = "llama2:7b"
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
 
@@ -758,7 +741,6 @@ class TestFallbackChain:
         mock_settings.llm.knowledge_provider = "local"
         mock_settings.llm.knowledge_model = "llama2:7b"
 
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
 
@@ -1000,7 +982,6 @@ class TestProviderHealthAndStatus:
         # local is built only for a role on it (#3436)
         mock_settings.llm.knowledge_provider = "local"
         mock_settings.llm.knowledge_model = "llama2:7b"
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
 
@@ -1097,7 +1078,6 @@ class TestProviderHealthAndStatus:
             api_key="test-key",
             base_url="http://test.com",
             models=["test-model"],
-            max_retries=3,
             timeout=30,
             confidence_score=0.8,
         )
@@ -1178,7 +1158,6 @@ class TestApiKeySecurity:
             "accounts/fireworks/models/llama-v3p1-70b-instruct"
         )
         mock_settings.llm.fireworks_base_url = "https://api.fireworks.ai/inference/v1"
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
 
@@ -1221,7 +1200,6 @@ class TestApiKeySecurity:
             mock_settings.llm.chat_provider = "openai"
             mock_settings.llm.chat_model = "gpt-4o"
             mock_settings.llm.openai_base_url = "https://api.openai.com/v1"
-            mock_settings.llm.max_retries = 3
             mock_settings.llm.request_timeout = 30
             mock_settings.llm.provider_timeout_overrides = {}
 
@@ -1370,7 +1348,6 @@ class TestErrorHandlingAndEdgeCases:
             api_key="test-key",
             base_url="http://test.com",
             models=["test-model"],
-            max_retries=3,
             timeout=30,
             confidence_score=0.8,
         )
@@ -1445,7 +1422,6 @@ class TestErrorHandlingAndEdgeCases:
         mock_settings.llm.openai_base_url = "https://api.openai.com/v1"
         # Local not configured
         mock_settings.llm.local_url = None
-        mock_settings.llm.max_retries = 3
         mock_settings.llm.request_timeout = 30
         mock_settings.llm.provider_timeout_overrides = {}
 
@@ -1458,7 +1434,6 @@ class TestErrorHandlingAndEdgeCases:
             api_key="test-key",
             base_url="http://test.com",
             models=["test-model"],
-            max_retries=3,
             timeout=30,
             confidence_score=0.8,
         )

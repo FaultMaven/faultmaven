@@ -667,6 +667,10 @@ class SQLiteCaseRepository(CaseRepository):
     async def list_marked_case_ids(self, enterprise_id: str) -> Set[str]:
         return await case_driver_sql.list_marked_case_ids(self.db, enterprise_id)
 
+    async def mark_deleting(self, case_id: str) -> None:
+        await case_driver_sql.mark_deleting(self.db, case_id)
+        await self.db.commit()
+
     async def delete(
         self,
         case_id: str,

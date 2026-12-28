@@ -25,6 +25,7 @@ import pytest
 from chromadb.errors import NotFoundError as ChromaNotFoundError
 from fastapi import HTTPException, Response
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from faultmaven.api.middleware.idempotency import IdempotencyReplayEraser
@@ -62,11 +63,15 @@ from faultmaven.modules.case.infrastructure.case_repository import (
 from faultmaven.modules.evidence.domain.services.file_storage_service import (
     FileStorageService,
 )
+from faultmaven.modules.knowledge.domain.services.conversion_service import (
+    case_erasure,
+)
 from faultmaven.modules.knowledge.domain.services.conversion_service.case_erasure import (
     RunbookConversionEraser,
 )
 from tests.case_builders import investigating_case
 from tests.chroma_clients import closed_at_teardown
+from tests.deletion_records import RecordsInMemory
 
 pytestmark = [pytest.mark.unit]
 
@@ -125,6 +130,7 @@ async def _world(*erasers_spec, shared_with_reader=False):
         share_repository=shares,
         store_erasers=erasers,
         stores_not_configured=("case_vectors",),
+        deletion_records=RecordsInMemory(),
     )
     return SimpleNamespace(service=service, repository=repository, case=case, log=log)
 
@@ -138,17 +144,18 @@ class TestHardDeleteCase:
     async def test_every_store_is_cleared_before_the_row_and_audited(self):
         w = await _world(("uploads", {"removed": 3}), ("pii_redaction_registry", {}))
 
-        assert await w.service.hard_delete_case(w.case.case_id, CREATOR) is True
+        outcome = await w.service.hard_delete_case(w.case.case_id, CREATOR)
+        assert outcome == "deleted"
 
         cid = w.case.case_id
-        assert w.log == [
+        once = [
             f"erase:uploads:{cid}:{ENTERPRISE}",
             f"erase:pii_redaction_registry:{cid}:{ENTERPRISE}",
-            f"delete:{cid}",
         ]
+        assert w.log == [*once, *once, f"delete:{cid}"]
         (deletion,) = w.repository.deletions
         assert (deletion.case_id, deletion.actor_user_id) == (cid, CREATOR)
-        assert deletion.cleared == {"uploads": 3, "pii_redaction_registry": 1}
+        assert deletion.cleared == {"uploads": 6, "pii_redaction_registry": 2}
         assert deletion.not_configured == ("case_vectors",)
         assert set(json_of(deletion)["not_cleared"]) == {
             "llm_response_cache",
@@ -173,15 +180,19 @@ class TestHardDeleteCase:
             await w.service.hard_delete_case(w.case.case_id, CREATOR)
         assert w.log == []
 
-    async def test_an_unseen_case_is_not_found_and_a_reader_is_refused(self):
+    @pytest.mark.parametrize("marked", [False, True])
+    async def test_an_unseen_case_is_not_found_and_a_reader_is_refused(self, marked):
         w = await _world(("uploads", {}))
+        if marked:
+            await w.repository.mark_deleting(w.case.case_id)
         with pytest.raises(NotFoundError):
             await w.service.hard_delete_case(w.case.case_id, READER)
 
         shared = await _world(("uploads", {}), shared_with_reader=True)
-        assert (
-            await shared.service.hard_delete_case(shared.case.case_id, READER) is False
-        )
+        if marked:
+            await shared.repository.mark_deleting(shared.case.case_id)
+        outcome = await shared.service.hard_delete_case(shared.case.case_id, READER)
+        assert outcome == "not_creator"
         assert shared.log == []
 
 
@@ -406,7 +417,8 @@ INSERT INTO resource_shares (share_id, resource_type, resource_id, scope_type,
 
 
 class TestRunbookConversion:
-    async def test_the_cases_jobs_go_and_the_published_runbook_stays(self, tmp_path):
+    @pytest.fixture
+    async def engine(self, tmp_path):
         path = tmp_path / "conv.db"
         sync = create_engine(f"sqlite:///{path}")
         Base.metadata.create_all(sync)
@@ -420,9 +432,18 @@ class TestRunbookConversion:
         async with engine.begin() as conn:
             for statement in _CONVERSION_SEED.strip().split(";\n"):
                 await conn.execute(text(statement))
-        Session = async_sessionmaker(engine, expire_on_commit=False)
+        yield engine
+        await engine.dispose()
 
+    async def test_the_cases_jobs_go_and_the_published_runbook_stays(self, engine):
+        Session = async_sessionmaker(engine, expire_on_commit=False)
         eraser = RunbookConversionEraser(Session)
+        assert await eraser.ids_of_case("case_a") == {
+            "conversions": ["job_a"],
+            "drafts": ["d1", "d2"],
+            "source_files": ["src_a"],
+        }
+        assert await eraser.ids_of_case("case_none") == {}
         # A's job, its two drafts, its share row and its source row.
         assert await eraser.erase_case("case_a", "e") == 5
         assert await eraser.erase_case("case_a", "e") == 0
@@ -438,7 +459,45 @@ class TestRunbookConversion:
             assert await ids("uploaded_files", "file_id") == {"src_b", "src_doc"}
             assert await ids("resource_shares", "share_id") == set()
             assert await ids("knowledge_items", "item_id") == {"ki"}
-        await engine.dispose()
+
+    async def test_a_case_with_more_conversions_than_a_statement_has_parameters_for(
+        self, engine, monkeypatch
+    ):
+        """SQLite takes 32,766 by default. All or nothing, and a source that
+        another job names stays."""
+        count = "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n "
+        count += "WHERE i < 32999)"
+        async with engine.begin() as conn:
+            for statement in (
+                "INSERT INTO uploaded_files (file_id, enterprise_id, filename, "
+                f"size_bytes, upload_source) {count} "
+                "SELECT 's' || i, 'e', 'Case', 1, 'conversion_source' FROM n",
+                "INSERT INTO conversion_jobs (id, enterprise_id, case_id, "
+                f"source_file_id, scope) {count} "
+                "SELECT 'j' || i, 'e', 'case_a', 's' || i, 'personal' FROM n",
+                "UPDATE conversion_jobs SET source_file_id = 's0' WHERE id = 'job_doc'",
+            ):
+                await conn.execute(text(statement))
+        tables = "conversion_jobs uploaded_files conversion_drafts resource_shares"
+
+        async def left():
+            async with engine.connect() as conn:
+                counts = [text(f"SELECT count(*) FROM {t}") for t in tables.split()]
+                return [(await conn.execute(count)).scalar() for count in counts]
+
+        before = await left()
+        eraser = RunbookConversionEraser(
+            async_sessionmaker(engine, expire_on_commit=False)
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(case_erasure, "_SOURCES", text("DELETE FROM no_such_table"))
+            with pytest.raises(OperationalError, match="no_such_table"):
+                await eraser.erase_case("case_a", "e")
+        assert await left() == before
+
+        # The seed's five rows too, and every source but ``s0``.
+        assert await eraser.erase_case("case_a", "e") == 5 + 33_000 + 32_999
+        assert await left() == [2, 3, 1, 0]
 
 
 # ============================================================
@@ -472,6 +531,7 @@ class TestComposition:
             settings,
             file_storage_service=storage,
             redis_client=redis,
+            deletion_records=RecordsInMemory(),
         )
 
     def test_the_test_profile_names_case_vectors_not_configured(self, tmp_path):
@@ -565,7 +625,9 @@ class TestComposition:
         case = await repository.save(
             Case(user_id=CREATOR, enterprise_id=ENTERPRISE, title="Disk full")
         )
-        service = CaseService(repository, store_erasers=erasers)
+        service = CaseService(
+            repository, store_erasers=erasers, deletion_records=RecordsInMemory()
+        )
 
         with pytest.raises(ServiceException, match=f"Cannot clear {refused[0]}"):
             await service.hard_delete_case(case.case_id)
@@ -693,6 +755,8 @@ class TestComposition:
         monkeypatch.setattr(LLMTraceEraser, "_erase", unreachable)
         uploads = AsyncMock(return_value=0)
         monkeypatch.setattr(FileStorageService, "erase_case", uploads)
+        no_ids = AsyncMock(return_value={})
+        monkeypatch.setattr(RunbookConversionEraser, "ids_of_case", no_ids)
         service = self._build(
             tmp_path,
             skip=True,

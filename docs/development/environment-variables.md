@@ -100,24 +100,24 @@ settings = get_settings()  # No reload, returns cached instance
 
 Pydantic's `BaseSettings` automatically:
 1. Looks for environment variables matching field names
-2. Uses `env="VARIABLE_NAME"` to map non-standard names
+2. Uses `validation_alias="VARIABLE_NAME"` to map non-standard names
 3. Applies type validation (int, float, bool, str)
 4. Uses defaults if env var not set
 
 ### Example
 
 ```python
-class ConversationThresholds(BaseSettings):
-    max_clarifications: int = Field(default=3, env="MAX_CLARIFICATIONS")
-    #                                ↑          ↑
-    #                             default    env var name
+class ModelContextSettings(BaseSettings):
+    prompt_target_tokens: int = Field(
+        default=32000, ge=2000, le=1_000_000, validation_alias="PROMPT_TARGET_TOKENS"
+    )
 ```
 
 **Loading sequence**:
-1. Check for `MAX_CLARIFICATIONS` env var
-2. If found: validate it's an int, use it
-3. If not found: use default value (3)
-4. If invalid type: raise validation error
+1. Check for `PROMPT_TARGET_TOKENS` env var
+2. If found: validate it's an int in range, use it
+3. If not found: use default value (32000)
+4. If invalid: startup fails with a validation error
 
 ## Configuration Priority
 
@@ -134,7 +134,7 @@ A preset fills in variables that neither the environment nor the `.env` sets. It
 
 | Value | Effect |
 |-------|--------|
-| `local` (alias `minimal`) | Development defaults: `DEBUG`, a local LLM, a local Chroma, PII redaction off |
+| `local` (alias `minimal`) | Development defaults: `LOG_LEVEL=DEBUG`, a local LLM, a local Chroma, `SANITIZE_PII` off |
 | `standard` | Single-server production: Redis sessions, ChromaDB |
 | `enterprise` | Production server settings with `WORKERS=4`, vectors in ChromaDB, OpenAI for chat, PII sanitized, and `DEPLOYMENT_MODE=cloud`: a cloud deployment, which startup refuses until the cloud settings are in place, each refusal naming what is missing (see the [deployment coherence gate](../architecture/specifications/llm-configuration-design.md#deployment-coherence-gate-fail-fast-at-boot)). For a self-hosted install, set `DEPLOYMENT_MODE=standalone`, which overrides only that value. The preset names no service: set `DATABASE_URL`, `REDIS_HOST` and `CHROMADB_URL`. It sets `ENVIRONMENT=production`, where the shipped wildcard extension origins in `CORS_ALLOW_ORIGINS` are refused, so set your extension's own origins too. With more than one worker, startup refuses the in-process Redis stand-in and a local Chroma, which each worker would hold alone, and a SQLite `DATABASE_URL` (several workers need PostgreSQL) |
 | `none` (any letter case) | No preset. None is applied, and the zero-config `local` preset is not detected either. Every setting is the environment's, the `.env`'s or the default in `settings.py` |
@@ -143,40 +143,6 @@ A preset fills in variables that neither the environment nor the `.env` sets. It
 `none` is the operator's opt-out from zero-config detection: a deployment that wants exactly what it configured, and nothing a preset would add. Test Cloud's test steps set it (#2243).
 
 No preset chooses where cases and users are kept: under every one they are in the database `DATABASE_URL` names (the SQLite file by default). Sessions are in Redis, the server `REDIS_URL` or `REDIS_HOST` names, or the in-process stand-in on standalone when neither names one. A Redis or ChromaDB server that is named and cannot be used at startup stops the start, one the `standard` preset names included, and so does a `REDIS_URL` or `CHROMADB_URL` that cannot be read as a server's address and options, such as `chroma.internal:8001` (write `redis://host:port/db` and `http://host:port`), or, with `REDIS_URL` blank, a `REDIS_HOST` that is not a host name or an IP address alone, unless `SKIP_SERVICE_CHECKS=true`, which connects to neither. `GET /admin/config/status` reports which stores the running process built.
-
-## ConversationThresholds Variables
-
-All these are **optional** - application works with defaults if not set.
-
-### In `.env` file:
-
-```bash
-# Conversation Limits
-MAX_CLARIFICATIONS=3                    # Default: 3
-MAX_CONVERSATION_TURNS=20               # Default: 20
-MAX_CONVERSATION_TOKENS=4000            # Default: 4000
-
-# Token Budgets
-CONTEXT_TOKEN_BUDGET=4000               # Default: 4000
-SYSTEM_PROMPT_MAX_TOKENS=500            # Default: 500
-PATTERN_TEMPLATE_MAX_TOKENS=300         # Default: 300
-
-# Classification Thresholds
-PATTERN_CONFIDENCE_THRESHOLD=0.7        # Default: 0.7
-CONFIDENCE_OVERRIDE_THRESHOLD=0.4       # Default: 0.4
-```
-
-### In code:
-
-```python
-from faultmaven.config.settings import get_settings
-
-settings = get_settings()
-
-# Access thresholds
-max_clarifications = settings.thresholds.max_clarifications
-# ↑ reads MAX_CLARIFICATIONS from .env or uses default (3)
-```
 
 ## Setting Up Your Environment
 
@@ -189,38 +155,22 @@ cp .env.example .env
 # 2. Edit .env with your values
 nano .env  # or vim, code, etc.
 
-# 3. Add your API keys
+# 3. Choose your LLM provider and add its API key
+CHAT_PROVIDER=openai
 OPENAI_API_KEY=sk-...
-FIREWORKS_API_KEY=...
 
-# 4. Adjust thresholds (optional)
-MAX_CLARIFICATIONS=5
-PATTERN_CONFIDENCE_THRESHOLD=0.8
-
-# 5. Start application
-./run_faultmaven.sh
+# 4. Start application
+./faultmaven.sh start
 ```
 
 ### For Production
 
-```bash
-# Use environment-specific files
-.env.development
-.env.staging
-.env.production
-
-# Load appropriate file
-export ENV_FILE=.env.production
-python -m faultmaven.server
-```
-
-Or use **environment variables directly** (Docker/K8s):
+Set the variables in the environment (Docker/K8s). They win over the `.env`:
 
 ```yaml
 # docker-compose.yml or k8s deployment
 environment:
-  - MAX_CLARIFICATIONS=5
-  - PATTERN_CONFIDENCE_THRESHOLD=0.8
+  - CHAT_PROVIDER=openai
   - OPENAI_API_KEY=${OPENAI_API_KEY}  # From secrets
 ```
 
@@ -232,33 +182,23 @@ Pydantic validates types automatically:
 
 ```bash
 # In .env
-MAX_CLARIFICATIONS=abc  # Invalid!
+PROMPT_TARGET_TOKENS=abc  # Invalid!
 ```
 
-```python
+```text
 # Startup error:
-ValidationError: 1 validation error for ConversationThresholds
-max_clarifications
-  value is not a valid integer (type=type_error.integer)
+1 validation error for ModelContextSettings
+PROMPT_TARGET_TOKENS
+  Input should be a valid integer, unable to parse string as an integer
 ```
 
 ### Range Validation
 
-Some fields have validators:
+Some fields have bounds, as `PROMPT_TARGET_TOKENS` above does.
 
-```python
-class ConversationThresholds(BaseSettings):
-    pattern_confidence_threshold: float = Field(
-        default=0.7,
-        env="PATTERN_CONFIDENCE_THRESHOLD",
-        ge=0.0,  # ≥ 0.0
-        le=1.0   # ≤ 1.0
-    )
-```
+**If you set**: `PROMPT_TARGET_TOKENS=1500`
 
-**If you set**: `PATTERN_CONFIDENCE_THRESHOLD=1.5`
-
-**Error**: `value must be <= 1.0`
+**Error**: `Input should be greater than or equal to 2000`
 
 ## Runtime Changes
 
@@ -275,7 +215,7 @@ class ConversationThresholds(BaseSettings):
 vim .env
 
 # Restart
-./run_faultmaven.sh  # Stops and restarts
+./faultmaven.sh restart
 ```
 
 ### For development hot-reload
@@ -295,20 +235,16 @@ RELOAD=true python -m faultmaven.server
 
 **Fix**:
 ```bash
-# Stop application (Ctrl+C)
-# Start again
-./run_faultmaven.sh
+./faultmaven.sh restart
 ```
 
-### Problem: "Field required" error on startup
+### Problem: "No usable LLM credential" error on startup
 
-**Cause**: Required field missing from `.env`
+**Cause**: The chat provider's API key is missing from `.env`
 
-**Fix**: Add the required variable to `.env`
+**Fix**: Add the variable the error names
 
 ```bash
-# Error says: Field required for 'openai_api_key'
-# Add to .env:
 OPENAI_API_KEY=sk-your-key-here
 ```
 
@@ -319,30 +255,19 @@ OPENAI_API_KEY=sk-your-key-here
 **Example**:
 ```bash
 # In .env
-MAX_CLARIFICATONS=5  # Typo! Should be MAX_CLARIFICATIONS
+LOGLEVEL=DEBUG  # Typo! Should be LOG_LEVEL
 ```
 
-**Result**: Uses default (3) instead of 5
+**Result**: The name is ignored without an error, and the default (`INFO`) stays
 
-**Fix**: Check spelling exactly matches `env="..."` in settings.py
+**Fix**: Check the spelling against the setting's name on this page or in settings.py
 
 ### Problem: Boolean values not working
 
-**Cause**: Pydantic is strict about boolean parsing
+**Cause**: The value is not one Pydantic reads as a boolean
 
-**Correct**:
-```bash
-ENABLE_INTELLIGENT_PROMPTS=true   # lowercase
-ENABLE_INTELLIGENT_PROMPTS=false
-ENABLE_INTELLIGENT_PROMPTS=1      # also works
-ENABLE_INTELLIGENT_PROMPTS=0
-```
-
-**Incorrect**:
-```bash
-ENABLE_INTELLIGENT_PROMPTS=True   # Capital T
-ENABLE_INTELLIGENT_PROMPTS=yes    # Not recognized
-```
+`true`, `yes`, `on` and `1` are true; `false`, `no`, `off` and `0` are false, in
+any letter case. Any other value fails startup.
 
 ## Environment Variable Naming Convention
 
@@ -393,19 +318,6 @@ OPENAI_API_KEY=sk-dev-key-...
 # Production
 OPENAI_API_KEY=sk-prod-key-...  # Different key!
 ```
-
-## Complete List of ConversationThresholds Variables
-
-| Variable | Type | Default | Description |
-|----------|------|---------|-------------|
-| `MAX_CLARIFICATIONS` | int | 3 | Max clarification requests before escalation |
-| `MAX_CONVERSATION_TURNS` | int | 20 | Max conversation turns to track |
-| `MAX_CONVERSATION_TOKENS` | int | 4000 | Max tokens for conversation history |
-| `CONTEXT_TOKEN_BUDGET` | int | 4000 | Total token budget (system+user+history) |
-| `SYSTEM_PROMPT_MAX_TOKENS` | int | 500 | Max tokens for system prompt (warning) |
-| `PATTERN_TEMPLATE_MAX_TOKENS` | int | 300 | Max tokens for pattern templates |
-| `PATTERN_CONFIDENCE_THRESHOLD` | float | 0.7 | Trigger LLM when pattern confidence < this |
-| `CONFIDENCE_OVERRIDE_THRESHOLD` | float | 0.4 | Force clarification when confidence < this |
 
 ## LLM Usage Ledger Retention
 
@@ -733,49 +645,5 @@ environment names a mode.
 
 ## Related Documentation
 
-- [Context Management Guide](./CONTEXT_MANAGEMENT.md)
-- [Token Estimation Guide](./TOKEN_ESTIMATION.md)
-- [Configuration Reference](../architecture/SYSTEM_ARCHITECTURE.md)
-
-## Quick Reference: ConversationThresholds Variables
-
-All environment variables for the ConversationThresholds system:
-
-| Variable | Type | Default | Description |
-|----------|------|---------|-------------|
-| `MAX_CLARIFICATIONS` | int | 3 | Max clarification requests before escalation |
-| `MAX_CONVERSATION_TURNS` | int | 20 | Max conversation turns to track |
-| `MAX_CONVERSATION_TOKENS` | int | 4000 | Max tokens for conversation history |
-| `CONTEXT_TOKEN_BUDGET` | int | 4000 | Total token budget (system+user+history) |
-| `SYSTEM_PROMPT_MAX_TOKENS` | int | 500 | Max tokens for system prompt (warning) |
-| `PATTERN_TEMPLATE_MAX_TOKENS` | int | 300 | Max tokens for pattern templates |
-| `PATTERN_CONFIDENCE_THRESHOLD` | float | 0.7 | Trigger LLM when pattern confidence < this |
-| `CONFIDENCE_OVERRIDE_THRESHOLD` | float | 0.4 | Force clarification when confidence < this |
-
-### Status
-
-- ✅ All variables added to `.env` with defaults
-- ✅ All variables added to `.env.example` with documentation
-- ✅ All variables defined in `ConversationThresholds` class (settings.py)
-- ✅ Duplicates removed from `FeatureSettings`
-- ✅ Production ready - no migration needed (defaults work)
-
-### Configuration in Code
-
-```python
-from faultmaven.config.settings import get_settings
-
-settings = get_settings()
-
-# Access thresholds
-max_clarifications = settings.thresholds.max_clarifications  # 3
-pattern_confidence = settings.thresholds.pattern_confidence_threshold  # 0.7
-```
-
-### Files Modified
-
-1. **`faultmaven/config/settings.py`** - Added ConversationThresholds class
-2. **`.env`** - Added all threshold variables with defaults
-3. **`.env.example`** - Added all threshold variables with documentation
-
-See [Infrastructure Improvements](../../releases/INFRASTRUCTURE_IMPROVEMENTS_2025-10-04.md) for full details.
+- [Token Estimation Guide](./token-estimation.md)
+- [PII Sanitization Configuration](../operations/security/pii-sanitization-configuration.md)

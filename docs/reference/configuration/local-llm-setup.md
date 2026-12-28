@@ -488,18 +488,11 @@ sudo systemctl restart docker
 ### FaultMaven Configuration Optimization
 
 ```bash
-# Optimize FaultMaven for local LLM
-LOCAL_LLM_TIMEOUT=60
-LOCAL_LLM_MAX_RETRIES=1
-LOCAL_LLM_CONFIDENCE_SCORE=0.6
+# Seconds one call to the local model may take (default: LLM_REQUEST_TIMEOUT, 30)
+LLM_PROVIDER_TIMEOUT_OVERRIDES={"local": 60}
 
-# Enable caching for better performance
-ENABLE_RESPONSE_CACHING=true
-CACHE_TTL_SECONDS=300
-
-# Optimize memory usage
-MEMORY_MAX_WORKING_SIZE_MB=256
-MEMORY_MAX_SESSION_SIZE_MB=128
+# Seconds a whole turn on it may take, 30-600 (default: AGENT_REQUEST_TIMEOUT, 120)
+AGENT_PROVIDER_TIMEOUT_OVERRIDES={"local": 300}
 ```
 
 ## Advanced Configuration

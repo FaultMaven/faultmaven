@@ -74,8 +74,8 @@ def case_store_erasers(
     An :class:`UnavailableStoreEraser` goes before every other, so a delete that
     cannot succeed clears nothing. Of the others the LLM traces clear first:
     they are telemetry derived from the case, and their backend is the one store
-    likely to be down, so its failure leaves the case untouched. The delete's
-    gate has already refused new turns.
+    likely to be down, so one that is down from the start leaves the case
+    untouched. The delete's gate has already refused new turns.
 
     Three stores can be absent by configuration: under ``SKIP_SERVICE_CHECKS``
     the case vector store, as none is built, so nothing in the process writes
@@ -163,7 +163,11 @@ def create_case_service(
 
     try:
         from faultmaven.infrastructure.concurrency.inflight import CaseDeleteGate
+        from faultmaven.infrastructure.persistence.database import get_db_session
         from faultmaven.modules.case.domain.services.case_service import CaseService
+        from faultmaven.modules.knowledge.domain.services.conversion_service.case_erasure import (
+            RunbookConversionEraser,
+        )
 
         erasers, not_configured = case_store_erasers(
             session_store=session_store,
@@ -186,6 +190,7 @@ def create_case_service(
             # and fails closed without its store.
             delete_gate=CaseDeleteGate(redis_client),
             deletion_records=deletion_records,
+            record_ids=RunbookConversionEraser(get_db_session).ids_of_case,
         )
     except Exception as e:
         raise RequiredServiceConstructionError(

@@ -173,16 +173,6 @@ class TestDependencyCategorization:
                 pkg in dep for dep in enterprise_dependencies
             ), f"Missing observability dependency: {pkg}"
 
-    def test_enterprise_has_security(self, enterprise_dependencies: List[str]):
-        """Verify enterprise dependencies include PII protection."""
-        enterprise_str = " ".join(enterprise_dependencies)
-
-        required = ["presidio-analyzer", "presidio-anonymizer"]
-        for pkg in required:
-            assert any(
-                pkg in dep for dep in enterprise_dependencies
-            ), f"Missing security dependency: {pkg}"
-
     def test_enterprise_has_infrastructure(self, enterprise_dependencies: List[str]):
         """Verify enterprise dependencies include distributed infrastructure."""
         enterprise_str = " ".join(enterprise_dependencies)
@@ -231,8 +221,6 @@ class TestDependencyCategorization:
         # These packages should NOT appear in base dependencies
         enterprise_only = {
             "opik",
-            "presidio-analyzer",
-            "presidio-anonymizer",
             "prometheus-client",
             "boto3",
             "azure-storage-blob",

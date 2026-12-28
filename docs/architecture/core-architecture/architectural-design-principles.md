@@ -125,8 +125,8 @@ FaultMaven Core must remain **agnostic to where it runs** (local dev, Docker, Ku
 │                                                                  │
 │  Loads settings once, validates config, wires providers          │
 │  • STORAGE_BACKEND=s3 → S3StorageBackend                        │
-│  • VECTOR_BACKEND=chroma → ChromaVectorStore                    │
-│  • LLM_PROVIDER=openai → OpenAIProvider                         │
+│  • VECTOR_STORAGE_TYPE=chromadb → ChromaVectorStore             │
+│  • CHAT_PROVIDER=openai → OpenAIProvider                        │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -138,11 +138,11 @@ async def startup():
     settings = Settings()  # Pydantic validates types
 
     # Capability checks - crash with actionable message
-    if settings.llm_provider == "openai":
-        if not settings.openai_api_key:
+    if settings.llm.chat_provider == "openai":
+        if not settings.llm.openai_api_key:
             raise StartupError(
-                "OPENAI_API_KEY required when LLM_PROVIDER=openai. "
-                "Set the key or use LLM_PROVIDER=local for offline mode."
+                "OPENAI_API_KEY required when CHAT_PROVIDER=openai. "
+                "Set the key or use CHAT_PROVIDER=local for offline mode."
             )
 
     # Connectivity checks with timeout
@@ -172,7 +172,7 @@ CONFIG_PRESET=local
 DATABASE_URL=sqlite+aiosqlite:///./faultmaven.db
 TENANT_PROVIDER=single
 STORAGE_BACKEND=filesystem
-VECTOR_BACKEND=chroma
+VECTOR_STORAGE_TYPE=chromadb
 TRACING_ENABLED=false
 ```
 

@@ -1,8 +1,8 @@
 # MCP (Model Context Protocol) Integration Guide
 
 > **Not implemented.** This page describes a design. The modules it imports
-> (`faultmaven.tools`, `faultmaven.infrastructure.mcp`), the `MCP_SERVER_ENV`
-> setting and the `mcp` package are not in this repository.
+> (`faultmaven.tools`, `faultmaven.infrastructure.mcp`) and the `mcp` package are
+> not in this repository, and FaultMaven has no setting for MCP.
 
 How to integrate Model Context Protocol servers with FaultMaven's tool ecosystem.
 
@@ -273,39 +273,9 @@ class MCPClientTool(BaseTool):
             return []
 ```
 
-**Step 3**: Configure MCP Server in Settings
+**Step 3**: Register in Container
 
-Edit `faultmaven/config/settings.py`:
-
-```python
-class ToolsSettings(BaseSettings):
-    """Tools and external service configuration"""
-
-    # MCP Configuration
-    mcp_enabled: bool = Field(default=False, env="MCP_ENABLED")
-    mcp_server_command: str = Field(
-        default="npx,-y,@modelcontextprotocol/server-filesystem",
-        env="MCP_SERVER_COMMAND"
-    )
-    mcp_server_env: Dict[str, str] = Field(default_factory=dict, env="MCP_SERVER_ENV")
-```
-
-**Step 4**: Configure in `.env`
-
-```env
-# Enable MCP integration
-MCP_ENABLED=true
-
-# MCP Server Command (comma-separated)
-MCP_SERVER_COMMAND=npx,-y,@modelcontextprotocol/server-github
-
-# MCP Server Environment Variables (JSON)
-MCP_SERVER_ENV={"GITHUB_TOKEN":"your_github_token"}
-```
-
-**Step 5**: Register in Container
-
-Edit `faultmaven/container.py` to conditionally create MCP tool:
+Edit `faultmaven/container.py` to create the MCP tool:
 
 ```python
 def _create_tools(self) -> List[BaseTool]:
@@ -316,16 +286,11 @@ def _create_tools(self) -> List[BaseTool]:
     tools.append(KnowledgeBaseTool(...))
     tools.append(WebSearchTool(...))
 
-    # MCP Client Tool (if enabled)
-    if self._settings.tools.mcp_enabled:
-        mcp_server_cmd = self._settings.tools.mcp_server_command.split(',')
-        mcp_tool = MCPClientTool(
-            server_command=mcp_server_cmd,
-            server_env=self._settings.tools.mcp_server_env,
-            sanitizer=self.get_data_sanitizer()
-        )
-        tools.append(mcp_tool)
-        self.logger.info("✅ MCP Client Tool registered")
+    # MCP Client Tool
+    tools.append(MCPClientTool(
+        server_command=['npx', '-y', '@modelcontextprotocol/server-filesystem'],
+        sanitizer=self.get_data_sanitizer()
+    ))
 
     return tools
 ```
@@ -542,32 +507,6 @@ Claude: [calls MCP tool]
 3. **Tool Restrictions**: Only expose non-dangerous tools
 4. **Audit Logging**: Log all MCP tool executions
 5. **Data Sanitization**: Sanitize all tool outputs
-
-## Configuration Examples
-
-### GitHub MCP Server
-
-```env
-MCP_ENABLED=true
-MCP_SERVER_COMMAND=npx,-y,@modelcontextprotocol/server-github
-MCP_SERVER_ENV={"GITHUB_TOKEN":"ghp_xxxxx"}
-```
-
-### Filesystem MCP Server
-
-```env
-MCP_ENABLED=true
-MCP_SERVER_COMMAND=npx,-y,@modelcontextprotocol/server-filesystem
-MCP_SERVER_ENV={"ALLOWED_DIRECTORIES":"/tmp,/var/log"}
-```
-
-### PostgreSQL MCP Server
-
-```env
-MCP_ENABLED=true
-MCP_SERVER_COMMAND=npx,-y,@modelcontextprotocol/server-postgres
-MCP_SERVER_ENV={"POSTGRES_CONNECTION":"postgresql://user:pass@localhost/db"}
-```
 
 ## Testing MCP Integration
 

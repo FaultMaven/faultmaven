@@ -230,9 +230,3 @@ class TestTheCeilingIsActuallyTheMaximum:
         assert (
             PASSWORD_RESET_TOKEN_EXPIRY_HOURS * 3600 <= MAX_TOKEN_LIFETIME_DAYS * 86400
         )
-
-    def test_dominates_the_local_session_token_bound(self):
-        assert (
-            _bound(AuthSettings, "local_token_expiry_hours", "le") * 3600
-            <= MAX_TOKEN_LIFETIME_DAYS * 86400
-        )

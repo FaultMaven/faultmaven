@@ -10,6 +10,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
 from faultmaven.modules.case.domain.models.case import Case
+from faultmaven.modules.case.domain.models.deletion import CaseDeleteOutcome
 from faultmaven.modules.case.domain.models.lifecycle import ParticipantRole
 from faultmaven.modules.case.domain.owned_models.turn_receipt import TurnReceipt
 
@@ -493,18 +494,21 @@ class ICaseService(ABC):
     @abstractmethod
     async def hard_delete_case(
         self, case_id: str, user_id: Optional[str] = None
-    ) -> bool:
+    ) -> CaseDeleteOutcome:
         """Permanently delete a case and every store's data for it, or fail
         and keep the case (#1016). Every store is cleared before the row;
-        a store that cannot be cleared raises and the row stays.
+        a store that cannot be cleared raises and the row stays. Once the case
+        is marked as being deleted (#3566) a failure returns ``will_finish``.
 
         Args:
             case_id: Case identifier
             user_id: Optional user ID for access control
 
         Returns:
-            True if deleted; False if ``user_id`` sees the case but did not
-            create it.
+            ``deleted``; ``will_finish`` when the case is marked and the delete
+            is not confirmed: the case is gone already, or the finisher
+            deletes it; ``not_creator`` when ``user_id`` sees the
+            case but did not create it.
 
         Raises:
             NotFoundError: no such case, or ``user_id`` cannot see it.

@@ -58,6 +58,7 @@ from faultmaven.modules.report.domain.services.report_generation_service import 
     ReportGenerationService,
 )
 from tests.chroma_clients import closed_at_teardown
+from tests.deletion_records import RecordsInMemory
 from tests.unit.modules.case.test_turn_receipt_1888 import (
     CASE_ID,
     ENTERPRISE,
@@ -185,6 +186,7 @@ async def world(tmp_path, monkeypatch):
         repository,
         store_erasers=[gate, storage, CaseVectorStore(chroma)],
         delete_gate=CaseDeleteGate(redis),
+        deletion_records=RecordsInMemory(),
     )
     await case_service.repository.save(_investigating_case())
     chroma.get_or_create_collection(name=COLLECTION)  # its evidence index

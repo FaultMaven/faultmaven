@@ -1,7 +1,7 @@
 """Finishes the deletes that stopped after their mark (ADR-022, #3566).
 
-A record names the subjects to ask about; the mark in the database decides. No
-code sets the mark yet, so a pass finds nothing to do.
+A record names the subjects to ask about; the mark in the database decides. Only
+a case delete sets one (``CaseService.hard_delete_case``).
 
 With the records in the deployment's own database (a single tenant), the API
 runs the passes (:func:`start_finishing_deletes`), except under

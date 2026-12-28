@@ -643,12 +643,11 @@ Two tiers, by design (principle 3):
 | `response_reserve` (per model) | 8K–16K by model | registry field; held out of the window before allocation (§3) |
 | `EVIDENCE_CONTEXT_BUDGET_FRACTION` | 0.6 | evidence **cap** (ceiling), as a fraction of `section_budget` |
 | `EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM` | 4000 | per-item upper cap |
-| `KB_MAX_SOLUTION_CHARS` | 800 | per-KB-item upper cap |
+| per-KB-item upper cap | 800 | a constant, `KB_MAX_SOLUTION_CHARS`; no setting changes it |
 | per-section caps | reuse `HISTORY_*` etc. | ceilings for pass B (already exist as "upper bounds") |
 | `PROMPT_JOURNAL_MAX_TOKENS` | ~1500 | strict cap on the standing facts and the narrative journal together (§5.1/§5.2) |
 | per-section floors | new, **default 0** | optional minimums for pass A; see §15.1 (continuity is already reserved, so likely unused initially) |
 | `PROMPT_USER_MESSAGE_MAX_TOKENS` | new | cap on the reserved `user_message` (§6) |
-| `PROMPT_LAST_EXCHANGE_MAX_TOKENS` | new | cap on the reserved last exchange (§6) |
 | `PROMPT_MIN_VIABLE_TOKENS` | new | starvation-backstop threshold (§7) |
 
 The existing per-section constants are reinterpreted as **caps**, not

@@ -72,6 +72,7 @@ from faultmaven.modules.case.infrastructure import (
 from faultmaven.modules.case.infrastructure.sessionless_case_repository import (
     SessionlessCaseRepository,
 )
+from tests.deletion_records import RecordsInMemory
 from tests.unit.modules.case.test_case_delete_gate_2096 import _GatedEraser
 from tests.unit.modules.case.test_turn_receipt_1888 import (
     CASE_ID,
@@ -153,6 +154,7 @@ async def world(request, tmp_path, monkeypatch):
         repository,
         store_erasers=[CaseRedactionRegistryEraser(redis), gate],
         delete_gate=CaseDeleteGate(redis),
+        deletion_records=RecordsInMemory(),
     )
     case_service.get_case_conversation_context = AsyncMock(return_value=CHAT)
     await repository.save(_investigating_case())

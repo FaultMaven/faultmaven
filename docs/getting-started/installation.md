@@ -179,7 +179,7 @@ The settings that back this infrastructure still exist in the codebase (see [Con
 | `OPENAI_API_KEY` | - | OpenAI API key |
 | `ANTHROPIC_API_KEY` | - | Anthropic API key |
 | `HOST` | `0.0.0.0` | Server host |
-| `PORT` | `8000` | Server port |
+| `PORT` | `8090` | Server port (`8000` under a `CONFIG_PRESET` or the zero-config preset) |
 | `WORKERS` | `1` | Server worker processes (`RELOAD=true` serves one and ignores it). More than one needs a Redis server and a ChromaDB server every worker reaches (`REDIS_URL` or `REDIS_HOST`, and `CHROMADB_URL`): startup refuses the in-process FakeRedis and a local ChromaDB, which each worker would hold alone. It also needs PostgreSQL: several workers over a SQLite database are refused, since SQLite is the one-box install. `python -m faultmaven.server` refuses before any worker starts, and runs the startup migrations once before starting them (`WEB_CONCURRENCY` does not change the count) |
 
 #### Database Settings
@@ -199,8 +199,8 @@ These settings exist in the codebase but are **not** part of the Standalone `.en
 |----------|---------|-------------|
 | `OPIK_ENABLED` | `false` | Enable Opik LLM tracing |
 | `TRACING_ENABLED` | `false` | Enable distributed tracing |
-| `PROTECTION_ENABLED` | `false` | Enable PII protection |
-| `SANITIZE_PII` | `false` | Enable PII sanitization |
+| `PROTECTION_ENABLED` | `false` | Does not turn on redaction of what is sent to a model; `true` makes Presidio read [some other texts](../operations/security/pii-sanitization-configuration.md#while-sanitize_pii-is-off) |
+| `SANITIZE_PII` | `false` | Redact text sent to a model ([what it needs](../operations/security/pii-sanitization-configuration.md)) |
 
 `ENABLE_METRICS` (default `false`) is not a settings field: the metrics shim reads it from the environment when each collector is created. See [Environment Variables](../development/environment-variables.md#metrics).
 

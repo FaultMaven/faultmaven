@@ -3,9 +3,6 @@
 Tests that provider factories correctly select implementations based on
 doc-aligned environment variables:
 - TENANT_PROVIDER: single | multi
-- DB_BACKEND: sqlite | postgres
-- CACHE_BACKEND: memory | redis
-- VECTOR_BACKEND: chroma | pinecone
 - STORAGE_BACKEND: filesystem | s3
 """
 
@@ -25,9 +22,6 @@ def clean_env():
     """Fixture to ensure clean environment for each test."""
     env_vars = [
         "TENANT_PROVIDER",
-        "DB_BACKEND",
-        "CACHE_BACKEND",
-        "VECTOR_BACKEND",
         "STORAGE_BACKEND",
     ]
     original = {k: os.environ.get(k) for k in env_vars}
@@ -89,108 +83,6 @@ class TestTenantProviderSelection:
 
         settings = get_settings()
         assert settings.providers.tenant_provider == TenantProvider.MULTI
-
-
-# =============================================================================
-# Database Backend Selection Tests
-# =============================================================================
-
-
-class TestDbBackendSelection:
-    """Tests for DB_BACKEND selector."""
-
-    def test_default_is_sqlite(self, clean_env, reset_settings_cache):
-        """Test that default database backend is 'sqlite'."""
-        from faultmaven.config.settings import DbBackend, get_settings
-
-        settings = get_settings()
-        assert settings.providers.db_backend == DbBackend.SQLITE
-
-    def test_db_backend_sqlite(self, clean_env, reset_settings_cache):
-        """Test DB_BACKEND=sqlite."""
-        os.environ["DB_BACKEND"] = "sqlite"
-
-        from faultmaven.config.settings import DbBackend, get_settings
-
-        settings = get_settings()
-        assert settings.providers.db_backend == DbBackend.SQLITE
-
-    def test_db_backend_postgres(self, clean_env, reset_settings_cache):
-        """Test DB_BACKEND=postgres."""
-        os.environ["DB_BACKEND"] = "postgres"
-
-        from faultmaven.config.settings import DbBackend, get_settings
-
-        settings = get_settings()
-        assert settings.providers.db_backend == DbBackend.POSTGRES
-
-
-# =============================================================================
-# Cache Backend Selection Tests
-# =============================================================================
-
-
-class TestCacheBackendSelection:
-    """Tests for CACHE_BACKEND selector."""
-
-    def test_default_is_memory(self, clean_env, reset_settings_cache):
-        """Test that default cache backend is 'memory'."""
-        from faultmaven.config.settings import CacheBackend, get_settings
-
-        settings = get_settings()
-        assert settings.providers.cache_backend == CacheBackend.MEMORY
-
-    def test_cache_backend_memory(self, clean_env, reset_settings_cache):
-        """Test CACHE_BACKEND=memory."""
-        os.environ["CACHE_BACKEND"] = "memory"
-
-        from faultmaven.config.settings import CacheBackend, get_settings
-
-        settings = get_settings()
-        assert settings.providers.cache_backend == CacheBackend.MEMORY
-
-    def test_cache_backend_redis(self, clean_env, reset_settings_cache):
-        """Test CACHE_BACKEND=redis."""
-        os.environ["CACHE_BACKEND"] = "redis"
-
-        from faultmaven.config.settings import CacheBackend, get_settings
-
-        settings = get_settings()
-        assert settings.providers.cache_backend == CacheBackend.REDIS
-
-
-# =============================================================================
-# Vector Backend Selection Tests
-# =============================================================================
-
-
-class TestVectorBackendSelection:
-    """Tests for VECTOR_BACKEND selector."""
-
-    def test_default_is_chroma(self, clean_env, reset_settings_cache):
-        """Test that default vector backend is 'chroma'."""
-        from faultmaven.config.settings import VectorBackend, get_settings
-
-        settings = get_settings()
-        assert settings.providers.vector_backend == VectorBackend.CHROMA
-
-    def test_vector_backend_chroma(self, clean_env, reset_settings_cache):
-        """Test VECTOR_BACKEND=chroma."""
-        os.environ["VECTOR_BACKEND"] = "chroma"
-
-        from faultmaven.config.settings import VectorBackend, get_settings
-
-        settings = get_settings()
-        assert settings.providers.vector_backend == VectorBackend.CHROMA
-
-    def test_vector_backend_pinecone(self, clean_env, reset_settings_cache):
-        """Test VECTOR_BACKEND=pinecone."""
-        os.environ["VECTOR_BACKEND"] = "pinecone"
-
-        from faultmaven.config.settings import VectorBackend, get_settings
-
-        settings = get_settings()
-        assert settings.providers.vector_backend == VectorBackend.PINECONE
 
 
 # =============================================================================

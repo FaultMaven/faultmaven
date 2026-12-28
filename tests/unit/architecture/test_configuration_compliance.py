@@ -82,7 +82,6 @@ KNOWN_ENV_ACCESS = {
     # Moved from ``tracing.py`` (8) and the deleted observability shim (1).
     "faultmaven/infrastructure/observability/opik_sdk.py": 10,
     "faultmaven/infrastructure/shims/metrics.py": 1,
-    "faultmaven/infrastructure/shims/security.py": 1,
     "faultmaven/infrastructure/tasks/job_runners.py": 2,
     "faultmaven/infrastructure/token_count_worker.py": 1,
 }

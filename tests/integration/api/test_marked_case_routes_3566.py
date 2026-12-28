@@ -41,6 +41,7 @@ from faultmaven.modules.report.api import routes as report_routes
 from faultmaven.modules.report.domain.services.report_generation_service import (
     ReportGenerationService,
 )
+from tests.deletion_records import RecordsInMemory
 from tests.unit.modules.case.api.test_case_route_refusal_labels_2806 import (  # noqa: F401
     _tenant,
     world,
@@ -117,6 +118,7 @@ async def marked(world, monkeypatch):  # noqa: F811
     def mark():
         case.deleting_since = datetime.now(timezone.utc)
 
+    world.service.deletion_records = RecordsInMemory()
     world.ask, world.mark = ask, mark
     return world
 

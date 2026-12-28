@@ -1,51 +1,19 @@
-"""Infrastructure shims for graceful degradation.
-
-This package provides shim layers for optional enterprise dependencies:
-- Security (Presidio): PII redaction
-- Metrics (Prometheus): Metrics collection
-
-Shims enable FaultMaven to run in both:
-- Community mode: Zero external dependencies
-- Enterprise mode: Full observability, security, and metrics features
+"""The metrics shim: Prometheus collectors that do nothing until enabled.
 
 Environment Variables:
-    ENABLE_PII_REDACTION: Set to 'true' to enable Presidio PII redaction
     ENABLE_METRICS: Set to 'true' to enable Prometheus metrics collection
 
 Usage:
-    from faultmaven.infrastructure.shims import PIIRedactor
     from faultmaven.infrastructure.shims import Counter, Histogram, Gauge
-
-    # PII redaction (pass-through if Presidio not installed or disabled)
-    redactor = PIIRedactor()
-    safe_text = redactor.redact(user_input)
 
     # Metrics (no-op if Prometheus not installed or disabled)
     my_counter = Counter('my_metric', 'My metric description')
     my_counter.inc()
 
-    # Check status of the PII shim
-    from faultmaven.infrastructure.shims import get_pii_redaction_status
-
-    pii = get_pii_redaction_status()
-    print(f"PII redaction available: {pii['would_be_active']}")
-
 Import cost:
-    These names are resolved lazily (PEP 562). Re-exporting all the shims
-    eagerly meant that importing ANY one of them paid for ALL of them: the
-    optional cloud dependencies behind them are heavy, and Presidio's nlp
-    engine imports torch at module scope purely to detect a device. Measured
-    before this was made lazy — each figure is the cost of importing that one
-    submodule, all of it the eager package ``__init__``:
-
-        shims.metrics        17.85s   (torch resident: True)
-        shims.security       13.40s   (torch resident: True)
-
-    Because `core.investigation` reaches `shims.metrics` via
-    `lifecycle_metrics`, that cost landed on the case persistence layer. See
-    #849. Nothing about the shims' own degradation behaviour changed: each
-    submodule still does its own feature detection at ITS import time, so
-    ``PRESIDIO_AVAILABLE`` and friends mean exactly what they did before.
+    These names are resolved lazily (PEP 562), so importing this package does
+    not import ``prometheus_client``. The case persistence layer reaches
+    ``shims.metrics`` through ``lifecycle_metrics`` (#849).
 """
 
 from typing import TYPE_CHECKING
@@ -78,11 +46,6 @@ if TYPE_CHECKING:  # static analysis only — never executed at runtime
         sla_error_rate_ratio,
         sla_response_time_p95_seconds,
         sla_status,
-    )
-    from .security import (
-        PRESIDIO_AVAILABLE,
-        PIIRedactor,
-        get_pii_redaction_status,
     )
 
 # Which submodule owns each re-exported name. Kept exhaustive against
@@ -117,11 +80,6 @@ _EXPORTS_BY_SUBMODULE = {
         "sla_response_time_p95_seconds",
         "sla_status",
     ),
-    "security": (
-        "PRESIDIO_AVAILABLE",
-        "PIIRedactor",
-        "get_pii_redaction_status",
-    ),
 }
 
 _SUBMODULE_BY_EXPORT = {
@@ -142,10 +100,7 @@ def __getattr__(name: str):
         globals()[name] = value
         return value
 
-    # Submodules. Importing a submodule binds it on its parent package, so the
-    # old eager re-exports made `shims.metrics` and `.security` reachable as plain attributes as a side effect. Resolving any
-    # real submodule keeps that working — and only imports the one asked for,
-    # so the isolation this laziness buys is preserved.
+    # A submodule, reached as an attribute of the package.
     try:
         module = import_module(f".{name}", __name__)
     except ModuleNotFoundError as exc:
@@ -168,10 +123,6 @@ def __dir__() -> list:
 
 
 __all__ = [
-    # Security exports
-    "PIIRedactor",
-    "get_pii_redaction_status",
-    "PRESIDIO_AVAILABLE",
     # Metrics exports
     "Counter",
     "Histogram",

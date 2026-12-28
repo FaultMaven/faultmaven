@@ -348,9 +348,8 @@ def test_hardening_pii_redaction_does_not_make_rate_limiting_fail_closed(
 # --------------------------------------------------------------------------- #
 # What gates the protection MIDDLEWARE
 #
-# It is ``ProtectionSettings.enabled``, and never the PII/Presidio gate:
-# `redaction.py` branches on `settings.protection.protection_enabled`, and the
-# admin API reports that field as `pii_redaction_enabled`. Both presets pin
+# It is ``ProtectionSettings.enabled``, and never the Presidio switch
+# `redaction.py` reads, `settings.protection.protection_enabled`. Both presets pin
 # ``enabled=True``, so an operator turning PII redaction off cannot take rate
 # limiting and deduplication with it (fm#1023 removed the settings-driven loader
 # that used to make this configurable, and silently off by default).

@@ -42,6 +42,7 @@ from faultmaven.modules.case.domain.services.case_service import CaseService
 from faultmaven.modules.evidence.domain.services.file_storage_service import (
     FileStorageService,
 )
+from tests.deletion_records import RecordsInMemory
 from tests.unit.modules.case.test_turn_receipt_1888 import (
     CASE_ID,
     ENTERPRISE,
@@ -130,8 +131,12 @@ def _real_service(*, store_erasers=(), delete_gate=None):
     repository = MagicMock()
     repository.get = AsyncMock(return_value=_investigating_case())
     repository.delete = AsyncMock(return_value=True)
+    repository.list_marked_case_ids = AsyncMock(return_value=set())
     service = CaseService(
-        repository, store_erasers=list(store_erasers), delete_gate=delete_gate
+        repository,
+        store_erasers=list(store_erasers),
+        delete_gate=delete_gate,
+        deletion_records=RecordsInMemory(),
     )
     return service, repository
 
