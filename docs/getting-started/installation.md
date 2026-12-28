@@ -62,6 +62,7 @@ On first start the API auto-initializes the database, runs migrations, creates a
 > on each start) and are pinnable via `FM_IMAGE_TAG` / `FM_DASHBOARD_IMAGE_TAG` in
 > `.env`. To build from your local source instead, use `./faultmaven.sh start --build`
 > (API) and `--build-dashboard` (Dashboard, from a sibling `../faultmaven-dashboard`).
+> To see which build is running, use `./faultmaven.sh version`.
 
 ### What's Included
 

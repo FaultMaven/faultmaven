@@ -96,21 +96,27 @@ image_digest() {
 
 # Report the build a container is ACTUALLY running.
 #
-# Resolves .Image (the concrete image ID), NOT .Config.Image (the reference the
-# container was requested with): a ':latest' that moved without the container
-# being recreated would otherwise report the NEW build while the old one serves
-# traffic — the exact divergence this line exists to expose. No `xargs -r`
-# either: it is GNU-only, and on BSD/macOS the error lands in /dev/null and
-# silently kills the whole report.
+# The build comes from .Image (the concrete image ID), NOT .Config.Image (the
+# reference the container was requested with, printed as "started as"): a
+# ':latest' that moved without the container being recreated would otherwise
+# report the NEW build while the old one serves traffic — the exact divergence
+# this line exists to expose. No `xargs -r` either: it is GNU-only, and on
+# BSD/macOS the error lands in /dev/null and silently kills the whole report.
 report_running_build() {
-    local label="$1" service="$2" running_ref running_prov
-    running_ref="$(docker compose ps -q "$service" 2>/dev/null \
+    local label="$1" service="$2" running running_ref started_as running_prov
+    running="$(docker compose ps -q "$service" 2>/dev/null \
         | head -1 \
-        | xargs docker inspect --format '{{.Image}}' 2>/dev/null || true)"
+        | xargs docker inspect --format '{{.Image}} {{.Config.Image}}' 2>/dev/null || true)"
+    read -r running_ref started_as <<< "$running"
     [ -z "$running_ref" ] && return 0
     running_prov="$(image_provenance "$running_ref")"
-    [ -n "$running_prov" ] && print_info "$label build: ${running_prov}"
+    [ -n "$running_prov" ] && print_info "$label build: ${running_prov}, started as ${started_as}"
     return 0
+}
+
+report_running_builds() {
+    report_running_build "API" api
+    report_running_build "Dashboard" dashboard
 }
 
 # Report what a refresh did to ONE image, given its digest before the refresh.
@@ -148,7 +154,9 @@ report_image_refresh() {
     return 0
 }
 
-# Short provenance of a local image, for the post-start report.
+# Short provenance of a local image. The revision is printed as the sha- tag
+# publish-docker.yml gives every published commit, so it can be pasted into
+# FM_IMAGE_TAG / FM_DASHBOARD_IMAGE_TAG.
 image_provenance() {
     local ref="$1" rev built
     rev="$(docker image inspect "$ref" \
@@ -156,7 +164,7 @@ image_provenance() {
     built="$(docker image inspect "$ref" --format '{{.Created}}' 2>/dev/null || true)"
     [ -z "$built" ] && { echo ""; return; }
     if [ -n "$rev" ] && [ "$rev" != "<no value>" ]; then
-        echo "${rev:0:8} built ${built:0:19}Z"
+        echo "sha-${rev:0:7} built ${built:0:19}Z"
     else
         echo "built ${built:0:19}Z (locally built — no revision label)"
     fi
@@ -813,8 +821,7 @@ cmd_start() {
         # stack starts, reports healthy, and serves old code. Printing the
         # revision and build date turns "did my deploy take?" from an
         # investigation into a line of output.
-        report_running_build "API" api
-        report_running_build "Dashboard" dashboard
+        report_running_builds
 
         echo ""
         echo "Next steps:"
@@ -887,6 +894,9 @@ cmd_health() {
         exit 1
     fi
 
+    report_running_builds
+    echo ""
+
     echo "HTTP Health Checks:"
     echo "-------------------"
     local failed=0
@@ -902,7 +912,7 @@ cmd_health() {
             print_success "OK"
         else
             print_error "NOT RESPONDING"
-            ((failed++))
+            failed=$((failed + 1))  # not ((failed++)): its status is 1 at 0, and set -e exits
         fi
     done
 
@@ -1009,8 +1019,7 @@ cmd_restart() {
         if docker compose up -d --force-recreate; then
             print_success "All services restarted"
             echo ""
-            report_running_build "API" api
-            report_running_build "Dashboard" dashboard
+            report_running_builds
             print_info "Recreated from the images already present locally — run './faultmaven.sh start --pull' to fetch newer ones"
             print_info "Run './faultmaven.sh health' to verify health"
         else
@@ -1024,6 +1033,7 @@ cmd_restart() {
         if docker compose up -d --force-recreate "$service"; then
             print_success "$service restarted"
             echo ""
+            report_running_builds
             print_info "Run './faultmaven.sh health' to verify health"
         else
             print_error "Failed to restart $service"
@@ -1194,7 +1204,15 @@ cmd_ps() {
 }
 
 cmd_version() {
+    local builds
     echo "FaultMaven CLI v${CLI_VERSION}"
+    echo ""
+    builds="$(report_running_builds)"
+    if [ -n "$builds" ]; then
+        echo "$builds"
+    else
+        print_info "No running FaultMaven containers found, so no build to show"
+    fi
     echo ""
     echo "Repository: https://github.com/FaultMaven/faultmaven"
 }
@@ -1477,7 +1495,7 @@ cmd_help() {
     echo "  prune                       Remove containers + images"
     echo ""
     echo "Information:"
-    echo "  version                     Show CLI version"
+    echo "  version                     Show the CLI version and the running builds"
     echo "  help                        Show this help message"
     echo ""
     echo "Options:"
@@ -1580,6 +1598,11 @@ for ((i=1; i<=$#; i++)); do
                 COMMAND="help"
             fi
             ;;
+        -v|--version)
+            if [ -z "$COMMAND" ]; then
+                COMMAND="version"
+            fi
+            ;;
         -*)
             echo "Warning: Unknown flag '$arg' (ignored)"
             ;;
@@ -1641,7 +1664,7 @@ case "${COMMAND:-}" in
     ps)
         cmd_ps
         ;;
-    version|--version|-v)
+    version)
         cmd_version
         ;;
     help|--help|-h|"")
