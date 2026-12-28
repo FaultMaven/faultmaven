@@ -1,7 +1,8 @@
 """The OAuth recorder's closed sets are what ``OAuthService`` passes (#2749).
 
-Read from the service's calls, so a value no test drives is still tied: a new
-code that is not declared fails here, and so does a declared one nothing passes.
+Read from the service's direct calls of the recorder's methods, so a value no test
+drives is still tied: a new code that is not declared fails here, and so does a
+declared one nothing passes.
 """
 
 import ast

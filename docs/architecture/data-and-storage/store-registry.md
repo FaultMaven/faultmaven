@@ -256,7 +256,8 @@ Citations only. Paths are relative to `faultmaven/` unless they start with
   rotation by hand: `:86-92`.
 - Token revocations: `modules/auth/infrastructure/stores/token_revocation_store.py:157-196`;
   `config/settings.py` (`SecuritySettings.token_revocation_prefix`); `container/providers/services.py:1133-1224`;
-  `modules/auth/domain/services/auth_service.py:648-709`.
+  `modules/auth/domain/services/auth_service.py` (`AuthService.revoke_token`,
+  `revoke_user_tokens`, `_is_revoked`).
 - Rate limits: `infrastructure/protection/rate_limiter.py:135-137`, `:222`, `:842-848`;
   `api/middleware/rate_limiting.py:161`; `config/protection.py:75-82`.
 - Deduplication: `api/middleware/deduplication.py:100`, `:409-414`; `config/protection.py:588`, `:751`.
