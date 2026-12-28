@@ -32,6 +32,7 @@ from faultmaven.core.investigation.lifecycle_metrics import (
     cause_identification_held_mece_total,
     engine_owned_affordance_served_total,
     gate1_statement_composed_total,
+    provider_label,
     work_gate_crossed_total,
 )
 from faultmaven.core.investigation.verification_status import (
@@ -460,18 +461,19 @@ def _resolve_chat_provider_name(llm_provider: "Any") -> str:
     (``settings.llm.chat_provider``, the ``CHAT_PROVIDER`` the router routes through).
     A raw provider (unit tests, non-router deployments) exposes ``provider_name``
     directly. ``settings.llm.chat_provider`` is an ``LLMProvider`` enum (``.value``).
-    Returns ``"unknown"`` when neither resolves — the metric labels the crossing
-    rather than dropping it."""
+    Returns ``"unknown"`` when neither resolves, or the name is no
+    ``LLMProvider`` value — the metric labels the crossing rather than dropping
+    it."""
     name = getattr(llm_provider, "provider_name", None)
     if isinstance(name, str) and name:
-        return name
+        return provider_label(name)
     chat = getattr(
         getattr(getattr(llm_provider, "settings", None), "llm", None),
         "chat_provider",
         None,
     )
     if chat is not None:
-        return getattr(chat, "value", None) or str(chat)
+        return provider_label(getattr(chat, "value", None) or str(chat))
     return "unknown"
 
 

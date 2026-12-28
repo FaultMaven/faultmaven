@@ -108,6 +108,12 @@ STORE_READ_FAILURES: tuple[type[BaseException], ...] = (
 )
 
 
+def _failure_family(exc: BaseException) -> str:
+    """The most specific ``STORE_READ_FAILURES`` class *exc* is, by name: a
+    timeout is a ``TimeoutError`` before it is an ``OSError``."""
+    return next(c.__name__ for c in type(exc).__mro__ if c in STORE_READ_FAILURES)
+
+
 class AuthenticationError(Exception):
     """Raised when authentication fails (invalid token, expired, wrong format)."""
 
@@ -917,7 +923,7 @@ class AuthService:
             reason = await revocation_reason(self._revocation_store, claims)
         except STORE_READ_FAILURES as e:
             kind = type(e).__name__
-            revocation_state_unknown_total.labels(kind=kind).inc()
+            revocation_state_unknown_total.labels(kind=_failure_family(e)).inc()
             logger.error(
                 "Revocation state unknown, refusing the request: %s",
                 exception_log_name(e),

@@ -81,11 +81,14 @@ async def test_an_access_token_of_a_retired_enterprise_redeems_no_code(
     app.dependency_overrides[require_authentication] = bearer
     env.client.headers["Authorization"] = f"Bearer {access_token}"
     exchanges = []
-    monkeypatch.setattr(
-        env.service._metrics,
-        "record_token_exchange",
-        lambda **metric: exchanges.append(metric),
-    )
+    record = env.service._metrics.record_token_exchange
+
+    def spy(**metric):
+        # Through the real recorder, which refuses an undeclared code (#2749).
+        exchanges.append(metric)
+        record(**metric)
+
+    monkeypatch.setattr(env.service._metrics, "record_token_exchange", spy)
 
     code, verifier = await _code(env.client)
     response = await _exchange(env.client, code, verifier, COPILOT)

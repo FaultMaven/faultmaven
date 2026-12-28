@@ -100,26 +100,6 @@ class TestPredefinedMetrics:
 
         request_duration.labels(method="POST", endpoint="/api").observe(1.5)
 
-    def test_active_sessions_exists(self):
-        """Test that active_sessions is exported and works."""
-        from faultmaven.infrastructure.shims.metrics import active_sessions
-
-        active_sessions.labels(status="active").set(10)
-        active_sessions.labels(status="active").inc()
-        active_sessions.labels(status="active").dec()
-
-    def test_case_operations_exists(self):
-        """Test that case_operations is exported and works."""
-        from faultmaven.infrastructure.shims.metrics import case_operations
-
-        case_operations.labels(operation="create", status="success").inc()
-
-    def test_knowledge_queries_exists(self):
-        """Test that knowledge_queries is exported and works."""
-        from faultmaven.infrastructure.shims.metrics import knowledge_queries
-
-        knowledge_queries.labels(query_type="vector", status="success").inc()
-
     def test_llm_requests_exists(self):
         """Test that llm_requests is exported and works."""
         from faultmaven.infrastructure.shims.metrics import llm_requests

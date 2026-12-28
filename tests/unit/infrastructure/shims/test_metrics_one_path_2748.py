@@ -37,6 +37,11 @@ from faultmaven.infrastructure.observability.apm_integration import (
 )
 from faultmaven.infrastructure.shims.metrics import NoOpMetric, is_real
 from faultmaven.modules.auth.infrastructure.metrics import oauth_metrics
+from tests.unit.infrastructure.shims.collector_modules import (
+    COLLECTOR_MODULES,
+    EXPORTER,
+    EXTRACTOR,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -44,38 +49,6 @@ REPO_ROOT = Path(faultmaven.__file__).resolve().parent.parent
 
 _SHIM = "faultmaven.infrastructure.shims.metrics"
 _SHIM_PACKAGE = "faultmaven.infrastructure.shims"
-_EXPORTER = "faultmaven.infrastructure.observability.metrics_exporters.prometheus"
-_EXTRACTOR = "faultmaven.modules.preprocessing.extractors.metrics_extractor"
-
-#: Every module under ``faultmaven/`` that imports ``prometheus_client`` or
-#: calls the metrics shim; the scan below must find exactly these.
-COLLECTOR_MODULES = (
-    "faultmaven.api.middleware.logging",
-    "faultmaven.core.investigation.lifecycle_metrics",
-    "faultmaven.core.investigation.reliability_metrics",
-    "faultmaven.core.investigation.tool_loop_metrics",
-    "faultmaven.infrastructure.concurrency.inflight",
-    "faultmaven.infrastructure.health.component_monitor",
-    "faultmaven.infrastructure.health.sla_tracker",
-    # In pieces: a string naming the dispatch whole trips #1998's lexical scan.
-    "faultmaven.infrastructure.llm." + "dispatch",
-    "faultmaven.infrastructure.llm.metering",
-    "faultmaven.infrastructure.llm.router",
-    "faultmaven.infrastructure.llm.usage_ledger",
-    "faultmaven.infrastructure.observability.evidence_metrics",
-    "faultmaven.infrastructure.observability.funnel_metrics",
-    "faultmaven.infrastructure.observability.loop_lag",
-    _EXPORTER,
-    "faultmaven.infrastructure.observability.tracing",
-    "faultmaven.infrastructure.security.redaction_limits",
-    "faultmaven.infrastructure.shims",
-    "faultmaven.infrastructure.shims.metrics",
-    "faultmaven.modules.auth.domain.services.user_service",
-    "faultmaven.modules.auth.infrastructure.metrics.oauth_metrics",
-    "faultmaven.modules.auth.infrastructure.metrics.revocation_metrics",
-    "faultmaven.modules.auth.infrastructure.metrics.session_metrics",
-    _EXTRACTOR,
-)
 
 
 def _module_name(path: Path) -> str:
@@ -132,11 +105,11 @@ def test_the_list_is_every_importer_and_shim_caller():
 #: ``Prometheus*`` class the shim binds.
 _ALLOWED_PROMETHEUS_IMPORTS = {
     # ``/metrics``: serialises the default registry the shim's collectors fill.
-    (_EXPORTER, "prometheus_client", "CONTENT_TYPE_LATEST"),
-    (_EXPORTER, "prometheus_client", "REGISTRY"),
-    (_EXPORTER, "prometheus_client", "generate_latest"),
+    (EXPORTER, "prometheus_client", "CONTENT_TYPE_LATEST"),
+    (EXPORTER, "prometheus_client", "REGISTRY"),
+    (EXPORTER, "prometheus_client", "generate_latest"),
     # Parses an uploaded Prometheus text exposition; builds no collector.
-    (_EXTRACTOR, "prometheus_client.parser", "text_string_to_metric_families"),
+    (EXTRACTOR, "prometheus_client.parser", "text_string_to_metric_families"),
 }
 
 

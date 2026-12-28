@@ -376,10 +376,7 @@ class TestRealMetricsCollection:
         if is_real(_tracing.REQUEST_COUNTER):
             # Import metrics to ensure they exist
             from faultmaven.infrastructure.observability.tracing import (
-                ACTIVE_SESSIONS,
                 GENERIC_FUNCTION_DURATION,
-                LLM_REQUEST_COUNTER,
-                LLM_REQUEST_DURATION,
                 REQUEST_COUNTER,
                 REQUEST_DURATION,
             )
@@ -390,20 +387,11 @@ class TestRealMetricsCollection:
                     "faultmaven.infrastructure.observability.tracing.REQUEST_COUNTER"
                 ) as mock_request_counter,
                 patch(
-                    "faultmaven.infrastructure.observability.tracing.LLM_REQUEST_COUNTER"
-                ) as mock_llm_counter,
-                patch(
                     "faultmaven.infrastructure.observability.tracing.REQUEST_DURATION"
                 ) as mock_request_duration,
                 patch(
-                    "faultmaven.infrastructure.observability.tracing.LLM_REQUEST_DURATION"
-                ) as mock_llm_duration,
-                patch(
                     "faultmaven.infrastructure.observability.tracing.GENERIC_FUNCTION_DURATION"
                 ) as mock_generic_duration,
-                patch(
-                    "faultmaven.infrastructure.observability.tracing.ACTIVE_SESSIONS"
-                ) as mock_active_sessions,
             ):
 
                 # Configure mock counters
@@ -414,14 +402,6 @@ class TestRealMetricsCollection:
                         {"endpoint": "mock", "method": "GET", "status": "200"},
                     )
                 )
-                mock_llm_counter.labels.return_value.inc.side_effect = (
-                    lambda value=1: collector.increment_counter(
-                        "llm.requests",
-                        value,
-                        {"provider": "mock", "model": "mock", "status": "200"},
-                    )
-                )
-
                 # Configure mock histograms
                 mock_request_duration.labels.return_value.observe.side_effect = (
                     lambda value: collector.record_histogram(
@@ -430,25 +410,11 @@ class TestRealMetricsCollection:
                         {"endpoint": "mock", "method": "GET"},
                     )
                 )
-                mock_llm_duration.labels.return_value.observe.side_effect = (
-                    lambda value: collector.record_histogram(
-                        "llm.response_time_ms",
-                        value,
-                        {"provider": "mock", "model": "mock"},
-                    )
-                )
                 mock_generic_duration.labels.return_value.observe.side_effect = (
                     lambda value: collector.record_histogram(
                         "function.duration_ms",
                         value,
                         {"function_name": "mock", "status": "success"},
-                    )
-                )
-
-                # Configure mock gauges
-                mock_active_sessions.set.side_effect = (
-                    lambda value: collector.set_gauge(
-                        "active_sessions", value, {"service": "mock"}
                     )
                 )
 
@@ -469,10 +435,7 @@ class TestRealMetricsCollection:
             pytest.skip("metrics off: the tracing collectors are no-ops")
 
         # Import metrics only if Prometheus is available
-        from faultmaven.infrastructure.observability.tracing import (
-            LLM_REQUEST_COUNTER,
-            REQUEST_COUNTER,
-        )
+        from faultmaven.infrastructure.observability.tracing import REQUEST_COUNTER
 
         # Test actual counter behavior by calling Prometheus metrics
         with patch.object(REQUEST_COUNTER, "labels") as mock_req_labels:
@@ -490,40 +453,17 @@ class TestRealMetricsCollection:
                 3
             )
 
-        with patch.object(LLM_REQUEST_COUNTER, "labels") as mock_llm_labels:
-            mock_llm_counter = mock_llm_labels.return_value
-            mock_llm_counter.inc.side_effect = (
-                lambda value=1: collector.increment_counter(
-                    "llm.requests",
-                    value,
-                    {"provider": "openai", "model": "gpt-4", "status": "success"},
-                )
-            )
-
-            # Simulate LLM request counting
-            LLM_REQUEST_COUNTER.labels(
-                provider="openai", model="gpt-4", status="success"
-            ).inc()
-            LLM_REQUEST_COUNTER.labels(
-                provider="openai", model="gpt-4", status="error"
-            ).inc(2)
-
         # Validate counter aggregation
         counters = metrics_data["counters"]
 
         api_key = (
             'api.requests:{"endpoint": "/users", "method": "GET", "status": "200"}'
         )
-        llm_key = (
-            'llm.requests:{"provider": "openai", "model": "gpt-4", "status": "success"}'
-        )
-
         # Verify our mock collector captured the metrics
-        assert len(counters) >= 2
+        assert len(counters) >= 1
 
         # Test that the metrics would be recorded (basic functionality)
         assert callable(REQUEST_COUNTER.labels)
-        assert callable(LLM_REQUEST_COUNTER.labels)
 
     def test_real_histogram_metrics_behavior(self, mock_metrics_collector):
         """Test real histogram metrics for latency and performance tracking using actual Prometheus metrics."""
@@ -539,7 +479,6 @@ class TestRealMetricsCollection:
         # Import metrics only if Prometheus is available
         from faultmaven.infrastructure.observability.tracing import (
             GENERIC_FUNCTION_DURATION,
-            LLM_REQUEST_DURATION,
             REQUEST_DURATION,
         )
 
@@ -559,25 +498,6 @@ class TestRealMetricsCollection:
             # Simulate API response time recording
             for response_time in api_response_times:
                 REQUEST_DURATION.labels(endpoint="/users", method="GET").observe(
-                    response_time
-                )
-
-        # Test LLM request duration histograms using actual LLM_REQUEST_DURATION metric
-        llm_response_times = [1.23, 2.45, 0.78, 3.34, 1.56]  # LLM requests in seconds
-
-        with patch.object(LLM_REQUEST_DURATION, "labels") as mock_llm_duration_labels:
-            mock_llm_histogram = mock_llm_duration_labels.return_value
-            mock_llm_histogram.observe.side_effect = (
-                lambda value: collector.record_histogram(
-                    "llm.response_time_seconds",
-                    value,
-                    {"provider": "openai", "model": "gpt-4"},
-                )
-            )
-
-            # Simulate LLM response time recording
-            for response_time in llm_response_times:
-                LLM_REQUEST_DURATION.labels(provider="openai", model="gpt-4").observe(
                     response_time
                 )
 
@@ -604,80 +524,14 @@ class TestRealMetricsCollection:
         histograms = metrics_data["histograms"]
 
         api_key = 'api.response_time_seconds:{"endpoint": "/users", "method": "GET"}'
-        llm_key = 'llm.response_time_seconds:{"provider": "openai", "model": "gpt-4"}'
         function_key = 'function.duration_seconds:{"function_name": "process_data", "status": "success"}'
 
         # Verify histograms were recorded
-        assert len(histograms) >= 3
+        assert len(histograms) >= 2
 
         # Test that the actual Prometheus metrics are callable
         assert callable(REQUEST_DURATION.labels)
-        assert callable(LLM_REQUEST_DURATION.labels)
         assert callable(GENERIC_FUNCTION_DURATION.labels)
-
-    def test_real_gauge_metrics_behavior(self, mock_metrics_collector):
-        """Test real gauge metrics for current state tracking using actual Prometheus metrics."""
-        collector, metrics_data = mock_metrics_collector
-
-        # Import and test actual Prometheus gauge metrics from tracing module
-        from faultmaven.infrastructure.observability import tracing as _tracing
-        from faultmaven.infrastructure.shims.metrics import is_real
-
-        if not is_real(_tracing.REQUEST_COUNTER):
-            pytest.skip("metrics off: the tracing collectors are no-ops")
-
-        # Import metrics only if Prometheus is available
-        from faultmaven.infrastructure.observability.tracing import ACTIVE_SESSIONS
-
-        # Test active sessions gauge using actual ACTIVE_SESSIONS metric
-        session_counts = [142, 156, 178, 134, 189]
-
-        with patch.object(ACTIVE_SESSIONS, "set") as mock_sessions_set:
-            mock_sessions_set.side_effect = lambda value: collector.set_gauge(
-                "active_sessions", value, {"service": "faultmaven"}
-            )
-
-            # Simulate session count updates - gauges should overwrite
-            for count in session_counts:
-                ACTIVE_SESSIONS.set(count)
-
-        # Test additional gauge behavior through our mock collector
-        # These represent other gauges that would exist in a real system
-        collector.set_gauge(
-            "system.cpu_usage_percent", 45.7, tags={"host": "api-server-1"}
-        )
-        collector.set_gauge(
-            "system.memory_usage_percent", 67.2, tags={"host": "api-server-1"}
-        )
-        collector.set_gauge(
-            "database.active_connections", 15, tags={"database": "redis"}
-        )
-
-        # Update some gauges to test overwriting behavior
-        collector.set_gauge(
-            "system.cpu_usage_percent", 52.3, tags={"host": "api-server-1"}
-        )
-        collector.set_gauge("active_sessions", 200, tags={"service": "faultmaven"})
-
-        # Validate gauge behavior
-        gauges = metrics_data["gauges"]
-
-        # Check that gauges maintain current values (overwrite behavior)
-        cpu_key = 'system.cpu_usage_percent:{"host": "api-server-1"}'
-        sessions_key = 'active_sessions:{"service": "faultmaven"}'
-        memory_key = 'system.memory_usage_percent:{"host": "api-server-1"}'
-        db_key = 'database.active_connections:{"database": "redis"}'
-
-        assert gauges[cpu_key] == 52.3  # Updated value
-        assert gauges[sessions_key] == 200  # Updated value
-        assert gauges[memory_key] == 67.2  # Original value
-        assert gauges[db_key] == 15  # Original value
-
-        # Test that the actual Prometheus gauge metric is callable
-        assert callable(ACTIVE_SESSIONS.set)
-
-        # Verify gauge overwrite behavior
-        assert len([k for k in gauges.keys() if "active_sessions" in k]) >= 1
 
     async def test_real_metrics_performance_under_load(self, mock_metrics_collector):
         """Test real metrics performance under high load using actual Prometheus metrics."""
@@ -692,7 +546,6 @@ class TestRealMetricsCollection:
 
         # Import metrics only if Prometheus is available
         from faultmaven.infrastructure.observability.tracing import (
-            ACTIVE_SESSIONS,
             REQUEST_COUNTER,
             REQUEST_DURATION,
         )
@@ -703,7 +556,6 @@ class TestRealMetricsCollection:
             with (
                 patch.object(REQUEST_COUNTER, "labels") as mock_counter_labels,
                 patch.object(REQUEST_DURATION, "labels") as mock_histogram_labels,
-                patch.object(ACTIVE_SESSIONS, "set") as mock_gauge_set,
             ):
 
                 # Configure mocks to use our collector
@@ -719,9 +571,6 @@ class TestRealMetricsCollection:
                         {"operation_id": operation_id},
                     )
                 )
-                mock_gauge_set.side_effect = lambda value: collector.set_gauge(
-                    "load_test.current_value", value, {"operation_id": operation_id}
-                )
 
                 # Generate various metric types rapidly using real Prometheus metrics
                 for i in range(50):  # Reduced iterations for faster test execution
@@ -735,9 +584,6 @@ class TestRealMetricsCollection:
                         endpoint=f"/test_{operation_id}", method="GET"
                     ).observe(i * 0.001)
 
-                    # Test gauge updates (gauges overwrite)
-                    ACTIVE_SESSIONS.set(i + operation_id * 50)
-
         # Execute concurrent metrics generation
         load_tasks = [
             generate_metrics_load(i) for i in range(5)
@@ -747,24 +593,20 @@ class TestRealMetricsCollection:
         # Validate metrics were collected correctly
         counters = metrics_data["counters"]
         histograms = metrics_data["histograms"]
-        gauges = metrics_data["gauges"]
 
         # Should have metrics from all operations
         counter_keys = [k for k in counters.keys() if "load_test.operations" in k]
         histogram_keys = [
             k for k in histograms.keys() if "load_test.processing_time_ms" in k
         ]
-        gauge_keys = [k for k in gauges.keys() if "load_test.current_value" in k]
 
         # Validate that metrics were generated
         assert len(counter_keys) >= 1  # At least some counter metrics
         assert len(histogram_keys) >= 1  # At least some histogram metrics
-        assert len(gauge_keys) >= 1  # At least some gauge metrics
 
         # Test that the actual Prometheus metrics are functional under load
         assert callable(REQUEST_COUNTER.labels)
         assert callable(REQUEST_DURATION.labels)
-        assert callable(ACTIVE_SESSIONS.set)
 
         # Every update under load reached the collector exactly once — none
         # dropped, none doubled. This replaces three wall-clock bounds (#1579):
@@ -775,7 +617,6 @@ class TestRealMetricsCollection:
             tags = json.dumps({"operation_id": operation_id}, sort_keys=True)
             assert counters[f"load_test.operations:{tags}"] == 50
             assert len(histograms[f"load_test.processing_time_ms:{tags}"]) == 50
-            assert gauges[f"load_test.current_value:{tags}"] == 49 + operation_id * 50
 
 
 class TestRealLogCorrelationIntegration:

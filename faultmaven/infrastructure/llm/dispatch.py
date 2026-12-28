@@ -93,7 +93,11 @@ from faultmaven.infrastructure.security.model_content import (
     plain_text,
     text_violation,
 )
-from faultmaven.infrastructure.shims.metrics import llm_model_content_violations
+from faultmaven.infrastructure.shims.metrics import (
+    CONTENT_VIOLATION_TARGETS,
+    OTHER,
+    llm_model_content_violations,
+)
 
 
 def model_call_violations(
@@ -164,14 +168,16 @@ def refuse(target: str, violations: List[ContentViolation]) -> None:
     (:func:`key_names`). No violations, return.
 
     ``target`` is ``"router"`` for the seam and the router's entry, else the
-    provider's label (:func:`_provider_label`). The counter is incremented
-    once per distinct (argument, kind).
+    provider's label (:func:`_provider_label`), counted as ``other`` when it
+    is no adapter's. The counter is incremented once per distinct
+    (argument, kind).
     """
     if not violations:
         return
+    counted = target if target in CONTENT_VIOLATION_TARGETS else OTHER
     for argument, kind in sorted({(v.argument, v.kind) for v in violations}):
         llm_model_content_violations.labels(
-            target=target, argument=argument, kind=kind
+            target=counted, argument=argument, kind=kind
         ).inc()
     raise RawModelContentRefused(
         f"{target}: model-bound content not minted by the redaction "

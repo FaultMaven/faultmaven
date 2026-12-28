@@ -23,8 +23,21 @@ Usage:
 
 import itertools
 import logging
+import math
 import os
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+import re
+from typing import (
+    Any,
+    Callable,
+    Container,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Set,
+    Tuple,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -106,118 +119,190 @@ class NoOpContextManager:
         pass
 
 
-# A labelled counter creates a series on its first ``.labels()`` call, so a
-# series born by an increment is born AT 1 and ``increase()``/``rate()`` never
-# see that first event (#1787). Every labelled counter therefore declares its
-# children: ``label_values`` (closed value sets, every combination created at 0)
-# or ``lazy_labels`` (why a label is open-ended and how the series is read).
+# Every labelled collector declares what its labels may hold (#2745):
+# ``label_values`` (each label's closed set, checked on every ``.labels()``) or
+# ``lazy_labels`` (why no set can be declared yet; #2749 removes it). A labelled
+# counter creates a series on its first ``.labels()`` call, so a series born by
+# an increment is born AT 1 and ``increase()``/``rate()`` never see that first
+# event (#1787): a closed counter's combinations are therefore created at 0. One
+# with more than ``MAX_DECLARED_CHILDREN`` is declared ``sparse``, with its
+# reason, and creates a child on first use. Histograms and gauges always do: a
+# histogram child is many series, and 0 is a real gauge value.
 
-#: Most children one ``label_values`` declaration may create. A counter whose
-#: combinations would exceed it declares ``lazy_labels`` instead.
+#: Most children one ``label_values`` declaration may create at 0.
 MAX_DECLARED_CHILDREN = 100
 
-#: Each bounded declaration made on a real counter: (exposed metric name, label
-#: names, combinations created). Read by the exposition test.
+#: What a closed collector records for a value outside its label's set. In every
+#: set without being declared.
+OTHER = "other"
+
+#: Each closed declaration made on a real collector: (exposed metric name, label
+#: names, combinations created at 0; none for a sparse counter, a histogram or a
+#: gauge). Read by the exposition test.
 DECLARED_CHILDREN: List[Tuple[str, Tuple[str, ...], Tuple[Tuple[str, ...], ...]]] = []
 
-#: Each lazy declaration made on a real counter: (exposed metric name, reason).
+#: Each lazy declaration made on a real collector: (exposed metric name, reason).
 #: Read by the exposition test.
 LAZY_DECLARED: List[Tuple[str, str]] = []
 
+#: Under tests, called with the message of each value outside its set, which is
+#: then raised. Set by ``tests/conftest.py`` alone, never from the environment.
+undeclared_value_recorder: Optional[Callable[[str], None]] = None
 
-def _combinations(
-    name: str,
-    labelnames: Iterable[str],
-    label_values: Mapping[str, Iterable[str]],
-) -> Tuple[Tuple[str, ...], ...]:
-    """Every child *label_values* declares, in *labelnames* order; ValueError
-    naming *name* when the declaration does not cover exactly those labels with
-    non-empty value sets, or would create more than ``MAX_DECLARED_CHILDREN``.
+#: (collector, label, hash of the value) already logged, and the most kept:
+#: past it, a new value is recorded as ``other`` with no line.
+_LOGGED: Set[Tuple[str, str, int]] = set()
+_MAX_LOGGED = 1000
 
-    Each value set is read once, so a generator works."""
-    names = tuple(labelnames)
-    if set(label_values) != set(names):
-        raise ValueError(
-            f"Counter {name!r}: label_values keys {sorted(label_values)} are not "
-            f"its labelnames {sorted(names)} (#1787)"
-        )
-    value_sets = []
-    for label in names:
-        raw = label_values[label]
-        values = () if isinstance(raw, str) else tuple(raw)
-        if not values:
-            raise ValueError(
-                f"Counter {name!r}: label_values[{label!r}] is empty or a bare "
-                "string, not a set of values (#1787)"
+
+class UndeclaredLabelValue(ValueError):
+    """Under tests, a ``.labels()`` value outside its label's declared set."""
+
+
+class LiveValues(set):
+    """A label's set that grows as the code producing its values is imported
+    (the traced names). Read by reference, so it may start empty, and its
+    collector creates no child up front: a counter declares it ``sparse``."""
+
+
+class ClosedMetric:
+    """A collector whose ``labels`` admits only the declared values.
+
+    Outside its set, a value raises under tests; in production it is recorded
+    as ``other`` and logged once, by its length and never its text (it may be a
+    credential), so telemetry never fails its caller. Values are compared as
+    the client library exposes them, by ``str()``. Wrong label names reach the
+    collector unchanged, so it answers as it always does. Everything else is
+    the collector's own.
+    """
+
+    def __init__(self, metric: Any, name: str, sets: Mapping[str, Container[str]]):
+        self._closed_metric = metric
+        self._closed_name = name
+        self._closed_sets = sets
+
+    def __getattr__(self, attribute: str) -> Any:
+        return getattr(self.__dict__["_closed_metric"], attribute)
+
+    def labels(self, *args: Any, **kwargs: Any) -> Any:
+        """The child for these label values, positional or by name."""
+        sets = self._closed_sets
+        if args and not kwargs and len(args) == len(sets):
+            args = tuple(self._admit(label, v) for label, v in zip(sets, args))
+        elif kwargs and not args and kwargs.keys() == sets.keys():
+            kwargs = {label: self._admit(label, v) for label, v in kwargs.items()}
+        return self._closed_metric.labels(*args, **kwargs)
+
+    def _admit(self, label: str, value: Any) -> str:
+        try:
+            # An exact ``str``: a subclass can make hashing raise.
+            text = str.__str__(str(value))
+        except Exception:
+            text = f"<{type(value).__name__}>"
+        if text == OTHER or text in self._closed_sets[label]:
+            return text
+        if undeclared_value_recorder is not None:
+            message = f"{self._closed_name}: {label}={text!r} is not a declared value"
+            undeclared_value_recorder(message)
+            raise UndeclaredLabelValue(message)
+        key = (self._closed_name, label, hash(text))
+        if key not in _LOGGED and len(_LOGGED) < _MAX_LOGGED:
+            _LOGGED.add(key)
+            logger.warning(
+                "metric_label_undeclared: %s got %s of %d characters, "
+                "recorded as %s",
+                self._closed_name,
+                label,
+                len(text),
+                OTHER,
             )
-        value_sets.append(values)
-    combos = tuple(itertools.product(*value_sets))
-    if len(combos) > MAX_DECLARED_CHILDREN:
-        raise ValueError(
-            f"Counter {name!r}: label_values would create {len(combos)} children, "
-            f"more than {MAX_DECLARED_CHILDREN}; declare lazy_labels instead (#1787)"
-        )
-    return combos
+        return OTHER
 
 
-def _check_reason(name: str, reason: Optional[str]) -> None:
-    if reason is None or not reason.strip():
-        raise ValueError(f"Counter {name!r}: lazy_labels is an empty reason (#1787)")
+#: What a declaration comes to: the closed sets in label order (``None`` when
+#: lazy or unlabelled), and the children to create at 0.
+_Declaration = Tuple[Optional[Dict[str, Container[str]]], Tuple[Tuple[str, ...], ...]]
 
 
-def _check_declaration(
+def _declaration(
+    kind: str,
     name: str,
-    labelnames: List[str],
+    labelnames: Optional[List[str]],
     label_values: Optional[Mapping[str, Iterable[str]]],
     lazy_labels: Optional[str],
-) -> Tuple[Tuple[str, ...], ...]:
-    """Refuse a counter whose children are not declared (#1787); return the
-    children a ``label_values`` declaration creates (none otherwise)."""
+    sparse: Optional[str] = None,
+) -> _Declaration:
+    """Check a collector's declaration, whether metrics are on or off;
+    ValueError naming *name* when it is missing, contradictory or empty."""
+
+    def refuse(why: str) -> ValueError:
+        return ValueError(f"{kind} {name!r}: {why} (#1787, #2745)")
+
     if not labelnames:
-        if label_values is not None or lazy_labels is not None:
-            raise ValueError(
-                f"Counter {name!r} has no labels, so it declares neither "
-                "label_values nor lazy_labels (#1787)"
-            )
-        return ()
+        if (label_values, lazy_labels, sparse) != (None, None, None):
+            raise refuse("it has no labels, so it declares nothing about them")
+        return None, ()
     if (label_values is None) == (lazy_labels is None):
-        raise ValueError(
-            f"Counter {name!r} is labelled, so it declares exactly one of "
-            "label_values (closed value sets, created at 0) or lazy_labels "
-            "(why a label is open-ended) (#1787)"
+        raise refuse(
+            "it is labelled, so it declares exactly one of label_values (each "
+            "label's closed set) or lazy_labels (why a label has none)"
         )
+    if any(r is not None and not r.strip() for r in (lazy_labels, sparse)):
+        raise refuse("its reason is empty")
     if label_values is None:
-        _check_reason(name, lazy_labels)
-        return ()
-    return _combinations(name, labelnames, label_values)
+        if sparse is not None:
+            raise refuse("sparse goes with label_values")
+        return None, ()
+
+    if set(label_values) != set(labelnames):
+        raise refuse(
+            f"label_values keys {sorted(label_values)} are not its labelnames "
+            f"{sorted(labelnames)}"
+        )
+    sets: Dict[str, Container[str]] = {}
+    product: List[Tuple[str, ...]] = []
+    for label in labelnames:
+        raw = label_values[label]
+        if isinstance(raw, LiveValues):
+            sets[label] = raw
+            continue
+        # Read once, so a generator works.
+        values = () if isinstance(raw, str) else tuple(str(v) for v in raw)
+        if not values:
+            raise refuse(
+                f"label_values[{label!r}] is empty or a bare string, not a set "
+                "of values"
+            )
+        product.append(tuple(dict.fromkeys((*values, OTHER))))
+        sets[label] = frozenset(product[-1])
+    if kind != "Counter":
+        return sets, ()
+    size = math.prod(len(values) for values in product)
+    fits = len(product) == len(labelnames) and size <= MAX_DECLARED_CHILDREN
+    if fits and sparse is not None:
+        raise refuse(f"its {size} combinations are created at 0, not sparse")
+    if not fits and sparse is None:
+        raise refuse(
+            f"more than {MAX_DECLARED_CHILDREN} combinations: declare sparse, with "
+            "why a series born at 1 is acceptable"
+        )
+    return sets, tuple(itertools.product(*product)) if fits else ()
 
 
-def _exposed_name(name: str, namespace: str, subsystem: str, unit: str) -> str:
-    """The family name ``prometheus_client`` exposes a counter under."""
-    full = "_".join(part for part in (namespace, subsystem, name) if part)
-    if full.endswith("_total"):
-        full = full[: -len("_total")]
-    if unit and not full.endswith("_" + unit):
-        full += "_" + unit
-    return full
-
-
-def _create(metric: Any, exposed: str, labelnames, combos) -> None:
-    for combo in combos:
-        metric.labels(*combo)
-    DECLARED_CHILDREN.append((exposed, tuple(labelnames), combos))
-
-
-def declare_lazy(metric: Any, reason: str) -> None:
-    """Record why *metric*'s labels are open-ended, for a counter built outside
-    the shim's ``Counter`` (none in ``faultmaven/`` since #2748; #2749 removes
-    this). ValueError on an empty *reason*; otherwise a no-op on a
-    ``NoOpMetric``, without ``prometheus_client`` or with metrics disabled."""
-    _check_reason(getattr(metric, "_name", "?"), reason)
-    if isinstance(metric, NoOpMetric) or not PROMETHEUS_AVAILABLE:
-        return
-    if _is_metrics_enabled():
-        LAZY_DECLARED.append((metric._name, reason))
+def _declared(
+    metric: Any, name: str, declaration: _Declaration, lazy_labels: Optional[str]
+) -> Any:
+    """*metric* as its factory returns it: checked when its sets are closed,
+    with a real collector's children created and its declaration recorded."""
+    sets, children = declaration
+    if is_real(metric):
+        if sets is not None:
+            for child in children:
+                metric.labels(*child)
+            DECLARED_CHILDREN.append((metric._name, tuple(sets), children))
+        elif lazy_labels is not None:
+            LAZY_DECLARED.append((metric._name, lazy_labels))
+    return metric if sets is None else ClosedMetric(metric, name, sets)
 
 
 def Counter(
@@ -231,6 +316,7 @@ def Counter(
     *,
     label_values: Optional[Mapping[str, Iterable[str]]] = None,
     lazy_labels: Optional[str] = None,
+    sparse: Optional[str] = None,
 ) -> Any:
     """
     Create a Counter metric with graceful degradation.
@@ -251,8 +337,10 @@ def Counter(
         unit: Optional metric unit
         registry: Optional Prometheus registry
         label_values: Each label name's closed set of values, read once;
-            every combination is created at 0
+            every combination is created at 0, with ``other`` in each set
         lazy_labels: Which label is open-ended and how its series is read
+        sparse: With ``label_values``, why no combination is created at 0:
+            there are more than ``MAX_DECLARED_CHILDREN``
 
     Returns:
         Prometheus Counter or NoOpMetric
@@ -266,7 +354,9 @@ def Counter(
         )
         request_counter.labels(method='GET', endpoint='/api/cases').inc()
     """
-    children = _check_declaration(name, labelnames or [], label_values, lazy_labels)
+    declaration = _declaration(
+        "Counter", name, labelnames, label_values, lazy_labels, sparse
+    )
     metrics_enabled = _is_metrics_enabled()
 
     if PROMETHEUS_AVAILABLE and metrics_enabled:
@@ -283,18 +373,13 @@ def Counter(
             # and therefore invisible to /metrics.
             **({"registry": registry} if registry is not None else {}),
         )
-        exposed = _exposed_name(name, namespace, subsystem, unit)
-        if label_values is not None:
-            _create(counter, exposed, labelnames, children)
-        elif lazy_labels is not None:
-            LAZY_DECLARED.append((exposed, lazy_labels))
-        return counter
+        return _declared(counter, name, declaration, lazy_labels)
     else:
         logger.debug(
             f"Creating NoOp Counter: {name} "
             f"(PROMETHEUS_AVAILABLE={PROMETHEUS_AVAILABLE}, ENABLE_METRICS={metrics_enabled})"
         )
-        return NoOpMetric()
+        return _declared(NoOpMetric(), name, declaration, lazy_labels)
 
 
 def Histogram(
@@ -306,6 +391,9 @@ def Histogram(
     subsystem: str = "",
     unit: str = "",
     registry: Any = None,
+    *,
+    label_values: Optional[Mapping[str, Iterable[str]]] = None,
+    lazy_labels: Optional[str] = None,
 ) -> Any:
     """
     Create a Histogram metric with graceful degradation.
@@ -322,6 +410,7 @@ def Histogram(
         subsystem: Optional metric subsystem
         unit: Optional metric unit
         registry: Optional Prometheus registry
+        label_values, lazy_labels: As ``Counter``'s; no child is created at 0
 
     Returns:
         Prometheus Histogram or NoOpMetric
@@ -330,10 +419,12 @@ def Histogram(
         request_duration = Histogram(
             'http_request_duration_seconds',
             'HTTP request duration',
-            labelnames=['method', 'endpoint']
+            labelnames=['method', 'endpoint'],
+            lazy_labels='endpoint is the request path',
         )
         request_duration.labels(method='POST', endpoint='/api/cases').observe(1.5)
     """
+    declaration = _declaration("Histogram", name, labelnames, label_values, lazy_labels)
     metrics_enabled = _is_metrics_enabled()
 
     if PROMETHEUS_AVAILABLE and metrics_enabled:
@@ -352,13 +443,13 @@ def Histogram(
             kwargs["registry"] = registry
         if buckets is not None:
             kwargs["buckets"] = buckets
-        return PrometheusHistogram(**kwargs)
+        return _declared(PrometheusHistogram(**kwargs), name, declaration, lazy_labels)
     else:
         logger.debug(
             f"Creating NoOp Histogram: {name} "
             f"(PROMETHEUS_AVAILABLE={PROMETHEUS_AVAILABLE}, ENABLE_METRICS={metrics_enabled})"
         )
-        return NoOpMetric()
+        return _declared(NoOpMetric(), name, declaration, lazy_labels)
 
 
 def Gauge(
@@ -369,6 +460,9 @@ def Gauge(
     subsystem: str = "",
     unit: str = "",
     registry: Any = None,
+    *,
+    label_values: Optional[Mapping[str, Iterable[str]]] = None,
+    lazy_labels: Optional[str] = None,
 ) -> Any:
     """
     Create a Gauge metric with graceful degradation.
@@ -384,25 +478,26 @@ def Gauge(
         subsystem: Optional metric subsystem
         unit: Optional metric unit
         registry: Optional Prometheus registry
+        label_values, lazy_labels: As ``Counter``'s; no child is created at 0
 
     Returns:
         Prometheus Gauge or NoOpMetric
 
     Example:
-        active_sessions = Gauge(
-            'active_sessions_total',
-            'Number of active sessions',
-            labelnames=['status']
+        queue_depth = Gauge(
+            'queue_depth',
+            'Number of queued jobs',
+            labelnames=['state'],
+            label_values={'state': ('ready', 'delayed')},
         )
-        active_sessions.labels(status='active').inc()
-        active_sessions.labels(status='active').dec()
-        active_sessions.labels(status='active').set(42)
+        queue_depth.labels(state='ready').set(42)
     """
+    declaration = _declaration("Gauge", name, labelnames, label_values, lazy_labels)
     metrics_enabled = _is_metrics_enabled()
 
     if PROMETHEUS_AVAILABLE and metrics_enabled:
         logger.debug(f"Creating Prometheus Gauge: {name}")
-        return PrometheusGauge(
+        metric = PrometheusGauge(
             name=name,
             documentation=documentation,
             labelnames=labelnames or [],
@@ -414,12 +509,13 @@ def Gauge(
             # and therefore invisible to /metrics.
             **({"registry": registry} if registry is not None else {}),
         )
+        return _declared(metric, name, declaration, lazy_labels)
     else:
         logger.debug(
             f"Creating NoOp Gauge: {name} "
             f"(PROMETHEUS_AVAILABLE={PROMETHEUS_AVAILABLE}, ENABLE_METRICS={metrics_enabled})"
         )
-        return NoOpMetric()
+        return _declared(NoOpMetric(), name, declaration, lazy_labels)
 
 
 def Summary(
@@ -430,6 +526,9 @@ def Summary(
     subsystem: str = "",
     unit: str = "",
     registry: Any = None,
+    *,
+    label_values: Optional[Mapping[str, Iterable[str]]] = None,
+    lazy_labels: Optional[str] = None,
 ) -> Any:
     """
     Create a Summary metric with graceful degradation.
@@ -445,6 +544,7 @@ def Summary(
         subsystem: Optional metric subsystem
         unit: Optional metric unit
         registry: Optional Prometheus registry
+        label_values, lazy_labels: As ``Counter``'s; no child is created at 0
 
     Returns:
         Prometheus Summary or NoOpMetric
@@ -453,15 +553,17 @@ def Summary(
         request_latency = Summary(
             'request_latency_seconds',
             'Request latency',
-            labelnames=['endpoint']
+            labelnames=['endpoint'],
+            lazy_labels='endpoint is the request path',
         )
         request_latency.labels(endpoint='/api/cases').observe(0.5)
     """
+    declaration = _declaration("Summary", name, labelnames, label_values, lazy_labels)
     metrics_enabled = _is_metrics_enabled()
 
     if PROMETHEUS_AVAILABLE and metrics_enabled:
         logger.debug(f"Creating Prometheus Summary: {name}")
-        return PrometheusSummary(
+        metric = PrometheusSummary(
             name=name,
             documentation=documentation,
             labelnames=labelnames or [],
@@ -473,12 +575,13 @@ def Summary(
             # and therefore invisible to /metrics.
             **({"registry": registry} if registry is not None else {}),
         )
+        return _declared(metric, name, declaration, lazy_labels)
     else:
         logger.debug(
             f"Creating NoOp Summary: {name} "
             f"(PROMETHEUS_AVAILABLE={PROMETHEUS_AVAILABLE}, ENABLE_METRICS={metrics_enabled})"
         )
-        return NoOpMetric()
+        return _declared(NoOpMetric(), name, declaration, lazy_labels)
 
 
 def Info(
@@ -488,6 +591,9 @@ def Info(
     namespace: str = "",
     subsystem: str = "",
     registry: Any = None,
+    *,
+    label_values: Optional[Mapping[str, Iterable[str]]] = None,
+    lazy_labels: Optional[str] = None,
 ) -> Any:
     """
     Create an Info metric with graceful degradation.
@@ -502,6 +608,7 @@ def Info(
         namespace: Optional metric namespace
         subsystem: Optional metric subsystem
         registry: Optional Prometheus registry
+        label_values, lazy_labels: As ``Counter``'s; no child is created at 0
 
     Returns:
         Prometheus Info or NoOpMetric
@@ -510,11 +617,12 @@ def Info(
         app_info = Info('app', 'Application information')
         app_info.info({'version': '1.0.0', 'environment': 'production'})
     """
+    declaration = _declaration("Info", name, labelnames, label_values, lazy_labels)
     metrics_enabled = _is_metrics_enabled()
 
     if PROMETHEUS_AVAILABLE and metrics_enabled:
         logger.debug(f"Creating Prometheus Info: {name}")
-        return PrometheusInfo(
+        metric = PrometheusInfo(
             name=name,
             documentation=documentation,
             labelnames=labelnames or [],
@@ -525,17 +633,20 @@ def Info(
             # and therefore invisible to /metrics.
             **({"registry": registry} if registry is not None else {}),
         )
+        return _declared(metric, name, declaration, lazy_labels)
     else:
         logger.debug(
             f"Creating NoOp Info: {name} "
             f"(PROMETHEUS_AVAILABLE={PROMETHEUS_AVAILABLE}, ENABLE_METRICS={metrics_enabled})"
         )
-        return NoOpMetric()
+        return _declared(NoOpMetric(), name, declaration, lazy_labels)
 
 
 def is_real(collector: Any) -> bool:
     """Whether *collector* records: the shim made it a real collector when it
     was created, not a ``NoOpMetric`` (#2748)."""
+    if isinstance(collector, ClosedMetric):
+        collector = collector._closed_metric
     return not isinstance(collector, NoOpMetric)
 
 
@@ -615,24 +726,7 @@ request_duration = Histogram(
     "HTTP request duration in seconds",
     labelnames=["method", "endpoint"],
     buckets=_REQUEST_DURATION_BUCKETS,
-)
-
-active_sessions = Gauge(
-    "active_sessions_total", "Number of active sessions", labelnames=["status"]
-)
-
-case_operations = Counter(
-    "case_operations_total",
-    "Total case operations",
-    labelnames=["operation", "status"],
-    lazy_labels="no call site writes it, so no value vocabulary exists to declare",
-)
-
-knowledge_queries = Counter(
-    "knowledge_queries_total",
-    "Total knowledge base queries",
-    labelnames=["query_type", "status"],
-    lazy_labels="no call site writes it, so no value vocabulary exists to declare",
+    lazy_labels="endpoint is the route template; bounded by #2749.",
 )
 
 # The LLM counters below carry ``model``: the configured model id, an open set.
@@ -652,6 +746,7 @@ llm_latency = Histogram(
     "LLM request duration in seconds",
     labelnames=["provider", "model"],
     buckets=_REQUEST_DURATION_BUCKETS,
+    lazy_labels=_LAZY_MODEL,
 )
 
 llm_tokens = Counter(
@@ -751,6 +846,25 @@ llm_unpriced_calls = Counter(
 # (argument, kind) per refusal. ``target`` is ``router`` (the seam and the
 # router's entry) or the provider's LABEL (the dispatch). Nothing refused is
 # sent; non-zero in production is a send site that does not mint what it sends.
+#: ``router`` and each provider's ``LABEL`` (``PROVIDER_SCHEMA``'s keys).
+#: ``dispatch.refuse`` folds a provider with no such label to ``other``.
+CONTENT_VIOLATION_TARGETS = (
+    "router", "anthropic", "azure", "cohere", "fireworks", "gemini", "groq",
+    "huggingface", "local", "openai", "openrouter",
+)  # fmt: skip
+#: What ``security.model_content`` and ``dispatch`` name a violation by.
+CONTENT_VIOLATION_ARGUMENTS = (
+    "prompt", "system", "preamble", "stop_sequences", "kwargs", "messages",
+    "messages.role", "messages.content", "messages.name",
+    "messages.tool_call_id", "messages.provider_metadata", "messages.tool_calls",
+    "messages.tool_calls.id", "messages.tool_calls.provider_metadata",
+    "messages.tool_calls.function.name", "messages.tool_calls.function.arguments",
+)  # fmt: skip
+CONTENT_VIOLATION_KINDS = (
+    "raw", "forged", "not_text", "bad_shape", "bad_id", "bad_role",
+    "unknown_key", "not_model_output", "unknown_kwarg",
+)  # fmt: skip
+
 llm_model_content_violations = Counter(
     "llm_model_content_violations_total",
     "Model calls refused before any network I/O because their model-bound "
@@ -759,8 +873,13 @@ llm_model_content_violations = Counter(
     "and kind (raw|forged|not_text|bad_shape|bad_id|bad_role|unknown_key|"
     "not_model_output|unknown_kwarg).",
     labelnames=["target", "argument", "kind"],
-    lazy_labels="target x argument x kind is over 100 combinations; read as any "
-    "non-zero sample (zero is healthy), which a series born at 1 already shows",
+    label_values={
+        "target": CONTENT_VIOLATION_TARGETS,
+        "argument": CONTENT_VIOLATION_ARGUMENTS,
+        "kind": CONTENT_VIOLATION_KINDS,
+    },
+    sparse="read as any non-zero sample (zero is healthy), which a series born "
+    "at 1 already shows",
 )
 
 # The gap between llm_provider_calls_total and the calls the LLM usage ledger
@@ -801,34 +920,41 @@ case_unleased_turns = Counter(
 # SLA gauges — exported from the SLA tracker at /metrics scrape time so the
 # values behind /health/sla become alertable. Status mapping: 3=meeting,
 # 2=at_risk, 1=breached, 0=unknown (alert on `sla_status < 3`).
+_LAZY_COMPONENT = "component is a monitored component's name; bounded by #2749."
+
 sla_status = Gauge(
     "sla_status",
     "SLA compliance status per component (3=meeting, 2=at_risk, 1=breached, 0=unknown)",
     labelnames=["component"],
+    lazy_labels=_LAZY_COMPONENT,
 )
 
 sla_availability_ratio = Gauge(
     "sla_availability_ratio",
     "Observed availability per component over the SLA window (0-1)",
     labelnames=["component"],
+    lazy_labels=_LAZY_COMPONENT,
 )
 
 sla_response_time_p95_seconds = Gauge(
     "sla_response_time_p95_seconds",
     "Observed p95 response time per component over the SLA window",
     labelnames=["component"],
+    lazy_labels=_LAZY_COMPONENT,
 )
 
 sla_error_rate_ratio = Gauge(
     "sla_error_rate_ratio",
     "Observed error rate per component over the SLA window (0-1)",
     labelnames=["component"],
+    lazy_labels=_LAZY_COMPONENT,
 )
 
 sla_active_breaches = Gauge(
     "sla_active_breaches",
     "Number of currently active SLA breaches per component",
     labelnames=["component"],
+    lazy_labels=_LAZY_COMPONENT,
 )
 
 # Component health — the only export of what `/health` grades, and the reason
@@ -858,4 +984,5 @@ component_health_status = Gauge(
     "process can usefully serve without the component; `fails_per_replica` is "
     "whether it can fail for one pod while its siblings keep serving.",
     labelnames=["component", "fatal", "fails_per_replica"],
+    lazy_labels=_LAZY_COMPONENT,
 )

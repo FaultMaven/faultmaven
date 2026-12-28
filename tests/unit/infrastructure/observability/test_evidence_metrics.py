@@ -1,7 +1,7 @@
 """Unit tests for evidence-domain Prometheus metrics.
 
 Covers:
-- All 6 metrics defined per evidence-failure-modes.md
+- The metrics defined per evidence-failure-modes.md
   are importable and have the expected name + type.
 - `evidence_dedup_hits_total` increments when `_preprocess_attachment` hits
   the dedup short-circuit (integration with PLAN-content-hash-deduplication).
@@ -53,9 +53,6 @@ class TestEvidenceMetricsRegistration:
             "EVIDENCE_ORPHAN_FILES_DELETED_TOTAL",
             "EVIDENCE_ORPHAN_FILES_RESCUED_TOTAL",
             "EVIDENCE_MARK_LINKED_FAILURES_TOTAL",
-            "EVIDENCE_TURN_ASYNC_RETRY_ENQUEUED_TOTAL",
-            "EVIDENCE_TURN_ASYNC_RETRY_OUTCOME_TOTAL",
-            "EVIDENCE_TURN_ASYNC_RETRY_LATENCY_SECONDS",
         ):
             assert hasattr(m, name), f"Metric {name} not exported"
             metric = getattr(m, name)
@@ -75,17 +72,10 @@ class TestEvidenceMetricsRegistration:
         # like _total at scrape time. We verify the base names are faultmaven-prefixed.
         assert m.EVIDENCE_DEDUP_HITS_TOTAL._name.startswith("faultmaven_")
         assert m.EVIDENCE_ORPHAN_FILES_FOUND_TOTAL._name.startswith("faultmaven_")
-        assert m.EVIDENCE_TURN_ASYNC_RETRY_ENQUEUED_TOTAL._name.startswith(
-            "faultmaven_"
-        )
+        assert m.EVIDENCE_MARK_LINKED_FAILURES_TOTAL._name.startswith("faultmaven_")
 
-    @pytest.mark.skipif(
-        not is_real(m.EVIDENCE_TURN_ASYNC_RETRY_ENQUEUED_TOTAL), reason="metrics off"
-    )
     def test_labeled_counters_accept_labels(self):
         # Smoke: calling .labels() must not raise. No-op on actual value.
-        m.EVIDENCE_TURN_ASYNC_RETRY_ENQUEUED_TOTAL.labels(reason="timeout")
-        m.EVIDENCE_TURN_ASYNC_RETRY_OUTCOME_TOTAL.labels(outcome="success")
         m.EVIDENCE_MARK_LINKED_FAILURES_TOTAL.labels(outcome="raised")
 
 

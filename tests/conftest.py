@@ -121,6 +121,13 @@ from tests import offline_tiktoken  # noqa: E402
 
 offline_tiktoken.install()
 
+# A metric label value outside its collector's declared set raises, and fails
+# its test even where the producer swallows the raise
+# (``_undeclared_label_values_fail`` below).
+from tests import undeclared_label_values  # noqa: E402
+
+undeclared_label_values.install()
+
 # ChromaDB clients a test opened, closed at its end (``tests/chroma_clients.py``),
 # and what a preset wrote to ``os.environ``, undone after each test
 # (``tests/preset_environment.py``).
@@ -1945,6 +1952,7 @@ def pytest_runtest_protocol(item, nextitem):
 
     from faultmaven.infrastructure.logging import config as logging_config
 
+    undeclared_label_values.current_test = item.nodeid
     root = logging.getLogger()
     level, handlers = root.level, list(root.handlers)
     structlog_config = structlog.get_config()
@@ -2416,3 +2424,23 @@ def _narration_tokens_fail(monkeypatch):
     monkeypatch.setattr(
         "faultmaven.core.investigation.narration.codes.TOKENS_FAIL", True
     )
+
+
+@pytest.fixture(autouse=True)
+def _undeclared_label_values_fail(request):
+    """A ``.labels()`` value outside its declared set fails the test that
+    passed it, swallowed or not (#2749); production records ``other``."""
+    yield
+    undeclared = undeclared_label_values.take(request.node.nodeid)
+    if undeclared:
+        pytest.fail("undeclared metric label values:\n" + "\n".join(undeclared))
+
+
+@pytest.fixture
+def metrics_in_production_mode(monkeypatch):
+    """The metrics shim as production runs it: a value outside its set is
+    recorded as ``other`` and logged, so nothing is raised or recorded."""
+    from faultmaven.infrastructure.shims import metrics
+
+    monkeypatch.setattr(metrics, "undeclared_value_recorder", None)
+    monkeypatch.setattr(metrics, "_LOGGED", set())

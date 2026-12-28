@@ -66,12 +66,13 @@ def test_every_series_exists_at_zero_from_import(tmp_path):
     assert result["file"].startswith(str(repo_root))
     assert result["series"] == {
         f"{bearer}|{origin}": 0.0
-        for bearer in ("absent", "unresolved")
+        for bearer in ("absent", "unresolved", "other")
         for origin in (
             "chrome-extension",
             "moz-extension",
             "safari-web-extension",
             "web",
             "none",
+            "other",
         )
     }

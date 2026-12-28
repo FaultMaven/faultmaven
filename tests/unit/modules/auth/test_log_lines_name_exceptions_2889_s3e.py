@@ -131,15 +131,15 @@ def test_an_invalid_grant_is_named_by_class_and_code(lines):
 
 async def test_an_unknown_revocation_state_names_the_cause(lines):
     """Driven through ``verify_token_with_revocation_check``, the revocation
-    store raising. The raised error's ``kind`` and the counter's label are the
-    cause's class, as before."""
+    store raising. The raised error's ``kind`` is the cause's class, and the
+    counter's label its family (#2749)."""
     service = _auth_service(_RaisingStore(ConnectionError(f"store down {MARKER}")))
     token = _token(service)
     with patch.object(auth_service_module, "revocation_state_unknown_total") as counter:
         with pytest.raises(RevocationStateUnknownError) as raised:
             await service.verify_token_with_revocation_check(token)
     assert raised.value.kind == "ConnectionError"
-    counter.labels.assert_called_once_with(kind="ConnectionError")
+    counter.labels.assert_called_once_with(kind="OSError")
     _named(
         lines(),
         "Revocation state unknown, refusing the request:",

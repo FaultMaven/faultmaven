@@ -213,8 +213,16 @@ class TestReclassificationMetricLabel:
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("stored", ["structured_config", "configuration"])
-    async def test_from_type_is_folded(self, stored, monkeypatch):
+    @pytest.mark.parametrize(
+        "stored, from_type",
+        [
+            ("structured_config", "configuration"),
+            ("configuration", "configuration"),
+            # A type no enum holds any more (#2749).
+            ("a_retired_type", "unknown"),
+        ],
+    )
+    async def test_from_type_is_folded(self, stored, from_type, monkeypatch):
         from faultmaven.modules.agent.domain.services.investigation_service import (
             reclassification as investigation_service,
         )
@@ -257,7 +265,7 @@ class TestReclassificationMetricLabel:
         )
 
         metric.labels.assert_called_once_with(
-            from_type="configuration", to_type="logs", trigger="clarification"
+            from_type=from_type, to_type="logs", trigger="clarification"
         )
         metric.labels.return_value.inc.assert_called_once_with()
         saved = await repo.get(case.case_id)

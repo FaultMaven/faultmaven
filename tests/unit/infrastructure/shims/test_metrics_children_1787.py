@@ -2,14 +2,16 @@
 
 ``prometheus_client`` creates a labelled child on its first ``.labels()``, so a
 series first appears already at 1 and ``increase()``/``rate()`` never see its
-first event. The shim's ``Counter`` therefore refuses a labelled counter that
-declares neither ``label_values`` (every combination created at 0) nor
-``lazy_labels`` (why a label is open-ended), with metrics on or off.
+first event. The shim therefore refuses a labelled collector that declares
+neither ``label_values`` (a counter's combinations created at 0, unless
+``sparse``) nor ``lazy_labels`` (why a label is open-ended), with metrics on or
+off. What a declared set then admits: ``test_metric_vocabularies_2749.py``.
 
 The refusals need no ``prometheus_client``. The tests that need a real counter
 skip without it; CI's cloud slice runs them.
 """
 
+import itertools
 import json
 import subprocess
 import sys
@@ -20,12 +22,15 @@ import pytest
 import faultmaven
 from faultmaven.infrastructure.shims.metrics import (
     DECLARED_CHILDREN,
-    LAZY_DECLARED,
     MAX_DECLARED_CHILDREN,
     Counter,
-    NoOpMetric,
-    declare_lazy,
+    Gauge,
+    Histogram,
+    Info,
+    Summary,
+    is_real,
 )
+from tests.unit.infrastructure.shims.collector_modules import COLLECTOR_MODULES
 
 pytestmark = pytest.mark.unit
 
@@ -36,19 +41,38 @@ _BAD_DECLARATIONS = {
     "an empty value set": {"label_values": {"a": ()}},
     "a bare string as a value set": {"label_values": {"a": "xy"}},
     "an empty lazy reason": {"lazy_labels": "  "},
-    "too many children": {
-        "label_values": {"a": [str(i) for i in range(MAX_DECLARED_CHILDREN + 1)]}
-    },
+}
+# ``other`` is one of the children, so MAX declared values are one too many.
+_TOO_MANY = {"a": [str(i) for i in range(MAX_DECLARED_CHILDREN)]}
+_BAD_COUNTER_DECLARATIONS = {
+    "too many children": {"label_values": _TOO_MANY},
+    "an empty sparse reason": {"label_values": _TOO_MANY, "sparse": " "},
+    "sparse where every child fits": {"label_values": {"a": ("x",)}, "sparse": "y"},
+    "sparse without a set": {"lazy_labels": "open", "sparse": "why"},
 }
 
 
 @pytest.mark.parametrize("enabled", ["false", "true"])
+@pytest.mark.parametrize("factory", [Counter, Histogram, Gauge, Summary, Info])
 @pytest.mark.parametrize("shape", sorted(_BAD_DECLARATIONS))
-def test_an_undeclared_labelled_counter_is_refused(monkeypatch, enabled, shape):
+def test_an_undeclared_labelled_collector_is_refused(
+    monkeypatch, enabled, factory, shape
+):
+    monkeypatch.setenv("ENABLE_METRICS", enabled)
+    with pytest.raises(ValueError, match="'fm1787_refused'"):
+        factory("fm1787_refused", "d", labelnames=["a"], **_BAD_DECLARATIONS[shape])
+
+
+@pytest.mark.parametrize("enabled", ["false", "true"])
+@pytest.mark.parametrize("shape", sorted(_BAD_COUNTER_DECLARATIONS))
+def test_a_counter_past_the_cap_says_it_is_sparse(monkeypatch, enabled, shape):
     monkeypatch.setenv("ENABLE_METRICS", enabled)
     with pytest.raises(ValueError, match="'fm1787_refused_total'"):
         Counter(
-            "fm1787_refused_total", "d", labelnames=["a"], **_BAD_DECLARATIONS[shape]
+            "fm1787_refused_total",
+            "d",
+            labelnames=["a"],
+            **_BAD_COUNTER_DECLARATIONS[shape],
         )
 
 
@@ -67,7 +91,7 @@ def test_metrics_off_creates_nothing(monkeypatch):
     counter = Counter(
         "fm1787_off_total", "d", labelnames=["a"], label_values={"a": ("x", "y")}
     )
-    assert isinstance(counter, NoOpMetric)
+    assert not is_real(counter)
     assert DECLARED_CHILDREN == before
 
 
@@ -94,14 +118,16 @@ def test_every_declared_child_is_exposed_at_zero_before_any_event(monkeypatch):
     )
     zero = {
         (("gate", g), ("reason", r)): 0.0
-        for g in ("g1", "g2")
-        for r in ("stale", "untargeted")
+        for g in ("g1", "g2", "other")
+        for r in ("stale", "untargeted", "other")
     }
     assert _samples(registry, "fm1787_on") == zero
     assert DECLARED_CHILDREN[-1] == (
         "fm1787_on",
         ("gate", "reason"),
-        (("g1", "stale"), ("g1", "untargeted"), ("g2", "stale"), ("g2", "untargeted")),
+        tuple(
+            itertools.product(("g1", "g2", "other"), ("stale", "untargeted", "other"))
+        ),
     )
 
     counter.labels(gate="g2", reason="stale").inc()
@@ -121,7 +147,7 @@ def test_a_generator_value_set_is_read_once(monkeypatch, enabled):
             labelnames=["a"],
             label_values={"a": (v for v in ("x", "y"))},
         )
-        assert isinstance(counter, NoOpMetric)
+        assert not is_real(counter)
         return
     prometheus_client = pytest.importorskip("prometheus_client")
     registry = prometheus_client.CollectorRegistry()
@@ -132,47 +158,30 @@ def test_a_generator_value_set_is_read_once(monkeypatch, enabled):
         registry=registry,
         label_values={"a": (v for v in ("x", "y"))},
     )
-    assert _samples(registry, "fm1787_gen") == {(("a", "x"),): 0.0, (("a", "y"),): 0.0}
+    assert _samples(registry, "fm1787_gen") == {
+        (("a", value),): 0.0 for value in ("x", "y", "other")
+    }
 
 
-def test_declare_lazy_refuses_an_empty_reason():
-    with pytest.raises(ValueError, match="empty reason"):
-        declare_lazy(NoOpMetric(), " ")
-
-
-def test_declare_lazy_records_nothing_with_metrics_disabled(monkeypatch):
-    prometheus_client = pytest.importorskip("prometheus_client")
-    monkeypatch.setenv("ENABLE_METRICS", "false")
-    registry = prometheus_client.CollectorRegistry()
-    counter = prometheus_client.Counter(
-        "fm1787_disabled_total", "d", ["event"], registry=registry
-    )
-    lazy = list(LAZY_DECLARED)
-    declare_lazy(counter, "event is open")
-    assert _samples(registry, "fm1787_disabled") == {}
-    assert LAZY_DECLARED == lazy
-
-
-# Every module that defines a labelled counter. The child imports them with
-# metrics on and reads the default registry, which is what /metrics serves.
-_METRIC_MODULES = (
-    "faultmaven.infrastructure.shims.metrics",
-    "faultmaven.core.investigation.lifecycle_metrics",
-    "faultmaven.core.investigation.reliability_metrics",
-    "faultmaven.core.investigation.tool_loop_metrics",
-    "faultmaven.infrastructure.observability.evidence_metrics",
-    "faultmaven.infrastructure.observability.tracing",
-    "faultmaven.modules.auth.domain.services.user_service",
-    "faultmaven.modules.auth.infrastructure.metrics.oauth_metrics",
-    "faultmaven.modules.auth.infrastructure.metrics.revocation_metrics",
-    "faultmaven.modules.auth.infrastructure.metrics.session_metrics",
-)
+#: The families #2749 removed: nothing wrote them.
+_WRITERLESS = {
+    "case_operations",
+    "knowledge_queries",
+    "active_sessions_total",
+    "faultmaven_active_sessions",
+    "faultmaven_evidence_turn_async_retry_enqueued",
+    "faultmaven_evidence_turn_async_retry_outcome",
+    "faultmaven_evidence_turn_async_retry_latency_seconds",
+    "faultmaven_llm_requests",
+    "faultmaven_llm_request_duration_seconds",
+}
 
 _MARKER = "@@RESULT@@"
 
 _CHILD = r"""
 import importlib, json, sys
-from prometheus_client import REGISTRY, Counter
+from prometheus_client import REGISTRY
+from prometheus_client.metrics import MetricWrapperBase
 
 modules = [importlib.import_module(name) for name in sys.argv[1:]]
 
@@ -203,20 +212,25 @@ named = {
     ),
 }
 
-from faultmaven.infrastructure.shims.metrics import DECLARED_CHILDREN, LAZY_DECLARED
-
-# Every labelled counter bound at module level in the metric modules is
-# declared.
-recorded = {name for name, _, _ in DECLARED_CHILDREN} | {n for n, _ in LAZY_DECLARED}
-undeclared = sorted(
-    {
-        value._name
-        for module in modules
-        for value in vars(module).values()
-        if isinstance(value, Counter) and value._labelnames
-    }
-    - recorded
+from faultmaven.infrastructure.shims.metrics import (
+    DECLARED_CHILDREN, LAZY_DECLARED, ClosedMetric
 )
+
+# Every labelled collector bound at module level in the metric modules is
+# declared; a closed one is bound in its wrapper.
+recorded = {name for name, _, _ in DECLARED_CHILDREN} | {n for n, _ in LAZY_DECLARED}
+bound = [value for module in modules for value in vars(module).values()]
+collectors = [
+    v._closed_metric if isinstance(v, ClosedMetric) else v for v in bound
+]
+labelled = {
+    c._name for c in collectors if isinstance(c, MetricWrapperBase) and c._labelnames
+}
+undeclared = sorted(labelled - recorded)
+
+exposed = {}
+for family in REGISTRY.collect():
+    exposed[family.name] = len(family.samples)
 
 missing, nonzero = [], []
 for name, labelnames, combos in DECLARED_CHILDREN:
@@ -235,7 +249,10 @@ print("@@RESULT@@" + json.dumps({
     "file": importlib.import_module("faultmaven").__file__,
     "named": named,
     "declared": sorted(name for name, _, _ in DECLARED_CHILDREN),
+    "labelled": sorted(labelled),
     "undeclared": undeclared,
+    "exposed": exposed,
+    "childless": sorted(name for name, _, combos in DECLARED_CHILDREN if not combos),
     "missing": missing,
     "nonzero": nonzero,
 }))
@@ -252,7 +269,7 @@ def test_every_bounded_series_is_exported_at_zero_from_import(tmp_path):
         "ENABLE_METRICS": "true",
     }
     proc = subprocess.run(
-        [sys.executable, "-c", _CHILD, *_METRIC_MODULES],
+        [sys.executable, "-c", _CHILD, *COLLECTOR_MODULES],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -272,6 +289,28 @@ def test_every_bounded_series_is_exported_at_zero_from_import(tmp_path):
         "model_turns": 0.0,
     }
     assert len(result["declared"]) == len(set(result["declared"]))
+    # Positive control: the walk sees a closed, a sparse and a lazy counter, a
+    # histogram and a gauge.
+    assert {
+        "faultmaven_tool_call_attempts",
+        "faultmaven_evidence_reclassification",
+        "llm_requests",
+        "faultmaven_tool_result_chars",
+        "faultmaven_cases",
+    } <= set(result["labelled"])
     assert result["undeclared"] == []
     assert result["missing"] == []
     assert result["nonzero"] == []
+    # A sparse counter, a labelled histogram and a labelled gauge have no child
+    # before their first use.
+    assert {
+        "llm_model_content_violations",
+        "faultmaven_evidence_reclassification",
+        "faultmaven_schema_field_repairs",
+        "faultmaven_requests",
+        "faultmaven_tool_result_chars",
+        "faultmaven_cases",
+    } <= set(result["childless"])
+    assert {result["exposed"][name] for name in result["childless"]} == {0}
+    # #2746 and the other series no code wrote.
+    assert not _WRITERLESS & set(result["exposed"])
