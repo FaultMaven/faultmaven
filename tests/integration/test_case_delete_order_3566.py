@@ -278,9 +278,10 @@ async def test_a_retry_on_a_marked_case_answers_that_it_will_be_deleted(
     assert await order.left(order.id) == GONE
 
 
-async def _ends(order):
-    """Another delete of the case ends."""
-    await order.mark(order.id)
+async def _ends(order, marked=False):
+    """Another delete of the case ends; ``marked``: the case is already."""
+    if not marked:
+        await order.mark(order.id)
     order.store.held.clear()
     deletion = CaseDeletion(order.id, order.enterprise, None)
     assert await order.repository.delete(order.id, deletion=deletion)
@@ -293,6 +294,7 @@ _AFTER_A_REFUSAL = {
     "not marked": None,
     "cannot be read": None,
     "marked when loaded, cannot be read": WILL_FINISH,
+    "marked when loaded, gone after the refusal": DELETED,
 }
 
 
@@ -340,8 +342,8 @@ async def test_a_refusal_reads_again_whether_the_case_is_marked(
         try:
             return await refuse(*args, **kwargs)
         finally:
-            if state == "gone after the refusal":
-                await _ends(order)
+            if "gone after the refusal" in state:
+                await _ends(order, marked="loaded" in state)
 
     monkeypatch.setattr(target, name, refused)
     refusal = IN_PROGRESS if held else UNAVAILABLE
