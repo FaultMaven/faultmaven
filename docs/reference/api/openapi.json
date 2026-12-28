@@ -15023,7 +15023,7 @@
             }
           },
           "503": {
-            "description": "`KNOWLEDGE_DELETE_UNAVAILABLE`: the record that a delete starts with could not be stored. Nothing was cleared; retry after `Retry-After` seconds.",
+            "description": "`KNOWLEDGE_DELETE_UNAVAILABLE`: the record that a delete starts with could not be stored. Nothing was cleared; retry after `Retry-After` seconds. `DATABASE_UNAVAILABLE`, with no `Retry-After`: the database could not be reached, or did not answer in time, when the document was read. Nothing was changed.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -15033,7 +15033,8 @@
               "x-error-code": {
                 "schema": {
                   "enum": [
-                    "KNOWLEDGE_DELETE_UNAVAILABLE"
+                    "KNOWLEDGE_DELETE_UNAVAILABLE",
+                    "DATABASE_UNAVAILABLE"
                   ],
                   "type": "string"
                 }

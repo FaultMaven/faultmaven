@@ -188,7 +188,7 @@ fm-reset-kb --yes --rebuild       # Wipe + immediate in-process rebuild
 fm-reset-kb --yes --all-drafts    # Also delete every conversion, failed ones included, with its drafts
 ```
 
-By default every `knowledge_items` row is deleted with what its own delete would take: the drafts that published it, the conversions nothing else uses and its shares, with a record for each authored one ([case-deletion.md](../../operations/case-deletion.md#the-delete-of-an-authored-document-3566)). Every other conversion and draft is kept unless `--all-drafts` is passed, which deletes every conversion. Then ChromaDB is removed. The deletes run in one transaction (`kb_reset.delete_knowledge_base`), over the rows it has locked; what a running API writes meanwhile is kept and reported.
+By default every `knowledge_items` row is deleted with what its own delete would take: the drafts that published it, the conversions nothing else uses and its shares, with a record for each authored one ([case-deletion.md](../../operations/case-deletion.md#the-delete-of-an-authored-document-3566)). Every other conversion and draft is kept unless `--all-drafts` is passed, which deletes every conversion. Then ChromaDB is removed. The deletes run in one transaction (`kb_reset.delete_knowledge_base`), over the rows it has locked; a runbook a running API writes meanwhile is kept and reported.
 
 The ChromaDB half is an `rmtree` of a **local** directory resolved from
 `CHROMADB_KB_PERSIST_DIR`, read exactly as `create_persistent_client` reads it

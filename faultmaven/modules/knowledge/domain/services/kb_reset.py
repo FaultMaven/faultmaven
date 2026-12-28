@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Dict, Optional, Set
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.infrastructure.deletion_records.base import (
@@ -59,20 +59,21 @@ async def delete_knowledge_base(
     ``purged`` names the conversions whose LLM traces were purged; ``None``: no trace
     backend is configured. Any other conversion that made model calls is kept, and so
     is a document that a draft of one names, with all that names it (#2575). They are
-    read once the documents, then the conversions, are locked (``lock_conversions``):
-    from then on no draft can be linked to a document.
+    read as the documents, the conversions, then the drafts are locked
+    (``lock_conversions``): from then on no draft of these can be linked to a document.
 
     Raises ``DeletionRecordsError`` when a record was not written: roll back."""
     item, job, draft = KnowledgeItemModel, ConversionJobModel, ConversionDraftModel
+    # SQLite locks no row. Any DELETE takes its one writer lock.
+    await session.execute(delete(draft).where(false()))
     lock = select(item.item_id, item.enterprise_id).order_by(item.item_id)
     documents = (await session.execute(lock.with_for_update())).all()
     lock = select(job.id, job.live_case_id, job.failure_modes_detected).order_by(job.id)
     jobs = (await session.execute(lock.with_for_update())).all()
     traced = {j.id for j in jobs if j.failure_modes_detected > 0}
     unpurged = set() if purged is None else traced - purged
-    links = select(draft.knowledge_item_id, draft.conversion_id)
-    links = links.where(draft.knowledge_item_id.is_not(None))
-    named = (await session.execute(links)).all()
+    lock = select(draft.knowledge_item_id, draft.conversion_id).order_by(draft.id)
+    named = (await session.execute(lock.with_for_update())).all()
     kept = {document for document, conversion in named if conversion in unpurged}
 
     done, gone, attempt_id = ResetCounts(), set(), str(uuid4())
@@ -102,7 +103,8 @@ async def delete_knowledge_base(
 
     if all_drafts:
         # Only documents that stay are still named.
-        used = {conversion for _, conversion in await session.execute(links)}
+        used = select(draft.conversion_id).where(draft.knowledge_item_id.is_not(None))
+        used = set((await session.execute(used)).scalars())
         ids = await delete_conversions(session, {j.id for j in jobs} - unpurged - used)
         done.drafts += len(ids["drafts"])
         gone.update(ids["conversions"])

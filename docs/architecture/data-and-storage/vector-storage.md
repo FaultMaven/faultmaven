@@ -495,6 +495,8 @@ chromadb-restore.sh --collection faultmaven_kb --source s3://faultmaven-backups/
 
 **If a rebuild is needed** (performance degraded, corruption suspected):
 
+**Back up `data/faultmaven.db` first.** `fm-reset-kb` deletes every authored runbook with the text of the drafts that published it, and the rebuild re-creates only the pack's ([data-storage-management.md](../../operations/data-storage-management.md#reset--hot-rebuild)).
+
 ```bash
 # Standalone: wipe the KB, then re-ingest the KB pack in-process
 # (stop the API first; refuses under TENANT_PROVIDER=multi)
@@ -503,7 +505,7 @@ fm-reset-kb --yes --rebuild
 
 On Docker Compose this runs from the host (in the checkout's venv, against the bind-mounted `data/`) with the API stopped, so it ingests the pack the host process resolves — the checkout's `resources/knowledge/pack`, or a `KB_PACK_DIR` in `.env` read as a host path — not the pack inside the image. The next `./faultmaven.sh start` ingests the image's pack (or the mounted `KB_PACK_DIR`) and reconciles the KB back to it, re-ingesting the runbooks that differ and pruning those it lacks.
 
-`scripts/verify_vector_storage.py` has no `--rebuild` option (it verifies one case's evidence vectors). The bootstrap's sources are the KB pack (`resources/knowledge/pack`, or `KB_PACK_DIR`) for built-ins and the stored runbook text (`knowledge_items.content`) for authored runbooks; no file under `data/knowledge/` is a source, since that directory is only the standalone scan import directory. Case-evidence vectors are rebuilt from the raw uploads in `data/evidence/`. Note that `fm-reset-kb` deletes every `knowledge_items` row, so an authored runbook is not re-created by the rebuild (its `conversion_drafts` row, and so its text, is kept unless `--all-drafts` is passed); back up `data/faultmaven.db` first (see [data-storage-management.md](../../operations/data-storage-management.md#reset--hot-rebuild)).
+`scripts/verify_vector_storage.py` has no `--rebuild` option (it verifies one case's evidence vectors). The bootstrap's sources are the KB pack (`resources/knowledge/pack`, or `KB_PACK_DIR`) for built-ins and the stored runbook text (`knowledge_items.content`) for authored runbooks; no file under `data/knowledge/` is a source, since that directory is only the standalone scan import directory. Case-evidence vectors are rebuilt from the raw uploads in `data/evidence/`.
 
 **Scheduled Maintenance**:
 

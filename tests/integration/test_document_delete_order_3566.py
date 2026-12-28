@@ -20,14 +20,15 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import insert
+from sqlalchemy import insert, text
 
+from faultmaven.api.exception_handlers import get_exception_handlers
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.bootstrap.kb_init import _read_rows
 from faultmaven.cli import reset_kb
 from faultmaven.config.settings import reset_settings
 from faultmaven.container.providers import services
-from faultmaven.exceptions import ConflictError
+from faultmaven.exceptions import ConflictError, DatabaseUnavailable
 from faultmaven.infrastructure import index_slot
 from faultmaven.infrastructure.deletion_records import base
 from faultmaven.infrastructure.deletion_records.database import DatabaseDeletionRecords
@@ -70,6 +71,7 @@ from tests.integration.modules.knowledge.test_upload_writes_rows_after_ingest_23
 from tests.integration.test_deletion_mark_triggers import _TABLES
 from tests.integration.test_deletion_records import bucket, db  # noqa: F401 - fixtures
 from tests.integration.test_finish_deletes_3566 import here  # noqa: F401
+from tests.runbook_samples import valid_runbook
 from tests.unit.modules.knowledge.test_conversion_service import (
     _case_analysis,
     _make_case_draft,
@@ -165,6 +167,8 @@ async def order(here):  # noqa: F811
     user.enterprise_id = here.enterprise
     app = FastAPI()
     app.include_router(router)
+    for exc_type, handler in get_exception_handlers().items():
+        app.add_exception_handler(exc_type, handler)
     app.dependency_overrides[get_knowledge_service] = lambda: here.knowledge
     app.dependency_overrides[require_authentication] = lambda: user
     path = "/knowledge/documents/{document_id}"
@@ -178,7 +182,9 @@ async def order(here):  # noqa: F811
             if code:
                 assert code in said["headers"]["x-error-code"]["schema"]["enum"]
                 assert code in said["description"]
-        assert ("retry-after" in answer.headers) == (answer.status_code == 503)
+        assert ("retry-after" in answer.headers) == (
+            (answer.status_code, code) == UNAVAILABLE
+        )
         assert answer.status_code >= 300 or answer.content == b""
         return answer.status_code, code
 
@@ -212,6 +218,15 @@ async def order(here):  # noqa: F811
     async def written(state="requested"):
         return [b for b in await here.bodies() if b["state"] == state]
 
+    async def waiting(sessions):
+        """Until so many sessions wait for a lock (PostgreSQL)."""
+        query = (
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+            "AND datname = current_database()"
+        )
+        while (await here.rows(query))[0][0] < sessions:
+            await asyncio.sleep(0.02)
+
     async def mark(id):
         now = datetime.now(timezone.utc)
         query = "UPDATE knowledge_items SET deleting_since = :now WHERE item_id = :i"
@@ -221,7 +236,7 @@ async def order(here):  # noqa: F811
         return await finish_deletes(here.records, {"document": here.knowledge})
 
     here.document, here.draft, here.delete, here.left = document, draft, delete, left
-    here.add = add
+    here.add, here.waiting = add, waiting
     here.marked, here.written, here.mark, here.run = marked, written, mark, run
     here.found, here.draft_now = found, draft_now
     here.id = await document()
@@ -296,6 +311,17 @@ async def test_nothing_is_cleared_when_the_delete_cannot_start(
     assert await order.left() == KEPT and not await order.marked()
     assert await order.found() and await order.draft_now() == PUBLISHED
     assert await order.delete() == DELETED
+
+
+async def test_a_document_that_cannot_be_read_is_not_deleted(order, monkeypatch):
+    down = MagicMock(side_effect=DatabaseUnavailable("postgresql://secret-host"))
+    with monkeypatch.context() as patch:
+        patch.setattr(order.knowledge, "_db_session_factory", down)
+        assert await order.delete() == (503, "DATABASE_UNAVAILABLE")
+
+    assert await order.bodies() == [] and not order.store.runs
+    order.traces.erase_conversion.assert_not_awaited()
+    assert await order.left() == KEPT and await order.draft_now() == PUBLISHED
 
 
 async def test_a_deployment_with_no_vector_store_deletes(order):
@@ -759,22 +785,14 @@ async def test_a_discard_a_case_erase_and_a_document_delete_do_not_deadlock(
             )
             await session.commit()
 
-    async def waiting(sessions):
-        query = (
-            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
-            "AND datname = current_database()"
-        )
-        while (await order.rows(query))[0][0] < sessions:
-            await asyncio.sleep(0.02)
-
     first = asyncio.create_task(discarding())
     await arrived(written.wait(), first, "the discard")
     eraser = RunbookConversionEraser(get_db_session)
     erase = asyncio.create_task(eraser.erase_case(case, order.enterprise))
     try:
-        await arrived(waiting(1), erase, "the case erase's wait")
+        await arrived(order.waiting(1), erase, "the case erase's wait")
         delete = asyncio.create_task(order.delete())
-        await arrived(waiting(2), delete, "the document delete's wait")
+        await arrived(order.waiting(2), delete, "the document delete's wait")
     finally:
         go_on.set()  # its locks would block the clean-up after a failure
 
@@ -1003,6 +1021,116 @@ async def test_a_reset_that_cannot_record_deletes_nothing(
     assert "Nothing was written" in out and "ConnectionError" in out
     assert "secret-host" not in out and "Deleted" not in out
     assert await reset(all_drafts=all_drafts) == 0
+
+
+@pytest.fixture
+async def publish(order, monkeypatch):
+    """Publish a pending draft of the document's conversion, as its verify does."""
+    pending = await order.add(
+        "conversion_drafts",
+        conversion_id=order.job,
+        content=valid_runbook("Kafka Consumer Lag"),
+        runbook_id="rb-kafka-lag",
+        validation_passed=True,
+        status="draft",
+    )
+    order.draft_id = pending["id"]
+    monkeypatch.setattr(
+        order.knowledge, "_index_document_in_vector_store", AsyncMock(return_value=3)
+    )
+    conversions = ConversionService(
+        sanitizer=regex_only_sanitizer(),
+        llm_router=AsyncMock(),
+        db_session_factory=get_db_session,
+        knowledge_service=order.knowledge,
+        trace_eraser=order.traces,
+    )
+
+    async def run():
+        owner = order.creators[order.enterprise]
+        verified = await conversions.verify_draft(order.job, order.draft_id, owner)
+        order.id = verified.knowledge_item_id
+
+    return run
+
+
+@A_RESET
+@pytest.mark.parametrize("all_drafts", [False, True])
+async def test_a_publish_that_commits_while_a_reset_waits_stays_whole(
+    order, reset, publish, monkeypatch, capsys, all_drafts
+):
+    """Its runbook is written once the reset has locked the documents, and its
+    COMMIT comes once the reset has the conversions too."""
+    if order.db.kind != "postgresql":
+        pytest.skip("SQLite has no row locks")
+    at_commit, go_on = asyncio.Event(), asyncio.Event()
+    commit = DatabaseKnowledgeItemRepository.commit
+
+    async def held(repo):
+        at_commit.set()
+        await go_on.wait()
+        await commit(repo)
+
+    monkeypatch.setattr(DatabaseKnowledgeItemRepository, "commit", held)
+    lock = text("SELECT id FROM conversion_jobs WHERE id = :j FOR UPDATE")
+    try:
+        async with get_db_session() as other:
+            await other.execute(lock, {"j": order.job})
+            resetting = asyncio.create_task(reset(all_drafts=all_drafts))
+            await arrived(order.waiting(1), resetting, "the reset's wait for the job")
+            publishing = asyncio.create_task(publish())
+            await arrived(at_commit.wait(), publishing, "the publish's COMMIT")
+            await other.rollback()
+        if all_drafts:
+            await arrived(order.waiting(1), resetting, "the reset's wait for the draft")
+        else:
+            await asyncio.wait({resetting}, timeout=1)
+    finally:
+        go_on.set()
+    await publishing
+    assert await resetting == 0
+
+    assert await order.draft_now() == ("verified", True, True)
+    assert await order.left() == (1, 0, 1, 1, 1)
+    out = capsys.readouterr().out
+    assert "Deleted 1 knowledge_items rows." in out
+    assert "Kept 1 knowledge_items rows" in out
+    if all_drafts:
+        assert "Deleted 1 conversion_drafts rows" in out
+        assert "Deleted 0 conversion_jobs rows" in out
+        assert "Kept 1 conversion_drafts rows and 1 conversion_jobs rows" in out
+    else:
+        assert "Deleted the 1 conversion_drafts rows" in out
+        assert "the 0 conversion_jobs rows nothing else uses" in out
+
+
+@A_RESET
+async def test_a_publish_that_comes_after_a_resets_locks_publishes_nothing(
+    order, reset, publish, monkeypatch
+):
+    """The reset has read which conversions a document that stays uses. No
+    document is deleted first, whose delete would lock SQLite's writers out."""
+    assert await order.delete() == DELETED
+    began, publishing = asyncio.Event(), []
+    create, real = DatabaseKnowledgeItemRepository.create, kb_reset.delete_conversions
+
+    async def creating(repo, item):
+        began.set()
+        return await create(repo, item)
+
+    async def meanwhile(*args):
+        publishing.append(asyncio.create_task(publish()))
+        await arrived(began.wait(), publishing[0], "the publish's first write")
+        await asyncio.wait(publishing, timeout=1)
+        return await real(*args)
+
+    monkeypatch.setattr(DatabaseKnowledgeItemRepository, "create", creating)
+    monkeypatch.setattr(kb_reset, "delete_conversions", meanwhile)
+    assert await reset(all_drafts=True) == 0
+
+    with pytest.raises(ConflictError):
+        await publishing[0]
+    assert await order.left() == GONE
 
 
 @A_RESET

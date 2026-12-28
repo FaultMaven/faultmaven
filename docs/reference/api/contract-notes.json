@@ -2,9 +2,9 @@
   "contractVersion": "19.5.0",
   "entries": [
     {
-      "body": "On `GET`, `PUT` and `DELETE /knowledge/documents/{document_id}` and\n`/snippet`. A bulk update or delete answers 500, with nothing changed, where it\nlisted the document as not found. 404 now means only absent or not visible.\nMINOR: no client treats a 404 of these routes as anything but a failed request.",
+      "body": "`GET /knowledge/documents/{document_id}` and `/snippet` answer 500. `PUT` and\n`DELETE` answer 503 `DATABASE_UNAVAILABLE` when the database could not be reached\nor did not answer in time, else 500. Bulk update and bulk delete, which listed the\ndocument as not found, answer 500 with nothing changed. 404 means only absent or\nnot visible. MINOR: clients treat a 404 of these routes as a failed request.",
       "level": "MINOR",
-      "title": "A knowledge document that could not be read answers 500, or 503 `DATABASE_UNAVAILABLE` (15.15.0), not 404 (#3566).",
+      "title": "A document that could not be read answers 500 or 503, not 404 (#3566).",
       "version": "19.5.0"
     },
     {

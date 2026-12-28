@@ -134,8 +134,8 @@ conversion's traces, with the same steps and refusals as a case delete:
   `--all-drafts` every conversion that made model calls, one with no draft
   included, before it writes anything. A refusal exits 1 with nothing written.
   It then deletes only what that purge covered: a runbook that a draft written
-  meanwhile names, and a conversion written meanwhile, are kept and reported when
-  the conversion was not purged.
+  meanwhile names, and a conversion written meanwhile, are kept when the
+  conversion was not purged.
 
 The traces go before any row changes, and no database transaction is open
 while the backend is called. The unit is the conversion, not the draft: every
@@ -173,9 +173,10 @@ leaves a live document that no search finds:
 | at the mark, when PostgreSQL did not confirm its COMMIT and the document, read again, is not marked or cannot be read | **500** `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`, no `Retry-After` | Marked or not. Deleting it again is safe. |
 | after the mark, for any reason, the vector store down included | **202**, no body | Marked, and finished by a retry or the next pass (below); or gone already. |
 
-When the document cannot be read at all, before any of this, the answer is **503**
-`DATABASE_UNAVAILABLE` or **500**; **404** says only that there is no such document
-or that the caller may not see it.
+When the document cannot be read at all, before any of this, nothing was changed: the
+answer is **503** `DATABASE_UNAVAILABLE`, with no `Retry-After`, when the database
+could not be reached or did not answer in time, else **500**. **404** says only that
+there is no such document or that the caller may not see it.
 
 Before one of the first three answers the document is read again. Another request
 may have marked it, which is answered **202**, or ended its delete, **204**. If it

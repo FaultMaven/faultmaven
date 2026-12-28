@@ -10,15 +10,15 @@ state introduced by an earlier ingestion bug.
 What it does
 ------------
 0. Purges the LLM traces of each conversion that made model calls and that it
-   may delete, before any row changes (#2575). If one cannot be purged it stops
-   with nothing written, as the delete routes do. A runbook or conversion
-   written since, whose traces it did not purge, is kept and reported.
+   may delete, before any row changes (#2575). If one cannot be purged, nothing
+   is written. A conversion written since and not purged is kept, and so is a
+   runbook it published.
 1. Deletes every row from ``knowledge_items`` that it locks, and with each, as
    a document's delete does (#3566): the drafts that published it, text
    included, the conversions nothing else uses, with their source files' rows,
-   and its team shares. A row written while it runs (only a running API writes
-   one) is kept and reported. The delete of each authored runbook is recorded
-   in the same transaction: if a record cannot be written, nothing is deleted.
+   and its team shares. A row a running API writes after that is kept and
+   reported. Each authored runbook's delete is recorded in the same
+   transaction: if one cannot be, nothing is deleted.
 2. Keeps every other conversion and draft. ``--all-drafts`` deletes every
    conversion instead (upload, document and case ones, and failed ones, which
    have no draft), with its drafts, its source file's row and its shares. On
@@ -111,9 +111,8 @@ DIVERGE warning and then exited 0 — which the documented runbook
 (``fm-reset-kb --yes && kubectl … scale --replicas=1``) walks straight past.
 It is not 2: there the wipe succeeded and an API start fixes it.
 
-A run that was stopped after the rows were deleted and before it began to
-remove the vector store is finished by running it again: that finds no rows,
-removes the directory and exits 0. One stopped during the removal can leave a
+A run stopped after the rows were deleted and before the vector store's removal
+is finished by running it again. One stopped during the removal can leave a
 directory without ``chroma.sqlite3``, which it refuses (1): remove it by hand.
 
 ``--dry-run`` writes nothing and therefore always exits **0**, even when it
@@ -473,8 +472,7 @@ async def reset_kb(
         ki_count = await _count_rows(session, KnowledgeItemModel)
         draft_count = await _count_rows(session, ConversionDraftModel)
         job_count = await _count_rows(session, ConversionJobModel)
-        # Every conversion with ``--all-drafts``, else those with a draft naming
-        # an item, as the document delete purges.
+        # As the document delete purges; every conversion with ``--all-drafts``.
         if purge.eraser is None:
             owners = []
         elif all_drafts:
@@ -529,8 +527,7 @@ async def reset_kb(
     if owners:
         print(f"Purged the LLM traces of {len(owners)} conversions.")
 
-    # SQL wipe, in one transaction. Under ``purged`` only what the purge covered
-    # goes (#2575); with no trace backend there was nothing to purge.
+    # SQL wipe, in one transaction, of what the purge covered (#2575).
     async with get_db_session() as session:
         try:
             done = await kb_reset.delete_knowledge_base(
@@ -546,8 +543,7 @@ async def reset_kb(
                 "ERROR: the KB was not reset.\n\n"
                 "    The record of a document's delete could not be written: "
                 f"{exception_log_name(exc.__cause__ or exc)}\n\n"
-                "    Nothing was written: no row was deleted. LLM traces already "
-                "purged stay purged."
+                "    Nothing was written. LLM traces already purged stay purged."
             )
             return 1
         await session.commit()
@@ -574,10 +570,10 @@ async def reset_kb(
         )
     if done.kept_conversions:
         print(
-            f"Kept {done.kept_drafts} conversion_drafts rows written while the reset "
-            f"ran, and {done.kept_conversions} conversion_jobs rows: their LLM traces "
-            "were not purged, or a runbook that was kept uses them. Stop the API, "
-            "then run it again."
+            f"Kept {done.kept_drafts} conversion_drafts rows and "
+            f"{done.kept_conversions} conversion_jobs rows: their LLM traces were not "
+            "purged, or a runbook that was kept uses them. Stop the API, then run it "
+            "again."
         )
 
     # ChromaDB wipe

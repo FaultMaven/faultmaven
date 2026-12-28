@@ -742,7 +742,9 @@ class TestTheKbReset:
         assert "d_conv_a" not in drafts
         out = capsys.readouterr().out
         assert "Kept 1 knowledge_items rows written while the reset ran" in out
-        assert ("Kept 2 conversion_drafts rows written while" in out) is all_drafts
+        assert (
+            "Kept 2 conversion_drafts rows and 2 conversion_jobs" in out
+        ) is all_drafts
 
     async def test_a_sibling_that_lands_during_the_purge_keeps_the_conversion(
         self, reset_eraser, monkeypatch

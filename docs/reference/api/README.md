@@ -3362,7 +3362,7 @@ Returns:
 - `204` — Successful Response
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `500` — `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`: the database did not confirm that the document was marked as being deleted, so whether it will be deleted is not known. Deleting it again is safe. No `Retry-After` is sent. Without an `x-error-code`: the delete failed before the mark, and the document stays, unchanged; the model-call traces of its conversions may be gone.
-- `503` — `KNOWLEDGE_DELETE_UNAVAILABLE`: the record that a delete starts with could not be stored. Nothing was cleared; retry after `Retry-After` seconds.
+- `503` — `KNOWLEDGE_DELETE_UNAVAILABLE`: the record that a delete starts with could not be stored. Nothing was cleared; retry after `Retry-After` seconds. `DATABASE_UNAVAILABLE`, with no `Retry-After`: the database could not be reached, or did not answer in time, when the document was read. Nothing was changed.
 
 ---
 

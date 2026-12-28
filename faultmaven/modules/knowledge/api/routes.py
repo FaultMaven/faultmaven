@@ -44,7 +44,7 @@ from fastapi import (
 )
 from pydantic import BaseModel
 
-from faultmaven.api.exception_handlers import MAX_DETAIL_CHARS
+from faultmaven.api.exception_handlers import DATABASE_UNAVAILABLE, MAX_DETAIL_CHARS
 from faultmaven.api.v1.auth_dependencies import (
     get_current_user_optional,
     require_authentication,
@@ -1124,9 +1124,9 @@ KNOWLEDGE_DELETE_UNAVAILABLE = "KNOWLEDGE_DELETE_UNAVAILABLE"
 KNOWLEDGE_DELETE_OUTCOME_UNKNOWN = "KNOWLEDGE_DELETE_OUTCOME_UNKNOWN"
 
 
-def _labelled(code: str, description: str, **headers: Any) -> Dict[str, Any]:
-    """A declared answer that can carry ``x-error-code: code``."""
-    label = {"schema": {"type": "string", "enum": [code]}}
+def _labelled(codes: List[str], description: str, **headers: Any) -> Dict[str, Any]:
+    """A declared answer that can carry one of ``codes`` as ``x-error-code``."""
+    label = {"schema": {"type": "string", "enum": codes}}
     return {"description": description, "headers": {"x-error-code": label, **headers}}
 
 
@@ -1141,7 +1141,7 @@ def _labelled(code: str, description: str, **headers: Any) -> Dict[str, Any]:
             "returns the document, and an edit of it answers 404."
         },
         500: _labelled(
-            KNOWLEDGE_DELETE_OUTCOME_UNKNOWN,
+            [KNOWLEDGE_DELETE_OUTCOME_UNKNOWN],
             f"`{KNOWLEDGE_DELETE_OUTCOME_UNKNOWN}`: the database did not confirm that "
             "the document was marked as being deleted, so whether it will be deleted is "
             "not known. Deleting it again is safe. No `Retry-After` is sent. Without an "
@@ -1149,10 +1149,12 @@ def _labelled(code: str, description: str, **headers: Any) -> Dict[str, Any]:
             "unchanged; the model-call traces of its conversions may be gone.",
         ),
         503: _labelled(
-            KNOWLEDGE_DELETE_UNAVAILABLE,
+            [KNOWLEDGE_DELETE_UNAVAILABLE, DATABASE_UNAVAILABLE],
             f"`{KNOWLEDGE_DELETE_UNAVAILABLE}`: the record that a delete starts with "
             "could not be stored. Nothing was cleared; retry after `Retry-After` "
-            "seconds.",
+            f"seconds. `{DATABASE_UNAVAILABLE}`, with no `Retry-After`: the database "
+            "could not be reached, or did not answer in time, when the document was "
+            "read. Nothing was changed.",
             **{"Retry-After": {"schema": {"type": "integer"}}},
         ),
     },
