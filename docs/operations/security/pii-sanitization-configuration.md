@@ -223,7 +223,7 @@ If users see `<IP_ADDRESS_1>` in agent responses, reverse-substitution may have 
 # SANITIZE_PII=true  ← this enables redaction
 ```
 
-A placeholder in a knowledge item's title is not controlled by `SANITIZE_PII`. FaultMaven replaces what its finder recognises there, a private IP address included, before it stores the title.
+Turning `SANITIZE_PII` off does not stop placeholders for secrets and private IP addresses in a knowledge item's title: FaultMaven replaces those before it stores the title.
 
 ### Problem: Same IP gets different placeholders across files
 
