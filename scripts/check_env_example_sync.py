@@ -120,14 +120,6 @@ DOCUMENT_ALLOWLIST = set(" ".join(DOCUMENT_NAMES.values()).split())
 
 DOCUMENT_GLOBS = ("*.md", "docs/**/*.md", ".claude/rules/*.md", "faultmaven/**/*.md")
 
-# Not checked. The owner's ruling on #1335 (2026-11-16) corrects the monitoring
-# runbook's procedures only; whether the dead settings go from these two is the
-# owner's to answer (#3583). An entry whose file names none fails the check.
-EXCEPTED_DOCUMENTS = (
-    "docs/operations/monitoring/configuration.md",
-    "docs/operations/monitoring/implementation-guide.md",
-)
-
 _NAME = r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+"
 FENCE_RE = re.compile(r"[\s>]*(`{3,}|~{3,})\s*(\S*)")
 SAMPLE_RE = re.compile(rf"(?<![\w$*./?&{{-])({_NAME})=(?!=)")
@@ -311,31 +303,19 @@ def names_in_document(text: str) -> list[tuple[int, str]]:
     return found
 
 
-def check_documents(
-    root: Path = ROOT, excepted: tuple[str, ...] = EXCEPTED_DOCUMENTS
-) -> tuple[list[str], int]:
+def check_documents(root: Path = ROOT) -> tuple[list[str], int]:
     """Return (errors, names seen) for the documents under ``root``."""
     known = {*collect_settings_defaults(), *ALLOWLIST, *DOCUMENT_ALLOWLIST}
     errors: list[str] = []
     seen: set[str] = set()
-    still_needed: set[str] = set()
     for path in sorted({p for glob in DOCUMENT_GLOBS for p in root.glob(glob)}):
         relative = path.relative_to(root)
         if {"archive", "working", "CHANGELOG.md"} & set(relative.parts):
             continue
         for lineno, name in names_in_document(path.read_text(encoding="utf-8")):
             seen.add(name)
-            if name in known:
-                continue
-            if relative.as_posix() in excepted:
-                still_needed.add(relative.as_posix())
-            else:
+            if name not in known:
                 errors.append(f"{relative}:{lineno}: {name} is not a setting")
-    errors.extend(
-        f"{name} names no unknown setting: remove it from EXCEPTED_DOCUMENTS"
-        for name in excepted
-        if name not in still_needed
-    )
     return errors, len(seen)
 
 
