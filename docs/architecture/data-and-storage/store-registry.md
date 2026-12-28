@@ -256,7 +256,7 @@ Citations only. Paths are relative to `faultmaven/` unless they start with
   rotation by hand: `:86-92`.
 - Token revocations: `modules/auth/infrastructure/stores/token_revocation_store.py:157-196`;
   `config/settings.py` (`SecuritySettings.token_revocation_prefix`); `container/providers/services.py:1133-1224`;
-  `modules/auth/domain/services/auth_service.py:642-703`.
+  `modules/auth/domain/services/auth_service.py:648-709`.
 - Rate limits: `infrastructure/protection/rate_limiter.py:135-137`, `:222`, `:842-848`;
   `api/middleware/rate_limiting.py:161`; `config/protection.py:75-82`.
 - Deduplication: `api/middleware/deduplication.py:100`, `:409-414`; `config/protection.py:588`, `:751`.
@@ -323,13 +323,14 @@ Citations only. Paths are relative to `faultmaven/` unless they start with
 - No metric's label names carry a case, user or enterprise id (every `Counter`,
   `Gauge`, `Histogram` and `Summary` in `faultmaven/`, read for its label names);
   OAuth metrics label the OAuth client, not a tenant:
-  `modules/auth/infrastructure/metrics/oauth_metrics.py:50`.
+  `modules/auth/infrastructure/metrics/oauth_metrics.py:44-49`.
 - The OAuth client label is the request's client id kept only when it is a
   configured client, else `unknown`
-  (`modules/auth/infrastructure/metrics/oauth_metrics.py:216-223`).
+  (`modules/auth/infrastructure/metrics/oauth_metrics.py:221-228`).
 - The rule that every label's values are bounded by code or by operator
   configuration, with `other` for a value outside the set in production, is
-  principles §7's. It is pending: #2749 (S2).
+  principles §7's. The metrics shim enforces it, save for the labels still declared
+  `lazy_labels`, which are pending: #2749.
 - The one switch, `ENABLE_METRICS`, read by the metrics shim, is principles
   §7's rule too: `tests/unit/infrastructure/shims/test_metrics_one_path_2748.py`.
 

@@ -95,16 +95,50 @@ def test_production_records_other_and_logs_once(metrics_in_production_mode, capl
     with caplog.at_level(logging.WARNING, metrics.logger.name):
         closed.labels("y", 1)
         closed.labels(a="y", b=1)
-        closed.labels(a="x", b="a secret, with spaces")
+        closed.labels(a="x", b="a value, with spaces")
     assert closed._closed_metric.children == [
         ("other", "1"),
         {"a": "other", "b": "1"},
         {"a": "x", "b": "other"},
     ]
     assert [r.getMessage() for r in caplog.records] == [
-        "metric_label_undeclared: fm2749_total got a=y, recorded as other",
-        "metric_label_undeclared: fm2749_total got b=<21 chars>, recorded as other",
+        "metric_label_undeclared: fm2749_total got a of 1 characters, "
+        "recorded as other",
+        "metric_label_undeclared: fm2749_total got b of 20 characters, "
+        "recorded as other",
     ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Joined here, so no scanner reads a key in this file.
+        "sk" + "-" + "Zq7" * 12,
+        "eyJ" + "Zq7" * 6 + "." + "Zq7" * 6 + "." + "Zq7" * 6,
+        "hunter2 with spaces",
+        "Zq7" * 400,
+        "Zq7\nZq7\x00",
+        ["Zq7"],
+    ],
+    ids=["key", "token", "spaces", "long", "control", "not-a-string"],
+)
+def test_a_logged_line_never_holds_the_value(metrics_in_production_mode, caplog, value):
+    with caplog.at_level(logging.DEBUG):
+        _closed().labels(value, "1")
+        _closed().labels(a=value, b="1")
+    (record,) = caplog.records
+    assert record.args == ("fm2749_total", "a", len(str(value)), "other")
+    line = record.getMessage()
+    assert f"{len(str(value))} characters" in line
+    for part in ("Zq7", "hunter2", "spaces", str(value)):
+        assert part not in line
+
+
+def test_two_long_values_are_two_lines(metrics_in_production_mode, caplog):
+    with caplog.at_level(logging.WARNING, metrics.logger.name):
+        for value in ("z" * 400 + "1", "z" * 400 + "2"):
+            _closed().labels(value, "1")
+    assert len(caplog.records) == 2
 
 
 def test_production_never_fails_its_caller(metrics_in_production_mode):
@@ -112,9 +146,19 @@ def test_production_never_fails_its_caller(metrics_in_production_mode):
         def __str__(self):
             raise RuntimeError("no")
 
+    class Unhashable(str):
+        __hash__ = None
+
+        def __str__(self):
+            return self
+
     closed = _closed()
     closed.labels(a=Unprintable(), b=None)
-    assert closed._closed_metric.children == [{"a": "other", "b": "other"}]
+    closed.labels(a=Unhashable("y"), b=Unhashable("1"))
+    assert closed._closed_metric.children == [
+        {"a": "other", "b": "other"},
+        {"a": "other", "b": "1"},
+    ]
 
 
 def test_the_lines_kept_are_bounded(metrics_in_production_mode, monkeypatch, caplog):
@@ -207,7 +251,10 @@ def test_a_process_without_conftest_is_in_production_mode():
         timeout=120,
     )
     assert done.stdout.strip().endswith("counted"), done.stderr[-2000:]
-    assert "fm2749_total got a=y, recorded as other" in done.stdout + done.stderr
+    assert (
+        "fm2749_total got a of 1 characters, recorded as other"
+        in done.stdout + done.stderr
+    )
 
 
 # --- the wrapper --------------------------------------------------------------

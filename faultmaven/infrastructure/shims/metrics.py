@@ -149,13 +149,10 @@ LAZY_DECLARED: List[Tuple[str, str]] = []
 #: then raised. Set by ``tests/conftest.py`` alone, never from the environment.
 undeclared_value_recorder: Optional[Callable[[str], None]] = None
 
-#: (collector, label, value) already logged, and the most kept: past it, a new
-#: value is recorded as ``other`` with no line.
-_LOGGED: Set[Tuple[str, str, str]] = set()
+#: (collector, label, hash of the value) already logged, and the most kept:
+#: past it, a new value is recorded as ``other`` with no line.
+_LOGGED: Set[Tuple[str, str, int]] = set()
 _MAX_LOGGED = 1000
-
-#: A value a log line may hold; any other is named by its length.
-_LOGGABLE_VALUE = re.compile(r"[\w.:-]{1,64}")
 
 
 class UndeclaredLabelValue(ValueError):
@@ -172,10 +169,11 @@ class ClosedMetric:
     """A collector whose ``labels`` admits only the declared values.
 
     Outside its set, a value raises under tests; in production it is recorded
-    as ``other`` and logged once, so telemetry never fails its caller. Values
-    are compared as the client library exposes them, by ``str()``. Wrong label
-    names reach the collector unchanged, so it answers as it always does.
-    Everything else is the collector's own.
+    as ``other`` and logged once, by its length and never its text (it may be a
+    credential), so telemetry never fails its caller. Values are compared as
+    the client library exposes them, by ``str()``. Wrong label names reach the
+    collector unchanged, so it answers as it always does. Everything else is
+    the collector's own.
     """
 
     def __init__(self, metric: Any, name: str, sets: Mapping[str, Container[str]]):
@@ -197,7 +195,8 @@ class ClosedMetric:
 
     def _admit(self, label: str, value: Any) -> str:
         try:
-            text = str(value)
+            # An exact ``str``: a subclass can make hashing raise.
+            text = str.__str__(str(value))
         except Exception:
             text = f"<{type(value).__name__}>"
         if text == OTHER or text in self._closed_sets[label]:
@@ -206,15 +205,15 @@ class ClosedMetric:
             message = f"{self._closed_name}: {label}={text!r} is not a declared value"
             undeclared_value_recorder(message)
             raise UndeclaredLabelValue(message)
-        key = (self._closed_name, label, text[:200])
+        key = (self._closed_name, label, hash(text))
         if key not in _LOGGED and len(_LOGGED) < _MAX_LOGGED:
             _LOGGED.add(key)
-            shown = text if _LOGGABLE_VALUE.fullmatch(text) else f"<{len(text)} chars>"
             logger.warning(
-                "metric_label_undeclared: %s got %s=%s, recorded as %s",
+                "metric_label_undeclared: %s got %s of %d characters, "
+                "recorded as %s",
                 self._closed_name,
                 label,
-                shown,
+                len(text),
                 OTHER,
             )
         return OTHER
