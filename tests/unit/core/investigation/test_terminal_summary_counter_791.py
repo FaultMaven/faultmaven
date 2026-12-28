@@ -180,6 +180,6 @@ def test_every_series_exists_at_zero_from_import():
     assert result["file"].startswith(str(repo_root))
     assert result["series"] == {
         f"{t}|{o}": 0.0
-        for t in ("resolution_summary", "closure_summary")
-        for o in ("generated", "empty", "failed", "skipped")
+        for t in ("resolution_summary", "closure_summary", "other")
+        for o in ("generated", "empty", "failed", "skipped", "other")
     }

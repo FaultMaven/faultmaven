@@ -1278,7 +1278,7 @@ def test_every_series_is_exposed_at_zero_before_any_turn():
             "faultmaven_terminal_confirmation",
             "faultmaven_terminal_followup",
         )
-        for via in get_args(TerminalConfirmedVia)
-        for to_state in (CaseState.RESOLVED.value, CaseState.CLOSED.value)
+        for via in (*get_args(TerminalConfirmedVia), "other")
+        for to_state in (CaseState.RESOLVED.value, CaseState.CLOSED.value, "other")
     }
     assert result["series"] == expected

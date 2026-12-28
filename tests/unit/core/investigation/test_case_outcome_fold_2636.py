@@ -1346,10 +1346,10 @@ def test_both_counters_expose_every_series_at_zero_from_import():
         *{f"narration.{code}" for code, _composer in DECIDED_FROM},
     )
     assert result["series"] == {
-        **{f"faultmaven_case_outcome_conflicts|{f}": 0.0 for f in fields},
+        **{f"faultmaven_case_outcome_conflicts|{f}": 0.0 for f in (*fields, "other")},
         **{
             f"faultmaven_case_outcome_write_failures|{at}": 0.0
-            for at in _recorded_write_points()
+            for at in (*_recorded_write_points(), "other")
         },
     }
 
