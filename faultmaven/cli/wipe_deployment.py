@@ -106,6 +106,7 @@ from sqlalchemy import text
 from faultmaven.cli._container import run_command
 from faultmaven.cli._database_gate import require_persistent_database_or_exit
 from faultmaven.cli._refusal import refusal_text
+from faultmaven.config.deployment_coherence import StoreUnavailableError
 from faultmaven.config.tls_root_set import apply_root_set
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -546,6 +547,18 @@ def _alembic_head() -> str | None:
     return next(iter(heads)) if len(heads) == 1 else None
 
 
+def _failure_text(exc: Exception, settings) -> str:
+    """Why a store was not reached. Outside cloud its refusal offers to blank the
+    variable, which would hide the server from a wipe."""
+    said = f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, StoreUnavailableError) and not settings.is_cloud:
+        said += (
+            " For a wipe, start the server and re-run: with the variable blank this "
+            "command inspects the local store and never reaches that server."
+        )
+    return said
+
+
 # ---------------------------------------------------------------------------
 # Vector store (ChromaDB)
 # ---------------------------------------------------------------------------
@@ -621,7 +634,7 @@ async def survey_vectors(settings, *, verify: bool) -> Surface:
     try:
         clients, target = _chroma_clients(settings)
     except Exception as exc:
-        surface.unreachable = f"{type(exc).__name__}: {exc}"
+        surface.unreachable = _failure_text(exc, settings)
         return surface
 
     surface.target = target
@@ -674,7 +687,7 @@ def wipe_vectors(settings) -> tuple[int, str | None]:
     try:
         clients, _ = _chroma_clients(settings)
     except Exception as exc:
-        return 0, f"{type(exc).__name__}: {exc}"
+        return 0, _failure_text(exc, settings)
     if not clients:
         return 0, "no ChromaDB client could be created — nothing was wiped"
 
@@ -871,7 +884,7 @@ async def survey_redis(settings, *, verify: bool) -> Surface:
         namespaces = redis_namespaces(settings)
         client = await get_async_redis_client()
     except Exception as exc:
-        surface.unreachable = f"{type(exc).__name__}: {exc}"
+        surface.unreachable = _failure_text(exc, settings)
         return surface
 
     if is_fakeredis(client):
@@ -944,7 +957,7 @@ async def wipe_redis(settings, *, all_keys: bool) -> tuple[int, str | None]:
         prefixes, exact = redis_namespaces(settings)
         client = await get_async_redis_client()
     except Exception as exc:
-        return 0, f"{type(exc).__name__}: {exc}"
+        return 0, _failure_text(exc, settings)
 
     if is_fakeredis(client):
         await _close_quietly(client)

@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import socket
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 from faultmaven.cli import wipe_deployment as wd
+from faultmaven.config.deployment_coherence import StoreUnavailableError
 
 pytestmark = pytest.mark.unit
 
@@ -751,7 +753,21 @@ async def test_a_named_server_that_does_not_answer_is_neither_clean_nor_wiped(
     assert f"{variable} names a" in surface.unreachable
     assert surface.residue == [], "no verdict may be drawn from an uninspected surface"
     assert deleted == 0 and f"{variable} names a" in error
+    # Followed as the refusal alone advises, the wipe would miss the server.
+    advice = (
+        f"set {variable} blank to run on the local store. For a wipe, start the "
+        "server and re-run: with the variable blank this command inspects the local "
+        "store and never reaches that server."
+    )
+    assert surface.unreachable.endswith(advice) and error.endswith(advice)
     assert list(tmp_path.iterdir()) == [], "no local store may take its place"
+
+
+def test_the_cloud_refusal_carries_no_advice_about_a_blank_variable():
+    """Cloud refuses a blank variable too, so no wipe reaches a local store there."""
+    refusal = StoreUnavailableError("Redis is required")
+    said = wd._failure_text(refusal, SimpleNamespace(is_cloud=True))
+    assert said == "StoreUnavailableError: Redis is required"
 
 
 async def test_genuine_standalone_fakeredis_is_benign(monkeypatch):

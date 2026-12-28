@@ -143,6 +143,11 @@ def test_a_wipe_verification_fails(variable):
 
     assert code == 5, output[-3000:]
     assert f"{variable} names a " in output, output[-3000:]
+    assert (
+        f"set {variable} blank to run on the local store. For a wipe, start the "
+        "server and re-run: with the variable blank this command inspects the local "
+        "store and never reaches that server."
+    ) in output
     assert "hunter2" not in output
 
 
