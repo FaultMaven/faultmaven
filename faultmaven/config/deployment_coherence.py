@@ -20,15 +20,17 @@ Coherence Gate) and ADR-004 in ``faultmaven-doc-internal``.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import re
 from typing import Any, List, Optional
+from urllib.parse import urlsplit
 
 from faultmaven.config.local_auth_refusal import (
     _auth_mode_name,
     _cloud_without_oauth,
     _multi_tenant_outside_cloud,
 )
-from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
 
@@ -40,17 +42,14 @@ class DeploymentCoherenceError(RuntimeError):
 class StoreUnavailableError(DeploymentCoherenceError):
     """The Redis or ChromaDB this deployment needs is unusable: it does not start.
 
-    ``text`` holds one ``{reason}``. ``str()`` puts ``reason`` there; ``logged``
-    puts ``cause``'s class name, because a log line holds no exception's text
-    (principles §7, rule 1). Without a ``cause``, ``reason`` is our own text.
+    ``text`` is built from literals, variable names and exceptions' class names,
+    never an exception's text, which can echo a URL's credentials. So a log line
+    may hold it (principles §7, rule 1): ``logged`` is the same text.
     """
 
-    def __init__(
-        self, text: str, reason: str = "", cause: Optional[BaseException] = None
-    ):
-        super().__init__(text.replace("{reason}", reason))
-        name = exception_log_name(cause) if cause else reason
-        self.logged = text.replace("{reason}", name)
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.logged = text
 
 
 # The canonical VECTOR_STORAGE_TYPE value is "chromadb" (the default); the
@@ -88,7 +87,43 @@ def named_redis_variable(settings: Any) -> Optional[str]:
     return None
 
 
-def named_server_refusal(variable: str, server: str, settings: Any) -> str:
+#: The query parameters redis-py reads whose value may hold an "@".
+_FREE_TEXT_PARAMETERS = re.compile(
+    r"(?<=[?&])(?:username|password|client_name|ssl_\w+)=[^&#]*"
+)
+
+
+def named_host(url: str, host: Optional[str]) -> str:
+    """``host``, which a client read from ``url``, if it is the host ``url`` names.
+
+    Raises ``ValueError`` when there is none, and when an unescaped "/", "?" or
+    "#" in a password ended the server part early: the client then read the user
+    name as the host, and the "@" is in what follows.
+    """
+    parts = urlsplit(url)
+    rest = f"{parts.path}?{parts.query}#{parts.fragment}"
+    if not host or "@" in _FREE_TEXT_PARAMETERS.sub("", rest):
+        raise ValueError("no host")
+    if not re.fullmatch(r"[\w.-]+", host):
+        ipaddress.ip_address(host)
+    return host
+
+
+def server_text(scheme: str, host: str, port: int) -> str:
+    """How any output states a server that a URL names: from its parts alone."""
+    return f"{scheme}://{f'[{host}]' if ':' in host else host}:{port}"
+
+
+def unreadable_url_refusal(variable: str, form: str) -> str:
+    """:class:`StoreUnavailableError`'s ``text`` for a URL that names no host."""
+    return (
+        f"{variable} names no server that can be read from it. Write it as {form}, "
+        'with any "/", "?", "#", "@" or "%" in a user name or password '
+        "percent-encoded."
+    )
+
+
+def named_server_refusal(variable: str, server: str, settings: Any, reason: str) -> str:
     """:class:`StoreUnavailableError`'s ``text`` outside cloud, for a server
     ``variable`` names."""
     from faultmaven.config.presets import get_current_preset_name, get_preset
@@ -104,7 +139,7 @@ def named_server_refusal(variable: str, server: str, settings: Any) -> str:
     blank = "REDIS_URL and REDIS_HOST" if both else variable
     return (
         f"{variable} names a {server} server that did not answer at startup "
-        "({reason}). Refusing to start on a local stand-in: what that server "
+        f"({reason}). Refusing to start on a local stand-in: what that server "
         "holds would be out of reach, and what is written meanwhile would be "
         f"lost. {origin}Start the server, or set {blank} blank to run on the "
         "local store."

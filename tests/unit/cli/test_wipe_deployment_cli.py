@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import socket
 import sys
-from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -766,8 +766,27 @@ async def test_a_named_server_that_does_not_answer_is_neither_clean_nor_wiped(
 def test_the_cloud_refusal_carries_no_advice_about_a_blank_variable():
     """Cloud refuses a blank variable too, so no wipe reaches a local store there."""
     refusal = StoreUnavailableError("Redis is required")
-    said = wd._failure_text(refusal, SimpleNamespace(is_cloud=True))
+    said = wd._failure_text(refusal)
     assert said == "StoreUnavailableError: Redis is required"
+
+
+async def test_the_chromadb_server_is_stated_without_its_credentials(monkeypatch):
+    from faultmaven.config.settings import get_settings, reset_settings
+    from faultmaven.infrastructure import chroma_client
+
+    url = "http://hunter2:hunter2@chroma.internal:8001/?token=hunter2"
+    monkeypatch.setenv("CHROMADB_URL", url)
+    monkeypatch.setenv("SKIP_SERVICE_CHECKS", "false")
+    reset_settings()
+    client = MagicMock()
+    client.get_settings.return_value.chroma_server_host = "chroma.internal"
+    client.list_collections.return_value = []
+    monkeypatch.setattr(chroma_client, "build_http_client", lambda *a, **k: client)
+
+    surface = await wd.survey_vectors(get_settings(), verify=False)
+
+    assert surface.target == "external server http://chroma.internal:8001"
+    assert "hunter2" not in surface.render()
 
 
 async def test_genuine_standalone_fakeredis_is_benign(monkeypatch):

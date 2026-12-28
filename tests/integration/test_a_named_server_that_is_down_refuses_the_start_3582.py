@@ -111,6 +111,14 @@ def test_the_server_process_exits_and_says_why(variable, environment):
     assert "hunter2" not in output
 
 
+def test_the_server_process_says_when_a_url_names_no_server():
+    code, output = _run(_SERVER, {"CHROMADB_URL": "127.0.0.1:{port}"})
+
+    assert code == 3, output[-3000:]
+    assert "CHROMADB_URL names no server that can be read from it." in output
+    assert "did not answer" not in output
+
+
 @pytest.mark.parametrize("variable", list(_NAMED))
 async def test_the_container_never_tolerates_it(
     variable, reset_container, monkeypatch, tmp_path

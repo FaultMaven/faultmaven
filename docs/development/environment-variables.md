@@ -142,7 +142,7 @@ A preset fills in variables that neither the environment nor the `.env` sets. It
 
 `none` is the operator's opt-out from zero-config detection: a deployment that wants exactly what it configured, and nothing a preset would add. Test Cloud's test steps set it (#2243).
 
-No preset chooses where cases and users are kept: under every one they are in the database `DATABASE_URL` names (the SQLite file by default). Sessions are in Redis, the server `REDIS_URL` or `REDIS_HOST` names, or the in-process stand-in on standalone when neither names one. A Redis or ChromaDB server that is named and does not answer at startup stops the start, one the `standard` preset names included, unless `SKIP_SERVICE_CHECKS=true`, which connects to neither. `GET /admin/config/status` reports which stores the running process built.
+No preset chooses where cases and users are kept: under every one they are in the database `DATABASE_URL` names (the SQLite file by default). Sessions are in Redis, the server `REDIS_URL` or `REDIS_HOST` names, or the in-process stand-in on standalone when neither names one. A Redis or ChromaDB server that is named and does not answer at startup stops the start, one the `standard` preset names included, and so does a `REDIS_URL` or `CHROMADB_URL` from which no host can be read, such as `chroma.internal:8001` (write `redis://host:port/db` and `http://host:port`), unless `SKIP_SERVICE_CHECKS=true`, which connects to neither. `GET /admin/config/status` reports which stores the running process built.
 
 ## ConversationThresholds Variables
 

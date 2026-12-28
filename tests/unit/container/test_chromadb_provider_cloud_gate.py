@@ -17,6 +17,7 @@ truthy in both modes, which would let the standalone half of each pair pass
 against a dead gate.
 """
 
+import traceback
 from types import SimpleNamespace
 
 import chromadb
@@ -25,6 +26,7 @@ import pytest
 from faultmaven.container.providers.infrastructure import _create_chromadb_client
 from faultmaven.infrastructure.chroma_client import (
     ChromaUnavailableError,
+    chroma_server_text,
     is_external_chroma_configured,
 )
 from tests.chroma_clients import closed_at_teardown
@@ -126,25 +128,73 @@ def test_cloud_reachable_server_returns_the_http_client(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("url", "reason"),
+    ("url", "kwargs"),
     [
-        ("http://chromadb:8000", "[Errno 110] Connection timed out"),
-        ("http://u:hunter2@chromadb:8000", "[Errno 110] Connection timed out"),
-        ("http://u:hunter2/x@chromadb:8000", "the URL is not valid"),
+        ("http://chromadb:8000", ("chromadb", 8000, False)),
+        ("https://hunter2:hunter2@chromadb", ("chromadb", 443, True)),
+        ("//chromadb:8000/hunter2", ("chromadb", 8000, False)),
     ],
 )
-def test_standalone_unusable_server_is_refused(monkeypatch, tmp_path, url, reason):
-    monkeypatch.setattr(chromadb, "HttpClient", _ExplodingHttpClient)
+def test_standalone_unusable_server_is_refused(
+    monkeypatch, tmp_path, caplog, url, kwargs
+):
+    asked = []
+
+    def _http_client(host, port, ssl, **_):
+        asked.append((host, port, ssl))
+        raise ValueError(f"Connection to {url} timed out")
+
+    monkeypatch.setattr(chromadb, "HttpClient", _http_client)
     settings = _settings(cloud=False, chromadb_url=url)
 
-    with pytest.raises(ChromaUnavailableError) as refused:
-        _create_chromadb_client(settings, str(tmp_path / "chroma"), "KB")
+    with caplog.at_level("DEBUG"):
+        with pytest.raises(ChromaUnavailableError) as refused:
+            _create_chromadb_client(settings, str(tmp_path / "chroma"), "KB")
 
     message = str(refused.value)
-    assert message.startswith("CHROMADB_URL names a ChromaDB server that did not")
-    assert reason in message and "hunter2" not in message
+    assert message.startswith(
+        "CHROMADB_URL names a ChromaDB server that did not answer at startup "
+        "(ValueError)."
+    )
+    said = "".join(traceback.format_exception(refused.value)) + caplog.text
+    assert "hunter2" not in said and asked == [kwargs]
     assert "set CHROMADB_URL blank to run on the local store" in message
     assert not (tmp_path / "chroma").exists()
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "chroma.internal:8001",
+        "127.0.0.1:52377",
+        "http//127.0.0.1:8001",
+        "chroma.internal",
+        "http://:8001",
+        "http://chroma.internal:hunter2",
+        "http://u:hunter2/x@chroma.internal:8001",
+        "http://hunter2:12/34@chroma.internal:8001",
+    ],
+)
+def test_a_url_that_names_no_server_is_refused_and_dials_none(monkeypatch, url, cloud):
+    """``localhost`` was dialled for a URL without a host, and its silence blamed."""
+
+    def _dialled(**kwargs):
+        raise AssertionError(f"dialled {kwargs['host']}")
+
+    monkeypatch.setattr(chromadb, "HttpClient", _dialled)
+    settings = _settings(cloud=cloud, chromadb_url=url)
+
+    with pytest.raises(ChromaUnavailableError) as refused:
+        _create_chromadb_client(settings, "./data/ignored", "KB")
+
+    assert str(refused.value) == (
+        "CHROMADB_URL names no server that can be read from it. Write it as "
+        'http://host:port, with any "/", "?", "#", "@" or "%" in a user name or '
+        "password percent-encoded."
+    )
+    assert "hunter2" not in "".join(traceback.format_exception(refused.value))
+    assert chroma_server_text(settings) == "(a URL that names no host)"
 
 
 def test_standalone_without_url_gets_persistent_client(tmp_path):

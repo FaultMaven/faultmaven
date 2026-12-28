@@ -547,11 +547,11 @@ def _alembic_head() -> str | None:
     return next(iter(heads)) if len(heads) == 1 else None
 
 
-def _failure_text(exc: Exception, settings) -> str:
-    """Why a store was not reached. Outside cloud its refusal offers to blank the
-    variable, which would hide the server from a wipe."""
+def _failure_text(exc: Exception) -> str:
+    """Why a store was not reached. Where its refusal offers to blank the
+    variable, that would hide the server from a wipe."""
     said = f"{type(exc).__name__}: {exc}"
-    if isinstance(exc, StoreUnavailableError) and not settings.is_cloud:
+    if isinstance(exc, StoreUnavailableError) and "blank to run on" in said:
         said += (
             " For a wipe, start the server and re-run: with the variable blank this "
             "command inspects the local store and never reaches that server."
@@ -579,7 +579,10 @@ def _chroma_clients(settings) -> tuple[list, str]:
         create_evidence_chromadb_client,
         create_kb_chromadb_client,
     )
-    from faultmaven.infrastructure.chroma_client import is_server_backed
+    from faultmaven.infrastructure.chroma_client import (
+        chroma_server_text,
+        is_server_backed,
+    )
 
     clients = [
         c
@@ -593,8 +596,7 @@ def _chroma_clients(settings) -> tuple[list, str]:
         return [], "(no client could be created)"
 
     if any(is_server_backed(c) for c in clients):
-        url = (getattr(settings.database, "chromadb_url", "") or "").strip()
-        return clients, f"external server {url}"
+        return clients, f"external server {chroma_server_text(settings)}"
 
     # Through the shared resolvers, like the bootstrap and fm-reset-kb: one
     # spelling of "where is the local store", and an ABSOLUTE one. A bare
@@ -634,7 +636,7 @@ async def survey_vectors(settings, *, verify: bool) -> Surface:
     try:
         clients, target = _chroma_clients(settings)
     except Exception as exc:
-        surface.unreachable = _failure_text(exc, settings)
+        surface.unreachable = _failure_text(exc)
         return surface
 
     surface.target = target
@@ -687,7 +689,7 @@ def wipe_vectors(settings) -> tuple[int, str | None]:
     try:
         clients, _ = _chroma_clients(settings)
     except Exception as exc:
-        return 0, _failure_text(exc, settings)
+        return 0, _failure_text(exc)
     if not clients:
         return 0, "no ChromaDB client could be created — nothing was wiped"
 
@@ -884,7 +886,7 @@ async def survey_redis(settings, *, verify: bool) -> Surface:
         namespaces = redis_namespaces(settings)
         client = await get_async_redis_client()
     except Exception as exc:
-        surface.unreachable = _failure_text(exc, settings)
+        surface.unreachable = _failure_text(exc)
         return surface
 
     if is_fakeredis(client):
@@ -957,7 +959,7 @@ async def wipe_redis(settings, *, all_keys: bool) -> tuple[int, str | None]:
         prefixes, exact = redis_namespaces(settings)
         client = await get_async_redis_client()
     except Exception as exc:
-        return 0, _failure_text(exc, settings)
+        return 0, _failure_text(exc)
 
     if is_fakeredis(client):
         await _close_quietly(client)

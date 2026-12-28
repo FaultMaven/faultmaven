@@ -24,6 +24,7 @@ a hand-written ``is_cloud`` or plain-string password would let a dead gate pass.
 import asyncio
 import gc
 import logging
+import traceback
 import weakref
 
 import pytest
@@ -300,7 +301,7 @@ async def test_async_connection_failure_under_cloud_fails_the_boot(
     use_settings(cloud=True)
     fake_redis_module(ping_error=ConnectionError("Authentication required"))
 
-    with pytest.raises(RedisUnavailableError, match="Authentication required"):
+    with pytest.raises(RedisUnavailableError, match="unusable: ConnectionError"):
         await get_async_redis_client()
 
 
@@ -337,9 +338,9 @@ async def test_a_named_server_that_does_not_answer_is_refused_on_standalone(
         "({reason})." + _OUT_OF_REACH + f" Start the server, or set {blank} "
         "blank to run on the local store."
     )
-    assert str(refused.value) == said.format(reason="connection refused")
-    # What a log line may hold: the class, never the exception's text.
-    assert refused.value.logged == said.format(reason="ConnectionError")
+    # The class, never the exception's text, so a log line may hold it whole.
+    assert str(refused.value) == said.format(reason="ConnectionError")
+    assert refused.value.logged == str(refused.value)
 
 
 async def test_the_refusal_says_when_the_preset_named_the_server(
@@ -363,7 +364,7 @@ def test_sync_construction_failure_under_cloud_fails_the_boot(
     use_settings(cloud=True)
     fake_redis_module(construct_error=RuntimeError("bad redis config"))
 
-    with pytest.raises(RedisUnavailableError, match="bad redis config"):
+    with pytest.raises(RedisUnavailableError, match="failed: RuntimeError"):
         RedisClientFactory.create_client()
 
 
@@ -373,7 +374,7 @@ def test_sync_construction_failure_under_standalone_is_refused(
     use_settings(cloud=False)
     fake_redis_module(construct_error=RuntimeError("bad redis config"))
 
-    with pytest.raises(RedisUnavailableError, match="REDIS_HOST.*bad redis config"):
+    with pytest.raises(RedisUnavailableError, match="REDIS_HOST.*: RuntimeError"):
         RedisClientFactory.create_client()
 
 
@@ -506,20 +507,77 @@ async def test_url_password_is_not_logged_when_the_error_echoes_the_url(
             await get_async_redis_client()
 
     said = [r.getMessage() for r in caplog.records]
-    said += [str(refused.value), refused.value.logged]
+    said += traceback.format_exception(refused.value)
     assert not any("s3cr3t" in m for m in said), said
-    assert "***" in str(refused.value)
 
 
-async def test_a_password_read_as_the_port_is_not_in_the_refusal(use_settings):
-    """The real ``from_url`` quotes a password's start, up to a "/", as the port."""
-    use_settings(redis_url="redis://:s3cr3t/more@redis.internal:6379/0")
+@pytest.mark.parametrize(
+    ("url", "stated", "host"),
+    [
+        ("redis://cache.internal:6379/2", "redis://cache.internal:6379/2", None),
+        ("rediss://hunter2:hunter2%2Fx@cache", "rediss://cache:6379/0", "cache"),
+        ("redis://:hun@ter2:hunter2@cache:6380", "redis://cache:6380/0", "cache"),
+        ("redis://:12345hunter2@10.0.0.5/1", "redis://10.0.0.5:6379/1", "10.0.0.5"),
+        ("redis://[::1]:6380/1", "redis://[::1]:6380/1", "::1"),
+        ("redis:///3?host=cache&port=6381", "redis://cache:6381/3", "cache"),
+        ("redis://cache/0?password=hunter2@x/y", "redis://cache:6379/0", "cache"),
+        ("rediss://cache?ssl_ca_certs=/hunter2@b", "rediss://cache:6379/0", "cache"),
+        ("unix://:hunter2@/run/r.sock?db=1", "unix:// socket", None),
+    ],
+)
+def test_a_url_is_stated_by_its_server_alone(use_settings, caplog, url, stated, host):
+    """Every form redis-py dials a named server for still builds its client."""
+    use_settings(redis_url=url)
 
-    with pytest.raises(RedisUnavailableError) as refused:
-        await get_async_redis_client()
+    with caplog.at_level(logging.DEBUG):
+        client = RedisClientFactory.create_client()
 
-    assert "s3cr3t" not in str(refused.value)
-    assert "the URL is not valid" in str(refused.value)
+    assert caplog.messages == [f"Redis client created from URL: {stated}"]
+    if host:
+        assert client.connection_pool.connection_kwargs["host"] == host
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "redis:cache.internal:6379",
+        "cache.internal:6379",
+        "redis//cache.internal:6379",
+        "http://cache.internal:6379",
+        "redis://",
+        "redis:///0",
+        "unix://",
+        "redis://cache.internal:hunter2",
+        "redis://cache.internal?port=hunter2",
+        "redis://:hunter2/more@cache.internal:6379/0",
+        "redis://:12/hunter2@cache.internal:6379/0",
+        "redis://hunter2:12/34@cache.internal:6379/0",
+        "redis://hunter2:12?34@cache.internal:6379/0",
+        "redis://hunter2:12#34@cache.internal:6379/0",
+        "redis://u:p@12hunter2/34@cache.internal:6379/0",
+        "redis://hunter2%40cache.internal:6379/0",
+        "redis://:hunter2[@cache.internal:6379/0",
+    ],
+)
+async def test_a_url_that_names_no_server_is_refused_and_dials_none(
+    use_settings, monkeypatch, caplog, url, cloud
+):
+    """redis-py dials ``localhost`` for some, and part of the credential for others."""
+    use_settings(cloud=cloud, redis_url=url, redis_host="")
+    monkeypatch.setattr(rc.redis.Redis, "ping", None)  # a dial would raise TypeError
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(RedisUnavailableError) as refused:
+            await get_async_redis_client()
+
+    assert str(refused.value) == (
+        "REDIS_URL names no server that can be read from it. Write it as "
+        'redis://host:port/db, with any "/", "?", "#", "@" or "%" in a user name '
+        "or password percent-encoded."
+    )
+    assert "hunter2" not in "".join(traceback.format_exception(refused.value))
+    assert caplog.messages == []
 
 
 async def test_url_password_is_not_in_the_cloud_refusal_message(
@@ -533,8 +591,6 @@ async def test_url_password_is_not_in_the_cloud_refusal_message(
         await get_async_redis_client()
 
     assert "s3cr3t" not in str(exc.value)
-    # Still diagnosable: the target survives, only the secret is masked.
-    assert "redis.internal" in str(exc.value)
 
 
 def test_sync_construction_error_does_not_leak_the_url_password(

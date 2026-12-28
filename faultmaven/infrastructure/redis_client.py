@@ -13,11 +13,14 @@ import contextlib
 import logging
 import threading
 from typing import Any, Callable, Optional
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 from faultmaven.config.deployment_coherence import (
     StoreUnavailableError,
+    named_host,
     named_server_refusal,
+    server_text,
+    unreadable_url_refusal,
 )
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -68,51 +71,46 @@ def fakeredis_or_fail(reason: str):
     return get_fakeredis_client()
 
 
-def _refusal(
-    config: dict, reason: str, cause: Optional[BaseException] = None
-) -> RedisUnavailableError:
+def _refusal(config: dict, reason: str) -> RedisUnavailableError:
     """The refusal to run without a usable Redis server; ``config`` is the one tried."""
     from faultmaven.config.settings import get_settings
 
     settings = get_settings()
     if settings.is_cloud:
-        text = (
-            "Redis is required under DEPLOYMENT_MODE=cloud but is unusable: {reason}. "
+        return RedisUnavailableError(
+            f"Redis is required under DEPLOYMENT_MODE=cloud but is unusable: {reason}. "
             "Refusing to fall back to in-process FakeRedis — sessions, token "
             "revocation and rate limits would silently degrade to per-replica state. "
             "Check REDIS_URL / REDIS_HOST / REDIS_PORT / REDIS_DB / REDIS_PASSWORD."
         )
-    else:
-        variable = "REDIS_URL" if config["url"] else "REDIS_HOST"
-        text = named_server_refusal(variable, "Redis", settings)
-    return RedisUnavailableError(text, scrub_url_secrets(reason, config), cause)
+    variable = "REDIS_URL" if config["url"] else "REDIS_HOST"
+    return RedisUnavailableError(
+        named_server_refusal(variable, "Redis", settings, reason)
+    )
 
 
-def scrub_url_secrets(reason: str, config: dict) -> str:
-    """Strip a server's credentials out of an exception message.
+def _url_server_text(url: str) -> str:
+    """The server redis-py dials for ``url``: scheme, host, port and database number.
 
-    A construction or connection failure can echo the whole URL back with the
-    password inline, and the reason string is embedded in the boot-refusal
-    message, so it is scrubbed first.
+    Raises :class:`RedisUnavailableError` when the URL names none: redis-py
+    would dial its own default host.
     """
-    url = config.get("url")
-    url_password = None
-    if url:
-        try:
-            urlparse(url).port
-        except ValueError:
-            # Its message quotes what it read as the port: the start of the
-            # password, when the password holds a "/".
-            return "the URL is not valid"
-        reason = reason.replace(url, RedisClientFactory._mask_url(url))
-        try:
-            url_password = urlparse(url).password
-        except Exception:  # pragma: no cover - unparseable URLs carry no password
-            url_password = None
-    for secret in (config.get("password"), url_password):
-        if secret:
-            reason = reason.replace(secret, "***")
-    return reason
+    from redis.asyncio.connection import parse_url
+
+    try:
+        read = parse_url(url)
+        scheme = urlsplit(url).scheme
+        if scheme == "unix" and read.get("path"):
+            return "unix:// socket"
+        host = named_host(url, read.get("host"))
+        return (
+            server_text(scheme, host, int(read.get("port", 6379)))
+            + f"/{read.get('db', 0)}"
+        )
+    except ValueError:
+        raise RedisUnavailableError(
+            unreadable_url_refusal("REDIS_URL", "redis://host:port/db")
+        ) from None
 
 
 def is_fakeredis(client) -> bool:
@@ -253,6 +251,7 @@ class RedisClientFactory:
             return fakeredis_or_fail("no Redis URL or host is configured")
         if not REDIS_AVAILABLE or redis is None:
             raise _refusal(config, "the redis package is not installed")
+        server = _url_server_text(config["url"]) if config["url"] else None
 
         # Add connection pool settings for better performance
         pool_kwargs = {
@@ -266,9 +265,7 @@ class RedisClientFactory:
                 client = redis.from_url(
                     config["url"], decode_responses=True, **pool_kwargs, **kwargs
                 )
-                logger.info(
-                    f"Redis client created from URL: {RedisClientFactory._mask_url(config['url'])}"
-                )
+                logger.info(f"Redis client created from URL: {server}")
             else:
                 client = redis.Redis(
                     host=config["host"],
@@ -288,7 +285,8 @@ class RedisClientFactory:
             return client
 
         except Exception as e:
-            raise _refusal(config, f"client construction failed: {e}", e) from e
+            reason = f"client construction failed: {exception_log_name(e)}"
+            raise _refusal(config, reason) from None
 
     @staticmethod
     def _build_config(
@@ -348,18 +346,6 @@ class RedisClientFactory:
         )
 
         return config
-
-    @staticmethod
-    def _mask_url(url: str) -> str:
-        """Mask password in URL for logging."""
-        try:
-            parsed = urlparse(url)
-            if parsed.password:
-                masked_netloc = parsed.netloc.replace(parsed.password, "***")
-                return url.replace(parsed.netloc, masked_netloc)
-            return url
-        except Exception:
-            return url.replace("://", "://***@") if "://" in url else url
 
     @staticmethod
     async def test_connection(client) -> bool:
@@ -444,7 +430,7 @@ async def get_async_redis_client(
             except Exception:  # pragma: no cover - close failures are not actionable
                 pass
         config = RedisClientFactory._build_config(redis_url, None, None, None)
-        raise _refusal(config, str(e), e) from e
+        raise _refusal(config, exception_log_name(e)) from None
 
     logger.info("✅ Redis connection verified (ping OK)")
     return client

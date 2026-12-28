@@ -23,6 +23,7 @@ import logging
 import string
 from concurrent.futures import Executor, ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Optional
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from chromadb.api import ClientAPI
@@ -34,7 +35,10 @@ from faultmaven.config.deployment_coherence import (
     CHROMA_STORAGE_SYNONYMS,
     StoreUnavailableError,
     is_external_chroma_configured,
+    named_host,
     named_server_refusal,
+    server_text,
+    unreadable_url_refusal,
 )
 
 __all__ = [
@@ -47,6 +51,8 @@ __all__ = [
     "blocking_executor_for",
     "build_http_client",
     "chroma_refusal",
+    "chroma_server",
+    "chroma_server_text",
     "chroma_token_auth_kwargs",
     "is_external_chroma_configured",
     "is_http_client",
@@ -213,22 +219,42 @@ def local_chroma_or_fail(reason: str, settings: Any) -> None:
         raise chroma_refusal(reason, settings)
 
 
-def chroma_refusal(
-    reason: str, settings: Any, cause: Optional[BaseException] = None
-) -> ChromaUnavailableError:
+def chroma_refusal(reason: str, settings: Any) -> ChromaUnavailableError:
     """The refusal to run without a usable ChromaDB server."""
     if settings.is_cloud:
-        text = (
+        return ChromaUnavailableError(
             "External ChromaDB is required under DEPLOYMENT_MODE=cloud but is "
-            "unusable: {reason}. Refusing to fall back to a local "
+            f"unusable: {reason}. Refusing to fall back to a local "
             "PersistentClient — vectors would be written into this container's "
             "filesystem and silently diverge from the shared server (rows "
             "without vectors, per-replica search results). Check CHROMADB_URL / "
             "VECTOR_STORAGE_TYPE and connectivity to the ChromaDB service."
         )
-    else:
-        text = named_server_refusal("CHROMADB_URL", "ChromaDB", settings)
-    return ChromaUnavailableError(text, reason, cause)
+    return ChromaUnavailableError(
+        named_server_refusal("CHROMADB_URL", "ChromaDB", settings, reason)
+    )
+
+
+def chroma_server(settings: Any) -> tuple[str, str, int]:
+    """Scheme, host and port of the server ``CHROMADB_URL`` names."""
+    url = settings.database.chromadb_url.strip()
+    try:
+        parts = urlsplit(url)
+        scheme = "https" if parts.scheme == "https" else "http"
+        port = parts.port or (443 if scheme == "https" else 80)
+        return scheme, named_host(url, parts.hostname), port
+    except ValueError:
+        raise ChromaUnavailableError(
+            unreadable_url_refusal("CHROMADB_URL", "http://host:port")
+        ) from None
+
+
+def chroma_server_text(settings: Any) -> str:
+    """That server as any output states it."""
+    try:
+        return server_text(*chroma_server(settings))
+    except ChromaUnavailableError:
+        return "(a URL that names no host)"
 
 
 def is_server_backed(client: Any) -> bool:

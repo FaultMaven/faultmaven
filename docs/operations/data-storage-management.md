@@ -212,10 +212,14 @@ questions that implies are answered from the settings the running server reads
   ChromaDB store. All three refuse before the SQL wipe. `--keep-chroma` is the
   escape hatch when the KB genuinely has no vector store yet.
 
+With `--rebuild`, a Redis or ChromaDB server that the settings name and that does
+not answer, or `SKIP_SERVICE_CHECKS=true`, is refused before the SQL wipe too.
+
 **Exit codes:** `0` did what it said · `1` refused, nothing written · `2` wiped,
-then `--rebuild` ingested with failures (re-runnable) · `3` wiped the SQL rows
-but could **not** remove the vector store — the KB is diverged and needs a human
-before the API goes back up. A runbook chaining `fm-reset-kb --yes && kubectl …
+then `--rebuild` ingested with failures or not at all: once the cause is fixed,
+an API start rebuilds the KB · `3` wiped the SQL rows but could **not** remove
+the vector store — the KB is diverged and needs a human before the API goes back
+up. A runbook chaining `fm-reset-kb --yes && kubectl …
 scale --replicas=1` stops on 3, which is the point of it having a code at all.
 `--dry-run` writes nothing and always exits 0, even when it prints the refusal a
 real run would give.

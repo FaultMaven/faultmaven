@@ -220,6 +220,7 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
         ChromaClientConfigError,
         build_http_client,
         chroma_refusal,
+        chroma_server,
         is_external_chroma_configured,
         local_chroma_or_fail,
     )
@@ -248,20 +249,15 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
     # and PersistentClient is always available, same principle as FakeRedis.
     if is_external_chroma_configured(settings):
         # External ChromaDB server via HTTP
-        from urllib.parse import urlparse
-
-        url = settings.database.chromadb_url.strip()
+        scheme, host, port = chroma_server(settings)
         # Built through the one door, which applies the shared credential and
         # the request timeout (#1462, #2056). The old inline block imported
         # the pre-0.5 auth module path inside a bare ``except Exception:
         # pass``, so at every supported chromadb version it silently built an
         # unauthenticated client (#1173).
         try:
-            parsed = urlparse(url)
-            host = parsed.hostname or "localhost"
-            port = parsed.port or (443 if parsed.scheme == "https" else 80)
             client = build_http_client(
-                settings, host=host, port=port, ssl=parsed.scheme == "https"
+                settings, host=host, port=port, ssl=scheme == "https"
             )
             logger.info(f"✅ ChromaDB {label} client: HttpClient @ {host}:{port}")
             return client
@@ -271,10 +267,7 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
             # which the refusal below would call it.
             raise
         except Exception as e:
-            from faultmaven.infrastructure.redis_client import scrub_url_secrets
-
-            reason = scrub_url_secrets(f"{type(e).__name__}: {e}", {"url": url})
-            raise chroma_refusal(reason, settings, e) from e
+            raise chroma_refusal(exception_log_name(e), settings) from None
 
     # Local: in-process persistent ChromaDB. Standalone only — under cloud
     # this raises ChromaUnavailableError instead of silently forking the
