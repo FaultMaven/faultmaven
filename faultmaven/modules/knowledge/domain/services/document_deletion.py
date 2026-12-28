@@ -19,7 +19,8 @@ leaves a live document that no search finds:
 A failure before the mark is raised, and leaves the document as it was apart from
 those traces. After the mark nothing is raised: ``finish_delete``, or a retry, goes on
 at step 5. A vector write still in flight then can leave chunks that no door serves,
-for the authored-orphan sweep.
+for the authored-orphan sweep. ``fm-reset-kb`` run before the delete is finished
+removes the row and keeps the drafts' text and conversions, and nothing finishes that.
 """
 
 import logging
@@ -99,13 +100,14 @@ class DocumentDeletionMixin:
         when there is no row this session may delete; ``will_finish`` when it is
         marked and this call could not confirm that the delete ended.
 
-        A failure is raised only for a document that, read again, is still there and
-        not marked: another delete may have marked it, or ended.
+        A failure is raised for a document that, read again, is still there and not
+        marked, or that could not be read again: another delete may have marked it,
+        or ended.
 
         Raises:
             DocumentDeleteUnavailable: ``requested`` was not confirmed.
-            CommitOutcomeUnknown: the mark's COMMIT was not answered, and the
-                document is not seen marked. The finisher ends the delete if it is.
+            CommitOutcomeUnknown: the mark's COMMIT was not answered, and can still
+                land. The finisher then ends the delete.
             Anything a store or the database raises."""
         attempt, marked = None, False
         try:
@@ -135,7 +137,7 @@ class DocumentDeletionMixin:
         except Exception as e:
             name = exception_log_name(e)
             now = "marked" if marked else await self._state_now(document_id)
-            if now == "gone" and not isinstance(e, CommitOutcomeUnknown):
+            if now == "gone":
                 logger.warning(f"Another delete ended document {document_id}: {name}")
                 return "deleted" if attempt else None
             if now != "marked":

@@ -19,8 +19,8 @@ releases no key.
 
 The SQLite tests run on the #2365 tests' database, which enforces foreign keys
 as the app's engine does, so a discard issued after the ``DELETE`` would match
-nothing. Six run on PostgreSQL: one races a link against the delete, three run
-a reset, in a database of their own, and one seeds two tenants at once.
+nothing. The PostgreSQL ones cover the row locks, and a reset or a scan, which
+reads every item, runs there in a database of the test's own.
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ from faultmaven.infrastructure.persistence.models import (
     CaseModel,
     ConversionDraftModel,
     ConversionJobModel,
+    KnowledgeItemModel,
     UploadedFileModel,
     UserModel,
 )
@@ -59,6 +60,8 @@ from faultmaven.modules.knowledge.domain.models.conversion import (
 )
 from faultmaven.modules.knowledge.domain.services.conversion_service import (
     draft_retirement,
+    runbook_scan,
+    service,
 )
 from faultmaven.modules.knowledge.domain.services.conversion_service.job_persistence import (
     _persist_job,
@@ -69,6 +72,7 @@ from faultmaven.modules.knowledge.domain.services.conversion_service.service imp
 from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repository import (
     DatabaseKnowledgeItemRepository,
 )
+from faultmaven.utils.runbook_id import item_id_from_runbook_id
 from tests.integration.modules.knowledge.test_upload_writes_rows_after_ingest_2365 import (  # noqa: F401
     NOTHING,
     OWNER,
@@ -765,3 +769,109 @@ async def test_a_reset_of_every_draft_frees_their_cases_on_postgresql(
     own_pg, monkeypatch
 ):
     await _reset_every_draft_then_convert_again(own_pg, monkeypatch)
+
+
+@pytest.mark.postgres
+@_needs_postgres
+async def test_a_reset_of_every_draft_waits_for_a_draft_delete(own_pg, monkeypatch):
+    """The draft route holds the job of a pending draft that names no item, and is
+    about to write the draft. ``--all-drafts`` deletes that draft and then releases
+    the job's key, so it must take the job first (#3566)."""
+    await _add(
+        own_pg, *_job("conv_2369", kind="case", key=CASE_KEY), _draft("d", "conv_2369")
+    )
+    holds, go_on = asyncio.Event(), asyncio.Event()
+    release, backend = service.release_live_case_key_if_drained, []
+
+    async def paused(session, *args):
+        with session.no_autoflush:  # the draft is not written yet
+            pid = await session.execute(text("SELECT pg_backend_pid()"))
+        backend.append(pid.scalar())
+        holds.set()
+        await go_on.wait()
+        return await release(session, *args)
+
+    monkeypatch.setattr(service, "release_live_case_key_if_drained", paused)
+    conversions = ConversionService(
+        sanitizer=regex_only_sanitizer(),
+        llm_router=AsyncMock(),
+        db_session_factory=own_pg,
+        trace_eraser=None,
+    )
+
+    async def waits():
+        blocked = text(
+            "SELECT count(*) FROM pg_locks WHERE :p = ANY(pg_blocking_pids(pid))"
+        )
+        async with own_pg() as probe:
+            while not (await probe.execute(blocked, {"p": backend[0]})).scalar():
+                await probe.rollback()
+                await asyncio.sleep(0.02)
+
+    deleting = asyncio.create_task(conversions.delete_draft("conv_2369", "d", OWNER))
+    await arrived(holds.wait(), deleting, "the draft delete's hold on the job")
+    resetting = asyncio.create_task(_reset(own_pg, monkeypatch, all_drafts=True))
+    await arrived(waits(), resetting, "the reset's wait")
+    go_on.set()
+
+    assert await asyncio.gather(deleting, resetting) == [True, 0]
+    async with own_pg() as session:
+        assert await session.get(ConversionDraftModel, "d") is None
+    assert await _key_of(own_pg, "conv_2369") is None
+
+
+async def _publish_during_a_scan(factory, monkeypatch, tmp_path) -> None:
+    """The scan reads a pending draft of a runbook that is published already; the
+    draft is published before the scan discards it."""
+    knowledge = _knowledge(factory)
+    draft = _draft("d", "conv_2369")
+    published = item_id_from_runbook_id(draft.runbook_id)
+    await _add(
+        factory,
+        KnowledgeItemModel(
+            item_id=published,
+            enterprise_id=_current_enterprise_id.get(),
+            scope="personal",
+            owner_id=OWNER,
+            title="t",
+            content="c",
+            item_type="runbook",
+            vector_generation="g",
+        ),
+        *_job("conv_2369", kind="document"),
+        draft,
+    )
+    discard, landed = runbook_scan.discard_drafts, []
+    conversions = ConversionService(
+        sanitizer=regex_only_sanitizer(),
+        llm_router=AsyncMock(),
+        db_session_factory=factory,
+        knowledge_service=knowledge,
+    )
+
+    async def publish_then_discard(session, which):
+        verified = await conversions.verify_draft("conv_2369", "d", OWNER)
+        landed.append(verified.knowledge_item_id)
+        return await discard(session, which)
+
+    monkeypatch.setattr(runbook_scan, "discard_drafts", publish_then_discard)
+    await runbook_scan._scan_for_runbooks_impl(
+        tmp_path / "data", factory, None, OWNER, sanitizer=regex_only_sanitizer()
+    )
+
+    draft, _ = await _draft_and_key(factory, "d")
+    assert landed and (draft.status, draft.knowledge_item_id) == ("verified", landed[0])
+
+
+async def test_a_draft_published_during_a_scan_stays_published(
+    session_factory, monkeypatch, tmp_path
+):
+    await _publish_during_a_scan(session_factory, monkeypatch, tmp_path)
+
+
+@pytest.mark.postgres
+@_needs_postgres
+async def test_a_draft_published_during_a_scan_stays_published_on_postgresql(
+    own_pg, monkeypatch, tmp_path
+):
+    await _publish_during_a_scan(own_pg, monkeypatch, tmp_path)

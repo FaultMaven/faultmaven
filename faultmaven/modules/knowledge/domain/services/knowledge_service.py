@@ -923,7 +923,8 @@ class KnowledgeService(DocumentDeletionMixin):
             DocumentDeleteUnavailable, CommitOutcomeUnknown: see
                 :meth:`_delete_authored`.
             RuntimeError: any other failure of an unpublish, or before the mark of
-                a document that is still there and not marked.
+                a document that is still there and not marked, or that could not be
+                read again.
         """
         batch = DeleteBatch(self._trace_eraser, requested_by)
         return await self._delete_document(document_id, batch)

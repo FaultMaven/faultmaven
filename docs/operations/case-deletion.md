@@ -169,12 +169,12 @@ leaves a live document that no search finds:
 |---|---|---|
 | at step 1, unconfirmed within 30 s | **503** `KNOWLEDGE_DELETE_UNAVAILABLE` + `Retry-After` | Stays; nothing was cleared. |
 | before the mark, for another reason | **500** "Failed to delete document" | Stays as it was, searchable, apart from its conversions' LLM traces. |
-| at the mark, when PostgreSQL did not confirm its COMMIT and the document is not then read as marked | **500** `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`, no `Retry-After` | Marked or not. Deleting it again is safe. |
+| at the mark, when PostgreSQL did not confirm its COMMIT and the document, read again, is not marked or cannot be read | **500** `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`, no `Retry-After` | Marked or not. Deleting it again is safe. |
 | after the mark, for any reason, the vector store down included | **202**, no body | Marked, and finished by a retry or the next pass (below); or gone already. |
 
 Before one of the first three answers the document is read again. Another request
-may have marked it, which is answered **202**, or, for the first two, ended its
-delete, **204**. If it cannot be read, the answer stands.
+may have marked it, which is answered **202**, or ended its delete, **204**. If it
+cannot be read, the answer stands.
 
 A marked document is in no list, count, search or retrieval, nor are its drafts; an
 edit of it answers 404, and the database refuses a write to it. The pass that
@@ -196,7 +196,9 @@ What this does not cover:
   newer one has marked removes the row the old way: no `completed` is written, and
   the discarded draft and its conversion stay.
 - `fm-reset-kb` writes no record and no mark, and keeps the drafts' text unless
-  `--all-drafts` is passed.
+  `--all-drafts` is passed. Run before a marked document's delete is finished, it
+  removes the row and keeps the draft's text and its conversion, and nothing
+  finishes that delete afterwards.
 
 ## Work in flight holds a delete off (#2096)
 

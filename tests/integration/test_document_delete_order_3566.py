@@ -443,23 +443,41 @@ async def test_a_mark_that_landed_with_no_answer(order, monkeypatch, failure):
     assert await order.left() == GONE
 
 
-async def test_an_unanswered_mark_of_a_document_gone_since(order, monkeypatch):
-    """Whether this delete marked it stays unknown. SQLite answers its COMMIT
-    in-process, so there it is an ordinary failure."""
+@pytest.mark.parametrize("bulk", [False, True], ids=["one", "bulk"])
+@pytest.mark.parametrize("found", ["gone", "unmarked", "unreadable"])
+async def test_an_unanswered_mark(order, monkeypatch, found, bulk):
+    """Gone when read again, the document is deleted. Otherwise that COMMIT can
+    still land, and the delete is not known to have failed. SQLite answers its
+    COMMIT in-process, so there it is an ordinary failure."""
+    gone = found == "gone"
     with monkeypatch.context() as patch:
-        _failing_commit(order, patch, "_mark_deleting", TimeoutError(), landed=True)
+        _failing_commit(order, patch, "_mark_deleting", TimeoutError(), landed=gone)
         marking = order.knowledge._mark_deleting
 
-        async def then_finished(document_id):
+        async def then(document_id):
             try:
                 await marking(document_id)
             finally:
-                assert await order.run() == Pass(finished=1)
+                if gone:  # the finisher of another server
+                    assert await order.run() == Pass(finished=1)
+                if found == "unreadable":
+                    down = MagicMock(side_effect=ConnectionError("s3://secret-host"))
+                    patch.setattr(order.knowledge, "_db_session_factory", down)
 
-        patch.setattr(order.knowledge, "_mark_deleting", then_finished)
-        on_pg = order.db.kind == "postgresql"
-        assert await order.delete() == (UNKNOWN if on_pg else DELETED)
-    assert await order.left() == GONE
+        patch.setattr(order.knowledge, "_mark_deleting", then)
+        if bulk:
+            body = {"document_ids": [order.id]}
+            answer = await order.client.post(
+                "/knowledge/documents/bulk-delete", json=body
+            )
+            said = answer.json()
+            assert (said["deleted_count"], said["finishing_count"]) == (int(gone), 0)
+            failed = [f"Document {order.id}: delete failed"]
+            assert said["errors"] == ([] if gone else failed)
+        else:
+            in_doubt = UNKNOWN if order.db.kind == "postgresql" else FAILED
+            assert await order.delete() == (DELETED if gone else in_doubt)
+    assert await order.left() == (GONE if gone else KEPT)
 
 
 @pytest.mark.parametrize("found", ["marked", "gone", "unreadable"])
