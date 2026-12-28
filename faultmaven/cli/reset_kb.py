@@ -89,7 +89,8 @@ refuse:
    store.
 
 ``--keep-chroma`` is the explicit opt-out from all of them — nothing is
-removed, so none of the questions arise.
+removed, so none of the questions arise. A ``CHROMADB_URL`` that cannot be read
+is refused with it too.
 
 Exit codes
 ----------
@@ -113,8 +114,9 @@ and nothing happened. Read the printed refusal, not the status, when rehearsing.
 Refusals (exit 1): no ``--yes``; ``TENANT_PROVIDER=multi``; a ``CHROMADB_URL``
 this command cannot wipe; a blank ``CHROMADB_KB_PERSIST_DIR``; a resolved path
 that does not exist or is not a ChromaDB store; with ``--rebuild``, a named
-Redis or ChromaDB server the rebuild could not use, or
-``SKIP_SERVICE_CHECKS=true``.
+Redis or ChromaDB server the rebuild could not use, ``SKIP_SERVICE_CHECKS=true``,
+settings that contradict ``DEPLOYMENT_MODE``, or a blank directory of the local
+ChromaDB, the evidence one included.
 """
 
 from __future__ import annotations
@@ -129,7 +131,11 @@ from pathlib import Path
 
 from sqlalchemy import delete, func, select, true
 
-from faultmaven.bootstrap.data_init import UnusableDataDirError, resolve_kb_chroma_dir
+from faultmaven.bootstrap.data_init import (
+    UnusableDataDirError,
+    resolve_evidence_chroma_dir,
+    resolve_kb_chroma_dir,
+)
 from faultmaven.cli._container import run_with_container
 from faultmaven.cli._database_gate import require_persistent_database_or_exit
 from faultmaven.cli._refusal import refusal_text
@@ -312,16 +318,21 @@ def _print_refusal(unusable: UnusableDataDirError | None, refusal: str | None):
         print(refusal)
 
 
+def _nothing_written(why: str) -> str:
+    return f"ERROR: refusing to reset the KB.\n\n    {why}\n\n    Nothing was written."
+
+
 async def _rebuild_refusal(settings) -> str | None:
-    """Why the settings leave ``--rebuild`` no store it can use, if they do.
+    """Why a ``--rebuild`` would stop on these settings, as far as they are checked.
 
     A local store is not opened here: chromadb keeps a client per path, so the
     rebuild would write through one whose directory this command has removed.
     """
     from faultmaven.config.deployment_coherence import (
-        StoreUnavailableError,
+        DeploymentCoherenceError,
         is_external_chroma_configured,
         named_redis_variable,
+        validate_deployment_coherence,
     )
     from faultmaven.container.providers.infrastructure import create_kb_chromadb_client
     from faultmaven.infrastructure.chroma_client import ChromaClientConfigError
@@ -332,15 +343,21 @@ async def _rebuild_refusal(settings) -> str | None:
         why = "SKIP_SERVICE_CHECKS=true leaves a rebuild no vector store: unset it."
     else:
         try:
+            validate_deployment_coherence(settings)
             if named_redis_variable(settings):
                 await (await get_async_redis_client()).aclose()
             if is_external_chroma_configured(settings):
                 create_kb_chromadb_client(settings)
-        except (StoreUnavailableError, ChromaClientConfigError) as exc:
+            else:
+                resolve_kb_chroma_dir(settings)
+                resolve_evidence_chroma_dir(settings)
+        except (
+            DeploymentCoherenceError,
+            ChromaClientConfigError,
+            UnusableDataDirError,
+        ) as exc:
             why = refusal_text(exc)
-    if why is None:
-        return None
-    return f"ERROR: refusing to reset the KB.\n\n    {why}\n\n    Nothing was written."
+    return _nothing_written(why) if why else None
 
 
 async def reset_kb(
@@ -382,7 +399,10 @@ async def reset_kb(
 
     from faultmaven.config.deployment_coherence import is_external_chroma_configured
     from faultmaven.config.settings import get_settings
-    from faultmaven.infrastructure.chroma_client import chroma_server_text
+    from faultmaven.infrastructure.chroma_client import (
+        ChromaUnavailableError,
+        chroma_server_text,
+    )
 
     settings = get_settings()
     # The store the SERVER opens, resolved from the SERVER's own settings —
@@ -392,11 +412,14 @@ async def reset_kb(
     # The gate is `is_external_chroma_configured`, the SAME predicate
     # `create_kb_chromadb_client` dispatches on, because this command must act
     # on the store that factory opens and no other.
-    remote_knob = (
-        f"CHROMADB_URL={chroma_server_text(settings)}"
-        if is_external_chroma_configured(settings)
-        else None
-    )
+    remote_knob = None
+    if is_external_chroma_configured(settings):
+        try:
+            remote_knob = f"CHROMADB_URL={chroma_server_text(settings)}"
+        except ChromaUnavailableError as exc:
+            # No store to describe, so not even a dry run has a state to print.
+            print(_nothing_written(refusal_text(exc)))
+            return 0 if dry_run else 1
 
     # PRE-FLIGHT, before the session is even opened. The SQL wipe happens
     # first and is not undoable, so a check that runs after it can only
@@ -643,18 +666,17 @@ async def reset_kb(
                 print(f"Bootstrap result: {result!r}")
         except Exception as exc:
             print(f"The rebuild stopped: {refusal_text(exc)}")
-        if result is None or not (
-            result.ingested or result.skipped_unchanged or result.failed
-        ):
+        failed = result.failed if result else ()
+        for path, reason in failed:
+            print(f"  FAILED {path}: {reason}")
+        if not (result and (result.ingested or result.skipped_unchanged)):
             print(
                 "ERROR: the KB was wiped and not rebuilt: it is empty or incomplete.\n"
                 "    Fix the cause, then start the API server: its startup rebuilds "
                 "the KB."
             )
             return 2
-        if result.failed:
-            for path, reason in result.failed:
-                print(f"  FAILED {path}: {reason}")
+        if failed:
             return 2
     else:
         print()

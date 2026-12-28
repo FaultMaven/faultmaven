@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import sys
 import threading
 import types
@@ -47,6 +48,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 import chromadb
 import httpx
 import pytest
+from chromadb.api.base_http_client import BaseHTTPClient
 from chromadb.config import Settings as ChromaSettings
 from fastapi import FastAPI
 
@@ -92,7 +94,7 @@ _HOLD_SECONDS = 2.0
 class _StubChroma:
     """A ChromaDB server stand-in that answers construction and holds the rest."""
 
-    def __init__(self, hold: float = _HOLD_SECONDS) -> None:
+    def __init__(self, hold: float = _HOLD_SECONDS, host: str = "127.0.0.1") -> None:
         self.requests: List[Tuple[str, str, Optional[str]]] = []
         self.hold = hold
         #: A held request reached the stub.
@@ -160,13 +162,14 @@ class _StubChroma:
 
         class _Server(ThreadingHTTPServer):
             daemon_threads = True
+            address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
 
             def handle_error(self, request: Any, client_address: Any) -> None:
                 # A held request answers a client that already timed out; the
                 # broken pipe is expected, not a failure to report.
                 pass
 
-        self.server = _Server(("127.0.0.1", 0), _Handler)
+        self.server = _Server((host, 0), _Handler)
         self.port = self.server.server_address[1]
         self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self._thread.start()
@@ -305,6 +308,54 @@ def test_the_container_path_takes_tls_from_the_url(
     settings = client.get_settings()
     assert settings.chroma_server_ssl_enabled is ssl
     assert settings.chroma_server_http_port == port
+
+
+# --------------------------------------------------------------------------- #
+# The address dialled is the address stated
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
+def test_the_server_the_url_names_is_the_one_dialled(host: str) -> None:
+    try:
+        server = _StubChroma(host=host)
+    except OSError:  # pragma: no cover - a machine without IPv6
+        pytest.skip(f"this machine has no {host}")
+    named = f"[{host}]" if ":" in host else host
+    try:
+        client = _create_chromadb_client(
+            make_chroma_settings(chromadb_url=f"http://{named}:{server.port}"),
+            "/nonexistent",
+            "KB",
+        )
+        assert is_http_client(client) and len(server.requests) == 3
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize(
+    ("url", "dialled"),
+    [
+        ("http://httpchroma:9000", "http://httpchroma:9000/api/v2"),
+        ("https://chroma.internal", "https://chroma.internal:443/api/v2"),
+        ("https://[::1]:8001", "https://[::1]:8001/api/v2"),
+        ("http://fm_chroma.ns.svc:8000", "http://fm_chroma.ns.svc:8000/api/v2"),
+    ],
+)
+def test_chromadb_resolves_the_address_the_url_names(
+    created_clients: List[Any], url: str, dialled: str
+) -> None:
+    client = _create_chromadb_client(
+        make_chroma_settings(chromadb_url=url), "/nonexistent", "KB"
+    )
+
+    settings = client.get_settings()
+    assert dialled == BaseHTTPClient.resolve_url(
+        settings.chroma_server_host,
+        settings.chroma_server_ssl_enabled,
+        "/api/v2",
+        settings.chroma_server_http_port,
+    )
 
 
 # --------------------------------------------------------------------------- #

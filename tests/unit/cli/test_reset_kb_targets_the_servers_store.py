@@ -70,6 +70,7 @@ _KNOBS = (
     "PROJECT_ROOT",
     "REDIS_URL",
     "REDIS_HOST",
+    "DEPLOYMENT_MODE",
 )
 
 
@@ -574,9 +575,12 @@ def closed_port():
     ("env", "keep_chroma", "said"),
     [
         ({"REDIS_URL": "redis://127.0.0.1:{port}/0"}, False, "REDIS_URL names a "),
-        ({"REDIS_URL": "redis:127.0.0.1:{port}"}, False, "REDIS_URL names no server"),
+        ({"REDIS_URL": "redis:127.0.0.1:{port}"}, False, "REDIS_URL cannot be read"),
         ({"CHROMADB_URL": "http://127.0.0.1:{port}"}, True, "CHROMADB_URL names a "),
         ({"SKIP_SERVICE_CHECKS": "true"}, False, "SKIP_SERVICE_CHECKS=true leaves"),
+        ({"DEPLOYMENT_MODE": "cloud"}, False, "DEPLOYMENT_MODE=cloud is incoherent"),
+        ({"CHROMADB_KB_PERSIST_DIR": ""}, True, "CHROMADB_KB_PERSIST_DIR is set but"),
+        ({"CHROMADB_EVIDENCE_PERSIST_DIR": " "}, False, "CHROMADB_EVIDENCE_PERSIST_"),
     ],
 )
 async def test_a_rebuild_that_has_no_store_is_refused_before_any_row_is_deleted(
@@ -599,8 +603,32 @@ async def test_a_rebuild_that_has_no_store_is_refused_before_any_row_is_deleted(
     assert session.deletes == 0 and store.exists()
 
 
-@pytest.mark.parametrize("failure", ["compose", "no service", "bootstrap", "no pack"])
-async def test_a_wipe_whose_rebuild_fails_exits_2_and_says_the_kb_is_empty(
+@pytest.mark.parametrize("rebuild", [False, True])
+@pytest.mark.parametrize("keep_chroma", [False, True])
+async def test_a_chroma_url_that_cannot_be_read_is_never_called_a_remote_store(
+    tmp_path, capsys, configure, stub_db, rebuild, keep_chroma
+):
+    store = _store(tmp_path / "chroma-kb")
+    configure(CHROMADB_URL="hunter2.internal:8001", CHROMADB_KB_PERSIST_DIR=store)
+    session = stub_db(rows=9)
+    run = {"all_drafts": False, "rebuild": rebuild, "keep_chroma": keep_chroma}
+
+    assert await reset_kb.reset_kb(dry_run=True, **run) == 0
+    previewed = capsys.readouterr().out
+    assert await reset_kb.reset_kb(dry_run=False, **run) == 1
+
+    refused = capsys.readouterr().out
+    assert "CHROMADB_URL cannot be read as a server's address" in refused
+    assert "Nothing was written." in refused and refused == previewed
+    assert "remote" not in refused and "hunter2" not in refused
+    assert session.deletes == 0 and store.exists()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["compose", "no service", "bootstrap", "no pack", "every runbook", "one runbook"],
+)
+async def test_a_wipe_whose_rebuild_fails_exits_2_and_says_what_is_left(
     tmp_path, capsys, configure, stub_db, monkeypatch, failure
 ):
     """Exit 1 is "nothing was written", and the rows are gone."""
@@ -615,6 +643,10 @@ async def test_a_wipe_whose_rebuild_fails_exits_2_and_says_the_kb_is_empty(
         container.get_knowledge_service.return_value = None
     elif failure == "bootstrap":
         bootstrap.side_effect = RuntimeError("hunter2")
+    elif "runbook" in failure:
+        bootstrap.return_value.failed = [("a.md", "ValueError")]
+        if failure == "one runbook":
+            bootstrap.return_value.ingested = ["b.md"]
     monkeypatch.setattr("faultmaven.container.container", container)
     monkeypatch.setattr(kb_init, "bootstrap_kb", bootstrap)
 
@@ -624,5 +656,8 @@ async def test_a_wipe_whose_rebuild_fails_exits_2_and_says_the_kb_is_empty(
 
     assert code == 2 and session.deletes and not store.exists()
     out = capsys.readouterr().out
-    assert "the KB was wiped and not rebuilt: it is empty or incomplete" in out
-    assert "start the API server" in out and "hunter2" not in out
+    empty = "the KB was wiped and not rebuilt: it is empty or incomplete"
+    for said in (empty, "start the API server"):
+        assert (said in out) == (failure != "one runbook")
+    assert ("FAILED a.md: ValueError" in out) == ("runbook" in failure)
+    assert "hunter2" not in out

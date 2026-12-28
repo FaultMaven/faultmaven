@@ -296,14 +296,30 @@ def test_explicit_db_zero_is_not_swallowed(use_settings, fake_redis_module):
 # --------------------------------------------------------------------------- #
 
 
-async def test_async_connection_failure_under_cloud_fails_the_boot(
-    use_settings, fake_redis_module
+@pytest.mark.parametrize("cloud", [False, True])
+@pytest.mark.parametrize("failing", ["ping_error", "construct_error"])
+@pytest.mark.parametrize(
+    ("config", "address"),
+    [
+        ({"redis_url": "rediss://:hunter2@cache/2"}, "rediss://cache:6379/2"),
+        ({"redis_host": "cache", "redis_db": 7}, "redis://cache:6379/7"),
+        ({"redis_host": "::1", "redis_port": 6380}, "redis://[::1]:6380/0"),
+    ],
+)
+async def test_every_refusal_of_a_named_server_states_its_address(
+    use_settings, fake_redis_module, cloud, failing, config, address
 ):
-    use_settings(cloud=True)
-    fake_redis_module(ping_error=ConnectionError("Authentication required"))
+    use_settings(**{"cloud": cloud, "redis_db": 0, **config})
+    fake_redis_module(**{failing: ConnectionError("hunter2")})
 
-    with pytest.raises(RedisUnavailableError, match="unusable: ConnectionError"):
+    with pytest.raises(RedisUnavailableError) as refused:
         await get_async_redis_client()
+
+    why = "client construction failed: " if failing == "construct_error" else ""
+    tried = f"{address}: {why}ConnectionError"
+    said = str(refused.value)
+    assert (f"unusable: {tried}." if cloud else f"startup ({tried}).") in said
+    assert "hunter2" not in said
 
 
 _OUT_OF_REACH = (
@@ -340,7 +356,9 @@ async def test_a_named_server_that_does_not_answer_is_refused_on_standalone(
         f"this installation, or set {blank} blank to run on the local store."
     )
     # The class, never the exception's text, so a log line may hold it whole.
-    assert str(refused.value) == said.format(reason="ConnectionError")
+    assert str(refused.value) == said.format(
+        reason="redis://redis.internal:6379/0: ConnectionError"
+    )
     assert refused.value.logged == str(refused.value)
 
 
@@ -368,7 +386,7 @@ async def test_a_server_that_rejects_the_password_is_refused_as_unusable(
     said = str(refused.value)
     assert said.startswith(
         "REDIS_URL names a Redis server that could not be used at startup "
-        "(AuthenticationError)."
+        f"(redis://127.0.0.1:{port}/0: AuthenticationError)."
     )
     assert "Start the server, or correct its settings" in said
     assert "did not answer" not in said and "hunter2" not in said
@@ -589,9 +607,17 @@ def test_a_url_is_stated_by_its_server_alone(use_settings, caplog, url, stated, 
         "redis://u:p@12hunter2/34@cache.internal:6379/0",
         "redis://hunter2%40cache.internal:6379/0",
         "redis://:hunter2[@cache.internal:6379/0",
+        "redis://cache.internal:99999/0",
+        "redis://cache.internal?db=hunter2",
+        "redis://cache.internal?socket_timeout=hunter2",
+        "redis://cache.internal?health_check_interval=30s",
+        "redis://cache.internal?hunter2=1",
+        "redis://cache.internal?protocol=9",
+        "redis://cache.internal?retry=hunter2",
+        "unix:///run/r.sock?hunter2=1",
     ],
 )
-async def test_a_url_that_names_no_server_is_refused_and_dials_none(
+async def test_a_url_that_cannot_be_read_is_refused_and_dials_none(
     use_settings, monkeypatch, caplog, url, cloud
 ):
     """redis-py dials ``localhost`` for some, and part of the credential for others."""
@@ -603,7 +629,7 @@ async def test_a_url_that_names_no_server_is_refused_and_dials_none(
             await get_async_redis_client()
 
     assert str(refused.value) == (
-        "REDIS_URL names no server that can be read from it. Write it as "
+        "REDIS_URL cannot be read as a server's address and options. Write it as "
         'redis://host:port/db, with any "/", "?", "#", "@" or "%" in a user name '
         "or password percent-encoded."
     )

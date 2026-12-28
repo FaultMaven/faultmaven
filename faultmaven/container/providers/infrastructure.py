@@ -221,6 +221,7 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
         build_http_client,
         chroma_refusal,
         chroma_server,
+        chroma_server_text,
         is_external_chroma_configured,
         local_chroma_or_fail,
     )
@@ -250,6 +251,7 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
     if is_external_chroma_configured(settings):
         # External ChromaDB server via HTTP
         scheme, host, port = chroma_server(settings)
+        server = chroma_server_text(settings)
         # Built through the one door, which applies the shared credential and
         # the request timeout (#1462, #2056). The old inline block imported
         # the pre-0.5 auth module path inside a bare ``except Exception:
@@ -259,7 +261,7 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
             client = build_http_client(
                 settings, host=host, port=port, ssl=scheme == "https"
             )
-            logger.info(f"✅ ChromaDB {label} client: HttpClient @ {host}:{port}")
+            logger.info(f"✅ ChromaDB {label} client: HttpClient @ {server}")
             return client
         except ChromaClientConfigError:
             # A client that must not be built (a malformed credential, a
@@ -267,7 +269,8 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
             # which the refusal below would call it.
             raise
         except Exception as e:
-            raise chroma_refusal(exception_log_name(e), settings) from None
+            reason = f"{server}: {exception_log_name(e)}"
+            raise chroma_refusal(reason, settings) from None
 
     # Local: in-process persistent ChromaDB. Standalone only — under cloud
     # this raises ChromaUnavailableError instead of silently forking the

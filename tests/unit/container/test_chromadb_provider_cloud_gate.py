@@ -26,7 +26,6 @@ import pytest
 from faultmaven.container.providers.infrastructure import _create_chromadb_client
 from faultmaven.infrastructure.chroma_client import (
     ChromaUnavailableError,
-    chroma_server_text,
     is_external_chroma_configured,
 )
 from tests.chroma_clients import closed_at_teardown
@@ -53,8 +52,9 @@ def test_cloud_unreachable_server_refuses_instead_of_falling_back(monkeypatch):
     settings = _settings(cloud=True, chromadb_url="http://chromadb:8000")
     assert settings.is_cloud is True
 
-    with pytest.raises(ChromaUnavailableError, match="PersistentClient"):
+    with pytest.raises(ChromaUnavailableError, match="PersistentClient") as refused:
         _create_chromadb_client(settings, "./data/ignored", "KB")
+    assert "unusable: http://chromadb:8000: ValueError." in str(refused.value)
 
 
 def test_cloud_without_chromadb_url_refuses(monkeypatch):
@@ -128,15 +128,16 @@ def test_cloud_reachable_server_returns_the_http_client(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("url", "kwargs"),
+    ("url", "tried"),
     [
-        ("http://chromadb:8000", ("chromadb", 8000, False)),
-        ("https://hunter2:hunter2@chromadb", ("chromadb", 443, True)),
-        ("//chromadb:8000/hunter2", ("chromadb", 8000, False)),
+        ("http://chromadb:8000", ("http://chromadb:8000", 8000, False)),
+        ("https://hunter2:hunter2@chromadb", ("https://chromadb:443", 443, True)),
+        ("//chromadb:8000/hunter2", ("http://chromadb:8000", 8000, False)),
+        ("http://[::1]:8001", ("http://[::1]:8001", 8001, False)),
     ],
 )
 def test_standalone_unusable_server_is_refused(
-    monkeypatch, tmp_path, caplog, url, kwargs
+    monkeypatch, tmp_path, caplog, url, tried
 ):
     asked = []
 
@@ -154,10 +155,10 @@ def test_standalone_unusable_server_is_refused(
     message = str(refused.value)
     assert message.startswith(
         "CHROMADB_URL names a ChromaDB server that could not be used at startup "
-        "(ValueError)."
+        f"({tried[0]}: ValueError)."
     )
     said = "".join(traceback.format_exception(refused.value)) + caplog.text
-    assert "hunter2" not in said and asked == [kwargs]
+    assert "hunter2" not in said and asked == [tried]
     assert "set CHROMADB_URL blank to run on the local store" in message
     assert not (tmp_path / "chroma").exists()
 
@@ -172,11 +173,12 @@ def test_standalone_unusable_server_is_refused(
         "chroma.internal",
         "http://:8001",
         "http://chroma.internal:hunter2",
+        "http://chroma.internal:99999",
         "http://u:hunter2/x@chroma.internal:8001",
         "http://hunter2:12/34@chroma.internal:8001",
     ],
 )
-def test_a_url_that_names_no_server_is_refused_and_dials_none(monkeypatch, url, cloud):
+def test_a_url_that_cannot_be_read_is_refused_and_dials_none(monkeypatch, url, cloud):
     """``localhost`` was dialled for a URL without a host, and its silence blamed."""
 
     def _dialled(**kwargs):
@@ -189,12 +191,11 @@ def test_a_url_that_names_no_server_is_refused_and_dials_none(monkeypatch, url, 
         _create_chromadb_client(settings, "./data/ignored", "KB")
 
     assert str(refused.value) == (
-        "CHROMADB_URL names no server that can be read from it. Write it as "
-        'http://host:port, with any "/", "?", "#", "@" or "%" in a user name or '
+        "CHROMADB_URL cannot be read as a server's address and options. Write it "
+        'as http://host:port, with any "/", "?", "#", "@" or "%" in a user name or '
         "password percent-encoded."
     )
     assert "hunter2" not in "".join(traceback.format_exception(refused.value))
-    assert chroma_server_text(settings) == "(a URL that names no host)"
 
 
 def test_standalone_without_url_gets_persistent_client(tmp_path):

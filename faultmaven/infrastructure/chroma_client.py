@@ -251,10 +251,7 @@ def chroma_server(settings: Any) -> tuple[str, str, int]:
 
 def chroma_server_text(settings: Any) -> str:
     """That server as any output states it."""
-    try:
-        return server_text(*chroma_server(settings))
-    except ChromaUnavailableError:
-        return "(a URL that names no host)"
+    return server_text(*chroma_server(settings))
 
 
 def is_server_backed(client: Any) -> bool:
@@ -328,7 +325,9 @@ def build_http_client(settings: Any, *, host: str, port: int, ssl: bool) -> Clie
 
     auth_kwargs = chroma_token_auth_kwargs(settings)
     client = chromadb.HttpClient(
-        host=host,
+        # The whole address: of a bare host, chromadb leaves an IPv6 address
+        # without its brackets and drops the port when the name starts "http".
+        host=server_text("https" if ssl else "http", host, port),
         port=port,
         ssl=ssl,
         settings=ChromaSettings(**auth_kwargs),

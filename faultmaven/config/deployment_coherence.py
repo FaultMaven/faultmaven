@@ -42,9 +42,10 @@ class DeploymentCoherenceError(RuntimeError):
 class StoreUnavailableError(DeploymentCoherenceError):
     """The Redis or ChromaDB this deployment needs is unusable: it does not start.
 
-    ``text`` is built from literals, variable names and exceptions' class names,
-    never an exception's text, which can echo a URL's credentials. So a log line
-    may hold it (principles §7, rule 1): ``logged`` is the same text.
+    ``text`` is built from literals, variable names, the server's address and
+    exceptions' class names, never an exception's text, which can echo a URL's
+    credentials. So a log line may hold it (principles §7, rule 1): ``logged``
+    is the same text.
     """
 
     def __init__(self, text: str):
@@ -87,10 +88,8 @@ def named_redis_variable(settings: Any) -> Optional[str]:
     return None
 
 
-#: The query parameters redis-py reads whose value may hold an "@".
-_FREE_TEXT_PARAMETERS = re.compile(
-    r"(?<=[?&])(?:username|password|client_name|ssl_\w+)=[^&#]*"
-)
+#: The query parameters redis-py reads whose value may hold an "@", with "ssl_*".
+_FREE_TEXT_PARAMETERS = {"username", "password", "client_name"}
 
 
 def named_host(url: str, host: Optional[str]) -> str:
@@ -101,8 +100,12 @@ def named_host(url: str, host: Optional[str]) -> str:
     name as the host, and the "@" is in what follows.
     """
     parts = urlsplit(url)
-    rest = f"{parts.path}?{parts.query}#{parts.fragment}"
-    if not host or "@" in _FREE_TEXT_PARAMETERS.sub("", rest):
+    rest = parts.path + parts.fragment
+    for parameter in parts.query.split("&"):
+        name = parameter.partition("=")[0]
+        free = name in _FREE_TEXT_PARAMETERS or name.startswith("ssl_")
+        rest += name if free else parameter
+    if not host or "@" in rest:
         raise ValueError("no host")
     if not re.fullmatch(r"[\w.-]+", host):
         ipaddress.ip_address(host)
@@ -110,15 +113,15 @@ def named_host(url: str, host: Optional[str]) -> str:
 
 
 def server_text(scheme: str, host: str, port: int) -> str:
-    """How any output states a server that a URL names: from its parts alone."""
+    """How any output states a server: from its parts alone."""
     return f"{scheme}://{f'[{host}]' if ':' in host else host}:{port}"
 
 
 def unreadable_url_refusal(variable: str, form: str) -> str:
-    """:class:`StoreUnavailableError`'s ``text`` for a URL that names no host."""
+    """:class:`StoreUnavailableError`'s ``text`` for a URL no client can use."""
     return (
-        f"{variable} names no server that can be read from it. Write it as {form}, "
-        'with any "/", "?", "#", "@" or "%" in a user name or password '
+        f"{variable} cannot be read as a server's address and options. Write it as "
+        f'{form}, with any "/", "?", "#", "@" or "%" in a user name or password '
         "percent-encoded."
     )
 

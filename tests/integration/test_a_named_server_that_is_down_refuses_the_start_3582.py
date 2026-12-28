@@ -111,11 +111,11 @@ def test_the_server_process_exits_and_says_why(variable, environment):
     assert "hunter2" not in output
 
 
-def test_the_server_process_says_when_a_url_names_no_server():
+def test_the_server_process_says_when_a_url_cannot_be_read():
     code, output = _run(_SERVER, {"CHROMADB_URL": "127.0.0.1:{port}"})
 
     assert code == 3, output[-3000:]
-    assert "CHROMADB_URL names no server that can be read from it." in output
+    assert "CHROMADB_URL cannot be read as a server's address and options." in output
     assert "could not be used" not in output
 
 

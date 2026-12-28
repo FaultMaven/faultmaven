@@ -76,6 +76,8 @@ def _refusal(config: dict, reason: str) -> RedisUnavailableError:
     from faultmaven.config.settings import get_settings
 
     settings = get_settings()
+    if config and REDIS_AVAILABLE:
+        reason = f"{_server_text(config)}: {reason}"
     if settings.is_cloud:
         return RedisUnavailableError(
             f"Redis is required under DEPLOYMENT_MODE=cloud but is unusable: {reason}. "
@@ -89,16 +91,22 @@ def _refusal(config: dict, reason: str) -> RedisUnavailableError:
     )
 
 
-def _url_server_text(url: str) -> str:
-    """The server redis-py dials for ``url``: scheme, host, port and database number.
+def _server_text(config: dict) -> str:
+    """The server redis-py dials for ``config``: scheme, host, port and database number.
 
-    Raises :class:`RedisUnavailableError` when the URL names none: redis-py
-    would dial its own default host.
+    Raises :class:`RedisUnavailableError` for a URL that names no host, where
+    redis-py would dial its own default, and for one whose port or options it
+    refuses, some of them only when it builds a connection.
     """
-    from redis.asyncio.connection import parse_url
+    url = config["url"]
+    if not url:
+        return server_text("redis", config["host"], config["port"]) + f"/{config['db']}"
+    from redis.asyncio.connection import ConnectionPool
 
     try:
-        read = parse_url(url)
+        pool = ConnectionPool.from_url(url)
+        pool.make_connection()
+        read = pool.connection_kwargs
         scheme = urlsplit(url).scheme
         if scheme == "unix" and read.get("path"):
             return "unix:// socket"
@@ -107,7 +115,7 @@ def _url_server_text(url: str) -> str:
             server_text(scheme, host, int(read.get("port", 6379)))
             + f"/{read.get('db', 0)}"
         )
-    except ValueError:
+    except Exception:  # redis-py has no one class for an option it refuses
         raise RedisUnavailableError(
             unreadable_url_refusal("REDIS_URL", "redis://host:port/db")
         ) from None
@@ -251,7 +259,7 @@ class RedisClientFactory:
             return fakeredis_or_fail("no Redis URL or host is configured")
         if not REDIS_AVAILABLE or redis is None:
             raise _refusal(config, "the redis package is not installed")
-        server = _url_server_text(config["url"]) if config["url"] else None
+        server = _server_text(config)
 
         # Add connection pool settings for better performance
         pool_kwargs = {
@@ -277,8 +285,7 @@ class RedisClientFactory:
                     **kwargs,
                 )
                 logger.info(
-                    f"Redis client created: {config['host']}:{config['port']}"
-                    f"/{config['db']} "
+                    f"Redis client created: {server} "
                     f"(auth: {'yes' if config['password'] else 'no'})"
                 )
 
