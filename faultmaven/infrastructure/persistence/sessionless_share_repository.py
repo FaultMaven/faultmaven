@@ -89,11 +89,6 @@ class SessionlessShareRepository(IShareRepository):
                 enterprise_id=enterprise_id,
             )
 
-    async def delete_for_resource(self, resource_type: str, resource_id: str) -> int:
-        async with get_db_session() as session:
-            repo = PostgreSQLShareRepository(session)
-            return await repo.delete_for_resource(resource_type, resource_id)
-
     async def delete_for_scope(self, scope_type: str, scope_id: str) -> int:
         async with get_db_session() as session:
             repo = PostgreSQLShareRepository(session)

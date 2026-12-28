@@ -68,6 +68,11 @@ async def test_the_api_runs_the_passes_only_over_the_table(
     records = _Records(adapter) if adapter else None
     app.state.deletion_records = records
     app.state.case_service = SimpleNamespace()
+    app.state.knowledge_service = SimpleNamespace()
+    given, start = [], module.start_finishing_deletes
+    monkeypatch.setattr(
+        module, "start_finishing_deletes", lambda r, f: given.append(f) or start(r, f)
+    )
 
     await lifespan._start_serving(app, settings)
     task = getattr(app.state, "finish_deletes_task", None)
@@ -76,6 +81,9 @@ async def test_the_api_runs_the_passes_only_over_the_table(
     if adapter != "database" or skip:
         assert task is None
         return
+    assert given == [
+        {"case": app.state.case_service, "document": app.state.knowledge_service}
+    ]
     assert records.listed == 0  # started, and the start did not wait for it
     await asyncio.wait_for(records.again.wait(), 10)
     stops = dict(lifespan._serving_stops(app))
@@ -93,8 +101,9 @@ async def test_a_finisher_that_cannot_start_does_not_stop_the_api(monkeypatch, c
     assert "Unfinished deletes are not finished (non-fatal)" in caplog.text
 
 
-async def test_the_composition_gives_the_case_service_the_records(reset_container):
+async def test_the_composition_gives_both_deletes_the_records(reset_container):
     await reset_container.initialize()
     records = reset_container.get_service("deletion_records")
     assert records.adapter == "database"
     assert reset_container.get_case_service().deletion_records is records
+    assert reset_container.get_knowledge_service()._deletion_records is records

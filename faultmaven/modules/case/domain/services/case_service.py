@@ -15,7 +15,6 @@ Core Responsibilities:
 - Case analytics and metrics
 """
 
-import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -51,6 +50,7 @@ from faultmaven.infrastructure.deletion_records.base import (
     FinishOutcome,
     IDeletionRecords,
     Subject,
+    write_record,
 )
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api import Source
@@ -163,12 +163,6 @@ def _version_conflict(case_id: str, doing: str) -> ConflictError:
         conflict_reason="concurrent_update",
         error_code=CASE_VERSION_CONFLICT,
     )
-
-
-#: How long a delete waits for one of its records. ``completed`` holds the row's
-#: transaction open meanwhile, and the application's database role ends an idle
-#: one at 60 seconds.
-RECORD_WRITE_SECONDS = 30
 
 
 class CaseService(CaseDriverMixin, ICaseService):
@@ -1274,22 +1268,9 @@ class CaseService(CaseDriverMixin, ICaseService):
             ids=ids,
         )
         try:
-            await self._write_record(record)
+            await write_record(self.deletion_records, record)
         except DeletionRecordsError as e:
             raise CaseDeleteUnavailable() from e
-
-    async def _write_record(self, record: DeletionRecord, session: Any = None) -> None:
-        """Write one record within ``RECORD_WRITE_SECONDS``."""
-        if self.deletion_records is None:
-            raise DeletionRecordsError("No store for deletion records was composed")
-        bound = asyncio.timeout(RECORD_WRITE_SECONDS)
-        try:
-            async with bound:
-                await self.deletion_records.write(record, session=session)
-        except TimeoutError:
-            if not bound.expired():  # the database's own
-                raise
-            raise DeletionRecordsError("A record was not confirmed") from None
 
     @asynccontextmanager
     async def _deleting(self, case_id: str, enterprise_id: str):
@@ -1341,7 +1322,7 @@ class CaseService(CaseDriverMixin, ICaseService):
                 requested_by=actor_user_id,
                 counts=cleared,
             )
-            await self._write_record(record, session)
+            await write_record(self.deletion_records, record, session)
 
         deletion = CaseDeletion(
             case_id=case_id,

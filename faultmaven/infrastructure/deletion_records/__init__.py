@@ -1,8 +1,9 @@
 """The store for the record of a delete (ADR-022): the port and its two adapters.
 
-A case delete writes both states (``CaseService.hard_delete_case``): ``requested``
-before it clears anything, unless the case is marked already, and ``completed`` in
-the row's transaction.
+A case delete (``CaseService.hard_delete_case``) and an authored document's
+(``KnowledgeService.delete_document``) write both states: ``requested`` before
+anything is cleared, unless the row is marked already, and ``completed`` in the
+row's transaction.
 ``infrastructure/tasks/finish_deletes.py`` lists the ``requested`` to finish a
-delete that stopped after its mark. A document delete writes none.
+delete that stopped after its mark. ``fm-reset-kb`` writes none.
 """

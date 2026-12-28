@@ -1,4 +1,5 @@
-"""The case delete's eraser for runbook conversion (#1016).
+"""Deleting runbook conversions: the helper every delete of one shares
+(:func:`delete_conversions`), and the case delete's eraser (#1016).
 
 A case-source conversion job keeps the case's description and root cause
 verbatim in ``analysis_result``, beside its drafts and a source
@@ -8,13 +9,16 @@ item) is the abstraction, not the case's text, and is kept: no foreign key
 points from an item to a draft or a job, and ``conversion_drafts
 .knowledge_item_id`` points the other way.
 
-Plain SQL over the session factory, needing no ``ConversionService``, so a
+SQL over the session factory, needing no ``ConversionService``, so a
 failed construction of that service does not skip the erase.
 """
 
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, Iterable, List
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import bindparam, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from faultmaven.infrastructure.persistence.models import ConversionJobModel
 
 _IDS = text(
     "SELECT j.id, d.id, j.source_file_id FROM conversion_jobs j "
@@ -22,32 +26,82 @@ _IDS = text(
     "WHERE j.case_id = :case_id"
 )
 
+_OF_CASE = text("SELECT id FROM conversion_jobs WHERE case_id = :case_id")
+
+_NAMED = bindparam("ids", expanding=True)
+
+# SQLite has no row locks, and its dialect leaves ``FOR UPDATE`` out.
+_LOCK_JOBS = (
+    select(ConversionJobModel.id)
+    .where(ConversionJobModel.id.in_(_NAMED))
+    .order_by(ConversionJobModel.id)
+    .with_for_update()
+)
+
 _SHARES = text(
     "DELETE FROM resource_shares WHERE resource_type = 'conversion_job' "
-    "AND resource_id IN (SELECT id FROM conversion_jobs WHERE case_id = :case_id)"
-)
+    "AND resource_id IN :ids RETURNING share_id"
+).bindparams(_NAMED)
 
 _DRAFTS = text(
-    "DELETE FROM conversion_drafts WHERE conversion_id IN "
-    "(SELECT id FROM conversion_jobs WHERE case_id = :case_id)"
-)
+    "DELETE FROM conversion_drafts WHERE conversion_id IN :ids RETURNING id"
+).bindparams(_NAMED)
 
 _JOBS = text(
-    "DELETE FROM conversion_jobs WHERE case_id = :case_id RETURNING source_file_id"
-)
+    "DELETE FROM conversion_jobs WHERE id IN :ids RETURNING source_file_id"
+).bindparams(_NAMED)
 
-#: How many sources one statement names: a database bounds a statement's
+#: How many ids one statement names: a database bounds a statement's
 #: parameters, and nothing bounds a case's conversions.
-_SOURCES_A_STATEMENT = 1_000
+_IDS_A_STATEMENT = 1_000
 
 # ``source_file_id`` is ``ON DELETE RESTRICT``: a source another job still
 # names stays.
 _SOURCES = text(
-    "DELETE FROM uploaded_files WHERE file_id IN :file_ids "
+    "DELETE FROM uploaded_files WHERE file_id IN :ids "
     "AND upload_source = 'conversion_source' AND case_id IS NULL "
     "AND NOT EXISTS (SELECT 1 FROM conversion_jobs j "
-    "WHERE j.source_file_id = uploaded_files.file_id)"
-).bindparams(bindparam("file_ids", expanding=True))
+    "WHERE j.source_file_id = uploaded_files.file_id) RETURNING file_id"
+).bindparams(_NAMED)
+
+
+async def _each(session: AsyncSession, statement: Any, ids: List[str]) -> List[str]:
+    """Run ``statement`` over ``ids``, ``_IDS_A_STATEMENT`` at a time."""
+    found: List[str] = []
+    for start in range(0, len(ids), _IDS_A_STATEMENT):
+        some = {"ids": ids[start : start + _IDS_A_STATEMENT]}
+        found += (await session.execute(statement, some)).scalars()
+    return found
+
+
+async def lock_conversions(
+    session: AsyncSession, conversion_ids: Iterable[str]
+) -> List[str]:
+    """Lock the conversion jobs, in id order, and return the ids of those there.
+
+    Every transaction that locks or writes two or more of knowledge items, jobs
+    and drafts takes them in that order, so none waits in a circle. One that writes
+    a draft and then its job (to release a case's key) locks the job here first."""
+    return await _each(session, _LOCK_JOBS, sorted(set(conversion_ids)))
+
+
+async def delete_conversions(
+    session: AsyncSession, conversion_ids: Iterable[str]
+) -> Dict[str, List[str]]:
+    """Delete the conversion jobs, their share rows, their drafts and their source
+    upload rows in the caller's transaction; return the ids of each. The jobs are
+    locked first (:func:`lock_conversions`)."""
+    jobs = await lock_conversions(session, conversion_ids)
+    shares = await _each(session, _SHARES, jobs)
+    drafts = await _each(session, _DRAFTS, jobs)
+    files = await _each(session, _JOBS, jobs)
+    sources = await _each(session, _SOURCES, sorted(set(files)))
+    return {
+        "shares": shares,
+        "conversions": jobs,
+        "drafts": drafts,
+        "source_files": sources,
+    }
 
 
 class RunbookConversionEraser:
@@ -72,15 +126,8 @@ class RunbookConversionEraser:
         }
 
     async def erase_case(self, case_id: str, enterprise_id: str) -> int:
-        case = {"case_id": case_id}
         async with self.db_session_factory() as session:
-            deleted = (await session.execute(_SHARES, case)).rowcount
-            deleted += (await session.execute(_DRAFTS, case)).rowcount
-            jobs = (await session.execute(_JOBS, case)).scalars().all()
-            deleted += len(jobs)
-            sources = sorted(set(jobs))
-            for start in range(0, len(sources), _SOURCES_A_STATEMENT):
-                some = {"file_ids": sources[start : start + _SOURCES_A_STATEMENT]}
-                deleted += (await session.execute(_SOURCES, some)).rowcount
+            jobs = (await session.execute(_OF_CASE, {"case_id": case_id})).scalars()
+            deleted = await delete_conversions(session, jobs)
             await session.commit()
-            return deleted
+            return sum(map(len, deleted.values()))

@@ -33,6 +33,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
+from tests.deletion_records import RecordsInMemory
 from tests.utils import seed_enterprises, seed_users
 
 pytestmark = [
@@ -761,8 +762,9 @@ async def test_a_tenant_delete_of_a_platform_row_is_refused_before_the_vectors(
 ):
     """``KnowledgeService.delete_document`` through a tenant-bound session (#1966).
 
-    The RLS write policies make the row change match zero rows, and the service
-    must answer not-removed without calling the shared vector store: a vector
+    The RLS write policies hide the row from the write and from the lock a delete
+    starts with, and the service must answer not-removed without a deletion record
+    or a call to the shared vector store: a vector
     delete for a row this session could not remove would let a tenant destroy
     platform content for everyone (#770). Both arms: the built-in unpublish (an
     ``UPDATE``, which used to raise and answer 500 here, #1966 A2) and a
@@ -809,12 +811,15 @@ async def test_a_tenant_delete_of_a_platform_row_is_refused_before_the_vectors(
     service._tracer = MagicMock()
     service._share_repo = None
     service._trace_eraser = None
+    service._has_vector_store = True
+    service._deletion_records = RecordsInMemory()
 
     try:
         for item_id in (builtin_id, authored_id):
             result = await service.delete_document(item_id)
             assert result["success"] is False, item_id
 
+        assert service._deletion_records.written == []
         service._vector_store.delete_documents_by_parent_id.assert_not_awaited()
         async with su_maker() as session:
             rows = (
@@ -831,6 +836,41 @@ async def test_a_tenant_delete_of_a_platform_row_is_refused_before_the_vectors(
         async with su_maker() as session:
             await session.execute(_KI_DELETE, {"i": authored_id})
             await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+@pytest.mark.parametrize("bound_to", ["tenant", "standalone"])
+async def test_a_row_the_gate_of_a_delete_admits_can_be_marked_and_deleted(
+    limited_engine, kb_rows, bound_to
+):
+    """A delete learns that it may remove the row from ``SELECT ... FOR UPDATE``,
+    which row security filters with the ``UPDATE`` policy's ``USING`` (#3566). Its
+    mark must then pass that policy's ``WITH CHECK``, and its last step the
+    ``DELETE`` policy. The platform's row is the standalone session's to delete, the
+    tenant's row the tenant's."""
+    ent_a, _ent_b, global_id, personal_id = kb_rows
+    enterprise, own = (
+        (ent_a, personal_id)
+        if bound_to == "tenant"
+        else (STANDALONE_ENTERPRISE_ID, global_id)
+    )
+    either = "WHERE item_id IN (:g, :p)"
+    steps = (
+        f"SELECT item_id FROM knowledge_items {either} FOR UPDATE",  # noqa: S608
+        f"UPDATE knowledge_items SET deleting_since = now() {either} "  # noqa: S608
+        "RETURNING item_id",
+        f"DELETE FROM knowledge_items {either} RETURNING item_id",  # noqa: S608
+    )
+    maker = async_sessionmaker(limited_engine, expire_on_commit=False)
+    async with maker() as session:
+        await _bind(session, enterprise)
+        for step in steps:
+            found = await session.execute(
+                text(step), {"g": global_id, "p": personal_id}
+            )
+            assert found.scalars().all() == [own], step
+        await session.rollback()
 
 
 _CONVERSION_ROWS = (
@@ -930,6 +970,8 @@ async def test_a_document_delete_purges_only_the_traces_its_session_may_read(
     service._share_repo = None
     service._trace_eraser = MagicMock()
     service._trace_eraser.erase_conversion = AsyncMock(return_value=0)
+    service._has_vector_store = True
+    service._deletion_records = RecordsInMemory()
 
     try:
         assert (await service.delete_document(platform_id))["success"] is False

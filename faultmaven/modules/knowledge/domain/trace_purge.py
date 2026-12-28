@@ -111,7 +111,9 @@ class TracePurge:
         """The ids of the conversions erased so far."""
         return {conversion_id for conversion_id, _ in self._erased}
 
-    async def erase(self, owners: List[Owner]) -> None:
+    async def erase(self, owners: List[Owner]) -> int:
+        """How many traces it removed."""
+        removed = 0
         for owner in owners:
             if owner in self._erased:
                 continue
@@ -121,8 +123,9 @@ class TracePurge:
                     "earlier erase in this batch was refused"
                 )
             try:
-                await self.eraser.erase_conversion(*owner)
+                removed += await self.eraser.erase_conversion(*owner)
             except Exception:
                 self.refused = True
                 raise
             self._erased.add(owner)
+        return removed

@@ -1,8 +1,9 @@
 # Case deletion
 
 What `DELETE /api/v1/cases/{case_id}` does, when it refuses, and what it can
-still miss, and how the knowledge base's draft and document deletes purge their
-LLM traces the same way. The full contract of each answer is in the generated
+still miss, how the knowledge base's draft and document deletes purge their
+LLM traces the same way, and how an authored document's delete finishes once it
+has started. The full contract of each answer is in the generated
 [API reference](../reference/api/README.md).
 
 ## What a delete clears
@@ -118,8 +119,10 @@ conversion's traces, with the same steps and refusals as a case delete:
   draft" and leaves the draft as it was.
 - `DELETE /api/v1/knowledge/documents/{document_id}` purges the conversion of
   each draft that names the document, read under the caller's row-level
-  security. A refusal answers **500** "Failed to delete document" and leaves the
-  document as it was. The document's `source_url` plays no part, as the
+  security, before it clears anything else. A refusal answers **500** "Failed to
+  delete document" and leaves the document as it was, unless another request has
+  marked it meanwhile ([below](#the-delete-of-an-authored-document-3566)). The
+  document's `source_url` plays no part, as the
   uploader writes it. A document that no draft names purges nothing: a built-in,
   whose delete only unpublishes it, or a runbook published from a case whose
   drafts that case's delete removed.
@@ -140,9 +143,62 @@ conversion's drafts also deletes the traces of the drafts beside it.
 
 These deletes need no in-flight gate: a conversion's model calls all finish
 before its draft rows exist, so none of its traces can land after a delete
-that found them. They write no audit row, so nothing records a delete made
-while tracing is not configured. A knowledge service composed without an
+that found them. They write no audit row. A document delete's `completed` record
+counts `llm_traces` only when tracing is configured. A knowledge service composed without an
 eraser fails every purge rather than skip it.
+
+## The delete of an authored document (#3566)
+
+A built-in runbook is unpublished, in one statement. Any other document is deleted
+as a case is ([below](#the-order-of-a-delete-3566)), with no tombstone and no
+lease, and marked before its vectors are cleared, so that a delete that stops never
+leaves a live document that no search finds:
+
+1. The `requested` record: who asked, and the document.
+2. The LLM traces of its conversions.
+3. The mark, `knowledge_items.deleting_since`. The same transaction discards the
+   drafts the document was published from and releases their case's conversion, so
+   the runbook can be uploaded, or the case converted, again.
+4. Its vectors.
+5. In one transaction: those drafts, text included; each of their conversions that
+   no other document and no other undiscarded draft uses, with its source file's
+   row; its team shares; the document; and the `completed` record, which names the
+   drafts, conversions and source files.
+
+| The delete stops | Answer | The document |
+|---|---|---|
+| at step 1, unconfirmed within 30 s | **503** `KNOWLEDGE_DELETE_UNAVAILABLE` + `Retry-After` | Stays; nothing was cleared. |
+| before the mark, for another reason | **500** "Failed to delete document" | Stays as it was, searchable, apart from its conversions' LLM traces. |
+| at the mark, when PostgreSQL did not confirm its COMMIT and the document, read again, is not marked or cannot be read | **500** `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`, no `Retry-After` | Marked or not. Deleting it again is safe. |
+| after the mark, for any reason, the vector store down included | **202**, no body | Marked, and finished by a retry or the next pass (below); or gone already. |
+
+Before one of the first three answers the document is read again. Another request
+may have marked it, which is answered **202**, or ended its delete, **204**. If it
+cannot be read, the answer stands.
+
+A marked document is in no list, count, search or retrieval, nor are its drafts; an
+edit of it answers 404, and the database refuses a write to it. The pass that
+finishes case deletes finishes these too, from step 4. A bulk delete does the same
+for each document: one the server may still finish is in `deleted_count` and in
+`finishing_count`, and once a record is refused, every later document that is not
+marked is in `errors`, unchanged.
+
+What this does not cover:
+
+- Until step 5 ends, the conversion routes still show the conversion itself (its
+  source file's name and its analysis) to whoever could read it, and a keyed upload's
+  receipt replays its answer. The drafts' text is not shown after the mark.
+- A vector write still in flight at step 4 can leave chunks. No search serves them,
+  and the authored-orphan sweep removes them where it is armed.
+- A document deleted while its first ingest runs can be removed by that ingest's
+  own clean-up; its record then stays at `requested`.
+- During a rolling update, a server of an older version that deletes a document a
+  newer one has marked removes the row the old way: no `completed` is written, and
+  the discarded draft and its conversion stay.
+- `fm-reset-kb` writes no record and no mark, and keeps the drafts' text unless
+  `--all-drafts` is passed. Run before a marked document's delete is finished, it
+  removes the row and keeps the draft's text and its conversion, and nothing
+  finishes that delete afterwards.
 
 ## Work in flight holds a delete off (#2096)
 
@@ -213,7 +269,8 @@ until the case is gone, and `fm-backfill-case-outcome` passes over it.
 `GET /cases/{case_id}` reads `deleting: true`, its other reads answer as before,
 no list or search shows it, and it holds up no one's leaving a team.
 
-**Finishing a delete that stopped after its mark.** A pass lists every subject
+**Finishing a delete that stopped after its mark.** (For a document see
+[above](#the-delete-of-an-authored-document-3566).) A pass lists every subject
 with a `requested` record and finishes the ones the database still holds a
 marked case for: it clears every store again, then deletes the row, writing the
 `completed` record in the
@@ -233,7 +290,7 @@ asked.
 | The object store (`TENANT_PROVIDER=multi`) | `fm-finish-deletes`, one pass per run, scheduled by the deployment |
 
 Under `SKIP_SERVICE_CHECKS` no pass runs in the API, so a delete that stops after its
-mark waits for a retry by its creator, or for a start without that setting.
+mark waits for a retry, or for a start without that setting.
 
 Run `fm-finish-deletes` with the API's image, settings and database role, plus
 `DELETION_RECORDS_LIST_ACCESS_KEY_ID` and
@@ -287,7 +344,7 @@ a database role that row-level security does not bind.
   does not.
 - **Draft and document deletes** are subject to the backend's asynchronous
   delete, to other replicas' parked traces (#2573), and to tracing turned off
-  later (#2581), as above, with no audit row to name the last.
+  later (#2581), as above.
 - **Redis unreachable (ruled 2026-11-04).** The delete fails closed with 503,
   but a turn or a title call whose lease write or tombstone read fails runs
   unguarded. It is logged once per process and counted on

@@ -81,6 +81,7 @@ from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repo
 from faultmaven.modules.knowledge.taxonomy import KnowledgeScope
 from faultmaven.utils.runbook_id import item_id_from_runbook_id
 from tests.chroma_clients import closed_at_teardown
+from tests.deletion_records import RecordsInMemory
 from tests.integration.security.test_case_kb_scope_and_source_gate import (
     _case as _resolved_content_case,
 )
@@ -625,10 +626,10 @@ async def test_an_authored_cancel_after_completion_keeps_the_row_and_no_vector(k
     assert "MARKER::after-completion::" in await _pull(kb)
 
 
-# --- #2063: a delete whose vector delete times out ----------------------------
+# --- #3566: a document marked as being deleted --------------------------------
 
 
-async def test_a_delete_whose_vector_delete_times_out_leaves_nothing_served(kb):
+async def test_a_marked_document_whose_vectors_are_kept_is_served_nowhere(kb):
     await kb.service.ingest_runbook(
         document_id=AUTHORED_LATE,
         title="Runbook late",
@@ -641,6 +642,7 @@ async def test_a_delete_whose_vector_delete_times_out_leaves_nothing_served(kb):
     )
     assert AUTHORED_LATE in await _push(kb)  # control: a live document is served
 
+    kb.service._deletion_records = RecordsInMemory()
     with patch.object(
         kb.store,
         "delete_documents_by_parent_id",
@@ -648,7 +650,7 @@ async def test_a_delete_whose_vector_delete_times_out_leaves_nothing_served(kb):
     ):
         result = await kb.service.delete_document(AUTHORED_LATE)
 
-    assert result["success"] is True
+    assert result["action"] == "will_finish"
     assert AUTHORED_LATE in _chunk_parents(kb)  # the store kept them
     await _no_door_serves(kb, AUTHORED_LATE)
 

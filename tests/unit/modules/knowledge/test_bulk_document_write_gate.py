@@ -89,7 +89,7 @@ def _service():
             "errors": [],
         }
 
-    async def _bulk_delete(document_ids):
+    async def _bulk_delete(document_ids, requested_by):
         return {
             "success": True,
             "deleted_count": len(document_ids),
@@ -320,7 +320,7 @@ class TestBulkErrorsDoNotEchoExceptions:
 
         assert resp.status_code == 200
         assert "s3cr3t" not in resp.text
-        assert resp.json()["errors"] == [f"Document {OWN}: delete failed"]
+        assert resp.json()["errors"] == [f"Document {OWN} not found"]
 
 
 @pytest.mark.unit
@@ -438,7 +438,7 @@ class TestBulkDeleteGate:
             f"Document {GLOBAL}: not authorized",
             f"Document {ABSENT} not found",
         }
-        service.bulk_delete_documents.assert_awaited_once_with([OWN])
+        service.bulk_delete_documents.assert_awaited_once_with([OWN], requested_by="u1")
 
     def test_platform_admin_single_tenant_passes_every_target(self, single_tenant):
         service = _service()
@@ -448,7 +448,9 @@ class TestBulkDeleteGate:
 
         assert resp.status_code == 200
         assert resp.json()["deleted_count"] == 3
-        service.bulk_delete_documents.assert_awaited_once_with([OWN, OTHERS, GLOBAL])
+        service.bulk_delete_documents.assert_awaited_once_with(
+            [OWN, OTHERS, GLOBAL], requested_by="op"
+        )
 
     def test_global_target_refused_under_multi_even_for_admin(self, monkeypatch):
         monkeypatch.setattr(
@@ -463,7 +465,7 @@ class TestBulkDeleteGate:
         body = resp.json()
         assert body["deleted_count"] == 0
         assert body["errors"] == [f"Document {GLOBAL}: not authorized"]
-        service.bulk_delete_documents.assert_awaited_once_with([])
+        service.bulk_delete_documents.assert_awaited_once_with([], requested_by="op")
 
     def test_500_does_not_echo_exception_text(self, single_tenant):
         service = _service()

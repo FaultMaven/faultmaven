@@ -106,8 +106,10 @@ class _Chunks:
         self.chunks.update({f"{writer}-{i}": parent_id for i in range(3)})
 
     async def delete_documents_by_parent_id(self, parent_id, retries=2):
-        for chunk_id in [k for k, v in self.chunks.items() if v == parent_id]:
+        gone = [k for k, v in self.chunks.items() if v == parent_id]
+        for chunk_id in gone:
             del self.chunks[chunk_id]
+        return len(gone)
 
 
 class _FailingClose:

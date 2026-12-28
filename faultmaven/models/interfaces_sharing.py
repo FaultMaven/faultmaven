@@ -121,10 +121,6 @@ class IShareRepository(ABC):
         """
 
     @abstractmethod
-    async def delete_for_resource(self, resource_type: str, resource_id: str) -> int:
-        """Delete all shares of a resource (resource-delete cascade). Row count."""
-
-    @abstractmethod
     async def delete_for_scope(self, scope_type: str, scope_id: str) -> int:
         """Delete all shares to a scope (team/org-delete cascade). Row count."""
 

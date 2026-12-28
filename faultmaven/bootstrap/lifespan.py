@@ -454,7 +454,11 @@ async def _start_serving(app: FastAPI, settings: "FaultMavenSettings") -> None:
         if settings.server.skip_service_checks:
             logger.info("SKIP_SERVICE_CHECKS=true: unfinished deletes are left")
         elif finish_deletes_task := start_finishing_deletes(
-            app.state.deletion_records, {"case": app.state.case_service}
+            app.state.deletion_records,
+            {
+                "case": app.state.case_service,
+                "document": app.state.knowledge_service,
+            },
         ):
             app.state.finish_deletes_task = finish_deletes_task
     except Exception as e:

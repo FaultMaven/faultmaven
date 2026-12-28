@@ -179,21 +179,6 @@ class TestShareRepository:
             )
         assert result == {}
 
-    async def test_delete_for_resource_cascade(self, share_factory):
-        # Resource-delete cascade (no DB FK on the polymorphic resource_id).
-        await _share(share_factory, resource_id="kb-1", scope_id="team-A", **_KB)
-        await _share(share_factory, resource_id="kb-1", scope_id="team-B", **_KB)
-        await _share(share_factory, resource_id="kb-2", scope_id="team-A", **_KB)
-        async with share_factory() as session:
-            n = await PostgreSQLShareRepository(session).delete_for_resource(
-                "knowledge_item", "kb-1"
-            )
-        assert n == 2
-        async with share_factory() as session:
-            repo = PostgreSQLShareRepository(session)
-            assert await repo.count_shares_for_resource("knowledge_item", "kb-1") == 0
-            assert await repo.count_shares_for_resource("knowledge_item", "kb-2") == 1
-
     async def test_delete_for_scope_cascade(self, share_factory):
         # Team-delete cascade — every share to that team is removed.
         await _share(share_factory, resource_id="kb-1", scope_id="team-A", **_KB)

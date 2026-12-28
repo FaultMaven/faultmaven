@@ -1,10 +1,11 @@
 """Sweep authored KB vectors whose ``knowledge_items`` row is gone (#1982).
 
 No KB door serves a chunk whose row is gone (every door admits a chunk only
-when its parent has a complete, published row, #2397), and no writer deletes
-vectors in-process but the generation a known-landed switch replaced (#2388):
-a failed ingest, a delete whose best-effort vector delete failed, or an update
-or repair that raced a delete leaves AUTHORED chunks under an id with no row. They are inert, never served and never reused, and
+when its parent has a complete, published row, #2397). No writer deletes
+vectors in-process but the generation a known-landed switch replaced (#2388),
+and a document delete clears its own (#3566), so a failed ingest, or a write that
+raced a delete, leaves AUTHORED chunks under an id with no row. They are inert,
+never served and never reused, and
 this module, once an operator arms it, removes them. The reconcile in
 :mod:`faultmaven.bootstrap.kb_init` deletes no-row vectors for built-in
 ``kb_<12 hex>`` parents only. This module is the authored half.

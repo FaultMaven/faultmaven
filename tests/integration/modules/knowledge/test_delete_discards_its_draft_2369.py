@@ -1,14 +1,14 @@
-"""Deleting a published runbook discards the draft that published it (#2369).
+"""Deleting a published runbook retires the draft that published it (#2369).
 
 A published draft keeps its row: ``verified``, naming its item through
 ``conversion_drafts.knowledge_item_id``, whose key is ``ON DELETE SET NULL``.
 ``delete_document`` and ``fm-reset-kb`` left that row as it was, so
 ``list_all_drafts`` went on listing a verified draft that named nothing. Both
-now discard it in their own transaction, before their ``DELETE`` runs, with the
-item rows locked: the text is kept, the draft leaves the list, and a case job's
-live key is released once its last live draft goes. A delete that does not
-complete leaves the draft as it was; one whose vector delete fails after its
-commit has completed (#2397), and discards it.
+now retire it in their own transaction, before their ``DELETE`` runs, with the
+item rows locked, and a case job's live key is released once its last live draft
+goes. The reset discards it, its text kept; a document's delete deletes it, with
+its conversion once nothing else uses that (#3566; a delete that stops is
+``test_document_delete_order_3566.py``'s).
 
 ``fm-reset-kb --all-drafts`` deletes the drafts instead. On either path the
 reset then releases the live key of each case job left with no live draft, so a
@@ -19,8 +19,8 @@ releases no key.
 
 The SQLite tests run on the #2365 tests' database, which enforces foreign keys
 as the app's engine does, so a discard issued after the ``DELETE`` would match
-nothing. Six run on PostgreSQL: one races a link against the delete, three run
-a reset, in a database of their own, and one seeds two tenants at once.
+nothing. The PostgreSQL ones cover the row locks, and a reset or a scan, which
+reads every item, runs there in a database of the test's own.
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ from faultmaven.infrastructure.persistence.models import (
     CaseModel,
     ConversionDraftModel,
     ConversionJobModel,
+    KnowledgeItemModel,
     UploadedFileModel,
     UserModel,
 )
@@ -59,6 +60,8 @@ from faultmaven.modules.knowledge.domain.models.conversion import (
 )
 from faultmaven.modules.knowledge.domain.services.conversion_service import (
     draft_retirement,
+    runbook_scan,
+    service,
 )
 from faultmaven.modules.knowledge.domain.services.conversion_service.job_persistence import (
     _persist_job,
@@ -69,11 +72,14 @@ from faultmaven.modules.knowledge.domain.services.conversion_service.service imp
 from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repository import (
     DatabaseKnowledgeItemRepository,
 )
+from faultmaven.utils.runbook_id import item_id_from_runbook_id
 from tests.integration.modules.knowledge.test_upload_writes_rows_after_ingest_2365 import (  # noqa: F401
+    NOTHING,
     OWNER,
     _drafts,
     _FailingCommit,
     _knowledge,
+    _rows,
     _upload,
     session_factory,
 )
@@ -101,7 +107,11 @@ def _job(job_id: str, *, kind: str, key: str | None = None, owner=OWNER) -> list
     file_id = f"file_{job_id}"
     return [
         UploadedFileModel(
-            file_id=file_id, enterprise_id=enterprise, filename="f", size_bytes=1
+            file_id=file_id,
+            enterprise_id=enterprise,
+            filename="f",
+            size_bytes=1,
+            upload_source="conversion_source",
         ),
         ConversionJobModel(
             id=job_id,
@@ -182,10 +192,13 @@ async def _open_case(factory, case_id: str = CASE_KEY) -> None:
     await _add(factory, CaseModel(case_id=case_id, enterprise_id=enterprise, title="t"))
 
 
-async def _convert(factory, case_id: str = CASE_KEY) -> ConversionResponse:
+async def _convert(
+    factory, case_id: str = CASE_KEY, at_each_call=None
+) -> ConversionResponse:
     """Convert the case through ``convert_from_case``, its model mocked to
     write a valid runbook."""
     router = AsyncMock()
+    router.route.side_effect = at_each_call
     router.route.return_value = LLMResponse(
         content=valid_runbook("Redis Evictions Under Memory Pressure"),
         confidence=0.9,
@@ -265,7 +278,7 @@ async def _persist_case_job(factory, job_id: str, *draft_ids: str) -> None:
 
 
 @pytest.mark.parametrize("kind", ["document", "case", "upload"])
-async def test_deleting_a_published_runbook_discards_its_draft(session_factory, kind):
+async def test_deleting_a_published_runbook_deletes_its_draft(session_factory, kind):
     knowledge = _knowledge(session_factory)
     item_id, draft_id = await _publish(session_factory, knowledge, kind)
     published, key = await _draft_and_key(session_factory, draft_id)
@@ -275,32 +288,40 @@ async def test_deleting_a_published_runbook_discards_its_draft(session_factory, 
     result = await knowledge.delete_document(item_id)
 
     assert result["action"] == "deleted"
-    assert await _drafts(session_factory) == []
-    draft, key = await _draft_and_key(session_factory, draft_id)
-    assert (draft.status, draft.knowledge_item_id) == ("discarded", None)
-    assert draft.content == published.content
-    # The case is free to be converted again.
-    assert key is None
+    # Its text, its conversion and the source of that; the case can be converted
+    # again.
+    assert await _rows(session_factory) == NOTHING
 
 
-async def test_each_job_keeps_its_key_while_it_has_a_live_draft(session_factory):
-    """Drafts of several jobs name the item. The one whose job still has
-    another live draft keeps that job's key; the other job's is released."""
+async def test_a_job_is_kept_with_its_key_while_it_has_a_live_draft(session_factory):
+    """Drafts of several jobs name the item. The job that still has another live
+    draft stays, with its key; the one kept by a discarded draft that names
+    another item gives its key up; the third goes, with its key."""
     knowledge = _knowledge(session_factory)
-    item_id, draft_id = await _publish(session_factory, knowledge, "case")
+    item_id, _ = await _publish(session_factory, knowledge, "case")
+    second, _ = await _publish(session_factory, knowledge, "upload")
     await _add(
         session_factory,
         *_job("conv_b", kind="case", key="case-b"),
         _draft("other", "conv_2369"),
         _draft("b", "conv_b", item_id=item_id),
+        *_job("conv_c", kind="case", key="case-c"),
+        _draft("c", "conv_c", item_id=item_id),
+        _draft("old", "conv_c", item_id=second, status="discarded"),
     )
 
     await knowledge.delete_document(item_id)
 
-    assert [d["draft_id"] for d in await _drafts(session_factory)] == ["other"]
-    for draft, key in (("d", CASE_KEY), ("b", None)):
-        row, held = await _draft_and_key(session_factory, draft)
-        assert (row.status, row.knowledge_item_id, held) == ("discarded", None, key)
+    assert "other" in [d["draft_id"] for d in await _drafts(session_factory)]
+    async with session_factory() as session:
+        jobs = await session.execute(
+            select(ConversionJobModel.id, ConversionJobModel.live_case_id).where(
+                ConversionJobModel.source_type == "case"
+            )
+        )
+        assert dict(jobs.all()) == {"conv_2369": CASE_KEY, "conv_c": None}
+        drafts = await session.execute(select(ConversionDraftModel.id))
+        assert {"d", "b", "c"}.isdisjoint(drafts.scalars())
 
 
 async def test_the_key_release_counts_discards_not_yet_flushed(session_factory):
@@ -323,70 +344,6 @@ async def test_the_key_release_counts_discards_not_yet_flushed(session_factory):
         await session.commit()
 
     assert (await _draft_and_key(session_factory, "a"))[1] is None
-
-
-async def test_a_delete_whose_vectors_fail_still_discards_its_draft(session_factory):
-    """The vector delete runs after the commit (#2397): its failure is logged,
-    the delete completes, and the draft is discarded with the row."""
-    knowledge = _knowledge(session_factory)
-    item_id, draft_id = await _publish(session_factory, knowledge, "case")
-    knowledge._vector_store.delete_documents_by_parent_id.side_effect = OSError()
-
-    result = await knowledge.delete_document(item_id)
-
-    assert result["action"] == "deleted"
-    assert await knowledge.admitted_generations([item_id]) == {}
-    draft, key = await _draft_and_key(session_factory, draft_id)
-    assert (draft.status, draft.knowledge_item_id, key) == ("discarded", None, None)
-    assert await _drafts(session_factory) == []
-
-
-@pytest.mark.parametrize("failure", ["zero_rows", "commit", "cancelled"])
-async def test_a_delete_that_does_not_complete_keeps_its_draft(
-    session_factory, monkeypatch, failure
-):
-    """No row matched, the commit failed, or the task was cancelled inside the
-    discard: the discard rolls back with the row change. These pass where
-    nothing discards; they pin that the discard is the delete's own, so it is
-    never applied without the delete."""
-    factory = _FailingCommit(session_factory, (RuntimeError("commit failed"), False))
-    knowledge = _knowledge(factory)
-    item_id, draft_id = await _publish(session_factory, knowledge, "case")
-    parked = asyncio.Event()
-
-    async def park(*_args):
-        parked.set()
-        await asyncio.Event().wait()
-
-    if failure == "zero_rows":
-        monkeypatch.setattr(
-            DatabaseKnowledgeItemRepository, "delete", AsyncMock(return_value=False)
-        )
-    elif failure == "commit":
-        factory.armed = True
-    else:
-        monkeypatch.setattr(draft_retirement, "release_live_case_key_if_drained", park)
-
-    task = asyncio.create_task(knowledge.delete_document(item_id))
-    if failure == "cancelled":
-        await arrived(parked.wait(), task, "the delete's discard")
-        task.cancel()
-    (outcome,) = await asyncio.gather(task, return_exceptions=True)
-
-    expected = {
-        "zero_rows": dict,
-        "commit": RuntimeError,
-        "cancelled": asyncio.CancelledError,
-    }[failure]
-    assert isinstance(outcome, expected), outcome
-    assert failure != "zero_rows" or outcome["success"] is False
-    draft, key = await _draft_and_key(session_factory, draft_id)
-    assert (draft.status, draft.knowledge_item_id, key) == (
-        "verified",
-        item_id,
-        CASE_KEY,
-    )
-    assert [d["draft_id"] for d in await _drafts(session_factory)] == [draft_id]
 
 
 async def test_a_kb_reset_discards_the_drafts_of_what_it_deletes(
@@ -612,27 +569,25 @@ async def test_two_pg_tenants_seed_without_colliding():
 
 @pytest.mark.postgres
 @_needs_postgres
-async def test_a_deleted_runbooks_draft_is_discarded_on_postgresql(pg_factory):
+async def test_a_deleted_runbooks_draft_is_deleted_on_postgresql(pg_factory):
     factory, owner = pg_factory
     knowledge = _knowledge(factory)
     item_id, draft_id = await _publish(factory, knowledge, "upload", owner)
 
     await knowledge.delete_document(item_id)
 
-    draft, _ = await _draft_and_key(factory, draft_id)
-    assert (draft.status, draft.knowledge_item_id) == ("discarded", None)
-    assert draft_id not in [d["draft_id"] for d in await _drafts(factory, owner)]
+    async with factory() as session:
+        assert await session.get(ConversionDraftModel, draft_id) is None
 
 
 @pytest.mark.postgres
 @_needs_postgres
-async def test_a_draft_linked_while_the_delete_runs_is_discarded(pg_factory):
+async def test_a_draft_linked_while_the_delete_runs_is_deleted(pg_factory):
     """A transaction links a draft to the item (``verify_draft``'s swap) and is
     still open when the delete starts. Its key check holds a key-share lock on
     the item row, so the delete's lock on that row waits for the link, and the
-    discard then sees it. Unlocked, the discard missed the draft, the
-    ``DELETE`` waited, and the key's ``SET NULL`` left it verified, naming
-    nothing."""
+    draft is then seen. Unlocked, it was missed, the ``DELETE`` waited, and the
+    key's ``SET NULL`` left it verified, naming nothing."""
     factory, owner = pg_factory
     knowledge = _knowledge(factory)
     item_id, draft_id = await _publish(factory, knowledge, "upload", owner)
@@ -667,8 +622,8 @@ async def test_a_draft_linked_while_the_delete_runs_is_discarded(pg_factory):
         await linking.commit()
         assert (await deleting)["success"] is True
 
-    draft, _ = await _draft_and_key(factory, linked)
-    assert (draft.status, draft.knowledge_item_id) == ("discarded", None)
+    async with factory() as session:
+        assert await session.get(ConversionDraftModel, linked) is None
 
 
 @pytest.fixture
@@ -814,3 +769,109 @@ async def test_a_reset_of_every_draft_frees_their_cases_on_postgresql(
     own_pg, monkeypatch
 ):
     await _reset_every_draft_then_convert_again(own_pg, monkeypatch)
+
+
+@pytest.mark.postgres
+@_needs_postgres
+async def test_a_reset_of_every_draft_waits_for_a_draft_delete(own_pg, monkeypatch):
+    """The draft route holds the job of a pending draft that names no item, and is
+    about to write the draft. ``--all-drafts`` deletes that draft and then releases
+    the job's key, so it must take the job first (#3566)."""
+    await _add(
+        own_pg, *_job("conv_2369", kind="case", key=CASE_KEY), _draft("d", "conv_2369")
+    )
+    holds, go_on = asyncio.Event(), asyncio.Event()
+    release, backend = service.release_live_case_key_if_drained, []
+
+    async def paused(session, *args):
+        with session.no_autoflush:  # the draft is not written yet
+            pid = await session.execute(text("SELECT pg_backend_pid()"))
+        backend.append(pid.scalar())
+        holds.set()
+        await go_on.wait()
+        return await release(session, *args)
+
+    monkeypatch.setattr(service, "release_live_case_key_if_drained", paused)
+    conversions = ConversionService(
+        sanitizer=regex_only_sanitizer(),
+        llm_router=AsyncMock(),
+        db_session_factory=own_pg,
+        trace_eraser=None,
+    )
+
+    async def waits():
+        blocked = text(
+            "SELECT count(*) FROM pg_locks WHERE :p = ANY(pg_blocking_pids(pid))"
+        )
+        async with own_pg() as probe:
+            while not (await probe.execute(blocked, {"p": backend[0]})).scalar():
+                await probe.rollback()
+                await asyncio.sleep(0.02)
+
+    deleting = asyncio.create_task(conversions.delete_draft("conv_2369", "d", OWNER))
+    await arrived(holds.wait(), deleting, "the draft delete's hold on the job")
+    resetting = asyncio.create_task(_reset(own_pg, monkeypatch, all_drafts=True))
+    await arrived(waits(), resetting, "the reset's wait")
+    go_on.set()
+
+    assert await asyncio.gather(deleting, resetting) == [True, 0]
+    async with own_pg() as session:
+        assert await session.get(ConversionDraftModel, "d") is None
+    assert await _key_of(own_pg, "conv_2369") is None
+
+
+async def _publish_during_a_scan(factory, monkeypatch, tmp_path) -> None:
+    """The scan reads a pending draft of a runbook that is published already; the
+    draft is published before the scan discards it."""
+    knowledge = _knowledge(factory)
+    draft = _draft("d", "conv_2369")
+    published = item_id_from_runbook_id(draft.runbook_id)
+    await _add(
+        factory,
+        KnowledgeItemModel(
+            item_id=published,
+            enterprise_id=_current_enterprise_id.get(),
+            scope="personal",
+            owner_id=OWNER,
+            title="t",
+            content="c",
+            item_type="runbook",
+            vector_generation="g",
+        ),
+        *_job("conv_2369", kind="document"),
+        draft,
+    )
+    discard, landed = runbook_scan.discard_drafts, []
+    conversions = ConversionService(
+        sanitizer=regex_only_sanitizer(),
+        llm_router=AsyncMock(),
+        db_session_factory=factory,
+        knowledge_service=knowledge,
+    )
+
+    async def publish_then_discard(session, which):
+        verified = await conversions.verify_draft("conv_2369", "d", OWNER)
+        landed.append(verified.knowledge_item_id)
+        return await discard(session, which)
+
+    monkeypatch.setattr(runbook_scan, "discard_drafts", publish_then_discard)
+    await runbook_scan._scan_for_runbooks_impl(
+        tmp_path / "data", factory, None, OWNER, sanitizer=regex_only_sanitizer()
+    )
+
+    draft, _ = await _draft_and_key(factory, "d")
+    assert landed and (draft.status, draft.knowledge_item_id) == ("verified", landed[0])
+
+
+async def test_a_draft_published_during_a_scan_stays_published(
+    session_factory, monkeypatch, tmp_path
+):
+    await _publish_during_a_scan(session_factory, monkeypatch, tmp_path)
+
+
+@pytest.mark.postgres
+@_needs_postgres
+async def test_a_draft_published_during_a_scan_stays_published_on_postgresql(
+    own_pg, monkeypatch, tmp_path
+):
+    await _publish_during_a_scan(own_pg, monkeypatch, tmp_path)

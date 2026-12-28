@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.3.0
+**Version:** 19.4.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -3073,7 +3073,12 @@ conversion's model-call traces are deleted once for the batch (#2575).
 When they cannot be, that document is reported in ``errors`` and left as it
 was; after that, a document whose traces are not yet deleted is reported
 the same way without another call to the trace backend, and one with none
-left to delete is deleted.
+left to delete is deleted. Once the record a delete starts with cannot be
+stored, the rest of the batch is reported in ``errors``, unchanged (#3566). A
+failed document is read again first: one that another request has marked as being
+deleted, or whose delete has ended, is counted as deleted.
+``finishing_count`` says how many of ``deleted_count`` the server may still
+finish, as a 202 of ``DELETE /documents/{id}`` does.
 
 **Tags:** `knowledge_base`
 
@@ -3319,25 +3324,29 @@ document; global-scope deletion is platform-corpus authoring (operator
 only, per the global-tier policy). A refusal over a document the caller
 cannot even see answers 404 rather than 403 (#867).
 
-A 204 means no chunk of the document is retrievable through a knowledge
-base search, investigation retrieval or runbook dedup (#1966, #2397):
-every one of them serves a chunk only while its document is published,
-and the delete has committed. Its search-index entries are removed
-afterwards, best effort; any left behind are never served. An excerpt
-already in a case's conversation context
+A shipped runbook is unpublished. Any other document is deleted: its search
+index entries, the drafts it was published from, text included, the
+conversions that nothing else uses, its team shares and the document (#3566).
+
+A 204 or a 202 means no chunk of the document is retrievable through a
+knowledge base search, investigation retrieval or runbook dedup (#1966,
+#2397). An excerpt already in a case's conversation context
 stays there until that case next searches the knowledge base.
 
-Before the document changes, the model-call traces of the conversions its
-drafts came from are deleted (#2575). When they cannot be deleted (the
-trace backend is unreachable, or did not initialize) the request answers
-500 "Failed to delete document" and the document is untouched, so a retry
-can finish it.
+First the model-call traces of the conversions its drafts came from are
+deleted (#2575). When they cannot be deleted (the trace backend is
+unreachable, or did not initialize) the request answers 500 "Failed to
+delete document" and the document is untouched. A delete that stops later, but
+before the document is marked as being deleted, leaves it as it was apart from
+those traces. Its index is cleared after the mark: when that fails, the answer
+is 202. Before a failure is answered the document is read again: another request
+may have marked it (202) or ended its delete (204).
 
 Args:
     document_id: Document identifier
 
 Returns:
-    Deletion confirmation
+    204, or 202 when the server may still finish the delete.
 
 **Tags:** `knowledge_base`
 
@@ -3349,8 +3358,11 @@ Returns:
 
 **Responses:**
 
+- `202` — The document is marked as being deleted, and this request could not confirm that the delete ended: the document is gone already, or the server finishes the delete later. No body. No list, search or read returns the document, and an edit of it answers 404.
 - `204` — Successful Response
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `500` — `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`: the database did not confirm that the document was marked as being deleted, so whether it will be deleted is not known. Deleting it again is safe. No `Retry-After` is sent. Without an `x-error-code`: the delete failed before the mark, and the document stays, unchanged; the model-call traces of its conversions may be gone.
+- `503` — `KNOWLEDGE_DELETE_UNAVAILABLE`: the record that a delete starts with could not be stored. Nothing was cleared; retry after `Retry-After` seconds.
 
 ---
 

@@ -40,7 +40,7 @@ stderr and nothing on stdout.
 | `fm-llm-overrides --show` / `--reset KEY... --yes` | List, or remove, the LLM settings stored from the dashboard (cloud), which outrank the environment. The way back when startup refuses a stored value (#3434) | [A stored LLM setting stops startup](#a-stored-llm-setting-stops-startup) |
 | `fm-migrate` | Upgrade the database to head (`alembic upgrade head`) through the log chain: a failure is its class and frames on stderr, exit 1, never alembic's `FAILED:` text (#2888). It refuses a non-persistent `DATABASE_URL`, read alone as alembic reads it. The startup migration runs it; `--config` names another `alembic.ini` | [Database migrations](../guides/database-migrations.md) |
 | `fm-purge-traces --before <time>` / `--delete --confirm-project <project>` | Count, then delete, the traces and spans that started before a cutoff in the configured trace project: the content written before #2698 (#2700). Exit 3: run it again; 4: the cutoff is too early | [Case deletion](./case-deletion.md#purging-the-traces-written-before-2698) |
-| `fm-finish-deletes` | One pass over the deletion records in the object store (`TENANT_PROVIDER=multi`): finish each case delete that stopped after its mark (#3566). For a schedule; takes no option. Exit 1: refused, not listed, or a delete failed | [Case deletion](./case-deletion.md#the-order-of-a-delete-3566) |
+| `fm-finish-deletes` | One pass over the deletion records in the object store (`TENANT_PROVIDER=multi`): finish each case and document delete that stopped after its mark (#3566). For a schedule; takes no option. Exit 1: refused, not listed, or a delete failed | [Case deletion](./case-deletion.md#the-order-of-a-delete-3566) |
 
 ## A stored LLM setting stops startup
 

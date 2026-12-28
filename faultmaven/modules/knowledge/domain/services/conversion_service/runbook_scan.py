@@ -17,7 +17,7 @@ import logging
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
 from faultmaven.exceptions import (
     ConflictError,
@@ -38,7 +38,7 @@ from faultmaven.modules.knowledge.domain.models.conversion import (
     generate_draft_id,
 )
 from faultmaven.modules.knowledge.domain.services.conversion_service.draft_retirement import (
-    release_drained_case_keys,
+    discard_drafts,
 )
 from faultmaven.modules.knowledge.domain.services.conversion_service.job_persistence import (
     _persist_job,
@@ -126,7 +126,7 @@ async def _scan_for_runbooks_impl(
 
             # Database-only clean-up: drafts the database itself shows are
             # redundant. Nothing here looks at the disk.
-            discarded: list[tuple[str, str]] = []
+            discarded: list[str] = []
 
             for draft_model in all_draft_models:
                 if draft_model.status == DraftStatus.DISCARDED.value:
@@ -141,8 +141,7 @@ async def _scan_for_runbooks_impl(
                 if draft_model.status == "draft" and getattr(
                     draft_model, "knowledge_item_id", None
                 ):
-                    draft_model.status = DraftStatus.DISCARDED.value
-                    discarded.append((draft_model.id, draft_model.conversion_id))
+                    discarded.append(draft_model.id)
                     logger.info(
                         f"Removed duplicate draft {draft_model.id} "
                         f"(already has knowledge_item_id)"
@@ -160,8 +159,7 @@ async def _scan_for_runbooks_impl(
                     and item_id_from_runbook_id(draft_model.runbook_id)
                     in ingested_item_ids
                 ):
-                    draft_model.status = DraftStatus.DISCARDED.value
-                    discarded.append((draft_model.id, draft_model.conversion_id))
+                    discarded.append(draft_model.id)
                     logger.info(
                         f"Discarded phantom draft {draft_model.id} "
                         f"(runbook '{draft_model.runbook_id}' already "
@@ -174,7 +172,7 @@ async def _scan_for_runbooks_impl(
                 ):
                     # A legacy half-state row: verify_draft commits VERIFIED
                     # only after successful ingestion, and the two deleters
-                    # (delete_document, fm-reset-kb) discard a draft before
+                    # (delete_document, fm-reset-kb) retire a draft before
                     # deleting its item (#2369), so this is an older row, or
                     # one whose item another path deleted (the key's SET
                     # NULL; the schema guard is #2385). Warn loudly rather
@@ -195,8 +193,13 @@ async def _scan_for_runbooks_impl(
             # as the explicit discard paths: a held unique slot on
             # conversion_jobs.live_case_id with no live draft behind it
             # would block that case's regeneration forever.
+            #
+            # A draft verified while this waited for its job is left alone.
             if discarded:
-                await release_drained_case_keys(session, discarded)
+                still = ConversionDraftModel.status == DraftStatus.DRAFT.value
+                await discard_drafts(
+                    session, and_(ConversionDraftModel.id.in_(discarded), still)
+                )
 
             await session.commit()
 

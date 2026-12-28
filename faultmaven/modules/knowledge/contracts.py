@@ -44,8 +44,8 @@ class IKnowledgeService(Protocol):
     async def admitted_generations(
         self, document_ids: Sequence[str]
     ) -> "Dict[str, str]":
-        """Of ``document_ids``, each whose row is complete and published,
-        mapped to the ``vector_generation`` that row carries.
+        """Of ``document_ids``, each whose row is complete, published and not
+        marked as being deleted, mapped to the ``vector_generation`` that row carries.
 
         The one KB retrieval admission check (#2397), in ONE query: a chunk is
         served only when its parent is in the answer and the chunk carries its
@@ -59,17 +59,20 @@ class IKnowledgeService(Protocol):
         """
         ...
 
-    async def delete_document(self, document_id: str) -> Dict[str, Any]:
+    async def delete_document(
+        self, document_id: str, requested_by: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Remove a document: hard-delete an authored one, unpublish a built-in.
 
-        Returns ``{"success": True, "document_id", "action"}`` (action
-        ``"deleted"`` or ``"unpublished"``) once the row change has committed:
-        from then on no chunk of the document is retrievable through a KB door,
-        because no door admits a chunk whose row is gone or unpublished. Its
-        vectors are removed afterwards, best effort (an authored document's
-        only); what is left is never served. Returns
+        Returns ``{"success": True, "document_id", "action"}`` once the row change
+        has committed: from then on no chunk of the document is retrievable
+        through a KB door, because no door admits a chunk whose row is gone,
+        unpublished or marked as being deleted. The action is ``"deleted"``,
+        ``"unpublished"``, or ``"will_finish"``: the document is marked, and this
+        call could not confirm that the delete ended (#3566). Returns
         ``{"success": False, "error"}`` when the document is absent or no row
-        could be changed. An excerpt a case's prompt already carries stays
+        could be changed. ``requested_by`` is the account that asked, for the
+        deletion records. An excerpt a case's prompt already carries stays
         there until that case's next KB fetch.
         """
         ...

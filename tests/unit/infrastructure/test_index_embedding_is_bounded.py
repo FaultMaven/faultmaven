@@ -299,6 +299,7 @@ async def test_boot_repair_is_bounded_too_so_a_hang_cannot_crashloop_the_pod(
         created_at="2026-01-01T00:00:00Z",
         updated_at="2026-01-01T00:00:00Z",
         vector_generation="1f" * 16,
+        deleting_since=None,
     )
     result = MagicMock()
     result.scalar_one_or_none = MagicMock(return_value=row)

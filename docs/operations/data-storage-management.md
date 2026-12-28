@@ -295,8 +295,9 @@ Add runbooks through the paths that keep the invariant below: a new KB pack for 
 
 Delete it via the API or the Dashboard. Once the delete answers, no knowledge base
 search, investigation or runbook dedup serves it: every one reads a chunk only
-while its row is complete and published. An authored runbook has no file to
-remove: its row is deleted and its vectors are removed after it, best effort. A
+while its row is complete, published and not marked as being deleted. An authored
+runbook has no file to remove: its vectors, the drafts it was published from and
+its row are deleted ([the order](./case-deletion.md#the-delete-of-an-authored-document-3566)). A
 built-in is **unpublished**: its row is kept and flagged, and the next bootstrap's
 reconcile removes its vectors. To retire a built-in for good, remove it from the
 pack (the bootstrap then prunes the row).

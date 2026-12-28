@@ -331,8 +331,8 @@ async def bootstrap_kb(
     ) = await _reconcile_vectors(knowledge_service, db_session_factory)
 
     # The authored half of the same drift (#1982): an authored chunk whose row
-    # is gone (a vector delete that failed, or a best-effort one after #2397)
-    # is never served, but stays until this sweep removes it. Report-only
+    # is gone (a failed ingest, or a write that raced a delete) is never served,
+    # but stays until this sweep removes it. Report-only
     # unless an operator arms it; deleted only where the row read is proven
     # unfiltered by RLS, per enterprise stamp, behind the reference-set check
     # and the cap — see kb_orphan_sweep.
@@ -814,7 +814,9 @@ async def _read_rows(
     item_ids: Optional[List[str]] = None,
 ) -> List[Any]:
     """``(item_id, is_published, ingest_complete, vector_generation)`` of every
-    row, or of ``item_ids``. ``item_ids`` filters the rows read, not the query:
+    row not marked as being deleted, or of ``item_ids``. A marked row is authored,
+    and its delete clears its vectors (#3566).
+    ``item_ids`` filters the rows read, not the query:
     an ``IN`` of every candidate would bind one parameter per id, and
     PostgreSQL through asyncpg refuses more than 32,767."""
     from faultmaven.infrastructure.persistence.models import KnowledgeItemModel
@@ -824,7 +826,7 @@ async def _read_rows(
         KnowledgeItemModel.is_published,
         KnowledgeItemModel.ingest_complete,
         KnowledgeItemModel.vector_generation,
-    )
+    ).where(KnowledgeItemModel.deleting_since.is_(None))
     async with db_session_factory() as session:
         rows = (await session.execute(query)).all()
     wanted = None if item_ids is None else set(item_ids)

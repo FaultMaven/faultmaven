@@ -159,15 +159,16 @@ class CommitOutcomeUnknown(Exception):
     constraint) says it rolled back, and that is not this. Errs toward unknown:
     a client-side error raised before the COMMIT reached the server is this
     too. Raised by ``PostgreSQLHybridCaseRepository``'s ``save`` and
-    ``mark_deleting`` around their ``db.commit()``; SQLite answers its COMMIT
-    in-process, so its repository
-    has no such case.
+    ``mark_deleting`` around their ``db.commit()``, and by the mark of a document
+    delete on PostgreSQL; SQLite answers its COMMIT in-process, so it has no such
+    case.
 
     Found by type on the ``__cause__`` chain, like ``DatabaseTimeout``, which a
     COMMIT timeout is also wrapped in by ``get_db_session``. The turn route
     answers it 500 ``TURN_OUTCOME_UNKNOWN``; ``InvestigationService
     .commit_turn`` passes it through as itself. The case delete answers the
-    mark's 500 ``CASE_DELETE_OUTCOME_UNKNOWN`` (#3566).
+    mark's 500 ``CASE_DELETE_OUTCOME_UNKNOWN``, and the document delete
+    ``KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`` (#3566).
     """
 
 
