@@ -2,7 +2,7 @@
 
 ## Overview
 
-The environment variables that configure logging, tracing and metrics, with an example for each environment. The full list of settings is in [Environment Variables](../../development/environment-variables.md).
+The environment variables that configure logging, tracing and metrics, with an example for each environment. Other settings are described in [Environment Variables](../../development/environment-variables.md).
 
 ## Table of Contents
 
