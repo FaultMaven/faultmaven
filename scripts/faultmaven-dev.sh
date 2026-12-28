@@ -458,7 +458,7 @@ health_check() {
         print_success "Listening (owned by PID $pid)"
     else
         print_error "Process running but not listening on port $port"
-        ((failed++))
+        failed=$((failed + 1))
         echo ""
         echo "This usually means:"
         echo "  • Port conflict during startup"
@@ -477,7 +477,7 @@ health_check() {
         print_success "OK (HTTP 200)"
     else
         print_error "FAILED"
-        ((failed++))
+        failed=$((failed + 1))
     fi
 
     # Check docs endpoint
@@ -486,7 +486,7 @@ health_check() {
         print_success "OK (HTTP 200)"
     else
         print_error "FAILED"
-        ((failed++))
+        failed=$((failed + 1))
     fi
 
     # Check OpenAPI endpoint
@@ -495,7 +495,7 @@ health_check() {
         print_success "OK (HTTP 200)"
     else
         print_error "FAILED"
-        ((failed++))
+        failed=$((failed + 1))
     fi
 
     echo ""
