@@ -12,13 +12,11 @@ whether a deployment is one lock contention away from an outage, and it is the
 number the fail-open/fail-closed trade would have to be re-argued from if it
 ever is.
 
-``kind`` is the failing exception's class name — the same half of a
-:class:`~faultmaven.config.revocation_storage.StorageFault` that
-``GET /admin/config/status`` already publishes, and for the same reason: it
-names the failure family (``OperationalError``, ``ConnectionError``,
-``TimeoutError``) without the driver's message, which for SQLAlchemy carries
-the full statement and its bound parameters. Cardinality is bounded by the
-drivers' exception vocabulary, which is small and fixed.
+``kind`` is the family of ``auth_service.STORE_READ_FAILURES`` the failing
+exception was caught as, the most specific one: a driver's own subclass
+(``OperationalError``, ``BusyLoadingError``) counts under its family. The class
+itself is in the log line beside it. Never the driver's message, which for
+SQLAlchemy carries the full statement and its bound parameters.
 
 Deliberately NOT labelled by user, token or route: this is a storage-health
 signal, and the request identity is in the log line beside it.
@@ -43,16 +41,24 @@ logger = logging.getLogger(__name__)
 #: Seconds between watermark counts.
 WATERMARK_REFRESH_INTERVAL_SECONDS = 300
 
+#: The class names of ``auth_service.STORE_READ_FAILURES``, which imports this
+#: module; ``test_metric_vocabularies_2749.py`` ties the two.
+REVOCATION_FAILURE_FAMILIES = (
+    "OSError",
+    "TimeoutError",
+    "SQLAlchemyError",
+    "RedisError",
+    "CorruptRevocationEntry",
+)
+
 #: Authenticated requests refused because the revocation store could not answer.
 revocation_state_unknown_total = Counter(
     "faultmaven_auth_revocation_state_unknown_total",
     "Requests refused because the token revocation store could not be read, "
     "so whether the presented credential was revoked is unknown. Labelled by "
-    "the failing exception's class name.",
+    "the failing exception's family.",
     ["kind"],
-    lazy_labels="kind is the failing exception's class name, and a subclass of a "
-    "caught family arrives under its own; read as any non-zero sample, which a "
-    "series born at 1 already shows",
+    label_values={"kind": REVOCATION_FAILURE_FAMILIES},
 )
 
 #: Live per-user revocation watermarks in the deployment's store.

@@ -120,12 +120,40 @@ Read as rates, never the numerator alone:
   ``faultmaven_schema_validation_total`` like any other (fm#1753).
 """
 
-from faultmaven.infrastructure.shims.metrics import Counter
+from faultmaven.infrastructure.shims.metrics import OTHER, Counter
 
-# Open-ended labels (#1787). Every counter here moves on every structured body
-# or tool call, so a first event lost to a series born at 1 is noise.
-_LAZY_TOOL = "tool is a registered tool's name, which the deployment's config decides"
-_LAZY_SCHEMA = "schema is the validated model's class name; a per-body series"
+#: Every tool ``_create_investigation_tools`` can register, and ``unknown`` for a
+#: name the call did not offer. A tuple because core may not import the agent
+#: module; ``test_metric_vocabularies_2749.py`` ties it to the tool classes.
+TOOL_NAMES = (
+    "case_evidence_search",
+    "deep_analysis",
+    "find_entity",
+    "kb_qa",
+    "list_top_entities",
+    "reclassify_evidence",
+    "search_file",
+    "vectorize_file",
+    "web_search",
+    "unknown",
+)
+
+#: The engine's structured responses. A tuple because ``schemas`` imports this
+#: module through ``confidence_repair``; tied to them by the same test.
+RESPONSE_SCHEMAS = (
+    "InquiryResponse",
+    "InvestigationResponse_Diagnosis",
+    "InvestigationResponse_General",
+    "InvestigationResponse_Mitigation",
+    "InvestigationResponse_Treatment",
+    "TerminalResponse",
+)
+
+
+def response_schema_label(name: str) -> str:
+    """*name* when it is an engine response schema, else ``other``."""
+    return name if name in RESPONSE_SCHEMAS else OTHER
+
 
 # Pinned by tests for the same reason as SCHEMA_VALIDATION_OUTCOMES below.
 # ``execution_error`` covers both a tool that returned success=False and a
@@ -140,7 +168,7 @@ tool_call_attempts_total = Counter(
     "| unknown_tool). Well-formed-invocation rate = (ok + execution_error) / "
     "total.",
     ["tool", "outcome"],
-    lazy_labels=_LAZY_TOOL,
+    label_values={"tool": TOOL_NAMES, "outcome": TOOL_CALL_OUTCOMES},
 )
 
 # The label vocabulary, pinned by tests: a call site that spells an outcome
@@ -169,11 +197,25 @@ schema_validation_total = Counter(
     "validation still validates clean (a filler string_dropped lost nothing; "
     "a value lost to a cut can be absent_defaulted).",
     ["schema", "outcome"],
-    lazy_labels=_LAZY_SCHEMA,
+    label_values={"schema": RESPONSE_SCHEMAS, "outcome": SCHEMA_VALIDATION_OUTCOMES},
 )
 
 # Pinned by tests, for the same reason as the tuple above.
 SCHEMA_FIELD_REPAIR_ACTIONS = ("rescaled", "coerced", "dropped", "pruned", "defaulted")
+
+#: The nested models whose validators report a repair, and the fields they
+#: report; tied to ``schemas`` and the document triage by the same test.
+REPAIRED_SCHEMAS = (
+    "EvidenceConclusion", "EvidenceToAdd", "HypothesisEvidenceLinkToAdd",
+    "HypothesisToAdd", "HypothesisUpdate", "MilestoneUpdates",
+    "NodeEvidenceLinkToAdd", "RootCauseConclusionUpdate", "TriageResult",
+    "WorkingConclusionUpdate",
+)  # fmt: skip
+REPAIRED_FIELDS = (
+    "accepted_fix_reported_in", "confidence", "likelihood",
+    "mitigation_disposition", "relief", "root_cause_likelihood",
+    "stance_confidence",
+)  # fmt: skip
 
 schema_field_repairs_total = Counter(
     "faultmaven_schema_field_repairs_total",
@@ -184,7 +226,12 @@ schema_field_repairs_total = Counter(
     "coerced | dropped | pruned | defaulted). Link confidences are counted at "
     "ingest.",
     ["schema", "field", "action"],
-    lazy_labels=_LAZY_SCHEMA,
+    label_values={
+        "schema": REPAIRED_SCHEMAS,
+        "field": REPAIRED_FIELDS,
+        "action": SCHEMA_FIELD_REPAIR_ACTIONS,
+    },
+    sparse="a per-body series, so a first event lost to one born at 1 is noise",
 )
 
 # Pinned by tests, for the same reason as SCHEMA_VALIDATION_OUTCOMES.
@@ -203,5 +250,5 @@ schema_state_updates_repairs_total = Counter(
     "non_object_dropped | absent_defaulted). string_dropped and "
     "non_object_dropped are lost state: the body still validates clean.",
     ["schema", "repair"],
-    lazy_labels=_LAZY_SCHEMA,
+    label_values={"schema": RESPONSE_SCHEMAS, "repair": STATE_UPDATES_REPAIRS},
 )

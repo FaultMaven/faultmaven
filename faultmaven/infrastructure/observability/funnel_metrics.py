@@ -79,8 +79,19 @@ _CASES_HELP = (
     "Online cases by workflow state; closure_reason sub-classifies CLOSED "
     f"({' / '.join(_CLOSED_REASONS)})."
 )
+#: The two quantile gauges' label values.
+_QUANTILE_LABELS = {
+    "to_state": _EFFORT_TO_STATES,
+    "quantile": [label for label, _ in _QUANTILES],
+}
 cases_gauge = Gauge(
-    "faultmaven_cases", _CASES_HELP, labelnames=["state", "closure_reason"]
+    "faultmaven_cases",
+    _CASES_HELP,
+    labelnames=["state", "closure_reason"],
+    label_values={
+        "state": (*_OPEN_OR_RESOLVED, "closed"),
+        "closure_reason": ("none", *_CLOSED_REASONS),
+    },
 )
 
 resolution_turns_quantile_7d = Gauge(
@@ -90,6 +101,7 @@ resolution_turns_quantile_7d = Gauge(
     "investigation) closed in the trailing 7 days (closed_at); NaN when none. "
     "Effort, not wall-clock.",
     labelnames=["to_state", "quantile"],
+    label_values=_QUANTILE_LABELS,
 )
 
 duration_seconds_quantile_7d = Gauge(
@@ -99,6 +111,7 @@ duration_seconds_quantile_7d = Gauge(
     f"(every terminal outcome except {ClosureReason.INQUIRY_ONLY}) closed in the "
     "trailing 7 days (closed_at); NaN when none.",
     labelnames=["to_state", "quantile"],
+    label_values=_QUANTILE_LABELS,
 )
 
 

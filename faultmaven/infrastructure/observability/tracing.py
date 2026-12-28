@@ -34,9 +34,36 @@ from contextlib import contextmanager
 from typing import Any, Callable, Dict
 
 from faultmaven.infrastructure.base_client import BaseExternalClient
-from faultmaven.infrastructure.shims.metrics import Counter, Gauge, Histogram, is_real
+from faultmaven.infrastructure.shims.metrics import (
+    OTHER,
+    Counter,
+    Histogram,
+    LiveValues,
+    is_real,
+)
 from faultmaven.models.interfaces import ITracer
 from faultmaven.utils.exception_name import exception_log_name
+
+# The traced names, split by the collectors that carry them: an ``api_`` name's
+# endpoint, and every other name. ``trace`` registers its name when it
+# decorates, and a module that opens ``OpikTracer.trace`` with a fixed name
+# registers it through ``register_trace_names`` (#2749).
+_ENDPOINTS = LiveValues()
+_FUNCTION_NAMES = LiveValues()
+
+
+def _endpoint(name: str) -> str:
+    return name.replace("api_", "")
+
+
+def register_trace_names(*names: str) -> None:
+    """Declare *names* as label values of the traced-function collectors."""
+    for name in names:
+        if name.startswith("api_"):
+            _ENDPOINTS.add(_endpoint(name))
+        else:
+            _FUNCTION_NAMES.add(name)
+
 
 # Prometheus metrics, through the metrics shim: no-ops with ENABLE_METRICS off
 # (#2748).
@@ -44,8 +71,12 @@ REQUEST_COUNTER = Counter(
     "faultmaven_requests_total",
     "Total number of requests",
     ["endpoint", "method", "status"],
-    lazy_labels="endpoint is the traced function's name, an open set; "
-    "per-request; bounded by #2749.",
+    label_values={
+        "endpoint": _ENDPOINTS,
+        "method": ("POST",),
+        "status": ("success", "error"),
+    },
+    sparse="a per-request series, so a first event lost to one born at 1 is noise",
 )
 
 # Request duration histogram
@@ -53,24 +84,7 @@ REQUEST_DURATION = Histogram(
     "faultmaven_request_duration_seconds",
     "Request duration in seconds",
     ["endpoint", "method"],
-)
-
-# Active sessions gauge
-ACTIVE_SESSIONS = Gauge("faultmaven_active_sessions", "Number of active sessions")
-
-# LLM request metrics
-LLM_REQUEST_COUNTER = Counter(
-    "faultmaven_llm_requests_total",
-    "Total number of LLM requests",
-    ["provider", "model", "status"],
-    lazy_labels="provider and model are parsed from the traced function's name; "
-    "bounded by #2749.",
-)
-
-LLM_REQUEST_DURATION = Histogram(
-    "faultmaven_llm_request_duration_seconds",
-    "LLM request duration in seconds",
-    ["provider", "model"],
+    label_values={"endpoint": _ENDPOINTS, "method": ("POST",)},
 )
 
 # Generic function metrics
@@ -78,6 +92,10 @@ GENERIC_FUNCTION_DURATION = Histogram(
     "faultmaven_function_duration_seconds",
     "Generic function duration in seconds",
     ["function_name", "status"],
+    label_values={
+        "function_name": _FUNCTION_NAMES,
+        "status": ("success", "error"),
+    },
 )
 
 
@@ -256,7 +274,8 @@ class OpikTracer(BaseExternalClient, ITracer):
         Record fallback metrics when Opik is unavailable
 
         Args:
-            operation: Operation name
+            operation: Operation name; one no code registered (built at run
+                time) is recorded as ``other``
             start_time: Operation start time
             status: Operation status (success/error)
         """
@@ -266,7 +285,8 @@ class OpikTracer(BaseExternalClient, ITracer):
         # A no-op with ENABLE_METRICS off.
         try:
             GENERIC_FUNCTION_DURATION.labels(
-                function_name=operation, status=status
+                function_name=operation if operation in _FUNCTION_NAMES else OTHER,
+                status=status,
             ).observe(duration)
         except Exception as e:
             self.logger.warning(
@@ -290,6 +310,8 @@ def trace(name: str, settings=None):
     Returns:
         Decorated function
     """
+
+    register_trace_names(name)
 
     def decorator(func: Callable) -> Callable:
         if asyncio.iscoroutinefunction(func):
@@ -335,28 +357,9 @@ def _record_metrics(function_name: str, duration: float, status: str):
     """
     try:
         # Determine metric type based on function name
-        if function_name.startswith("llm_"):
-            # LLM metrics
-            provider = (
-                function_name.split("_")[1] if "_" in function_name else "unknown"
-            )
-            model = (
-                function_name.split("_")[2]
-                if len(function_name.split("_")) > 2
-                else "unknown"
-            )
-
-            LLM_REQUEST_COUNTER.labels(
-                provider=provider, model=model, status=status
-            ).inc()
-
-            LLM_REQUEST_DURATION.labels(provider=provider, model=model).observe(
-                duration
-            )
-
-        elif function_name.startswith("api_"):
+        if function_name.startswith("api_"):
             # API metrics
-            endpoint = function_name.replace("api_", "")
+            endpoint = _endpoint(function_name)
             method = "POST"  # Default, could be extracted from function name
 
             REQUEST_COUNTER.labels(

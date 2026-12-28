@@ -284,9 +284,6 @@ class TestLabelCardinality:
         )
         from faultmaven.infrastructure.shims import metrics as metrics_module
         from faultmaven.infrastructure.shims.metrics import (
-            active_sessions,
-            case_operations,
-            knowledge_queries,
             llm_latency,
             llm_requests,
             request_counter,

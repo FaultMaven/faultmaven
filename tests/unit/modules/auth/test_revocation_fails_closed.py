@@ -690,7 +690,7 @@ class TestTheRefusalIsCounted:
             with pytest.raises(RevocationStateUnknownError):
                 await service.verify_token_with_revocation_check(token)
 
-        counter.labels.assert_called_once_with(kind="OperationalError")
+        counter.labels.assert_called_once_with(kind="SQLAlchemyError")
         counter.labels.return_value.inc.assert_called_once_with()
 
     async def test_a_readable_store_increments_nothing(self):

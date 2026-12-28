@@ -22,9 +22,10 @@ Adding a metric here:
 - Counters are no-ops unless ``ENABLE_METRICS=true`` and
   ``prometheus_client`` is installed — see ``shims/metrics.py`` for
   the graceful-degradation policy.
-- A labelled counter declares its children: ``label_values`` (every
-  child exists from import, at 0, so ``increase()`` sees the first
-  event) or ``lazy_labels`` (why a label is open-ended) (#1787).
+- A labelled collector declares each label's closed set
+  (``label_values``), and a value outside it fails the test that passes
+  it (#2745). A counter's children exist from import, at 0, so
+  ``increase()`` sees the first event (#1787).
 """
 
 from typing import get_args
@@ -56,6 +57,12 @@ from faultmaven.modules.case.contracts import (
 # (``cause_state._resolve_chat_provider_name``,
 # ``terminal_transitions._resolve_resolution_provider``).
 _PROVIDERS = (*(p.value for p in LLMProvider), "unknown")
+
+
+def provider_label(name: str) -> str:
+    """*name* when it is an ``LLMProvider`` value, else ``unknown``."""
+    return name if name in _PROVIDERS else "unknown"
+
 
 # INV-01 outcome telemetry. The ratio
 # ``gate1_statement_composed_total / engine_owned_affordance_served_total
@@ -950,6 +957,7 @@ prompt_uncut_tokens = Histogram(
     "budget.",
     labelnames=["turn_band"],
     buckets=UNCUT_TOKEN_BUCKETS,
+    label_values={"turn_band": TURN_BANDS},
 )
 
 

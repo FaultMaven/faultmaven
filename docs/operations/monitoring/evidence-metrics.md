@@ -3,8 +3,8 @@
 **Status:** Active. Metric definitions landed per the M2 monitoring scaffolding (plan file deleted 2026-04-19 after landing).
 
 Covers the Prometheus metrics and Grafana/Prometheus alert rules for the
-evidence-handling failure surface: content-hash deduplication, orphan-file
-cleanup, and async turn-retry recovery.
+evidence-handling failure surface: content-hash deduplication and orphan-file
+cleanup.
 
 Alert rules live **outside this repository** — in the Grafana / Prometheus
 config maintained by the infrastructure team. This document is the canonical
@@ -28,15 +28,10 @@ Names follow the `faultmaven_` prefix convention shared with
 | `faultmaven_chat_data_offer_events_total` | counter | `event` | `core/investigation/chat_data.py`, chat-data intent path | **Live** — `event` is `offered` (an offer of output blocks, one per message), `state_requested` (a message reported the state of the user's system with no data, and its output was asked for), `block_unmatched` (a block the model named was not found in the message and was dropped), `block_user_prose` (a block the model named is the user speaking to the assistant around a quote, and was dropped; #2718), `saved` (the user saved the blocks as data) (#1930) |
 | `faultmaven_preprocessing_uncertain_classification_total` | counter | `outcome` | `PreprocessingService.classify_and_extract` | **Live** — one per classification that ends uncertain (`classification_failed`), counted before per-case dedup, so a re-sent duplicate counts again. `outcome` is `clarification` (an extractor would run, so the user is offered type choices) or `passthrough` (none would: under `MIN_EXTRACTION_LINES`, or a shape-valid page capture; passed to the model as `unstructured_text` with no question) (#2355) |
 | `faultmaven_preprocessing_unparsed_shape_total` | counter | `extractor` | `PreprocessingService` (`_keep_unparsed_content`, after each Tier 1 worker) | **Live** — one per extraction whose extractor reported that it could not parse the shape it was given, so the content was kept as uploaded in place of the extractor's fragment (#2791). `extractor` is the extractor class. A rising series names a shape worth a parser |
-| `faultmaven_evidence_turn_async_retry_enqueued_total` | counter | `reason` | Turn retry path (async-turn-retry plan, deferred) | Scaffolded only; no emit sites (async retry plan deferred 2026-04-19) |
-| `faultmaven_evidence_turn_async_retry_outcome_total` | counter | `outcome` | Turn retry path (async-turn-retry plan, deferred) | Scaffolded only; no emit sites |
-| `faultmaven_evidence_turn_async_retry_latency_seconds` | histogram | — | Turn retry path (async-turn-retry plan, deferred) | Scaffolded only; no emit sites |
 
 **Label values:**
 
 - `mark_linked_failures_total{outcome}`: `returned_false | raised | timed_out` — `mark_linked` reports failure by RETURNING False rather than raising, so both arms are counted; the returning arm is the commoner one. `timed_out` is a call cut off by `MARK_LINKED_TIMEOUT_SECONDS`: it runs after the turn's commit, which the turn's 2xx waits on, so a hanging storage backend is bounded rather than allowed to hold the response (#1882).
-- `async_retry_enqueued_total{reason}`: `timeout | 5xx | rate_limit | network_error | other`
-- `async_retry_outcome_total{outcome}`: `success | failure | timeout | superseded | cancelled`
 
 ## Alert rules
 
@@ -109,27 +104,6 @@ would justify retrying the call (#1232 direction 3, deliberately not taken).
       errors on the mark_linked write.
 ```
 
-### `evidence_turn_terminal_failure`
-
-**Fires when:** any turn retry exhausts max attempts and lands in the
-`failed` terminal state. Needs on-call review — a user-visible failure.
-
-```promql
-- alert: evidence_turn_terminal_failure
-  expr: increase(faultmaven_evidence_turn_async_retry_outcome_total{outcome="failure"}[5m]) > 0
-  for: 1m
-  labels:
-    severity: critical
-    team: platform
-  annotations:
-    summary: "Turn retry terminally failed — {{ $value }} in the last 5 minutes"
-    description: |
-      A turn-retry job exceeded its max-attempts budget. The user saw a
-      user-actionable error. Investigate the LLM-provider status and the
-      retry backoff schedule.
-    runbook_url: "https://docs.faultmaven.internal/runbooks/async-turn-retry"
-```
-
 ### `evidence_dedup_rate_unexpected` (optional, tunable)
 
 **Fires when:** dedup hit rate deviates materially from the modeled baseline
@@ -163,16 +137,12 @@ Not yet built. Suggested panels for a future Grafana dashboard:
 
 1. **Dedup hit rate** — `rate(faultmaven_evidence_dedup_hits_total[5m])`
 2. **Orphan file backlog** — `faultmaven_evidence_orphan_files_found_total - faultmaven_evidence_orphan_files_deleted_total` (gauge-style running delta)
-3. **Turn retry latency** — `histogram_quantile(0.95, faultmaven_evidence_turn_async_retry_latency_seconds)`
-4. **Retry outcome breakdown** — stacked bar of `async_retry_outcome_total` by `outcome` label
 
 ## Testing
 
 Metric registration is exercised by
 [`tests/unit/infrastructure/observability/test_evidence_metrics.py`](../../../tests/unit/infrastructure/observability/test_evidence_metrics.py).
-Emission is covered for `evidence_dedup_hits_total`; the rest will be
-covered by the M1 (orphan cleanup) and async-turn-retry test suites as those
-plans implement their emission sites.
+Emission is covered for `evidence_dedup_hits_total`.
 
 Alert rules cannot be tested from this repository — they live in the infra
 repo. When you change a rule here, file a linked PR there.

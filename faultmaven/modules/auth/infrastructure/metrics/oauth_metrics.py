@@ -80,13 +80,18 @@ oauth_token_exchange_duration = Histogram(
     "Duration of OAuth token exchange operations",
     ["grant_type", "status"],
     buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
+    label_values={
+        "grant_type": ("authorization_code",),
+        "status": ("success", "error"),
+    },
 )
 
 oauth_token_exchange_errors = Counter(
     "oauth_token_exchange_errors_total",
     "Total number of OAuth token exchange errors",
     ["grant_type", "error_code"],
-    # The fixed literals ``OAuthService`` passes to ``record_token_exchange``.
+    # The fixed literals ``OAuthService`` passes to ``record_token_exchange``,
+    # tied to its calls by ``test_oauth_metric_vocabularies_2749.py``.
     label_values={
         "grant_type": ("authorization_code",),
         "error_code": (
@@ -96,6 +101,7 @@ oauth_token_exchange_errors = Counter(
             "REDIRECT_URI_MISMATCH",
             "PKCE_VERIFICATION_FAILED",
             "CLIENT_MISMATCH",
+            "ENTERPRISE_UNAVAILABLE",
         ),
     },
 )
@@ -206,6 +212,8 @@ class OAuthMetricsRecorder:
         if isinstance(allowed_clients, str):
             raise TypeError("allowed_clients must be a collection of ids, not a str")
         self._allowed_clients = frozenset(allowed_clients)
+        #: Whether the collectors record. A report, not a gate: every method
+        #: reaches ``.labels()``, so a value is checked with metrics off too.
         self.enabled = is_real(oauth_authorization_requests)
         if not self.enabled:
             logger.debug("OAuth metrics recorder initialized in no-op mode")
@@ -229,9 +237,6 @@ class OAuthMetricsRecorder:
             success: Whether request succeeded
             error_code: Error code if request failed
         """
-        if not self.enabled:
-            return
-
         try:
             client_id = self.client_label(client_id)
             status = "success" if success else "error"
@@ -263,15 +268,12 @@ class OAuthMetricsRecorder:
         """Record OAuth token exchange operation.
 
         Args:
-            grant_type: OAuth grant type (authorization_code, refresh_token)
+            grant_type: OAuth grant type (authorization_code)
             client_id: OAuth client ID
             duration_seconds: Operation duration in seconds
             success: Whether exchange succeeded
             error_code: Error code if exchange failed
         """
-        if not self.enabled:
-            return
-
         try:
             status = "success" if success else "error"
 
@@ -307,9 +309,6 @@ class OAuthMetricsRecorder:
             success: Whether refresh succeeded
             error_code: Error code if refresh failed
         """
-        if not self.enabled:
-            return
-
         try:
             client_id = self.client_label(client_id)
             status = "success" if success else "error"
@@ -331,9 +330,6 @@ class OAuthMetricsRecorder:
         Args:
             token_type: Type of token revoked (access_token, refresh_token)
         """
-        if not self.enabled:
-            return
-
         try:
             oauth_tokens_revoked.labels(token_type=token_type).inc()
         except Exception as e:
@@ -347,9 +343,6 @@ class OAuthMetricsRecorder:
         Args:
             client_id: OAuth client ID
         """
-        if not self.enabled:
-            return
-
         try:
             oauth_pkce_verification_failures.labels(
                 client_id=self.client_label(client_id)
@@ -365,9 +358,6 @@ class OAuthMetricsRecorder:
         Args:
             client_id: OAuth client ID
         """
-        if not self.enabled:
-            return
-
         try:
             oauth_code_replay_attempts.labels(
                 client_id=self.client_label(client_id)
@@ -383,9 +373,6 @@ class OAuthMetricsRecorder:
         The attempted id is never a label: it is request input, so each distinct
         value would be a new series (#2735). The series is ``unknown``.
         """
-        if not self.enabled:
-            return
-
         try:
             oauth_invalid_client_attempts.labels(
                 attempted_client_id=_UNKNOWN_CLIENT
@@ -401,9 +388,6 @@ class OAuthMetricsRecorder:
         Args:
             client_id: OAuth client ID
         """
-        if not self.enabled:
-            return
-
         try:
             oauth_redirect_uri_mismatches.labels(
                 client_id=self.client_label(client_id)
@@ -419,9 +403,6 @@ class OAuthMetricsRecorder:
         Args:
             client_id: OAuth client ID
         """
-        if not self.enabled:
-            return
-
         try:
             oauth_codes_expired.labels(client_id=self.client_label(client_id)).inc()
         except Exception as e:
