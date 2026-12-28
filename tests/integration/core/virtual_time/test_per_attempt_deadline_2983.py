@@ -441,7 +441,6 @@ def test_an_operator_override_for_local_reaches_its_client():
         chat_model="qwen3-32b",
         local_url="http://localhost:8000/v1",
         local_tool_calling=None,
-        max_retries=1,
         request_timeout=int(BASE),
         provider_timeout_overrides={"local": 10},
     )

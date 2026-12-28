@@ -66,7 +66,6 @@ PRESETS: Dict[str, PresetDefinition] = {
         defaults={
             # Server
             "ENVIRONMENT": "development",
-            "DEBUG": "true",
             "HOST": "127.0.0.1",
             "PORT": "8000",
             "RELOAD": "true",
@@ -109,7 +108,6 @@ PRESETS: Dict[str, PresetDefinition] = {
         defaults={
             # Server
             "ENVIRONMENT": "production",
-            "DEBUG": "false",
             "HOST": "0.0.0.0",
             "PORT": "8000",
             "RELOAD": "false",
@@ -146,7 +144,6 @@ PRESETS: Dict[str, PresetDefinition] = {
         defaults={
             # Server
             "ENVIRONMENT": "production",
-            "DEBUG": "false",
             "HOST": "0.0.0.0",
             "PORT": "8000",
             "RELOAD": "false",
@@ -474,7 +471,7 @@ def detect_zero_config_preset() -> Optional[str]:
     # providers exist, and what configures each" is asked of the provider
     # registry — a hand-kept list here named five of the nine and sent a
     # Gemini/OpenRouter/HuggingFace/local-only deployment to 127.0.0.1:8000
-    # with DEBUG on and protection off (#1984). Imported at call time because
+    # with protection off (#1984). Imported at call time because
     # the registry pulls in every provider adapter, and this runs before
     # settings exist (the same lazy shape as the other config -> infrastructure
     # reads).
@@ -504,7 +501,7 @@ def detect_zero_config_preset() -> Optional[str]:
     # A deployed environment must not be silently reclassified as a dev box.
     #
     # The preset this would auto-apply is ``local``, and it carries
-    # ``DEBUG=true``, ``SANITIZE_PII=false``, ``PROTECTION_ENABLED=false`` and
+    # ``SANITIZE_PII=false``, ``PROTECTION_ENABLED=false`` and
     # ``LOG_LEVEL=DEBUG`` — a posture that is acceptable on a genuine
     # development machine and nowhere else. Naming only ``production`` here made
     # the gate an enumeration of one: ``ENVIRONMENT=staging`` on an

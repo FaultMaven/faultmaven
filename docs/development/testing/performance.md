@@ -72,8 +72,7 @@ megabytes do not move with machine throughput.
 
 `tests/performance/` measures logging and context-variable overhead, and —
 since #1579 — the timings that used to sit in unit and integration tests
-as raw wall clock: sanitizer throughput, the cost of the tracing and
-redaction shims when they are off, vocabulary and timestamp extraction, and
+as raw wall clock: sanitizer throughput, vocabulary and timestamp extraction, and
 extraction beside a hostile 64 KB line against the Tier-1 timeout. The
 thing to know about it is **where it runs**:
 
@@ -101,7 +100,7 @@ which pin the deadline rule.
 checks the per-PR step, which records its rows as the
 `wallclock-rows-performance` artifact for a re-anchor
 (`tests/wallclock/collect.py`). The directory
-carries its own `tests/performance/budgets.py` — 28 rows on the same
+carries its own `tests/performance/budgets.py` — 27 rows on the same
 two-number shape: 21 anchored by #1557 2-3x above 29 measured runs
 (median utilisation 0.29% before, 30.7% after), and 7 moved in by #1579,
 anchored the same way above 20 — and the shared machinery both suites use

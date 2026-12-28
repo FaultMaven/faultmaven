@@ -186,13 +186,7 @@ For CI/CD pipelines, use environment variables or dynamic generation:
   run: pytest tests/
 ```
 
-Or use dynamic generation (no secrets needed):
-```yaml
-- name: Run tests with dynamic keys
-  run: |
-    export GENERATE_TEST_KEYS=true
-    pytest tests/
-```
+Tests that generate their keys at runtime (above) need no secrets.
 
 ---
 

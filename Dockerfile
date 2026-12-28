@@ -93,8 +93,6 @@ RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" \
        python -c "import tiktoken; tiktoken.get_encoding('cl100k_base'); print('offline tiktoken load OK')"
 USER root
 
-# Note: spaCy model no longer needed - PII protection uses K8s Presidio microservice
-
 # Copy application code and project metadata, owned by the runtime user at copy
 # time. Using COPY --chown (instead of a later `chown -R /app`) avoids an
 # overlay copy-up that would duplicate everything under /app into an extra layer.

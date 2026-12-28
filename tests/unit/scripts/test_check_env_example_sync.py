@@ -6,11 +6,13 @@ These tests cover the parser, normalize(), the in-sync invariant on the real
 files, and that drift / unknown vars are actually caught.
 """
 
+import ast
 import enum
 import importlib.util
 from pathlib import Path
 
 import pytest
+from pydantic_settings import BaseSettings
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "scripts" / "check_env_example_sync.py"
@@ -99,3 +101,83 @@ def test_the_chat_block_shows_every_spec_default(mod, tmp_path):
         f"the CHAT model block does not show {shown[0].split()[0]}'s spec default "
         f"{shown[0].split(' ', 1)[1]!r} as '{shown[0]}'"
     ]
+
+
+def test_the_documents_name_only_settings(mod):
+    """The committed documents pass, with the two excepted files still needing it."""
+    errors, names_seen = mod.check_documents()
+    assert errors == [], errors
+    assert names_seen > 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "```bash\nLOG_LEVEL=INFO\nexport DEAD_SETTING=1\n```\n",
+        "> ```env\n> DEAD_SETTING=1\n> ```\n",
+        "```yaml\nenvironment:\n  DEAD_SETTING: 1\n```\n",
+        "| Variable | Default |\n|---|---|\n| `LOG_LEVEL` | x |\n| `DEAD_SETTING` | 1 |\n",
+    ],
+    ids=["sample", "quoted-sample", "yaml", "table"],
+)
+def test_a_dead_setting_in_a_document_fails(mod, tmp_path, text):
+    (tmp_path / "page.md").write_text(text)
+    errors, _ = mod.check_documents(tmp_path, excepted=())
+    assert len(errors) == 1 and "DEAD_SETTING is not a setting" in errors[0], errors
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "`DEAD_SETTING=1` in prose\n",
+        "| Status | Meaning |\n|---|---|\n| `DEAD_SETTING` | x |\n",
+        "| Setting | Why |\n|---|---|\n| `LOG_LEVEL` | not `DEAD_SETTING` |\n",
+    ],
+    ids=["prose", "other-table", "second-column"],
+)
+def test_other_text_is_not_checked(mod, tmp_path, text):
+    (tmp_path / "page.md").write_text(text)
+    assert mod.check_documents(tmp_path, excepted=())[0] == []
+
+
+def test_an_exception_that_is_no_longer_needed_fails(mod, tmp_path):
+    page = tmp_path / "page.md"
+    page.write_text("```bash\nDEAD_SETTING=1\n```\n")
+    assert mod.check_documents(tmp_path, excepted=("page.md",))[0] == []
+    page.write_text("```bash\nLOG_LEVEL=INFO\n```\n")
+    errors, _ = mod.check_documents(tmp_path, excepted=("page.md",))
+    assert len(errors) == 1 and "EXCEPTED_DOCUMENTS" in errors[0], errors
+
+
+def test_a_field_nothing_reads_fails(mod, monkeypatch, shipped_data_defaults):
+    """Beside it, the committed fields pass, the role fields read by a built
+    name (``classifier_model``) among them."""
+    assert mod.unread_fields() == []
+
+    class PlantedSettings(BaseSettings):
+        planted_unread_knob: int = 1  # named nowhere else
+        allowed_mime_types: list = []  # another class's own attribute
+        request_timeout: int = 1  # read
+
+    monkeypatch.setattr(
+        mod.settings_module, "PlantedSettings", PlantedSettings, raising=False
+    )
+    assert mod.unread_fields() == [
+        "PlantedSettings.planted_unread_knob",
+        "PlantedSettings.allowed_mime_types",
+    ]
+    assert mod.main() == 1
+
+
+def test_a_validator_does_not_read_its_field(mod):
+    names: set = set()
+    validator = ast.parse('@field_validator("knob")\ndef check(cls, v): ...')
+    mod._collect_reads(validator, True, names, set())
+    assert "knob" not in names
+
+
+def test_main_fails_on_a_document_problem(mod, monkeypatch, shipped_data_defaults):
+    monkeypatch.setattr(mod, "unread_fields", lambda: [])  # its own test above
+    assert mod.main() == 0
+    monkeypatch.setattr(mod, "check_documents", lambda: (["page.md:1: dead"], 1))
+    assert mod.main() == 1

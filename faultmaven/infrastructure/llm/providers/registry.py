@@ -253,7 +253,6 @@ PROVIDER_SCHEMA = {
         "required_vars": ("LOCAL_LLM_URL",),
         "default_base_url": "http://localhost:5000",
         "provider_class": LocalProvider,
-        "max_retries": 1,
         "confidence_score": 0.6,
     },
     "gemini": {
@@ -568,7 +567,6 @@ class ProviderRegistry:
         # The client's timeout is the one resolver's ``T``, the deadline each
         # routed attempt on this provider runs under too (#2983).
         timeout = provider_timeout(provider_name, self.settings)
-        max_retries = schema.get("max_retries", llm_settings.max_retries)
 
         self.logger.debug(
             f"Provider '{provider_name}': models={models}, "
@@ -580,7 +578,6 @@ class ProviderRegistry:
             api_key=api_key,
             base_url=base_url,
             models=models,
-            max_retries=max_retries,
             timeout=timeout,
             confidence_score=schema["confidence_score"],
             thinking_mode=thinking_mode,

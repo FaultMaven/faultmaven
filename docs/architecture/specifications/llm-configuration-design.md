@@ -117,9 +117,7 @@ Settings that are safe and meaningful to change at runtime without infrastructur
 | **Feature Toggles** | `ENABLE_WEB_SEARCH`, `TAVILY_API_KEY` | 2 |
 | **Operational Tuning** | `LOG_LEVEL`, `MAX_UPLOAD_SIZE_MB` | 2 |
 | **Observability** | `OPIK_ENABLED`, `OPIK_TRACK_DISABLE` (SDK-owned), `OPIK_PROJECT_NAME`, `OPIK_USE_LOCAL`, `OPIK_LOCAL_URL`, `OPIK_API_KEY` | 6 |
-| **LLM Behavior** | `LLM_REQUEST_TIMEOUT`, `LLM_MAX_RETRIES`, `LLM_MAX_TOKENS` | 3 |
-
-**Total: ~28 settings**
+| **LLM Behavior** | `LLM_REQUEST_TIMEOUT` | 1 |
 
 ### Stored rows
 
@@ -132,7 +130,7 @@ Settings that require infrastructure changes or have security implications if ch
 | Category | Settings | Why |
 |----------|----------|-----|
 | **IAM** | `AUTH_MODE`, `JWT_SECRET_KEY`, `JWT_PRIVATE_KEY_PATH`, `JWT_PUBLIC_KEY_PATH`, OAuth settings | Determines deployment mode itself. Changing at runtime is dangerous. |
-| **Storage Backends** | `DATABASE_URL`, `DB_BACKEND`, `REDIS_URL`, `CACHE_BACKEND`, `CHROMADB_URL`, `VECTOR_BACKEND`, `STORAGE_BACKEND` | Requires actual infrastructure (PostgreSQL, Redis, S3) to be running. |
+| **Storage Backends** | `DATABASE_URL`, `REDIS_URL`, `CHROMADB_URL`, `VECTOR_STORAGE_TYPE`, `STORAGE_BACKEND` | Requires actual infrastructure (PostgreSQL, Redis, S3) to be running. |
 | **Network/Security** | `CORS_ALLOW_ORIGINS`, `CORS_ALLOW_CREDENTIALS` | Security-critical. Wrong CORS config could expose the API. |
 | **PII** | `SANITIZE_PII` | Enabling/disabling mid-session could leak previously-protected data. Requires deliberate restart. |
 | **Provider Base URLs** | `OPENAI_API_BASE`, `ANTHROPIC_API_BASE`, etc. | Rarely changed. Incorrect values break providers silently. |

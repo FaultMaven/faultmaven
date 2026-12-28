@@ -87,7 +87,7 @@ if git diff --cached --name-only --diff-filter=ACM \
     done
     if [ -n "$SYNC_PY" ]; then
         if ! "$SYNC_PY" "$REPO_ROOT/scripts/check_env_example_sync.py"; then
-            echo -e "${YELLOW}✗ .env.example is out of sync with settings.py — commit aborted${NC}"
+            echo -e "${YELLOW}✗ .env.example or a document is out of sync with settings.py — commit aborted${NC}"
             exit 1
         fi
     else
