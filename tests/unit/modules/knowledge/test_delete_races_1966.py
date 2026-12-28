@@ -9,9 +9,8 @@ disk with the production PRAGMAs (WAL, busy_timeout), or a fresh PostgreSQL
 database — because an in-memory engine shares one connection and would let
 every interleaving through.
 
-The writer that loses such a race writes vectors under a row that is gone or
-unpublished. No writer deletes them in-process any more (#2397): no KB door
-admits a chunk whose row is not complete and published, so the outcome each
+The repair that loses such a race writes vectors under a row that is gone or
+unpublished, and does not delete them (#2397): no KB door admits a chunk whose row is not complete and published, so the outcome each
 test pins is that the document is not admitted
 (``KnowledgeService.admitted_generations``, the real query), whatever the
 store holds. The delete's hold (row change issued, not committed) is widened by
@@ -50,6 +49,7 @@ from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repo
 )
 from faultmaven.modules.knowledge.taxonomy import KnowledgeScope
 from faultmaven.utils.runbook_id import item_id_from_runbook_id
+from tests.deletion_records import RecordsInMemory
 
 pytestmark = [pytest.mark.unit]
 
@@ -160,6 +160,8 @@ async def _world(engine, dialect):
     svc._tracer = MagicMock()
     svc._share_repo = None
     svc._trace_eraser = None
+    svc._deletion_records = RecordsInMemory()
+    svc._has_vector_store = True
     svc._sanitizer = MagicMock()
 
     async def _same(text):
@@ -215,7 +217,7 @@ async def _world(engine, dialect):
 
 
 class _HeldDelete:
-    """``delete_document`` stopped at its commit: the row change is issued,
+    """An unpublish stopped at its commit: the row change is issued,
     holding the row (PostgreSQL) or the writer lock (SQLite), but nothing is
     committed until ``release``."""
 
@@ -288,22 +290,20 @@ async def test_a_delete_during_the_repair_embed_leaves_nothing_admitted(
     assert removed["success"] is True
     assert race.store.parents[item_id] == 3  # left in the store, never served
     assert not await race.admitted(item_id)
-    # The authored delete's own best-effort vector delete ran before the
-    # repair's late write; nothing deleted vectors after it.
-    expected = [item_id] if scope == KnowledgeScope.PERSONAL else []
+    # The authored delete's own vector deletes ran before the repair's late
+    # write; nothing deleted vectors after it.
+    expected = [item_id] * 2 if scope == KnowledgeScope.PERSONAL else []
     assert race.store.deleted == expected
     row = await race.row(item_id)
     assert row is None if scope == KnowledgeScope.PERSONAL else not row.is_published
 
 
-@pytest.mark.parametrize(("item_id", "scope"), ARMS)
-async def test_a_repair_during_the_delete_hold_leaves_nothing_admitted(
-    race, item_id, scope
-):
-    """The other order: the delete holds its row change while a repair embeds
+async def test_a_repair_during_the_delete_hold_leaves_nothing_admitted(race):
+    """The other order: the unpublish holds its row change while a repair embeds
     and writes. Whichever order they finish in, once the delete commits the
     document is not admitted, and the repair never deleted a vector."""
-    await race.seed(item_id, scope)
+    item_id = BUILTIN_ID
+    await race.seed(item_id, KnowledgeScope.GLOBAL)
     async with _HeldDelete(race.svc, item_id) as held:
         repairing = asyncio.create_task(race.svc.reindex_missing_vectors([item_id]))
         await asyncio.sleep(0.2)
@@ -311,7 +311,7 @@ async def test_a_repair_during_the_delete_hold_leaves_nothing_admitted(
 
     assert (await held.task)["success"] is True
     assert not await race.admitted(item_id)
-    assert race.store.deleted == ([item_id] if scope == KnowledgeScope.PERSONAL else [])
+    assert race.store.deleted == []
 
 
 # ---------------------------------------------------------------------------
@@ -347,26 +347,24 @@ async def test_an_edit_racing_an_unpublish_neither_reverts_it_nor_serves_it(race
 # ---------------------------------------------------------------------------
 
 
-async def test_the_unpublish_does_not_revert_an_edit_committed_after_its_read(race):
-    """The built-in arm reads the row, then writes. A full-row write from that
-    read reverted any edit committed in between; the targeted
-    ``UPDATE ... SET is_published = false`` keeps it."""
+async def test_the_unpublish_does_not_revert_an_edit_committed_before_its_write(race):
+    """A full-row write from an earlier read reverted an edit committed in
+    between; the targeted ``UPDATE ... SET is_published = false`` keeps it."""
     await race.seed(BUILTIN_ID, KnowledgeScope.GLOBAL)
-    real_get = DatabaseKnowledgeItemRepository.get_by_id
+    real_update = DatabaseKnowledgeItemRepository.update_fields
     edited = {"done": False}
 
-    async def get_then_someone_edits(repo, item_id):
-        item = await real_get(repo, item_id)
+    async def update_after_someone_edits(repo, item_id, fields, **how):
         if not edited["done"]:
             edited["done"] = True
             async with race.factory() as other:
                 await DatabaseKnowledgeItemRepository(other).update_fields(
                     item_id, {"content": "# edited meanwhile\nbody"}
                 )
-        return item
+        return await real_update(repo, item_id, fields, **how)
 
     with patch.object(
-        DatabaseKnowledgeItemRepository, "get_by_id", get_then_someone_edits
+        DatabaseKnowledgeItemRepository, "update_fields", update_after_someone_edits
     ):
         result = await race.svc.delete_document(BUILTIN_ID)
 

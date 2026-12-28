@@ -116,6 +116,7 @@ def _row_from(state):
     row.content = state["content"]
     row.tags = list(state["tags"])
     row.is_published = state["is_published"]
+    row.deleting_since = None
     row.item_type = MagicMock(value="runbook")
     row.source_url = None
     row.scope = MagicMock(value="global")
@@ -170,6 +171,7 @@ def _service(state, *, commit_raises=None, commit_lands=True):
 
     repo = MagicMock()
     repo.get_by_id = AsyncMock(side_effect=lambda _id: _row_from(state))
+    repo.rollback = AsyncMock()
     # The admission check's query, over the modelled row: complete is implied
     # (an update refuses an incomplete row before it starts).
     repo.admitted_generations = AsyncMock(
@@ -449,10 +451,8 @@ async def test_a_concurrent_unpublish_is_not_resurrected_by_the_commit():
 
 @pytest.mark.asyncio
 async def test_a_row_deleted_mid_update_leaves_no_admitted_vector():
-    """Deleted while we embedded. The update reports not-found and makes no
-    vector delete of its own (#2397): the chunks it wrote sit under an id with
-    no row, which no KB door admits; only the authored-orphan sweep, once an
-    operator arms it, removes them."""
+    """Deleted while we embedded. The update reports not-found and deletes the
+    chunks it wrote, by their generation: no row will ever carry it (#3566)."""
     state = _state()
     service, repo, calls = _service(state)
 
@@ -468,8 +468,7 @@ async def test_a_row_deleted_mid_update_leaves_no_admitted_vector():
         admitted = await service.admitted_generations(["doc-1"])
 
     assert result is None, "a document deleted mid-update must report not-found"
-    # The update's own add, and nothing after it.
-    assert _kinds(calls) == ["vector_add"], _kinds(calls)
+    assert _kinds(calls) == ["vector_add", "generation_delete"], _kinds(calls)
     assert admitted == {}
 
 

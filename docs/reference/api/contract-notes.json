@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.3.0",
+  "contractVersion": "19.4.0",
   "entries": [
+    {
+      "body": "For a document that is not a shipped runbook, as 19.3.0 for a case:\n* 202, with no body: the document is marked as being deleted. It is gone already, or\n  the server finishes the delete later; no read or search returns it meanwhile.\n* 503, with `Retry-After`: the record a delete starts with could not be stored.\n  Nothing was cleared.\n* 500 with that code: whether it was marked is not known. A retry is safe.\n* The delete also removes the drafts the document was published from, which it kept,\n  and it fails, where it answered 204, when its search index cannot be cleared.\n* `finishing_count` is how many of `deleted_count` the server may still finish.\n\nMINOR because the one client that deletes documents, the dashboard, survives it: it\ntakes any 2xx as deleted and reads no body.",
+      "level": "MINOR",
+      "title": "`DELETE /knowledge/documents/{document_id}` answers 202, 503 `KNOWLEDGE_DELETE_UNAVAILABLE` and 500 `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`, and the bulk delete's answer gains `finishing_count` (#3566).",
+      "version": "19.4.0"
+    },
     {
       "body": "A case delete now marks its case, so what 19.1.0 says of a marked case applies.\n* 202, with no body: the case is marked, and the request could not confirm that the\n  delete ended. The case is gone already (404), or the server finishes the delete\n  later; until then it is in no list or search, takes no write, and reads\n  `deleting: true`. A delete confirmed in the request still answers 204.\n* 500 `CASE_DELETE_OUTCOME_UNKNOWN`, with no `Retry-After`: the database did not\n  answer when the case was being marked. A retry is safe.\n* 503 `CASE_DELETE_UNAVAILABLE` is also sent when the record a delete starts with\n  could not be stored. Nothing was cleared.\n* Before a 409 `CASE_WORK_IN_PROGRESS` or that 503 the case is read again: if\n  another delete ended meanwhile the answer is 204, and if it marked the case, 202.\n* The 403 and the 409 `DUPLICATE_REQUEST` it already answered are declared.\n\nMINOR because the one client that deletes a case, the extension, survives it: it\ntakes any 2xx as deleted and reads no body, and by then the case has left every\nlist. It shows the new 500 as it shows any failed delete.",
       "level": "MINOR",

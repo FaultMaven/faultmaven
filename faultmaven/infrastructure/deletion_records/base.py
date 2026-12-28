@@ -1,5 +1,6 @@
 """The record of a delete, one shape in every store, and the port that writes it."""
 
+import asyncio
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from typing import Annotated, Dict, List, Literal, NamedTuple, Optional, Protocol, Set
@@ -94,6 +95,30 @@ class IDeletionRecords(ABC):
         or never have been marked: the mark in the database decides. A
         ``completed`` does not leave a subject out, as the commit after it can
         fail. Raises when the store cannot be read to the end."""
+
+
+#: How long a delete waits for one of its records. ``completed`` holds the row's
+#: transaction open meanwhile, and the application's database role ends an idle
+#: one at 60 seconds.
+RECORD_WRITE_SECONDS = 30
+
+
+async def write_record(
+    records: Optional[IDeletionRecords],
+    record: DeletionRecord,
+    session: Optional[AsyncSession] = None,
+) -> None:
+    """Write one record within ``RECORD_WRITE_SECONDS``."""
+    if records is None:
+        raise DeletionRecordsError("No store for deletion records was composed")
+    bound = asyncio.timeout(RECORD_WRITE_SECONDS)
+    try:
+        async with bound:
+            await records.write(record, session=session)
+    except TimeoutError:
+        if not bound.expired():  # the database's own
+            raise
+        raise DeletionRecordsError("A record was not confirmed") from None
 
 
 #: ``later``: work on the subject is in flight, or another delete of it runs.

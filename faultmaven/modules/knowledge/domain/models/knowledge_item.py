@@ -155,6 +155,8 @@ class KnowledgeItem:
     ingest_complete: bool = True
     # Minted for every new item; see ``mint_vector_generation``.
     vector_generation: str = field(default_factory=mint_vector_generation)
+    # Set once a delete has marked the row; see ``KnowledgeItemModel.deleting_since``.
+    deleting_since: Optional[datetime] = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     metadata: Optional[Dict[str, Any]] = None

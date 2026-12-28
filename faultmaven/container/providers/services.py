@@ -533,6 +533,7 @@ def create_knowledge_service(
     # would only surface as missing team visibility at retrieval time.
     *,
     share_repository: Any | None = None,
+    deletion_records: Any | None = None,
 ) -> Any:
     """Create knowledge service for knowledge base operations.
 
@@ -572,6 +573,9 @@ def create_knowledge_service(
         share_repository=share_repository,
         # A deleted document's conversion traces (#2575).
         trace_eraser=llm_trace_eraser(settings),
+        deletion_records=deletion_records,
+        # As for the case vectors: only ``SKIP_SERVICE_CHECKS`` builds none.
+        vector_store_configured=not settings.server.skip_service_checks,
     )
 
 
@@ -1730,6 +1734,7 @@ def register_services(container: BaseDIContainer) -> None:
         redis_client,
         settings,
         share_repository=share_repository,
+        deletion_records=container.get_service("deletion_records"),
     )
     container._register_service("knowledge_service", knowledge_service)
 

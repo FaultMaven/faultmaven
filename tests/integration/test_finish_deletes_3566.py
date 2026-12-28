@@ -25,6 +25,7 @@ from faultmaven.config.tenant_context import (
     set_current_enterprise_id,
 )
 from faultmaven.infrastructure.concurrency.inflight import CaseDeleteGate, hold_case
+from faultmaven.infrastructure.deletion_records import base
 from faultmaven.infrastructure.deletion_records.database import DatabaseDeletionRecords
 from faultmaven.infrastructure.tasks.finish_deletes import Pass, finish_deletes
 from faultmaven.modules.case.contracts import CaseDeletion
@@ -269,8 +270,8 @@ async def test_a_completed_that_is_not_confirmed_keeps_the_row(
 
     monkeypatch.setattr(here.records, "write", failing)
     if fault == "hangs":
-        assert case_service.RECORD_WRITE_SECONDS == 30
-        monkeypatch.setattr(case_service, "RECORD_WRITE_SECONDS", 0.05)
+        assert base.RECORD_WRITE_SECONDS == 30
+        monkeypatch.setattr(base, "RECORD_WRITE_SECONDS", 0.05)
     with pytest.raises(Exception) as failure:  # noqa: B017
         await here.service.finish_delete(case, here.enterprises[0])
 

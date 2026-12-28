@@ -3,20 +3,15 @@
 Invariant: a document ``delete_document`` reports removed (deleted or
 unpublished) has no chunk retrievable through a KB door — now, and after any
 later restart, reconcile, repair or kb_seed run. Every door admits a chunk only
-when its parent's row is complete and published at query time
-(``KnowledgeService.admitted_generations``), so the delete commits the row
-change first and is done: an unpublish is a SQL-only flip, and an authored
-delete removes its vectors afterwards, best effort. A vector delete that fails
-or times out is not a failed delete (#2063). What it leaves is never served:
-an unpublished built-in's vectors are removed by the next pack-loading
-bootstrap's reconcile, an authored document's only by the authored-orphan
-sweep once an operator arms it.
+when its parent's row is complete, published and not marked as being deleted at
+query time (``KnowledgeService.admitted_generations``). An unpublish is a
+SQL-only flip, and its vectors are removed by the next pack-loading bootstrap's
+reconcile. An authored delete clears its vectors before it marks the row and
+again after (#3566; its order is ``test_document_delete_order_3566.py``'s).
 
 Before #1966 the row was committed first and the vector delete's failure was
 swallowed, with retrieval reading the vector store alone, so a chunk outliving
-its row stayed searchable for good; #1966 then held the row change across the
-vector delete and rolled it back on a failure, which treated a timed-out delete
-as one that never happened (#2063). The reconcile/repair pass also re-embedded
+its row stayed searchable for good. The reconcile/repair pass also re-embedded
 an unpublished built-in at the next boot, undoing the unpublish.
 
 Everything relational here is real (FK-on SQLite, the real repository and the
@@ -73,6 +68,7 @@ from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repo
 from faultmaven.modules.knowledge.taxonomy import KnowledgeScope
 from faultmaven.providers.tenancy.factory import BUILTIN_SINGLE
 from faultmaven.utils.runbook_id import is_builtin_item_id, item_id_from_runbook_id
+from tests.deletion_records import RecordsInMemory
 from tests.unit.bootstrap.test_kb_init import RUNBOOK_MD, _write_pack
 
 pytestmark = [pytest.mark.unit]
@@ -163,12 +159,6 @@ class _Shares:
                 resource_type, resource_id
             )
 
-    async def delete_for_resource(self, resource_type, resource_id):
-        async with self._factory() as session:
-            return await PostgreSQLShareRepository(session).delete_for_resource(
-                resource_type, resource_id
-            )
-
 
 def _item(item_id, *, scope=KnowledgeScope.PERSONAL, owner_id="user-1", published=True):
     return KnowledgeItem(
@@ -237,6 +227,8 @@ async def kb(monkeypatch):
     svc._tracer = MagicMock()
     svc._share_repo = _Shares(factory)
     svc._trace_eraser = None
+    svc._deletion_records = RecordsInMemory()
+    svc._has_vector_store = True
     svc._index_document_in_vector_store = _index
     monkeypatch.setattr(
         index_slot, "encode_in_worker", lambda _t, texts, _g: [[0.1]] * len(texts)
@@ -346,9 +338,7 @@ async def test_t3_an_authored_delete_removes_row_vectors_and_shares(kb):
     assert not await kb.admitted(AUTHORED_ID)
     assert AUTHORED_ID not in kb.store.parents
     assert await kb.shares(AUTHORED_ID) == []
-    # The vector delete runs after the commit, so no transaction (on SQLite
-    # the writer lock) is held across it.
-    assert [parent for parent, _ in kb.store.delete_calls] == [AUTHORED_ID]
+    assert [parent for parent, _ in kb.store.delete_calls] == [AUTHORED_ID] * 2
 
 
 async def test_a_builtin_unpublish_is_a_sql_only_flip(kb):
@@ -366,33 +356,29 @@ async def test_a_builtin_unpublish_is_a_sql_only_flip(kb):
 
 
 # ---------------------------------------------------------------------------
-# T1 / T4: the vector store fails → the delete still completes (#2063)
+# T1 / T4: the vector store fails
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("failure", VECTOR_FAILURES)
-async def test_t1_an_authored_delete_whose_vectors_fail_still_completes(
+async def test_t1_an_authored_delete_whose_vectors_fail_keeps_the_document(
     kb, caplog, failure
 ):
-    """The row change committed before the vector delete, so its failure — a
-    timeout included, which may have applied — is logged and not raised: no
-    door admits the chunks it leaves, and nothing rolls the delete back."""
     await kb.seed(_item(AUTHORED_ID))
     await kb.share_to_team(AUTHORED_ID)
     kb.store.fail_for[AUTHORED_ID] = failure
 
-    with caplog.at_level(logging.WARNING):
-        result = await kb.svc.delete_document(AUTHORED_ID)
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises(RuntimeError, match="Document removal failed"),
+    ):
+        await kb.svc.delete_document(AUTHORED_ID)
 
-    assert result == {"success": True, "document_id": AUTHORED_ID, "action": "deleted"}
-    assert await kb.row(AUTHORED_ID) is None
-    assert not await kb.admitted(AUTHORED_ID)
-    assert not await kb.listed(AUTHORED_ID)
-    assert await kb.shares(AUTHORED_ID) == []
-    assert kb.store.parents[AUTHORED_ID] == 3  # left for the orphan sweep
-    assert [parent for parent, _ in kb.store.delete_calls] == [AUTHORED_ID]
+    assert (await kb.row(AUTHORED_ID)).deleting_since is None
+    assert await kb.admitted(AUTHORED_ID) and await kb.listed(AUTHORED_ID)
+    assert await kb.shares(AUTHORED_ID) != []
     logged = [r.getMessage() for r in caplog.records if AUTHORED_ID in r.getMessage()]
-    assert any("removing its vectors failed" in m for m in logged), logged
+    assert logged
     assert not any(DRIVER_TEXT in m for m in logged)
 
 
@@ -414,32 +400,20 @@ async def test_t4_a_builtin_unpublish_never_reaches_a_failing_store(kb, failure)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("item_id", "make"),
-    [
-        pytest.param(AUTHORED_ID, lambda: _item(AUTHORED_ID), id="t2-authored-delete"),
-        pytest.param(BUILTIN_ID, _builtin, id="t2b-builtin-unpublish"),
-    ],
-)
-async def test_t2_a_write_that_matches_no_row_never_touches_the_vectors(
-    kb, item_id, make
-):
-    """The row vanished between the read and the write (a concurrent delete
-    won; under multi an RLS write policy refusing the session reports the same
-    zero rows). The real repository runs the real statement against a database
-    without the row, so its rowcount is genuinely 0.
+@pytest.mark.parametrize("item_id", [AUTHORED_ID, BUILTIN_ID])
+async def test_t2_a_delete_that_matches_no_row_never_touches_the_vectors(kb, item_id):
+    """No row, or, under multi, one an RLS write policy refuses the session.
 
     ChromaDB is shared across tenants, so a vector delete issued for a row this
     session did not remove would let a tenant destroy platform content (#770).
     The built-in arm used to raise a 500 here instead of reporting it (A2).
     """
     kb.store.parents[item_id] = 3  # someone's chunks, which must survive
-    with patch.object(
-        DatabaseKnowledgeItemRepository, "get_by_id", AsyncMock(return_value=make())
-    ):
-        result = await kb.svc.delete_document(item_id)
+
+    result = await kb.svc.delete_document(item_id)
 
     assert result["success"] is False
+    assert kb.svc._deletion_records.written == []
     assert kb.store.delete_calls == []
     assert kb.store.parents[item_id] == 3
 
@@ -516,23 +490,13 @@ async def test_t10_reindex_missing_vectors_refuses_an_unpublished_row(kb, caplog
 
 
 # ---------------------------------------------------------------------------
-# T6: the commit fails → nothing changed, and no vector was touched
+# T6: an unpublish whose commit fails changed nothing
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("item_id", "make"),
-    [
-        pytest.param(AUTHORED_ID, lambda: _item(AUTHORED_ID), id="authored"),
-        pytest.param(BUILTIN_ID, _builtin, id="builtin"),
-    ],
-)
-async def test_t6_a_failed_commit_changes_nothing_and_touches_no_vector(
-    kb, item_id, make
-):
-    """The vector delete comes after the commit, so a commit that fails leaves
-    the document exactly as it was — no split state for a repair to restore."""
-    await kb.seed(make())
+async def test_t6_a_failed_commit_changes_nothing_and_touches_no_vector(kb):
+    item_id = BUILTIN_ID
+    await kb.seed(_builtin())
 
     commit_failure = OperationalError("COMMIT", {}, Exception("connection reset"))
     with (
@@ -549,41 +513,11 @@ async def test_t6_a_failed_commit_changes_nothing_and_touches_no_vector(
 
 
 # ---------------------------------------------------------------------------
-# T7: the share cleanup fails after the commit → still a successful delete
+# T8: a bulk delete, one document's vectors failing
 # ---------------------------------------------------------------------------
 
 
-async def test_t7_a_share_cleanup_failure_after_the_commit_is_logged_not_raised(
-    kb, caplog
-):
-    await kb.seed(_item(AUTHORED_ID))
-    kb.svc._share_repo = MagicMock()
-    kb.svc._share_repo.delete_for_resource = AsyncMock(
-        side_effect=RuntimeError("share table locked")
-    )
-
-    with caplog.at_level(logging.ERROR):
-        result = await kb.svc.delete_document(AUTHORED_ID)
-
-    assert result["success"] is True and result["action"] == "deleted"
-    assert await kb.row(AUTHORED_ID) is None
-    assert AUTHORED_ID not in kb.store.parents
-    kb.svc._share_repo.delete_for_resource.assert_awaited_once_with(
-        "knowledge_item", AUTHORED_ID
-    )
-    assert any(
-        r.levelname == "ERROR" and AUTHORED_ID in r.getMessage() for r in caplog.records
-    )
-
-
-# ---------------------------------------------------------------------------
-# T8: bulk delete counts a delete whose vectors fail as a delete
-# ---------------------------------------------------------------------------
-
-
-async def test_t8_bulk_delete_counts_a_delete_whose_vectors_fail_as_deleted(kb):
-    """A vector failure after the commit is no failed delete (#2063); what
-    still fails is reported in a constant sentence, with no driver text."""
+async def test_t8_a_bulk_delete_reports_what_failed_in_a_constant_sentence(kb):
     await kb.seed(_item(AUTHORED_ID))
     await kb.seed(_item(OTHER_AUTHORED_ID))
     kb.store.fail_for[AUTHORED_ID] = RuntimeError(DRIVER_TEXT)
@@ -592,33 +526,24 @@ async def test_t8_bulk_delete_counts_a_delete_whose_vectors_fail_as_deleted(kb):
         [AUTHORED_ID, OTHER_AUTHORED_ID, "absent-id"]
     )
 
-    assert result["deleted_count"] == 2
-    assert result["errors"] == ["Document absent-id: delete failed"]
-    for item_id in (AUTHORED_ID, OTHER_AUTHORED_ID):
-        assert await kb.row(item_id) is None
-        assert not await kb.admitted(item_id)
-    assert kb.store.parents[AUTHORED_ID] == 3  # left for the orphan sweep
+    assert (result["deleted_count"], result["finishing_count"]) == (1, 0)
+    assert result["errors"] == [
+        f"Document {failed}: delete failed" for failed in (AUTHORED_ID, "absent-id")
+    ]
+    assert await kb.admitted(AUTHORED_ID)
+    assert await kb.row(OTHER_AUTHORED_ID) is None
     assert OTHER_AUTHORED_ID not in kb.store.parents
 
 
 # ---------------------------------------------------------------------------
-# Item 6: a cancellation is logged, and leaves no admitted chunk without a row
+# Item 6: an unpublish cancelled at its commit
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("item_id", "make"),
-    [
-        pytest.param(AUTHORED_ID, lambda: _item(AUTHORED_ID), id="authored"),
-        pytest.param(BUILTIN_ID, _builtin, id="builtin"),
-    ],
-)
-async def test_a_cancellation_at_the_commit_leaves_the_document_whole(
-    kb, item_id, make
-):
-    """``CancelledError`` is not an ``Exception``. Cancelled at its commit, the
-    delete has touched no vector, so the document is as it was."""
-    await kb.seed(make())
+async def test_a_cancellation_at_the_commit_leaves_the_document_whole(kb):
+    """``CancelledError`` is not an ``Exception``."""
+    item_id = BUILTIN_ID
+    await kb.seed(_builtin())
     with (
         patch.object(
             AsyncSession, "commit", AsyncMock(side_effect=asyncio.CancelledError())
@@ -632,24 +557,6 @@ async def test_a_cancellation_at_the_commit_leaves_the_document_whole(
     assert await kb.admitted(item_id)
     assert kb.store.parents[item_id] == 3
     assert kb.store.delete_calls == []
-
-
-async def test_a_cancellation_during_the_vector_delete_is_logged_after_the_commit(
-    kb, caplog
-):
-    await kb.seed(_item(AUTHORED_ID))
-    kb.store.fail_for[AUTHORED_ID] = asyncio.CancelledError()
-
-    with caplog.at_level(logging.WARNING), pytest.raises(asyncio.CancelledError):
-        await kb.svc.delete_document(AUTHORED_ID)
-
-    assert any(
-        "cancelled" in r.getMessage() and AUTHORED_ID in r.getMessage()
-        for r in caplog.records
-    )
-    # The delete had committed: the document is gone from every door.
-    assert await kb.row(AUTHORED_ID) is None
-    assert not await kb.admitted(AUTHORED_ID)
 
 
 # ---------------------------------------------------------------------------
@@ -800,7 +707,7 @@ async def test_the_next_boot_collects_an_unpublished_builtins_vectors(kb, tmp_pa
 
 
 # ---------------------------------------------------------------------------
-# #2063 at the route: DELETE /knowledge/documents/{id} answers 204
+# At the route: DELETE /knowledge/documents/{id} while its vectors fail
 # ---------------------------------------------------------------------------
 
 
@@ -832,17 +739,19 @@ def _app(service, user):
 
 
 @pytest.mark.parametrize(
-    ("item_id", "make", "roles"),
+    ("item_id", "make", "roles", "status"),
     [
-        pytest.param(AUTHORED_ID, lambda: _item(AUTHORED_ID), ("user",), id="owner"),
-        pytest.param(BUILTIN_ID, _builtin, ("platform_admin",), id="operator"),
+        pytest.param(
+            AUTHORED_ID, lambda: _item(AUTHORED_ID), ("user",), 500, id="owner"
+        ),
+        pytest.param(BUILTIN_ID, _builtin, ("platform_admin",), 204, id="operator"),
     ],
 )
-async def test_the_delete_route_answers_204_when_the_vectors_fail(
-    kb, monkeypatch, item_id, make, roles
+async def test_the_delete_route_when_the_vectors_fail(
+    kb, monkeypatch, item_id, make, roles, status
 ):
-    """#2063: the 503 is gone. A 204 means no chunk of the document is
-    retrievable through a KB door, whatever happened to its vectors."""
+    """A 204 means no chunk of the document is retrievable through a KB door; a
+    500 that the document is still there (#3566)."""
     monkeypatch.setattr(
         global_authoring, "requested_tenant_provider", lambda: BUILTIN_SINGLE
     )
@@ -853,8 +762,8 @@ async def test_the_delete_route_answers_204_when_the_vectors_fail(
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
         answered = await client.delete(f"/knowledge/documents/{item_id}")
 
-    assert answered.status_code == 204, answered.text
-    assert not await kb.admitted(item_id)
-    assert not await kb.listed(item_id)
-    row = await kb.row(item_id)
-    assert row is None if item_id == AUTHORED_ID else row.is_published is False
+    assert answered.status_code == status, answered.text
+    assert DRIVER_TEXT not in answered.text
+    assert await kb.admitted(item_id) is (status == 500)
+    assert await kb.listed(item_id) is (status == 500)
+    assert (await kb.row(item_id)).is_published is (status == 500)

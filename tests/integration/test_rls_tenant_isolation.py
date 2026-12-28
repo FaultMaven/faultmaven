@@ -33,6 +33,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
+from tests.deletion_records import RecordsInMemory
 from tests.utils import seed_enterprises, seed_users
 
 pytestmark = [
@@ -761,8 +762,9 @@ async def test_a_tenant_delete_of_a_platform_row_is_refused_before_the_vectors(
 ):
     """``KnowledgeService.delete_document`` through a tenant-bound session (#1966).
 
-    The RLS write policies make the row change match zero rows, and the service
-    must answer not-removed without calling the shared vector store: a vector
+    The RLS write policies hide the row from the write and from the lock a delete
+    starts with, and the service must answer not-removed without a deletion record
+    or a call to the shared vector store: a vector
     delete for a row this session could not remove would let a tenant destroy
     platform content for everyone (#770). Both arms: the built-in unpublish (an
     ``UPDATE``, which used to raise and answer 500 here, #1966 A2) and a
@@ -809,12 +811,15 @@ async def test_a_tenant_delete_of_a_platform_row_is_refused_before_the_vectors(
     service._tracer = MagicMock()
     service._share_repo = None
     service._trace_eraser = None
+    service._has_vector_store = True
+    service._deletion_records = RecordsInMemory()
 
     try:
         for item_id in (builtin_id, authored_id):
             result = await service.delete_document(item_id)
             assert result["success"] is False, item_id
 
+        assert service._deletion_records.written == []
         service._vector_store.delete_documents_by_parent_id.assert_not_awaited()
         async with su_maker() as session:
             rows = (
@@ -831,6 +836,26 @@ async def test_a_tenant_delete_of_a_platform_row_is_refused_before_the_vectors(
         async with su_maker() as session:
             await session.execute(_KI_DELETE, {"i": authored_id})
             await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.security
+async def test_the_policies_admit_an_update_and_a_delete_of_the_same_items(
+    superuser_engine,
+):
+    """A delete learns that it may remove the row from ``SELECT ... FOR UPDATE``,
+    which row security filters with the ``UPDATE`` policy, before it clears the
+    shared vector store (#3566)."""
+    async with superuser_engine.connect() as conn:
+        found = await conn.execute(
+            text(
+                "SELECT cmd, permissive, roles, qual FROM pg_policies "
+                "WHERE tablename = 'knowledge_items' AND cmd IN ('UPDATE', 'DELETE')"
+            )
+        )
+        policies = found.all()
+    assert sorted(p.cmd for p in policies) == ["DELETE", "UPDATE"]
+    assert policies[0][1:] == policies[1][1:]
 
 
 _CONVERSION_ROWS = (
@@ -930,6 +955,8 @@ async def test_a_document_delete_purges_only_the_traces_its_session_may_read(
     service._share_repo = None
     service._trace_eraser = MagicMock()
     service._trace_eraser.erase_conversion = AsyncMock(return_value=0)
+    service._has_vector_store = True
+    service._deletion_records = RecordsInMemory()
 
     try:
         assert (await service.delete_document(platform_id))["success"] is False

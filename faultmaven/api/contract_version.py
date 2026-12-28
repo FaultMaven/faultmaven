@@ -151,6 +151,27 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.4.0",
+        level="MINOR",
+        title=(
+            "`DELETE /knowledge/documents/{document_id}` answers 202, 503 "
+            "`KNOWLEDGE_DELETE_UNAVAILABLE` and 500 `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`, "
+            "and the bulk delete's answer gains `finishing_count` (#3566)."
+        ),
+        body=r"""For a document that is not a shipped runbook, as 19.3.0 for a case:
+* 202, with no body: the document is marked as being deleted. It is gone already, or
+  the server finishes the delete later; no read or search returns it meanwhile.
+* 503, with `Retry-After`: the record a delete starts with could not be stored.
+  Nothing was cleared.
+* 500 with that code: whether it was marked is not known. A retry is safe.
+* The delete also removes the drafts the document was published from, which it kept,
+  and it fails, where it answered 204, when its search index cannot be cleared.
+* `finishing_count` is how many of `deleted_count` the server may still finish.
+
+MINOR because the one client that deletes documents, the dashboard, survives it: it
+takes any 2xx as deleted and reads no body.""",
+    ),
+    ContractChange(
         version="19.3.0",
         level="MINOR",
         title=(

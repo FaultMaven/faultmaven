@@ -1,7 +1,8 @@
 """Finishes the deletes that stopped after their mark (ADR-022, #3566).
 
-A record names the subjects to ask about; the mark in the database decides. Only
-a case delete sets one (``CaseService.hard_delete_case``).
+A record names the subjects to ask about; the mark in the database decides. A
+case delete sets one (``CaseService.hard_delete_case``), and so does an authored
+document's (``KnowledgeService.delete_document``).
 
 With the records in the deployment's own database (a single tenant), the API
 runs the passes (:func:`start_finishing_deletes`), except under

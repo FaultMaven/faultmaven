@@ -174,7 +174,7 @@ async def _scan_for_runbooks_impl(
                 ):
                     # A legacy half-state row: verify_draft commits VERIFIED
                     # only after successful ingestion, and the two deleters
-                    # (delete_document, fm-reset-kb) discard a draft before
+                    # (delete_document, fm-reset-kb) retire a draft before
                     # deleting its item (#2369), so this is an older row, or
                     # one whose item another path deleted (the key's SET
                     # NULL; the schema guard is #2385). Warn loudly rather

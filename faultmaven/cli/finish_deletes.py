@@ -1,4 +1,5 @@
-"""Finish the case deletes that stopped after their mark, in every enterprise.
+"""Finish the case and document deletes that stopped after their mark, in every
+enterprise.
 
 For a deployment that keeps the records of its deletes in the object store
 (``TENANT_PROVIDER=multi``): the API holds no key that can list them, so this
@@ -31,8 +32,8 @@ from faultmaven.utils.exception_name import exception_log_name
 
 #: argparse's ``description``. A literal: ``python -OO`` strips docstrings.
 _SUMMARY = (
-    "Finish the case deletes that stopped after their mark: one pass over the "
-    "records in the object store (TENANT_PROVIDER=multi)."
+    "Finish the case and document deletes that stopped after their mark: one pass "
+    "over the records in the object store (TENANT_PROVIDER=multi)."
 )
 
 
@@ -82,7 +83,10 @@ async def finish_deletes() -> int:
     try:
         done = await task.finish_deletes(
             container.get_service("deletion_records"),
-            {"case": container.get_case_service()},
+            {
+                "case": container.get_case_service(),
+                "document": container.get_knowledge_service(),
+            },
         )
     except Exception as exc:  # noqa: BLE001 - only the listing raises
         name = exception_log_name(exc)

@@ -68,6 +68,7 @@ from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repo
     DatabaseKnowledgeItemRepository,
     KnowledgeItemRepositoryException,
 )
+from tests.deletion_records import RecordsInMemory
 from tests.runbook_samples import valid_runbook
 from tests.utils import pg_tenant, regex_only_sanitizer, seed_enterprises, seed_users
 
@@ -125,12 +126,6 @@ class _Shares:
             await session.commit()  # share() never commits (#2396)
             return shared
 
-    async def delete_for_resource(self, resource_type, resource_id):
-        async with self._factory() as session:
-            return await PostgreSQLShareRepository(session).delete_for_resource(
-                resource_type, resource_id
-            )
-
 
 #: A commit that never returns until it is cancelled.
 PARK = None
@@ -184,6 +179,7 @@ def _knowledge(factory) -> KnowledgeService:
         db_session_factory=factory,
         share_repository=_Shares(factory),
         trace_eraser=None,
+        deletion_records=RecordsInMemory(),
     )
     service._index_document_in_vector_store = AsyncMock(return_value=3)
     return service

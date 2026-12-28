@@ -7,7 +7,7 @@ teams" allowlist arm from ``list_resource_ids``.
 
 Referential integrity for the polymorphic ``resource_id``/``scope_id`` is
 application-enforced here (no DB FK is possible against multiple target tables).
-Resource-delete cascade is driven by callers via ``delete_for_resource``; shares
+A resource's delete deletes its shares in the row's own transaction; shares
 to a soft-deleted team are already unreachable (``list_all_user_team_ids`` filters
 ``teams.deleted_at``), so ``delete_for_scope`` is hygiene for hard deletes.
 """
@@ -242,16 +242,6 @@ class PostgreSQLShareRepository(IShareRepository):
         )
         rows = (await self.db.execute(stmt)).scalars().all()
         return list(rows)
-
-    async def delete_for_resource(self, resource_type: str, resource_id: str) -> int:
-        """Delete all shares of a resource (resource-delete cascade)."""
-        stmt = delete(ResourceShareModel).where(
-            ResourceShareModel.resource_type == resource_type,
-            ResourceShareModel.resource_id == resource_id,
-        )
-        result = await self.db.execute(stmt)
-        await self.db.commit()
-        return result.rowcount or 0
 
     async def delete_for_scope(self, scope_type: str, scope_id: str) -> int:
         """Delete all shares to a scope (team/org-delete cascade)."""

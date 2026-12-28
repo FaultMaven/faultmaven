@@ -42,6 +42,11 @@ class DocumentNotFoundError(KnowledgeException):
         )
 
 
+class DocumentDeleteUnavailable(Exception):
+    """The record a document delete starts with was not confirmed: nothing was
+    cleared (#3566)."""
+
+
 class DocumentIngestionError(KnowledgeException):
     """Raised when document ingestion fails.
 

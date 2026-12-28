@@ -1,18 +1,19 @@
-"""Retiring drafts: discarding the drafts a deleted runbook leaves, and
-releasing a case job's live-conversion claim once its last live draft goes.
+"""Retiring drafts: deleting or discarding the drafts a deleted runbook leaves,
+and releasing a case job's live-conversion claim once its last live draft goes.
 
 A published draft keeps its row, ``verified`` and naming its knowledge item
 through ``conversion_drafts.knowledge_item_id``. That key is ``ON DELETE SET
-NULL``, so a draft is discarded BEFORE its item's ``DELETE`` runs: afterwards
+NULL``, so a draft is retired BEFORE its item's ``DELETE`` runs: afterwards
 no draft names the item, and a verified draft naming nothing would stay listed
-(#2369). Both deleters do so: ``KnowledgeService.delete_document`` and
-``fm-reset-kb``, which then deletes exactly the items locked here. Each helper
+(#2369). ``KnowledgeService.delete_document`` deletes it, text included, with
+its conversion once nothing else uses that (#3566); ``fm-reset-kb`` discards it,
+its text kept, and then deletes exactly the items locked here. Each helper
 writes in the caller's session and commits nothing, so the caller's rollback
 undoes it with the rest of its transaction."""
 
-from typing import Iterable, List, Tuple
+from typing import Dict, Iterable, List, Tuple
 
-from sqlalchemy import func, select, true, update
+from sqlalchemy import and_, delete, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.infrastructure.persistence.models import (
@@ -21,6 +22,10 @@ from faultmaven.infrastructure.persistence.models import (
     KnowledgeItemModel,
 )
 from faultmaven.modules.knowledge.domain.models.conversion import DraftStatus
+from faultmaven.modules.knowledge.domain.services.conversion_service.case_erasure import (
+    LOCK_JOBS,
+    delete_conversions,
+)
 
 
 async def release_live_case_key_if_drained(
@@ -98,13 +103,39 @@ async def release_case_keys_without_a_live_draft(session: AsyncSession) -> int:
     return result.rowcount
 
 
-async def discard_drafts_naming_item(session: AsyncSession, item_id: str) -> List[str]:
-    """Discard the drafts naming ``item_id``, ahead of its ``DELETE``
-    (``KnowledgeService.delete_document``); return their ids."""
-    _, discarded, _ = await _discard_drafts_naming(
-        session, KnowledgeItemModel.item_id == item_id
+async def delete_drafts_naming_item(
+    session: AsyncSession, item_id: str
+) -> Dict[str, List[str]]:
+    """Delete the drafts naming ``item_id``, whose row the caller has locked and
+    marked, and each of their conversions that nothing else uses, whole; return
+    the ids of the drafts, conversions and source files that went.
+
+    A conversion is still used while another of its drafts is pending, or names
+    an item that is not marked. Read after the jobs are locked, in a statement of
+    its own: of two deletes that share a job, the second sees what the first left."""
+    draft, item = ConversionDraftModel, KnowledgeItemModel
+    naming = draft.knowledge_item_id == item_id
+    named = await session.execute(select(draft.conversion_id).where(naming))
+    jobs = set(named.scalars())
+    await session.execute(LOCK_JOBS, {"ids": sorted(jobs)})
+    deleted = await session.execute(delete(draft).where(naming).returning(draft.id))
+    drafts = list(deleted.scalars())
+    marked = select(item.item_id).where(item.deleting_since.is_not(None))
+    names_another = and_(
+        draft.knowledge_item_id.is_not(None), draft.knowledge_item_id.not_in(marked)
     )
-    return discarded
+    used = await session.execute(
+        select(draft.conversion_id).where(
+            draft.conversion_id.in_(jobs),
+            or_(draft.status == DraftStatus.DRAFT.value, names_another),
+        )
+    )
+    kept = set(used.scalars())
+    ids = await delete_conversions(session, jobs - kept)
+    # A draft already discarded can still name an item, and holds no case's key.
+    await release_drained_case_keys(session, [(item_id, job) for job in kept])
+    del ids["shares"]
+    return {**ids, "drafts": drafts + ids["drafts"]}
 
 
 async def discard_drafts_naming_any_item(

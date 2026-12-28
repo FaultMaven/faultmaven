@@ -51,7 +51,14 @@ from faultmaven.api.v1.auth_dependencies import (
 )
 from faultmaven.api.v1.utils.parsing import parse_comma_separated_tags
 from faultmaven.config.tenant_context import writable_enterprise_id
-from faultmaven.exceptions import AuthorizationError, ValidationException
+from faultmaven.exceptions import (
+    AuthorizationError,
+    CommitOutcomeUnknown,
+    ValidationException,
+)
+from faultmaven.infrastructure.concurrency.inflight import (
+    DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS,
+)
 from faultmaven.infrastructure.concurrency.request_fingerprint import (
     request_fingerprint,
 )
@@ -88,6 +95,7 @@ from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     KnowledgeService,
 )
 from faultmaven.modules.knowledge.exceptions import (
+    DocumentDeleteUnavailable,
     GateFailed,
     GateOutputTooLarge,
     GateRefused,
@@ -1110,9 +1118,43 @@ async def get_document_snippet(
         raise HTTPException(status_code=500, detail="Failed to get document snippet")
 
 
+#: ``x-error-code``s of a document delete (#3566): the record it starts with could
+#: not be stored; and the COMMIT that marks the document was not answered.
+KNOWLEDGE_DELETE_UNAVAILABLE = "KNOWLEDGE_DELETE_UNAVAILABLE"
+KNOWLEDGE_DELETE_OUTCOME_UNKNOWN = "KNOWLEDGE_DELETE_OUTCOME_UNKNOWN"
+
+
+def _labelled(code: str, description: str, **headers: Any) -> Dict[str, Any]:
+    """A declared answer that can carry ``x-error-code: code``."""
+    label = {"schema": {"type": "string", "enum": [code]}}
+    return {"description": description, "headers": {"x-error-code": label, **headers}}
+
+
 @router.delete(
     "/documents/{document_id}",
     status_code=204,
+    responses={
+        202: {
+            "description": "The document is marked as being deleted, and this request "
+            "could not confirm that the delete ended: the document is gone already, or "
+            "the server finishes the delete later. No body. No list, search or read "
+            "returns the document, and an edit of it answers 404."
+        },
+        500: _labelled(
+            KNOWLEDGE_DELETE_OUTCOME_UNKNOWN,
+            f"`{KNOWLEDGE_DELETE_OUTCOME_UNKNOWN}`: the database did not confirm that "
+            "the document was marked as being deleted, so whether it will be deleted is "
+            "not known. Deleting it again is safe. No `Retry-After` is sent. Without an "
+            "`x-error-code`: the delete failed before the mark, and the document stays.",
+        ),
+        503: _labelled(
+            KNOWLEDGE_DELETE_UNAVAILABLE,
+            f"`{KNOWLEDGE_DELETE_UNAVAILABLE}`: the record that a delete starts with "
+            "could not be stored. Nothing was cleared; retry after `Retry-After` "
+            "seconds.",
+            **{"Retry-After": {"schema": {"type": "integer"}}},
+        ),
+    },
     dependencies=[Depends(require_authentication)],
 )
 async def delete_document(
@@ -1129,25 +1171,27 @@ async def delete_document(
     only, per the global-tier policy). A refusal over a document the caller
     cannot even see answers 404 rather than 403 (#867).
 
-    A 204 means no chunk of the document is retrievable through a knowledge
-    base search, investigation retrieval or runbook dedup (#1966, #2397):
-    every one of them serves a chunk only while its document is published,
-    and the delete has committed. Its search-index entries are removed
-    afterwards, best effort; any left behind are never served. An excerpt
-    already in a case's conversation context
+    A shipped runbook is unpublished. Any other document is deleted: its search
+    index entries, the drafts it was published from, text included, the
+    conversions that nothing else uses, its team shares and the document (#3566).
+
+    A 204 or a 202 means no chunk of the document is retrievable through a
+    knowledge base search, investigation retrieval or runbook dedup (#1966,
+    #2397). An excerpt already in a case's conversation context
     stays there until that case next searches the knowledge base.
 
-    Before the document changes, the model-call traces of the conversions its
-    drafts came from are deleted (#2575). When they cannot be deleted (the
-    trace backend is unreachable, or did not initialize) the request answers
-    500 "Failed to delete document" and the document is untouched, so a retry
-    can finish it.
+    First the model-call traces of the conversions its drafts came from are
+    deleted (#2575). When they cannot be deleted (the trace backend is
+    unreachable, or did not initialize) the request answers 500 "Failed to
+    delete document" and the document is untouched. When its index cannot be
+    cleared before the mark, the answer is the same and the document stays, but no
+    search may find it until the delete is retried or the server restarts.
 
     Args:
         document_id: Document identifier
 
     Returns:
-        Deletion confirmation
+        204, or 202 when the server may still finish the delete.
     """
     logger = logging.getLogger(__name__)
 
@@ -1159,9 +1203,13 @@ async def delete_document(
     )
 
     try:
-        result = await knowledge_service.delete_document(document_id)
+        result = await knowledge_service.delete_document(
+            document_id, requested_by=current_user.user_id
+        )
         if not result.get("success"):
             raise HTTPException(status_code=404, detail="Document not found")
+        if result.get("action") == "will_finish":
+            return Response(status_code=202)
 
         logger.info(f"Successfully deleted document {document_id}")
 
@@ -1170,6 +1218,26 @@ async def delete_document(
 
     except HTTPException:
         raise
+    except (DocumentDeleteUnavailable, CommitOutcomeUnknown) as refusal:
+        cause = refusal.__cause__ or refusal
+        logger.error(
+            f"Delete of document {document_id} not confirmed to have started: "
+            f"{exception_log_name(cause)}",
+            exc_info=refusal,
+        )
+        if isinstance(refusal, CommitOutcomeUnknown):
+            code, status, retry = KNOWLEDGE_DELETE_OUTCOME_UNKNOWN, 500, {}
+            said = (
+                "Whether the document will be deleted is not known. It is safe to "
+                "delete it again."
+            )
+        else:
+            code, status = KNOWLEDGE_DELETE_UNAVAILABLE, 503
+            said = "The document could not be deleted just now; try again."
+            retry = {"Retry-After": str(DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS)}
+        raise HTTPException(
+            status, said, headers={"x-error-code": code, **retry}
+        ) from refusal
     except Exception as e:
         logger.error(
             f"Failed to delete document {document_id}: {exception_log_name(e)}",
@@ -1629,7 +1697,10 @@ async def bulk_delete_documents(
     When they cannot be, that document is reported in ``errors`` and left as it
     was; after that, a document whose traces are not yet deleted is reported
     the same way without another call to the trace backend, and one with none
-    left to delete is deleted.
+    left to delete is deleted. Once the record a delete starts with cannot be
+    stored, the rest of the batch is reported in ``errors``, unchanged (#3566).
+    ``finishing_count`` says how many of ``deleted_count`` the server may still
+    finish, as a 202 of ``DELETE /documents/{id}`` does.
     """
     logger = logging.getLogger(__name__)
 
@@ -1645,7 +1716,9 @@ async def bulk_delete_documents(
             document_ids, request, knowledge_service, current_user
         )
 
-        result = await knowledge_service.bulk_delete_documents(permitted_ids)
+        result = await knowledge_service.bulk_delete_documents(
+            permitted_ids, requested_by=current_user.user_id
+        )
         result["errors"] = gate_errors + list(result.get("errors") or [])
         result["total_requested"] = len(document_ids)
 

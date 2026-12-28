@@ -61,7 +61,8 @@ from faultmaven.config.tenant_context import (
     usable_tenant_id,
     writable_enterprise_id,
 )
-from faultmaven.exceptions import ValidationException
+from faultmaven.exceptions import CommitOutcomeUnknown, ValidationException
+from faultmaven.infrastructure.deletion_records.base import IDeletionRecords
 from faultmaven.infrastructure.knowledge.admission import chunk_id, chunk_parent_id
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
     KB_COLLECTION,
@@ -94,8 +95,9 @@ from faultmaven.modules.knowledge.domain.request_receipts import (
     add_receipt,
     read_receipt,
 )
-from faultmaven.modules.knowledge.domain.services.conversion_service.draft_retirement import (
-    discard_drafts_naming_item,
+from faultmaven.modules.knowledge.domain.services.document_deletion import (
+    DeleteBatch,
+    DocumentDeletionMixin,
 )
 from faultmaven.modules.knowledge.domain.services.runbook_gate import (
     SYSTEM_GATE_PRINCIPAL,
@@ -103,11 +105,7 @@ from faultmaven.modules.knowledge.domain.services.runbook_gate import (
     aenforce_runbook_quality,
     aenforce_runbook_security,
 )
-from faultmaven.modules.knowledge.domain.trace_purge import (
-    TRACE_ERASER_NOT_WIRED,
-    TracePurge,
-    conversions_naming_item,
-)
+from faultmaven.modules.knowledge.domain.trace_purge import TRACE_ERASER_NOT_WIRED
 from faultmaven.modules.knowledge.domain.write_scope import (
     metadata_scope_floor,
     require_write_scope,
@@ -116,6 +114,7 @@ from faultmaven.modules.knowledge.draft_content import (
     ensure_draft_content_within_bound,
 )
 from faultmaven.modules.knowledge.exceptions import (
+    DocumentDeleteUnavailable,
     GateUnavailable,
     IngestNotRecorded,
     IngestOutcomeUnknown,
@@ -652,7 +651,7 @@ def _cut_to_query_limit(query: str) -> str:
     return cut
 
 
-class KnowledgeService:
+class KnowledgeService(DocumentDeletionMixin):
     """Knowledge service using interface dependencies"""
 
     def __init__(
@@ -669,6 +668,8 @@ class KnowledgeService:
         db_session_factory: Any,
         share_repository: Optional[Any] = None,
         trace_eraser: Optional[IConversionTraceEraser] = TRACE_ERASER_NOT_WIRED,
+        deletion_records: Optional[IDeletionRecords] = None,
+        vector_store_configured: bool = True,
     ):
         """
         Initialize with interface dependencies for better testability
@@ -693,6 +694,10 @@ class KnowledgeService:
                 published is deleted (#2575). ``None`` where no trace backend is
                 configured, so nothing recorded one. Left out, every delete that
                 needs a purge fails (``TRACE_ERASER_NOT_WIRED``).
+            deletion_records: Where an authored document's delete writes its
+                records (#3566); without it, only a marked one can be deleted.
+            vector_store_configured: ``False`` where the deployment has no vector
+                store. Else a ``vector_store`` of ``None`` fails every such delete.
 
         Raises:
             ValueError: if ``db_session_factory`` is None.
@@ -722,6 +727,8 @@ class KnowledgeService:
         # None (e.g. minimal/test wiring) — team sharing then no-ops.
         self._share_repo = share_repository
         self._trace_eraser = trace_eraser
+        self._deletion_records = deletion_records
+        self._has_vector_store = vector_store_configured
 
         # Enhanced capabilities
         self._llm = llm_provider
@@ -858,7 +865,9 @@ class KnowledgeService:
                     logger.error(f"Search failed: {exception_log_name(e)}")
                 raise
 
-    async def delete_document(self, document_id: str) -> Dict[str, Any]:
+    async def delete_document(
+        self, document_id: str, requested_by: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Remove a published runbook from the inventory (provenance-gated).
 
         Semantics depend on provenance (see ``is_builtin_item_id``):
@@ -869,18 +878,16 @@ class KnowledgeService:
           ``kb_init._reconcile_vectors`` collects an unpublished built-in's
           vectors at the next pack-loading bootstrap. The row is kept because
           the pack would resurrect a hard delete anyway.
-        - **Authored** (UUID / ``kb_<16 hex>``) → **hard delete**: purge the
-          LLM traces of the conversions its drafts came from, drop the
-          ``knowledge_items`` row, discard the drafts that published it (their
-          text kept, their slots freed, #2369), then remove its vectors best
-          effort.
+        - **Authored** (UUID / ``kb_<16 hex>``) → **hard delete**, recorded as
+          asked by ``requested_by``: its LLM traces and vectors, the drafts that
+          published it, text included, and its row (``document_deletion``).
 
         **Invariant (#1966, #2397): a document reported removed has no chunk
         retrievable through a KB door** — the push, ``kb_qa``,
         ``search_documents`` and dedup — now or after any later restart,
         reconcile, repair or kb_seed run, whatever happened to its vectors.
-        Every door admits a chunk only when its parent's row is complete and
-        published at query time, and the row change commits before this
+        Every door admits a chunk only when its parent's row is complete,
+        published and not marked at query time, and that commits before this
         returns success. An excerpt a case's prompt already carries
         (``case.kb_context``) stays there until that case's next KB fetch.
 
@@ -896,62 +903,25 @@ class KnowledgeService:
           A change of the chunks or fields alone (``metadata.pack_digest``,
           #2244) re-ingests only a published, unedited row.
         - A deleted authored document has no row, so nothing re-indexes it
-          (repair works from rows) and no door admits a chunk under its id. A
-          chunk the best-effort delete below left behind, or a repair or
-          update wrote meanwhile, is inert: collected by the authored-orphan
-          sweep where an operator arms it.
+          (repair works from rows) and no door admits a chunk under its id.
 
-        The order:
-
-        0. An authored document's LLM traces (#2575), before any row changes
-           and with no transaction open: :meth:`_erase_conversion_traces`. A
-           trace backend that cannot be reached raises, and the document is
-           untouched. A runbook from a template, a scan or a direct upload
-           made no model call and erases nothing.
-        1. The row change, in one transaction: a ``DELETE``, or a targeted
-           ``UPDATE ... SET is_published = false`` that writes no other column
-           but ``updated_at`` (so it cannot revert a concurrent committed
-           edit). Ahead of a ``DELETE``, in the same transaction, the item row
-           is locked and the drafts naming it are discarded
-           (``discard_drafts_naming_item``, #2369): their key to it is ``ON
-           DELETE SET NULL``, so after the ``DELETE`` none names it, and a
-           verified draft naming nothing would stay listed. The lock waits for
-           a draft another transaction is still linking to the item. Zero rows
-           matched — absent, deleted concurrently, or refused by an RLS write
-           policy (a tenant session against a platform-tier row under multi,
-           #770) — rolls back and reports not-removed WITHOUT touching the
-           vector store. The shared ChromaDB collection holds every tenant's
-           chunks, so a vector delete is only ever issued for a row this
-           session proved it may change.
-        2. Commit. A commit that fails raises (``RuntimeError``) and touches no
-           vector; if it landed regardless, the document is gone and its
-           vectors are unadmitted, never served.
-        3. An authored document's vectors, best effort, after the commit and
-           outside any transaction (so the SQLite writer lock is never held
-           across a ChromaDB call). A failure, a timeout included, is logged
-           with the id and never raised: the chunks it leaves are never
-           served. A cancellation here is logged and re-raised; the delete has
-           committed.
-        4. Team share rows, after the commit and best effort. A share row for
-           a resource with no row grants nothing (visibility is computed from
-           rows), so a failure here is logged and the delete still succeeds.
-           Unpublish keeps the row, so keeps its shares.
-
-        Returns ``{success, document_id, action}`` where action is
-        "unpublished" or "deleted", or ``{success: False, error}`` when the
-        document is absent or no row matched.
+        Returns what ``IKnowledgeService.delete_document`` states. No vector is
+        touched for a row an RLS write policy refuses (a tenant session against a
+        platform-tier row under multi, #770).
 
         Raises:
             ValueError: empty ``document_id``.
-            RuntimeError: any failure up to and including the commit, the
-                trace purge's included.
+            DocumentDeleteUnavailable, CommitOutcomeUnknown: see
+                :meth:`_delete_authored`.
+            RuntimeError: any other failure before the mark, or of an unpublish.
         """
-        return await self._delete_document(document_id, TracePurge(self._trace_eraser))
+        batch = DeleteBatch(self._trace_eraser, requested_by)
+        return await self._delete_document(document_id, batch)
 
     async def _delete_document(
-        self, document_id: str, purge: TracePurge
+        self, document_id: str, batch: DeleteBatch
     ) -> Dict[str, Any]:
-        """:meth:`delete_document`, its trace erases made through ``purge``."""
+        """:meth:`delete_document`, as one of ``batch``."""
         with self._tracer.trace("knowledge_service_delete_document"):
             if not document_id or not document_id.strip():
                 raise ValueError("Document ID cannot be empty")
@@ -962,124 +932,41 @@ class KnowledgeService:
             from faultmaven.utils.runbook_id import is_builtin_item_id
 
             try:
-                builtin = is_builtin_item_id(document_id)
-                discarded: List[str] = []
-
-                # Step 0: an authored document's traces, before the row change.
-                if not builtin:
-                    await self._erase_conversion_traces(document_id, purge)
-
-                async with self._db_session_factory() as session:
-                    repo = DatabaseKnowledgeItemRepository(session)
-                    item = await repo.get_by_id(document_id)
-                    if item is None:
-                        return {
-                            "success": False,
-                            "error": f"Document {document_id} not found",
-                        }
-
-                    # Step 1: the row change.
-                    if builtin:
-                        removed = await repo.update_fields(
+                if not is_builtin_item_id(document_id):
+                    action = await self._delete_authored(document_id, batch)
+                else:
+                    async with self._db_session_factory() as session:
+                        repo = DatabaseKnowledgeItemRepository(session)
+                        action = None
+                        if await repo.update_fields(
                             document_id, {"is_published": False}, commit=False
-                        )
-                        action = "unpublished"
-                    else:
-                        # Before the DELETE, the row locked: the drafts' key
-                        # to the item is ON DELETE SET NULL, so after it none
-                        # names the item.
-                        discarded = await discard_drafts_naming_item(
-                            session, document_id
-                        )
-                        removed = await repo.delete(document_id, commit=False)
-                        action = "deleted"
-
-                    if not removed:
-                        # Zero rows matched. NEVER touch the shared vector store
-                        # when this session did not change the row: an
-                        # unguarded vector delete here would let any tenant
-                        # destroy platform content for everyone (#770).
-                        await repo.rollback()
-                        return {
-                            "success": False,
-                            "error": f"Document {document_id} not {action}",
-                        }
-
-                    # Step 2: commit. From here no door admits the document.
-                    await repo.commit()
-
-                # Step 3: an authored document's vectors, best effort.
-                store = self._vector_store
-                if action == "deleted" and store:
-                    try:
-                        count = await store.delete_documents_by_parent_id(document_id)
-                    except asyncio.CancelledError:
-                        logger.warning(
-                            "Deleted document %s; removing its vectors was "
-                            "cancelled. No KB door serves them; only the "
-                            "authored-orphan sweep, once armed, removes them.",
-                            document_id,
-                        )
-                        raise
-                    except Exception as vector_error:
-                        logger.warning(
-                            "Deleted document %s; removing its vectors failed "
-                            "(%s). No KB door serves them; only the "
-                            "authored-orphan sweep, once armed, removes them.",
-                            document_id,
-                            exception_class_name(vector_error),
-                        )
-                    else:
-                        logger.info(
-                            f"Removed {count} chunks for document {document_id}"
-                        )
-
-                # Step 4: team shares, after the commit, best effort.
-                if action == "deleted" and self._share_repo:
-                    try:
-                        await self._share_repo.delete_for_resource(
-                            "knowledge_item", document_id
-                        )
-                    except Exception as share_error:
-                        logger.error(
-                            "Deleted document %s, but removing its team share "
-                            "rows failed (%s). They grant nothing — visibility "
-                            "is computed from knowledge_items rows — but remain "
-                            "in resource_shares until removed by hand.",
-                            document_id,
-                            exception_log_name(share_error),
-                        )
+                        ):
+                            await repo.commit()
+                            action = "unpublished"
+                if action is None:
+                    return {
+                        "success": False,
+                        "error": f"Document {document_id} not found",
+                    }
 
                 logger.info(f"{action} document {document_id}")
-                if discarded:
-                    logger.info(f"Discarded drafts {discarded} of {document_id}")
                 return {
                     "success": True,
                     "document_id": document_id,
                     "action": action,
                 }
 
-            except ValidationException:
+            except (
+                CommitOutcomeUnknown,
+                DocumentDeleteUnavailable,
+                ValidationException,
+            ):
                 raise
             except Exception as e:
                 logger.error(
                     f"Failed to remove document {document_id}: {exception_log_name(e)}"
                 )
                 raise RuntimeError(f"Document removal failed: {str(e)}") from e
-
-    async def _erase_conversion_traces(
-        self, document_id: str, purge: TracePurge
-    ) -> None:
-        """Purge the LLM traces of each conversion that made model calls and
-        has a draft naming the document (#2575, ``trace_purge``); raise when
-        one cannot be purged. The session closes before the first erase, so no
-        transaction is open across the trace backend's calls.
-        """
-        if purge.eraser is None:
-            return
-        async with self._db_session_factory() as session:
-            owners = await conversions_naming_item(session, document_id)
-        await purge.erase(owners)
 
     async def get_document_statistics(self) -> Dict[str, Any]:
         """Get knowledge base statistics from SQLite."""
@@ -1999,7 +1886,7 @@ class KnowledgeService:
 
     async def _delete_replaced_generation(self, item_id: str, generation: str) -> None:
         """Delete ``item_id``'s chunks of ``generation``, a generation its row
-        no longer carries (ruling (i) on #2388).
+        no longer carries (ruling (i) on #2388), or never will.
 
         The one in-process vector delete a writer makes, and only after the
         commit that switched the row away from ``generation`` is KNOWN to have
@@ -2257,7 +2144,7 @@ class KnowledgeService:
     ) -> Optional[tuple[KnowledgeBaseDocument, str, str]]:
         """The row :meth:`reindex_missing_vectors` may repair, as the document
         an ingest builds, its tenant and its generation; None (logged) when
-        it is absent, unpublished or incomplete, fails the indexer's tier,
+        it is absent, unpublished, marked or incomplete, fails the indexer's tier,
         tenant or generation check, or no vector store is wired."""
         from sqlalchemy import select as _select
 
@@ -2276,9 +2163,9 @@ class KnowledgeService:
             )
             return None
 
-        if not row.is_published:
+        if not row.is_published or row.deleting_since:
             logger.warning(
-                "reindex_missing_vectors: %s is unpublished, so retired: no KB "
+                "reindex_missing_vectors: %s is unpublished or being deleted: no KB "
                 "door serves it — refusing to re-index it",
                 item_id,
             )
@@ -3143,7 +3030,7 @@ class KnowledgeService:
         return hits[:k] if len(batch_filters) > 1 else hits
 
     async def admitted_generations(self, document_ids: Sequence[str]) -> Dict[str, str]:
-        """Of ``document_ids``, each whose row is complete and published,
+        """Of ``document_ids``, each whose row is complete, published and not marked,
         mapped to the ``vector_generation`` it carries: the KB retrieval
         admission check every door applies (#2397, #2388), in one SELECT with
         no caller identity (under RLS the session's read policy can only
@@ -3693,8 +3580,8 @@ class KnowledgeService:
         Loads the row (source of truth), applies title/content/tags/category/
         document_type/version updates, re-indexes ChromaDB when content
         changed, and only then persists the row. Returns the updated DTO, or
-        ``None`` when the document is not found or its ingest never completed
-        (#2394), before anything is embedded.
+        ``None`` when the document is not found, is marked, or its ingest never
+        completed (#2394), before anything is embedded.
 
         A new ``content`` is stored as sent, line endings normalised, and is
         refused with ``RunbookQualityError`` (422) before anything is written
@@ -3747,10 +3634,10 @@ class KnowledgeService:
         built-in runbook is retired. A full-row write would put back whatever
         it read for every other column, so an unpublish committing between
         the re-read and the write would be reverted (#1966). After the write
-        commits the row is read once more, for the answer. A row deleted or
+        commits the row is read once more, for the answer. A row
         unpublished while this update embedded keeps the vectors it wrote, and
-        they are never served: no KB door admits a chunk whose row is gone or
-        unpublished (#2397). They are never discarded here.
+        they are never served (#2397); one deleted or marked as being deleted
+        abandons it (:meth:`_abandon_update`).
 
         Residual: if ``add_documents`` writes part of the new chunks and then
         raises, the update fails with the row unchanged; the partial chunks
@@ -3781,7 +3668,7 @@ class KnowledgeService:
                     document_id
                 )
 
-            if item is None:
+            if item is None or item.deleting_since:
                 logger.warning(f"Document {document_id} not found for update")
                 return None
             if not item.ingest_complete:
@@ -3894,14 +3781,9 @@ class KnowledgeService:
                 # RE-READ before writing: it tells a document deleted while
                 # we embedded from one that is still there.
                 current = await repo.get_by_id(document_id)
-                if current is None:
-                    # Deleted while we embedded: no door admits the
-                    # vectors we wrote (#2397).
-                    logger.warning(
-                        f"Document {document_id} was deleted during its "
-                        "update; the update was abandoned"
-                    )
-                    return None
+                if current is None or current.deleting_since:
+                    # Deleted, or marked, while we embedded.
+                    return await self._abandon_update(repo, document_id, updates)
 
                 # A TARGETED write of only the fields this update changes
                 # (#1966). A full-row write from the re-read would put back
@@ -3921,12 +3803,8 @@ class KnowledgeService:
                     meta["version"] = kwargs["version"]
                     fields["metadata"] = meta
                 if fields and not await repo.update_fields(document_id, fields):
-                    # Deleted between the re-read and the write.
-                    logger.warning(
-                        f"Document {document_id} was deleted during its "
-                        "update; the update was abandoned"
-                    )
-                    return None
+                    # Deleted, or marked, between the re-read and the write.
+                    return await self._abandon_update(repo, document_id, updates)
                 # The UPDATE committed: the generation the row carried before
                 # it is never served again (ruling (i) on #2388).
                 if "vector_generation" in fields:
@@ -3978,6 +3856,19 @@ class KnowledgeService:
             )
             raise
 
+    async def _abandon_update(
+        self, repo: Any, document_id: str, updates: Dict[str, Any]
+    ) -> None:
+        """Its document was deleted, or marked, meanwhile: the update's chunks go
+        too, as no row will ever carry them (#3566)."""
+        await repo.rollback()
+        logger.warning(
+            f"Document {document_id} was deleted during its update; the update "
+            "was abandoned"
+        )
+        if generation := updates.get("vector_generation"):
+            await self._delete_replaced_generation(document_id, generation)
+
     async def bulk_update_documents(
         self, document_ids: List[str], updates: Dict[str, Any], *, principal: str
     ) -> Dict[str, Any]:
@@ -4027,7 +3918,9 @@ class KnowledgeService:
             "errors": errors if errors else [],
         }
 
-    async def bulk_delete_documents(self, document_ids: List[str]) -> Dict[str, Any]:
+    async def bulk_delete_documents(
+        self, document_ids: List[str], requested_by: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Bulk delete documents.
 
         ``errors`` is returned verbatim to the caller in a 200 body (see
@@ -4035,23 +3928,24 @@ class KnowledgeService:
         per-document ``error`` field — both of which carry driver text — is
         echoed; the log line names the class. Each entry is the
         constant "delete failed" per id. A document counted as deleted has no
-        chunk retrievable through a KB door: :meth:`delete_document` reports
-        success once its row change commits, and a vector delete that fails
-        after it is not a failed delete (#2397). A document whose LLM traces
+        chunk retrievable through a KB door (#2397); ``finishing_count`` of them are
+        marked and may still be there (``will_finish``). A document whose LLM traces
         cannot be purged is a failed delete, left as it was (#2575). Each
         conversion is erased once for the whole batch. After the first refusal
         a document whose conversion is not yet erased fails without another
         call to the trace backend; one with nothing left to erase is deleted.
+        After a refused deletion record every unmarked document fails (#3566).
         """
-        deleted_count = 0
+        deleted_count = finishing_count = 0
         errors = []
-        purge = TracePurge(self._trace_eraser)
+        batch = DeleteBatch(self._trace_eraser, requested_by)
 
         for doc_id in document_ids:
             try:
-                result = await self._delete_document(doc_id, purge)
+                result = await self._delete_document(doc_id, batch)
                 if result.get("success"):
                     deleted_count += 1
+                    finishing_count += result.get("action") == "will_finish"
                 else:
                     errors.append(f"Document {doc_id}: delete failed")
                     logger.error(
@@ -4071,6 +3965,7 @@ class KnowledgeService:
         return {
             "success": True,
             "deleted_count": deleted_count,
+            "finishing_count": finishing_count,
             "total_requested": len(document_ids),
             "errors": errors if errors else [],
         }

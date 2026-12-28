@@ -25,7 +25,7 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import DEFAULT, AsyncMock, MagicMock
 from uuid import uuid4
 
 import httpx
@@ -66,6 +66,7 @@ from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repo
 )
 from faultmaven.modules.knowledge.taxonomy import KnowledgeScope
 from faultmaven.utils.runbook_id import item_id_from_runbook_id
+from tests.deletion_records import RecordsInMemory
 from tests.integration.modules.knowledge.test_delete_discards_its_draft_2369 import (
     CASE_KEY,
     _add,
@@ -178,6 +179,7 @@ def stack(session_factory):  # noqa: F811
             db_session_factory=sessions,
             share_repository=_Shares(session_factory),
             trace_eraser=trace_eraser,
+            deletion_records=RecordsInMemory(),
         )
         knowledge._index_document_in_vector_store = AsyncMock(return_value=3)
         conversion = ConversionService(
@@ -399,7 +401,7 @@ class TestTheDocumentDelete:
         assert call.owner == ("conv_a", ENT)
         assert item_id in call.items and call.drafts == {"d_conv_a": "verified"}
         assert call.open == 0
-        assert await _state(kb.factory) == ({"d_conv_a": "discarded"}, set())
+        assert await _state(kb.factory) == ({}, set())
 
     async def test_an_unreachable_backend_answers_500_and_keeps_the_document(
         self, stack, monkeypatch, caplog
@@ -579,6 +581,42 @@ class TestOnlyAConversionThatMadeModelCallsIsPurged:
 
         assert kb.eraser.owners == [(converted.conversion_id, ENT)]
 
+    @pytest.mark.parametrize("source", ["document", "case"])
+    async def test_the_last_model_call_is_before_the_drafts_are_stored(
+        self, stack, tmp_path, source
+    ):
+        """So a document's delete, which finds a conversion by a stored draft,
+        purges its traces once and not again after its mark (#3566)."""
+        kb, stored = stack(), []
+
+        async def look(**_kwargs):
+            stored.append(len((await _state(kb.factory))[0]))
+            return DEFAULT
+
+        if source == "case":
+            await _open_case(kb.factory)
+            await _convert(kb.factory, at_each_call=look)
+        else:
+            notes = tmp_path / "replica-notes.md"
+            notes.write_text(_DOCUMENT)
+            model = RecordingRouter(modes=2)
+            router = MagicMock(route=AsyncMock(side_effect=look, wraps=model.route))
+            await ConversionService(
+                llm_router=router,
+                db_session_factory=kb.factory,
+                sanitizer=regex_only_sanitizer(),
+            ).convert_document(
+                file_path=notes,
+                content_type="text/markdown",
+                original_filename=notes.name,
+                scope="personal",
+                user_id=OWNER,
+                enterprise_id=None,
+            )
+
+        assert stored and set(stored) == {0}
+        assert (await _state(kb.factory))[0]
+
     @pytest.mark.parametrize("made_by", ["template", "scan"])
     async def test_a_draft_made_with_no_model_call(
         self, stack, made_by, tmp_path, monkeypatch
@@ -629,6 +667,8 @@ async def test_a_service_given_no_eraser_fails_every_purge(stack, service):
             sanitizer=regex_only_sanitizer(),
             tracer=MagicMock(),
             db_session_factory=kb.factory,
+            deletion_records=RecordsInMemory(),
+            vector_store_configured=False,
         )
         call = unwired.delete_document(item_id)
     else:

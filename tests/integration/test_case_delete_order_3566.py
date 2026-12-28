@@ -23,6 +23,7 @@ from faultmaven.infrastructure.concurrency.inflight import (
     hold_case,
     tombstone_key,
 )
+from faultmaven.infrastructure.deletion_records import base
 from faultmaven.infrastructure.deletion_records.base import DeletionRecordsError
 from faultmaven.infrastructure.tasks.finish_deletes import Pass
 from faultmaven.modules.case.api.routes.dependencies import (
@@ -30,7 +31,6 @@ from faultmaven.modules.case.api.routes.dependencies import (
 )
 from faultmaven.modules.case.api.routes.router import router
 from faultmaven.modules.case.contracts import CaseDeletion
-from faultmaven.modules.case.domain.services import case_service
 from faultmaven.modules.case.infrastructure import case_driver_sql
 from faultmaven.modules.case.infrastructure.postgresql_hybrid_case_repository.repository import (
     PostgreSQLHybridCaseRepository,
@@ -156,7 +156,7 @@ async def test_nothing_is_cleared_when_the_delete_cannot_start(
     with monkeypatch.context() as patch:
         if write:
             patch.setattr(order.records, "_write", write)
-            patch.setattr(case_service, "RECORD_WRITE_SECONDS", 0.05)
+            patch.setattr(base, "RECORD_WRITE_SECONDS", 0.05)
         elif fault == "none composed":
             patch.setattr(order.service, "deletion_records", None)
         else:
@@ -219,7 +219,7 @@ async def test_a_failure_after_the_mark_ends_in_a_deleted_case(
         elif step.startswith("completed"):
             patch.setattr(order.records, "write", completed)
             if step == "completed hangs":
-                patch.setattr(case_service, "RECORD_WRITE_SECONDS", 0.5)
+                patch.setattr(base, "RECORD_WRITE_SECONDS", 0.5)
         else:
             patch.setattr(order.store, "fault", second)
         if dies:

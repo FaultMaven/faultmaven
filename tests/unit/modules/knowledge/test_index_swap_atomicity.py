@@ -173,7 +173,7 @@ async def test_update_document_metadata_does_not_report_success_on_failure():
     service._sanitizer = MagicMock()
     service._sanitizer.asanitize = AsyncMock(side_effect=lambda text: text)
 
-    item = MagicMock()
+    item = MagicMock(deleting_since=None)
     item.item_id = "doc-1"
     item.enterprise_id = STANDALONE_ENTERPRISE_ID  # NOT NULL on every row (#1168)
     item.title = "Draining a node"
@@ -227,7 +227,7 @@ async def test_boot_repair_still_tolerates_an_unavailable_embedder():
     caller silently inherited."""
     service = _service()
 
-    row = MagicMock()
+    row = MagicMock(deleting_since=None)
     row.item_id = "doc-1"
     row.enterprise_id = STANDALONE_ENTERPRISE_ID  # NOT NULL on every row (#1168)
     row.title = "Draining a node"
@@ -279,7 +279,7 @@ async def test_boot_repair_counts_a_row_with_no_tenant_as_a_failed_repair(
     row (the column is NOT NULL), which is why only a double can reach it."""
     service = _service()
 
-    row = MagicMock()
+    row = MagicMock(deleting_since=None)
     row.item_id = "doc-no-tenant"
     row.enterprise_id = STANDALONE_ENTERPRISE_ID
     row.title = "Draining a node"

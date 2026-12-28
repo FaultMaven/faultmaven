@@ -247,9 +247,8 @@ described above, so treat it as the intended rule rather than a live one.
 **Purpose:** Find authored KB vectors whose `knowledge_items` row is gone and,
 once an operator arms it, delete them. No writer deletes vectors in-process
 (#2397) but a content update's or pack replacement's delete of the generation it
-replaced, once its commit has landed (#2388): a failed
-ingest, a delete whose best-effort vector delete failed, and an update or repair
-that raced a delete leave them. No KB door serves a chunk whose
+replaced, once its commit has landed (#2388), and a document delete's own (#3566):
+a failed ingest, or a write that raced a delete, leaves them. No KB door serves a chunk whose
 row is gone, so they are inert garbage until this sweep, once armed, removes them. The sweep runs inside every KB
 bootstrap pass: at web startup under a single-tenant provider, and in `kb_seed`,
 which is the only path under `TENANT_PROVIDER=multi`, where CD runs it after

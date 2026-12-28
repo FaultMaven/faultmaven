@@ -63,6 +63,7 @@ from sqlalchemy import and_, delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from faultmaven.infrastructure.persistence.db_errors import refused_as
 from faultmaven.infrastructure.persistence.models import (
     KnowledgeItemModel,
     ResourceShareModel,
@@ -178,7 +179,8 @@ class KnowledgeItemRepository(ABC):
 
     @abstractmethod
     async def get_by_id(self, item_id: str) -> Optional[KnowledgeItem]:
-        """Get knowledge item by ID.
+        """Get knowledge item by ID, one marked as being deleted included
+        (``deleting_since``): a retry of its delete loads it here (#3566).
 
         Args:
             item_id: Item identifier
@@ -224,8 +226,8 @@ class KnowledgeItemRepository(ABC):
                 updated_at)`` are these (#2244).
 
         Returns:
-            Whether a row matched. Zero rows — absent, deleted concurrently, or
-            refused by an RLS write policy (which a PostgreSQL ``UPDATE``
+            Whether a row matched. Zero rows — absent, deleted concurrently, marked
+            (#3566), or refused by an RLS write policy (which a PostgreSQL ``UPDATE``
             reports as zero rows) — is reported, never raised.
 
         Raises:
@@ -348,8 +350,8 @@ class KnowledgeItemRepository(ABC):
         service applies tag/scope filtering and pagination over this already
         tenant-isolated set. RBAC lives here, NOT in a post-fetch Python
         filter, so a personal/team item can never leak across tenants. A row
-        whose ingest has not completed is listed to no one (#2394), as by every
-        reader below but :meth:`get_by_id`.
+        whose ingest has not completed (#2394), or that is marked as being
+        deleted (#3566), is listed to no one, as by every reader below.
         """
         pass
 
@@ -400,8 +402,8 @@ class KnowledgeItemRepository(ABC):
 
     @abstractmethod
     async def admitted_generations(self, item_ids: Sequence[str]) -> Dict[str, str]:
-        """Of ``item_ids``, each whose row is complete and published (#2397),
-        mapped to the ``vector_generation`` that row carries (#2388).
+        """Of ``item_ids``, each whose row is complete, published (#2397) and not
+        marked (#3566), mapped to the ``vector_generation`` it carries (#2388).
 
         The KB retrieval admission rule, in ONE query: a chunk is served only
         when its parent is a key here and the chunk carries that key's
@@ -641,6 +643,8 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
 
         except Exception as e:
             await self.db.rollback()
+            if refused_as(e, "knowledge_item_being_deleted"):
+                return False
             logger.error(
                 f"Failed to update knowledge item {item_id}: {exception_log_name(e)}"
             )
@@ -781,7 +785,8 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
         source of truth for team visibility (ADR-013 §D4 / ADR-011 D3).
 
         A row whose ingest has not completed (``ingest_complete`` false, #2394)
-        is not a document yet: it is visible to no one, its owner included.
+        is not a document yet: it is visible to no one, its owner included. Nor is
+        one marked as being deleted (#3566).
         """
         tenant_owned = []
         if user_id:
@@ -810,6 +815,7 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
             )
         return and_(
             KnowledgeItemModel.ingest_complete == True,  # noqa: E712
+            KnowledgeItemModel.deleting_since.is_(None),
             or_(*visibility),
         )
 
@@ -985,6 +991,7 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
                     KnowledgeItemModel.item_id.in_(ids),
                     KnowledgeItemModel.ingest_complete == True,  # noqa: E712
                     KnowledgeItemModel.is_published == True,  # noqa: E712
+                    KnowledgeItemModel.deleting_since.is_(None),
                 )
             )
             result = await self.db.execute(stmt)
@@ -1022,6 +1029,7 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
                         KnowledgeItemModel.enterprise_id == enterprise_id,
                         KnowledgeItemModel.is_published == True,
                         KnowledgeItemModel.ingest_complete == True,
+                        KnowledgeItemModel.deleting_since.is_(None),
                     )
                 )
                 .order_by(KnowledgeItemModel.created_at.desc())
@@ -1068,6 +1076,7 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
                         KnowledgeItemModel.enterprise_id == enterprise_id,
                         KnowledgeItemModel.is_published == True,
                         KnowledgeItemModel.ingest_complete == True,
+                        KnowledgeItemModel.deleting_since.is_(None),
                         or_(
                             KnowledgeItemModel.embedding_vector == None,
                             KnowledgeItemModel.embedding_vector == "",
@@ -1108,6 +1117,7 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
                     KnowledgeItemModel.enterprise_id == enterprise_id,
                     KnowledgeItemModel.is_published == True,
                     KnowledgeItemModel.ingest_complete == True,
+                    KnowledgeItemModel.deleting_since.is_(None),
                     (
                         KnowledgeItemModel.helpful_count
                         + KnowledgeItemModel.not_helpful_count
@@ -1174,6 +1184,7 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
             is_published=model.is_published,
             ingest_complete=model.ingest_complete,
             vector_generation=model.vector_generation,
+            deleting_since=self._ensure_tz_aware(model.deleting_since),
             verification_level=model.verification_level,
             verification_reason=model.verification_reason,
             verified_by=model.verified_by,
@@ -1373,8 +1384,8 @@ class InMemoryKnowledgeItemRepository(KnowledgeItemRepository):
 
     @staticmethod
     def _inventory_visible(item, enterprise_id, user_id) -> bool:
-        if not item.ingest_complete:
-            return False  # not a document yet (#2394), as in the SQL clause
+        if not item.ingest_complete or item.deleting_since:
+            return False  # not a document (#2394, #3566), as in the SQL clause
         scope = item.scope.value if hasattr(item.scope, "value") else str(item.scope)
         if scope == "global":
             # Org-free platform tier (#770) — visible regardless of caller org.
@@ -1458,6 +1469,7 @@ class InMemoryKnowledgeItemRepository(KnowledgeItemRepository):
             if (item := self._items.get(item_id)) is not None
             and item.ingest_complete
             and item.is_published
+            and not item.deleting_since
         }
 
     async def search_by_tags(
@@ -1475,7 +1487,7 @@ class InMemoryKnowledgeItemRepository(KnowledgeItemRepository):
         for item in self._items.values():
             if item.enterprise_id != enterprise_id or not item.is_published:
                 continue
-            if not item.ingest_complete:
+            if not item.ingest_complete or item.deleting_since:
                 continue
 
             if match_all:
@@ -1503,6 +1515,7 @@ class InMemoryKnowledgeItemRepository(KnowledgeItemRepository):
                 i.enterprise_id == enterprise_id
                 and i.is_published
                 and i.ingest_complete
+                and not i.deleting_since
                 and not i.has_embedding()
             )
         ]
@@ -1525,6 +1538,7 @@ class InMemoryKnowledgeItemRepository(KnowledgeItemRepository):
                 i.enterprise_id == enterprise_id
                 and i.is_published
                 and i.ingest_complete
+                and not i.deleting_since
                 and i.get_total_feedback() >= self.MIN_FEEDBACK_THRESHOLD
             )
         ]

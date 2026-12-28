@@ -68,6 +68,10 @@ def deployment(monkeypatch):
             marked_for_deletion=AsyncMock(return_value={"case_1"}),
             finish_delete=AsyncMock(return_value="finished"),
         ),
+        knowledge=SimpleNamespace(
+            marked_for_deletion=AsyncMock(return_value={"doc_1"}),
+            finish_delete=AsyncMock(return_value="finished"),
+        ),
         role=AsyncMock(),
         initialize=AsyncMock(),
     )
@@ -75,6 +79,7 @@ def deployment(monkeypatch):
         initialize=made.initialize,
         get_service={"deletion_records": made.records}.get,
         get_case_service=lambda: made.service,
+        get_knowledge_service=lambda: made.knowledge,
     )
     monkeypatch.setattr("faultmaven.container.container", container)
     monkeypatch.setattr(
@@ -137,6 +142,14 @@ async def test_a_pass_exits_1_only_when_a_delete_failed(
     assert await cli.finish_deletes() == code
     out = capsys.readouterr().out
     assert counted in out and "s3.internal" not in out
+
+
+async def test_a_document_is_finished_by_the_knowledge_service(deployment, capsys):
+    document = Subject(kind="document", id="doc_1", enterprise_id="e1")
+    deployment.records.list_requested.return_value.append(document)
+    assert await cli.finish_deletes() == 0
+    assert "Finished: 2" in capsys.readouterr().out
+    deployment.knowledge.finish_delete.assert_awaited_once_with("doc_1", "e1")
 
 
 async def test_records_that_cannot_be_listed_exit_1(deployment, capsys):

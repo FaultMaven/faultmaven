@@ -17,7 +17,7 @@ constraint regime production runs under (#378).
 """
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
@@ -35,6 +35,7 @@ from faultmaven.utils.runbook_id import (
     is_builtin_item_id,
     item_id_from_runbook_id,
 )
+from tests.deletion_records import RecordsInMemory
 
 BUILTIN_ID = item_id_from_runbook_id("openssh-auth-failures")  # kb_<12 hex>
 AUTHORED_ID = "11111111-2222-3333-4444-555555555555"  # verify_draft uuid shape
@@ -288,6 +289,8 @@ async def inventory_service():
     svc._tracer = MagicMock()
     svc._share_repo = None  # no team publishing in this fixture
     svc._trace_eraser = None
+    svc._deletion_records = RecordsInMemory()
+    svc._has_vector_store = True
 
     async def _seed(item):
         async with factory() as session:
@@ -415,30 +418,6 @@ class TestInventoryServiceDB:
         assert await svc.admitted_generations([BUILTIN_ID]) == {}
         svc._vector_store.delete_documents_by_parent_id.assert_not_awaited()
 
-    async def test_delete_refused_rows_never_touch_vectors(self, inventory_service):
-        """When the SQL delete matches zero rows (RLS refusal under multi, or a
-        concurrent delete), the shared vector store must NOT be touched — an
-        unguarded vector delete would let a tenant org admin destroy platform
-        content for every tenant (#770 security review H1)."""
-        from unittest.mock import patch
-
-        svc, factory = inventory_service
-        await svc._seed_item(_mk_item(AUTHORED_ID))
-
-        with patch.object(
-            DatabaseKnowledgeItemRepository,
-            "delete",
-            AsyncMock(return_value=False),
-        ):
-            result = await svc.delete_document(AUTHORED_ID)
-
-        assert result["success"] is False
-        svc._vector_store.delete_documents_by_parent_id.assert_not_awaited()
-        # Row untouched.
-        async with factory() as session:
-            repo = DatabaseKnowledgeItemRepository(session)
-            assert await repo.get_by_id(AUTHORED_ID) is not None
-
     async def test_delete_authored_hard_deletes_and_drops_vectors(
         self, inventory_service
     ):
@@ -453,11 +432,9 @@ class TestInventoryServiceDB:
             repo = DatabaseKnowledgeItemRepository(session)
             assert await repo.get_by_id(AUTHORED_ID) is None
 
-        # After the commit, best effort (#2397): no transaction is held, so
-        # the store's own retries apply.
-        svc._vector_store.delete_documents_by_parent_id.assert_awaited_once_with(
-            AUTHORED_ID
-        )
+        # Before the mark and again after it (#3566).
+        cleared = svc._vector_store.delete_documents_by_parent_id.await_args_list
+        assert cleared == [call(AUTHORED_ID)] * 2
 
     async def test_delete_missing_document_returns_failure(self, inventory_service):
         svc, _ = inventory_service
