@@ -767,7 +767,7 @@ class TestDeleteCase:
 
     async def test_delete_case_success(self, client, mock_case_service, headers):
         """Test successful case deletion."""
-        mock_case_service.delete_case.return_value = True
+        mock_case_service.hard_delete_case.return_value = "deleted"
 
         response = await client.delete(
             "/api/v1/cases/case_123abc",

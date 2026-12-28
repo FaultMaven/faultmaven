@@ -23,6 +23,7 @@ from faultmaven.modules.case.domain.models.lifecycle import CaseState
 from faultmaven.modules.case.domain.services import case_service
 from faultmaven.modules.case.domain.services.case_service import CaseService
 from tests.case_builders import make_case
+from tests.deletion_records import RecordsInMemory
 
 
 @pytest.fixture(autouse=True)
@@ -65,6 +66,7 @@ def mock_repo():
     repo.save = AsyncMock(side_effect=lambda case: case)
     repo.get = AsyncMock(return_value=None)
     repo.delete = AsyncMock(return_value=True)
+    repo.list_marked_case_ids = AsyncMock(return_value=set())
     repo.list = AsyncMock(return_value=([], 0))
     repo.search = AsyncMock(return_value=([], 0))
     repo.add_message = AsyncMock(return_value=True)
@@ -91,6 +93,7 @@ def service(mock_repo, mock_session_store):
         case_repository=mock_repo,
         session_store=mock_session_store,
         max_cases_per_user=50,
+        deletion_records=RecordsInMemory(),
     )
 
 
@@ -459,7 +462,7 @@ class TestHardDeleteCase:
         case = _make_case(user_id="user_123")
         mock_repo.get.return_value = case
         result = await service.hard_delete_case("case_abc123abc123", user_id="user_123")
-        assert result is True
+        assert result == "deleted"
         mock_repo.delete.assert_awaited_once()
 
     @pytest.mark.asyncio
@@ -1337,7 +1340,8 @@ class TestCaseShareCreation:
         case = _make_case(user_id="owner")
         mock_repo.get = AsyncMock(return_value=case)
         mock_repo.delete = AsyncMock(return_value=True)
-        assert await service.hard_delete_case(case.case_id, user_id="owner") is True
+        outcome = await service.hard_delete_case(case.case_id, user_id="owner")
+        assert outcome == "deleted"
 
 
 def _team_share_service(mock_repo, mock_session_store, *, teams):

@@ -151,6 +151,32 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.3.0",
+        level="MINOR",
+        title=(
+            "`DELETE /cases/{case_id}` answers 202 when the case is marked as being "
+            "deleted but its delete is not confirmed to have ended, and 500 "
+            "`CASE_DELETE_OUTCOME_UNKNOWN` when whether it was marked is not known "
+            "(#3566)."
+        ),
+        body=r"""A case delete now marks its case, so what 19.1.0 says of a marked case applies.
+* 202, with no body: the case is marked, and the request could not confirm that the
+  delete ended. The case is gone already (404), or the server finishes the delete
+  later; until then it is in no list or search, takes no write, and reads
+  `deleting: true`. A delete confirmed in the request still answers 204.
+* 500 `CASE_DELETE_OUTCOME_UNKNOWN`, with no `Retry-After`: the database did not
+  answer when the case was being marked. A retry is safe.
+* 503 `CASE_DELETE_UNAVAILABLE` is also sent when the record a delete starts with
+  could not be stored. Nothing was cleared.
+* Before a 409 `CASE_WORK_IN_PROGRESS` or that 503 the case is read again: if
+  another delete ended meanwhile the answer is 204, and if it marked the case, 202.
+* The 403 and the 409 `DUPLICATE_REQUEST` it already answered are declared.
+
+MINOR because the one client that deletes a case, the extension, survives it: it
+takes any 2xx as deleted and reads no body, and by then the case has left every
+list. It shows the new 500 as it shows any failed delete.""",
+    ),
+    ContractChange(
         version="19.2.0",
         level="MINOR",
         title=(

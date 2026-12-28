@@ -222,8 +222,8 @@ have landed, and passes through as itself. `28P01`, `3D000` and a
 misconfiguration (a certificate file the configuration names that is missing,
 a server refusing the SSL upgrade) is configuration too, but it arrives as a `FileNotFoundError` or a
 bare `ConnectionError`, which no type tells from a connect failure, so it
-answers 503. Only the case repository's save marks a
-COMMIT it cannot vouch for as `CommitOutcomeUnknown`, which is never
+answers 503. Only the case repository's save and `mark_deleting` mark a
+COMMIT they cannot vouch for as `CommitOutcomeUnknown`, which is never
 "unavailable"; `get_db_session`'s own exit COMMIT is not marked, and its
 timeout is a plain `DatabaseTimeout`, answered by method.
 

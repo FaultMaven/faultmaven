@@ -8,7 +8,7 @@ transaction: the row, its share rows and the ``case_deleted`` audit row.
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Tuple
 
 #: Content-bearing stores the delete does NOT clear, each a bounded cache that
 #: cannot be looked up by case (ruled 2026-10-19; ``cached_content_tokens`` on
@@ -29,13 +29,25 @@ NOT_CLEARED: Dict[str, str] = {
 #: A step of ``ICaseRepository.delete``, given its transaction's session.
 BeforeCommit = Callable[[Any], Awaitable[None]]
 
+#: How a user's delete ended. ``will_finish``: the case is marked as being
+#: deleted, and this delete could not confirm that it ended: the case is gone
+#: already, or the finisher deletes it. ``not_creator``: refused, nothing done.
+CaseDeleteOutcome = Literal["deleted", "will_finish", "not_creator"]
+
+#: The ids of what a case's delete clears outside the case, by a short name, for
+#: its deletion record.
+CaseRecordIds = Callable[[str], Awaitable[Dict[str, List[str]]]]
+
 
 @dataclass(frozen=True)
 class CaseDeletion:
     """One hard delete of a case, as its ``case_deleted`` audit row records it.
 
     ``cleared`` maps each store the delete cleared to the number of items it
-    removed (0 when there was nothing to remove). ``not_configured`` names a
+    removed (0 when there was nothing to remove), the runs before and after the
+    mark together; a trace its backend had not finished deleting counts in both.
+    A delete that resumes at the mark counts its own run only.
+    ``not_configured`` names a
     store this deployment does not write to now. It can still hold what an
     earlier configuration recorded, which the delete did not reach (#2581).
 

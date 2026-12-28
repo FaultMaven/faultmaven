@@ -63,11 +63,11 @@ LEASE_KEY_MARGIN_MS = 5_000
 #: one whose process died.
 TOMBSTONE_TTL_SECONDS = 30
 TOMBSTONE_RENEW_SECONDS = 10.0
-#: ``Retry-After`` of a delete refused because the store is unreachable.
+#: ``Retry-After`` of a delete refused because a store it needs first is unreachable.
 DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS = 10
 
 #: ``x-error-code``s: a delete refused while work on the case is in flight, and
-#: one refused because the store is unreachable.
+#: one refused because the lease store is unreachable or its record unconfirmed.
 CASE_WORK_IN_PROGRESS = "CASE_WORK_IN_PROGRESS"
 CASE_DELETE_UNAVAILABLE = "CASE_DELETE_UNAVAILABLE"
 
@@ -307,7 +307,8 @@ class CaseWorkInProgress(Exception):
 
 
 class CaseDeleteUnavailable(Exception):
-    """The lease or tombstone store is unreachable: nothing cleared."""
+    """The lease or tombstone store is unreachable, or the record of the delete
+    was not confirmed (``CaseService.hard_delete_case``): nothing cleared."""
 
 
 def _unguarded(reason: str, exc: Optional[BaseException]) -> None:

@@ -34,7 +34,7 @@ Investigation activity is recorded in `case_messages` and `case_actions`. `agent
 
 **LLM usage ledger (#640):** `llm_usage_daily` (billed LLM calls per enterprise, UTC day, billing subject, actor, provider, model and outcome) and `llm_turn_spend` (one row per engine turn that made a billed call; deleted with its case) — what each row means, attribution, retention and the fail-open counter: [llm-cost-observability.md](../../operations/monitoring/llm-cost-observability.md#the-usage-ledger)
 
-**Deletion records (#3566):** `deletion_records` — append-only: what one attempt at deleting one subject (a case, a knowledge item) reached, with the ids it covers; unique on subject, attempt and state, and with no foreign key, so a record outlives what it is about. Only a single-tenant deployment writes it, and only to finish a marked case delete; nothing marks one yet ([the two stores](../../development/environment-variables.md#deletion-records))
+**Deletion records (#3566):** `deletion_records` — append-only: what one attempt at deleting one subject (a case, a knowledge item) reached, with the ids it covers; unique on subject, attempt and state, and with no foreign key, so a record outlives what it is about. Only a single-tenant deployment writes it, and only for a case delete ([the two stores](../../development/environment-variables.md#deletion-records))
 
 **Operator access (ADR-012 D9):** `operator_access_grants`, `operator_access_audit` — [break-glass-content-access.md](../../architecture/security/break-glass-content-access.md)
 

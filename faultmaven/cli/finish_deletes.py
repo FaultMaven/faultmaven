@@ -5,8 +5,7 @@ For a deployment that keeps the records of its deletes in the object store
 runs on a schedule as its own process, with the API's settings and the two
 ``DELETION_RECORDS_LIST_*`` keys. It refuses settings the API refuses as a
 deployment (``validate_deployment_coherence``). It is one pass of
-``faultmaven/infrastructure/tasks/finish_deletes.py``. Nothing marks a case yet,
-so it finds nothing to do.
+``faultmaven/infrastructure/tasks/finish_deletes.py``.
 
 Exit codes
 ----------

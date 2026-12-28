@@ -7,8 +7,10 @@ LLM traces the same way. The full contract of each answer is in the generated
 
 ## What a delete clears
 
-Only the case's creator may delete it. The delete clears every store that
-holds the case's data before it deletes the row:
+Only the case's creator may delete it. The delete writes a record of what it will
+do, clears every store that holds the case's data, marks the case as being deleted,
+clears the stores again and deletes the row ([the order](#the-order-of-a-delete-3566)).
+The stores:
 
 - its LLM traces in Opik, where a trace backend is configured (#2102);
 - the session pointers to the case;
@@ -20,14 +22,16 @@ holds the case's data before it deletes the row:
   on the case, as each route declares (#2624).
 
 Then the row goes, in one transaction with its team shares and a
-`case_deleted` audit row. If a store cannot be cleared, the delete answers
-**500** `DELETE_CASE_ERROR` and keeps the row, so a retry can finish it (#1016).
+`case_deleted` audit row. If a store cannot be cleared before the mark, the delete
+answers **500** `DELETE_CASE_ERROR` and keeps the case, so a retry can finish it
+(#1016). Until that retry, a live case can be left with some of its files gone.
 
 When the Redis or ChromaDB server a standalone deployment names (`REDIS_URL` or
 `REDIS_HOST`, `CHROMADB_URL`, or the `standard` preset, which names both) does not
 answer at startup, the API runs on a local stand-in for as long as the process
 lives. Every delete then fails: nothing is cleared and the case stays, until the
-API is restarted with the server reachable. When it was ChromaDB that was down,
+API is restarted with the server reachable (a case that is already marked as being
+deleted answers 202, and is finished after that if it is still there). When it was ChromaDB that was down,
 what was written to the local one meanwhile stays in
 `CHROMADB_EVIDENCE_PERSIST_DIR` after the restart, and a later delete of that case
 does not reach it (#3582). A Redis that only the default
@@ -48,7 +52,7 @@ project. The eraser below still runs for them.
 
 Each trace and span of a model call for a case is tagged with the case and its
 enterprise, and the delete finds them by those tags. The traces clear first, so
-a trace backend failure leaves the case untouched. The delete sends what this
+a trace backend that is down when a delete starts leaves the case untouched. The delete sends what this
 replica holds for the backend, including traces it parked after a connection
 failure, then searches traces and spans, then deletes. No purge is queued for
 later, so the delete fails when:
@@ -167,7 +171,7 @@ renewal.
 |---|---|---|---|---|
 | Delete **409** | `CASE_WORK_IN_PROGRESS` | yes | A turn on the case, or work one started, or a title generation is still running, or another delete of the case is. Nothing was cleared. | Retry after `Retry-After`; the work may run longer, so the retry may be refused again. |
 | Any write to the case **409** | `CASE_DELETE_IN_PROGRESS` | no | A turn or a title call: a delete of the case is running. Any write: the case is marked as being deleted (below). No retry succeeds while the mark stands, and what the request had already saved goes with the case. | Reload the case. While it reads `deleting: true`, show it read-only and read it again (from 2 s, at most every 10 s, for at most 60 s) until it is gone (404) or `deleting` clears. |
-| Delete **503** | `CASE_DELETE_UNAVAILABLE` | yes | Whether work is in flight could not be read: Redis is unreachable. Nothing was cleared. | Retry after `Retry-After`. |
+| Delete **503** | `CASE_DELETE_UNAVAILABLE` | yes | Whether work is in flight could not be read, as Redis is unreachable; or the delete's `requested` record was not confirmed within 30 s. Nothing was cleared. | Retry after `Retry-After`. |
 
 How the two sides avoid a race: the delete first writes a tombstone,
 `case-deleting:{enterprise_id}:{case_id}`, and only then reads the lease; a
@@ -180,14 +184,40 @@ or never ran) it lapses 30 s after it was written or last renewed, and holds
 the case's turns and title calls off until then.
 
 While the tombstone stands, `GET /cases/{case_id}` reads `deleting: true`
-for every reader of the case (#2510). It reads `false` once the tombstone is
-removed or lapses, and the case answers 404 once a delete succeeds. No other
+for every reader of the case (#2510). Unless the case is marked (below), it reads
+`false` once the tombstone is removed or lapses. The case answers 404 once a
+delete succeeds. No other
 read reports it.
 
-**The mark (#3566).** `cases.deleting_since`, once set, marks a case as being
-deleted for good. Nothing marks a case yet: a delete runs as described above.
-Once a mark is committed, every write to the case answers 409
-`CASE_DELETE_IN_PROGRESS`, and the database refuses a new write to it or to its
+Before it answers that 409 or that 503 the delete reads the case again, as another
+delete can have marked it or ended meanwhile. If the case is gone it answers 204
+instead, and if it is marked, 202. If the case cannot be read, the refusal stands,
+unless the case was marked when the delete first read it: then 202.
+
+## The order of a delete (#3566)
+
+1. The creator check, then the tombstone and the lease above.
+2. The `requested` record ([where the records are](../development/environment-variables.md#deletion-records)):
+   who asked, and the ids of the case's runbook conversions, their drafts and
+   source files. If it is not confirmed, the delete answers 503 and clears nothing.
+3. Every store is cleared.
+4. The mark, `cases.deleting_since`, in a transaction of its own.
+5. Every store is cleared again, for a write that landed in between, and the row
+   goes, with the `completed` record in its transaction.
+
+| The delete stops | Answer | The case |
+|---|---|---|
+| before the mark, for another reason | **500** `DELETE_CASE_ERROR` | Stays, not marked. What step 3 had cleared is gone. A `requested` already written stays, and does nothing while the case is not marked. |
+| at the mark, when PostgreSQL did not answer its COMMIT | **500** `CASE_DELETE_OUTCOME_UNKNOWN`, no `Retry-After` | Marked or not. Deleting it again is safe. |
+| after the mark, for any reason | **202**, no body (a process that died answers nothing) | Marked, and finished by the next pass that can (below); or gone already, when the row's COMMIT landed and was not confirmed. |
+
+A delete of a marked case starts at step 5 and writes no second `requested`; if it
+cannot confirm that the delete ended, it answers 202 too. Only a failure to read the case answers 500, and
+the pass finishes the case all the same.
+
+**The mark.** It is never taken off. Once it is committed, every write to the
+case answers 409 `CASE_DELETE_IN_PROGRESS`, and the database refuses a new write
+to it or to its
 rows (revision 027's triggers). A report generation stops there, whichever
 report type met the refusal. The case cannot be moved to another account
 (`fm-reassign-cases` refuses it), so its creator's account cannot be deleted
@@ -195,11 +225,10 @@ until the case is gone, and `fm-backfill-case-outcome` passes over it.
 `GET /cases/{case_id}` reads `deleting: true`, its other reads answer as before,
 no list or search shows it, and it holds up no one's leaving a team.
 
-**Finishing a delete that stopped after its mark (#3566).** This runs already,
-and finds nothing to do while nothing marks a case. A pass lists every subject
-with a `requested` record ([where the records are](../development/environment-variables.md#deletion-records))
-and finishes the ones the database still holds a marked case for: it clears
-every store again, then deletes the row, writing the `completed` record in the
+**Finishing a delete that stopped after its mark.** A pass lists every subject
+with a `requested` record and finishes the ones the database still holds a
+marked case for: it clears every store again, then deletes the row, writing the
+`completed` record in the
 row's transaction. If that record cannot be written, or takes over 30 s, the
 row stays. The mark decides, never a record: a case that is not marked, or is of
 another enterprise than its record says, is left alone. A marked case whose row
@@ -207,12 +236,16 @@ no longer loads is finished like any other. The pass takes the same
 tombstone as a delete, so a case with work in flight, or that another delete is
 clearing, is left for the next pass. A case that fails is logged by its id and
 the error's class, and the pass goes on. The `case_deleted` audit row names no
-actor.
+actor, and counts what the pass itself cleared; the `requested` record says who
+asked.
 
 | Where the records are | Who runs the pass |
 |---|---|
 | The deployment's own database (single tenant) | The API, at startup and every 5 minutes, whatever `RUN_SCHEDULER` says; never under `SKIP_SERVICE_CHECKS` |
 | The object store (`TENANT_PROVIDER=multi`) | `fm-finish-deletes`, one pass per run, scheduled by the deployment |
+
+Under `SKIP_SERVICE_CHECKS` no pass runs in the API, so a delete that stops after its
+mark waits for a retry by its creator, or for a start without that setting.
 
 Run `fm-finish-deletes` with the API's image, settings and database role, plus
 `DELETION_RECORDS_LIST_ACCESS_KEY_ID` and
@@ -287,8 +320,9 @@ a database role that row-level security does not bind.
   a tombstone that lapsed under a stalled delete, a read reports `false` while
   a delete may still run. A client still handles a turn's or title call's 409
   `CASE_DELETE_IN_PROGRESS` and the 404 as before.
-- **`deleting: true` with no delete running.** `deleting` reports the
-  delete's tombstone, which a delete writes before it checks for work in
+- **`deleting: true` with no delete running.** On a case that is not marked,
+  `deleting` reports the delete's tombstone, which a delete writes before it
+  checks for work in
   flight and which lapses 30 s after it was written or last renewed unless it
   is removed. So it can read `true` for up to 30 s with no delete running, and
   turns and title calls are refused for the same span. A client reading again sees it clear.
