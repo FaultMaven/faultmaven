@@ -718,14 +718,28 @@ async def test_an_out_of_date_schema_is_residue(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def settings_of(monkeypatch):
+    """The settings an environment gives, forgotten after the test: cached, the
+    server they name would refuse the next application this process starts."""
+    from faultmaven.config.settings import get_settings, reset_settings
+
+    def build(**environment):
+        for name, value in environment.items():
+            monkeypatch.setenv(name, value)
+        reset_settings()
+        return get_settings()
+
+    yield build
+    reset_settings()
+
+
 @pytest.mark.parametrize("variable", ["REDIS_HOST", "CHROMADB_URL"])
 async def test_a_named_server_that_does_not_answer_is_neither_clean_nor_wiped(
-    monkeypatch, tmp_path, variable
+    settings_of, tmp_path, variable
 ):
     """The sharpest false-clean: reporting a local store clear while the server
     still holds every session, revocation watermark or vector."""
-    from faultmaven.config.settings import get_settings, reset_settings
-
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))
         port = closed.getsockname()[1]
@@ -733,15 +747,12 @@ async def test_a_named_server_that_does_not_answer_is_neither_clean_nor_wiped(
         "REDIS_HOST": {"REDIS_HOST": "127.0.0.1", "REDIS_PORT": str(port)},
         "CHROMADB_URL": {"CHROMADB_URL": f"http://127.0.0.1:{port}"},
     }
-    for name, value in {
-        "SKIP_SERVICE_CHECKS": "false",
-        "CHROMADB_KB_PERSIST_DIR": str(tmp_path / "kb"),
-        "CHROMADB_EVIDENCE_PERSIST_DIR": str(tmp_path / "evidence"),
+    settings = settings_of(
+        SKIP_SERVICE_CHECKS="false",
+        CHROMADB_KB_PERSIST_DIR=str(tmp_path / "kb"),
+        CHROMADB_EVIDENCE_PERSIST_DIR=str(tmp_path / "evidence"),
         **names[variable],
-    }.items():
-        monkeypatch.setenv(name, value)
-    reset_settings()
-    settings = get_settings()
+    )
 
     if variable == "REDIS_HOST":
         surface = await wd.survey_redis(settings, verify=True)
@@ -770,20 +781,19 @@ def test_the_cloud_refusal_carries_no_advice_about_a_blank_variable():
     assert said == "StoreUnavailableError: Redis is required"
 
 
-async def test_the_chromadb_server_is_stated_without_its_credentials(monkeypatch):
-    from faultmaven.config.settings import get_settings, reset_settings
+async def test_the_chromadb_server_is_stated_without_its_credentials(
+    monkeypatch, settings_of
+):
     from faultmaven.infrastructure import chroma_client
 
     url = "http://hunter2:hunter2@chroma.internal:8001/?token=hunter2"
-    monkeypatch.setenv("CHROMADB_URL", url)
-    monkeypatch.setenv("SKIP_SERVICE_CHECKS", "false")
-    reset_settings()
+    settings = settings_of(CHROMADB_URL=url, SKIP_SERVICE_CHECKS="false")
     client = MagicMock()
     client.get_settings.return_value.chroma_server_host = "chroma.internal"
     client.list_collections.return_value = []
     monkeypatch.setattr(chroma_client, "build_http_client", lambda *a, **k: client)
 
-    surface = await wd.survey_vectors(get_settings(), verify=False)
+    surface = await wd.survey_vectors(settings, verify=False)
 
     assert surface.target == "external server http://chroma.internal:8001"
     assert "hunter2" not in surface.render()
