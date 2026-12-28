@@ -169,9 +169,19 @@ def test_a_pass_over_the_stopped_deletes_is_refused():
     assert "Refusing to run: " in output and "hunter2" not in output
 
 
-def test_a_command_that_composes_the_container_is_refused():
+@pytest.mark.parametrize(
+    ("settings", "said"),
+    [
+        (_NAMED["REDIS_HOST"], "REDIS_HOST names a Redis server"),
+        (
+            {"REDIS_HOST": _NAMED["REDIS_URL"]["REDIS_URL"], "LOG_LEVEL": "DEBUG"},
+            "REDIS_HOST is not a host name or an IP address alone.",
+        ),
+    ],
+)
+def test_a_command_that_composes_the_container_is_refused(settings, said):
     command = _command("promote_platform_admin", "admin")
-    code, output = _run(command, _NAMED["REDIS_HOST"])
+    code, output = _run(command, settings)
 
     assert code == 1, output[-3000:]
-    assert "REDIS_HOST names a Redis server" in output, output[-3000:]
+    assert said in output and "hunter2" not in output, output[-3000:]

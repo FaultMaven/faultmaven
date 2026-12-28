@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from faultmaven.config.deployment_coherence import (
     StoreUnavailableError,
+    bare_host,
     named_host,
     named_server_refusal,
     server_text,
@@ -320,6 +321,9 @@ class RedisClientFactory:
         ``db`` or ``password`` argument is ignored whenever a URL wins,
         including when the URL came from settings and the discrete arguments
         were the explicit ones.
+
+        Raises :class:`RedisUnavailableError` for a host that is more than a
+        host name or an IP address: a URL typed there may hold a password.
         """
         empty = {"host": None, "port": None, "password": None, "db": None}
 
@@ -347,6 +351,15 @@ class RedisClientFactory:
             # `db or ...` would swallow an explicit 0 — the default database.
             "db": db_config.redis_db if db is None else db,
         }
+        try:
+            if config["host"]:
+                bare_host(config["host"])
+        except ValueError:
+            raise RedisUnavailableError(
+                "REDIS_HOST is not a host name or an IP address alone. Write only "
+                "that in it, with REDIS_PORT, REDIS_DB and REDIS_PASSWORD beside it, "
+                "or the whole address in REDIS_URL."
+            ) from None
         logger.debug(
             f"Built Redis config from settings: {config['host']}:{config['port']}"
             f"/{config['db']} (auth: {'yes' if config['password'] else 'no'})"

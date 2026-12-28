@@ -32,6 +32,10 @@ A URL wins wholesale: it already carries host, port, password and database, so
 the discrete fields are left unset. Cloud uses form 4 (discrete
 `REDIS_PASSWORD`); standalone and Docker Compose use form 2 or FakeRedis.
 
+In forms 3 and 4 the host is a host name or an IP address alone. Anything else, a
+whole URL or `host:port` for example, raises `RedisUnavailableError`, whose text
+holds no part of the value.
+
 **Consequence, and the reason this document exists:** because form 1
 short-circuits everything, *any* caller that passes a self-assembled
 `redis_url` bypasses the password lookup entirely. Passing `None` is not a

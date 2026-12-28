@@ -637,6 +637,51 @@ async def test_a_url_that_cannot_be_read_is_refused_and_dials_none(
     assert caplog.messages == []
 
 
+@pytest.mark.parametrize("cloud", [False, True])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "redis://:hunter2@cache:6379/0",
+        ":hunter2@cache",
+        "cache:6379",
+        "hunter2:6379",
+        "cache/hunter2",
+        "cache hunter2",
+        "[::1]",
+        "::1%:hunter2@cache",
+    ],
+)
+async def test_a_redis_host_that_is_more_than_a_host_is_refused_and_not_printed(
+    use_settings, monkeypatch, caplog, host, cloud
+):
+    use_settings(cloud=cloud, redis_host=host)
+    monkeypatch.setattr(rc.redis.Redis, "ping", None)  # a dial would raise TypeError
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(RedisUnavailableError) as refused:
+            await get_async_redis_client()
+
+    assert str(refused.value) == (
+        "REDIS_HOST is not a host name or an IP address alone. Write only that in "
+        "it, with REDIS_PORT, REDIS_DB and REDIS_PASSWORD beside it, or the whole "
+        "address in REDIS_URL."
+    )
+    assert "hunter2" not in "".join(traceback.format_exception(refused.value))
+    assert caplog.messages == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["cache", "fm_redis.my-ns.svc.", "10.0.0.5", "127.1", "::1", "fe80::1%eth0.100"],
+)
+def test_every_bare_host_builds_a_client_for_it(use_settings, host):
+    use_settings(redis_host=host)
+
+    client = RedisClientFactory.create_client()
+
+    assert client.connection_pool.connection_kwargs["host"] == host
+
+
 async def test_url_password_is_not_in_the_cloud_refusal_message(
     use_settings, fake_redis_module
 ):

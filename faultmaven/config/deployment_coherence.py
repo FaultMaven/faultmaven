@@ -92,6 +92,15 @@ def named_redis_variable(settings: Any) -> Optional[str]:
 _FREE_TEXT_PARAMETERS = {"username", "password", "client_name"}
 
 
+def bare_host(host: str) -> str:
+    """``host``, or ``ValueError`` unless it is shaped like a name or an IP address."""
+    if not re.fullmatch(r"[\w.:%-]+", host):
+        raise ValueError("no host")
+    if ":" in host or "%" in host:  # an IPv6 address, or one with a zone
+        ipaddress.ip_address(host)
+    return host
+
+
 def named_host(url: str, host: Optional[str]) -> str:
     """``host``, which a client read from ``url``, if it is the host ``url`` names.
 
@@ -107,9 +116,7 @@ def named_host(url: str, host: Optional[str]) -> str:
         rest += name if free else parameter
     if not host or "@" in rest:
         raise ValueError("no host")
-    if not re.fullmatch(r"[\w.-]+", host):
-        ipaddress.ip_address(host)
-    return host
+    return bare_host(host)
 
 
 def server_text(scheme: str, host: str, port: int) -> str:
