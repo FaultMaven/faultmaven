@@ -263,7 +263,7 @@ def _create_chromadb_client(settings: FaultMavenSettings, persist_dir: str, labe
             return client
         except ChromaClientConfigError:
             # A client that must not be built (a malformed credential, a
-            # chromadb with no session to bound) is not an unreachable server,
+            # chromadb with no session to bound) is not an unusable server,
             # which the refusal below would call it.
             raise
         except Exception as e:

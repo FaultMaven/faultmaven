@@ -512,7 +512,7 @@ express a *capability* requirement rather than a degradation policy stay on
 standalone runs in-process FakeRedis (`fakeredis_or_fail`) and a local ChromaDB
 client (`local_chroma_or_fail`, #901) by design at any `ENVIRONMENT` when its
 settings name no server or `SKIP_SERVICE_CHECKS=true` skips it. Otherwise a named
-server that does not answer at startup is refused in every mode, #3582.)
+server that cannot be used at startup is refused in every mode, #3582.)
 
 A container factory that catches its own construction failure hands it to this
 predicate at its wiring line (`unbuilt_where_must_not_degrade`,

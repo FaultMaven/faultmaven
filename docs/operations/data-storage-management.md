@@ -212,8 +212,8 @@ questions that implies are answered from the settings the running server reads
   ChromaDB store. All three refuse before the SQL wipe. `--keep-chroma` is the
   escape hatch when the KB genuinely has no vector store yet.
 
-With `--rebuild`, a Redis or ChromaDB server that the settings name and that does
-not answer, or `SKIP_SERVICE_CHECKS=true`, is refused before the SQL wipe too.
+With `--rebuild`, a Redis or ChromaDB server that the settings name and that
+cannot be used, or `SKIP_SERVICE_CHECKS=true`, is refused before the SQL wipe too.
 
 **Exit codes:** `0` did what it said · `1` refused, nothing written · `2` wiped,
 then `--rebuild` ingested with failures or not at all: once the cause is fixed,

@@ -101,7 +101,7 @@ def _patch_underlying_redis(monkeypatch, client):
 
     Patches the REAL infrastructure factory rather than _get_redis itself, so the
     FakeRedis-rejection guard inside _get_redis is actually exercised. This is
-    a standalone with no Redis server named; a named one that does not answer
+    a standalone with no Redis server named; a named one that cannot be used
     raises, which the caller's error handling covers.
     """
     import faultmaven.infrastructure.redis_client as rc

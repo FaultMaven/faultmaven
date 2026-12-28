@@ -755,9 +755,9 @@ async def test_a_named_server_that_does_not_answer_is_neither_clean_nor_wiped(
     assert deleted == 0 and f"{variable} names a" in error
     # Followed as the refusal alone advises, the wipe would miss the server.
     advice = (
-        f"set {variable} blank to run on the local store. For a wipe, start the "
-        "server and re-run: with the variable blank this command inspects the local "
-        "store and never reaches that server."
+        f"set {variable} blank to run on the local store. For a wipe, make the "
+        "server usable and re-run: with the variable blank this command inspects the "
+        "local store and never reaches that server."
     )
     assert surface.unreachable.endswith(advice) and error.endswith(advice)
     assert list(tmp_path.iterdir()) == [], "no local store may take its place"

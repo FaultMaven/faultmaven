@@ -406,7 +406,7 @@ async def get_async_redis_client(
     adds is the liveness check: a client that cannot ping is not a working
     client, and its pool is released rather than leaked.
 
-    A named server that does not answer raises :class:`RedisUnavailableError`
+    A named server that cannot be used raises :class:`RedisUnavailableError`
     in every deployment mode (#3582).
 
     ``on_built`` is handed a real client as soon as it is built, before the

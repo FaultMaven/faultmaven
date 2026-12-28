@@ -121,8 +121,8 @@ class ChromaClientConfigError(RuntimeError):
 
     No caller may answer it with a degraded mode: the container's client
     acquisition and ``DIContainer.initialize`` re-raise it ahead of their
-    failure handling. The acquisition's handling is for a server that does not
-    answer, and would blame connectivity for a configuration fault
+    failure handling. The acquisition's handling is for a server that cannot
+    be used, and would blame the server for a configuration fault
     (#1173, #2056).
 
     A ``RuntimeError``, like ``TenancyConfigurationError``, because that is

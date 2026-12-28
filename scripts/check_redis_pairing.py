@@ -8,7 +8,7 @@ Neither half is self-evident at run time:
 * Redis is resolved by :func:`get_async_redis_client`, which returns the
   in-process FakeRedis when no server is named and ``DEPLOYMENT_MODE`` is not
   ``cloud``: a job that lost its ``REDIS_*`` environment would test the stand-in
-  and stay green (fm#1031). A named server that does not answer is refused.
+  and stay green (fm#1031). A named server that cannot be used is refused.
 * Which parser redis-py uses is decided by whether ``hiredis`` imports, and
   ``hiredis`` is a transitive extra (``redis[hiredis]``). Losing it swaps in the
   pure-Python parser, which behaves differently enough to hide a class of bug

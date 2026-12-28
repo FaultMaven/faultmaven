@@ -519,7 +519,7 @@ class TestDIContainerErrorHandling:
 
         When ChromaDB vector store creation over the local client fails, the
         container registers it as failed but continues — no InMemory fallback
-        (Principle: no dual paths). A named server that does not answer is
+        (Principle: no dual paths). A named server that cannot be used is
         refused instead (#3582).
         """
         container = DIContainer()

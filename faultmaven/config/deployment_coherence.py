@@ -138,11 +138,11 @@ def named_server_refusal(variable: str, server: str, settings: Any, reason: str)
     both = variable == "REDIS_URL" and (settings.database.redis_host or "").strip()
     blank = "REDIS_URL and REDIS_HOST" if both else variable
     return (
-        f"{variable} names a {server} server that did not answer at startup "
+        f"{variable} names a {server} server that could not be used at startup "
         f"({reason}). Refusing to start on a local stand-in: what that server "
         "holds would be out of reach, and what is written meanwhile would be "
-        f"lost. {origin}Start the server, or set {blank} blank to run on the "
-        "local store."
+        f"lost. {origin}Start the server, or correct its settings or this "
+        f"installation, or set {blank} blank to run on the local store."
     )
 
 
@@ -218,7 +218,7 @@ def _check_cloud(settings: Any) -> List[str]:
     # RedisSessionStore over the container's Redis client, real or FakeRedis;
     # no setting selects it. This refuses a cloud deployment that names no
     # server before composition; the client factory refuses one whose server
-    # does not answer.
+    # cannot be used.
     if named_redis_variable(settings) is None:
         problems.append(
             "Cloud requires a real Redis server: set REDIS_URL or REDIS_HOST. "

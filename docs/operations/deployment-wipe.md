@@ -308,7 +308,7 @@ on a half-wiped database and only fail later, at the first SSO login.
 
 It also exits 5 when a surface could **not be inspected** — including a database
 the preflight could not reach, and a ChromaDB or Redis server that is named and
-does not answer. Silence from a surface nobody could read is not a clean bill of
+cannot be used. Silence from a surface nobody could read is not a clean bill of
 health, which is the entire failure mode this procedure was built around.
 
 Tables are reported in three states, not two: counted, **absent** (the migration
@@ -388,8 +388,8 @@ so the pack comes from the audited `kb_seed` job — not from a restart.
 - **FakeRedis has nothing to wipe.** With no Redis server named, the keyspace
   lives inside the API process, and a CLI process has its own empty copy; the
   command says so rather than reporting "0 keys deleted".
-- **A named server that does not answer is never replaced by a local store.** The
-  command reports a Redis or ChromaDB it cannot reach as **NOT INSPECTED**, and
+- **A named server that cannot be used is never replaced by a local store.** The
+  command reports a Redis or ChromaDB it cannot use as **NOT INSPECTED**, and
   `--wipe` deletes nothing from it and exits 3.
 - **Counts distinguish objects from metadata sidecars.** The filesystem backend
   writes a `<key>.meta` beside every file, so a single count of `list_keys`

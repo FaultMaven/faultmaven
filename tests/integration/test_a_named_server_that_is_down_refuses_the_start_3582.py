@@ -116,7 +116,7 @@ def test_the_server_process_says_when_a_url_names_no_server():
 
     assert code == 3, output[-3000:]
     assert "CHROMADB_URL names no server that can be read from it." in output
-    assert "did not answer" not in output
+    assert "could not be used" not in output
 
 
 @pytest.mark.parametrize("variable", list(_NAMED))
@@ -152,9 +152,9 @@ def test_a_wipe_verification_fails(variable):
     assert code == 5, output[-3000:]
     assert f"{variable} names a " in output, output[-3000:]
     assert (
-        f"set {variable} blank to run on the local store. For a wipe, start the "
-        "server and re-run: with the variable blank this command inspects the local "
-        "store and never reaches that server."
+        f"set {variable} blank to run on the local store. For a wipe, make the "
+        "server usable and re-run: with the variable blank this command inspects the "
+        "local store and never reaches that server."
     ) in output
     assert "hunter2" not in output
 

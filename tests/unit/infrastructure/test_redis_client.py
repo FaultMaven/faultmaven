@@ -24,6 +24,7 @@ a hand-written ``is_cloud`` or plain-string password would let a dead gate pass.
 import asyncio
 import gc
 import logging
+import re
 import traceback
 import weakref
 
@@ -334,13 +335,43 @@ async def test_a_named_server_that_does_not_answer_is_refused_on_standalone(
         await get_async_redis_client()
 
     said = (
-        f"{variable} names a Redis server that did not answer at startup "
-        "({reason})." + _OUT_OF_REACH + f" Start the server, or set {blank} "
-        "blank to run on the local store."
+        f"{variable} names a Redis server that could not be used at startup "
+        "({reason})." + _OUT_OF_REACH + " Start the server, or correct its settings or "
+        f"this installation, or set {blank} blank to run on the local store."
     )
     # The class, never the exception's text, so a log line may hold it whole.
     assert str(refused.value) == said.format(reason="ConnectionError")
     assert refused.value.logged == str(refused.value)
+
+
+@pytest.mark.parametrize("credential", ["", ":hunter2@"])
+async def test_a_server_that_rejects_the_password_is_refused_as_unusable(
+    use_settings, credential
+):
+    """It answered: a loopback server that requires a password it is not given."""
+
+    async def _refuse_each_command(reader, writer):
+        while sent := await reader.read(4096):
+            for command in re.findall(rb"\*\d+\r\n\$\d+\r\n(\w+)", sent):
+                auth = command.upper() == b"AUTH"
+                writer.write(b"-WRONGPASS bad\r\n" if auth else b"-NOAUTH none\r\n")
+        writer.close()
+
+    server = await asyncio.start_server(_refuse_each_command, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    use_settings(redis_url=f"redis://{credential}127.0.0.1:{port}/0")
+
+    async with server:
+        with pytest.raises(RedisUnavailableError) as refused:
+            await get_async_redis_client()
+
+    said = str(refused.value)
+    assert said.startswith(
+        "REDIS_URL names a Redis server that could not be used at startup "
+        "(AuthenticationError)."
+    )
+    assert "Start the server, or correct its settings" in said
+    assert "did not answer" not in said and "hunter2" not in said
 
 
 async def test_the_refusal_says_when_the_preset_named_the_server(

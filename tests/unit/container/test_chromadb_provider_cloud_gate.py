@@ -153,7 +153,7 @@ def test_standalone_unusable_server_is_refused(
 
     message = str(refused.value)
     assert message.startswith(
-        "CHROMADB_URL names a ChromaDB server that did not answer at startup "
+        "CHROMADB_URL names a ChromaDB server that could not be used at startup "
         "(ValueError)."
     )
     said = "".join(traceback.format_exception(refused.value)) + caplog.text

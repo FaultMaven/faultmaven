@@ -23,7 +23,7 @@ earliest point that can know it:
    container did not initialize): nothing then says which stores exist, and
    the request middleware builds a client per process when none was published.
 
-A named server that does not answer is refused for any number of processes,
+A named server that cannot be used is refused for any number of processes,
 when the container builds its client (#3582).
 
 Several processes over one **SQLite** database are refused too (#2281, owner

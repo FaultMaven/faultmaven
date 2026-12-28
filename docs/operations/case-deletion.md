@@ -208,7 +208,7 @@ Run `fm-finish-deletes` with the API's image, settings and database role, plus
 `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY`, which the API does not get. It clears
 the stores its own settings name, so they must be the API's. It exits 0 when the
 pass ran, cases left for the next pass included, and 1 when the records could not
-be listed, when a delete failed, when Redis or ChromaDB does not answer, or when
+be listed, when a delete failed, when Redis or ChromaDB cannot be used, or when
 it refused: with the records in the database, under `SKIP_SERVICE_CHECKS`,
 without a usable store or a listing key (it names the variable), with settings
 that contradict `DEPLOYMENT_MODE` (the API refuses to start with them too), or as

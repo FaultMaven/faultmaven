@@ -553,8 +553,8 @@ def _failure_text(exc: Exception) -> str:
     said = f"{type(exc).__name__}: {exc}"
     if isinstance(exc, StoreUnavailableError) and "blank to run on" in said:
         said += (
-            " For a wipe, start the server and re-run: with the variable blank this "
-            "command inspects the local store and never reaches that server."
+            " For a wipe, make the server usable and re-run: with the variable blank "
+            "this command inspects the local store and never reaches that server."
         )
     return said
 

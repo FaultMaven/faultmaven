@@ -199,8 +199,8 @@ class DIContainer(BaseDIContainer):
                 is_tenancy_refusal = isinstance(e, TenancyConfigurationError)
 
             # So does the gate's own refusal, raised by the signer (#2705), and
-            # a store the deployment needs and cannot reach: in development too,
-            # a named server that does not answer ends the start (#3582).
+            # a store the deployment needs and cannot use: in development too,
+            # a named server that cannot be used ends the start (#3582).
             if isinstance(e, StoreUnavailableError):
                 logger.error(e.logged)
             if is_tenancy_refusal or isinstance(e, DeploymentCoherenceError):

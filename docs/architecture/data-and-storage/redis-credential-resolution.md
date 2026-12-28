@@ -184,7 +184,7 @@ So liveness is tracked on the check path:
   first initialization skips the ping — the composition root has already
   validated that client and a second ping is pure cost.
 - The factory returns FakeRedis only when no server is named, and that rung is
-  terminal. For a named server that does not answer it raises
+  terminal. For a named server that cannot be used it raises
   `RedisUnavailableError`; the stand-in the limiter then adopts is degraded and
   keeps retrying, so recovery still promotes.
 - Retries stay on the cooldown. The one immediate re-entry is the transition

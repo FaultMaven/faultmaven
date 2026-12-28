@@ -188,7 +188,7 @@ The settings that back this infrastructure still exist in the codebase (see [Con
 |----------|---------|-------------|
 | `DATABASE_URL` | `sqlite+aiosqlite:///./data/faultmaven.db` | Database connection URL. Cases, users and every other table live here; its dialect (SQLite or PostgreSQL) picks the repository |
 | `REDIS_URL` | _(unset)_ | Redis server URL for sessions; wins over `REDIS_HOST` |
-| `REDIS_HOST` | _(unset)_ | Redis server host for sessions. With neither variable set, Standalone uses the in-process FakeRedis. A server that is named and does not answer at startup stops the start |
+| `REDIS_HOST` | _(unset)_ | Redis server host for sessions. With neither variable set, Standalone uses the in-process FakeRedis. A server that is named and cannot be used at startup stops the start |
 | `VECTOR_STORAGE_TYPE` | `chromadb` | Vector storage: ChromaDB, a local `PersistentClient` unless `CHROMADB_URL` names a server |
 
 #### Cloud-Surface Settings (configured in Cloud, not the Standalone template)
