@@ -431,7 +431,7 @@ def _record_verdict_on_root(
     row showing a mechanism that produces it again (``_mechanism_basis``,
     any row on record: the mechanism need not postdate the root). Its new
     rows extend a standing verdict of the same value, and one that adds
-    none leaves it as it is (any rows it cited that do not qualify are
+    none leaves it as it is (when no row it cited qualifies, those rows are
     named). One citing none on a root without a standing verdict of that
     value is refused with a feedback line and leaves the root's verdict as
     it was."""

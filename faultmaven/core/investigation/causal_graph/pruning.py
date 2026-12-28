@@ -120,6 +120,16 @@ def _hypothesis_lacks_real_chain(hyp: "Hypothesis") -> bool:
     return not hyp.path or len(hyp.path) <= 2
 
 
+def _leaves_a_root_verdict(case: Case, hyp: "Hypothesis", path: list) -> bool:
+    """True when ``hyp``'s root holds a standing why-stopping verdict and
+    ``path`` does not run through it, so adopting ``path`` would lose the verdict
+    (#3028). A path through it is a deepening, which ``attach_root`` settles."""
+    root = case.causal_nodes.get(hyp.root_node_id or "")
+    return (
+        root is not None and root.root_terminal is not None and root.node_id not in path
+    )
+
+
 def resolve_orphan_chains(case: Case, *, turn: int | None = None) -> list[dict]:
     """Resolve emitted chains the LLM left unlinked (the invariant: every chain
     explaining D attaches to exactly one hypothesis). Run AFTER chain ingest.
@@ -129,13 +139,15 @@ def resolve_orphan_chains(case: Case, *, turn: int | None = None) -> list[dict]:
 
     - **T1 — deterministic re-attach.** Exactly one hypothesis restates it
       ``>= RESTATEMENT_STRONG`` with no other ``>= RESTATEMENT_AMBIGUOUS``, and
-      that hypothesis lacks a real chain of its own: re-root it onto the orphan
-      chain and GC its abandoned stub. Mutates the graph in place.
+      that hypothesis lacks a real chain of its own and leaves no root with a
+      standing why-stopping verdict behind (``_leaves_a_root_verdict``): re-root
+      it onto the orphan chain and GC its abandoned stub. Mutates the graph in
+      place.
     - **T2a — ambiguous.** The orphan restates a hypothesis but not
       unambiguously (best in ``[AMBIGUOUS, STRONG)``, or two-plus hypotheses
-      ``>= AMBIGUOUS``, or the sole strong match already owns a real chain):
-      returned for the caller to surface as a one-turn LLM nudge. NOT
-      auto-resolved.
+      ``>= AMBIGUOUS``, or the sole strong match already owns a real chain or
+      would leave such a verdict behind): returned for the caller to surface as
+      a one-turn LLM nudge. NOT auto-resolved.
     - **benign.** Matches no hypothesis (best ``< AMBIGUOUS``): left as a
       standalone candidate root ("an unexplained candidate root is fine").
 
@@ -184,13 +196,15 @@ def resolve_orphan_chains(case: Case, *, turn: int | None = None) -> list[dict]:
             continue  # benign standalone candidate root
 
         # T1: exactly one hypothesis matches (so the sole match is also the only
-        # one >= STRONG, since STRONG > AMBIGUOUS), it owns no real chain, and the
-        # overlap is substantive (not a single-word containment artifact).
+        # one >= STRONG, since STRONG > AMBIGUOUS), it owns no real chain, the
+        # overlap is substantive (not a single-word containment artifact), and
+        # the move loses no verdict on its present root.
         if (
             len(scored) == 1
             and scored[0][0] >= RESTATEMENT_STRONG
             and _hypothesis_lacks_real_chain(scored[0][1])
             and _substantive_overlap(node.statement, scored[0][1].statement)
+            and not _leaves_a_root_verdict(case, scored[0][1], path)
         ):
             hyp = scored[0][1]
             old_path = hyp.path or []
@@ -202,7 +216,7 @@ def resolve_orphan_chains(case: Case, *, turn: int | None = None) -> list[dict]:
             referenced = _referenced_node_ids(case)  # graph changed — refresh
             continue
 
-        # T2a: matched but ambiguous (or the strong match already owns a chain).
+        # T2a: matched but ambiguous (or the strong match owns a chain or a verdict).
         ambiguous.append(
             {
                 "root_id": root_id,

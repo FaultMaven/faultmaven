@@ -1599,9 +1599,12 @@ reference (evidence link, hypothesis update, need motivator) resolves to the kep
 hypothesis rather than shifting onto the wrong sibling. A chain the LLM emitted
 for the duplicate is left to the existing orphan-chain post-pass
 (`resolve_orphan_chains`), which re-attaches it to a **flat** standing hypothesis
-under its own anti-clobber guard (`_hypothesis_lacks_real_chain`); the dedup does
-**not** re-root the canonical itself — doing so would bypass that guard and could
-GC a validated hypothesis's existing chain. Telemetry:
+under its own anti-clobber guard: the hypothesis has no real chain
+(`_hypothesis_lacks_real_chain`), and its root holds no standing why-stopping
+verdict, unless the new chain runs through that root (`_leaves_a_root_verdict`,
+#3028). Otherwise the model is asked. The dedup does **not** re-root the canonical
+itself — doing so would bypass that guard and could GC a validated hypothesis's
+existing chain. Telemetry:
 `faultmaven_hypothesis_dedup_skipped_total`.
 
 *Rejected alternative — reuse the §7.1.2 fold bar (0.6) / dedup by containment.*
