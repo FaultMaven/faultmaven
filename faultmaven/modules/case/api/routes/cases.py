@@ -242,11 +242,11 @@ async def delete_case(
     stands: until it is removed or lapses, or the case is gone (404) (#2510).
     If whether work is in flight cannot be read (#2096), or the record that a
     delete starts with cannot be stored (#3566), the delete answers 503
-    `CASE_DELETE_UNAVAILABLE` with `Retry-After` and clears nothing. For a case
-    that it reads as already marked, 202 takes the place of this 409 and this
-    503.
+    `CASE_DELETE_UNAVAILABLE` with `Retry-After` and clears nothing. Before it
+    answers this 409 or this 503 it reads the case again: if the case is gone it
+    answers 204 instead, and if it is marked, 202.
 
-    Returns 204 No Content when the case is gone.
+    Returns 204 No Content when the delete ended or the case was gone.
     """
     case_service = check_case_service_available(case_service)
 

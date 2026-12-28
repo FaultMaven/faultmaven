@@ -189,8 +189,10 @@ for every reader of the case (#2510). Unless the case is marked (below), it read
 delete succeeds. No other
 read reports it.
 
-For a case that it reads as marked already, the delete answers 202 in place of that
-409 and that 503. It reads the mark with the case, and again when it is refused.
+Before it answers that 409 or that 503 the delete reads the case again, as another
+delete can have marked it or ended meanwhile. If the case is gone it answers 204
+instead, and if it is marked, 202. If the case cannot be read, the refusal stands,
+unless the case was marked when the delete first read it: then 202.
 
 ## The order of a delete (#3566)
 

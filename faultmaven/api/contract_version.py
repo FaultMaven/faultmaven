@@ -168,6 +168,8 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
   answer when the case was being marked. A retry is safe.
 * 503 `CASE_DELETE_UNAVAILABLE` is also sent when the record a delete starts with
   could not be stored. Nothing was cleared.
+* Before a 409 `CASE_WORK_IN_PROGRESS` or that 503 the case is read again: if
+  another delete ended meanwhile the answer is 204, and if it marked the case, 202.
 * The 403 and the 409 `DUPLICATE_REQUEST` it already answered are declared.
 
 MINOR because the one client that deletes a case, the extension, survives it: it

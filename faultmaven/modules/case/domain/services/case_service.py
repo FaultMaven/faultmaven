@@ -1183,9 +1183,11 @@ class CaseService(CaseDriverMixin, ICaseService):
             ``user_id`` can see the case but did not create it (delete is
             governance, ADR-020 D2).
 
+        Raises NotFoundError when there is no such case, or ``user_id`` cannot see
+        it (the route answers 204, as for a case already deleted): at the first
+        read, or at the one after a refusal (the first two below).
+
         Raises, for a case not known to be marked:
-            NotFoundError: no such case, or ``user_id`` cannot see it (the
-                route answers 204, as for a case already deleted).
             CaseWorkInProgress: work on the case is in flight, or another
                 delete of it runs; nothing is cleared.
             CaseDeleteUnavailable: the lease store is unreachable, or
@@ -1226,10 +1228,8 @@ class CaseService(CaseDriverMixin, ICaseService):
                     case_id, enterprise_id, user_id, attempt_id, cleared
                 )
         except Exception as e:
-            if not marked and isinstance(
-                e, (CaseWorkInProgress, CaseDeleteUnavailable)
-            ):
-                marked = await self._marked_since(case_id, enterprise_id)
+            if isinstance(e, (CaseWorkInProgress, CaseDeleteUnavailable)):
+                marked = await self._marked_now(case_id, user_id, marked)
             if not marked:
                 raise
             logger.error(
@@ -1240,15 +1240,21 @@ class CaseService(CaseDriverMixin, ICaseService):
             return "will_finish"
         return "deleted"
 
-    async def _marked_since(self, case_id: str, enterprise_id: str) -> bool:
-        """Whether another delete marked the case that this one was refused;
-        ``False`` when that cannot be read, so the refusal stands."""
+    async def _marked_now(
+        self, case_id: str, user_id: Optional[str], known: bool
+    ) -> bool:
+        """Whether the case this delete was refused is marked, read again as
+        another delete may have marked it, or ended (``NotFoundError``);
+        ``known`` when it cannot be read."""
         try:
-            return case_id in await self.marked_for_deletion(enterprise_id)
+            case = await self.require_case(case_id, user_id)
+        except NotFoundError:
+            raise
         except Exception as e:
             name = exception_log_name(e)
-            logger.warning(f"Could not read whether case {case_id} is marked: {name}")
-            return False
+            logger.warning(f"Could not read case {case_id} again: {name}")
+            return known
+        return case.deleting_since is not None
 
     async def _request_delete(
         self,

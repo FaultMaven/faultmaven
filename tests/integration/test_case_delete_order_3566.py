@@ -23,11 +23,13 @@ from faultmaven.infrastructure.concurrency.inflight import (
     hold_case,
     tombstone_key,
 )
+from faultmaven.infrastructure.deletion_records.base import DeletionRecordsError
 from faultmaven.infrastructure.tasks.finish_deletes import Pass
 from faultmaven.modules.case.api.routes.dependencies import (
     _di_get_case_service_dependency,
 )
 from faultmaven.modules.case.api.routes.router import router
+from faultmaven.modules.case.contracts import CaseDeletion
 from faultmaven.modules.case.domain.services import case_service
 from faultmaven.modules.case.infrastructure import case_driver_sql
 from faultmaven.modules.case.infrastructure.postgresql_hybrid_case_repository.repository import (
@@ -276,16 +278,48 @@ async def test_a_retry_on_a_marked_case_answers_that_it_will_be_deleted(
     assert await order.left(order.id) == GONE
 
 
-@pytest.mark.parametrize("state", ["marked", "not marked", "cannot be read"])
-@pytest.mark.parametrize("refusal", [IN_PROGRESS, UNAVAILABLE], ids=["held", "Redis"])
+async def _ends(order):
+    """Another delete of the case ends."""
+    await order.mark(order.id)
+    order.store.held.clear()
+    deletion = CaseDeletion(order.id, order.enterprise, None)
+    assert await order.repository.delete(order.id, deletion=deletion)
+
+
+_AFTER_A_REFUSAL = {
+    "marked": WILL_FINISH,
+    "gone before the refusal": DELETED,
+    "gone after the refusal": DELETED,
+    "not marked": None,
+    "cannot be read": None,
+    "marked when loaded, cannot be read": WILL_FINISH,
+}
+
+
+@pytest.mark.parametrize(
+    "refusal, state",
+    [
+        (refusal, state)
+        for refusal in ("held", "Redis", "record")
+        for state in _AFTER_A_REFUSAL
+        # A delete of a case marked when loaded writes no ``requested``.
+        if not (refusal == "record" and "loaded" in state)
+    ],
+)
 async def test_a_refusal_reads_again_whether_the_case_is_marked(
     order, monkeypatch, refusal, state
 ):
-    """Another delete marks it after this one read the case, and the gate refuses:
-    that delete holds the tombstone, or Redis fails."""
-    begin, held = CaseDeleteGate.begin, None
-    if refusal == IN_PROGRESS:
-        held = await begin(CaseDeleteGate(order.redis), order.key)
+    """Another delete marks the case, or ends, after this one read it, and this
+    one is refused: the other's tombstone, Redis or the record. ``None``: the
+    refusal is the answer."""
+    answer = _AFTER_A_REFUSAL[state]
+    target, name, held = CaseDeleteGate, "begin", None
+    refuse = CaseDeleteGate.begin
+    if refusal == "held":
+        held = await refuse(CaseDeleteGate(order.redis), order.key)
+    elif refusal == "record":
+        target, name = order.records, "write"
+        refuse = _raising(DeletionRecordsError)
     else:
         server = fakeredis.FakeServer()
         server.connected = False
@@ -293,18 +327,43 @@ async def test_a_refusal_reads_again_whether_the_case_is_marked(
             fakeredis_aio.FakeRedis(server=server)
         )
 
-    async def after_the_mark(gate, key):
-        if state != "not marked":
-            await order.mark(order.id)
-        return await begin(gate, key)
+    if "loaded" in state:
+        await order.mark(order.id)
 
-    monkeypatch.setattr(CaseDeleteGate, "begin", after_the_mark)
-    if state == "cannot be read":
-        monkeypatch.setattr(order.repository, "list_marked_case_ids", _raising())
-    assert await order.delete() == (WILL_FINISH if state == "marked" else refusal)
+    async def refused(*args, **kwargs):
+        if state == "gone before the refusal":
+            await _ends(order)
+        elif state in ("marked", "cannot be read"):
+            await order.mark(order.id)
+        if "cannot be read" in state:
+            monkeypatch.setattr(order.repository, "get", _raising())
+        try:
+            return await refuse(*args, **kwargs)
+        finally:
+            if state == "gone after the refusal":
+                await _ends(order)
+
+    monkeypatch.setattr(target, name, refused)
+    refusal = IN_PROGRESS if held else UNAVAILABLE
+    assert await order.delete() == (answer or refusal)
+    assert await order.left(order.id) == (GONE if answer == DELETED else KEPT)
     assert order.store.runs == 0 and await order.written() == []
     if held:
         await held.end(deleted=False)
+
+
+async def test_a_case_that_goes_while_this_delete_holds_the_gate(order, monkeypatch):
+    marks = order.repository.list_marked_case_ids
+
+    async def after_it_went(enterprise_id):
+        await _ends(order)
+        return await marks(enterprise_id)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(order.repository, "list_marked_case_ids", after_it_went)
+        assert await order.delete() == DELETED
+    assert await order.left(order.id) == GONE
+    assert await order.run() == Pass(nothing=1)
 
 
 async def test_a_case_another_delete_marked_after_it_was_read(order, monkeypatch):
