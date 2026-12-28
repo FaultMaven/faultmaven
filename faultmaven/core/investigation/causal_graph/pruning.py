@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from faultmaven.modules.case.contracts import NodeType
+from faultmaven.modules.case.contracts import NodeState, NodeType
 
 from .ingestion import chain_path_to_problem
 from .similarity import (
@@ -13,7 +13,7 @@ from .similarity import (
 )
 
 if TYPE_CHECKING:
-    from faultmaven.modules.case.contracts import Case, Hypothesis
+    from faultmaven.modules.case.contracts import Case, CausalNode, Hypothesis
 
 
 def _referenced_node_ids(case: Case) -> set[str]:
@@ -120,13 +120,26 @@ def _hypothesis_lacks_real_chain(hyp: "Hypothesis") -> bool:
     return not hyp.path or len(hyp.path) <= 2
 
 
-def _leaves_a_root_verdict(case: Case, hyp: "Hypothesis", path: list) -> bool:
-    """True when ``hyp``'s root holds a standing why-stopping verdict and
-    ``path`` does not run through it, so adopting ``path`` would lose the verdict
-    (#3028). A path through it is a deepening, which ``attach_root`` settles."""
-    root = case.causal_nodes.get(hyp.root_node_id or "")
-    return (
-        root is not None and root.root_terminal is not None and root.node_id not in path
+def _carry_root_verdict(
+    old_root: "CausalNode | None", new_root: "CausalNode", path: list[str]
+) -> None:
+    """Record ``old_root``'s standing why-stopping verdict on ``new_root``, the
+    root its hypothesis was moved to, with the rows and the turn it was given
+    with (#3028). Not when ``path`` runs through ``old_root`` (a deepening,
+    settled by ``attach_root``), when ``old_root`` is REFUTED (it holds
+    nothing, #2059), or when ``new_root`` has a standing verdict of its own."""
+    if (
+        old_root is None
+        or old_root.root_terminal is None
+        or old_root.node_id in path
+        or old_root.node_state == NodeState.REFUTED
+        or new_root.root_terminal is not None
+    ):
+        return
+    new_root.record_root_terminal(
+        old_root.root_terminal,
+        old_root.metadata["root_terminal_evidence_ids"],
+        old_root.metadata.get("root_terminal_turn"),
     )
 
 
@@ -139,15 +152,15 @@ def resolve_orphan_chains(case: Case, *, turn: int | None = None) -> list[dict]:
 
     - **T1 — deterministic re-attach.** Exactly one hypothesis restates it
       ``>= RESTATEMENT_STRONG`` with no other ``>= RESTATEMENT_AMBIGUOUS``, and
-      that hypothesis lacks a real chain of its own and leaves no root with a
-      standing why-stopping verdict behind (``_leaves_a_root_verdict``): re-root
-      it onto the orphan chain and GC its abandoned stub. Mutates the graph in
+      that hypothesis lacks a real chain of its own: re-root it onto the orphan
+      chain, carry its old root's standing verdict there
+      (``_carry_root_verdict``) and GC its abandoned stub. Mutates the graph in
       place.
     - **T2a — ambiguous.** The orphan restates a hypothesis but not
       unambiguously (best in ``[AMBIGUOUS, STRONG)``, or two-plus hypotheses
-      ``>= AMBIGUOUS``, or the sole strong match already owns a real chain or
-      would leave such a verdict behind): returned for the caller to surface as
-      a one-turn LLM nudge. NOT auto-resolved.
+      ``>= AMBIGUOUS``, or the sole strong match already owns a real chain):
+      returned for the caller to surface as a one-turn LLM nudge. NOT
+      auto-resolved.
     - **benign.** Matches no hypothesis (best ``< AMBIGUOUS``): left as a
       standalone candidate root ("an unexplained candidate root is fine").
 
@@ -196,27 +209,27 @@ def resolve_orphan_chains(case: Case, *, turn: int | None = None) -> list[dict]:
             continue  # benign standalone candidate root
 
         # T1: exactly one hypothesis matches (so the sole match is also the only
-        # one >= STRONG, since STRONG > AMBIGUOUS), it owns no real chain, the
-        # overlap is substantive (not a single-word containment artifact), and
-        # the move loses no verdict on its present root.
+        # one >= STRONG, since STRONG > AMBIGUOUS), it owns no real chain, and the
+        # overlap is substantive (not a single-word containment artifact).
         if (
             len(scored) == 1
             and scored[0][0] >= RESTATEMENT_STRONG
             and _hypothesis_lacks_real_chain(scored[0][1])
             and _substantive_overlap(node.statement, scored[0][1].statement)
-            and not _leaves_a_root_verdict(case, scored[0][1], path)
         ):
             hyp = scored[0][1]
             old_path = hyp.path or []
             # The cause this hypothesis names is posited from now (#2036); an
             # adoption through its old root deepens it (#2036 D2.3).
+            old_root = case.causal_nodes.get(hyp.root_node_id or "")
             attach_root(case, hyp, root_id, path, turn)
+            _carry_root_verdict(old_root, node, path)
             prune_abandoned_nodes(case, old_path)
             adopted.add(hyp.hypothesis_id)
             referenced = _referenced_node_ids(case)  # graph changed — refresh
             continue
 
-        # T2a: matched but ambiguous (or the strong match owns a chain or a verdict).
+        # T2a: matched but ambiguous (or the strong match already owns a chain).
         ambiguous.append(
             {
                 "root_id": root_id,

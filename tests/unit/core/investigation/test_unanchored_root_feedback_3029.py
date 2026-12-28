@@ -301,7 +301,7 @@ def test_a_declined_re_root_the_orphan_pass_re_roots_is_told_where():
     """The re-root names an open root (declined); the same batch emits a root
     restating the hypothesis that reaches D, and the orphan pass moves the
     hypothesis onto it: the line names that root, not the old one."""
-    case, old_root, hyp = _no_verdict_chain_case()
+    case, old_root, hyp = _open_chain_case()
     notices = _turn(
         case,
         causal_nodes_to_add=[
