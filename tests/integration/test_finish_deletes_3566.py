@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import socket
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -25,13 +24,8 @@ from faultmaven.config.tenant_context import (
     get_current_enterprise_id,
     set_current_enterprise_id,
 )
-from faultmaven.exceptions import ServiceException
 from faultmaven.infrastructure.concurrency.inflight import CaseDeleteGate, hold_case
 from faultmaven.infrastructure.deletion_records.database import DatabaseDeletionRecords
-from faultmaven.infrastructure.redis_client import (
-    RedisClientFactory,
-    get_fakeredis_client,
-)
 from faultmaven.infrastructure.tasks.finish_deletes import Pass, finish_deletes
 from faultmaven.modules.case.contracts import CaseDeletion
 from faultmaven.modules.case.domain.services import case_service
@@ -391,56 +385,12 @@ _COMPOSED = pytest.mark.parametrize("here", ["table"], indirect=True)
 
 
 @_COMPOSED
-@pytest.mark.parametrize(
-    "named, stores",
-    [
-        ({"REDIS_HOST": "127.0.0.1", "REDIS_PORT": "{port}"}, "session_pointers"),
-        ({"REDIS_URL": "redis://:hunter2@127.0.0.1:{port}"}, "session_pointers"),
-        ({"CHROMADB_URL": "http://127.0.0.1:{port}"}, "case_vectors"),
-    ],
-    ids=["REDIS_HOST", "REDIS_URL", "CHROMADB_URL"],
-)
-async def test_a_named_server_that_was_down_at_startup_keeps_every_case(
-    here, composed, reset_container, named, stores
-):
-    """Composed for real: a stand-in took the server's place, and is empty. The
-    delete that must fail leaves the uploads and the runbook conversions too."""
-    marked, users = [await here.case(marked=False) for _ in range(2)]
-    with socket.socket() as closed:
-        closed.bind(("127.0.0.1", 0))
-        port = closed.getsockname()[1]
-    environment = {name: value.format(port=port) for name, value in named.items()}
-    service, run = await composed(**environment)
-    files = reset_container.get_service("file_storage_service")
-    creator = here.creators[here.enterprises[0]]
-    keys = {c: await here.upload_and_conversion(files, c) for c in (marked, users)}
-    await here.mark(marked)
-
-    assert await run() == Pass(nothing=1, failed=1)
-    with pytest.raises(ServiceException) as refused:
-        await service.hard_delete_case(users, creator)
-
-    assert await here.left(marked) == await here.left(users) == KEPT
-    assert await here.completed() == []
-    jobs = "SELECT count(*) FROM conversion_jobs WHERE case_id = :c"
-    for case, key in keys.items():
-        assert await files.retrieve_file(key) == b"evidence"
-        assert await here.rows(jobs, c=case) == [(1,)]
-    variable = next(iter(named))
-    assert f"Cannot clear {stores} for case {users}" in str(refused.value)
-    assert variable in str(refused.value) and "hunter2" not in str(refused.value)
-
-
-@_COMPOSED
 async def test_a_plain_install_on_the_stand_ins_deletes(
     here, composed, monkeypatch, reset_container
 ):
-    """The default ``REDIS_HOST``, which no one set, names no server."""
+    """The default ``REDIS_HOST`` names no server."""
     marked, users = await here.case(), await here.case(marked=False, records=())
     monkeypatch.delenv("REDIS_HOST", raising=False)
-    # Where the failed lookup of the default's name ends.
-    stand_in = staticmethod(lambda **_: get_fakeredis_client())
-    monkeypatch.setattr(RedisClientFactory, "create_client", stand_in)
     service, run = await composed()
     files = reset_container.get_service("file_storage_service")
     await here.upload_and_conversion(files, users)

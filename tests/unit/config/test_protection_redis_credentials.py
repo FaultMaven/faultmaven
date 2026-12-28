@@ -39,7 +39,7 @@ from tests.utils import reset_settings_singleton as reset_settings
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
 # Deliberately unlike every default: the settings default host is
-# "faultmaven-redis-master" and the default port 6379, so a loader that fell
+# empty and the default port 6379, so a loader that fell
 # back to its defaults could not accidentally satisfy these assertions.
 _HOST = "redis.cloud.internal"
 _PORT = "6381"
@@ -500,53 +500,3 @@ def test_validation_accepts_a_none_redis_url_so_middleware_is_installed(
     assert setup_info["protection_enabled"] is True
     assert "rate_limiting" in setup_info["middleware_added"]
     assert "deduplication" in setup_info["middleware_added"]
-
-
-def test_a_configured_redis_url_is_masked_before_it_leaves_the_process():
-    """The password never survives into anything emitted.
-
-    This used to be asserted through ``get_protection_health_endpoints``, an
-    endpoint that was never registered on any router (#974). Deleting it would
-    have taken the only coverage of a *live* property with it: the masking is
-    ``RedisClientFactory._mask_url``, and its real callers are the Redis
-    construction log line and ``_scrub_redis_secrets``, whose reason string is
-    both logged and embedded in the boot-refusal message. Pinned at the helper
-    that does the work rather than at a caller that did not run.
-    """
-    secret = "sup3rs3cr3t"
-    url = f"redis://:{secret}@redis.internal:6379/0"
-
-    masked = RedisClientFactory._mask_url(url)
-
-    assert secret not in masked
-    assert masked == "redis://:***@redis.internal:6379/0"
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "redis://redis.internal:6379/0",  # no credentials at all
-        "rediss://user@redis.internal:6379/0",  # user, no password
-    ],
-)
-def test_masking_leaves_a_passwordless_url_intact(url):
-    """Masking must not corrupt the common case.
-
-    A mangled URL here would be reported back to an operator as their
-    configuration, sending them to debug a host that does not exist.
-    """
-    assert RedisClientFactory._mask_url(url) == url
-
-
-def test_an_unparseable_url_is_still_scrubbed():
-    """The fallback fails safe.
-
-    ``_mask_url`` swallows parse errors, so this pins that the swallow does not
-    hand back the raw string: a URL malformed enough to defeat ``urlparse``
-    still must not carry its credentials onward.
-    """
-    mangled = "redis://:pw@@[not-a-host:6379"
-
-    masked = RedisClientFactory._mask_url(mangled)
-
-    assert "pw" not in masked or masked.startswith("redis://***@")

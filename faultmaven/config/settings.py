@@ -958,9 +958,11 @@ class DatabaseSettings(BaseSettings):
         return self
 
     # ============================================
-    # Redis Configuration (K8s ClusterIP internal service)
+    # Redis Configuration
     # ============================================
-    redis_host: str = Field(default="faultmaven-redis-master")
+    # Empty default = no Redis server named: the in-process FakeRedis. Which
+    # variable names one: deployment_coherence.named_redis_variable.
+    redis_host: str = Field(default="")
     redis_port: int = Field(default=6379)
     redis_db: int = Field(default=0)
     redis_password: Optional[SecretStr] = Field(default=None)

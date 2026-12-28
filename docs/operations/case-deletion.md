@@ -26,18 +26,6 @@ Then the row goes, in one transaction with its team shares and a
 answers **500** `DELETE_CASE_ERROR` and keeps the case, so a retry can finish it
 (#1016). Until that retry, a live case can be left with some of its files gone.
 
-When the Redis or ChromaDB server a standalone deployment names (`REDIS_URL` or
-`REDIS_HOST`, `CHROMADB_URL`, or the `standard` preset, which names both) does not
-answer at startup, the API runs on a local stand-in for as long as the process
-lives. Every delete then fails: nothing is cleared and the case stays, until the
-API is restarted with the server reachable (a case that is already marked as being
-deleted answers 202, and is finished after that if it is still there). When it was ChromaDB that was down,
-what was written to the local one meanwhile stays in
-`CHROMADB_EVIDENCE_PERSIST_DIR` after the restart, and a later delete of that case
-does not reach it (#3582). A Redis that only the default
-`REDIS_HOST` names cannot be told from no Redis at all: set `REDIS_HOST`, or an API
-that started while it was down deletes the case and leaves what that Redis holds.
-
 ### LLM traces
 
 Spans hold no content (#2616 K0): no prompt, no response, and no exception
@@ -252,7 +240,7 @@ Run `fm-finish-deletes` with the API's image, settings and database role, plus
 `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY`, which the API does not get. It clears
 the stores its own settings name, so they must be the API's. It exits 0 when the
 pass ran, cases left for the next pass included, and 1 when the records could not
-be listed, when a delete failed, when Redis or ChromaDB does not answer, or when
+be listed, when a delete failed, when Redis or ChromaDB cannot be used, or when
 it refused: with the records in the database, under `SKIP_SERVICE_CHECKS`,
 without a usable store or a listing key (it names the variable), with settings
 that contradict `DEPLOYMENT_MODE` (the API refuses to start with them too), or as

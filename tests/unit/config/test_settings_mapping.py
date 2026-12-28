@@ -207,9 +207,6 @@ class TestRedisSettingsMapping:
         assert settings.database.redis_port > 0
         assert settings.database.redis_db == 0
 
-        # If no .env file exists, Field defaults should be K8s ClusterIP
-        # (faultmaven-redis-master:6379), but allow .env overrides in dev
-
     def test_redis_from_env(self):
         """Test that Redis settings are read from environment."""
         from faultmaven.config.settings import get_settings, reset_settings

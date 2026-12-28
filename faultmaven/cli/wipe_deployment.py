@@ -88,8 +88,7 @@ Exit codes
 | 3 | the wipe ran but at least one surface failed; re-run and re-verify |
 | 5 | ``--verify`` found residue, or a seed the migrations should have restored is
      missing, or a surface could not be inspected at all (INCONCLUSIVE — an
-     unreachable database, a ChromaDB that fell back to a local tree, a real
-     Redis substituted by the in-process stand-in). Inconclusive is a failure:
+     unreachable database, ChromaDB or Redis). Inconclusive is a failure:
      silence from a surface nobody could read is not a clean slate |
 """
 
@@ -107,6 +106,7 @@ from sqlalchemy import text
 from faultmaven.cli._container import run_command
 from faultmaven.cli._database_gate import require_persistent_database_or_exit
 from faultmaven.cli._refusal import refusal_text
+from faultmaven.config.deployment_coherence import StoreUnavailableError
 from faultmaven.config.tls_root_set import apply_root_set
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -547,6 +547,18 @@ def _alembic_head() -> str | None:
     return next(iter(heads)) if len(heads) == 1 else None
 
 
+def _failure_text(exc: Exception) -> str:
+    """Why a store was not reached. Where its refusal offers to blank the
+    variable, that would hide the server from a wipe."""
+    said = f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, StoreUnavailableError) and "blank to run on" in said:
+        said += (
+            " For a wipe, make the server usable and re-run: with the variable blank "
+            "this command inspects the local store and never reaches that server."
+        )
+    return said
+
+
 # ---------------------------------------------------------------------------
 # Vector store (ChromaDB)
 # ---------------------------------------------------------------------------
@@ -556,19 +568,21 @@ def _chroma_clients(settings) -> tuple[list, str]:
     """The ChromaDB clients to sweep, and a description of what they resolved to.
 
     Both clients are always created, and what they *are* decides the rest. When
-    an external server is configured and reachable, the KB and evidence clients
-    address the **same** server and are isolated only by collection name — the
-    caller keys collections by name, so the duplicate view collapses on its own.
+    an external server is configured, the KB and evidence clients address the
+    **same** server and are isolated only by collection name — the caller keys
+    collections by name, so the duplicate view collapses on its own.
     When they are local trees they are genuinely separate directories with
-    separate lifecycles, and both must be swept: a fallback that returned only
-    the KB client would leave every ``case_*`` collection behind while reporting
-    the vector store clean.
+    separate lifecycles, and both must be swept: the KB client alone would leave
+    every ``case_*`` collection behind while reporting the vector store clean.
     """
     from faultmaven.container.providers.infrastructure import (
         create_evidence_chromadb_client,
         create_kb_chromadb_client,
     )
-    from faultmaven.infrastructure.chroma_client import is_server_backed
+    from faultmaven.infrastructure.chroma_client import (
+        chroma_server_text,
+        is_server_backed,
+    )
 
     clients = [
         c
@@ -582,8 +596,7 @@ def _chroma_clients(settings) -> tuple[list, str]:
         return [], "(no client could be created)"
 
     if any(is_server_backed(c) for c in clients):
-        url = (getattr(settings.database, "chromadb_url", "") or "").strip()
-        return clients, f"external server {url}"
+        return clients, f"external server {chroma_server_text(settings)}"
 
     # Through the shared resolvers, like the bootstrap and fm-reset-kb: one
     # spelling of "where is the local store", and an ABSOLUTE one. A bare
@@ -604,38 +617,7 @@ def _chroma_clients(settings) -> tuple[list, str]:
 
     kb_dir = _dir(resolve_kb_chroma_dir)
     ev_dir = _dir(resolve_evidence_chroma_dir)
-    target = f"local PersistentClient: {kb_dir}, {ev_dir}"
-    # Say so loudly: an external server was asked for and is not what we got, so
-    # the store being swept is NOT the one the deployment reads from.
-    from faultmaven.infrastructure.chroma_client import is_external_chroma_configured
-
-    if is_external_chroma_configured(settings):
-        url = (getattr(settings.database, "chromadb_url", "") or "").strip()
-        target = (
-            f"⚠ CHROMADB_URL={url} is configured but unreachable — fell back to "
-            f"{target}"
-        )
-    return clients, target
-
-
-def _fell_back_to_local(settings, clients: list) -> bool:
-    """An external server was configured, but every client we got is local.
-
-    The signature of ``_create_chromadb_client``'s standalone fallback. Under
-    cloud that path raises instead, so this only ever fires on standalone/on-prem
-    — where it still means the wipe would sweep a tree the deployment does not
-    read from.
-    """
-    from faultmaven.infrastructure.chroma_client import (
-        is_external_chroma_configured,
-        is_server_backed,
-    )
-
-    return (
-        bool(clients)
-        and is_external_chroma_configured(settings)
-        and not any(is_server_backed(c) for c in clients)
-    )
+    return clients, f"local PersistentClient: {kb_dir}, {ev_dir}"
 
 
 def _collection_names(client) -> list[str]:
@@ -654,26 +636,14 @@ async def survey_vectors(settings, *, verify: bool) -> Surface:
     try:
         clients, target = _chroma_clients(settings)
     except Exception as exc:
-        surface.unreachable = f"{type(exc).__name__}: {exc}"
+        surface.unreachable = _failure_text(exc)
         return surface
 
     surface.target = target
     if not clients:
         surface.unreachable = (
-            "no ChromaDB client could be created (SKIP_SERVICE_CHECKS=true, or "
-            "the server is unreachable) — vectors were NOT inspected"
-        )
-        return surface
-
-    if _fell_back_to_local(settings, clients):
-        # The deployment reads from a server this process could not reach, so
-        # whatever the local trees contain says nothing about the store that
-        # matters. Counting them and reporting "clean" is the false-clean bug.
-        url = (getattr(settings.database, "chromadb_url", "") or "").strip()
-        surface.unreachable = (
-            f"CHROMADB_URL={url} is configured but unreachable, so a local "
-            "PersistentClient was substituted. The server's collections were "
-            "NOT inspected and would NOT be wiped — fix connectivity and re-run"
+            "no ChromaDB client could be created (SKIP_SERVICE_CHECKS=true) — "
+            "vectors were NOT inspected"
         )
         return surface
 
@@ -719,21 +689,9 @@ def wipe_vectors(settings) -> tuple[int, str | None]:
     try:
         clients, _ = _chroma_clients(settings)
     except Exception as exc:
-        return 0, f"{type(exc).__name__}: {exc}"
+        return 0, _failure_text(exc)
     if not clients:
         return 0, "no ChromaDB client could be created — nothing was wiped"
-
-    if _fell_back_to_local(settings, clients):
-        # Refuse rather than delete. Sweeping the local trees here would destroy
-        # a store the deployment does not read from, report success, and leave
-        # the configured server's collections fully intact.
-        url = (getattr(settings.database, "chromadb_url", "") or "").strip()
-        return 0, (
-            f"CHROMADB_URL={url} is configured but unreachable, so a local "
-            "PersistentClient was substituted. Refusing to wipe: that would "
-            "delete a store the deployment does not read from while leaving the "
-            "server untouched. Fix connectivity and re-run"
-        )
 
     deleted = 0
     for client in clients:
@@ -900,45 +858,6 @@ def classify_redis_keys(
     return counts, unmatched
 
 
-def _real_redis_was_configured(settings) -> str | None:
-    """The Redis this deployment *intends*, or ``None`` if it intends FakeRedis.
-
-    The distinction the wipe turns on. ``get_async_redis_client`` returns the
-    in-process FakeRedis in two very different situations, and only one of them
-    means "there is nothing durable to wipe":
-
-    * the ``redis`` package is not installed — a base/standalone install, where
-      FakeRedis is the intended backend. Benign.
-    * the package IS installed and a server is configured, but the connection
-      failed, so ``fakeredis_or_fail`` substituted the stand-in (it only raises
-      under cloud). **A wipe that trusted ``is_fakeredis`` here would report
-      "nothing durable to wipe" while the real server kept every session and
-      revocation watermark** — a false clean bill of health on the one surface
-      whose staleness can shadow the newly provisioned tenant.
-
-    Returns a printable ``host:port/db`` (or the masked URL form) when a real
-    server is configured and reachable-in-principle, else ``None``.
-    """
-    from faultmaven.infrastructure.redis_client import REDIS_AVAILABLE
-
-    if not REDIS_AVAILABLE:
-        return None
-
-    database = getattr(settings, "database", None)
-    url = getattr(database, "redis_url", None)
-    if url:
-        # Never print the URL itself: it carries the password.
-        from faultmaven.infrastructure.redis_client import RedisClientFactory
-
-        return RedisClientFactory._mask_url(url)
-    host = getattr(database, "redis_host", None)
-    if host:
-        port = getattr(database, "redis_port", 6379)
-        db = getattr(database, "redis_db", 0)
-        return f"{host}:{port}/{db}"
-    return None
-
-
 def _redis_target(client) -> str:
     """host:port/db for the operator to check — and nothing else.
 
@@ -958,7 +877,6 @@ async def survey_redis(settings, *, verify: bool) -> Surface:
     surface = Surface(
         name="Redis (sessions, revocation, idempotency)", target="(unresolved)"
     )
-    configured = _real_redis_was_configured(settings)
     try:
         from faultmaven.infrastructure.redis_client import (
             get_async_redis_client,
@@ -968,30 +886,13 @@ async def survey_redis(settings, *, verify: bool) -> Surface:
         namespaces = redis_namespaces(settings)
         client = await get_async_redis_client()
     except Exception as exc:
-        surface.unreachable = f"{type(exc).__name__}: {exc}"
+        surface.unreachable = _failure_text(exc)
         return surface
 
     if is_fakeredis(client):
-        if configured:
-            # The dangerous branch. A real server is configured but unreachable,
-            # so the client factory silently handed back the in-process
-            # stand-in. Reporting "nothing durable to wipe" here would be a
-            # false clean: the configured server still holds every session and
-            # revocation watermark, and nothing this command did touched it.
-            surface.target = f"real Redis configured at {configured} — NOT REACHED"
-            surface.unreachable = (
-                f"a real Redis is configured ({configured}) but could not be "
-                "reached, so the client factory substituted the in-process "
-                "FakeRedis stand-in. Its keyspace was NOT inspected and would "
-                "NOT be wiped. Fix connectivity (or REDIS_URL/REDIS_HOST) and "
-                "re-run — do not read this as an empty Redis"
-            )
-            await _close_quietly(client)
-            return surface
-
-        # Benign: the redis package is not installed, so FakeRedis is the
-        # intended backend. It lives inside one process, so this command's copy
-        # is empty by construction and the API's copy is unreachable from here.
+        # The settings name no Redis server, so FakeRedis is the intended
+        # backend. It lives inside one process, so this command's copy is empty
+        # by construction and the API's copy is unreachable from here.
         surface.target = "in-process FakeRedis (standalone)"
         surface.detail.append(
             "nothing durable to wipe — the API's keyspace lives in the API "
@@ -1058,21 +959,11 @@ async def wipe_redis(settings, *, all_keys: bool) -> tuple[int, str | None]:
         prefixes, exact = redis_namespaces(settings)
         client = await get_async_redis_client()
     except Exception as exc:
-        return 0, f"{type(exc).__name__}: {exc}"
+        return 0, _failure_text(exc)
 
     if is_fakeredis(client):
         await _close_quietly(client)
-        configured = _real_redis_was_configured(settings)
-        if configured:
-            # Same false-clean trap as in survey_redis: a configured server was
-            # substituted by the in-process stand-in, so "deleted 0 keys" would
-            # read as a clean sweep of a keyspace this process never touched.
-            return 0, (
-                f"a real Redis is configured ({configured}) but could not be "
-                "reached; the in-process FakeRedis stand-in was substituted and "
-                "NOTHING was wiped. Fix connectivity and re-run"
-            )
-        return 0, None  # Benign: FakeRedis is the intended backend.
+        return 0, None  # No server is named: FakeRedis is the intended backend.
 
     deleted = 0
     try:

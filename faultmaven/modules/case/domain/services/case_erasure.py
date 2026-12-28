@@ -33,9 +33,9 @@ class SessionPointerEraser:
 
 
 class UnavailableStoreEraser:
-    """Bound for a configured store whose service failed to construct, or whose
-    server a stand-in replaces, so every delete fails instead of skipping it.
-    Composition puts it first, so such a delete clears nothing."""
+    """Bound for a configured store whose service failed to construct, so every
+    delete fails instead of skipping it. Composition puts it first, so such a
+    delete clears nothing."""
 
     def __init__(self, store_name: str, reason: str):
         self.store_name = store_name

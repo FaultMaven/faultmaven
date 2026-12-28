@@ -23,6 +23,7 @@ import logging
 import string
 from concurrent.futures import Executor, ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Optional
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from chromadb.api import ClientAPI
@@ -32,8 +33,12 @@ if TYPE_CHECKING:
 # here because this module is the client factories' natural import surface.
 from faultmaven.config.deployment_coherence import (
     CHROMA_STORAGE_SYNONYMS,
-    DeploymentCoherenceError,
+    StoreUnavailableError,
     is_external_chroma_configured,
+    named_host,
+    named_server_refusal,
+    server_text,
+    unreadable_url_refusal,
 )
 
 __all__ = [
@@ -45,6 +50,9 @@ __all__ = [
     "ChromaUnavailableError",
     "blocking_executor_for",
     "build_http_client",
+    "chroma_refusal",
+    "chroma_server",
+    "chroma_server_text",
     "chroma_token_auth_kwargs",
     "is_external_chroma_configured",
     "is_http_client",
@@ -111,19 +119,17 @@ _VALID_TOKEN_CHARS = frozenset(
 class ChromaClientConfigError(RuntimeError):
     """A ChromaDB client that must not be built, for a reason that is not connectivity.
 
-    No caller may answer it with a fallback or a degraded mode: the
-    container's client acquisition and ``DIContainer.initialize`` re-raise it
-    ahead of their failure handling. That handling exists for an unreachable
-    server, and answering a configuration fault with it swaps the populated
-    external store for an empty local one on standalone, and blames
-    connectivity on cloud (#1173, #2056).
+    No caller may answer it with a degraded mode: the container's client
+    acquisition and ``DIContainer.initialize`` re-raise it ahead of their
+    failure handling. The acquisition's handling is for a server that cannot
+    be used, and would blame the server for a configuration fault
+    (#1173, #2056).
 
     A ``RuntimeError``, like ``TenancyConfigurationError``, because that is
     the container's fail-fast channel: the jobs runner and
     ``compose_application`` treat it as terminal in every deployment mode,
     and answer any other exception with a degraded run. Not a ``ValueError``:
-    chromadb raises those for an unreachable server, and that is the family
-    the fallback treats as connectivity.
+    chromadb raises those for an unreachable server.
     """
 
 
@@ -149,10 +155,8 @@ def chroma_token_auth_kwargs(settings: Any) -> dict[str, str]:
 
     The token is validated HERE, not left to ``TokenAuthClientProvider``
     inside ``HttpClient(...)``: the provider's ``ValueError`` fires inside the
-    callers' connection-failure handling, where standalone answers it with a
-    silent ``PersistentClient`` fallback (the populated external store swapped
-    for an empty local one) and cloud with a boot refusal whose headline
-    blames connectivity. It is raised as :class:`ChromaClientConfigError`
+    callers' connection-failure handling, whose boot refusal blames
+    connectivity. It is raised as :class:`ChromaClientConfigError`
     before any client is constructed, and the container's acquisition
     re-raises that class ahead of its connection-failure handling, so a
     malformed credential stays loud and named. Surrounding whitespace
@@ -194,50 +198,68 @@ def chroma_token_auth_kwargs(settings: Any) -> dict[str, str]:
     }
 
 
-class ChromaUnavailableError(DeploymentCoherenceError):
-    """Raised when the external ChromaDB is unusable on a deployment that requires it.
-
-    A subclass of :class:`DeploymentCoherenceError` — the same boot-refusal
-    signal the deployment coherence gate raises, because this is the same
-    statement: the running configuration contradicts ``DEPLOYMENT_MODE``.
-    """
+class ChromaUnavailableError(StoreUnavailableError):
+    """Raised when the ChromaDB server the settings name is unusable, and under
+    cloud when they name none."""
 
 
 def local_chroma_or_fail(reason: str, settings: Any) -> None:
-    """Allow a local ``PersistentClient``, or refuse when cloud requires the server.
+    """Allow a local ``PersistentClient``, or refuse it under cloud.
 
     A ``PersistentClient`` lives in ONE container filesystem. Under
     ``DEPLOYMENT_MODE=cloud`` the vector store is deployment-wide state, so
     substituting a local client silently forks it per-process: a seeding Job
     reports success while the shared server stays empty, and no signal an
-    operator has says otherwise. Cloud refuses to run instead. Standalone is
-    single-process, where ``PersistentClient`` is the intended backend, so
-    callers proceed (with a warning only when an external server was
-    configured but unreachable — the caller logs that before calling here).
+    operator has says otherwise. Cloud refuses to run instead.
 
-    Returns normally when the fallback is permitted; raises
-    :class:`ChromaUnavailableError` when it is not.
+    For a process whose settings ask for no ChromaDB server; one they name and
+    that is unusable is refused in every mode (:func:`chroma_refusal`).
     """
     if settings.is_cloud:
-        raise ChromaUnavailableError(
-            f"External ChromaDB is required under DEPLOYMENT_MODE=cloud but is "
+        raise chroma_refusal(reason, settings)
+
+
+def chroma_refusal(reason: str, settings: Any) -> ChromaUnavailableError:
+    """The refusal to run without a usable ChromaDB server."""
+    if settings.is_cloud:
+        return ChromaUnavailableError(
+            "External ChromaDB is required under DEPLOYMENT_MODE=cloud but is "
             f"unusable: {reason}. Refusing to fall back to a local "
             "PersistentClient — vectors would be written into this container's "
             "filesystem and silently diverge from the shared server (rows "
             "without vectors, per-replica search results). Check CHROMADB_URL / "
             "VECTOR_STORAGE_TYPE and connectivity to the ChromaDB service."
         )
+    return ChromaUnavailableError(
+        named_server_refusal("CHROMADB_URL", "ChromaDB", settings, reason)
+    )
+
+
+def chroma_server(settings: Any) -> tuple[str, str, int]:
+    """Scheme, host and port of the server ``CHROMADB_URL`` names."""
+    url = settings.database.chromadb_url.strip()
+    try:
+        parts = urlsplit(url)
+        scheme = "https" if parts.scheme == "https" else "http"
+        port = parts.port or (443 if scheme == "https" else 80)
+        # RFC 6874 writes an IPv6 zone's "%" as "%25"; a client dials the plain one.
+        host = (parts.hostname or "").replace("%25", "%")
+        return scheme, named_host(url, host), port
+    except ValueError:
+        raise ChromaUnavailableError(
+            unreadable_url_refusal("CHROMADB_URL", "http://host:port")
+        ) from None
+
+
+def chroma_server_text(settings: Any) -> str:
+    """That server as any output states it."""
+    return server_text(*chroma_server(settings))
 
 
 def is_server_backed(client: Any) -> bool:
     """Whether this client talks to a ChromaDB *server* rather than a local tree.
 
     Asked of the client that was actually created, never of the configuration.
-    ``chromadb.HttpClient`` raises at construction when the server is
-    unreachable, so the container's factory catches that and — on standalone —
-    falls back to a local ``PersistentClient``. A caller that inferred "this is
-    the external server" from ``CHROMADB_URL`` being set would then mislabel a
-    local tree as the shared server.
 
     ``chroma_server_host`` is populated by ``HttpClient``. A ``PersistentClient``
     takes it from ``CHROMA_SERVER_HOST`` or ``.env`` unless its settings pin it,
@@ -305,10 +327,16 @@ def build_http_client(settings: Any, *, host: str, port: int, ssl: bool) -> Clie
 
     auth_kwargs = chroma_token_auth_kwargs(settings)
     client = chromadb.HttpClient(
-        host=host,
+        # The whole address: of a bare host, chromadb leaves an IPv6 address
+        # without its brackets and drops the port when the name starts "http".
+        host=server_text("https" if ssl else "http", host, port),
         port=port,
         ssl=ssl,
-        settings=ChromaSettings(**auth_kwargs),
+        # Pinned empty: chromadb reads both from CHROMA_SERVER_* or ``.env``, and
+        # refuses a host or port that differs from the one given above.
+        settings=ChromaSettings(
+            chroma_server_host=None, chroma_server_http_port=None, **auth_kwargs
+        ),
     )
     session = getattr(getattr(client, "_server", None), "_session", None)
     if session is None:
@@ -330,9 +358,7 @@ def is_http_client(client: Any) -> bool:
     Decides where a vector store runs its ChromaDB calls. An HTTP client's run
     in :data:`CHROMA_EXECUTOR`, off the event loop. A ``PersistentClient``'s
     stay where they always ran, on the loop thread: #2056 is the HTTP arm's
-    stall, and the local arm's latency is local work. Asked of the client
-    object rather than of the settings, because standalone falls back to a
-    ``PersistentClient`` when the configured URL is unreachable. ``False`` for
+    stall, and the local arm's latency is local work. ``False`` for
     ``None`` and for any client that is not chromadb's HTTP one. An
     ``AsyncHttpClient`` counts as HTTP, so a store refuses it: the door never
     builds one, and a store cannot drive an async client from its threads.

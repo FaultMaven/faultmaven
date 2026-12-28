@@ -12,9 +12,8 @@ stores' commands and their server-side scripts against it.
 ``real_redis`` (``tests/integration/conftest.py``), so it runs only where
 ``REDIS_HOST`` or ``REDIS_URL`` names a server, and skips elsewhere, unless
 ``FM_TEST_REQUIRE_REDIS`` is set, as the real-Redis step sets it: then nothing
-named is a failure. Where one is named and does not answer, each test FAILS: ``get_async_redis_client()`` falls
-back to FakeRedis silently, and a broken service container must not turn this
-module green on the stand-in.
+named is a failure. Where one is named and cannot be used,
+``get_async_redis_client()`` raises, and each test fails.
 
 **Isolation.** Each test builds its own client on its own event loop, writes
 only under a namespace no other test uses, deletes what it wrote, and closes

@@ -40,6 +40,12 @@ AUDITED_REFUSALS = frozenset(
         # Its own raises: settings, role names and literals. Not its
         # subclasses, which carry a driver's text.
         "faultmaven.config.deployment_coherence.DeploymentCoherenceError",
+        # Raises: literals, variable and preset names, and exception_log_name
+        # of a caught exception.
+        "faultmaven.infrastructure.redis_client.RedisUnavailableError",
+        "faultmaven.infrastructure.chroma_client.ChromaUnavailableError",
+        # 3 raises: literals, a variable's name and chromadb's version.
+        "faultmaven.infrastructure.chroma_client.ChromaClientConfigError",
         # 1 raise: a literal.
         "faultmaven.infrastructure.observability.opik_sdk.TraceContentCaptureRefused",
         # 1 raise (through ``misscoped``): ids and literals.

@@ -193,7 +193,8 @@ questions that implies are answered from the settings the running server reads
   divergence; to clear a remote store, remove its KB collection on the server
   and restart the API so the bootstrap re-ingests the pack
   (`fm-wipe-deployment` with no flags writes nothing and reports what the
-  configured store holds).
+  configured store holds). A `CHROMADB_URL` that cannot be read as a server's
+  address is refused with `--keep-chroma` too.
 * **Which local directory?** Whatever `CHROMADB_KB_PERSIST_DIR` says, read
   exactly as `create_persistent_client` reads it — so a relative value
   (including the shipped default `./data/chroma-kb`) is relative to **the
@@ -212,10 +213,16 @@ questions that implies are answered from the settings the running server reads
   ChromaDB store. All three refuse before the SQL wipe. `--keep-chroma` is the
   escape hatch when the KB genuinely has no vector store yet.
 
+With `--rebuild`, these are refused before the SQL wipe too: a Redis or ChromaDB
+server that the settings name and that cannot be used, `SKIP_SERVICE_CHECKS=true`,
+settings that contradict `DEPLOYMENT_MODE`, and, when no ChromaDB server is named,
+a blank `CHROMADB_KB_PERSIST_DIR` or `CHROMADB_EVIDENCE_PERSIST_DIR`.
+
 **Exit codes:** `0` did what it said · `1` refused, nothing written · `2` wiped,
-then `--rebuild` ingested with failures (re-runnable) · `3` wiped the SQL rows
-but could **not** remove the vector store — the KB is diverged and needs a human
-before the API goes back up. A runbook chaining `fm-reset-kb --yes && kubectl …
+then `--rebuild` ingested with failures or not at all: once the cause is fixed,
+an API start rebuilds the KB · `3` wiped the SQL rows but could **not** remove
+the vector store — the KB is diverged and needs a human before the API goes back
+up. A runbook chaining `fm-reset-kb --yes && kubectl …
 scale --replicas=1` stops on 3, which is the point of it having a code at all.
 `--dry-run` writes nothing and always exits 0, even when it prints the refusal a
 real run would give.

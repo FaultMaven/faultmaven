@@ -119,7 +119,7 @@ Configuration Example:
   # DATABASE_URL=sqlite+aiosqlite:///./data/faultmaven.db        # local
   # DATABASE_URL=postgresql+asyncpg://user:pass@host/faultmaven  # cloud
 
-  # Cached data storage (Redis, or FakeRedis when no named server answers)
+  # Cached data storage (Redis, or FakeRedis when no server is named)
   # REDIS_URL=redis://redis.local:6379/0   # or REDIS_HOST=redis.local
 
   # Vector data storage (ChromaDB only — PersistentClient or HttpClient)
@@ -282,7 +282,7 @@ DATABASE_URL=postgresql+asyncpg://user:pass@host/faultmaven  # → PostgreSQLHyb
 | FakeRedis (in-process) | `RedisSessionStore` + `fakeredis`     | ✅ Implemented | Local deployment     |
 | Redis (external)       | `RedisSessionStore` + `redis.asyncio` | ✅ Implemented | Cloud/K8s deployment |
 
-**Architecture**: A single `RedisSessionStore` implementation works with both real Redis and FakeRedis. The central client factory (`redis_client.py:get_async_redis_client()`) returns the appropriate client based on whether a real Redis server is available. No dual code paths.
+**Architecture**: A single `RedisSessionStore` implementation works with both real Redis and FakeRedis. The central client factory (`redis_client.py:get_async_redis_client()`) returns a client of the Redis server the settings name, or FakeRedis when they name none. No dual code paths.
 
 **Configuration**:
 ```bash
@@ -750,7 +750,7 @@ The knowledge base is one ChromaDB collection (`faultmaven_kb`) holding every sc
 # No setting selects the in-memory case/user repositories: tests instantiate
 # InMemoryCaseRepository directly, or compose with an in-memory DATABASE_URL,
 # which the API, the jobs runner and the fm-* CLIs refuse.
-# Sessions: FakeRedis when no Redis server answers (no config needed)
+# Sessions: FakeRedis when no Redis server is named (no config needed)
 VECTOR_STORAGE_TYPE=chromadb   # Local PersistentClient at data/chroma-kb/
 ```
 
@@ -841,7 +841,7 @@ DATABASE_URL=postgresql+asyncpg://faultmaven_app:${DB_PASSWORD}@postgres.faultma
 REDIS_HOST=redis.faultmaven.local
 REDIS_PORT=6379
 # Note: sessions are always Redis-backed. There is no SESSION_STORAGE_TYPE selector.
-# REDIS_HOST / REDIS_URL configures the Redis backend; standalone uses the in-process FakeRedis when no named server answers.
+# REDIS_HOST / REDIS_URL configures the Redis backend; standalone uses the in-process FakeRedis when neither names a server.
 
 VECTOR_STORAGE_TYPE=chromadb
 CHROMADB_URL=http://chromadb.faultmaven.local:30080
@@ -932,7 +932,7 @@ CHROMADB_URL=http://chromadb.faultmaven.local:30080
 ```bash
 # .env.local
 DATABASE_URL=sqlite+aiosqlite:///./data/faultmaven.db
-# Sessions: FakeRedis when no Redis server answers (no external Redis required)
+# Sessions: FakeRedis when no Redis server is named (no external Redis required)
 VECTOR_STORAGE_TYPE=chromadb                # Local ChromaDB PersistentClient at data/chroma-kb/
 # CHROMADB_URL unset → PersistentClient mode
 ```
@@ -964,8 +964,8 @@ class Container:
         # ==========================================
         # CACHED DATA: Session Store
         # ==========================================
-        # Single code path: get_async_redis_client() returns real Redis
-        # or FakeRedis based on availability. No branching needed.
+        # Single code path: get_async_redis_client() returns real Redis when a
+        # server is named, else FakeRedis. No branching needed.
         from faultmaven.infrastructure.redis_client import get_async_redis_client
         # Connection settings come from REDIS_URL / REDIS_HOST, resolved
         # inside the factory.

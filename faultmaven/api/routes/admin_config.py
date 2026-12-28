@@ -1560,8 +1560,7 @@ async def get_env_config_status(
         # Vector storage: whether the KB and evidence clients the container built
         # (published on ``app.state`` by the composition root) talk to a ChromaDB
         # server or a local tree. Not ``VECTOR_STORAGE_TYPE`` plus a
-        # ``chroma.sqlite3`` probe: a configured server can fall back to a local
-        # client on standalone, and a stale local file says nothing about a
+        # ``chroma.sqlite3`` probe: a stale local file says nothing about a
         # process talking HTTP.
         vector_storage = vector_storage_backend_name(
             getattr(request.app.state, "kb_chromadb_client", None),
@@ -1571,9 +1570,8 @@ async def get_env_config_status(
         # Session storage: the container's Redis client — the one the session
         # store is built with, set on ``app.state`` by the composition root. It
         # answers for sessions only: the rate limiter and config propagation can
-        # hold clients of their own. Settings cannot answer this: a server named
-        # by ``REDIS_HOST`` has no ``redis_url``, and standalone serves from the
-        # in-process stand-in when its configured Redis is unusable.
+        # hold clients of their own. Not the settings: ``SKIP_SERVICE_CHECKS``
+        # serves from FakeRedis whatever server they name.
         session_storage = session_storage_backend_name(
             getattr(request.app.state, "redis_client", None)
         )

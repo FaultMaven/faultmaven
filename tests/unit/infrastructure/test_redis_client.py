@@ -8,10 +8,9 @@ Two guarantees are pinned here:
    used to construct ``redis.Redis(host=..., port=...)`` with no password and no
    db, which authenticated anonymously and then fell back to FakeRedis.
 
-2. **The FakeRedis fallback is not silent under cloud.** FakeRedis is
-   in-process; under cloud the Redis store is deployment-wide (sessions, token
-   revocation, rate limits), so substituting it degrades those to per-replica.
-   Cloud must refuse to boot instead.
+2. **A named server that is unusable is refused in every deployment mode**
+   (#3582). FakeRedis is for settings that name none, and under cloud, where the
+   Redis store is deployment-wide, not even for those.
 
 3. **The FakeRedis stand-in never crosses event loops.** Its connections are
    bound to the loop that first reads on them, so each loop gets its own client
@@ -25,11 +24,14 @@ a hand-written ``is_cloud`` or plain-string password would let a dead gate pass.
 import asyncio
 import gc
 import logging
+import re
+import traceback
 import weakref
 
 import pytest
 
 import faultmaven.infrastructure.redis_client as rc
+from faultmaven.config.deployment_coherence import named_redis_variable
 from faultmaven.config.settings import (
     DatabaseSettings,
     DeploymentMode,
@@ -289,29 +291,120 @@ def test_explicit_db_zero_is_not_swallowed(use_settings, fake_redis_module):
 
 
 # --------------------------------------------------------------------------- #
-# The FakeRedis fallback is fatal under cloud, warned under standalone
+# A named server that is unusable is refused; no server named is FakeRedis,
+# which cloud refuses
 # --------------------------------------------------------------------------- #
 
 
-async def test_async_connection_failure_under_cloud_fails_the_boot(
-    use_settings, fake_redis_module
+@pytest.mark.parametrize("cloud", [False, True])
+@pytest.mark.parametrize("failing", ["ping_error", "construct_error"])
+@pytest.mark.parametrize(
+    ("config", "address"),
+    [
+        ({"redis_url": "rediss://:hunter2@cache/2"}, "rediss://cache:6379/2"),
+        ({"redis_host": "cache", "redis_db": 7}, "redis://cache:6379/7"),
+        ({"redis_host": "::1", "redis_port": 6380}, "redis://[::1]:6380/0"),
+    ],
+)
+async def test_every_refusal_of_a_named_server_states_its_address(
+    use_settings, fake_redis_module, cloud, failing, config, address
 ):
-    use_settings(cloud=True)
-    fake_redis_module(ping_error=ConnectionError("Authentication required"))
+    use_settings(**{"cloud": cloud, "redis_db": 0, **config})
+    fake_redis_module(**{failing: ConnectionError("hunter2")})
 
-    with pytest.raises(RedisUnavailableError, match="Authentication required"):
+    with pytest.raises(RedisUnavailableError) as refused:
         await get_async_redis_client()
 
+    why = "client construction failed: " if failing == "construct_error" else ""
+    tried = f"{address}: {why}ConnectionError"
+    said = str(refused.value)
+    assert (f"unusable: {tried}." if cloud else f"startup ({tried}).") in said
+    assert "hunter2" not in said
 
-async def test_async_connection_failure_under_standalone_keeps_fakeredis(
-    use_settings, fake_redis_module
+
+_OUT_OF_REACH = (
+    " Refusing to start on a local stand-in: what that server holds would be out "
+    "of reach, and what is written meanwhile would be lost."
+)
+
+
+@pytest.mark.parametrize(
+    ("redis_url", "redis_host", "variable", "blank"),
+    [
+        ("redis://redis.internal:6379/0", "", "REDIS_URL", "REDIS_URL"),
+        (None, "redis.internal", "REDIS_HOST", "REDIS_HOST"),
+        (
+            "redis://redis.internal:6379/0",
+            "redis.internal",
+            "REDIS_URL",
+            "REDIS_URL and REDIS_HOST",
+        ),
+    ],
+)
+async def test_a_named_server_that_does_not_answer_is_refused_on_standalone(
+    use_settings, fake_redis_module, redis_url, redis_host, variable, blank
 ):
-    use_settings(cloud=False)
+    use_settings(redis_url=redis_url, redis_host=redis_host)
     fake_redis_module(ping_error=ConnectionError("connection refused"))
 
-    client = await get_async_redis_client()
+    with pytest.raises(RedisUnavailableError) as refused:
+        await get_async_redis_client()
 
-    assert is_fakeredis(client)
+    said = (
+        f"{variable} names a Redis server that could not be used at startup "
+        "({reason})." + _OUT_OF_REACH + " Start the server, or correct its settings or "
+        f"this installation, or set {blank} blank to run on the local store."
+    )
+    # The class, never the exception's text, so a log line may hold it whole.
+    assert str(refused.value) == said.format(
+        reason="redis://redis.internal:6379/0: ConnectionError"
+    )
+    assert refused.value.logged == str(refused.value)
+
+
+@pytest.mark.parametrize("credential", ["", ":hunter2@"])
+async def test_a_server_that_rejects_the_password_is_refused_as_unusable(
+    use_settings, credential
+):
+    """It answered: a loopback server that requires a password it is not given."""
+
+    async def _refuse_each_command(reader, writer):
+        while sent := await reader.read(4096):
+            for command in re.findall(rb"\*\d+\r\n\$\d+\r\n(\w+)", sent):
+                auth = command.upper() == b"AUTH"
+                writer.write(b"-WRONGPASS bad\r\n" if auth else b"-NOAUTH none\r\n")
+        writer.close()
+
+    server = await asyncio.start_server(_refuse_each_command, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    use_settings(redis_url=f"redis://{credential}127.0.0.1:{port}/0")
+
+    async with server:
+        with pytest.raises(RedisUnavailableError) as refused:
+            await get_async_redis_client()
+
+    said = str(refused.value)
+    assert said.startswith(
+        "REDIS_URL names a Redis server that could not be used at startup "
+        f"(redis://127.0.0.1:{port}/0: AuthenticationError)."
+    )
+    assert "Start the server, or correct its settings" in said
+    assert "did not answer" not in said and "hunter2" not in said
+
+
+async def test_the_refusal_says_when_the_preset_named_the_server(
+    use_settings, fake_redis_module, monkeypatch
+):
+    """Under ``standard`` an operator may never have written the variable."""
+    monkeypatch.setenv("CONFIG_PRESET", "standard")
+    use_settings(redis_host="localhost")
+    fake_redis_module(ping_error=ConnectionError("connection refused"))
+
+    with pytest.raises(RedisUnavailableError) as refused:
+        await get_async_redis_client()
+
+    sets = "CONFIG_PRESET=standard sets REDIS_HOST when nothing else does."
+    assert sets in str(refused.value)
 
 
 def test_sync_construction_failure_under_cloud_fails_the_boot(
@@ -320,17 +413,18 @@ def test_sync_construction_failure_under_cloud_fails_the_boot(
     use_settings(cloud=True)
     fake_redis_module(construct_error=RuntimeError("bad redis config"))
 
-    with pytest.raises(RedisUnavailableError, match="bad redis config"):
+    with pytest.raises(RedisUnavailableError, match="failed: RuntimeError"):
         RedisClientFactory.create_client()
 
 
-def test_sync_construction_failure_under_standalone_keeps_fakeredis(
+def test_sync_construction_failure_under_standalone_is_refused(
     use_settings, fake_redis_module
 ):
     use_settings(cloud=False)
     fake_redis_module(construct_error=RuntimeError("bad redis config"))
 
-    assert is_fakeredis(RedisClientFactory.create_client())
+    with pytest.raises(RedisUnavailableError, match="REDIS_HOST.*: RuntimeError"):
+        RedisClientFactory.create_client()
 
 
 async def test_async_missing_redis_package_under_cloud_fails_the_boot(
@@ -355,14 +449,15 @@ def test_sync_missing_redis_package_under_cloud_fails_the_boot(
         RedisClientFactory.create_client()
 
 
-async def test_async_missing_redis_package_under_standalone_keeps_fakeredis(
+async def test_async_missing_redis_package_under_standalone_is_refused(
     use_settings, monkeypatch
 ):
     use_settings(cloud=False)
     monkeypatch.setattr(rc, "redis", None)
     monkeypatch.setattr(rc, "REDIS_AVAILABLE", False)
 
-    assert is_fakeredis(await get_async_redis_client())
+    with pytest.raises(RedisUnavailableError, match="redis package"):
+        await get_async_redis_client()
 
 
 async def test_async_no_redis_config_under_cloud_fails_the_boot(
@@ -377,12 +472,23 @@ async def test_async_no_redis_config_under_cloud_fails_the_boot(
 
 
 async def test_async_no_redis_config_under_standalone_keeps_fakeredis(
-    use_settings, fake_redis_module
+    use_settings, fake_redis_module, caplog
 ):
-    use_settings(cloud=False, redis_url=None, redis_host="")
-    fake_redis_module()
+    use_settings(cloud=False, redis_url=" ", redis_host=" ")
+    module = fake_redis_module()
 
-    assert is_fakeredis(await get_async_redis_client())
+    with caplog.at_level(logging.WARNING):
+        assert is_fakeredis(await get_async_redis_client())
+
+    assert module.clients == [] and caplog.records == []
+
+
+def test_the_default_settings_name_no_redis_server(monkeypatch):
+    for name in ("REDIS_URL", "REDIS_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    settings = FaultMavenSettings(_env_file=None)
+
+    assert named_redis_variable(settings) is None
 
 
 def test_sync_no_redis_config_under_cloud_fails_the_boot(
@@ -424,7 +530,8 @@ async def test_async_client_that_fails_ping_releases_its_pool(
     use_settings(cloud=False)
     module = fake_redis_module(ping_error=ConnectionError("connection refused"))
 
-    await get_async_redis_client()
+    with pytest.raises(RedisUnavailableError):
+        await get_async_redis_client()
 
     assert module.clients[0].closed is True
 
@@ -440,17 +547,139 @@ _URL_ECHOING_ERROR = f"Error connecting to {_URL_WITH_PASSWORD}: auth failed"
 async def test_url_password_is_not_logged_when_the_error_echoes_the_url(
     use_settings, fake_redis_module, caplog
 ):
-    """Redis errors quote the URL back with the password inline; standalone logs it."""
+    """Redis errors quote the URL back with the password inline."""
     use_settings(cloud=False, redis_url=_URL_WITH_PASSWORD)
     fake_redis_module(ping_error=ConnectionError(_URL_ECHOING_ERROR))
 
     with caplog.at_level(logging.DEBUG, logger=rc.logger.name):
-        client = await get_async_redis_client()
+        with pytest.raises(RedisUnavailableError) as refused:
+            await get_async_redis_client()
 
-    assert is_fakeredis(client)
-    messages = [r.getMessage() for r in caplog.records]
-    assert not any("s3cr3t" in m for m in messages), messages
-    assert any("***" in m for m in messages), messages
+    said = [r.getMessage() for r in caplog.records]
+    said += traceback.format_exception(refused.value)
+    assert not any("s3cr3t" in m for m in said), said
+
+
+@pytest.mark.parametrize(
+    ("url", "stated", "host"),
+    [
+        ("redis://cache.internal:6379/2", "redis://cache.internal:6379/2", None),
+        ("rediss://hunter2:hunter2%2Fx@cache", "rediss://cache:6379/0", "cache"),
+        ("redis://:hun@ter2:hunter2@cache:6380", "redis://cache:6380/0", "cache"),
+        ("redis://:12345hunter2@10.0.0.5/1", "redis://10.0.0.5:6379/1", "10.0.0.5"),
+        ("redis://[::1]:6380/1", "redis://[::1]:6380/1", "::1"),
+        ("redis:///3?host=cache&port=6381", "redis://cache:6381/3", "cache"),
+        ("redis://cache/0?password=hunter2@x/y", "redis://cache:6379/0", "cache"),
+        ("rediss://cache?ssl_ca_certs=/hunter2@b", "rediss://cache:6379/0", "cache"),
+        ("unix://:hunter2@/run/r.sock?db=1", "unix:// socket", None),
+    ],
+)
+def test_a_url_is_stated_by_its_server_alone(use_settings, caplog, url, stated, host):
+    """Every form redis-py dials a named server for still builds its client."""
+    use_settings(redis_url=url)
+
+    with caplog.at_level(logging.DEBUG):
+        client = RedisClientFactory.create_client()
+
+    assert caplog.messages == [f"Redis client created from URL: {stated}"]
+    if host:
+        assert client.connection_pool.connection_kwargs["host"] == host
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "redis:cache.internal:6379",
+        "cache.internal:6379",
+        "redis//cache.internal:6379",
+        "http://cache.internal:6379",
+        "redis://",
+        "redis:///0",
+        "unix://",
+        "redis://cache.internal:hunter2",
+        "redis://cache.internal?port=hunter2",
+        "redis://:hunter2/more@cache.internal:6379/0",
+        "redis://:12/hunter2@cache.internal:6379/0",
+        "redis://hunter2:12/34@cache.internal:6379/0",
+        "redis://hunter2:12?34@cache.internal:6379/0",
+        "redis://hunter2:12#34@cache.internal:6379/0",
+        "redis://u:p@12hunter2/34@cache.internal:6379/0",
+        "redis://hunter2%40cache.internal:6379/0",
+        "redis://:hunter2[@cache.internal:6379/0",
+        "redis://cache.internal:99999/0",
+        "redis://cache.internal?db=hunter2",
+        "redis://cache.internal?socket_timeout=hunter2",
+        "redis://cache.internal?health_check_interval=30s",
+        "redis://cache.internal?hunter2=1",
+        "redis://cache.internal?protocol=9",
+        "redis://cache.internal?retry=hunter2",
+        "unix:///run/r.sock?hunter2=1",
+    ],
+)
+async def test_a_url_that_cannot_be_read_is_refused_and_dials_none(
+    use_settings, monkeypatch, caplog, url, cloud
+):
+    """redis-py dials ``localhost`` for some, and part of the credential for others."""
+    use_settings(cloud=cloud, redis_url=url, redis_host="")
+    monkeypatch.setattr(rc.redis.Redis, "ping", None)  # a dial would raise TypeError
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(RedisUnavailableError) as refused:
+            await get_async_redis_client()
+
+    assert str(refused.value) == (
+        "REDIS_URL cannot be read as a server's address and options. Write it as "
+        'redis://host:port/db, with any "/", "?", "#", "@" or "%" in a user name '
+        "or password percent-encoded."
+    )
+    assert "hunter2" not in "".join(traceback.format_exception(refused.value))
+    assert caplog.messages == []
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+@pytest.mark.parametrize(
+    "host",
+    [
+        "redis://:hunter2@cache:6379/0",
+        ":hunter2@cache",
+        "cache:6379",
+        "hunter2:6379",
+        "cache/hunter2",
+        "cache hunter2",
+        "[::1]",
+        "::1%:hunter2@cache",
+    ],
+)
+async def test_a_redis_host_that_is_more_than_a_host_is_refused_and_not_printed(
+    use_settings, monkeypatch, caplog, host, cloud
+):
+    use_settings(cloud=cloud, redis_host=host)
+    monkeypatch.setattr(rc.redis.Redis, "ping", None)  # a dial would raise TypeError
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(RedisUnavailableError) as refused:
+            await get_async_redis_client()
+
+    assert str(refused.value) == (
+        "REDIS_HOST is not a host name or an IP address alone. Write only that in "
+        "it, with REDIS_PORT, REDIS_DB and REDIS_PASSWORD beside it, or the whole "
+        "address in REDIS_URL."
+    )
+    assert "hunter2" not in "".join(traceback.format_exception(refused.value))
+    assert caplog.messages == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["cache", "fm_redis.my-ns.svc.", "10.0.0.5", "127.1", "::1", "fe80::1%eth0.100"],
+)
+def test_every_bare_host_builds_a_client_for_it(use_settings, host):
+    use_settings(redis_host=host)
+
+    client = RedisClientFactory.create_client()
+
+    assert client.connection_pool.connection_kwargs["host"] == host
 
 
 async def test_url_password_is_not_in_the_cloud_refusal_message(
@@ -464,8 +693,6 @@ async def test_url_password_is_not_in_the_cloud_refusal_message(
         await get_async_redis_client()
 
     assert "s3cr3t" not in str(exc.value)
-    # Still diagnosable: the target survives, only the secret is masked.
-    assert "redis.internal" in str(exc.value)
 
 
 def test_sync_construction_error_does_not_leak_the_url_password(

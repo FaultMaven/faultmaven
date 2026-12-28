@@ -32,10 +32,12 @@ each guard is paired with the case that must still run.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+import socket
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from faultmaven.bootstrap import kb_init
 from faultmaven.cli import reset_kb
 from faultmaven.modules.knowledge.domain.services.conversion_service import (
     draft_retirement,
@@ -52,7 +54,8 @@ pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("shipped_data_defaults")
 #: being authorised), but the configured value stays a realistic URL either
 #: way, so nothing is lost by asserting on a token within it.
 _EXTERNAL_CHROMA_HOST = "chroma-9f3a2b"
-_EXTERNAL_CHROMA_URL = f"http://{_EXTERNAL_CHROMA_HOST}.invalid:8000"
+_EXTERNAL_CHROMA_URL = f"http://u:hunter2@{_EXTERNAL_CHROMA_HOST}.invalid:8000"
+_EXTERNAL_CHROMA_STATED = f"http://{_EXTERNAL_CHROMA_HOST}.invalid:8000"
 
 #: Every knob these tests speak about. Cleared before each configuration so a
 #: value set by an earlier test (or by the developer's shell) cannot decide the
@@ -65,6 +68,9 @@ _KNOBS = (
     "CHROMADB_HOST",
     "VECTOR_STORAGE_TYPE",
     "PROJECT_ROOT",
+    "REDIS_URL",
+    "REDIS_HOST",
+    "DEPLOYMENT_MODE",
 )
 
 
@@ -230,7 +236,7 @@ async def test_an_external_chromadb_is_refused_before_any_row_is_deleted(
     assert decoy.exists(), "and nothing may be removed"
     out = capsys.readouterr().out
     assert "refusing" in out.lower()
-    assert _EXTERNAL_CHROMA_HOST in out
+    assert _EXTERNAL_CHROMA_HOST in out and "hunter2" not in out
     assert "Removed" not in out
 
 
@@ -308,7 +314,7 @@ async def test_a_dry_run_under_an_external_store_previews_the_refusal(
     # store is a server — that is precisely how an operator concludes the
     # local tree is what the wipe would target.
     assert str(tmp_path / "data" / "chroma-kb") not in out
-    assert f"remote server (CHROMADB_URL={_EXTERNAL_CHROMA_URL})" in out
+    assert f"remote server (CHROMADB_URL={_EXTERNAL_CHROMA_STATED})" in out
 
 
 async def test_a_blank_persist_dir_is_refused_not_defaulted(
@@ -556,3 +562,102 @@ async def test_the_directory_the_bootstrap_creates_is_the_one_the_reset_wipes(
     assert code == 0
     assert not configured.exists()
     assert f"Removed {configured}" in capsys.readouterr().out
+
+
+@pytest.fixture
+def closed_port():
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        return closed.getsockname()[1]
+
+
+@pytest.mark.parametrize(
+    ("env", "keep_chroma", "said"),
+    [
+        ({"REDIS_URL": "redis://127.0.0.1:{port}/0"}, False, "REDIS_URL names a "),
+        ({"REDIS_URL": "redis:127.0.0.1:{port}"}, False, "REDIS_URL cannot be read"),
+        ({"CHROMADB_URL": "http://127.0.0.1:{port}"}, True, "CHROMADB_URL names a "),
+        ({"SKIP_SERVICE_CHECKS": "true"}, False, "SKIP_SERVICE_CHECKS=true leaves"),
+        ({"DEPLOYMENT_MODE": "cloud"}, False, "DEPLOYMENT_MODE=cloud is incoherent"),
+        ({"CHROMADB_KB_PERSIST_DIR": ""}, True, "CHROMADB_KB_PERSIST_DIR is set but"),
+        ({"CHROMADB_EVIDENCE_PERSIST_DIR": " "}, False, "CHROMADB_EVIDENCE_PERSIST_"),
+    ],
+)
+async def test_a_rebuild_that_has_no_store_is_refused_before_any_row_is_deleted(
+    tmp_path, capsys, configure, stub_db, closed_port, env, keep_chroma, said
+):
+    store = _store(tmp_path / "chroma-kb")
+    env = {name: value.format(port=closed_port) for name, value in env.items()}
+    configure(
+        **{"SKIP_SERVICE_CHECKS": "false", "CHROMADB_KB_PERSIST_DIR": store, **env}
+    )
+    session = stub_db(rows=9)
+    run = {"all_drafts": False, "rebuild": True, "keep_chroma": keep_chroma}
+
+    assert await reset_kb.reset_kb(dry_run=True, **run) == 0
+    previewed = capsys.readouterr().out
+    assert await reset_kb.reset_kb(dry_run=False, **run) == 1
+
+    refused = capsys.readouterr().out
+    assert said in refused and refused in previewed
+    assert session.deletes == 0 and store.exists()
+
+
+@pytest.mark.parametrize("rebuild", [False, True])
+@pytest.mark.parametrize("keep_chroma", [False, True])
+async def test_a_chroma_url_that_cannot_be_read_is_never_called_a_remote_store(
+    tmp_path, capsys, configure, stub_db, rebuild, keep_chroma
+):
+    store = _store(tmp_path / "chroma-kb")
+    configure(CHROMADB_URL="hunter2.internal:8001", CHROMADB_KB_PERSIST_DIR=store)
+    session = stub_db(rows=9)
+    run = {"all_drafts": False, "rebuild": rebuild, "keep_chroma": keep_chroma}
+
+    assert await reset_kb.reset_kb(dry_run=True, **run) == 0
+    previewed = capsys.readouterr().out
+    assert await reset_kb.reset_kb(dry_run=False, **run) == 1
+
+    refused = capsys.readouterr().out
+    assert "CHROMADB_URL cannot be read as a server's address" in refused
+    assert "Nothing was written." in refused and refused == previewed
+    assert "remote" not in refused and "hunter2" not in refused
+    assert session.deletes == 0 and store.exists()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["compose", "no service", "bootstrap", "no pack", "every runbook", "one runbook"],
+)
+async def test_a_wipe_whose_rebuild_fails_exits_2_and_says_what_is_left(
+    tmp_path, capsys, configure, stub_db, monkeypatch, failure
+):
+    """Exit 1 is "nothing was written", and the rows are gone."""
+    store = _store(tmp_path / "chroma-kb")
+    configure(CHROMADB_KB_PERSIST_DIR=store, SKIP_SERVICE_CHECKS="false")
+    session = stub_db(rows=9)
+    container = MagicMock(initialize=AsyncMock())
+    bootstrap = AsyncMock(return_value=kb_init.BootstrapResult())
+    if failure == "compose":
+        container.initialize.side_effect = RuntimeError("hunter2")
+    elif failure == "no service":
+        container.get_knowledge_service.return_value = None
+    elif failure == "bootstrap":
+        bootstrap.side_effect = RuntimeError("hunter2")
+    elif "runbook" in failure:
+        bootstrap.return_value.failed = [("a.md", "ValueError")]
+        if failure == "one runbook":
+            bootstrap.return_value.ingested = ["b.md"]
+    monkeypatch.setattr("faultmaven.container.container", container)
+    monkeypatch.setattr(kb_init, "bootstrap_kb", bootstrap)
+
+    code = await reset_kb.reset_kb(
+        dry_run=False, all_drafts=False, rebuild=True, keep_chroma=False
+    )
+
+    assert code == 2 and session.deletes and not store.exists()
+    out = capsys.readouterr().out
+    empty = "the KB was wiped and not rebuilt: it is empty or incomplete"
+    for said in (empty, "start the API server"):
+        assert (said in out) == (failure != "one runbook")
+    assert ("FAILED a.md: ValueError" in out) == ("runbook" in failure)
+    assert "hunter2" not in out

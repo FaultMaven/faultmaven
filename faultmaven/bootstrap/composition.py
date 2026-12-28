@@ -174,69 +174,28 @@ def _check_llm_configuration(llm_provider, settings=None) -> None:
         logger.warning(banner)
 
 
-def _refuse_built_per_process_stores(
+def _refuse_uninitialized_container(
     container: Any, settings: "FaultMavenSettings"
 ) -> None:
-    """Refuse several server processes over the clients ``initialize()`` built.
+    """Refuse several server processes over a container that did not initialize.
 
-    The configuration's own verdict was refused before composition
-    (``refuse_configured_per_process_stores``); this asks the clients, because
-    standalone falls back to FakeRedis when the named Redis does not answer
-    and to a local ``PersistentClient`` when the ChromaDB server does not.
-    Classified by the predicates ``GET /admin/config/status`` reports with.
+    Outside pytest a failed initialize() is logged and tolerated, leaving the
+    container uninitialized with whatever it built before the failure: what
+    each process would serve is unknown.
 
     Raises:
         PerProcessStoresError: a ``RuntimeError``, so never tolerated.
     """
-    from faultmaven.config.worker_stores import (
-        built_per_process_stores,
-        refuse_per_process_stores,
-        serving_processes,
-    )
+    from faultmaven.config.worker_stores import PerProcessStoresError, serving_processes
 
     processes = serving_processes(settings)
-    if processes <= 1:
-        return
-
-    # Outside pytest a failed initialize() is logged and tolerated, leaving the
-    # container uninitialized with whatever it built before the failure. A
-    # missing Redis client then says nothing about the Redis configuration, and
-    # what each process would serve is unknown, so name only the failure.
-    if not getattr(container, "is_initialized", True):
-        from faultmaven.config.worker_stores import PerProcessStoresError
-
+    if processes > 1 and not getattr(container, "is_initialized", True):
         raise PerProcessStoresError(
             f"WORKERS={processes} runs {processes} server processes, and "
             "composition failed: the DI container did not initialize, so what "
             "each process would serve is unknown. Fix the failure the "
             "container's log names."
         )
-
-    from faultmaven.infrastructure.chroma_client import chroma_client_kind
-    from faultmaven.infrastructure.redis_client import is_fakeredis
-
-    redis_client = getattr(container, "redis_client", None)
-    if redis_client is None:
-        redis = "missing"
-    else:
-        redis = "fakeredis" if is_fakeredis(redis_client) else "server"
-    local_chroma = [
-        label
-        for label, attr in (
-            ("KB", "kb_chromadb_client"),
-            ("evidence", "evidence_chromadb_client"),
-        )
-        if chroma_client_kind(getattr(container, attr, None)) == "persistent"
-    ]
-    refuse_per_process_stores(
-        settings,
-        built_per_process_stores(settings, redis=redis, local_chroma=local_chroma),
-    )
-    logger.info(
-        "WORKERS=%d: this process's Redis client is a server connection, and "
-        "no ChromaDB client it built is a local PersistentClient",
-        processes,
-    )
 
 
 async def judge_llm_configuration_once(settings: "FaultMavenSettings") -> None:
@@ -326,10 +285,8 @@ async def _wire_composition_root(app: FastAPI, settings: "FaultMavenSettings") -
 
     await container.initialize()
 
-    # Refuse several server processes if a client just built is process-local
-    # (a runtime fallback the configuration could not foresee, #2269): before
-    # the data layer migrates, seeds or writes anything.
-    _refuse_built_per_process_stores(container, settings)
+    # Before the data layer migrates, seeds or writes anything (#2269).
+    _refuse_uninitialized_container(container, settings)
 
     # Verify critical services are available IMMEDIATELY after initialization
     user_store = container.get_user_store()

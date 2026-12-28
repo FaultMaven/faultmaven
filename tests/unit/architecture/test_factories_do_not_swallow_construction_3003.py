@@ -55,14 +55,6 @@ _TENANCY = (
 
 # (file, function) -> one (class, reason) per arm, in source order
 ARMS: dict[tuple[str, str], tuple[tuple[str | None, str], ...]] = {
-    ("infrastructure.py", "_create_chromadb_client"): (
-        (
-            DECLARED,
-            "a configured CHROMADB_URL unreachable: standalone falls back to its "
-            "local client, which every reader shares; local_chroma_or_fail "
-            "refuses under cloud, a capability gate on is_cloud (#901)",
-        ),
-    ),
     ("infrastructure.py", "register_infrastructure"): (_CONFIGURED, _CONFIGURED),
     ("services.py", "create_user_service"): (_CONFIGURED,),
     ("services.py", "create_report_generation_service"): (_CONFIGURED,),

@@ -283,8 +283,8 @@ async def _end_the_service_of(apps) -> None:
 #   server, or the standalone stack's stand-in where none is named.
 #
 # Where a server is named and does not answer, both FAIL:
-# ``get_async_redis_client()`` falls back to FakeRedis silently, and a broken
-# service container must not turn a test green on the stand-in (#2243).
+# ``get_async_redis_client()`` raises, so a broken service container cannot turn
+# a test green on the stand-in (#2243).
 #
 # Where none is named, a run that must reach a server says so with
 # ``FM_TEST_REQUIRE_REDIS`` (below), and both fail instead.
@@ -323,26 +323,6 @@ def _fail_if_a_redis_is_required() -> None:
         )
 
 
-async def _answering_client(named: str):
-    """A client of this test's own on the named server, or a failure.
-
-    Built by ``get_async_redis_client()``, the application's own resolution
-    and ping, on this test's event loop. The caller closes it.
-    """
-    client = await get_async_redis_client()
-    if is_fakeredis(client):
-        # Not closed: it is the loop's shared stand-in, not this test's own.
-        pytest.fail(
-            f"{named} is set, but get_async_redis_client() resolved the "
-            "in-process FakeRedis: the server did not answer (the captured log "
-            "names the reason). A test given the named Redis exists to run on "
-            "that server, so it fails rather than skips; check that the Redis "
-            "service is up.",
-            pytrace=False,
-        )
-    return client
-
-
 @pytest.fixture
 async def real_redis():
     """A client of this test's own on the named Redis, or a skip, or a failure."""
@@ -353,7 +333,7 @@ async def real_redis():
             "neither REDIS_HOST nor REDIS_URL names a Redis to drive "
             "(Test Cloud's real-Redis step sets REDIS_HOST)"
         )
-    client = await _answering_client(named)
+    client = await get_async_redis_client()
     yield client
     await client.aclose()
 
@@ -372,7 +352,7 @@ async def session_redis():
         _fail_if_a_redis_is_required()
         yield get_fakeredis_client()
         return
-    client = await _answering_client(named)
+    client = await get_async_redis_client()
     yield client
     await client.aclose()
 

@@ -27,7 +27,10 @@ from faultmaven.cli import provision_sso_org, reassign_cases, set_turn_cap
 from faultmaven.cli import wipe_deployment as wd
 from faultmaven.cli._refusal import AUDITED_REFUSALS, refusal_text
 from faultmaven.cli._tenant import EnterpriseRefused
-from faultmaven.config.deployment_coherence import DeploymentCoherenceError
+from faultmaven.config.deployment_coherence import (
+    DeploymentCoherenceError,
+    StoreUnavailableError,
+)
 from faultmaven.config.settings import set_env_var
 from faultmaven.config.tls_root_set import OWNED_VARIABLES, PG_ROOT_INPUT_VARIABLES
 from faultmaven.exceptions import UserLookupFailed
@@ -35,7 +38,6 @@ from faultmaven.infrastructure.persistence.tenant_bootstrap import (
     EnterpriseNotUsable,
     RemapRefused,
 )
-from faultmaven.infrastructure.redis_client import RedisUnavailableError
 from tests.unit.cli.test_wipe_deployment_cli import _engine_only
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
@@ -88,7 +90,7 @@ class _NotListed(EnterpriseRefused):
         (ValueError(f"bad {MARKER}"), "ValueError"),
         (LookupError(f"bad {MARKER}"), "LookupError"),
         (KeyError(MARKER), "KeyError"),
-        (RedisUnavailableError(f"redis://u:{MARKER}@h"), "RedisUnavailableError"),
+        (StoreUnavailableError(MARKER), "StoreUnavailableError"),
         (_NotListed(MARKER), "_NotListed"),
     ],
 )

@@ -20,8 +20,11 @@ Coherence Gate) and ADR-004 in ``faultmaven-doc-internal``.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import re
 from typing import Any, List, Optional
+from urllib.parse import urlsplit
 
 from faultmaven.config.local_auth_refusal import (
     _auth_mode_name,
@@ -34,6 +37,20 @@ logger = logging.getLogger(__name__)
 
 class DeploymentCoherenceError(RuntimeError):
     """Raised at startup when configuration contradicts ``DEPLOYMENT_MODE``."""
+
+
+class StoreUnavailableError(DeploymentCoherenceError):
+    """The Redis or ChromaDB this deployment needs is unusable: it does not start.
+
+    ``text`` is built from literals, variable names, the server's address and
+    exceptions' class names, never an exception's text, which can echo a URL's
+    credentials. So a log line may hold it (principles §7, rule 1): ``logged``
+    is the same text.
+    """
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.logged = text
 
 
 # The canonical VECTOR_STORAGE_TYPE value is "chromadb" (the default); the
@@ -57,6 +74,86 @@ def is_external_chroma_configured(settings: Any) -> bool:
     vector_storage_type = (db.vector_storage_type or "").strip().lower()
     chromadb_url = (db.chromadb_url or "").strip()
     return bool(chromadb_url) and vector_storage_type in CHROMA_STORAGE_SYNONYMS
+
+
+def named_redis_variable(settings: Any) -> Optional[str]:
+    """The variable that names the Redis server, or ``None`` when none does.
+
+    ``REDIS_URL`` unless it is blank, else ``REDIS_HOST`` unless it is blank.
+    ``REDIS_PORT``, ``REDIS_DB`` and ``REDIS_PASSWORD`` name nothing.
+    """
+    for variable in ("REDIS_URL", "REDIS_HOST"):
+        if (getattr(settings.database, variable.lower(), None) or "").strip():
+            return variable
+    return None
+
+
+#: The query parameters redis-py reads whose value may hold an "@", with "ssl_*".
+_FREE_TEXT_PARAMETERS = {"username", "password", "client_name"}
+
+
+def bare_host(host: str) -> str:
+    """``host``, or ``ValueError`` unless it is shaped like a name or an IP address."""
+    if not re.fullmatch(r"[\w.:%-]+", host):
+        raise ValueError("no host")
+    if ":" in host or "%" in host:  # an IPv6 address, or one with a zone
+        ipaddress.ip_address(host)
+    return host
+
+
+def named_host(url: str, host: Optional[str]) -> str:
+    """``host``, which a client read from ``url``, if it is the host ``url`` names.
+
+    Raises ``ValueError`` when there is none, and when an unescaped "/", "?" or
+    "#" in a password ended the server part early: the client then read the user
+    name as the host, and the "@" is in what follows.
+    """
+    parts = urlsplit(url)
+    rest = parts.path + parts.fragment
+    for parameter in parts.query.split("&"):
+        name = parameter.partition("=")[0]
+        free = name in _FREE_TEXT_PARAMETERS or name.startswith("ssl_")
+        rest += name if free else parameter
+    if not host or "@" in rest:
+        raise ValueError("no host")
+    return bare_host(host)
+
+
+def server_text(scheme: str, host: str, port: int) -> str:
+    """How any output states a server: from its parts alone."""
+    return f"{scheme}://{f'[{host}]' if ':' in host else host}:{port}"
+
+
+def unreadable_url_refusal(variable: str, form: str) -> str:
+    """:class:`StoreUnavailableError`'s ``text`` for a URL no client can use."""
+    return (
+        f"{variable} cannot be read as a server's address and options. Write it as "
+        f'{form}, with any "/", "?", "#", "@" or "%" in a user name or password '
+        "percent-encoded."
+    )
+
+
+def named_server_refusal(variable: str, server: str, settings: Any, reason: str) -> str:
+    """:class:`StoreUnavailableError`'s ``text`` outside cloud, for a server
+    ``variable`` names."""
+    from faultmaven.config.presets import get_current_preset_name, get_preset
+
+    name = get_current_preset_name()
+    preset = get_preset(name) if name else None
+    value = getattr(settings.database, variable.lower(), None)
+    origin = ""
+    if preset and value and preset.defaults.get(variable) == value:
+        origin = f"CONFIG_PRESET={preset.name} sets {variable} when nothing else does. "
+    # With the URL blank, a host still names a server.
+    both = variable == "REDIS_URL" and (settings.database.redis_host or "").strip()
+    blank = "REDIS_URL and REDIS_HOST" if both else variable
+    return (
+        f"{variable} names a {server} server that could not be used at startup "
+        f"({reason}). Refusing to start on a local stand-in: what that server "
+        "holds would be out of reach, and what is written meanwhile would be "
+        f"lost. {origin}Start the server, or correct its settings or this "
+        f"installation, or set {blank} blank to run on the local store."
+    )
 
 
 def _plain(obj: Any, name: str) -> str:
@@ -129,17 +226,10 @@ def _check_cloud(settings: Any) -> List[str]:
 
     # 3. A Redis server must be named. The session store is always
     # RedisSessionStore over the container's Redis client, real or FakeRedis;
-    # no setting selects it. The guard that matters is the client factory's:
-    # under cloud it refuses the FakeRedis fallback whenever the server it was
-    # given is unusable (``fakeredis_or_fail``, at composition). REDIS_HOST
-    # defaults to the in-cluster service name, so this check fires only when
-    # REDIS_HOST is set blank and REDIS_URL is unset, the one case the
-    # configuration alone decides; it refuses that before composition, with
-    # a configuration message, instead of at the client factory.
-    has_redis = bool(getattr(db, "redis_url", None)) or bool(
-        getattr(db, "redis_host", None)
-    )
-    if not has_redis:
+    # no setting selects it. This refuses a cloud deployment that names no
+    # server before composition; the client factory refuses one whose server
+    # cannot be used.
+    if named_redis_variable(settings) is None:
         problems.append(
             "Cloud requires a real Redis server: set REDIS_URL or REDIS_HOST. "
             "FakeRedis is ephemeral and standalone-only."

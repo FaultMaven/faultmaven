@@ -728,10 +728,9 @@ jobs:
       - name: Verify the cloud Redis pairing
         if: matrix.slice == 1
         # First: the pairing this job claims, and the real-Redis step below,
-        # hold only if the app reaches the real server through hiredis. The
-        # FakeRedis fallback is silent by design (standalone wants it), so a
-        # broken service container fails here, by name, rather than passing on
-        # the stand-in (fm#1031).
+        # hold only if the app reaches the real server through hiredis. With no
+        # server named the app serves from FakeRedis, so a step that lost its
+        # REDIS_* env fails here rather than passing on the stand-in (fm#1031).
         run: python scripts/check_redis_pairing.py
         env:
           # The discrete host/port/db path the cloud ConfigMap uses (no
