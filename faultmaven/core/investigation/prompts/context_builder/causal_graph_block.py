@@ -477,9 +477,8 @@ def _build_causal_graph_block(case: Case, fold: Optional[NarrationFold] = None) 
 
     The contested and held-open roots are read off the record, from ``fold``
     (the prompt assembly's; a fresh one without it). If it cannot be read,
-    the block renders ``RECOVERY_OMITTED`` once in place of those notes and
-    the refused-verdict ones; the failure is logged and counted once per
-    assembly (``NarrationFold``).
+    the block renders ``RECOVERY_OMITTED`` once in place of those notes; the
+    failure is logged and counted once per assembly (``NarrationFold``).
 
     This is the full tier; ``render_causal_graph`` holds it to its cap.
     """
