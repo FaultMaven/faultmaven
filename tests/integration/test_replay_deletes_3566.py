@@ -216,7 +216,7 @@ async def test_a_recorded_draft_goes_and_a_conversion_in_use_stays(order):  # no
     named = {"drafts": second, "conversions": [alone, shared]}
     await completed(order, "doc_2", **named)
     await order.records.write(
-        _record(order.enterprise, "doc_3", kind="document", ids={"drafts": [asked]})
+        _record(order.enterprise, kind="document", ids={"drafts": [asked]})
     )
 
     assert await replay(order, BeforeStart()) == Replay(replayed=2)

@@ -314,20 +314,21 @@ async def test_the_list_is_every_subject_requested_once(store):
 async def test_the_completed_are_listed_once_with_the_ids_a_document_names(store):
     write, e = store.records.write, store.enterprise
     ids = {"drafts": ["d1"], "conversions": ["j1"]}
+    gone, doc = uuid4().hex, uuid4().hex  # the records outlive the test
     for record in (
-        _record(e, "gone", state="completed", ids={"drafts": ["not-read"]}),
-        _record(e, "gone", "a2", "completed"),
-        _record(e, "doc", kind="document", state="completed", ids=ids),
-        _record(e, "doc", "a2", "completed", kind="document", ids={"drafts": ["d2"]}),
-        _record(e, "asked", kind="document"),
+        _record(e, gone, state="completed", ids={"drafts": ["not-read"]}),
+        _record(e, gone, "a2", "completed"),
+        _record(e, doc, kind="document", state="completed", ids=ids),
+        _record(e, doc, "a2", "completed", kind="document", ids={"drafts": ["d2"]}),
+        _record(e, kind="document"),
     ):
         await write(record)
 
     listed = {c.subject.id: c for c in await store.records.list_completed()}
 
-    assert set(listed) == {"gone", "doc"} and not listed["gone"].ids
-    assert listed["doc"].ids == {"drafts": {"d1", "d2"}, "conversions": {"j1"}}
-    assert not listed["doc"].unread
+    assert set(listed) == {gone, doc} and not listed[gone].ids
+    assert listed[doc].ids == {"drafts": {"d1", "d2"}, "conversions": {"j1"}}
+    assert not listed[doc].unread
     await store.refuse()
     with pytest.raises(Exception):  # noqa: B017 - each store's own error
         await store.records.list_completed()
