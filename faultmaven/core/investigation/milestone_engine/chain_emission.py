@@ -431,10 +431,10 @@ def _record_verdict_on_root(
     row showing a mechanism that produces it again (``_mechanism_basis``,
     any row on record: the mechanism need not postdate the root). Its new
     rows extend a standing verdict of the same value, and one that adds
-    none leaves it as it is (any rows it cited that do not qualify are
-    named). One citing none on a root without a standing verdict of that
-    value is refused with a feedback line and leaves the root's verdict as
-    it was."""
+    none leaves it as it is (rows it cited that do not qualify are named
+    only when none it cited qualifies). One citing none that qualifies on a
+    root without a standing verdict of that value is refused with a feedback
+    line and leaves the root's verdict as it was."""
     node = case.causal_nodes.get(hyp.root_node_id or "")
     if node is None or node.node_type != NodeType.ROOT:
         return
