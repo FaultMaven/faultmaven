@@ -2419,19 +2419,9 @@ TREE_THRESHOLD_ALLOWLIST = {
     "the computation: a slower runner widens the lower bound by exactly the "
     "time it took, so no machine speed can put the value outside it",
     (
-        "tests/unit/modules/knowledge/test_gate_stays_off_the_event_loop.py",
-        "hopped_ticks >= 3",
-    ): "a COUNT of event-loop turns, structural rather than temporal: zero "
-    "when the gate runs inline however fast the machine, never zero when it "
-    "hops to a thread; load raises it",
-    (
-        "tests/unit/modules/knowledge/test_gate_stays_off_the_event_loop.py",
-        "started < t < finished",
-    ): "window membership: which heartbeat ticks fell between two readings",
-    (
         "tests/unit/modules/agent/tools/test_search_file_regex_worker_2686.py",
         "worker_ticks >= _UNBROKEN_TICKS",
-    ): "a COUNT of event-loop turns, as the gate's: zero when the model's "
+    ): "a COUNT of event-loop turns: zero when the model's "
     "regex runs inline however fast the machine; in its worker, a tenth of "
     "the turns an unbroken loop takes across a search that runs to its CPU "
     "deadline, which load can only lengthen",
@@ -2471,9 +2461,9 @@ TREE_UNJUDGED_TIMED_TESTS = {
     "from and judges no clock; its SQLite twin is judged by TURN_COMMIT in "
     "tests/performance/",
     (
-        "tests/unit/modules/knowledge/test_gate_stays_off_the_event_loop.py",
-        "test_the_gate_does_not_stall_the_event_loop",
-    ): "judges a count of event-loop turns (allowlisted)",
+        "tests/unit/infrastructure/security/test_secrets_timegate.py",
+        "test_each_side_reads_its_own_fastest_run",
+    ): "replaces the clock its helper reads with one its own engines move",
     (
         "tests/unit/modules/agent/tools/test_search_file_regex_worker_2686.py",
         "test_a_catastrophic_pattern_stops_at_its_bound_off_the_loop",
@@ -2837,21 +2827,22 @@ class TestTheRestOfTheTree:
         assert not dead, dead
 
     def test_the_tree_allowlist_cost_is_what_was_measured(self):
-        """Counted, not tuned: eleven comparisons, eighteen tests.
+        """Counted, not tuned: nine comparisons, eighteen tests.
 
-        The eleven are orderings of timestamps, two counts of log records, a
-        floor under a sleep, a bracket, two tick counts with their window
-        memberships (the runbook gate's and ``search_file``'s regex worker's,
-        #2686) and a test double's TTL check. Ten of the eighteen tests are the
+        The nine are orderings of timestamps, two counts of log records, a
+        floor under a sleep, a bracket, a tick count with its window
+        membership (``search_file``'s regex worker's, #2686) and a test
+        double's TTL check. Ten of the eighteen tests are the
         calibration instrument's own tests, which reach the real measurement
         through the call graph and pin or stub it at run time. Two are the
         growth harness's (#3327): they read which frames a tracer saw and
         count the warm-up calls before a window's samples. One (#1882)
         prints the PostgreSQL measurement a constant is sized from and
-        judges nothing on the clock. (#2622 retired document preparation's
-        tick count: its responsiveness is an ordering now.)
+        judges nothing on the clock. One (#2097) swaps its helper's clock for
+        its own. (#2622 and #2097 retired document preparation's and the
+        runbook gate's tick counts: responsiveness is an ordering there now.)
         """
-        assert len(TREE_THRESHOLD_ALLOWLIST) == 11
+        assert len(TREE_THRESHOLD_ALLOWLIST) == 9
         assert len(TREE_UNJUDGED_TIMED_TESTS) == 18
 
     def test_the_three_scopes_partition_tests(self):

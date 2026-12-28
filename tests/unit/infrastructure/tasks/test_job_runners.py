@@ -9,11 +9,14 @@ Tests cover:
 
 import asyncio
 import threading
-import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+#: How long a test waits for a job that never runs. A job that runs ends the
+#: wait at once, so the bound decides no result.
+_HANG_SECONDS = 60
 
 
 class TestInMemoryJobRunner:
@@ -68,22 +71,41 @@ class TestInMemoryJobRunner:
         runner = InMemoryJobRunner()
         runner.start()
 
-        executed = {"done": False}
+        executed = threading.Event()
 
-        def task():
-            executed["done"] = True
-
-        run_at = datetime.now(timezone.utc) + timedelta(seconds=0.1)
-        job_id = runner.schedule_once(task_func=task, run_at=run_at, job_id="test_once")
+        job_id = runner.schedule_once(
+            task_func=executed.set,
+            run_at=datetime.now(timezone.utc),
+            job_id="test_once",
+        )
 
         assert job_id == "test_once"
 
-        # Wait for job to execute
-        time.sleep(0.3)
-
-        assert executed["done"] is True
+        assert executed.wait(_HANG_SECONDS)
 
         runner.shutdown()
+
+    @pytest.mark.parametrize("ahead, delay", [(90.5, 90.5), (0, 0), (-5, 0)])
+    def test_a_one_time_job_waits_until_its_time(self, monkeypatch, ahead, delay):
+        """The runner waits exactly until ``run_at``, and not at all for a time
+        that has passed. Its clock stands still, so the machine adds nothing."""
+        from faultmaven.infrastructure.tasks import InMemoryJobRunner, job_runners
+
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        clock = MagicMock(wraps=datetime)
+        clock.now.side_effect = lambda tz=None: now
+        monkeypatch.setattr(job_runners, "datetime", clock)
+        timer = MagicMock()
+        monkeypatch.setattr(job_runners.threading, "Timer", timer)
+
+        runner = InMemoryJobRunner()
+        runner.start()
+        runner.schedule_once(
+            task_func=MagicMock(), run_at=now + timedelta(seconds=ahead)
+        )
+
+        assert [call.args[0] for call in timer.call_args_list] == [delay]
+        timer.return_value.start.assert_called_once_with()
 
     def test_cancel_job(self):
         """Test cancelling a scheduled job."""
@@ -159,19 +181,15 @@ class TestInMemoryJobRunner:
         runner = InMemoryJobRunner()
         runner.start()
 
-        executed = {"done": False}
+        executed = threading.Event()
 
         async def async_task():
-            await asyncio.sleep(0.05)
-            executed["done"] = True
+            await asyncio.sleep(0)
+            executed.set()
 
-        run_at = datetime.now(timezone.utc) + timedelta(seconds=0.1)
-        runner.schedule_once(task_func=async_task, run_at=run_at)
+        runner.schedule_once(task_func=async_task, run_at=datetime.now(timezone.utc))
 
-        # Wait for job to execute
-        time.sleep(0.5)
-
-        assert executed["done"] is True
+        assert executed.wait(_HANG_SECONDS)
 
         runner.shutdown()
 

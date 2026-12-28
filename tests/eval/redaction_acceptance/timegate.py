@@ -121,7 +121,7 @@ def time_pair(
     engine: Engine, control: Engine, rows: list[tuple[str, str, str]]
 ) -> dict[str, Timing]:
     """Each text's fastest run by each side, the two alternating."""
-    now, out = time.thread_time_ns, {}
+    out: dict[str, Timing] = {}
     sides = (engine.find, control.find)
     gc.collect()
     gc.freeze()
@@ -132,9 +132,10 @@ def time_pair(
             for rep in range(REPS[kind]):
                 first = (rep + k) % 2
                 for side in (first, 1 - first):
-                    t0 = now()
+                    t0 = time.thread_time_ns()
                     sides[side](text)
-                    best[side] = min(best[side], (now() - t0) / 1e6)
+                    took = time.thread_time_ns() - t0
+                    best[side] = min(best[side], took / 1e6)
             kb = len(text.encode()) / 1024
             out[id_] = dict(kind=kind, kb=kb, engine=best[0], control=best[1])
             if k % 50 == 0:
