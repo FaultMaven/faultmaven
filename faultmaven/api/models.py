@@ -1038,6 +1038,15 @@ class DeletionRecordsStatus(BaseModel):
             "named in the server log."
         )
     )
+    replay_skipped_until: Optional[datetime] = Field(
+        description=(
+            "Until then a start does not wait for the completed deletes to be "
+            "replayed (DELETION_REPLAY_SKIP_UNTIL). Null: no such order is in force."
+        )
+    )
+    replay_skipped_reason: Optional[str] = Field(
+        description="The operator's reason for it, null with it."
+    )
 
 
 class EnvConfigStatusResponse(BaseModel):

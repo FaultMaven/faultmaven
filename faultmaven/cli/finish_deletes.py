@@ -1,17 +1,25 @@
-"""Finish the case and document deletes that stopped after their mark, in every
-enterprise.
+"""Finish the case and document deletes that stopped after their mark, and delete
+again those that a restore brought back, in every enterprise.
 
 For a deployment that keeps the records of its deletes in the object store
 (``TENANT_PROVIDER=multi``): the API holds no key that can list them, so this
 runs on a schedule as its own process, with the API's settings and the two
 ``DELETION_RECORDS_LIST_*`` keys. It refuses settings the API refuses as a
 deployment (``validate_deployment_coherence``). It is one pass of
-``faultmaven/infrastructure/tasks/finish_deletes.py``.
+``faultmaven/infrastructure/tasks/finish_deletes.py``, then one of
+``replay_deletes.py`` beside it.
+
+``--before-start`` runs the second alone, for an API start that waits for it. It
+always ends: every store call has a time limit, and a call that hangs in a thread,
+or holds the event loop, ends with the process. An operator's order
+(``DELETION_REPLAY_SKIP_UNTIL`` and ``_REASON``) passes it before anything opens.
 
 Exit codes
 ----------
-| 0 | the pass ran; a case with work in flight is left for the next one |
-| 1 | refused (nothing done), the records could not be listed, or a delete failed |
+| 0 | the pass ran; a case with work in flight is left for the next one. Before a
+      start also: one failed, but its row is marked or gone; or it was skipped |
+| 1 | refused (nothing done), the records could not be listed, a store cannot be
+      used, or a delete failed (before a start: could be neither marked nor done) |
 | 2 | argparse usage error |
 """
 
@@ -21,7 +29,10 @@ from __future__ import annotations
 from faultmaven.cli import _log_chain  # isort: skip
 
 import argparse
+import os
 import sys
+import threading
+import time
 from typing import Any, Optional
 
 from faultmaven.cli._container import run_with_container
@@ -32,9 +43,55 @@ from faultmaven.utils.exception_name import exception_log_name
 
 #: argparse's ``description``. A literal: ``python -OO`` strips docstrings.
 _SUMMARY = (
-    "Finish the case and document deletes that stopped after their mark: one pass "
-    "over the records in the object store (TENANT_PROVIDER=multi)."
+    "Finish the case and document deletes that stopped after their mark, and delete "
+    "again those that a restore brought back: one pass over the records in the "
+    "object store (TENANT_PROVIDER=multi)."
 )
+
+#: Before a start: how long the stores may take to be composed, and the process to
+#: end once its work is done.
+COMPOSE_SECONDS = 180
+EXIT_SECONDS = 15
+
+
+def _end_within(seconds: float, code: int, why: str = "") -> threading.Timer:
+    """End the process with ``code`` after ``seconds``, unless cancelled. From a
+    thread, as a client can hold the event loop while it is built, and Python's
+    own exit joins every worker thread."""
+
+    def end() -> None:
+        if why:
+            print(f"❌ {why}", file=sys.stderr)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
+
+    timer = threading.Timer(seconds, end)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def skipped(replay: Any) -> Optional[int]:
+    """The exit code an operator's order gives ``--before-start``: 0 while one is in
+    force, 1 for one that cannot stand; ``None`` to run."""
+    try:
+        end = replay.skip_end()
+    except ValueError:
+        print(
+            "❌ Refusing to run: DELETION_REPLAY_SKIP_UNTIL must be a time with its UTC "
+            "offset, at most 24 hours ahead, and DELETION_REPLAY_SKIP_REASON say why.",
+            file=sys.stderr,
+        )
+        return 1
+    if replay.skip_in_force():
+        reason = replay.skip_reason.strip()
+        print(f"Skipped until {end.isoformat()}, by order: {reason}")
+        return 0
+    if end:
+        lapsed = f"DELETION_REPLAY_SKIP_UNTIL lapsed at {end.isoformat()}"
+        print(f"⚠️ {lapsed}: running as usual.", file=sys.stderr)
+    return None
 
 
 def refusal(settings: Any) -> Optional[str]:
@@ -56,18 +113,25 @@ def refusal(settings: Any) -> Optional[str]:
     return f"{'; '.join(wrong)}." if wrong else None
 
 
-async def finish_deletes() -> int:
-    """Run the pass. Returns the process exit code."""
+async def finish_deletes(composing: Optional[threading.Timer] = None) -> int:
+    """Run the passes. Returns the process exit code. ``composing``: a start waits
+    for this one, and it is what ends the process if the stores are never composed."""
+    from faultmaven.bootstrap.data_init import (
+        SchemaBehindModelsError,
+        verify_schema_tables,
+    )
     from faultmaven.config.deployment_coherence import (
         DeploymentCoherenceError,
         validate_deployment_coherence,
     )
     from faultmaven.config.settings import get_settings
     from faultmaven.container import container
+    from faultmaven.infrastructure.deletion_records.base import BeforeStart
     from faultmaven.infrastructure.persistence.rls_role_guard import (
         assert_app_db_role_enforces_rls,
     )
     from faultmaven.infrastructure.tasks import finish_deletes as task
+    from faultmaven.infrastructure.tasks import replay_deletes as replay
 
     settings = get_settings()
     if why := refusal(settings):
@@ -75,36 +139,76 @@ async def finish_deletes() -> int:
         return 1
     try:
         validate_deployment_coherence(settings)
+        if composing:  # an API refused for its schema restarts without this command
+            await verify_schema_tables()
         await container.initialize()
         await assert_app_db_role_enforces_rls(is_multi_tenant=True)
-    except DeploymentCoherenceError as exc:
+    except (DeploymentCoherenceError, SchemaBehindModelsError) as exc:
         print(f"❌ Refusing to run: {refusal_text(exc)}", file=sys.stderr)
         return 1
+    records = container.get_service("deletion_records")
+    finishers = {
+        "case": container.get_case_service(),
+        "document": container.get_knowledge_service(),
+    }
+    start, done = None, task.Pass()
+    if composing:
+        composing.cancel()
+        start = BeforeStart()
+    began = time.monotonic()
     try:
-        done = await task.finish_deletes(
-            container.get_service("deletion_records"),
-            {
-                "case": container.get_case_service(),
-                "document": container.get_knowledge_service(),
-            },
-        )
-    except Exception as exc:  # noqa: BLE001 - only the listing raises
+        if not start:
+            done = await task.finish_deletes(records, finishers)
+            print(
+                f"Finished: {done.finished}  Left for the next run: {done.later}  "
+                f"Nothing to do: {done.nothing}  Failed: {done.failed}"
+            )
+        again = await replay.replay_deletes(records, finishers, start)
+    except replay.ReplayStopped as exc:
+        print(f"❌ The replay stopped: {refusal_text(exc)}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001 - only a listing raises
         name = exception_log_name(exc)
         print(f"❌ The records could not be listed: {name}", file=sys.stderr)
         return 1
     print(
-        f"Finished: {done.finished}  Left for the next run: {done.later}  "
-        f"Nothing to do: {done.nothing}  Failed: {done.failed}"
+        f"Replayed: {again.replayed}  Marked, left for the next run: {again.later}  "
+        f"Failed: {again.failed}  Seconds: {time.monotonic() - began:.1f}"
     )
-    return 1 if done.failed else 0
+    if start and start.kept_traces:
+        print(f"Cases that kept their LLM traces: {len(start.kept_traces)}")
+    return 1 if done.failed or (again.failed and not start) else 0
+
+
+async def _before_start(composing: threading.Timer) -> int:
+    code = 1
+    try:
+        code = await finish_deletes(composing)
+        return code
+    finally:
+        _end_within(EXIT_SECONDS, code)
 
 
 def main() -> None:
     """Console entrypoint (``fm-finish-deletes``)."""
     _log_chain.install_command_logging()
     apply_root_set()
-    argparse.ArgumentParser(prog="fm-finish-deletes", description=_SUMMARY).parse_args()
-
+    parser = argparse.ArgumentParser(prog="fm-finish-deletes", description=_SUMMARY)
+    parser.add_argument(
+        "--before-start",
+        action="store_true",
+        help="Only delete again what a restore brought back; an API start waits for it.",
+    )
+    before_start = parser.parse_args().before_start
     require_persistent_database_or_exit()
 
-    sys.exit(run_with_container(finish_deletes()))
+    if before_start:
+        from faultmaven.config.settings import get_settings
+
+        if (code := skipped(get_settings().deletion_replay)) is not None:
+            sys.exit(code)
+        why = "The stores were not composed in time"
+        run = _before_start(_end_within(COMPOSE_SECONDS, 1, why))
+    else:
+        run = finish_deletes()
+    sys.exit(run_with_container(run))

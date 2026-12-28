@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.5.0
+**Version:** 19.6.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -5541,6 +5541,8 @@ The store for the record of a delete, and the deletes not finished (ADR-022).
 - `documents_marked_over_an_hour` (object, required) — The same for knowledge documents.
 - `last_write_at` (object, required) — This process's last write in its own transaction. Null: none yet.
 - `last_write_outcome` (object, required) — 'unconfirmed': the store did not confirm that write.
+- `replay_skipped_reason` (object, required) — The operator's reason for it, null with it.
+- `replay_skipped_until` (object, required) — Until then a start does not wait for the completed deletes to be replayed (DELETION_REPLAY_SKIP_UNTIL). Null: no such order is in force.
 
 ---
 

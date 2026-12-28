@@ -22,10 +22,11 @@ at step 5. A vector write still in flight then can leave chunks that no door ser
 for the authored-orphan sweep. ``fm-reset-kb`` deletes a marked one too (``kb_reset``).
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Literal, Optional, Set
+from typing import Any, Dict, List, Literal, Mapping, Optional, Set
 from uuid import uuid4
 
 from sqlalchemy import delete, select, update
@@ -33,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.exceptions import CommitOutcomeUnknown, ServiceException
 from faultmaven.infrastructure.deletion_records.base import (
+    BeforeStart,
     DeletionRecord,
     DeletionRecordsError,
     FinishOutcome,
@@ -48,6 +50,7 @@ from faultmaven.models.interfaces import IKnowledgeVectorStore
 from faultmaven.modules.knowledge.contracts import IConversionTraceEraser
 from faultmaven.modules.knowledge.domain.services.conversion_service.draft_retirement import (
     delete_drafts_naming_item,
+    delete_recorded_drafts,
     discard_drafts_naming_item,
 )
 from faultmaven.modules.knowledge.domain.trace_purge import (
@@ -98,6 +101,7 @@ class _Attempt:
     batch: DeleteBatch
     id: str = field(default_factory=lambda: str(uuid4()))
     cleared: Dict[str, int] = field(default_factory=dict)
+    start: Optional[BeforeStart] = None
 
 
 class DocumentDeletionMixin:
@@ -219,7 +223,9 @@ class DocumentDeletionMixin:
     async def _clear_vectors(self, attempt: _Attempt) -> None:
         self._require_vector_store()
         if (store := self._vector_store) is not None:
-            removed = await store.delete_documents_by_parent_id(attempt.subject.id)
+            limit = attempt.start.store_seconds if attempt.start else None
+            async with asyncio.timeout(limit):
+                removed = await store.delete_documents_by_parent_id(attempt.subject.id)
             attempt.cleared["knowledge_vectors"] = removed
 
     async def _mark_deleting(self, document_id: str) -> None:
@@ -285,3 +291,36 @@ class DocumentDeletionMixin:
         subject = Subject(kind="document", id=id, enterprise_id=enterprise_id)
         attempt = _Attempt(subject, DeleteBatch(None, None))
         return "finished" if await self._clear_and_delete(attempt) else "nothing"
+
+    async def replay_delete(
+        self,
+        id: str,
+        enterprise_id: str,
+        ids: Mapping[str, Set[str]],
+        start: Optional[BeforeStart] = None,
+    ) -> FinishOutcome:
+        """See ``IDeleteFinisher``. A backup taken before the document was published
+        holds its draft and no row of it: only ``ids`` leads to that text."""
+        subject = Subject(kind="document", id=id, enterprise_id=enterprise_id)
+        attempt = _Attempt(subject, DeleteBatch(None, None), start=start)
+        await self._mark_deleting(id)
+        deleted = await self._clear_and_delete(attempt)
+        if ids:
+            async with self._db_session_factory() as session:
+                await delete_recorded_drafts(session, ids)
+                await session.commit()
+        return "finished" if deleted else "nothing"
+
+    async def probe_stores(
+        self, enterprise_id: str, start: Optional[BeforeStart] = None
+    ) -> None:
+        nobody = Subject(
+            kind="document", id=f"probe_{uuid4().hex}", enterprise_id=enterprise_id
+        )
+        await self._clear_vectors(
+            _Attempt(nobody, DeleteBatch(None, None), start=start)
+        )
+        await self.marked_for_deletion(enterprise_id)
+
+    async def is_closed(self, id: str, enterprise_id: str) -> bool:
+        return await self._state_now(id) in ("marked", "gone")

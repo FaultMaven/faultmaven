@@ -24,6 +24,7 @@ from faultmaven.api.models import (
     KnowledgeIndexingStatus,
     TraceBackendStatus,
 )
+from faultmaven.config.settings import DeletionReplaySettings
 from faultmaven.infrastructure import index_slot
 from faultmaven.infrastructure.chroma_client import chroma_client_kind
 from faultmaven.infrastructure.deletion_records.marked import count_marked
@@ -229,8 +230,11 @@ def trace_backend_status() -> TraceBackendStatus:
     )
 
 
-async def deletion_records_status(records: Any) -> DeletionRecordsStatus:
+async def deletion_records_status(
+    records: Any, replay: DeletionReplaySettings
+) -> DeletionRecordsStatus:
     """``records`` is the store the container built, or ``None``."""
+    skipped_until = replay.skip_in_force()
     marked = await count_marked(hours=1)
     last_at, last_outcome = records.last_write if records else (None, None)
     return DeletionRecordsStatus(
@@ -240,6 +244,8 @@ async def deletion_records_status(records: Any) -> DeletionRecordsStatus:
         cases_marked_over_an_hour=marked.cases,
         documents_marked_over_an_hour=marked.documents,
         count_unavailable=marked.unavailable,
+        replay_skipped_until=skipped_until,
+        replay_skipped_reason=replay.skip_reason.strip() if skipped_until else None,
     )
 
 

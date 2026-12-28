@@ -11,7 +11,7 @@ nothing else uses that (#3566); ``fm-reset-kb`` deletes it the same way
 (``kb_reset``). Each helper writes in the caller's session and commits nothing, so
 the caller's rollback undoes it with the rest of its transaction."""
 
-from typing import Dict, Iterable, List, Tuple
+from typing import Dict, Iterable, List, Mapping, Tuple
 
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -102,18 +102,41 @@ async def delete_drafts_naming_item(
     session: AsyncSession, item_id: str
 ) -> Dict[str, List[str]]:
     """Delete the drafts naming ``item_id``, whose row the caller has locked, and
-    each of their conversions that nothing else uses, whole; return
-    the ids of the drafts, conversions and source files that went.
+    their conversions (:func:`_delete_drafts`)."""
+    return await _delete_drafts(
+        session, ConversionDraftModel.knowledge_item_id == item_id
+    )
+
+
+async def delete_recorded_drafts(
+    session: AsyncSession, ids: Mapping[str, Iterable[str]]
+) -> None:
+    """Delete the drafts and conversions that a document's ``completed`` records
+    name (:func:`_delete_drafts`). A conversion that stays with no live draft
+    releases its case's key, as no mark has."""
+    draft = ConversionDraftModel
+    recorded = draft.id.in_(ids.get("drafts", ()))
+    found = await session.execute(select(draft.id, draft.conversion_id).where(recorded))
+    drafts = [(id, conversion) for id, conversion in found]
+    await _delete_drafts(session, recorded, ids.get("conversions", ()))
+    await release_drained_case_keys(session, drafts)
+
+
+async def _delete_drafts(
+    session: AsyncSession, which, conversions: Iterable[str] = ()
+) -> Dict[str, List[str]]:
+    """Delete the drafts ``which`` matches, and whole, each of their conversions and
+    of ``conversions`` that nothing else uses; return the ids of the drafts,
+    conversions and source files that went.
 
     A conversion is still used while another of its drafts names an item that is
     not marked, or is not discarded and names none: a pending one, or a verified one
     an older version left. Read after the jobs are locked, in a statement of its own:
     of two deletes that share a job, the second sees what the first left."""
     draft, item = ConversionDraftModel, KnowledgeItemModel
-    naming = draft.knowledge_item_id == item_id
-    named = await session.execute(select(draft.conversion_id).where(naming))
-    jobs = await lock_conversions(session, named.scalars())
-    deleted = await session.execute(delete(draft).where(naming).returning(draft.id))
+    named = await session.execute(select(draft.conversion_id).where(which))
+    jobs = await lock_conversions(session, [*named.scalars(), *conversions])
+    deleted = await session.execute(delete(draft).where(which).returning(draft.id))
     drafts = list(deleted.scalars())
     marked = select(item.item_id).where(item.deleting_since.is_not(None))
     live = draft.status != DraftStatus.DISCARDED.value

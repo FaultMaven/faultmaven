@@ -1,8 +1,8 @@
 """Deletion records in the deployment's own database, for a single tenant."""
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import Text, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.infrastructure.deletion_records import base
@@ -54,3 +54,15 @@ class DatabaseDeletionRecords(base.IDeletionRecords):
         async with get_db_session() as session:
             rows = await session.execute(query)
             return [base.Subject(kind=k, id=i, enterprise_id=e) for k, i, e in rows]
+
+    async def list_completed(self) -> List[base.Completed]:
+        subject = (Row.subject_kind, Row.subject_id, Row.enterprise_id)
+        query = select(*subject, cast(Row.ids, Text)).where(Row.state == "completed")
+        found: Dict[base.Subject, base.Completed] = {}
+        async with get_db_session() as session:
+            for kind, id, enterprise_id, body in await session.execute(query):
+                named = base.Subject(kind=kind, id=id, enterprise_id=enterprise_id)
+                completed = found.setdefault(named, base.Completed(named))
+                if kind == "document":
+                    completed.add(body)
+        return list(found.values())

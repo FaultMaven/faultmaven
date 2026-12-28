@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.5.0",
+  "contractVersion": "19.6.0",
   "entries": [
+    {
+      "body": "A start replays the completed deletes, so that a restore brings nothing deleted\nback. Both fields are set while an operator's order to start without that is in\nforce, and null otherwise. MINOR: two added fields.",
+      "level": "MINOR",
+      "title": "`deletion_records` in `GET /admin/config/status` gains `replay_skipped_until` and `replay_skipped_reason` (#3566).",
+      "version": "19.6.0"
+    },
     {
       "body": "`GET /knowledge/documents/{document_id}` and `/snippet` answer 500. `PUT` and\n`DELETE` answer 503 `DATABASE_UNAVAILABLE` when the database could not be reached\nor did not answer in time, else 500. Bulk update and bulk delete, which listed the\ndocument as not found, answer 500 with nothing changed. 404 means only absent or\nnot visible. MINOR: clients treat a 404 of these routes as a failed request.",
       "level": "MINOR",

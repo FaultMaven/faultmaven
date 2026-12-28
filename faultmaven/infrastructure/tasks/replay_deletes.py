@@ -1,0 +1,105 @@
+"""Deletes again every case and document whose ``completed`` is kept (ADR-022,
+#3566), so that what a restored backup brought back goes.
+
+One pass, over one subject at a time, on ``fm-finish-deletes``'s schedule and,
+with ``--before-start``, before an API start. No lock: two passes at once are
+safe, as a case has its tombstone, a document its row's lock, and clearing what
+is not there does nothing. A subject with no ``completed`` is never touched.
+"""
+
+import logging
+from collections import Counter
+from typing import Mapping, NamedTuple, Optional
+
+from faultmaven.config.tenant_context import (
+    get_current_enterprise_id,
+    set_current_enterprise_id,
+)
+from faultmaven.infrastructure.deletion_records.base import (
+    BeforeStart,
+    Completed,
+    IDeleteFinisher,
+    IDeletionRecords,
+)
+from faultmaven.utils.exception_name import exception_log_name
+
+logger = logging.getLogger(__name__)
+
+
+class ReplayStopped(Exception):
+    """The pass ended early: a store cannot be used or, before a start, a row
+    could be neither marked nor deleted. The text names no content."""
+
+
+class Replay(NamedTuple):
+    """How many subjects came to each end."""
+
+    #: Gone from every store.
+    replayed: int = 0
+    #: Marked, with work in flight: left for the schedule.
+    later: int = 0
+    failed: int = 0
+
+
+async def replay_deletes(
+    records: IDeletionRecords,
+    finishers: Mapping[str, IDeleteFinisher],
+    start: Optional[BeforeStart] = None,
+) -> Replay:
+    """One pass. ``finishers`` is keyed by the kind of subject; ``start``: a start
+    waits for it. Raises when the records cannot be listed, and
+    :class:`ReplayStopped`. Any other failure is its subject's: logged, counted."""
+    ends: "Counter[str]" = Counter()
+    bound = get_current_enterprise_id()
+    try:
+        for completed in await records.list_completed():
+            if completed.subject.kind in finishers:
+                # Every transaction from here on reads this enterprise's rows alone.
+                set_current_enterprise_id(completed.subject.enterprise_id)
+                ends[await _replay(completed, finishers, start)] += 1
+    finally:
+        set_current_enterprise_id(bound)
+    return Replay(**ends)
+
+
+async def _replay(
+    completed: Completed,
+    finishers: Mapping[str, IDeleteFinisher],
+    start: Optional[BeforeStart],
+) -> str:
+    """How one subject ended, as a field of :class:`Replay`. It is tried twice. After
+    each failure every store is asked to answer: if one does not, the pass ends, and
+    otherwise the failure is the subject's own."""
+    kind, who = completed.subject.kind, completed.subject.id
+    enterprise_id, outcome = completed.subject.enterprise_id, None
+    for _ in range(2):
+        try:
+            outcome = await finishers[kind].replay_delete(
+                who, enterprise_id, completed.ids, start
+            )
+            break
+        except Exception as e:
+            name = exception_log_name(e)
+            logger.error(f"The delete of {kind} {who} was not replayed: {name}")
+        try:
+            for each in finishers.values():
+                await each.probe_stores(enterprise_id, start)
+        except Exception as e:
+            name = exception_log_name(e)
+            raise ReplayStopped(f"a store cannot be used: {name}") from e
+    if outcome is None:
+        if start and not await _closed(finishers[kind], who, enterprise_id):
+            raise ReplayStopped(f"{kind} {who} could be neither marked nor deleted")
+        return "failed"
+    if completed.unread:
+        logger.error(f"A record of {kind} {who} was not read: its drafts may be left")
+        return "failed"
+    return "later" if outcome == "later" else "replayed"
+
+
+async def _closed(finisher: IDeleteFinisher, id: str, enterprise_id: str) -> bool:
+    try:
+        return await finisher.is_closed(id, enterprise_id)
+    except Exception as e:
+        logger.error(f"{id} could not be read again: {exception_log_name(e)}")
+        return False

@@ -352,7 +352,8 @@ the store kept it.
 | `DELETION_RECORDS_BUCKET` | required | |
 | `DELETION_RECORDS_REGION` | default `us-east-1` | |
 | `DELETION_RECORDS_ACCESS_KEY_ID`, `DELETION_RECORDS_SECRET_ACCESS_KEY` | required | The writing key; it needs only to create an object |
-| `DELETION_RECORDS_LIST_ACCESS_KEY_ID`, `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY` | optional | A second key; it needs only to list. Without it the records cannot be listed. For `fm-finish-deletes` alone, not the API |
+| `DELETION_RECORDS_LIST_ACCESS_KEY_ID`, `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY` | optional | A second key; it needs to list the bucket and to read its objects. Without it the records cannot be listed. For `fm-finish-deletes` alone, not the API |
+| `DELETION_REPLAY_SKIP_UNTIL`, `DELETION_REPLAY_SKIP_REASON` | optional | An operator's order to start without replaying the completed deletes: a time with its UTC offset, at most 24 hours ahead, and why. Set both or neither. Only `fm-finish-deletes --before-start` acts on it, or refuses a wrong one ([after a restore](../operations/case-deletion.md#after-a-restore-3566)) |
 
 ## Database Pool and Timeouts
 

@@ -8,7 +8,7 @@ Tests:
 """
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -24,7 +24,12 @@ from faultmaven.api.routes.admin_config import (
     get_llm_config,
     update_llm_config,
 )
-from faultmaven.config.settings import LLM_ROLES, Environment, LLMProvider
+from faultmaven.config.settings import (
+    LLM_ROLES,
+    DeletionReplaySettings,
+    Environment,
+    LLMProvider,
+)
 from faultmaven.infrastructure.deletion_records.marked import Marked
 from faultmaven.infrastructure.llm.providers.registry import ProviderRegistry
 from faultmaven.modules.auth.domain.models.auth import AuthenticatedUser
@@ -157,6 +162,7 @@ def mock_settings():
     settings.llm.cohere_api_key = None
     settings.llm.openrouter_api_key = None
     settings.auth.auth_mode = "local"
+    settings.deletion_replay = DeletionReplaySettings()
     # Set explicitly: on a MagicMock this attribute would auto-create as a
     # truthy object, so the consent-skip feature would report *enabled* on a
     # deployment that had pinned nothing — the one answer this endpoint exists
@@ -3624,10 +3630,20 @@ class TestKnowledgeIndexingIsReported:
         assert (busy.host_lock_available, busy.waiting_for_host_lock) == (False, True)
 
 
+@pytest.mark.parametrize(
+    "hours, reason, shown",
+    [(None, "", False), (1, "", False), (30, "x", False), (-1, "x", False)]
+    + [(1, " the store is down ", True)],
+)
 async def test_the_deletion_record_store_on_app_state_is_reported(
-    mock_admin_user, mock_settings, rate_limited_app, monkeypatch
+    mock_admin_user, mock_settings, rate_limited_app, monkeypatch, hours, reason, shown
 ):
-    """``deletion_records`` (#3566): its adapter and last write, with the counts."""
+    """``deletion_records`` (#3566): its adapter and last write, with the counts, and
+    a skipped replay only while it is in force."""
+    until = hours and datetime.now(timezone.utc) + timedelta(hours=hours)
+    mock_settings.deletion_replay = DeletionReplaySettings(
+        skip_until=until.isoformat() if until else "", skip_reason=reason
+    )
     at = datetime(2026, 12, 27, tzinfo=timezone.utc)
     rate_limited_app.state.deletion_records = SimpleNamespace(
         adapter="object_store", last_write=(at, "unconfirmed")
@@ -3647,6 +3663,8 @@ async def test_the_deletion_record_store_on_app_state_is_reported(
         "cases_marked_over_an_hour": 3,
         "documents_marked_over_an_hour": 0,
         "count_unavailable": None,
+        "replay_skipped_until": until if shown else None,
+        "replay_skipped_reason": "the store is down" if shown else None,
     }
 
 

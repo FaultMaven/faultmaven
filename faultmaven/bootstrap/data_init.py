@@ -76,6 +76,10 @@ def get_project_root() -> Path:
     return Path(__file__).parent.parent.parent
 
 
+class SchemaBehindModelsError(RuntimeError):
+    """The database lacks a table or column the models declare."""
+
+
 class UnusableDataDirError(ValueError):
     """A data-directory knob is set to something no consumer can open.
 
@@ -534,11 +538,11 @@ async def verify_schema_tables() -> int:
         gaps.append(f"missing columns {', '.join(missing_columns)}")
     found = f"{'; '.join(gaps)} (schema {schema!r}, as the app reads it)"
     if not stamped:
-        raise RuntimeError(
+        raise SchemaBehindModelsError(
             f"Database schema is behind the models: {found}; the database was "
             "never migrated: run `alembic upgrade head` (or the migration Job)."
         )
-    raise RuntimeError(
+    raise SchemaBehindModelsError(
         f"Database schema is behind the models: {found}; the database is stamped "
         f"{', '.join(sorted(stamped))} but those were never created. "
         + _stamped_remedy(stamped)
