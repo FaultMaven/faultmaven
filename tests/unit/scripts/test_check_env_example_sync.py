@@ -104,7 +104,7 @@ def test_the_chat_block_shows_every_spec_default(mod, tmp_path):
 
 
 def test_the_documents_name_only_settings(mod):
-    """The committed documents pass, with the two excepted files still needing it."""
+    """The committed documents pass, every one of them checked."""
     errors, names_seen = mod.check_documents()
     assert errors == [], errors
     assert names_seen > 0
@@ -122,7 +122,7 @@ def test_the_documents_name_only_settings(mod):
 )
 def test_a_dead_setting_in_a_document_fails(mod, tmp_path, text):
     (tmp_path / "page.md").write_text(text)
-    errors, _ = mod.check_documents(tmp_path, excepted=())
+    errors, _ = mod.check_documents(tmp_path)
     assert len(errors) == 1 and "DEAD_SETTING is not a setting" in errors[0], errors
 
 
@@ -137,16 +137,7 @@ def test_a_dead_setting_in_a_document_fails(mod, tmp_path, text):
 )
 def test_other_text_is_not_checked(mod, tmp_path, text):
     (tmp_path / "page.md").write_text(text)
-    assert mod.check_documents(tmp_path, excepted=())[0] == []
-
-
-def test_an_exception_that_is_no_longer_needed_fails(mod, tmp_path):
-    page = tmp_path / "page.md"
-    page.write_text("```bash\nDEAD_SETTING=1\n```\n")
-    assert mod.check_documents(tmp_path, excepted=("page.md",))[0] == []
-    page.write_text("```bash\nLOG_LEVEL=INFO\n```\n")
-    errors, _ = mod.check_documents(tmp_path, excepted=("page.md",))
-    assert len(errors) == 1 and "EXCEPTED_DOCUMENTS" in errors[0], errors
+    assert mod.check_documents(tmp_path)[0] == []
 
 
 def test_a_field_nothing_reads_fails(mod, monkeypatch, shipped_data_defaults):

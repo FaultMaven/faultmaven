@@ -16,7 +16,7 @@ The FaultMaven Improved Logging Strategy is a comprehensive solution that elimin
 - **Unified Request Coordination**: Single source of truth for request-scoped logging
 - **Layer-Aware Architecture**: Structured logging patterns for API, Service, Core, and Infrastructure layers
 - **Automatic Deduplication**: Intelligent prevention of duplicate log entries
-- **Performance Monitoring**: Built-in performance tracking with configurable thresholds
+- **Performance Monitoring**: Built-in performance tracking with layer-specific thresholds
 - **Error Cascade Prevention**: Smart error handling to prevent duplicate error logging
 
 ## Architecture Overview
@@ -255,22 +255,8 @@ async with llm_logger.operation("llm_generation", provider="openai") as ctx:
 LOG_LEVEL=INFO
 LOG_FORMAT=json
 
-# Performance thresholds (seconds)
-LOG_PERF_THRESHOLD_API=0.1
-LOG_PERF_THRESHOLD_SERVICE=0.5
-LOG_PERF_THRESHOLD_CORE=0.3
-LOG_PERF_THRESHOLD_INFRASTRUCTURE=1.0
-
-# OpenTelemetry integration
-LOG_ENABLE_TRACING=true
-OTEL_EXPORTER_OTLP_ENDPOINT=http://opik.faultmaven.local:30080
-
 # Opik tracing kill switch
 OPIK_TRACK_DISABLE=false
-
-# Request context settings
-LOG_MAX_LOGGED_OPERATIONS=1000
-LOG_REQUEST_TIMEOUT=300
 ```
 
 ### Docker Integration
@@ -283,9 +269,6 @@ services:
     environment:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - LOG_FORMAT=json
-      - LOG_ENABLE_TRACING=true
-    volumes:
-      - ./logs:/app/logs
 ```
 
 ### Kubernetes Integration
@@ -299,8 +282,6 @@ metadata:
 data:
   LOG_LEVEL: "INFO"
   LOG_FORMAT: "json"
-  LOG_ENABLE_TRACING: "true"
-  OTEL_EXPORTER_OTLP_ENDPOINT: "http://opik.faultmaven.local:30080"
 ```
 
 ## Performance Impact
