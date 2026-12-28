@@ -31,7 +31,7 @@ When the Redis or ChromaDB server a standalone deployment names (`REDIS_URL` or
 answer at startup, the API runs on a local stand-in for as long as the process
 lives. Every delete then fails: nothing is cleared and the case stays, until the
 API is restarted with the server reachable (a case that is already marked as being
-deleted answers 202, and is finished after that). When it was ChromaDB that was down,
+deleted answers 202, and is finished after that if it is still there). When it was ChromaDB that was down,
 what was written to the local one meanwhile stays in
 `CHROMADB_EVIDENCE_PERSIST_DIR` after the restart, and a later delete of that case
 does not reach it (#3582). A Redis that only the default
@@ -189,8 +189,8 @@ for every reader of the case (#2510). Unless the case is marked (below), it read
 delete succeeds. No other
 read reports it.
 
-For a case that is marked already, the delete answers 202 in place of that 409 and
-that 503.
+For a case that it reads as marked already, the delete answers 202 in place of that
+409 and that 503. It reads the mark with the case, and again when it is refused.
 
 ## The order of a delete (#3566)
 
@@ -207,10 +207,10 @@ that 503.
 |---|---|---|
 | before the mark, for another reason | **500** `DELETE_CASE_ERROR` | Stays, not marked. What step 3 had cleared is gone. A `requested` already written stays, and does nothing while the case is not marked. |
 | at the mark, when PostgreSQL did not answer its COMMIT | **500** `CASE_DELETE_OUTCOME_UNKNOWN`, no `Retry-After` | Marked or not. Deleting it again is safe. |
-| after the mark, for any reason | **202**, no body (a process that died answers nothing) | Marked, and finished by the next pass that can (below). |
+| after the mark, for any reason | **202**, no body (a process that died answers nothing) | Marked, and finished by the next pass that can (below); or gone already, when the row's COMMIT landed and was not confirmed. |
 
 A delete of a marked case starts at step 5 and writes no second `requested`; if it
-does not end, it answers 202 too. Only a failure to read the case answers 500, and
+cannot confirm that the delete ended, it answers 202 too. Only a failure to read the case answers 500, and
 the pass finishes the case all the same.
 
 **The mark.** It is never taken off. Once it is committed, every write to the

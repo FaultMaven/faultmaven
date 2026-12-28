@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import fakeredis
+import fakeredis.aioredis as fakeredis_aio
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -48,6 +50,7 @@ DELETED, WILL_FINISH = (204, None), (202, None)
 FAILED = (500, "DELETE_CASE_ERROR")
 UNKNOWN = (500, "CASE_DELETE_OUTCOME_UNKNOWN")
 UNAVAILABLE = (503, "CASE_DELETE_UNAVAILABLE")
+IN_PROGRESS = (409, "CASE_WORK_IN_PROGRESS")
 
 
 class _Store:
@@ -273,6 +276,37 @@ async def test_a_retry_on_a_marked_case_answers_that_it_will_be_deleted(
     assert await order.left(order.id) == GONE
 
 
+@pytest.mark.parametrize("state", ["marked", "not marked", "cannot be read"])
+@pytest.mark.parametrize("refusal", [IN_PROGRESS, UNAVAILABLE], ids=["held", "Redis"])
+async def test_a_refusal_reads_again_whether_the_case_is_marked(
+    order, monkeypatch, refusal, state
+):
+    """Another delete marks it after this one read the case, and the gate refuses:
+    that delete holds the tombstone, or Redis fails."""
+    begin, held = CaseDeleteGate.begin, None
+    if refusal == IN_PROGRESS:
+        held = await begin(CaseDeleteGate(order.redis), order.key)
+    else:
+        server = fakeredis.FakeServer()
+        server.connected = False
+        order.service.delete_gate = CaseDeleteGate(
+            fakeredis_aio.FakeRedis(server=server)
+        )
+
+    async def after_the_mark(gate, key):
+        if state != "not marked":
+            await order.mark(order.id)
+        return await begin(gate, key)
+
+    monkeypatch.setattr(CaseDeleteGate, "begin", after_the_mark)
+    if state == "cannot be read":
+        monkeypatch.setattr(order.repository, "list_marked_case_ids", _raising())
+    assert await order.delete() == (WILL_FINISH if state == "marked" else refusal)
+    assert order.store.runs == 0 and await order.written() == []
+    if held:
+        await held.end(deleted=False)
+
+
 async def test_a_case_another_delete_marked_after_it_was_read(order, monkeypatch):
     """That delete stopped between this one's read of the case and its gate."""
     begin = CaseDeleteGate.begin
@@ -295,16 +329,18 @@ def _refused(code: str) -> DBAPIError:
 
 
 @pytest.fixture
-def commit_of_the_mark(monkeypatch):
-    """Makes the mark's COMMIT raise, landed or not, under the PostgreSQL
-    repository's own ``mark_deleting`` on both databases."""
-    real, on_pg = case_driver_sql.mark_deleting, PostgreSQLHybridCaseRepository
+def commit_of(monkeypatch):
+    """Makes the COMMIT of ``step`` raise, landed or not, or, with ``first`` false,
+    what follows it. The mark runs under the PostgreSQL repository's own
+    ``mark_deleting`` on both databases."""
+    on_pg = PostgreSQLHybridCaseRepository
     monkeypatch.setattr(SQLiteCaseRepository, "mark_deleting", on_pg.mark_deleting)
     monkeypatch.setattr(SQLiteCaseRepository, "_commit", on_pg._commit, raising=False)
 
-    def fail(patch, failure, landed, rollback=None, first=True):
-        async def mark(session, case_id):
-            await real(session, case_id)
+    def fail(patch, step, failure, landed, rollback=None, first=True):
+        real = getattr(case_driver_sql, step)
+
+        async def failing_step(session, *args, **kwargs):
             commit, calls = session.commit, []
 
             async def failing():
@@ -317,8 +353,9 @@ def commit_of_the_mark(monkeypatch):
             session.commit = failing
             if rollback:
                 session.rollback = rollback
+            return await real(session, *args, **kwargs)
 
-        patch.setattr(case_driver_sql, "mark_deleting", mark)
+        patch.setattr(case_driver_sql, step, failing_step)
 
     return fail
 
@@ -330,10 +367,10 @@ def commit_of_the_mark(monkeypatch):
     ids=["times out", "connection lost"],
 )
 async def test_a_mark_whose_commit_is_not_answered(
-    order, monkeypatch, commit_of_the_mark, failure, rollback, landed
+    order, monkeypatch, commit_of, failure, rollback, landed
 ):
     with monkeypatch.context() as patch:
-        commit_of_the_mark(patch, failure, landed, rollback)
+        commit_of(patch, "mark_deleting", failure, landed, rollback)
         assert await order.delete() == UNKNOWN
 
     assert await order.marked() is landed
@@ -348,24 +385,39 @@ async def test_a_mark_whose_commit_is_not_answered(
 
 
 async def test_a_mark_the_database_refused_is_an_ordinary_failure(
-    order, monkeypatch, commit_of_the_mark
+    order, monkeypatch, commit_of
 ):
     with monkeypatch.context() as patch:
-        commit_of_the_mark(patch, _refused("40001"), landed=False)
+        commit_of(patch, "mark_deleting", _refused("40001"), landed=False)
         assert await order.delete() == FAILED
     assert not await order.marked()
 
 
 async def test_a_session_that_fails_after_the_mark_landed(
-    order, monkeypatch, commit_of_the_mark
+    order, monkeypatch, commit_of
 ):
     """What closes the session raises, and the delete goes on."""
-    commit_of_the_mark(monkeypatch, ConnectionResetError(), landed=True, first=False)
+    failure = ConnectionResetError()
+    commit_of(monkeypatch, "mark_deleting", failure, landed=True, first=False)
     assert await order.delete() == DELETED
     assert await order.left(order.id) == GONE
 
 
-async def test_the_record_names_more_conversions_than_a_statement_has_parameters_for(
+@pytest.mark.parametrize("first", [True, False], ids=["COMMIT", "session exit"])
+async def test_a_202_for_a_case_that_is_gone_already(
+    order, monkeypatch, commit_of, first
+):
+    """The row's COMMIT lands, and it or what closes the session raises."""
+    with monkeypatch.context() as patch:
+        commit_of(patch, "delete_case", TimeoutError(), landed=True, first=first)
+        assert await order.delete() == WILL_FINISH
+
+    assert await order.left(order.id) == GONE and order.store.held == {}
+    assert await order.run() == Pass(nothing=1)
+    assert await order.delete() == DELETED
+
+
+async def test_a_case_with_more_conversions_than_a_statement_has_parameters_for(
     order,
 ):
     """PostgreSQL takes 32,767 through asyncpg, SQLite 32,766 by default."""
@@ -382,7 +434,9 @@ async def test_the_record_names_more_conversions_than_a_statement_has_parameters
     jobs = [row | {"id": f"conv_{n:012x}"} for n in range(33_000)]
     await order.world.run(insert(_TABLES["conversion_jobs"]), jobs)
 
-    order.service.record_ids = RunbookConversionEraser(get_db_session).ids_of_case
+    eraser = RunbookConversionEraser(get_db_session)
+    order.service.record_ids = eraser.ids_of_case
+    order.service.store_erasers = [eraser]
     assert await order.delete() == DELETED
 
     (requested,) = await order.written()
@@ -391,3 +445,5 @@ async def test_the_record_names_more_conversions_than_a_statement_has_parameters
         "drafts": [],
         "source_files": [row["source_file_id"]],
     }
+    (completed,) = await order.written("completed")
+    assert completed["counts"] == {"runbook_conversion": 33_001}

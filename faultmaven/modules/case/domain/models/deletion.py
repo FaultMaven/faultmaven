@@ -30,8 +30,8 @@ NOT_CLEARED: Dict[str, str] = {
 BeforeCommit = Callable[[Any], Awaitable[None]]
 
 #: How a user's delete ended. ``will_finish``: the case is marked as being
-#: deleted and still there, and the finisher deletes it. ``not_creator``:
-#: refused, nothing done.
+#: deleted, and this delete could not confirm that it ended: the case is gone
+#: already, or the finisher deletes it. ``not_creator``: refused, nothing done.
 CaseDeleteOutcome = Literal["deleted", "will_finish", "not_creator"]
 
 #: The ids of what a case's delete clears outside the case, by a short name, for

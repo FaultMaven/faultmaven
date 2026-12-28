@@ -1797,8 +1797,8 @@ may update it (ADR-020 D2): a reader who does not drive it gets 403
 **Delete Case**
 
 Permanently delete a case and all associated data. A delete that fails before
-the case is marked as being deleted keeps it; one that fails after is finished
-by the server.
+the case is marked as being deleted keeps it; after that, the server finishes a
+delete that fails.
 
 Every store that holds the case's data is cleared before the case itself:
 its LLM traces, its evidence search index, its uploaded files, its PII
@@ -1820,10 +1820,11 @@ configured: when that backend is unreachable at the start, the request
 answers this 500 and the rest of the case is untouched.
 
 The mark is never taken off. Once it is set, this request, or a retry that
-can read the case, answers 202 Accepted with no body when it does not end the
-delete, and the server finishes the delete later (#3566).
-Until then the case takes no write (409 `CASE_DELETE_IN_PROGRESS`), no list
-or search shows it, and `GET /cases/{case_id}` reads `deleting: true`.
+can read the case, answers 202 Accepted with no body when it cannot confirm
+that the delete ended: the case is gone already, or the server finishes the
+delete later (#3566). While the case is there it takes no write (409
+`CASE_DELETE_IN_PROGRESS`), no list or search shows it, and
+`GET /cases/{case_id}` reads `deleting: true`.
 If the database does not answer when the case is being marked, the request
 answers 500 `CASE_DELETE_OUTCOME_UNKNOWN`: whether the case will be deleted
 is not known, and deleting it again is safe.
@@ -1844,7 +1845,8 @@ stands: until it is removed or lapses, or the case is gone (404) (#2510).
 If whether work is in flight cannot be read (#2096), or the record that a
 delete starts with cannot be stored (#3566), the delete answers 503
 `CASE_DELETE_UNAVAILABLE` with `Retry-After` and clears nothing. For a case
-that is already marked, 202 takes the place of this 409 and this 503.
+that it reads as already marked, 202 takes the place of this 409 and this
+503.
 
 Returns 204 No Content when the case is gone.
 
@@ -1858,7 +1860,7 @@ Returns 204 No Content when the case is gone.
 
 **Responses:**
 
-- `202` — The case is not gone yet, and will be: it is marked as being deleted, this request did not end the delete, and the server finishes it later. No body. Until then the case is in no list and takes no write.
+- `202` — The case is marked as being deleted, and this request could not confirm that the delete ended: the case is gone already, or the server finishes the delete later. No body. The case is in no list and takes no write.
 - `204` — Case deleted successfully
 - `403` — The caller can read the case but did not create it.
 - `409` — `CASE_WORK_IN_PROGRESS`: a turn on the case, or work one started, or a title generation on the case is still running, or another delete of it is. Nothing was cleared; retry after `Retry-After` seconds. `DUPLICATE_REQUEST`: this session sent the same request moments ago, and this one did nothing; the first may already have gone through.

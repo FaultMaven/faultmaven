@@ -1116,7 +1116,7 @@ class CaseService(CaseDriverMixin, ICaseService):
         self, case_id: str, user_id: Optional[str] = None
     ) -> CaseDeleteOutcome:
         """Delete a case completely, or fail and keep it (#1016); once the case is
-        marked as being deleted, finish or leave it to the finisher (#3566).
+        marked as being deleted, a failure is returned, not raised (#3566).
 
         First the delete writes the case's tombstone and reads its in-flight
         lease (``delete_gate``, #2096). A turn on the case, or a task one
@@ -1138,8 +1138,8 @@ class CaseService(CaseDriverMixin, ICaseService):
         the database refuses every write to the case. It clears the stores again,
         for a write that landed in between, and deletes the row, writing
         ``completed`` in the row's transaction. Whatever fails after the mark,
-        ``finish_delete`` ends the delete. A delete of a case that is marked
-        already starts at the second clearing.
+        ``finish_delete`` ends the delete if the row is still there. A delete of a
+        case that is marked already starts at the second clearing.
 
         Every store that holds the case's data is cleared BEFORE the row, by
         ``store_erasers`` in their bound order: LLM traces, session pointers,
@@ -1177,9 +1177,11 @@ class CaseService(CaseDriverMixin, ICaseService):
           title but caches its answer after it releases it (#2580).
 
         Returns:
-            ``deleted``; ``will_finish`` when the case is marked and this call did
-            not end it, whatever the reason; ``not_creator`` when ``user_id`` can
-            see the case but did not create it (delete is governance, ADR-020 D2).
+            ``deleted``; ``will_finish`` when the case is marked and this call
+            could not confirm that the delete ended: the row may be gone, as when
+            its COMMIT landed and was not answered; ``not_creator`` when
+            ``user_id`` can see the case but did not create it (delete is
+            governance, ADR-020 D2).
 
         Raises, for a case not known to be marked:
             NotFoundError: no such case, or ``user_id`` cannot see it (the
@@ -1224,15 +1226,29 @@ class CaseService(CaseDriverMixin, ICaseService):
                     case_id, enterprise_id, user_id, attempt_id, cleared
                 )
         except Exception as e:
+            if not marked and isinstance(
+                e, (CaseWorkInProgress, CaseDeleteUnavailable)
+            ):
+                marked = await self._marked_since(case_id, enterprise_id)
             if not marked:
                 raise
             logger.error(
-                f"The delete of case {case_id} is left to the finisher: "
-                f"{exception_log_name(e)}",
+                f"The delete of case {case_id} is not confirmed; the finisher ends "
+                f"it if the case is still there: {exception_log_name(e)}",
                 exc_info=e,
             )
             return "will_finish"
         return "deleted"
+
+    async def _marked_since(self, case_id: str, enterprise_id: str) -> bool:
+        """Whether another delete marked the case that this one was refused;
+        ``False`` when that cannot be read, so the refusal stands."""
+        try:
+            return case_id in await self.marked_for_deletion(enterprise_id)
+        except Exception as e:
+            name = exception_log_name(e)
+            logger.warning(f"Could not read whether case {case_id} is marked: {name}")
+            return False
 
     async def _request_delete(
         self,

@@ -505,8 +505,9 @@ class ICaseService(ABC):
             user_id: Optional user ID for access control
 
         Returns:
-            ``deleted``; ``will_finish`` when the case is marked and its delete
-            is left to the finisher; ``not_creator`` when ``user_id`` sees the
+            ``deleted``; ``will_finish`` when the case is marked and the delete
+            is not confirmed: the case is gone already, or the finisher
+            deletes it; ``not_creator`` when ``user_id`` sees the
             case but did not create it.
 
         Raises:
