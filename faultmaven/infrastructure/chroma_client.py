@@ -242,7 +242,9 @@ def chroma_server(settings: Any) -> tuple[str, str, int]:
         parts = urlsplit(url)
         scheme = "https" if parts.scheme == "https" else "http"
         port = parts.port or (443 if scheme == "https" else 80)
-        return scheme, named_host(url, parts.hostname), port
+        # RFC 6874 writes an IPv6 zone's "%" as "%25"; a client dials the plain one.
+        host = (parts.hostname or "").replace("%25", "%")
+        return scheme, named_host(url, host), port
     except ValueError:
         raise ChromaUnavailableError(
             unreadable_url_refusal("CHROMADB_URL", "http://host:port")
@@ -330,7 +332,11 @@ def build_http_client(settings: Any, *, host: str, port: int, ssl: bool) -> Clie
         host=server_text("https" if ssl else "http", host, port),
         port=port,
         ssl=ssl,
-        settings=ChromaSettings(**auth_kwargs),
+        # Pinned empty: chromadb reads both from CHROMA_SERVER_* or ``.env``, and
+        # refuses a host or port that differs from the one given above.
+        settings=ChromaSettings(
+            chroma_server_host=None, chroma_server_http_port=None, **auth_kwargs
+        ),
     )
     session = getattr(getattr(client, "_server", None), "_session", None)
     if session is None:

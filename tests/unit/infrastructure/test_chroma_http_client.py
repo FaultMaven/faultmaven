@@ -339,6 +339,8 @@ def test_the_server_the_url_names_is_the_one_dialled(host: str) -> None:
         ("http://httpchroma:9000", "http://httpchroma:9000/api/v2"),
         ("https://chroma.internal", "https://chroma.internal:443/api/v2"),
         ("https://[::1]:8001", "https://[::1]:8001/api/v2"),
+        ("http://[fe80::1%25eth0]:8001", "http://[fe80::1%eth0]:8001/api/v2"),
+        ("http://[fe80::1%eth0]:8001", "http://[fe80::1%eth0]:8001/api/v2"),
         ("http://fm_chroma.ns.svc:8000", "http://fm_chroma.ns.svc:8000/api/v2"),
     ],
 )
@@ -356,6 +358,19 @@ def test_chromadb_resolves_the_address_the_url_names(
         "/api/v2",
         settings.chroma_server_http_port,
     )
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "another"])
+def test_chromadbs_own_server_variables_do_not_reach_the_client(
+    stub: _StubChroma, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    """``CHROMADB_URL`` alone names the server."""
+    monkeypatch.setenv("CHROMA_SERVER_HOST", host)
+    monkeypatch.setenv("CHROMA_SERVER_HTTP_PORT", "1")
+    url = f"http://127.0.0.1:{stub.port}"
+    settings = make_chroma_settings(chromadb_url=url)
+    client = _create_chromadb_client(settings, "/nonexistent", "KB")
+    assert is_http_client(client) and len(stub.requests) == 3
 
 
 # --------------------------------------------------------------------------- #
