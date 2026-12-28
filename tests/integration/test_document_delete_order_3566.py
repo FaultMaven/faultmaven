@@ -453,16 +453,17 @@ async def test_a_marked_document_is_in_no_read_and_takes_no_edit(order, monkeypa
             ]
             found = [[i.item_id for i in items] for items in found]
             found.append(list(await repo.admitted_generations([order.id])))
+            found.append(await repo.visible_item_ids([order.id], ent, user_id=owner))
         found.append([r[0] for r in await _read_rows(get_db_session)])
         return [order.id in ids for ids in found]
 
     url = f"/knowledge/documents/{order.id}"
-    assert await readers() == [True] * 6
+    assert await readers() == [True] * 7
     assert (await order.client.get(url)).status_code == 200
 
     await order.mark(order.id)
 
-    assert await readers() == [False] * 6
+    assert await readers() == [False] * 7
     assert (await order.client.get(url)).status_code == 404
     assert order.id not in (await order.client.get("/knowledge/documents")).text
     assert (await order.client.put(url, json={"title": "x"})).status_code == 404
