@@ -133,8 +133,9 @@ conversion's traces, with the same steps and refusals as a case delete:
 - `fm-reset-kb` purges the conversion of each draft naming a runbook, and with
   `--all-drafts` every conversion that made model calls, one with no draft
   included, before it writes anything. A refusal exits 1 with nothing written.
-  A conversion that made model calls and was not purged, written before the
-  reset or since, is kept, and so is a runbook published from it meanwhile.
+  With a trace backend configured, and only then, a conversion that made model
+  calls and was not purged, written before the reset or since, is kept, and so is
+  a runbook published from it meanwhile.
 
 The traces go before any row changes, and no database transaction is open
 while the backend is called. The unit is the conversion, not the draft: every

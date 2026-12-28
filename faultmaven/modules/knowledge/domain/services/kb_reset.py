@@ -56,9 +56,9 @@ async def delete_knowledge_base(
     ``counts``, for each authored one. With ``all_drafts``, delete every other
     conversion too, whole.
 
-    ``purged`` names the conversions whose LLM traces were purged; ``None``: no trace
-    backend is configured. Any other conversion that made model calls is kept, and so
-    is a document that a draft of one names, with all that names it (#2575). They are
+    ``purged`` names the conversions whose LLM traces were purged. Any other that made
+    model calls is kept, and so is a document that a draft of one names, with all that
+    names it (#2575); with ``None``, no trace backend configured, neither is. They are
     read as the documents, the conversions, then the drafts are locked
     (``lock_conversions``): from then on no draft of these can be linked to a document.
 

@@ -11,8 +11,8 @@ What it does
 ------------
 0. Purges the LLM traces of each conversion that made model calls and that it
    may delete, before any row changes (#2575). If one cannot be purged, nothing
-   is written. One not purged is kept, and so is a runbook published from it
-   meanwhile, whether the conversion was written before the reset or since.
+   is written. Only with a trace backend configured is one not purged kept,
+   written before the reset or since, with a runbook published from it meanwhile.
 1. Deletes every other row from ``knowledge_items`` that it locks, and with
    each, as a document's delete does (#3566): the drafts that published it,
    text included, the conversions nothing else uses, with their source files'
@@ -528,7 +528,7 @@ async def reset_kb(
     if owners:
         print(f"Purged the LLM traces of {len(owners)} conversions.")
 
-    # SQL wipe, in one transaction, of what the purge covered (#2575).
+    # SQL wipe, in one transaction (what ``purged`` does: ``delete_knowledge_base``).
     async with get_db_session() as session:
         try:
             done = await kb_reset.delete_knowledge_base(
