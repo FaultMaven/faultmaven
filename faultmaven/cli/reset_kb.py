@@ -11,14 +11,15 @@ What it does
 ------------
 0. Purges the LLM traces of each conversion that made model calls and that it
    may delete, before any row changes (#2575). If one cannot be purged, nothing
-   is written. A conversion written since and not purged is kept, and so is a
-   runbook it published.
-1. Deletes every row from ``knowledge_items`` that it locks, and with each, as
-   a document's delete does (#3566): the drafts that published it, text
-   included, the conversions nothing else uses, with their source files' rows,
-   and its team shares. A row a running API writes after that is kept and
-   reported. Each authored runbook's delete is recorded in the same
-   transaction: if one cannot be, nothing is deleted.
+   is written. One not purged is kept, and so is a runbook published from it
+   meanwhile, whether the conversion was written before the reset or since.
+1. Deletes every other row from ``knowledge_items`` that it locks, and with
+   each, as a document's delete does (#3566): the drafts that published it,
+   text included, the conversions nothing else uses, with their source files'
+   rows, and its team shares. A runbook first written after that is kept, and
+   reported if written before the run counts what is left: on SQLite, a write
+   that waited for the reset is not. Each authored runbook's delete is recorded
+   in the same transaction: if one cannot be, nothing is deleted.
 2. Keeps every other conversion and draft. ``--all-drafts`` deletes every
    conversion instead (upload, document and case ones, and failed ones, which
    have no draft), with its drafts, its source file's row and its shares. On
@@ -548,7 +549,7 @@ async def reset_kb(
             return 1
         await session.commit()
     # Printed after the commit, so a reset that rolled back reports no deletion
-    # and no release. The numbers are what the database deleted.
+    # and no release.
     print(f"Deleted {done.items} knowledge_items rows.")
     if all_drafts:
         print(f"Deleted {done.drafts} conversion_drafts rows (--all-drafts).")
@@ -572,8 +573,8 @@ async def reset_kb(
         print(
             f"Kept {done.kept_drafts} conversion_drafts rows and "
             f"{done.kept_conversions} conversion_jobs rows: their LLM traces were not "
-            "purged, or a runbook that was kept uses them. Stop the API, then run it "
-            "again."
+            "purged, a runbook that was kept uses them, or the API wrote them while "
+            "the reset ran. Stop the API, then run it again."
         )
 
     # ChromaDB wipe
