@@ -2850,7 +2850,8 @@ class KnowledgeService(DocumentDeletionMixin):
         routes can evaluate the write policy against the real row (the
         single-tenant operator override has to work on documents the operator
         cannot list) and internal ingestion can read any row. Actor-facing
-        reads must use :meth:`get_document_visible` instead.
+        reads must use :meth:`get_document_visible` instead. ``None`` means there
+        is no such document; a failed read raises.
         """
         try:
             if not document_id:
@@ -2873,7 +2874,7 @@ class KnowledgeService(DocumentDeletionMixin):
             logger.error(
                 f"Failed to get document {document_id}: {exception_log_name(e)}"
             )
-            return None
+            raise
 
     async def get_document_visible(
         self,
@@ -2888,7 +2889,7 @@ class KnowledgeService(DocumentDeletionMixin):
         shared-to-my-teams), and ``enterprise_id`` is sourced exactly as
         ``list_documents`` sources it. Returns None both for an absent id and
         for one the requester cannot see, so callers cannot distinguish the
-        two.
+        two. A failed read raises.
 
         Rejected alternative: scoping ``get_document`` itself — it is the
         trusted load behind the write-policy check and internal ingestion, so
@@ -2927,7 +2928,7 @@ class KnowledgeService(DocumentDeletionMixin):
             logger.error(
                 f"Failed to get visible document {document_id}: {exception_log_name(e)}"
             )
-            return None
+            raise
 
     async def visible_document_ids(
         self,

@@ -3,7 +3,7 @@
 A case delete (``CaseService.hard_delete_case``) and an authored document's
 (``KnowledgeService.delete_document``) write both states: ``requested`` before
 anything is cleared, unless the row is marked already, and ``completed`` in the
-row's transaction.
+row's transaction. ``fm-reset-kb`` writes only ``completed``.
 ``infrastructure/tasks/finish_deletes.py`` lists the ``requested`` to finish a
-delete that stopped after its mark. ``fm-reset-kb`` writes none.
+delete that stopped after its mark.
 """

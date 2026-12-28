@@ -14,7 +14,7 @@ security, never on an item's ``source_url``, which the uploader writes.
 
 from typing import List, Optional, Set, Tuple
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.exceptions import ServiceException
@@ -24,7 +24,6 @@ from faultmaven.infrastructure.observability.trace_erasure import (
 from faultmaven.infrastructure.persistence.models import (
     ConversionDraftModel,
     ConversionJobModel,
-    KnowledgeItemModel,
 )
 from faultmaven.modules.knowledge.contracts import IConversionTraceEraser
 
@@ -58,40 +57,21 @@ async def conversions_with_drafts(session: AsyncSession, where) -> List[Owner]:
     return [(conversion_id, enterprise_id) for conversion_id, enterprise_id in rows]
 
 
+async def conversions_with_model_calls(session: AsyncSession) -> List[Owner]:
+    """Every conversion that made model calls, a failed one with no draft too."""
+    job = ConversionJobModel
+    rows = await session.execute(
+        select(job.id, job.enterprise_id)
+        .where(job.failure_modes_detected > 0)
+        .order_by(job.id)
+    )
+    return [(conversion_id, enterprise_id) for conversion_id, enterprise_id in rows]
+
+
 async def conversions_naming_item(session: AsyncSession, item_id: str) -> List[Owner]:
     """The conversions whose traces deleting the item purges."""
     return await conversions_with_drafts(
         session, ConversionDraftModel.knowledge_item_id == item_id
-    )
-
-
-def items_purged_or_untraced(erased: Set[str]):
-    """The items each of whose naming drafts' model-call conversions is in
-    ``erased``: those a purge of ``erased`` has covered, or that need none."""
-    return ~(
-        select(ConversionDraftModel.id)
-        .join(
-            ConversionJobModel,
-            ConversionJobModel.id == ConversionDraftModel.conversion_id,
-        )
-        .where(
-            ConversionDraftModel.knowledge_item_id == KnowledgeItemModel.item_id,
-            ConversionJobModel.failure_modes_detected > 0,
-            ConversionDraftModel.conversion_id.not_in(erased),
-        )
-        .exists()
-    )
-
-
-def drafts_purged_or_untraced(erased: Set[str]):
-    """The drafts whose conversion is in ``erased`` or made no model call."""
-    return ConversionDraftModel.conversion_id.in_(
-        select(ConversionJobModel.id).where(
-            or_(
-                ConversionJobModel.failure_modes_detected == 0,
-                ConversionJobModel.id.in_(erased),
-            )
-        )
     )
 
 

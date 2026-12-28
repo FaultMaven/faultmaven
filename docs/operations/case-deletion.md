@@ -131,10 +131,11 @@ conversion's traces, with the same steps and refusals as a case delete:
   not yet purged is reported in `errors`, unchanged, without contacting the
   backend again; one with nothing left to purge is still deleted.
 - `fm-reset-kb` purges the conversion of each draft naming a runbook, and with
-  `--all-drafts` of every draft, before it writes anything. A refusal exits 1
-  with nothing written. It then deletes only what that purge covered: a
-  runbook or draft written meanwhile, from a conversion it did not purge, is
-  kept and reported.
+  `--all-drafts` every conversion that made model calls, one with no draft
+  included, before it writes anything. A refusal exits 1 with nothing written.
+  It then deletes only what that purge covered: a runbook that a draft written
+  meanwhile names, and a conversion written meanwhile, are kept and reported when
+  the conversion was not purged.
 
 The traces go before any row changes, and no database transaction is open
 while the backend is called. The unit is the conversion, not the draft: every
@@ -172,6 +173,10 @@ leaves a live document that no search finds:
 | at the mark, when PostgreSQL did not confirm its COMMIT and the document, read again, is not marked or cannot be read | **500** `KNOWLEDGE_DELETE_OUTCOME_UNKNOWN`, no `Retry-After` | Marked or not. Deleting it again is safe. |
 | after the mark, for any reason, the vector store down included | **202**, no body | Marked, and finished by a retry or the next pass (below); or gone already. |
 
+When the document cannot be read at all, before any of this, the answer is **503**
+`DATABASE_UNAVAILABLE` or **500**; **404** says only that there is no such document
+or that the caller may not see it.
+
 Before one of the first three answers the document is read again. Another request
 may have marked it, which is answered **202**, or ended its delete, **204**. If it
 cannot be read, the answer stands.
@@ -195,10 +200,21 @@ What this does not cover:
 - During a rolling update, a server of an older version that deletes a document a
   newer one has marked removes the row the old way: no `completed` is written, and
   the discarded draft and its conversion stay.
-- `fm-reset-kb` writes no record and no mark, and keeps the drafts' text unless
-  `--all-drafts` is passed. Run before a marked document's delete is finished, it
-  removes the row and keeps the draft's text and its conversion, and nothing
-  finishes that delete afterwards.
+
+**`fm-reset-kb`** deletes every document as step 5 does, a marked one included, in
+one transaction for all of them, and then removes the vector store's directory. It
+sets no mark and writes no `requested`, because the rows go together or not at all.
+It writes `completed` for each authored document, with one attempt id for the run
+and no account, and none for a shipped runbook. A record that cannot be written
+rolls everything back (exit 1). Two things its records do not say:
+
+- `completed` is committed before the directory is removed. A run that stops between
+  the two, or exits 3, leaves the vectors until it is run again.
+- With `--keep-chroma` the vectors stay, and `counts` says `vector_store_kept: 1`.
+
+What `--all-drafts` deletes beyond that, the conversions and drafts of no deleted
+document, has no record. A draft that an older version's reset discarded, its text
+kept, stays until `--all-drafts` is passed.
 
 ## Work in flight holds a delete off (#2096)
 

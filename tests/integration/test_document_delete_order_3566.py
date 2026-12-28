@@ -3,11 +3,13 @@ and leaves (#3566).
 
 The delete route over the knowledge service, on the databases and record stores
 of ``test_finish_deletes_3566.py``. Every answer is also checked to be declared.
+At the end: what ``fm-reset-kb`` deletes, keeps and records.
 """
 
 from __future__ import annotations
 
 import asyncio
+import shutil
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -22,9 +24,13 @@ from sqlalchemy import insert
 
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.bootstrap.kb_init import _read_rows
+from faultmaven.cli import reset_kb
+from faultmaven.config.settings import reset_settings
+from faultmaven.container.providers import services
 from faultmaven.exceptions import ConflictError
 from faultmaven.infrastructure import index_slot
 from faultmaven.infrastructure.deletion_records import base
+from faultmaven.infrastructure.deletion_records.database import DatabaseDeletionRecords
 from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.infrastructure.tasks.finish_deletes import Pass, finish_deletes
 from faultmaven.modules.auth.contracts import DevUser
@@ -33,7 +39,7 @@ from faultmaven.modules.knowledge.domain.models.conversion import (
     ConversionStatus,
     SourceFileInfo,
 )
-from faultmaven.modules.knowledge.domain.services import document_deletion
+from faultmaven.modules.knowledge.domain.services import document_deletion, kb_reset
 from faultmaven.modules.knowledge.domain.services.conversion_service import (
     draft_retirement,
 )
@@ -215,6 +221,7 @@ async def order(here):  # noqa: F811
         return await finish_deletes(here.records, {"document": here.knowledge})
 
     here.document, here.draft, here.delete, here.left = document, draft, delete, left
+    here.add = add
     here.marked, here.written, here.mark, here.run = marked, written, mark, run
     here.found, here.draft_now = found, draft_now
     here.id = await document()
@@ -703,7 +710,7 @@ async def test_a_discard_a_case_erase_and_a_document_delete_do_not_deadlock(
     order, monkeypatch, tmp_path, discard
 ):
     """The discard has written the draft and is about to release its case's key,
-    and the other two wait for it (#3566)."""
+    or the reset has its locks, and the other two wait for it (#3566)."""
     if order.db.kind != "postgresql":
         pytest.skip("SQLite has no row locks")
     owner = order.creators[order.enterprise]
@@ -725,6 +732,8 @@ async def test_a_discard_a_case_erase_and_a_document_delete_do_not_deadlock(
 
     for module in (draft_retirement, conversion_service):
         monkeypatch.setattr(module, "release_live_case_key_if_drained", paused)
+    release = kb_reset.delete_what_hangs_on if discard == "reset" else release
+    monkeypatch.setattr(kb_reset, "delete_what_hangs_on", paused)
 
     async def discarding():
         if discard == "draft route":
@@ -745,7 +754,9 @@ async def test_a_discard_a_case_erase_and_a_document_delete_do_not_deadlock(
                 sanitizer=regex_only_sanitizer(),
             )
         async with get_db_session() as session:
-            await draft_retirement.discard_drafts_naming_any_item(session)
+            await kb_reset.delete_knowledge_base(
+                session, order.records, purged=None, all_drafts=False, counts={}
+            )
             await session.commit()
 
     async def waiting(sessions):
@@ -760,13 +771,16 @@ async def test_a_discard_a_case_erase_and_a_document_delete_do_not_deadlock(
     await arrived(written.wait(), first, "the discard")
     eraser = RunbookConversionEraser(get_db_session)
     erase = asyncio.create_task(eraser.erase_case(case, order.enterprise))
-    await arrived(waiting(1), erase, "the case erase's wait")
-    delete = asyncio.create_task(order.delete())
-    await arrived(waiting(2), delete, "the document delete's wait")
-    go_on.set()
+    try:
+        await arrived(waiting(1), erase, "the case erase's wait")
+        delete = asyncio.create_task(order.delete())
+        await arrived(waiting(2), delete, "the document delete's wait")
+    finally:
+        go_on.set()  # its locks would block the clean-up after a failure
 
     _, erased, answer = await asyncio.gather(first, erase, delete)
-    assert erased == 3 and answer == DELETED
+    left_to_them = (0, (404, None)) if discard == "reset" else (3, DELETED)
+    assert (erased, answer) == left_to_them
     # The case's share is left.
     assert await order.left() == (0, 1, 0, 0, 0)
 
@@ -849,3 +863,162 @@ async def test_a_record_of_another_enterprise_finishes_nothing(order):
     outcome = await order.knowledge.finish_delete(order.id, order.enterprises[1])
     assert outcome == "nothing" and not order.store.runs
     assert await order.left() == KEPT
+
+
+#: A reset runs in a single-tenant install only, whose records are a table.
+A_RESET = pytest.mark.parametrize("here", ["table"], indirect=True)
+
+
+@pytest.fixture
+def reset(order, monkeypatch, tmp_path):
+    """Run ``fm-reset-kb`` over the database of ``order``, whose vector store is a
+    directory of the test's own."""
+    store = tmp_path / "chroma"
+    store.mkdir()
+    (store / "chroma.sqlite3").write_bytes(b"vectors")
+    monkeypatch.setenv("CHROMADB_KB_PERSIST_DIR", str(store))
+    monkeypatch.delenv("CHROMADB_URL", raising=False)
+    reset_settings()
+    monkeypatch.setattr(services, "llm_trace_eraser", lambda settings: order.traces)
+
+    async def run(keep_chroma=False, all_drafts=False):
+        return await reset_kb.reset_kb(
+            dry_run=False,
+            all_drafts=all_drafts,
+            rebuild=False,
+            keep_chroma=keep_chroma,
+        )
+
+    run.store = store
+    return run
+
+
+async def _shared_job(order):
+    """Give the document's conversion a team share too."""
+    shared = {"resource_type": "conversion_job", "resource_id": order.job}
+    await order.add("resource_shares", scope_type="team", scope_id="t1", **shared)
+
+
+@A_RESET
+@pytest.mark.parametrize("keep_chroma", [False, True])
+async def test_a_reset_deletes_and_records_each_document(
+    order, reset, capsys, keep_chroma
+):
+    """Two documents share a conversion, which goes with the last. A shipped runbook
+    goes too, and has no record. A conversion with a pending draft, and one that
+    published nothing, stay whole."""
+    await _shared_job(order)
+    first_job = order.job
+    second = await order.document(job=first_job)
+    shipped = "kb_0123456789ab"
+    await order.add("knowledge_items", item_id=shipped, owner_id=None)
+    third = await order.document()
+    pending = await order.draft(order.job)
+    source = await order.add("uploaded_files", upload_source="conversion_source")
+    named = {"source_file_id": source["file_id"], "scope": "personal"}
+    await order.add("conversion_jobs", source_type="document", **named)
+
+    assert await reset(keep_chroma=keep_chroma) == 0
+
+    # The pending draft with its conversion, and the one that published nothing.
+    assert await order.left() == (0, 0, 1, 2, 2)
+    drafts = await order.rows(
+        "SELECT id FROM conversion_drafts WHERE enterprise_id = :e", e=order.enterprise
+    )
+    assert [d for (d,) in drafts] == [pending]
+    assert await order.written() == []
+    completed = await order.written("completed")
+    assert sorted(b["subject"]["id"] for b in completed) == sorted(
+        [order.id, second, third]
+    )
+    assert len({b["attempt_id"] for b in completed}) == 1
+    assert {b["requested_by"] for b in completed} == {None}
+    counts = {"vector_store_kept": 1} if keep_chroma else {}
+    assert [b["counts"] for b in completed] == [counts] * 3
+    ids = [b["ids"] for b in completed]
+    assert [len(i["drafts"]) for i in ids] == [1, 1, 1]
+    assert [c for i in ids for c in i["conversions"]] == [first_job]
+    assert sum(len(i["source_files"]) for i in ids) == 1
+    assert reset.store.exists() is keep_chroma
+    out = capsys.readouterr().out
+    assert "Deleted 4 knowledge_items rows." in out
+    assert "Deleted the 3 conversion_drafts rows" in out
+    assert "the 1 conversion_jobs rows nothing else uses" in out
+
+
+@A_RESET
+async def test_a_reset_of_every_draft_leaves_no_conversion(order, reset):
+    await _shared_job(order)
+    await order.draft(order.job)
+    await order.document()
+    await order.draft(order.job, status="discarded")
+
+    assert await reset(all_drafts=True) == 0
+    assert await order.left() == GONE
+
+
+@A_RESET
+@pytest.mark.parametrize("all_drafts", [False, True])
+async def test_a_reset_finishes_a_delete_that_stopped(
+    order, reset, monkeypatch, all_drafts
+):
+    """Its document is marked, and its draft is discarded and still names it."""
+    with monkeypatch.context() as patch:
+        _stop(order, patch, "vectors", ConnectionError)
+        assert await order.delete() == WILL_FINISH
+    assert await order.left() == KEPT and await order.draft_now() == DISCARDED
+
+    assert await reset(all_drafts=all_drafts) == 0
+
+    assert await order.left() == GONE
+    (completed,) = await order.written("completed")
+    assert completed["ids"]["drafts"] == [order.draft_id]
+    assert await order.run() == Pass(nothing=1)
+
+
+@A_RESET
+@pytest.mark.parametrize("all_drafts", [False, True])
+async def test_a_reset_that_cannot_record_deletes_nothing(
+    order, reset, monkeypatch, capsys, all_drafts
+):
+    """The second record fails: the first document and its record come back."""
+    await order.document()
+    before = await order.left()
+    insert_record, records = DatabaseDeletionRecords._insert, []
+
+    async def second_fails(self, record, session):
+        records.append(record)
+        if len(records) == 2:
+            raise ConnectionError("s3://secret-host")
+        await insert_record(self, record, session)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DatabaseDeletionRecords, "_insert", second_fails)
+        assert await reset(all_drafts=all_drafts) == 1
+
+    assert await order.left() == before == (2, 2, 2, 2, 2)
+    assert await order.draft_now() == ("verified", False, True)
+    assert await order.bodies() == [] and reset.store.exists()
+    out = capsys.readouterr().out
+    assert "Nothing was written" in out and "ConnectionError" in out
+    assert "secret-host" not in out and "Deleted" not in out
+    assert await reset(all_drafts=all_drafts) == 0
+
+
+@A_RESET
+async def test_a_reset_run_again_after_it_stopped_before_the_vector_store(
+    order, reset, monkeypatch
+):
+    with monkeypatch.context() as patch:
+
+        def dies(path):
+            raise asyncio.CancelledError
+
+        patch.setattr(shutil, "rmtree", dies)
+        with pytest.raises(asyncio.CancelledError):
+            await reset()
+    assert await order.left() == GONE and reset.store.exists()
+
+    assert await reset() == 0
+    assert not reset.store.exists()
+    assert len(await order.written("completed")) == 1

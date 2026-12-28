@@ -82,7 +82,8 @@ class IKnowledgeService(Protocol):
 
         Has no actor and applies no visibility rule. It backs the write-policy
         check and internal ingestion, so it must keep reaching rows the caller
-        could not list. Never answer an actor-facing read from it.
+        could not list. Never answer an actor-facing read from it. ``None``
+        means there is no such document; a failed read raises.
         """
         ...
 
@@ -98,7 +99,7 @@ class IKnowledgeService(Protocol):
         shared-to-my-teams, published-or-mine. Returns None both for an absent
         id and for one the requester cannot see, so the two are
         indistinguishable. Implementations that cannot evaluate the rule must
-        return None (fail closed), never fall back to the unscoped load.
+        raise, never return None nor fall back to the unscoped load.
         """
         ...
 

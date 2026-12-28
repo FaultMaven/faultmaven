@@ -19,17 +19,18 @@ leaves a live document that no search finds:
 A failure before the mark is raised, and leaves the document as it was apart from
 those traces. After the mark nothing is raised: ``finish_delete``, or a retry, goes on
 at step 5. A vector write still in flight then can leave chunks that no door serves,
-for the authored-orphan sweep. ``fm-reset-kb`` run before the delete is finished
-removes the row and keeps the drafts' text and conversions, and nothing finishes that.
+for the authored-orphan sweep. ``fm-reset-kb`` also deletes a marked document, with
+all that step 6 does (``kb_reset``).
 """
 
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, Literal, Optional, Set
+from typing import Any, Dict, List, Literal, Optional, Set
 from uuid import uuid4
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.exceptions import CommitOutcomeUnknown, ServiceException
 from faultmaven.infrastructure.deletion_records.base import (
@@ -61,6 +62,22 @@ logger = logging.getLogger(__name__)
 
 _Item = KnowledgeItemModel
 _MARKED = _Item.deleting_since.is_not(None)
+
+
+async def delete_what_hangs_on(
+    session: AsyncSession, document_id: str
+) -> Dict[str, List[str]]:
+    """Delete what goes with the document, whose row the caller has locked and
+    deletes next: its drafts, the conversions nothing else uses, its share rows.
+    Return the ids its ``completed`` names."""
+    ids = await delete_drafts_naming_item(session, document_id)
+    share = ResourceShareModel
+    await session.execute(
+        delete(share).where(
+            share.resource_type == "knowledge_item", share.resource_id == document_id
+        )
+    )
+    return ids
 
 
 class DeleteBatch:
@@ -238,18 +255,11 @@ class DocumentDeletionMixin:
         await self._clear_vectors(attempt)
         document_id = attempt.subject.id
         row = (_Item.item_id == document_id, _MARKED)
-        share = ResourceShareModel
         async with self._db_session_factory() as session:
             lock = select(_Item.item_id).where(*row).with_for_update()
             if (await session.execute(lock)).scalar_one_or_none() is None:
                 return False
-            ids = await delete_drafts_naming_item(session, document_id)
-            await session.execute(
-                delete(share).where(
-                    share.resource_type == "knowledge_item",
-                    share.resource_id == document_id,
-                )
-            )
+            ids = await delete_what_hangs_on(session, document_id)
             if not (await session.execute(delete(_Item).where(*row))).rowcount:
                 await session.rollback()  # SQLite, which locked no row above
                 return False
