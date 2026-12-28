@@ -311,7 +311,7 @@ The refusal names each credential's type and lines, never its text, and says to 
 ## Configuration
 
 - `SANITIZE_PII=true/false` (default: `false`) — whether the redaction before LLM calls described here is on
-- `PROTECTION_ENABLED=true/false` (default: `false`) — does not turn that redaction on; it makes Presidio read some of the [texts read for secrets whatever the settings say](../../operations/security/pii-sanitization-configuration.md#read-for-secrets-whatever-the-settings-say)
+- `PROTECTION_ENABLED=true/false` (default: `false`) — does not turn that redaction on; it makes Presidio read [some other texts](../../operations/security/pii-sanitization-configuration.md#while-sanitize_pii-is-off)
 
 When both are `false`, Presidio is not used and its health checks are skipped at startup.
 
@@ -335,7 +335,7 @@ The turn's context is loaded by the service, before the engine's per-case lock (
 
 ### Single Registry Path
 
-When `SANITIZE_PII=true`, all redaction flows through one `CaseRedactionContext` per turn of a case, applied at the LLM boundary only: the prompt, each tool result, and every other model call made on the turn's behalf. There is no "double redaction". Preprocessing does no PII redaction (a config's secrets aside, *What Redaction Does Not Touch*), and the Router's sanitizer sees only placeholders. When `SANITIZE_PII=false`, the context redacts nothing; [some texts](../../operations/security/pii-sanitization-configuration.md#read-for-secrets-whatever-the-settings-say) are still read for secrets.
+When `SANITIZE_PII=true`, all redaction flows through one `CaseRedactionContext` per turn of a case, applied at the LLM boundary only: the prompt, each tool result, and every other model call made on the turn's behalf. There is no "double redaction". Preprocessing does no PII redaction (a config's secrets aside, *What Redaction Does Not Touch*), and the Router's sanitizer sees only placeholders. When `SANITIZE_PII=false`, the context redacts nothing: treat everything typed or uploaded as visible to the model.
 
 ### Not Implemented: Redaction During Preprocessing
 

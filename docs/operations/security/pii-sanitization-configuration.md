@@ -21,21 +21,13 @@ When `SANITIZE_PII=true`:
 - User-facing responses have placeholders reversed back to original values
 - The same PII value gets the same placeholder across all files in a case
 
-`PROTECTION_ENABLED` (default: `false`) does not turn this redaction on. It makes Presidio read the texts marked below while `SANITIZE_PII` is off.
+### While `SANITIZE_PII` Is Off
 
-### Read for Secrets Whatever the Settings Say
+Treat everything you type or upload as visible to the model, the contents of uploaded files included.
 
-The in-process secret finder reads these texts even when both settings are `false`. It hides what it recognises. Presidio also reads the marked ones when either setting is `true` and the analyzer answered when the API started.
+A few steps still hide or refuse what the in-process finder recognises: secrets and, in some steps, private IP and MAC addresses. For example, a password in the title you give a knowledge item is replaced by a placeholder before the title is stored. These steps are not protection of what is sent to a model.
 
-| Text | What happens to a secret found in it | Presidio |
-| --- | --- | --- |
-| A case title FaultMaven generates | Masked in the text the title is made from; a title that still holds one is not used | The finished title only |
-| A knowledge item's title, typed or generated, except those shipped with FaultMaven | Replaced by a placeholder before the title is stored | Yes |
-| The query of a knowledge base lookup made to give the model runbooks: the pre-fetch, or a user's question about the knowledge base | Replaced by a placeholder before the search | Yes |
-| A document being converted to a runbook | Replaced by `[REDACTED:<type>]` before the text is sent to a model | No |
-| The extract of a configuration file, or of an upload that may be one | Replaced by `[REDACTED]` before the extract is stored; the file itself is stored as uploaded | No |
-
-Neither reads a case title a user types or edits, the query of `POST /api/v1/knowledge/search`, the query the `kb_qa` tool searches with, or the text used to find runbooks similar to a case, whatever the settings say.
+`PROTECTION_ENABLED=true` (default: `false`) makes Presidio read some of those texts too. It does not turn redaction on.
 
 When both are `false` (default), Presidio is not used and its health checks are skipped at startup.
 
@@ -43,7 +35,7 @@ When both are `false` (default), Presidio is not used and its health checks are 
 
 | Deployment | PROTECTION_ENABLED | SANITIZE_PII | Presidio | Behavior |
 | --- | --- | --- | --- | --- |
-| Local / Community | false (default) | false (default) | Not needed | Text sent to a model is not redacted, but for what the secret finder hides (above) |
+| Local / Community | false (default) | false (default) | Not needed | Text sent to a model is not redacted |
 | Cloud / Enterprise | true | true | Required | Full Presidio NLP detection + the secret finder |
 | Self-hosted with local LLM | false | false | Not needed | Data never leaves the network, no redaction needed |
 
@@ -224,12 +216,14 @@ If users see `<IP_ADDRESS_1>` in agent responses, reverse-substitution may have 
 
 ### Problem: Redaction removes investigation-critical data
 
-`SANITIZE_PII` is off by default. [Some texts](#read-for-secrets-whatever-the-settings-say) are read for secrets whatever it says. If other data is redacted unexpectedly:
+`SANITIZE_PII` is off by default. If what is sent to a model is redacted unexpectedly:
 
 ```bash
 # Check your .env — remove or set to false:
 # SANITIZE_PII=true  ← this enables redaction
 ```
+
+A placeholder in a knowledge item's title is not controlled by `SANITIZE_PII`. FaultMaven replaces what its finder recognises there, a private IP address included, before it stores the title.
 
 ### Problem: Same IP gets different placeholders across files
 

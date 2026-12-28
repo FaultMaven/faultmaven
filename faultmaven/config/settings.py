@@ -2141,9 +2141,8 @@ class AuthSettings(BaseSettings):
 class ProtectionSettings(BaseSettings):
     """Unified protection configuration - PII redaction and request protection"""
 
-    # Has Presidio read the texts that are read for secrets whatever sanitize_pii
-    # says (docs/operations/security/pii-sanitization-configuration.md). Does not
-    # turn on redaction of what is sent to a model.
+    # Does not turn on redaction of what is sent to a model. Makes Presidio read
+    # some of the texts that are checked without it.
     # COMMUNITY DEFAULT: Disabled (needs the Presidio service)
     protection_enabled: bool = Field(default=False)
     # Fail-CLOSED by default (#654): when PII redaction is enabled but Presidio
@@ -2154,8 +2153,8 @@ class ProtectionSettings(BaseSettings):
 
     # PII Sanitization Control
     # When True: Sanitize what is sent to an LLM (safer, recommended for external LLMs)
-    # When False: Only the texts read for secrets whatever the settings say are
-    #             sanitized (only use with local/self-hosted LLMs)
+    # When False: Treat everything typed or uploaded as visible to the LLM (only
+    #             use with local/self-hosted LLMs)
     # Note: This affects data sent to LLM providers. Disable only if using LOCAL provider
     #       or if you trust your external LLM provider with sensitive data.
     # COMMUNITY DEFAULT: Disabled (personal data needs the Presidio service; secrets do not)
