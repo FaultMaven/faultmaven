@@ -199,7 +199,7 @@ These settings exist in the codebase but are **not** part of the Standalone `.en
 |----------|---------|-------------|
 | `OPIK_ENABLED` | `false` | Enable Opik LLM tracing |
 | `TRACING_ENABLED` | `false` | Enable distributed tracing |
-| `PROTECTION_ENABLED` | `false` | Use Presidio in the sanitize calls outside the model path; does not turn on redaction of what is sent to a model |
+| `PROTECTION_ENABLED` | `false` | Has Presidio read some of the [texts read for secrets whatever the settings say](../operations/security/pii-sanitization-configuration.md#read-for-secrets-whatever-the-settings-say); does not turn on redaction of what is sent to a model |
 | `SANITIZE_PII` | `false` | Redact text sent to a model ([what it needs](../operations/security/pii-sanitization-configuration.md)) |
 
 `ENABLE_METRICS` (default `false`) is not a settings field: the metrics shim reads it from the environment when each collector is created. See [Environment Variables](../development/environment-variables.md#metrics).

@@ -6,7 +6,7 @@ FaultMaven provides case-scoped PII redaction that protects sensitive data when 
 
 ## Configuration
 
-`SANITIZE_PII` decides whether what is sent to a model is redacted:
+`SANITIZE_PII` turns on the redaction of what is sent to a model:
 
 ```bash
 # .env
@@ -21,7 +21,21 @@ When `SANITIZE_PII=true`:
 - User-facing responses have placeholders reversed back to original values
 - The same PII value gets the same placeholder across all files in a case
 
-`PROTECTION_ENABLED` (default: `false`) does not turn this redaction on. Some text is sanitized whatever either setting says: case titles, knowledge item titles and knowledge base search queries. Secrets in it are always hidden; `PROTECTION_ENABLED=true` makes those calls use Presidio too, as `SANITIZE_PII=true` does.
+`PROTECTION_ENABLED` (default: `false`) does not turn this redaction on. It makes Presidio read the texts marked below while `SANITIZE_PII` is off.
+
+### Read for Secrets Whatever the Settings Say
+
+The in-process secret finder reads these texts even when both settings are `false`. It hides what it recognises. Presidio also reads the marked ones when either setting is `true` and the analyzer answered when the API started.
+
+| Text | What happens to a secret found in it | Presidio |
+| --- | --- | --- |
+| A case title FaultMaven generates | Masked in the text the title is made from; a title that still holds one is not used | The finished title only |
+| A knowledge item's title, typed or generated, except those shipped with FaultMaven | Replaced by a placeholder before the title is stored | Yes |
+| The query of a knowledge base lookup made to give the model runbooks: the pre-fetch, or a user's question about the knowledge base | Replaced by a placeholder before the search | Yes |
+| A document being converted to a runbook | Replaced by `[REDACTED:<type>]` before the text is sent to a model | No |
+| The extract of a configuration file, or of an upload that may be one | Replaced by `[REDACTED]` before the extract is stored; the file itself is stored as uploaded | No |
+
+Neither reads a case title a user types or edits, the query of `POST /api/v1/knowledge/search`, the query the `kb_qa` tool searches with, or the text used to find runbooks similar to a case, whatever the settings say.
 
 When both are `false` (default), Presidio is not used and its health checks are skipped at startup.
 
@@ -29,7 +43,7 @@ When both are `false` (default), Presidio is not used and its health checks are 
 
 | Deployment | PROTECTION_ENABLED | SANITIZE_PII | Presidio | Behavior |
 | --- | --- | --- | --- | --- |
-| Local / Community | false (default) | false (default) | Not needed | Text sent to a model is not redacted |
+| Local / Community | false (default) | false (default) | Not needed | Text sent to a model is not redacted, but for what the secret finder hides (above) |
 | Cloud / Enterprise | true | true | Required | Full Presidio NLP detection + the secret finder |
 | Self-hosted with local LLM | false | false | Not needed | Data never leaves the network, no redaction needed |
 
@@ -115,11 +129,11 @@ To re-enable any of these, add them to `ENTITIES_TO_PROTECT` in your `.env`.
 
 ## Configuration Examples
 
-### Default: No Redaction
+### Default: `SANITIZE_PII` Off
 
 ```bash
 # Best for: Security investigations, troubleshooting
-# IPs, hostnames, usernames all visible to the LLM
+# IPs, hostnames, usernames visible to the LLM
 # No config needed — this is the default
 ```
 
@@ -167,7 +181,7 @@ After expiry, a new registry starts and placeholders may renumber. This only aff
 
 ### Presidio Services
 
-Presidio NLP-based detection requires running Presidio Analyzer and Anonymizer services. They are used when `SANITIZE_PII` or `PROTECTION_ENABLED` is `true`.
+Presidio NLP-based detection requires running Presidio Analyzer and Anonymizer services. The API connects to them only when `SANITIZE_PII` or `PROTECTION_ENABLED` is `true`.
 
 ```bash
 # K8s Ingress-based (cloud deployment)
@@ -210,7 +224,7 @@ If users see `<IP_ADDRESS_1>` in agent responses, reverse-substitution may have 
 
 ### Problem: Redaction removes investigation-critical data
 
-Redaction is off by default. If you see redacted data unexpectedly:
+`SANITIZE_PII` is off by default. [Some texts](#read-for-secrets-whatever-the-settings-say) are read for secrets whatever it says. If other data is redacted unexpectedly:
 
 ```bash
 # Check your .env — remove or set to false:

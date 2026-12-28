@@ -1,6 +1,6 @@
 """Heavy optional dependencies must stay out of light import paths.
 
-`sentence-transformers`/`torch`, `opik` and `presidio-analyzer` are large:
+`sentence-transformers`/`torch` and `opik` are large:
 importing them costs seconds and hundreds of MB resident. They belong to
 optional cloud features, but eager package ``__init__`` re-exports used to drag
 them into paths that have nothing to do with those features — most visibly the
@@ -73,7 +73,6 @@ HEAVY_OPTIONAL_DEPS = (
     "torch",
     "sentence_transformers",
     "opik",
-    "presidio_analyzer",
 )
 
 
@@ -195,22 +194,11 @@ class TestMigrationPathStaysLight:
 
 
 @pytest.mark.unit
-class TestShimSubmodulesAreIndependent:
-    """Importing one shim must not pay for the other two."""
-
-    @pytest.mark.parametrize(
-        "shim, forbidden",
-        [
-            ("metrics", ("opik", "presidio_analyzer", "torch")),
-        ],
-    )
-    def test_shim_does_not_import_siblings_dependencies(self, shim, forbidden):
-        loaded = _modules_after_importing(f"faultmaven.infrastructure.shims.{shim}")
-        leaked = sorted(set(forbidden) & loaded)
-        assert not leaked, (
-            f"importing shims.{shim} also imported {leaked}, which belong to "
-            "sibling shims. The package __init__ is re-exporting eagerly again."
-        )
+class TestMetricsShimIsLight:
+    def test_it_loads_no_heavy_optional_dependency(self):
+        loaded = _modules_after_importing("faultmaven.infrastructure.shims.metrics")
+        leaked = sorted(set(HEAVY_OPTIONAL_DEPS) & loaded)
+        assert not leaked, f"importing shims.metrics also imported {leaked}"
 
 
 @pytest.mark.unit

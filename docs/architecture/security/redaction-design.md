@@ -4,10 +4,10 @@ Status: current. Tracks the hardening in issue #654.
 
 FaultMaven redacts secrets and PII from data before it leaves the process
 (outbound LLM calls, telemetry, stored evidence). This document states how the
-subsystem is built and the invariants it must hold. Redaction is **off by
-default** (`protection_enabled=False` / `sanitize_pii=False`) — the standalone
-build runs without it; it is enabled in the cloud deployment where Presidio is
-available.
+subsystem is built and the invariants it must hold. Redaction of what is sent to
+a model is **off by default** (`sanitize_pii=False`). [Some
+texts](../../operations/security/pii-sanitization-configuration.md#read-for-secrets-whatever-the-settings-say)
+are read for secrets whatever the settings say.
 
 ## One sanitizer
 

@@ -226,7 +226,8 @@ It ends **resolved** or **closed**. See
 Settings go in `.env`. Start from [`.env.example`](../../.env.example); the
 [environment variable reference](../development/environment-variables.md) describes them.
 
-Redaction of the text sent to a model is off by default. `SANITIZE_PII=true` turns it on
+Redaction of the text sent to a model is off by default, but for secrets in
+[a few texts](../operations/security/pii-sanitization-configuration.md#read-for-secrets-whatever-the-settings-say). `SANITIZE_PII=true` turns it on
 for secrets such as API keys. Finding personal data such as email addresses also needs a
 Presidio analyzer at `PRESIDIO_ANALYZER_URL` that answers when the API starts: see
 [PII Sanitization Configuration](../operations/security/pii-sanitization-configuration.md).

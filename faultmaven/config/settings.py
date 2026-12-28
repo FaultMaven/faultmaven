@@ -2141,8 +2141,10 @@ class AuthSettings(BaseSettings):
 class ProtectionSettings(BaseSettings):
     """Unified protection configuration - PII redaction and request protection"""
 
-    # Basic Protection Control
-    # COMMUNITY DEFAULT: Disabled (enterprise feature - requires Presidio)
+    # Has Presidio read the texts that are read for secrets whatever sanitize_pii
+    # says (docs/operations/security/pii-sanitization-configuration.md). Does not
+    # turn on redaction of what is sent to a model.
+    # COMMUNITY DEFAULT: Disabled (needs the Presidio service)
     protection_enabled: bool = Field(default=False)
     # Fail-CLOSED by default (#654): when PII redaction is enabled but Presidio
     # is unavailable, refuse to pass un-analyzed text to an external provider
@@ -2151,11 +2153,12 @@ class ProtectionSettings(BaseSettings):
     fail_open: bool = Field(default=False, validation_alias="PROTECTION_FAIL_OPEN")
 
     # PII Sanitization Control
-    # When True: Always sanitize PII before sending to LLM (safer, recommended for external LLMs)
-    # When False: Skip PII sanitization (only use with local/self-hosted LLMs)
+    # When True: Sanitize what is sent to an LLM (safer, recommended for external LLMs)
+    # When False: Only the texts read for secrets whatever the settings say are
+    #             sanitized (only use with local/self-hosted LLMs)
     # Note: This affects data sent to LLM providers. Disable only if using LOCAL provider
     #       or if you trust your external LLM provider with sensitive data.
-    # COMMUNITY DEFAULT: Disabled (enterprise feature - requires Presidio libraries)
+    # COMMUNITY DEFAULT: Disabled (personal data needs the Presidio service; secrets do not)
     sanitize_pii: bool = Field(default=False)
 
     # Key for the redaction pseudonym HMAC (#971). Placeholders must be
