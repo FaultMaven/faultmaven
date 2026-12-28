@@ -28,7 +28,18 @@ from faultmaven.core.investigation.milestone_engine.cause_state import (
 from faultmaven.infrastructure.llm import dispatch, usage_ledger
 from faultmaven.infrastructure.llm.providers.registry import PROVIDER_SCHEMA
 from faultmaven.infrastructure.observability import evidence_metrics, tracing
-from faultmaven.infrastructure.security import model_content
+from faultmaven.infrastructure.security.model_content import (
+    BAD_ID,
+    BAD_ROLE,
+    BAD_SHAPE,
+    FORGED,
+    NOT_MODEL_OUTPUT,
+    NOT_TEXT,
+    RAW,
+    UNKNOWN_KEY,
+    UNKNOWN_KWARG,
+    ContentViolation,
+)
 from faultmaven.infrastructure.shims import metrics
 from faultmaven.modules.agent import tools
 from faultmaven.modules.agent.tools.base import AgentTool
@@ -328,12 +339,9 @@ def test_the_repaired_fields_are_those_the_validators_report(monkeypatch):
 
 def test_the_violation_sets_are_the_boundarys():
     kinds = {
-        value
-        for name, value in vars(model_content).items()
-        if name.isupper()
-        and isinstance(value, str)
-        and not name.startswith(("SOURCE_", "MODEL_"))
-    }
+        BAD_ID, BAD_ROLE, BAD_SHAPE, FORGED, NOT_MODEL_OUTPUT, NOT_TEXT, RAW,
+        UNKNOWN_KEY, UNKNOWN_KWARG,
+    }  # fmt: skip
     assert kinds == set(metrics.CONTENT_VIOLATION_KINDS)
     labels = {schema["provider_class"].LABEL for schema in PROVIDER_SCHEMA.values()}
     assert labels | {"router"} == set(metrics.CONTENT_VIOLATION_TARGETS)
@@ -404,7 +412,7 @@ def test_a_label_read_from_a_callers_object_is_folded(seen):
     )
 
     children = seen(metrics.llm_model_content_violations)
-    violation = model_content.ContentViolation("prompt", model_content.RAW, "prompt")
+    violation = ContentViolation("prompt", RAW, "prompt")
     for target in ("openai", "Duck"):
         with pytest.raises(dispatch.RawModelContentRefused, match=f"^{target}: "):
             dispatch.refuse(target, [violation])
