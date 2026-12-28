@@ -205,11 +205,6 @@ This document describes the complete evidence flow architecture in FaultMaven. A
 │  │   faultmaven_evidence_orphan_files_deleted_total                   │ │
 │  │     — emitted by the storage_cleanup sweep                         │ │
 │  │                                                                     │ │
-│  │ Scaffolded (registered; emit sites deferred until async-retry     │ │
-│  │  plan is justified by telemetry):                                  │ │
-│  │   faultmaven_evidence_turn_async_retry_{enqueued,outcome}_total    │ │
-│  │   faultmaven_evidence_turn_async_retry_latency_seconds             │ │
-│  │                                                                     │ │
 │  │ Canonical alert definitions live in                                │ │
 │  │ docs/operations/monitoring/evidence-metrics.md.                    │ │
 │  └────────────────────────────────────────────────────────────────────┘ │
@@ -600,10 +595,6 @@ Canonical Prometheus metric names (defined in `infrastructure/observability/evid
 - `faultmaven_evidence_dedup_hits_total` — per-case content-hash dedup short-circuits
 - `faultmaven_evidence_orphan_files_found_total` — orphan files detected by the storage_cleanup sweep
 - `faultmaven_evidence_orphan_files_deleted_total` — orphan files deleted by the storage_cleanup sweep
-
-**Scaffolded (registered; emit sites deferred until async-retry plan is justified by telemetry):**
-- `faultmaven_evidence_turn_async_retry_{enqueued,outcome}_total`
-- `faultmaven_evidence_turn_async_retry_latency_seconds`
 
 Alert definitions: `docs/operations/monitoring/evidence-metrics.md`.
 

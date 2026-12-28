@@ -43,6 +43,7 @@ from faultmaven.infrastructure.observability.evidence_metrics import (
     PREPROCESSING_EXTRACTION_YIELD_RATIO,
     PREPROCESSING_UNCERTAIN_CLASSIFICATION_TOTAL,
     PREPROCESSING_UNPARSED_SHAPE_TOTAL,
+    extractor_label,
 )
 from faultmaven.models.api import DataType, SourceMetadata
 from faultmaven.modules.case.contracts import minted_filename_phrase
@@ -503,7 +504,9 @@ def _keep_unparsed_content(
         filename,
         reason,
     )
-    PREPROCESSING_UNPARSED_SHAPE_TOTAL.labels(extractor=extractor).inc()
+    PREPROCESSING_UNPARSED_SHAPE_TOTAL.labels(
+        extractor=extractor_label(extractor)
+    ).inc()
     # Cut here, as the store would, so a multi-MB upload is not serialized whole.
     preview, redacted = kept_upload(
         unparsed_preview(content, reason, redacted=redact),

@@ -21,6 +21,7 @@ from faultmaven.core.investigation.confidence_repair import (
     count as count_confidence_repair,
 )
 from faultmaven.core.investigation.reliability_metrics import (
+    response_schema_label,
     schema_state_updates_repairs_total,
     schema_validation_total,
 )
@@ -103,7 +104,9 @@ def _record_schema_validation(schema_model, outcome: str) -> None:
     the A/B schema-validity rate is only meaningful over a denominator
     that includes every body the engine validated.
     """
-    schema_validation_total.labels(schema=schema_model.__name__, outcome=outcome).inc()
+    schema_validation_total.labels(
+        schema=response_schema_label(schema_model.__name__), outcome=outcome
+    ).inc()
 
 
 def _synthesize_agent_response(parsed: Any, stop_reason: StopReason) -> Any:
@@ -971,7 +974,9 @@ def _normalize_state_updates(
         content_obj["state_updates"] = {}
         repair = "absent_defaulted"
         lost = cut_may_truncate and su is None
-    schema_state_updates_repairs_total.labels(schema=schema_name, repair=repair).inc()
+    schema_state_updates_repairs_total.labels(
+        schema=response_schema_label(schema_name), repair=repair
+    ).inc()
     drop = StateDrop.PARTIAL if rest_lost else None
     return content_obj, (StateDrop.WHOLE if lost else drop)
 

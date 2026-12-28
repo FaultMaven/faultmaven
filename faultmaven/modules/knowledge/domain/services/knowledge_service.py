@@ -66,6 +66,7 @@ from faultmaven.infrastructure.knowledge.admission import chunk_id, chunk_parent
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
     KB_COLLECTION,
 )
+from faultmaven.infrastructure.observability.tracing import register_trace_names
 from faultmaven.models import KnowledgeBaseDocument, SearchResult
 from faultmaven.models.exceptions import (
     KNOWLEDGE_STORE_UNAVAILABLE,
@@ -131,6 +132,14 @@ from faultmaven.utils.serialization import decode_json_blob, to_json_compatible
 from faultmaven.utils.text_fold import fold_text, folded_span_in
 
 logger = logging.getLogger(__name__)
+
+# The names this module opens ``self._tracer.trace`` with.
+register_trace_names(
+    "knowledge_service_search",
+    "knowledge_vector_search",
+    "knowledge_service_delete_document",
+    "knowledge_service_get_statistics",
+)
 
 #: What a failed authored ingest's cleanup found (``_delete_knowledge_item_row``).
 _DELETED, _COMPLETED, _ABSENT = "deleted", "completed", "absent"

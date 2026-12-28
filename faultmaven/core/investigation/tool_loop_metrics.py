@@ -72,12 +72,8 @@ Interpretation and PromQL:
 ``docs/operations/monitoring/tool-result-budget.md``.
 """
 
+from faultmaven.core.investigation.reliability_metrics import TOOL_NAMES
 from faultmaven.infrastructure.shims.metrics import Counter, Histogram
-
-# ``tool`` is a registered tool's name, which the deployment's config decides;
-# both counters move on every relayed result, so a lost first event is noise
-# (#1787).
-_LAZY_TOOL = "tool is a registered tool's name, which the deployment's config decides"
 
 # Denominator. Every tool result the loop hands back to the model, counted at
 # the same point the cap is applied -- after redaction, after per-tool
@@ -90,7 +86,7 @@ tool_result_relayed_total = Counter(
     "Tool results relayed into the model's context by the investigation tool "
     "loop, labeled by ``tool``. The denominator for the truncation clip rate.",
     ["tool"],
-    lazy_labels=_LAZY_TOOL,
+    label_values={"tool": TOOL_NAMES},
 )
 
 # Numerator. One increment per relayed result that exceeded
@@ -102,7 +98,7 @@ tool_result_truncated_total = Counter(
     "truncated before entering the model's context, labeled by ``tool``. "
     "Divide by faultmaven_tool_result_relayed_total for the per-tool clip rate.",
     ["tool"],
-    lazy_labels=_LAZY_TOOL,
+    label_values={"tool": TOOL_NAMES},
 )
 
 # The distribution the clip rate sits in, observed PRE-truncation so the tail
@@ -132,4 +128,5 @@ tool_result_chars = Histogram(
         32000,
         64000,
     ],
+    label_values={"tool": TOOL_NAMES},
 )

@@ -6,7 +6,6 @@ plans can emit into stable metric names:
 - ``evidence_dedup_hits_total`` — emitted now (PLAN-content-hash-deduplication
   already landed).
 - ``evidence_orphan_files_*`` — emitted when M1 (orphan cleanup) lands.
-- ``evidence_turn_async_retry_*`` — emitted when PLAN-async-turn-retry lands.
 
 Metric names follow the existing ``faultmaven_`` prefix convention from
 ``tracing.py`` so they appear in the same namespace when scraped.
@@ -16,20 +15,23 @@ Alert rules that consume these metrics live in the Grafana/Prometheus config
 for the canonical alert definitions.
 """
 
-from faultmaven.infrastructure.shims.metrics import Counter, Histogram
+from faultmaven.core.preprocessing.models import UnifiedDataType
+from faultmaven.infrastructure.shims.metrics import OTHER, Counter, Histogram
+from faultmaven.models.api import DataType
 from faultmaven.modules.case.contracts import EvidenceSourceType
 
 # Every collector goes through the metrics shim, so with ENABLE_METRICS off
 # each is a no-op and nothing is registered (#2748).
 
-#: The async-turn-retry counters' lazy reason; #2749 removes collectors with no
-#: writer.
-_NO_WRITER = (
-    "nothing emits it: the async-turn-retry path it was scaffolded for was "
-    "designed and discarded (PLAN-async-turn-retry.md, deleted 2026-04-19; "
-    "evidence-failure-modes.md), so its documented {} values are bound to no "
-    "code; removed by #2749."
-)
+#: What an evidence row or an uploaded file is recorded as, and ``unknown`` for a
+#: missing or retired stored value.
+_SOURCE_TYPES = (*(t.value for t in EvidenceSourceType), "unknown")
+
+
+def source_type_label(value: object) -> str:
+    """*value* when it is an ``EvidenceSourceType`` value, else ``unknown``."""
+    return value if isinstance(value, str) and value in _SOURCE_TYPES else "unknown"
+
 
 EVIDENCE_DEDUP_HITS_TOTAL = Counter(
     "faultmaven_evidence_dedup_hits_total",
@@ -75,35 +77,11 @@ EVIDENCE_MARK_LINKED_FAILURES_TOTAL = Counter(
     label_values={"outcome": ("returned_false", "raised", "timed_out")},
 )
 
-EVIDENCE_TURN_ASYNC_RETRY_ENQUEUED_TOTAL = Counter(
-    "faultmaven_evidence_turn_async_retry_enqueued_total",
-    "Number of turns whose LLM call hit a transient failure and were "
-    "enqueued for async retry. Labeled by failure reason. Emitted by the "
-    "PLAN-async-turn-retry implementation.",
-    labelnames=["reason"],
-    lazy_labels=_NO_WRITER.format("reason"),
-)
-
-EVIDENCE_TURN_ASYNC_RETRY_OUTCOME_TOTAL = Counter(
-    "faultmaven_evidence_turn_async_retry_outcome_total",
-    "Terminal outcome of async turn retries. Labeled by outcome "
-    "(success | failure | timeout | superseded | cancelled). Emitted by "
-    "the PLAN-async-turn-retry implementation.",
-    labelnames=["outcome"],
-    lazy_labels=_NO_WRITER.format("outcome"),
-)
-
-EVIDENCE_TURN_ASYNC_RETRY_LATENCY_SECONDS = Histogram(
-    "faultmaven_evidence_turn_async_retry_latency_seconds",
-    "Wall-clock seconds from first retry enqueue to terminal outcome, "
-    "covering all attempts. Emitted by the PLAN-async-turn-retry "
-    "implementation.",
-)
-
 # Phase 1.5 — user-driven reclassification. Labelled by
 # (from_type, to_type, trigger) so a classifier-bias dashboard can
 # spot systematic (from_type, to_type) pairs. trigger values:
-# ``api`` (direct PATCH), ``agent_tool`` (reclassify_evidence tool).
+# ``api`` (direct PATCH), ``agent_tool`` (reclassify_evidence tool),
+# ``clarification`` (the user answered a type question).
 EVIDENCE_RECLASSIFICATION_TOTAL = Counter(
     "faultmaven_evidence_reclassification_total",
     "Number of evidence rows whose data_type was changed by a user "
@@ -111,8 +89,12 @@ EVIDENCE_RECLASSIFICATION_TOTAL = Counter(
     "/cases/{id}/evidence/{eid}/classification endpoint and by the "
     "reclassify_evidence agent tool.",
     labelnames=["from_type", "to_type", "trigger"],
-    lazy_labels="from_type x to_type x trigger is over 100 combinations, and "
-    "from_type is a stored value that may be 'unknown' or retired; bounded by #2749.",
+    label_values={
+        "from_type": _SOURCE_TYPES,
+        "to_type": [t.value for t in UnifiedDataType],
+        "trigger": ("api", "agent_tool", "clarification"),
+    },
+    sparse="read as shares of the (from_type, to_type) pairs, not as first events",
 )
 
 # Phase 2c — extraction-quality feedback signals.
@@ -133,6 +115,7 @@ PREPROCESSING_EXTRACTION_YIELD_RATIO = Histogram(
     "extraction. Baselines per data_type provide a drift signal.",
     labelnames=["data_type"],
     buckets=(0.001, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0),
+    label_values={"data_type": [t.value for t in DataType]},
 )
 
 # #2355: one per classification that ends uncertain
@@ -158,21 +141,27 @@ PREPROCESSING_UNCERTAIN_CLASSIFICATION_TOTAL = Counter(
 # not parse the shape it was given (``file_meta["unparsed"]``), so the
 # content was kept as uploaded in place of the extractor's fragment. By
 # extractor class: which shapes the extractors do not read yet.
+UNPARSED_SHAPE_EXTRACTORS = (
+    "CommandOutputExtractor",
+    "MetricsAndPerformanceExtractor",
+    "ProfilingDataExtractor",
+    "SourceCodeExtractor",
+    "StructuredConfigExtractor",
+    "TraceDataExtractor",
+)
+
+
+def extractor_label(name: str) -> str:
+    """*name* when its extractor reports an unparsed shape, else ``other``."""
+    return name if name in UNPARSED_SHAPE_EXTRACTORS else OTHER
+
+
 PREPROCESSING_UNPARSED_SHAPE_TOTAL = Counter(
     "faultmaven_preprocessing_unparsed_shape_total",
     "Tier 1 extractions whose extractor could not parse the shape it "
     "was given; the content was kept as uploaded. By extractor class.",
     ["extractor"],
-    label_values={
-        "extractor": (
-            "CommandOutputExtractor",
-            "MetricsAndPerformanceExtractor",
-            "ProfilingDataExtractor",
-            "SourceCodeExtractor",
-            "StructuredConfigExtractor",
-            "TraceDataExtractor",
-        )
-    },
+    label_values={"extractor": UNPARSED_SHAPE_EXTRACTORS},
 )
 
 # Triage-to-escalation rate: counts when the agent received a
@@ -194,7 +183,7 @@ AGENT_TRIAGE_ESCALATION_TOTAL = Counter(
     labelnames=["data_type", "tool"],
     # The labels ``record_triage_escalation_if_same_turn`` writes.
     label_values={
-        "data_type": (*(t.value for t in EvidenceSourceType), "unknown"),
+        "data_type": _SOURCE_TYPES,
         "tool": ("search_file", "deep_analysis"),
     },
 )
@@ -256,9 +245,6 @@ __all__ = [
     "EVIDENCE_ORPHAN_FILES_DELETED_TOTAL",
     "EVIDENCE_ORPHAN_FILES_RESCUED_TOTAL",
     "EVIDENCE_MARK_LINKED_FAILURES_TOTAL",
-    "EVIDENCE_TURN_ASYNC_RETRY_ENQUEUED_TOTAL",
-    "EVIDENCE_TURN_ASYNC_RETRY_OUTCOME_TOTAL",
-    "EVIDENCE_TURN_ASYNC_RETRY_LATENCY_SECONDS",
     "EVIDENCE_RECLASSIFICATION_TOTAL",
     "PREPROCESSING_EXTRACTION_YIELD_RATIO",
     "PREPROCESSING_UNCERTAIN_CLASSIFICATION_TOTAL",
@@ -295,14 +281,12 @@ def record_triage_escalation_if_same_turn(evidence, case, tool_name: str) -> boo
         # Post-redesign: Evidence.data_type was dropped; the equivalent
         # category lives on Evidence.source_type (logs / metrics /
         # configuration / code / text / image / engine_inference). Use its enum value
-        # for the metric label, falling back to "unknown" only when the
-        # field is unset (label name preserved for dashboard compatibility).
+        # for the metric label, "unknown" when it holds no such
+        # value (label name preserved for dashboard compatibility).
         source_type = getattr(evidence, "source_type", None)
-        data_type = (
-            getattr(source_type, "value", source_type) if source_type else "unknown"
-        )
+        data_type = source_type_label(getattr(source_type, "value", source_type))
         AGENT_TRIAGE_ESCALATION_TOTAL.labels(
-            data_type=str(data_type),
+            data_type=data_type,
             tool=tool_name,
         ).inc()
         return True
