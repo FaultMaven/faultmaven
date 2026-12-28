@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import os
 import pathlib
 import signal
+import threading
 
 import pytest
 
@@ -377,39 +379,59 @@ def test_the_async_forms_exist_and_are_coroutines():
 # --------------------------------------------------------------------------
 
 
+#: How long a stalled loop, or a worker that never answers, takes to fail the
+#: test below. A run that works waits for neither.
+_HANG_SECONDS = 60
+
+
 @pytest.mark.asyncio
 async def test_the_gate_does_not_stall_the_event_loop(monkeypatch):
     """The loop runs while the gate's worker cannot: the worker is stopped as
     it starts, before the gate has written its request, and only turns of this
-    loop let it go on. No clock is read, so no machine is too slow for it. A
-    gate that checks in this process starts no worker, and records no turn."""
-    from faultmaven.modules.knowledge.domain.services.runbook_gate import (
-        avalidate_and_score,
-    )
+    loop let it go on. The gate's own time limits, which a busy machine can
+    pass, are out of the way. On a loop that stands still, a timer ends the
+    worker, so the test fails and does not hang. A gate that checks in this
+    process starts no worker, and records no turn."""
+    from faultmaven.modules.knowledge.domain.services import runbook_gate
+
+    for limit in ("START", "TRANSFER", "WORK_WALL"):
+        monkeypatch.setattr(runbook_gate, f"GATE_{limit}_SECONDS", _HANG_SECONDS)
 
     spawn = asyncio.create_subprocess_exec
     pending: list[bool] = []
     releases: list[asyncio.Task] = []
+    stalled = threading.Event()
 
-    async def release(proc) -> None:
-        try:
-            for _ in range(3):
-                await asyncio.sleep(0)
-                pending.append(not call.done())
-        finally:
+    def give_up(pid: int) -> None:
+        stalled.set()
+        os.kill(pid, signal.SIGKILL)
+
+    async def release(proc, hang: threading.Timer) -> None:
+        for _ in range(3):
+            await asyncio.sleep(0)
+            pending.append(not call.done())
+        hang.cancel()
+        if not stalled.is_set():
             proc.send_signal(signal.SIGCONT)
 
     async def spawn_stopped(*args, **kwargs):
         proc = await spawn(*args, **kwargs)
         proc.send_signal(signal.SIGSTOP)
-        releases.append(asyncio.create_task(release(proc)))
+        hang = threading.Timer(_HANG_SECONDS, give_up, [proc.pid])
+        hang.daemon = True
+        hang.start()
+        releases.append(asyncio.create_task(release(proc, hang)))
         return proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn_stopped)
-    call = asyncio.create_task(avalidate_and_score(valid_runbook(), principal="u1"))
-    validation, _ = await call
+    call = asyncio.create_task(
+        runbook_gate.avalidate_and_score(valid_runbook(), principal="u1")
+    )
+    await asyncio.wait({call})
     await asyncio.gather(*releases)
 
+    assert not stalled.is_set(), "the loop stood still while the worker was stopped"
+    validation, _ = await call
     assert validation.passed, validation.errors
     assert pending == [True, True, True], "the loop did not run beside the check"
 

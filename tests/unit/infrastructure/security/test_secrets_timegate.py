@@ -63,24 +63,24 @@ def test_a_reference_over_other_texts_is_refused():
 
 
 def test_each_side_reads_its_own_fastest_run(monkeypatch):
-    """On a clock only the two engines move, so the machine decides nothing:
-    a run costs what its engine says, and the first of each side is slower."""
+    """On a clock only the two engines move, so the machine decides nothing. Of
+    each side's runs the fastest is neither the first, the last nor the median."""
     clock = SimpleNamespace(ns=0, runs=[])
     monkeypatch.setattr(
         timegate, "time", SimpleNamespace(thread_time_ns=lambda: clock.ns)
     )
 
-    def engine(name, ms):
+    def engine(name, *costs_ms):
         def find(text):
-            first = name not in clock.runs
+            clock.ns += costs_ms[clock.runs.count(name)] * 1_000_000
             clock.runs.append(name)
-            clock.ns += int((ms + 5 * first) * 1e6)
             return []
 
         return Engine(name, find, lambda t, m: t)
 
     rows = [("stored", "a", "x" * 1024)]
-    got = timegate.time_pair(engine("engine", 3.0), engine("control", 1.0), rows)
+    engines = engine("engine", 8, 5, 3, 6, 7), engine("control", 6, 4, 1, 3, 5)
+    got = timegate.time_pair(*engines, rows)
     assert got == {"a": dict(kind="stored", kb=1.0, engine=3.0, control=1.0)}
     assert clock.runs[:4] == ["engine", "control", "control", "engine"]
     assert len(clock.runs) == 2 * timegate.REPS["stored"]
