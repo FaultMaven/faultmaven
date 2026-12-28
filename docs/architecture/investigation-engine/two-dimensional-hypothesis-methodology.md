@@ -1602,8 +1602,8 @@ for the duplicate is left to the existing orphan-chain post-pass
 under its own anti-clobber guard (`_hypothesis_lacks_real_chain`); the dedup does
 **not** re-root the canonical itself — doing so would bypass that guard and could
 GC a validated hypothesis's existing chain. A standing why-stopping verdict on the
-root the post-pass moves a hypothesis off is carried to the root it adopts (INV-48,
-#3028). Telemetry:
+root the post-pass moves a hypothesis off is carried to the root it adopts, save
+INV-48's exceptions (#3028). Telemetry:
 `faultmaven_hypothesis_dedup_skipped_total`.
 
 *Rejected alternative — reuse the §7.1.2 fold bar (0.6) / dedup by containment.*

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from faultmaven.modules.case.contracts import NodeState, NodeType
+from faultmaven.core.investigation.cause_assurance import evidence_category_map
+from faultmaven.modules.case.contracts import NodeType
 
 from .ingestion import chain_path_to_problem
 from .similarity import (
@@ -11,6 +12,7 @@ from .similarity import (
     _substantive_overlap,
     restatement_score,
 )
+from .support import refuted_by_its_rows
 
 if TYPE_CHECKING:
     from faultmaven.modules.case.contracts import Case, CausalNode, Hypothesis
@@ -121,19 +123,20 @@ def _hypothesis_lacks_real_chain(hyp: "Hypothesis") -> bool:
 
 
 def _carry_root_verdict(
-    old_root: "CausalNode | None", new_root: "CausalNode", path: list[str]
+    case: Case, old_root: "CausalNode | None", new_root: "CausalNode", path: list[str]
 ) -> None:
     """Record ``old_root``'s standing why-stopping verdict on ``new_root``, the
     root its hypothesis was moved to, with the rows and the turn it was given
     with (#3028). Not when ``path`` runs through ``old_root`` (a deepening,
-    settled by ``attach_root``), when ``old_root`` is REFUTED (it holds
-    nothing, #2059), or when ``new_root`` has a standing verdict of its own."""
+    settled by ``attach_root``), when ``new_root`` has a standing verdict of its
+    own, or when its rows refute ``old_root`` (it holds nothing, #2059). That is
+    read from its links: ``node_state`` is derived later in the turn."""
     if (
         old_root is None
         or old_root.root_terminal is None
         or old_root.node_id in path
-        or old_root.node_state == NodeState.REFUTED
         or new_root.root_terminal is not None
+        or refuted_by_its_rows(old_root, evidence_category_map(case))
     ):
         return
     new_root.record_root_terminal(
@@ -223,7 +226,7 @@ def resolve_orphan_chains(case: Case, *, turn: int | None = None) -> list[dict]:
             # adoption through its old root deepens it (#2036 D2.3).
             old_root = case.causal_nodes.get(hyp.root_node_id or "")
             attach_root(case, hyp, root_id, path, turn)
-            _carry_root_verdict(old_root, node, path)
+            _carry_root_verdict(case, old_root, node, path)
             prune_abandoned_nodes(case, old_path)
             adopted.add(hyp.hypothesis_id)
             referenced = _referenced_node_ids(case)  # graph changed — refresh

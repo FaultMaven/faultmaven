@@ -353,13 +353,13 @@ def _apply_chain_emission(
     # nothing or to a non-ROOT node, or whose attach or re-root the engine
     # declined or refused, describes a root this hypothesis does not have, so
     # it is dropped rather than pinned on the old root or on one the orphan
-    # pass gives it (#2536). A verdict already recorded is not dropped: the
-    # orphan pass carries it to the root it adopts (#3028). A verdict whose
-    # entry named no root, whatever another entry of the same hypothesis named,
-    # records on the hypothesis's current root; a hypothesis still flat here may
-    # gain its root in the orphan pass (``_nudge_ambiguous_orphan_chains``), and
-    # the verdict waits for that. A dropped verdict joins its hypothesis's note
-    # (#3029).
+    # pass gives it (#2536). A verdict whose entry named no root, whatever
+    # another entry of the same hypothesis named, records on the hypothesis's
+    # current root; a hypothesis still flat here may gain its root in the
+    # orphan pass (``_nudge_ambiguous_orphan_chains``), and the verdict waits
+    # for that. A dropped verdict joins its hypothesis's note (#3029). One
+    # already recorded is not dropped: the orphan pass carries it to the root
+    # it adopts, save INV-48's exceptions (#3028).
     pending: dict[str, tuple] = {}
     for hyp_id, (verdict, cited, named_ref) in verdicts.items():
         hyp = case.hypotheses.get(hyp_id)

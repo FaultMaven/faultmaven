@@ -47,6 +47,7 @@ from tests.unit.core.investigation.test_unanchored_root_feedback_3029 import (
 pytestmark = pytest.mark.unit
 
 _NOT_QUALIFYING = "root_terminal_not_qualifying"
+_REFUSED = "root_terminal_refused"
 _STUB = CausalNodeToAdd(statement=_OTHER_CAUSE, node_type="root", produces="D")
 
 
@@ -102,6 +103,16 @@ def _record(root) -> tuple:
     )
 
 
+def _link(case, node_ref: str, label: str, stance: str) -> NodeEvidenceLinkToAdd:
+    """A link from ``node_ref`` to a row recorded on the next turn."""
+    return NodeEvidenceLinkToAdd(
+        node_ref=node_ref,
+        evidence_id_ref=_basis_row(case, case.current_turn + 1, label),
+        stance=stance,
+        reasoning="bears on it",
+    )
+
+
 def _send(case, hyp, verdict: bool, *rows: str) -> list[str]:
     update = HypothesisUpdate(hypothesis_id=hyp.hypothesis_id, **_given(verdict, *rows))
     return _next_turn(case, hypotheses_to_update=[update])
@@ -127,10 +138,14 @@ def test_the_adopted_root_holds_the_old_roots_verdict(verdict, same_turn):
     assert _OTHER_CAUSE not in {n.statement for n in case.causal_nodes.values()}
 
 
-def test_a_carried_false_holds_the_cause_until_a_later_row_lifts_it():
-    """The adopted root arrives with the two supports that validate it."""
-    case, hyp, _row = _emit(False)
-    case.current_turn += 1
+def test_a_carried_false_is_lifted_only_by_a_row_recorded_since_the_adoption():
+    """The adopted root arrives with the two supports that validate it, and
+    keeps its own floor: a row recorded between the ``false`` and the adoption
+    is refused, and the same reading recorded again lifts the hold."""
+    case, hyp, row = _emit(False)
+    given = case.current_turn
+    between = _basis_row(case, given + 1, "stopped")
+    case.current_turn += 2
     supports = []
     for label, summary in (
         ("audit", "vault audit log: secret_id lookup denied, ttl expired"),
@@ -151,13 +166,16 @@ def test_a_carried_false_holds_the_cause_until_a_later_row_lifts_it():
     root = _root(case, hyp)
     assert root.node_state == NodeState.VALIDATED and root.re_produced
     assert case.progress.cause_state == CauseState.CANDIDATES
-    later = _basis_row(case, case.current_turn + 1, "stopped")
-    _send(case, hyp, True, later)
-    assert _record(root) == (True, [later], case.current_turn)
+    assert _send(case, hyp, True, between) == [_REFUSED]
+    assert _record(root) == (False, [row], given)
+    assert case.progress.cause_state == CauseState.CANDIDATES
+    again = _basis_row(case, case.current_turn + 1, "stopped")
+    assert _send(case, hyp, True, again) == []
+    assert _record(root) == (True, [again], case.current_turn)
     assert case.progress.cause_state == CauseState.IDENTIFIED
 
 
-def test_only_a_cited_row_that_neither_stands_nor_qualifies_is_told():
+def test_non_qualifying_rows_are_told_only_when_no_cited_row_stands():
     """The carried row predates the adopted root's floor, and still stands."""
     case, hyp, row = _emit(True)
     given = case.current_turn
@@ -170,6 +188,8 @@ def test_only_a_cited_row_that_neither_stands_nor_qualifies_is_told():
 
     unrelated = _basis_row(case, given, "unrelated")
     assert _send(case, hyp, True, unrelated) == [_NOT_QUALIFYING]
+    assert _record(root) == (True, [row], given)
+    assert _send(case, hyp, True, row, unrelated, "ev_000000000000") == []
     assert _record(root) == (True, [row], given)
 
     new = _basis_row(case, case.current_turn + 1, "new")
@@ -190,21 +210,37 @@ def test_a_deepening_carries_nothing(verdict):
     assert old.root_terminal is (None if verdict else False)
 
 
-def test_a_refuted_roots_verdict_is_not_carried():
-    case, hyp, _row = _emit(True)
+@pytest.mark.parametrize("verdict", [True, False])
+@pytest.mark.parametrize("same_turn", [True, False], ids=["same-turn", "earlier-turn"])
+def test_a_root_its_rows_refute_passes_on_nothing(same_turn, verdict):
+    """Refuted on the adoption turn, its stored state has not moved yet."""
+    case, hyp, _row = _emit(verdict)
     old = _root(case, hyp)
-    refuting = _basis_row(case, case.current_turn + 1, "refuting")
-    link = NodeEvidenceLinkToAdd(
-        node_ref=old.node_id,
-        evidence_id_ref=refuting,
-        stance="refutes",
-        reasoning="the firewall dropped nothing",
+    refuting = _link(case, old.node_id, "refuting", "refutes")
+    if not same_turn:
+        _next_turn(case, node_evidence_links=[refuting])
+        assert old.node_state == NodeState.REFUTED, "premise"
+        refuting = None
+    _next_turn(
+        case,
+        causal_nodes_to_add=_CHAIN,
+        node_evidence_links=[refuting] if refuting else None,
     )
-    _next_turn(case, node_evidence_links=[link])
-    assert old.node_state == NodeState.REFUTED and old.root_terminal is True, "premise"
-    _next_turn(case, causal_nodes_to_add=_CHAIN)
     assert _root(case, hyp).statement == _CAUSE
     assert _root(case, hyp).root_terminal is None
+
+
+def test_a_root_its_rows_no_longer_refute_passes_its_verdict_on():
+    """Stored REFUTED, but the adoption turn's supports outweigh the refutation."""
+    case, hyp, row = _emit(True)
+    given, old = case.current_turn, _root(case, hyp)
+    refuting = _link(case, old.node_id, "refuting", "refutes")
+    _next_turn(case, node_evidence_links=[refuting])
+    assert old.node_state == NodeState.REFUTED, "premise"
+    supports = [_link(case, old.node_id, f"s{i}", "supports") for i in range(2)]
+    _next_turn(case, causal_nodes_to_add=_CHAIN, node_evidence_links=supports)
+    assert _root(case, hyp).statement == _CAUSE
+    assert _record(_root(case, hyp)) == (True, [row], given)
 
 
 def test_an_adopted_roots_own_verdict_is_kept():
