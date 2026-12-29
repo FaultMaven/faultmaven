@@ -365,10 +365,8 @@ class StructuredOutputGenerator:
     # That is a bound on ``messages`` only, in ESTIMATED tokens: providers with
     # no local tokenizer (gemini, and the router, whose name is not a provider)
     # are estimated at len // 4, which read 1.5-1.7x under cl100k on two log
-    # samples. It does not count the ``tools=`` payload — the schema tool alone
-    # is ~950 (TerminalResponse) to ~11,300 (InvestigationResponse_Diagnosis)
-    # cl100k tokens, plus ~1,100 for the six investigation tools the DA
-    # registry can hold. That payload is bounded only by the WINDOW (#614):
+    # samples. It does not count the ``tools=`` payload (measured sizes:
+    # prompt-sizing-optimization.md §4.3), which only the WINDOW bounds (#614):
     # when the resolver knows the receiving model's context window, the HARD
     # cap holds messages plus that call's tools= payload (the schema tool alone
     # on the final iteration) to what the window leaves beside the completion
@@ -389,11 +387,12 @@ class StructuredOutputGenerator:
     # iteration is schema-only. It can change the loop only when crossed within
     # the first MAX_TOOL_ITERATIONS - 1 calls (after that, the next iteration is
     # final anyway), i.e. when those calls average more than 50,000 each with
-    # defaults. That is NOT excluded by the message bound. An uncached turn
-    # with a full-size base and the Diagnosis schema meters ~3 x (32,000 +
-    # 1,350 + 11,300 + 1,100) = ~137,000 for the base, system instruction and
-    # tools alone; the observation allowance, outputs, or a len // 4 undercount
-    # carries it past 150,000, and the ceiling removes the last tool round.
+    # defaults. That is NOT excluded by the message bound. On an uncached turn
+    # with a full-size base and the Diagnosis schema, the base, system
+    # instruction and tools alone take most of the ceiling (the sum is in
+    # prompt-sizing-optimization.md §4.3); the observation allowance, outputs,
+    # or a len // 4 undercount carries it past 150,000, and the ceiling removes
+    # the last tool round.
     # Where the provider serves the repeated prefix from its prompt cache on
     # calls after the first, that prefix counts at 0.25 and the ceiling stays
     # out of normal turns.

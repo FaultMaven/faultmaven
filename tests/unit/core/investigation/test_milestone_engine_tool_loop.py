@@ -1738,10 +1738,10 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
     async def test_default_config_elides_exactly_what_main_did(self, monkeypatch, da):
         """The regression pin. On a full-size diagnosis turn — a 32,000-token
         base, the real Diagnosis schema tool and the six investigation tools
-        (~12,200 tokens of tools payload) — every call sends exactly what
-        origin/main sent, both to a receiver whose window is unknown and to a
-        large-window DA model. Counting the tools against the soft cap left
-        ~2,150 tokens for observations here instead of ~14,400."""
+        (sizes: prompt-sizing-optimization.md §4.3) — every call sends exactly
+        what origin/main sent, both to a receiver whose window is unknown and
+        to a large-window DA model. Counting the tools against the soft cap
+        would take their size out of the room for observations."""
         from faultmaven.config.settings import get_settings
         from faultmaven.core.investigation.schemas import (
             InvestigationResponse_Diagnosis,
