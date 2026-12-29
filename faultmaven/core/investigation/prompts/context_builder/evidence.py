@@ -1,7 +1,7 @@
+import hashlib
 import logging
 import re
 from datetime import datetime, time, timezone
-from time import thread_time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from faultmaven.core.investigation.coverage_trust import (
@@ -19,7 +19,7 @@ from faultmaven.core.investigation.prompts.templates.tool_text import (
     GivenTools,
     has,
 )
-from faultmaven.infrastructure.security.secrets import engine, marks
+from faultmaven.infrastructure.security.secrets import engine
 from faultmaven.modules.case.contracts import Case
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -390,97 +390,74 @@ def _truncated_marker(
     )
 
 
-#: The thread time one paste's readings for secrets may take: some five times
-#: the slowest of 383 stored pastes (55 ms), and a short hold on the event loop.
-_CUT_READ_SECONDS = 0.25
-_LINE_START = re.compile(r"(?<=\n)")
-_WORD_START = re.compile(r"(?<=\s)")
+#: What reading one paste for secrets may be charged (``engine.steps``): above
+#: the costliest of 383 stored pastes (598,646). A count, so the same paste is
+#: cut the same way whatever the machine is doing.
+_CUT_READ_STEPS = 700_000
+#: Where each text's start ends and its end begins, by the text's digest: a turn
+#: renders an item more than once, and later turns render it again.
+_CUTS: Dict[bytes, Optional[Tuple[int, int]]] = {}
+_CUTS_KEPT = 1_000
+#: The store's own cuts of a long upload (``cut_to_budget``,
+#: ``_fallback_direct_extraction``): what stood there may have named the secrets
+#: in what is left.
+_STORE_CUT = re.compile(
+    r"^\.\.\. \[(\d+ characters of the upload cut here\] \.\.\.|Truncated \d+ chars\])$",
+    re.MULTILINE,
+)
 
 
 def _cut_to_item_cap(extract: str, raw: bool, uf, lookup: str) -> Tuple[str, str]:
     """An over-cap *extract* as shown: its start, and what follows that, the
-    marker and, for *raw* text, the extract's end (#3595).
+    marker and, for *raw* text where it may be shown, the extract's end (#3595).
 
     Raw text is what the user sent, whose last lines carry the outcome. An
     extractor's index and a page capture are ordered with what matters first,
-    so they keep their start alone, as raw text does when its end cannot be
-    shown safely.
+    so they keep their start alone.
     """
     cap = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
-    parts = _start_and_end(extract, cap) if raw else None
-    if parts is None:
+    cut = _start_and_end(extract, cap) if raw else None
+    if cut is None:
         return extract[:cap], "\n" + _truncated_marker(len(extract) - cap, uf, lookup)
-    start, end, hidden = parts
-    marker = _truncated_marker(hidden, uf, lookup, end_follows=True)
-    return start, f"\n{marker}\n{end}"
+    head, tail = cut
+    marker = _truncated_marker(tail - head, uf, lookup, end_follows=True)
+    end = extract[tail:] + ("" if extract.endswith("\n") else "\n")
+    return extract[:head], f"{marker}\n{end}[END OF EXTRACT: this item stops here.]"
 
 
-def _secret_ranges(text: str, due: float) -> Optional[List[Tuple[int, int]]]:
-    """The secrets in *text*, in order; None when it was not read whole by *due*."""
+def _start_and_end(text: str, cap: int) -> Optional[Tuple[int, int]]:
+    """:func:`_find_cut`, once for each text."""
+    key = hashlib.sha256(f"{cap}:{text}".encode("utf-8", "surrogatepass")).digest()
+    if key in _CUTS:
+        return _CUTS[key]
+    cut = _find_cut(text, cap)
+    if len(_CUTS) >= _CUTS_KEPT:
+        _CUTS.clear()
+    _CUTS[key] = cut
+    return cut
+
+
+def _find_cut(text: str, cap: int) -> Optional[Tuple[int, int]]:
+    """Where the start of *text* ends, at most two thirds of *cap* in, and where
+    its end begins, at most a third of *cap* before the last character. Both
+    are line starts. None: show the start alone.
+
+    The end is shown only when the secret finder reads the whole text and finds
+    nothing in it. The assembled prompt is redacted by the same finder, which
+    knows a secret by its start or by the structure around it, and this cut can
+    hide either. The reading only chooses the cut: it replaces no text.
+    """
+    room = cap // 3
+    head = text.rfind("\n", cap - 2 * room, cap - room) + 1
+    tail = text.find("\n", len(text) - room - 1, len(text.rstrip())) + 1
+    if not head or not tail or not text[:head].strip() or _STORE_CUT.search(text):
+        return None
     try:
-        found = engine.read(text, deadline=due, network=False)
+        found = engine.read(text, cap=_CUT_READ_STEPS, network=False)
     except Exception as exc:
         logger.warning("Reading a paste for secrets: %s", exception_log_name(exc))
         return None
-    if found.limit is not None:
-        return None
-    return [(span.start, span.end) for span in found.spans]
-
-
-def _masked(text: str, ranges: List[Tuple[int, int]], begin: int, end: int) -> str:
-    """``text[begin:end]`` with ``[REDACTED]`` for each of *ranges* in it."""
-    pieces, at = [], begin
-    for start, stop in ranges:
-        if start < end and stop > begin:
-            pieces += [text[at : max(at, start)], "[REDACTED]"]
-            at = min(stop, end)
-    return "".join(pieces) + text[at:end]
-
-
-def _start_and_end(text: str, cap: int) -> Optional[Tuple[str, str, int]]:
-    """The first two thirds of *cap* and at most its last third, from a line
-    start, with how many characters lie between them. None when the end cannot
-    be shown safely, or either part is blank.
-
-    The prompt is redacted once assembled, by finders that know a secret by its
-    start or by the structure around it, which a cut can hide. So the whole
-    text is read here. Every secret in the end is masked. In the start, one the
-    finder also knows with the rest cut away is left for the prompt's redaction,
-    whose placeholder tells equal values from different ones; what only the
-    whole text shows to be secret, as a ``kind: Secret`` below its values does,
-    is masked. That second reading is of the item as rendered: its first line
-    and its marker can break a manifest that the start alone would show whole.
-    """
-    due = thread_time() + _CUT_READ_SECONDS
-    secrets = _secret_ranges(text, due)
-    if secrets is None:
-        return None
-    room, last = cap, len(text.rstrip())
-    while room > 0:
-        head, tail = room - room // 3, len(text) - room // 3
-        begin = _LINE_START.search(text, tail, last) or _WORD_START.search(
-            text, tail, last
-        )
-        tail = begin.start() if begin else tail
-        end = _masked(text, secrets, tail, len(text))
-        unknown = [(a, min(b, head)) for a, b in secrets if a < head]
-        if unknown:
-            lead = "[Source: paste]\n"
-            marker = _truncated_marker(tail - head, None, end_follows=True)
-            known = _secret_ranges(f"{lead}{text[:head]}\n{marker}\n{end}", due)
-            if known is None:
-                return None
-            known = [(a - len(lead), b - len(lead)) for a, b in known]
-            left = marks.minus(unknown, known)
-            unknown = [(a, b) for a, b in left if text[a:b].strip()]
-        start = _masked(text, unknown, 0, head)
-        total = len(start) + len(end)
-        if total <= cap:
-            shown = start.strip() and end.strip()
-            return (start, end, tail - head) if shown else None
-        # A mask is longer than what it covers: show less text, in few steps.
-        room = min(room * cap // total, room * 98 // 100)
-    return None
+    return None if found.spans or found.limit else (head, tail)
 
 
 def _file_observed_attr(uf) -> str:

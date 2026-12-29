@@ -169,12 +169,11 @@ def test_the_fixture_has_3031s_shape():
     assert _PASTE.index(_HIDDEN_KEY) > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
 
 
-_END = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 3
-#: A paste shows its start and, from a line start, its end (#3595).
-_CUT = (
-    _PASTE.index("\n", len(_PASTE) - _END - 1)
-    + 1
-    - (EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM - _END)
+_ROOM = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 3
+#: What lies between a paste's shown start and its shown end, both cut at line
+#: ends (#3595).
+_CUT = _PASTE.index("\n", len(_PASTE) - _ROOM - 1) - _PASTE.rindex(
+    "\n", 0, EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM - _ROOM
 )
 _FOLLOWS = "The last part of the extract follows."
 _ORPHAN = "file_id above for specific lookups"

@@ -3,15 +3,13 @@
 The prompt kept the first 4,000 characters of a paste. In command output the
 last lines carry the outcome, so the model was not shown the answer the user
 had pasted and said there was none. The cap stays (#2401). Raw text now gives
-its last third to the end, from a line start; an extractor's index and a page
-capture, whose start holds what matters most, render as before.
+its last third to the end, both cut at line ends; an extractor's index and a
+page capture, whose start holds what matters most, render as before.
 
-The end can open inside a secret, or below the heading that names one, where
-the redaction of the assembled prompt cannot know it. So the whole text is read
-for secrets before the cut. Each one in the end is masked; in the start, each
-one the prompt's redaction would miss there. The others keep the placeholder
-that redaction gives. A reading that fails or stops early leaves the start-only
-cut.
+A cut can hide what marks a secret as one, and the prompt is redacted only once
+it is assembled. So the end is shown only when the secret finder reads the
+whole text and finds nothing in it. Any other text renders as before, byte for
+byte: ``_MAIN`` holds what the code before the change rendered.
 """
 
 from __future__ import annotations
@@ -22,11 +20,8 @@ import json
 import random
 import re
 import string
-from types import SimpleNamespace
 
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 
 from faultmaven.core.investigation.prompts.context_builder import evidence as module
 from faultmaven.core.investigation.prompts.context_builder.budget import (
@@ -36,7 +31,6 @@ from faultmaven.core.investigation.prompts.fence import PromptFence
 from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
-from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secrets.engine import Reading
 from faultmaven.modules.case.contracts import (
     Evidence,
@@ -44,30 +38,50 @@ from faultmaven.modules.case.contracts import (
     EvidenceSourceType,
     UploadedFile,
 )
+from faultmaven.modules.preprocessing.extractors.utils import (
+    MAX_STORED_EXTRACT_CHARS,
+    cut_to_budget,
+)
+from faultmaven.modules.preprocessing.preprocessing_service import PreprocessingService
 from tests.case_builders import investigating_case
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 
 pytestmark = pytest.mark.unit
 
 _FILE_ID = "file_3595aaaaaaaa"
-_END = CAP // 3
-_START = CAP - _END
+_ROOM = CAP // 3
 _FOLLOWS = "The last part of the extract follows."
-#: A cut item: its start, the marker's count, and its end when it shows one.
+_STOPS = "[END OF EXTRACT: this item stops here.]"
+#: A cut item that shows its end: its start, the marker's count, its end.
 _CUT = re.compile(
-    r"\[Source: [^\n]*\]\n(?P<start>.*)\n\[TRUNCATED: (?P<hidden>[\d,]+) more "
-    r"characters not shown\.[^\]]*\](?:\n(?P<end>.*?))?\s*</file_extract",
+    r"\[Source: [^\n]*\]\n(?P<start>.*)\[TRUNCATED: (?P<hidden>[\d,]+) more "
+    r"characters not shown\.[^\]]* " + re.escape(_FOLLOWS) + r"\]\n(?P<end>.*)"
+    r"" + re.escape(_STOPS),
     re.DOTALL,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_cut_is_remembered():
+    module._CUTS.clear()
+    yield
+    module._CUTS.clear()
 
 
 def _lines(n: int, word: str = "probe") -> str:
     return "".join(f"{word} {i:04d}: connection refused, retry\n" for i in range(n))
 
 
+def _token(n: int, seed: int = 3595) -> str:
+    return "".join(
+        random.Random(seed).choices(string.ascii_letters + string.digits, k=n)
+    )
+
+
 #: A probe repeated past the cap, then the request that worked and its answer.
+#: The address in it is not a secret: the prompt's redaction replaces it.
 _ANSWER = '{"status":"recovered","checks":{"database":"ok","queue":"ok"}}'
-_PASTE = _lines(130) + "$ curl -s http://localhost:9999/ready\n" + _ANSWER
+_PASTE = _lines(130) + "$ curl -s http://10.20.30.40:9999/ready\n" + _ANSWER
 
 
 def _case(text: str, *, turn: int = 10, cited: bool = False, source="text_paste"):
@@ -132,36 +146,34 @@ def _block(text: str, place: str, **kwargs) -> str:
     )
 
 
-def _prompt(text: str, place: str) -> str:
-    return get_prompt_for_case(
-        _case(text, **_PLACES[place]), "is it back?", given_tools=DEFAULT_GIVEN
-    )
-
-
-def _shown(text: str, place: str = "arrival") -> tuple[str, int, str | None]:
+def _shown(text: str, place: str = "arrival") -> tuple[str, int, str]:
     cut = _CUT.search(_block(text, place))
-    assert cut, "the item was not cut"
+    assert cut, "the end is not shown"
     return cut["start"], int(cut["hidden"].replace(",", "")), cut["end"]
 
 
 @_places
 def test_the_answer_at_the_end_of_a_paste_is_in_the_prompt(place):
-    prompt = _prompt(_PASTE, place)
-
-    assert _ANSWER in prompt
-    assert prompt.index("probe 0000") < prompt.index(_FOLLOWS) < prompt.index(_ANSWER)
+    prompt = get_prompt_for_case(
+        _case(_PASTE, **_PLACES[place]), "is it back?", given_tools=DEFAULT_GIVEN
+    )
+    order = [prompt.index(s) for s in ("probe 0000", _FOLLOWS, _ANSWER, _STOPS)]
+    assert order == sorted(order)
 
 
 @_places
 @pytest.mark.parametrize("length", [CAP + 1, CAP + 40, CAP * 2, 50_000])
-def test_what_is_shown_and_the_count_make_the_whole(length, place):
-    text = _lines(length // 30)[: length - 1] + "."
+@pytest.mark.parametrize("last", [".", "\n"], ids=["open", "closed"])
+def test_what_is_shown_is_whole_lines_within_the_cap(length, last, place):
+    text = _lines(length // 30)[: length - 1] + last
 
     start, hidden, end = _shown(text, place)
 
-    assert start == text[:_START]
-    assert end and text.endswith(end) and len(end) <= _END
-    assert len(start) + hidden + len(end) == len(text)
+    assert text.startswith(start) and start.endswith("\n")
+    shown_end = end if last == "\n" else end[:-1]
+    assert text.endswith(shown_end) and text[-len(shown_end) - 1] == "\n"
+    assert len(start) <= CAP - _ROOM and len(shown_end) <= _ROOM
+    assert len(start) + hidden + len(shown_end) == len(text)
 
 
 @_places
@@ -171,38 +183,13 @@ def test_an_item_at_the_cap_is_whole(place):
     assert text in block and "[TRUNCATED" not in block
 
 
-def _with_tail(tail: str) -> str:
-    return _lines(200) + tail
+def test_a_line_that_the_window_opens_inside_is_left_out():
+    """`healthy`, cut from `unhealthy`, would say the opposite."""
+    _, _, end = _shown(_lines(200) + "queue unhealthy\n" + "k" * (_ROOM - 9) + "\n")
+    assert end == "k" * (_ROOM - 9) + "\n"
 
 
-@pytest.mark.parametrize(
-    "text, end",
-    [
-        # The window opens inside `unhealthy`: its line is left out.
-        (
-            _with_tail("queue unhealthy\n" + "k" * (_END - 9) + "\n"),
-            "k" * (_END - 9),
-        ),
-        # It opens at a line start: the whole window.
-        (_with_tail("\n" + "m" * _END), "m" * _END),
-        # No line starts in it: from the first word, a final newline or not.
-        (_with_tail("z" * 900 + " " + "word " * 250 + "end"), None),
-        (_with_tail("z" * 900 + " " + "word " * 250 + "end\n\n"), None),
-        # Nor a word: the window itself.
-        ("q" * 9_000, "q" * _END),
-    ],
-    ids=["mid_line", "line_start", "words", "words_then_blank", "one_word"],
-)
-def test_where_the_end_begins(text, end):
-    _, hidden, shown = _shown(text)
-    if end is None:
-        end = ("word " * 250 + "end").strip()
-    assert shown == end
-    # What the count leaves out, the block's own last blanks aside.
-    assert hidden == len(text.rstrip()) - _START - len(end)
-
-
-# --- An extractor's index, a page capture, and an unread paste --------------
+# --- What renders as before -------------------------------------------------
 
 _INDEX = json.dumps(
     {
@@ -216,41 +203,142 @@ _CAPTURE = "[captured_at: 2026-03-15T19:50:00Z]\n# Overview\n" + "".join(
     f"\n## Row {i}\n\n{'queue' if i == 7 else 'panel'} {_lines(18, 'value')}"
     for i in range(9)
 )
-#: The first 48 bits of the sha256 of ``_block`` as d8ad5f0da rendered it, run on
-#: this file's inputs.
+
+
+def _key() -> str:
+    """Shaped as a private key; made here, and no key of anything's."""
+    body = base64.b64encode(random.Random(3595).randbytes(2_300)).decode()
+    rows = "".join(f"{body[i:i + 64]}\n" for i in range(0, len(body), 64))
+    return "-----{} PRIVATE KEY-----\n{}-----{} PRIVATE KEY-----\n".format(
+        "BEGIN", rows, "END"
+    )
+
+
+#: Only `kind: Secret`, at the end, says that these values are secrets.
+_ENTRIES = {
+    f"item{i:03d}": base64.b64encode(f"words {i} {_token(9, i)}".encode()).decode()
+    for i in range(150)
+}
+_MANIFEST = {"apiVersion": "v1", "data": _ENTRIES, "kind": "Secret"}
+_MANIFEST_YAML = (
+    "apiVersion: v1\ndata:\n"
+    + "".join(f"  {k}: {v}\n" for k, v in _ENTRIES.items())
+    + "kind: Secret\n"
+)
+_PASSWORD = f"DB_PASSWORD={_token(16)}\n"
+#: Raw text the finder finds something in, wherever it stands.
+_WITH_A_SECRET = {
+    "at_the_start": _PASSWORD + _PASTE,
+    "in_the_middle": _lines(100) + _PASSWORD + _lines(100),
+    "at_the_end": _PASTE + "\n" + _PASSWORD,
+    "key_over_both_cuts": _lines(60) + _key() + _lines(20),
+    "key_over_the_end": _lines(130) + _key() + "$ echo done\ndone\n",
+    "manifest_json": json.dumps(_MANIFEST, indent=1),
+    "manifest_yaml": _MANIFEST_YAML,
+    "manifest_among_lines": _lines(20) + "---\n" + _MANIFEST_YAML + "---\n",
+}
+#: Text the store cut: the end of what is left may be a middle, and what named
+#: its secrets may be gone.
+_LONG = _lines(2_000)
+_CUT_BY_THE_STORE = {
+    "store_kept_both_ends": cut_to_budget(_LONG, MAX_STORED_EXTRACT_CHARS),
+    "store_kept_the_start": PreprocessingService._fallback_direct_extraction(
+        None, _LONG
+    ),
+}
+#: Text with no line end where a cut could fall, or a blank start.
+_NO_EDGE = {
+    "one_line": "word " * 2_000,
+    "no_line_end_at_the_start": "word " * 700 + "\n" + _lines(100),
+    "no_line_end_at_the_end": _lines(100) + "word " * 700 + "\n\n",
+    "blank_start": "\n" * (CAP - _ROOM) + _lines(100),
+}
+#: More to read than the bound allows, and nothing in it.
+_COSTLY = "step: one, two: three\n" * 4_000
+_RAW = {
+    "paste": _PASTE,
+    "costly": _COSTLY,
+    **_WITH_A_SECRET,
+    **_CUT_BY_THE_STORE,
+    **_NO_EDGE,
+}
+#: The first 48 bits of the sha256 of ``_block``, in ``sorted(_PLACES)`` order,
+#: as d8ad5f0da rendered it when run on this file's inputs.
 _MAIN = {
-    "index": {
-        "arrival": 0x2975A35C83E5,
-        "earlier_upload": 0x9CDC193446AF,
-        "recorded_evidence": 0x88C638CCAF62,
-    },
-    "capture": {
-        "arrival": 0x28C4F86C46D3,
-        "earlier_upload": 0x280A87F4050E,
-        "recorded_evidence": 0x8260CA608AFF,
-    },
-    "paste": {
-        "arrival": 0x89750E182242,
-        "earlier_upload": 0x800A65ED5965,
-        "recorded_evidence": 0x9BA5A727FFEA,
-    },
+    "index": (0x3D7DC4779E4B, 0x5F81285B93FD, 0xB5070C697E36),
+    "capture": (0x28C4F86C46D3, 0x280A87F4050E, 0x8260CA608AFF),
+    "paste": (0xFF6C14D98BF4, 0x165C2FAD5840, 0x36B8FACA7D18),
+    "costly": (0xECA711B7C6D2, 0x3B40961A04A3, 0xFB57DCDD1B53),
+    "at_the_start": (0x30420F60B9DF, 0x8CEEDB90F361, 0xFA23843FCCD2),
+    "in_the_middle": (0x3113381456CD, 0x598F0EDB47EF, 0xD01C364E0187),
+    "at_the_end": (0x102E3FB97C69, 0x1B7D66DDDBF9, 0x65DD62CEA6D9),
+    "key_over_both_cuts": (0xCD83B1A34716, 0xB9A49A429DDB, 0x13CFB08FAE44),
+    "key_over_the_end": (0x3340C26D144D, 0xEAEF62B876AD, 0x968005EDC721),
+    "manifest_json": (0x753D5C308CDF, 0xB458AAEF77FD, 0x10A4B3B65E66),
+    "manifest_yaml": (0xBAED95F5EC9A, 0xFB9DAD45855D, 0x1B6512583FDE),
+    "manifest_among_lines": (0xC52077B0B8B9, 0xF0C4EC79C0E2, 0x0FF381D91CC7),
+    "store_kept_both_ends": (0x2A09CE77B872, 0x50BE4C1EC881, 0xDC51D23F78CD),
+    "store_kept_the_start": (0x2FB898F31438, 0x840CB722AF9C, 0x142263AA6448),
+    "one_line": (0xAD86F85A9CC5, 0x97A010B88811, 0x08BEC33CAEE4),
+    "no_line_end_at_the_start": (0x30A2FE7A24A5, 0xC33135811358, 0xC22EDA74F613),
+    "no_line_end_at_the_end": (0xA03C4A09180B, 0x231F6F6C9B92, 0x3DD7FB2F1D26),
+    "blank_start": (0x0E9E2450C08E, 0x4E54EF2F0A1E, 0x12D72429DEC9),
 }
 
 
-def _is_mains(name: str, place: str, block: str) -> bool:
-    digest = hashlib.sha256(block.encode()).digest()
-    return int.from_bytes(digest[:6], "big") == _MAIN[name][place]
+def _is_mains(name: str, place: str, text: str, **kwargs) -> bool:
+    digest = hashlib.sha256(_block(text, place, **kwargs).encode()).digest()
+    mains = _MAIN[name][sorted(_PLACES).index(place)]
+    return int.from_bytes(digest[:6], "big") == mains
+
+
+def _finds_nothing(*args, **kwargs):
+    return Reading([], None)
 
 
 @_places
 def test_an_extractors_index_renders_as_before(place):
-    assert _is_mains("index", place, _block(_INDEX, place))
+    assert _is_mains("index", place, _INDEX)
 
 
 @_places
 def test_a_page_capture_renders_as_before(place):
-    block = _block(_CAPTURE, place, source="page_capture")
-    assert _is_mains("capture", place, block)
+    assert _is_mains("capture", place, _CAPTURE, source="page_capture")
+
+
+@_places
+@pytest.mark.parametrize("name", sorted(_WITH_A_SECRET))
+def test_a_paste_with_a_secret_renders_as_before(name, place, monkeypatch):
+    text = _RAW[name]
+    assert _is_mains(name, place, text)
+    # The finder alone decides it.
+    module._CUTS.clear()
+    monkeypatch.setattr(module.engine, "read", _finds_nothing)
+    assert _FOLLOWS in _block(text, place)
+
+
+@pytest.mark.parametrize("name", ["manifest_json", "manifest_yaml"])
+def test_the_cuts_would_fall_inside_the_manifest(name, monkeypatch):
+    monkeypatch.setattr(module.engine, "read", _finds_nothing)
+    start, _, end = _shown(_RAW[name])
+    assert "item000" in start and "Secret" not in start
+    assert "item149" in end and "Secret" in end
+
+
+@_places
+@pytest.mark.parametrize("name", sorted(_CUT_BY_THE_STORE))
+def test_a_paste_the_store_cut_renders_as_before(name, place, monkeypatch):
+    text = _RAW[name]
+    assert _is_mains(name, place, text)
+    module._CUTS.clear()
+    monkeypatch.setattr(module, "_STORE_CUT", re.compile("(?!)"))
+    assert _FOLLOWS in _block(text, place)
+
+
+@_places
+@pytest.mark.parametrize("name", sorted(_NO_EDGE))
+def test_a_paste_with_no_line_end_to_cut_at_renders_as_before(name, place):
+    assert _is_mains(name, place, _RAW[name])
 
 
 def _raises(*args, **kwargs):
@@ -260,176 +348,32 @@ def _raises(*args, **kwargs):
 @_places
 @pytest.mark.parametrize(
     "read",
-    [
-        _raises,
-        lambda *a, **k: Reading([], "deadline"),
-        lambda *a, **k: Reading([], "cap"),
-    ],
-    ids=["raises", "deadline", "cap"],
+    [_raises, lambda *a, **k: Reading([], "cap")],
+    ids=["raises", "limit"],
 )
 def test_a_paste_that_was_not_read_whole_renders_as_before(read, place, monkeypatch):
     monkeypatch.setattr(module.engine, "read", read)
-    assert _is_mains("paste", place, _block(_PASTE, place))
-
-
-def test_the_real_deadline_leaves_the_start_only_cut(monkeypatch):
-    monkeypatch.setattr(module, "_CUT_READ_SECONDS", -1.0)
-    assert _is_mains("paste", "arrival", _block(_PASTE, "arrival"))
+    assert _is_mains("paste", place, _PASTE)
 
 
 @_places
-def test_an_items_whole_text_is_read_once(place, monkeypatch):
-    texts = []
-    read = module.engine.read
+def test_a_paste_over_the_step_bound_renders_as_before(place, monkeypatch):
+    assert module.engine.steps(_COSTLY) > module._CUT_READ_STEPS
+    assert _is_mains("costly", place, _COSTLY)
+    module._CUTS.clear()
+    monkeypatch.setattr(module, "_CUT_READ_STEPS", module.engine.CAP)
+    assert _FOLLOWS in _block(_COSTLY, place)
+
+
+def test_a_paste_is_read_once_over_its_renders(monkeypatch):
+    texts, read = [], module.engine.read
 
     def counted(text, **kwargs):
         texts.append(text)
         return read(text, **kwargs)
 
     monkeypatch.setattr(module.engine, "read", counted)
-    text = "DB_PASSWORD=" + _token(16) + "\n" + _PASTE
-    _block(text, place)
-    # The second reading is of the start as shown, for the password in it.
-    assert len(texts) == 2 and texts.count(text) == 1
-
-
-def test_a_second_reading_that_stops_leaves_the_start_only_cut(monkeypatch):
-    text = "DB_PASSWORD=" + _token(16) + "\n" + _PASTE
-    read = module.engine.read
-    monkeypatch.setattr(module.engine, "read", _raises)
-    before = _block(text, "arrival")
-    monkeypatch.setattr(
-        module.engine,
-        "read",
-        lambda t, **k: read(t, **k) if t == text else Reading([], "deadline"),
-    )
-    assert _block(text, "arrival") == before
-
-
-# --- Secrets, through the redaction of the assembled prompt -----------------
-
-
-def _token(n: int, seed: int = 3595) -> str:
-    return "".join(
-        random.Random(seed).choices(string.ascii_letters + string.digits, k=n)
-    )
-
-
-def _private_key() -> tuple[str, list[str]]:
-    """A key whose start is hidden and whose last lines are in the end."""
-    pem = (
-        rsa.generate_private_key(public_exponent=65537, key_size=4096)
-        .private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-        .decode()
-    )
-    return _lines(100) + pem + "$ echo done\ndone", pem.splitlines()[1:-1]
-
-
-def _environment_value() -> tuple[str, list[str]]:
-    """One line: the end opens inside the value."""
-    value = _token(_END + 600)
-    return _lines(100) + "API_TOKEN=" + value, [value]
-
-
-def _entry(i: int) -> str:
-    return base64.b64encode(f"plain words {i} {_token(9, i)}".encode()).decode()
-
-
-def _secret_heading_hidden() -> tuple[str, list[str]]:
-    """Values only `kind: Secret` makes secret, and it is not shown."""
-    values = [_entry(i) for i in range(60)]
-    data = "".join(f"  item{i:02d}: {v}\n" for i, v in enumerate(values))
-    head = "apiVersion: v1\nkind: Secret\nmetadata:\n  name: settings\ndata:\n"
-    return _lines(100) + "---\n" + head + data, values
-
-
-def _secret_heading_after_the_start() -> tuple[str, list[str]]:
-    """The kind stands after its values, past the start the end leaves room
-    for and within the 4,000 characters shown before."""
-    values = [_entry(i) for i in range(5)]
-    doc = {
-        "apiVersion": "v1",
-        "data": {f"item{i}": v for i, v in enumerate(values)},
-        "metadata": {"annotations": {f"note{i:02d}": "words " * 8 for i in range(40)}},
-        "kind": "Secret",
-        "type": "Opaque",
-        "more": ["words " * 8 for _ in range(40)],
-    }
-    text = json.dumps(doc, indent=1)
-    assert _START < text.index('"kind"') < CAP
-    return text, values
-
-
-def _manifest_over_the_start() -> tuple[str, list[str]]:
-    """The start alone is a manifest that names its values. In the prompt the
-    item's first line and its marker break it, so they are masked."""
-    values = [_entry(i) for i in range(110)]
-    data = "".join(f"  item{i:03d}: {v}\n" for i, v in enumerate(values))
-    return "apiVersion: v1\nkind: Secret\ndata:\n" + data, values
-
-
-@_places
-@pytest.mark.parametrize(
-    "build",
-    [
-        _private_key,
-        _environment_value,
-        _secret_heading_hidden,
-        _secret_heading_after_the_start,
-        _manifest_over_the_start,
-    ],
-)
-def test_no_part_of_a_secret_is_in_the_redacted_prompt(build, place):
-    text, secrets = build()
-    prompt = _prompt(text, place)
-    assert _FOLLOWS in prompt
-
-    redacted = DataSanitizer().sanitize(prompt)
-
-    pieces = {s[i : i + 12] for s in secrets for i in range(len(s) - 11)}
-    assert [p for p in pieces if p in redacted] == []
-    assert "[REDACTED]" in redacted
-
-
-@_places
-def test_a_password_in_the_start_keeps_its_placeholder(place, monkeypatch):
-    """Equal values read as equal and different ones as different, by the
-    placeholders the start-only cut gives, and each can be restored."""
-    same, other = _token(16, 1), _token(16, 2)
-    text = (
-        f"DB_PASSWORD={same}\nREPLICA_PASSWORD={same}\nOTHER_PASSWORD={other}\n"
-        + _PASTE
-    )
-
-    def redacted() -> tuple[list[str], dict]:
-        registry: dict = {}
-        prompt = DataSanitizer().sanitize_text_with_registry(
-            _prompt(text, place), registry
-        )
-        return re.findall(r"^\w+_PASSWORD=(.*)$", prompt, re.MULTILINE), registry
-
-    shown, registry = redacted()
-    # The prompt's own redaction reads on: only the cut's reading fails.
-    monkeypatch.setattr(module, "engine", SimpleNamespace(read=_raises))
-    before, _ = redacted()
-
-    assert shown == before
-    first, replica, different = shown
-    assert first == replica != different
-    assert registry["PASSWORD"] == {same: first, other: different}
-
-
-def test_masks_do_not_take_an_item_past_the_cap():
-    """A mask is longer than a short password: less text is shown instead."""
-    text = "".join(f"password={_token(6, i)}\n" for i in range(900))
-
-    start, hidden, end = _shown(text)
-
-    assert "[REDACTED]" not in start and "[REDACTED]" in end
-    assert CAP * 0.9 < len(start) + len(end) <= CAP
-    kept = start.count("\n") + end.count("\n") + 1  # whole lines, 16 characters each
-    assert abs(len(text) - kept * 16 - hidden) <= 32
+    for text in (_PASTE, _RAW["at_the_start"]):
+        for place in _PLACES:
+            _block(text, place)
+    assert texts == [_PASTE, _RAW["at_the_start"]]

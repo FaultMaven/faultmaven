@@ -194,18 +194,19 @@ The budget is derived from the active model, not a fixed character count.
   (`_cut_to_item_cap`, `context_builder/evidence.py`, #3595): an extractor's
   index and a page capture keep their start, because the extractor or the
   relevance rerank put what matters first. Raw text, such as pasted command
-  output, keeps its first two thirds and its end, at most the last third of the
-  cap from a line start, because its last lines carry the outcome. A cut can
-  hide what marks a secret as one, and the prompt is redacted only once it is
-  assembled, so the whole text is read for secrets first. Each one in the end is
-  masked. In the start, one that is still recognised once the item is cut and
-  rendered keeps the prompt redaction's placeholder, which tells equal values
-  from different ones; any other is masked. If a reading fails or meets its
-  limit, only the start is shown. What accompanies the cut is the unseen-text
-  rule (`unseen_text_rule`, `templates/blocks.py`, #2401), rendered in
-  `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model describes only the part
-  of an item it was shown and never states what the rest contains. The fallback
-  prompt's upload stub carries only the cut marker.
+  output, keeps its start (at most two thirds of the cap) and its end (at most
+  the last third), both cut at line ends, because its last lines carry the
+  outcome; a line after it says that the item stops there. A cut can hide what
+  marks a secret as one, and the prompt is redacted only once it is assembled,
+  so the end is shown only when the secret finder reads the whole text and finds
+  nothing in it. That check only chooses the cut: it replaces no text. Raw text
+  keeps its start alone when the finder finds something, fails, or would pass
+  its limit or a fixed count of steps, when no line ends where a cut could fall,
+  and when the store had already cut the text. What accompanies the cut is the
+  unseen-text rule (`unseen_text_rule`, `templates/blocks.py`, #2401), rendered
+  in `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model describes only the
+  part of an item it was shown and never states what the rest contains. The
+  fallback prompt's upload stub carries only the cut marker.
 - Defaults (see `InvestigationContextSettings`): a Gemini-class 15K-token prompt
   budget yields ~9K tokens (~36K chars) for evidence — more than double the old
   flat 16K-char cap — while a 6K-token Cohere/Fireworks budget yields a
