@@ -41,6 +41,7 @@ from faultmaven.core.investigation.prompts.templates.assembly import (
 )
 from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
 from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.infrastructure.security import redaction
 from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secrets.engine import Reading
 from faultmaven.infrastructure.security.secrets.structure import YAML_LINE
@@ -459,15 +460,86 @@ def _recorded(monkeypatch, name: str) -> list:
     return calls
 
 
-async def test_the_reading_is_done_on_a_redaction_thread(monkeypatch):
+async def test_the_reading_is_done_on_a_long_text_thread(monkeypatch):
+    """A paste is short enough for the others, and a short text's redaction
+    would wait there for the slot behind it."""
+    assert len(_PASTE) < redaction._SHORT_CHARS
     steps, reads = _recorded(monkeypatch, "steps"), _recorded(monkeypatch, "read")
 
     await module.prepare_paste_ends(_case(_PASTE))
 
     calls = steps + reads
     assert steps and reads
-    assert all(thread.name.startswith("redaction") for _, thread in calls)
-    assert threading.current_thread() not in [thread for _, thread in calls]
+    assert all(thread.name.startswith("redaction-long") for _, thread in calls)
+
+
+async def test_two_turns_never_read_at_once(monkeypatch):
+    """The first reads until the second has asked for the slot, and then fails:
+    the slot is free for the second all the same."""
+    inside, seen, asked = [], [], threading.Semaphore(0)
+    slot, find = module._CUT_READ_SLOT, module._find_cuts
+    acquire = slot.acquire
+
+    def asks(size, timeout):
+        asked.release()
+        return acquire(size, timeout)
+
+    def finds(texts, cap):
+        inside.append(texts)
+        first = not seen
+        free = acquire(1, 0)
+        seen.append((len(inside), free))
+        if free:
+            slot.release()
+        try:
+            if first:
+                # Its own request, and the second's.
+                assert asked.acquire(timeout=30) and asked.acquire(timeout=30)
+                _raises()
+            return find(texts, cap)
+        finally:
+            inside.remove(texts)
+
+    monkeypatch.setattr(slot, "acquire", asks)
+    monkeypatch.setattr(module, "_find_cuts", finds)
+    monkeypatch.setattr(module, "_CUT_READ_WAIT", 30)
+    cases = [_case(text) for text in _pastes(2)]
+
+    await asyncio.gather(*map(module.prepare_paste_ends, cases))
+
+    assert seen == [(1, False), (1, False)]
+    assert sum(_FOLLOWS in _render(case) for case in cases) == 1
+
+
+def test_a_turn_that_does_not_get_the_slot_leaves_its_pastes_unread(monkeypatch):
+    monkeypatch.setattr(module, "_CUT_READ_WAIT", 0)
+    case = _case(_PASTE)
+    assert module._CUT_READ_SLOT.acquire(1, 0)
+    try:
+        assert _is_mains_block("paste", "arrival", _render(_prepare(case)))
+        assert module._CUTS == {}
+    finally:
+        module._CUT_READ_SLOT.release()
+    assert _FOLLOWS in _render(_prepare(case))
+
+
+@pytest.mark.parametrize(
+    ("text", "source"),
+    [(_INDEX, "text_paste"), (_CAPTURE, "page_capture")],
+    ids=["index", "capture"],
+)
+def test_text_that_is_not_raw_is_not_read(text, source, monkeypatch):
+    asked = _recorded(monkeypatch, "steps")
+    _prepare(_case(text, source=source))
+    assert len(text) > CAP and asked == [] and module._CUTS == {}
+
+
+def test_a_text_over_its_own_limit_is_remembered(monkeypatch):
+    asked = _recorded(monkeypatch, "steps")
+    for _ in range(2):
+        _prepare(_case(_COSTLY))
+    assert [text for text, _ in asked] == [_COSTLY]
+    assert module._CUTS == {module._digest(_COSTLY): None}
 
 
 def test_a_text_is_read_once_over_turns_and_places(monkeypatch):

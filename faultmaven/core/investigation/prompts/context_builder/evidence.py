@@ -20,7 +20,7 @@ from faultmaven.core.investigation.prompts.templates.tool_text import (
     has,
 )
 from faultmaven.infrastructure.security.redaction import in_redaction_pool
-from faultmaven.infrastructure.security.secrets import engine
+from faultmaven.infrastructure.security.secrets import engine, reading
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.modules.case.contracts import Case
 from faultmaven.utils.exception_name import exception_log_name
@@ -398,6 +398,10 @@ def _truncated_marker(
 _CUT_READ_STEPS = 700_000
 #: What the pastes read in one turn may be charged together, each counted once.
 _TURN_READ_STEPS = 3_000_000
+#: One turn's reading at a time. Not redaction's own slot: that serves the
+#: shortest first, so this reading would go ahead of a prompt's redaction.
+_CUT_READ_SLOT = reading.Slot()
+_CUT_READ_WAIT = 0.25  # seconds
 #: Where each read paste's start ends and its end begins, by the text's digest;
 #: None: its end is not shown. Written by :func:`prepare_paste_ends` alone.
 _CUTS: Dict[bytes, Optional[Tuple[int, int]]] = {}
@@ -437,9 +441,10 @@ async def prepare_paste_ends(case: Case) -> None:
     """Find which of *case*'s over-cap pastes may show their end, for the
     prompts built after this. Assembly only looks the answers up: reading for
     secrets is too slow for the event loop, so it is done here, on a redaction
-    thread, once for each text, this turn's and the newest first. A paste with
-    no answer keeps its start alone, and a failure never fails the turn. A
-    terminal turn does not call this: its prompt renders no evidence.
+    thread, for one turn at a time, its own and the newest first. A paste with no
+    answer, as when another turn's reading keeps the slot, keeps its start alone,
+    and a failure never fails the turn. A terminal turn does not call this: its
+    prompt renders no evidence.
     """
     try:
         cap, texts = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM, {}
@@ -451,13 +456,21 @@ async def prepare_paste_ends(case: Case) -> None:
         texts = {key: text for key, text in texts.items() if key not in _CUTS}
         if not texts:
             return
-        _CUTS.update(
-            await in_redaction_pool(_find_cuts, texts, cap, reads=[*texts.values()])
-        )
+        _CUTS.update(await in_redaction_pool(_find_cuts_alone, texts, cap))
         while len(_CUTS) > _CUTS_KEPT:
             del _CUTS[next(iter(_CUTS))]
     except Exception as exc:
         logger.warning("Reading pastes for secrets: %s", exception_log_name(exc))
+
+
+def _find_cuts_alone(texts: Dict[bytes, str], cap: int) -> dict:
+    """:func:`_find_cuts` while no other turn's runs; no answer if one stays."""
+    if not _CUT_READ_SLOT.acquire(sum(map(len, texts.values())), _CUT_READ_WAIT):
+        return {}
+    try:
+        return _find_cuts(texts, cap)
+    finally:
+        _CUT_READ_SLOT.release()
 
 
 def _find_cuts(

@@ -204,15 +204,15 @@ The budget is derived from the active model, not a fixed character count.
   both with and without network addresses (an address alone is none). That
   check only chooses the cut: it replaces no text. Assembly never runs it:
   `prepare_paste_ends` does, before the turn's first prompt build
-  (`turn_generation.py`), on a redaction thread, once for each text, this turn's
+  (`turn_generation.py`), on a redaction thread, for one turn at a time, its own
   and the newest first, within a fixed count of steps a turn, and assembly looks
   the answers up. A terminal turn's prompt renders no evidence and prepares
   nothing. Raw text keeps its start alone when it has no answer yet (the turn's
-  steps ran out, so a later turn reads it, or the reading failed), when the
-  finder finds a credential, fails, or would pass its limit or a text's own
-  count of steps, when no line ends where a cut could fall, and when the store
-  had already cut the text. What accompanies the cut is the
-  unseen-text rule (`unseen_text_rule`, `templates/blocks.py`, #2401), rendered
+  steps ran out, or another turn's reading kept the slot for 0.25 s, so a later
+  turn reads it, or the reading failed), when the finder finds a credential,
+  fails, or would pass its limit or a text's own count of steps, when no line
+  ends where a cut could fall, and when the store had already cut the text. What
+  accompanies the cut is the unseen-text rule (`unseen_text_rule`, `templates/blocks.py`, #2401), rendered
   in `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model describes only the
   part of an item it was shown and never states what the rest contains. The
   fallback prompt's upload stub carries only the cut marker.
