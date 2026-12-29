@@ -62,7 +62,6 @@ from faultmaven.modules.knowledge.domain.services import kb_reset
 from faultmaven.modules.knowledge.domain.services.conversion_service import (
     draft_retirement,
     runbook_scan,
-    service,
 )
 from faultmaven.modules.knowledge.domain.services.conversion_service.job_persistence import (
     _persist_job,
@@ -777,23 +776,24 @@ async def test_a_reset_of_every_draft_waits_for_a_draft_delete(own_pg, monkeypat
         own_pg, *_job("conv_2369", kind="case", key=CASE_KEY), _draft("d", "conv_2369")
     )
     holds, go_on = asyncio.Event(), asyncio.Event()
-    release, backend = service.release_live_case_key_if_drained, []
+    read, backend = ConversionService._owned_draft, []
 
-    async def paused(session, *args):
-        with session.no_autoflush:  # the draft is not written yet
+    async def paused(session, *args, lock=False):
+        found = await read(session, *args, lock=lock)
+        if lock:  # the draft is not written yet
             pid = await session.execute(text("SELECT pg_backend_pid()"))
-        backend.append(pid.scalar())
-        holds.set()
-        await go_on.wait()
-        return await release(session, *args)
+            backend.append(pid.scalar())
+            holds.set()
+            await go_on.wait()
+        return found
 
-    monkeypatch.setattr(service, "release_live_case_key_if_drained", paused)
     conversions = ConversionService(
         sanitizer=regex_only_sanitizer(),
         llm_router=AsyncMock(),
         db_session_factory=own_pg,
         trace_eraser=None,
     )
+    monkeypatch.setattr(conversions, "_owned_draft", paused)
 
     async def waits():
         blocked = text(
