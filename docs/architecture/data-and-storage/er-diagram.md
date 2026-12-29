@@ -1,6 +1,6 @@
 # FaultMaven Database ER Diagram
 
-> **Auto-generated** from SQLAlchemy models on 2026-12-27 08:15 UTC.
+> **Auto-generated** from SQLAlchemy models on 2026-12-29 11:08 UTC.
 > Do not edit manually — run `python scripts/generate_er_diagram.py --update` to regenerate.
 > Render with any Mermaid-compatible viewer (GitHub, VS Code, Mermaid Live Editor).
 
@@ -22,7 +22,7 @@
 | `conversion_drafts` | 23 | `id` | conversion_jobs, enterprises, knowledge_items, organizations, users |
 | `conversion_jobs` | 15 | `id` | cases, enterprises, organizations, uploaded_files, users |
 | `deletion_records` | 8 | `record_id` | — |
-| `enterprises` | 12 | `enterprise_id` | — |
+| `enterprises` | 13 | `enterprise_id` | — |
 | `evidence` | 25 | `evidence_id` | cases, enterprises, organizations, uploaded_files |
 | `evidence_need_fulfillment` | 6 | `need_id, evidence_id` | enterprises, evidence, evidence_needs, organizations |
 | `evidence_needs` | 17 | `need_id` | cases, enterprises, organizations |
@@ -254,6 +254,7 @@ erDiagram
         DATETIME updated_at
         DATETIME deleted_at
         VARCHAR domain
+        DATETIME deleting_since
     }
     evidence {
         VARCHAR evidence_id PK

@@ -644,11 +644,11 @@ async def _refuse_if_enterprise_retired(user: User, enterprise_claim: str) -> No
     """Refuse a mint into a retired enterprise: one row read, multi-tenant only.
 
     Single-tenant has no retirement and its claim is the sentinel, so it reads
-    nothing. The predicate passes an empty claim, a missing row and a failed
-    lookup (``enterprise_id_is_usable``).
+    nothing. The predicate passes an empty claim and a failed lookup
+    (``enterprise_id_is_usable``).
 
     Raises:
-        EnterpriseUnavailableError: The enterprise row is soft-deleted.
+        EnterpriseUnavailableError: The enterprise row is soft-deleted or gone.
     """
     from faultmaven.infrastructure.persistence.enterprise_liveness import (
         enterprise_id_is_usable,
@@ -663,7 +663,7 @@ async def _refuse_if_enterprise_retired(user: User, enterprise_claim: str) -> No
     if await enterprise_id_is_usable(enterprise_claim):
         return
     logger.warning(
-        "Refusing to mint a token into a retired enterprise",
+        "Refusing to mint a token into a retired or missing enterprise",
         extra={"user_id": getattr(user, "user_id", "<unknown>")},
     )
     # No id in the message: the 403 handler echoes ``str(exc)``.

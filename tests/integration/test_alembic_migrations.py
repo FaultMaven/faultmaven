@@ -47,8 +47,8 @@ TEST_DB = os.path.join(os.environ[TEST_DATA_ROOT_ENV], "test_migration.db")
 # the 001-053 chain) plus additive revisions on top of it, so the seed
 # assertions below reverse the whole schema with "downgrade base" and each
 # additive revision is stepped over on its own.
-#: 028_deletion_marks_count
-HEAD_REVISION = "6f9e0008ac1d"  # pragma: allowlist secret
+#: 029_enterprise_deletion_mark
+HEAD_REVISION = "c7d41e9a52b8"  # pragma: allowlist secret
 #: The baseline, which every additive revision parents onto.
 BASELINE_REVISION = "a1e0c17bd001"  # 001_enterprise_baseline
 #: The first additive revision.

@@ -214,7 +214,7 @@ multi-tenant.
   revoked.
 - **A retired enterprise mints nothing.** Under multi-tenant every access and
   refresh mint reads the enterprise row (`_tenancy_claims`) and refuses one whose
-  `deleted_at` is set, unless that read fails, which allows the mint; an access
+  `deleted_at` is set or that is gone, unless that read fails, which allows the mint; an access
   token already issued stays valid until it expires (#3222).
 - **Revocation is the per-user watermark.** Re-anchoring an account does not
   invalidate an outstanding token by itself — bump the user's revocation
@@ -482,7 +482,8 @@ This is **not** the per-tenant LLM usage cap. That one bounds what a tenant may
 - **An account already anchored to something that is not released for
   re-provisioning** → refused with a reason keyed on the anchor's kind
   (`personal_tenant_retired`, `personal_anchor_enterprise_deleted`,
-  `personal_anchor_enterprise_missing`, or the generic
+  `personal_anchor_enterprise_missing`, `personal_anchor_enterprise_erasing`, or
+  the generic
   `personal_account_already_anchored`) — an employee arriving unscoped must not
   be handed a personal enterprise of their own.
 - **Membership write fails** → the login is refused and the tenant is left in

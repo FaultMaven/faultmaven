@@ -794,6 +794,12 @@ async def reanchor(*, subject: str, enterprise_id: str, apply: bool) -> int:
         anchor = await account_anchor.read_anchor(current)
         own_live_personal = binding is not None and binding.enterprise_id == current
 
+        if anchor.kind is account_anchor.AnchorKind.ERASING:
+            # Here and not only in the mover: the release below comes first.
+            raise _Refused(
+                f"Account {user.user_id} is anchored to enterprise {current}, "
+                "which is being erased. No account leaves it. Nothing was written."
+            )
         if not already_moved and not (
             anchor.kind is account_anchor.AnchorKind.ABSENT
             or anchor.kind is account_anchor.AnchorKind.RETIRED_PERSONAL

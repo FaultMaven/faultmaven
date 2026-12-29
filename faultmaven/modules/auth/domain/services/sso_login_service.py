@@ -143,12 +143,14 @@ ERROR_FAILED = "sso_failed"
 # Why an org-less login was refused, keyed on what the account's anchor is.
 # Distinct slugs because the remedies are opposite: an employee arriving
 # unscoped is fixed at the IdP, a retired subject by re-running the retirement
-# with ``--next-login fresh-tenant``, and a dangling anchor by repairing data.
+# with ``--next-login fresh-tenant``, and a dangling anchor by repairing data. An
+# erasure is not undone: its subject signs up again once it has ended.
 _ANCHOR_REFUSAL_REASONS = {
     AnchorKind.RETIRED_PERSONAL: "personal_tenant_retired",
     AnchorKind.DELETED: "personal_anchor_enterprise_deleted",
     AnchorKind.DANGLING: "personal_anchor_enterprise_missing",
     AnchorKind.LIVE: "personal_account_already_anchored",
+    AnchorKind.ERASING: "personal_anchor_enterprise_erasing",
 }
 
 _MAX_RETURN_TO_LENGTH = 512
@@ -1616,7 +1618,8 @@ class SSOLoginService:
         try:
             created = await self._users.create(user)
         except ConflictError:
-            # Lost a create race. If the same subject was provisioned by a
+            # Lost a create race, or the enterprise is being erased, which the
+            # retry below meets again. If the same subject was provisioned by a
             # concurrent callback, that row is ours to log in with.
             existing = await self._users.get_by_sso(
                 identity.provider, identity.provider_user_id

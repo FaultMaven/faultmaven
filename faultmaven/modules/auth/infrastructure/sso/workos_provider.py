@@ -408,6 +408,24 @@ class WorkOSIdentityProvider(ISSOIdentityProvider, ISSOTenantRetirementProvider)
             ) from exc
         return True
 
+    def delete_user(self, *, provider_user_id: str) -> int:
+        """1 when the IdP confirmed the delete, 0 when it said "not found"."""
+        from workos import NotFoundError
+
+        if not provider_user_id:
+            # The SDK would send the DELETE to the users collection itself.
+            raise SSOProvisioningError("The identity provider's user has no id")
+        try:
+            self._client.user_management.delete_user(provider_user_id)
+        except NotFoundError:
+            return 0
+        except Exception as exc:
+            logger.warning("workos_user_delete_failed", error=type(exc).__name__)
+            raise SSOProvisioningError(
+                "The identity provider's user could not be removed"
+            ) from exc
+        return 1
+
     def revoke_session(self, *, provider_session_id: str) -> bool:
         if not provider_session_id:
             return False

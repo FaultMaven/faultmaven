@@ -213,3 +213,45 @@ def test_the_limit_is_set_by_its_session_variable_and_is_at_least_one(monkeypatc
     monkeypatch.setenv("SESSION_MAX_SESSIONS_PER_USER", "0")
     with pytest.raises(ValidationError, match="max_sessions_per_user|SESSION_MAX"):
         SessionSettings()
+
+
+async def _every_key(redis):
+    return {key: await redis.type(key) for key in await redis.keys("*")}
+
+
+@pytest.mark.parametrize("decoded", [True, False], ids=["str", "bytes"])
+async def test_erasing_a_user_leaves_nothing_of_it_and_all_of_its_neighbours(decoded):
+    """#3569: what ``list_sessions`` skips goes too, a record it cannot read and
+    one written before the index existed. The neighbours' ids share a prefix."""
+    server = fakeredis.FakeServer()
+    redis = fakeredis_aio.FakeRedis(server=server, decode_responses=True)
+    store = RedisSessionStore(
+        fakeredis_aio.FakeRedis(server=server, decode_responses=decoded),
+        session_ttl_seconds=TTL_SECONDS,
+    )
+    service = AuthSessionService(session_store=store, max_sessions_per_user=LIMIT)
+
+    async def everything_of(user_id):
+        session, _ = await service.create_session(user_id, client_id="laptop")
+        await store.set(f"session:{session.session_id}:current_case_id", "case_a")
+        await store.increment_counter(f"case_seq:{user_id}:261229", ttl=60)
+        return session.session_id
+
+    for neighbour in ("user-aa", "user-*", "user"):
+        await everything_of(neighbour)
+    theirs, _ = await service.create_session("user-b")
+    # A stale entry: the index names it, the record says whose it is.
+    before = await _every_key(redis)
+    await redis.sadd(_index_key("user-a"), theirs.session_id)
+    await everything_of("user-a")
+    await redis.set("session:unreadable", "{", ex=60)
+    await redis.sadd(_index_key("user-a"), "unreadable", "lapsed")
+    old = {"session_id": "old", "user_id": "user-a", "created_at": None}
+    await redis.set("session:old", json.dumps(old), ex=60)
+    added = len(await _every_key(redis)) - len(before)
+
+    assert await store.erase_user("user-a") == added == 7
+    assert await _every_key(redis) == before
+    assert await store.erase_user("user-a") == 0
+    with pytest.raises(ValueError):
+        await store.erase_user("")

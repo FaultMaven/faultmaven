@@ -38,15 +38,14 @@ async def enterprise_id_is_usable(enterprise_id: Optional[str]) -> bool:
     Every access and refresh mint asks it once, in ``_tenancy_claims``, and
     service-account provisioning before it writes; single-tenant never asks.
 
-    **Scope, stated precisely.** This answers "was this tenant taken out of
-    service?", and only that. Two cases are deliberately NOT refused:
+    False for a tenant that is soft-deleted, and for an id with no row: an
+    erasure ends by deleting the row (#3569), and an account read before that
+    must not mint after it.
 
-    * **no claim at all** — a separate condition with its own handling
-      (``resolve_enterprise_claim`` and ``bind_request_enterprise_context``);
-      answering False here would refuse the mint for the wrong reason;
-    * **no such row** — absence is not evidence of retirement. Retirement never
-      deletes the enterprise row — it soft-deletes it — so the case this guard
-      exists for always has a row to read.
+    **No claim at all** answers True: it is a separate condition with its own
+    handling (``resolve_enterprise_claim`` and
+    ``bind_request_enterprise_context``), and False here would refuse the mint
+    for the wrong reason.
 
     A lookup that fails answers True and logs: the request path still binds the
     tenant and fails closed, and RLS still scopes every read, so a database blip
@@ -55,10 +54,6 @@ async def enterprise_id_is_usable(enterprise_id: Optional[str]) -> bool:
     if not enterprise_id:
         return True
 
-    # Read the ROW, not a repository's view of it: a repository read filters
-    # ``deleted_at IS NULL``, so a soft-deleted tenant comes back as None and
-    # would be indistinguishable from an id that names nothing. The two answers
-    # here are opposite, so the read has to be able to tell them apart.
     from faultmaven.infrastructure.persistence.database import get_db_session
     from faultmaven.infrastructure.persistence.models import EnterpriseModel
 
@@ -71,7 +66,5 @@ async def enterprise_id_is_usable(enterprise_id: Optional[str]) -> bool:
             "allowing the mint. The request path still binds and fails closed.",
             enterprise_id,
         )
-        return True
-    if enterprise is None:
         return True
     return enterprise_is_usable(enterprise)

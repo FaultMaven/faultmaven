@@ -1,5 +1,5 @@
-"""The eraser for the LLM traces held in Opik, of a case (#2102) or of a
-document conversion (#2575).
+"""The eraser for the LLM traces held in Opik, of a case (#2102), of a
+document conversion (#2575) or of a whole enterprise (#3569).
 
 ``LLMRouter`` tags each trace and span that records a case's prompt or response
 with the case and its enterprise, and each that carries an uploaded document's
@@ -18,6 +18,7 @@ import asyncio
 import functools
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -40,7 +41,11 @@ STORE_NAME = "llm_traces"
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 #: The metadata key each kind of owner is tagged with (``router._opik_owner``).
-_OWNER_KEYS = {"case": "case_id", "conversion": "conversion_id"}
+_OWNER_KEYS = {
+    "case": "case_id",
+    "conversion": "conversion_id",
+    "enterprise": "enterprise_id",
+}
 
 TRACE_PAGE_SIZE = 2000
 TRACE_DELETE_CHUNK_SIZE = 1000
@@ -85,7 +90,7 @@ def _refused(owner: str, reason: str) -> ServiceException:
 
 class LLMTraceEraser:
     """Deletes the traces tagged with a case, or a conversion, and its
-    enterprise."""
+    enterprise; or every trace tagged with an enterprise."""
 
     store_name = STORE_NAME
 
@@ -108,6 +113,17 @@ class LLMTraceEraser:
         """The traces of every model call that carried the conversion's document
         (#2575): its triage, its analysis, and each mode's generation."""
         return await self._erase_owned("conversion", conversion_id, enterprise_id)
+
+    async def erase_enterprise(self, enterprise_id: str) -> int:
+        """Every trace tagged with the enterprise, whatever else it is tagged
+        with (#3569): a call that served no case or conversion included.
+
+        An enterprise has no bound on its traces, so each page read is sent for
+        deletion before the next is read, and a run that ends at the time limit
+        has sent all it read but the page in hand. Success means that every
+        trace and span listed when its listing's walk began has been sent, if
+        none arrived meanwhile. Answers the number of distinct ids sent."""
+        return await self._erase_owned("enterprise", enterprise_id, enterprise_id)
 
     async def _erase_owned(self, kind: str, owner_id: str, enterprise_id: str) -> int:
         owner = f"{kind} {owner_id}"
@@ -148,19 +164,29 @@ class LLMTraceEraser:
         with _REPLAY_LOCK:
             self._deliver_queued(client, owner)
 
-        filter_string = (
-            f'metadata.{_OWNER_KEYS[kind]} = "{owner_id}" '
-            f'AND metadata.enterprise_id = "{enterprise_id}"'
+        tags = {_OWNER_KEYS[kind]: owner_id, "enterprise_id": enterprise_id}
+        filter_string = " AND ".join(
+            f'metadata.{key} = "{value}"' for key, value in tags.items()
         )
-        deleted = _Project(
+        target = _Project(
             client.rest_client,
             self.project_name or client.project_name,
             {"timeout_in_seconds": self._request_timeout_seconds},
             owner,
-        ).read_and_delete(
-            filter_string,
-            lambda read_page, row_key: _read_ids(read_page, row_key, owner, deadline),
         )
+        if kind == "enterprise":
+            sent: set = set()
+            walk = functools.partial(target.walk_back, sent=sent, deadline=deadline)
+            if target.read_each(filter_string, walk) is None and sent:
+                raise _refused(owner, "its project went away during the erase")
+            deleted: Optional[int] = len(sent)
+        else:
+            deleted = target.read_and_delete(
+                filter_string,
+                lambda read_page, row_key: _read_ids(
+                    read_page, row_key, owner, deadline
+                ),
+            )
         if deleted is None:
             return 0
         logger.info("Deleted %d traces of %s", deleted, owner)
@@ -236,6 +262,9 @@ class UnavailableTraceEraser:
     async def erase_conversion(self, conversion_id: str, enterprise_id: str) -> int:
         raise _refused(f"conversion {conversion_id}", self.reason)
 
+    async def erase_enterprise(self, enterprise_id: str) -> int:
+        raise _refused(f"enterprise {enterprise_id}", self.reason)
+
 
 @dataclass(frozen=True)
 class _Project:
@@ -271,7 +300,7 @@ class _Project:
             try:
                 results.append(read(read_page, row_key))
             except Exception as exc:
-                # Only the first read's 404 can mean the project does not exist.
+                # Only the trace listing's 404 can mean the project does not exist.
                 if not (entity == "traces" and opik_sdk.is_not_found(exc)):
                     raise
                 if not _no_such_project(rest, self.name, self.options):
@@ -303,6 +332,11 @@ class _Project:
         ids = list(dict.fromkeys(i for rows in found for i in rows))
         if sent is not None and not resend:
             ids = [i for i in ids if i not in sent]
+        self.delete(ids, sent)
+        return len(ids)
+
+    def delete(self, ids: List[str], sent: Optional[set] = None) -> None:
+        """Send ``ids`` in chunks, adding each chunk to ``sent`` first."""
         options = self.options
         if self.project_id is not None:
             # Else the delete, and its span cascade, reach across the workspace.
@@ -313,7 +347,32 @@ class _Project:
             if sent is not None:
                 sent.update(chunk)
             self.rest.traces.delete_traces(ids=chunk, request_options=options)
-        return len(ids)
+
+    def walk_back(
+        self, read_page: Callable[..., Any], row_key: str, sent: set, deadline: float
+    ) -> None:
+        """Send each page's ids for deletion before reading the next page: the
+        first, whose total names the last, then from the last back to the first.
+        The backend drops rows meanwhile, which only moves later rows to pages
+        still to be read. A page that disagrees with its own total is read
+        again, until ``deadline``."""
+
+        def send(number: int) -> int:
+            while time.monotonic() <= deadline:
+                page = read_page(page=number, size=TRACE_PAGE_SIZE)
+                rows = [getattr(row, row_key) for row in page.content or []]
+                if not all(rows):
+                    raise _refused(self.owner, "a row came back without its id")
+                left = page.total - (number - 1) * TRACE_PAGE_SIZE
+                if len(rows) == min(TRACE_PAGE_SIZE, max(0, left)):
+                    self.delete([i for i in dict.fromkeys(rows) if i not in sent], sent)
+                    return page.total
+            raise _refused(self.owner, "ran past its time limit")
+
+        total = send(1)
+        if total >= TRACE_PAGE_SIZE:  # Full: rows may have moved down to it since.
+            for number in range(math.ceil(total / TRACE_PAGE_SIZE), 0, -1):
+                send(number)
 
 
 @dataclass(frozen=True)

@@ -70,8 +70,13 @@ _JOINS = {
     if "case_id" not in table.columns
     and _BY_CASE_ID & set(_cascades_from(table).values())
 }
-#: The tables whose own rows are marked.
-_MARKED = [n for n, t in _TABLES.items() if "deleting_since" in t.columns]
+#: The tables whose own rows are marked. Not ``enterprises``: its mark carries no
+#: trigger, and stops accounts from moving instead (``account_anchor``).
+_MARKED = [
+    n
+    for n, t in _TABLES.items()
+    if "deleting_since" in t.columns and n != "enterprises"
+]
 _GUARDED = sorted(_BY_CASE_ID | _JOINS | set(_MARKED))
 
 

@@ -534,3 +534,42 @@ async def test_f3_the_invitation_writes_are_scoped_by_enterprise(repo):
         stored.status == TeamInvitationStatus.PENDING
     ), "a write from another enterprise changed the row"
     assert [m.user_id for m in await repo.list_team_members(ENT_A, "t1")] == ["user-1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("fenced", [True, False])
+async def test_a_fenced_enterprise_takes_no_new_member(repo, fenced):
+    """#3569: the accept reads the enterprise in its own transaction, as the
+    caller's token was checked before the fence."""
+    now = datetime.now(timezone.utc)
+    await repo.db.execute(
+        text(
+            "INSERT INTO enterprises (enterprise_id, name, slug, deleted_at) "
+            "VALUES (:e, 'Acme', 'acme', :d)"
+        ),
+        {"e": ENT_A, "d": now if fenced else None},
+    )
+    await repo.create_team(make_team("t1"))
+    await repo.create_invitation(
+        TeamInvitation(
+            invitation_id="inv-1",
+            enterprise_id=ENT_A,
+            team_id="t1",
+            email="user-1@example.test",
+            status=TeamInvitationStatus.PENDING,
+            created_at=now,
+            expires_at=now + timedelta(days=14),
+        )
+    )
+
+    outcome, _ = await repo.accept_invitation(ENT_A, "inv-1", "user-1", "member", now)
+
+    stored = await repo.get_invitation(ENT_A, "inv-1")
+    members = [m.user_id for m in await repo.list_team_members(ENT_A, "t1")]
+    if fenced:
+        assert outcome is AcceptOutcome.ABSENT
+        assert (stored.status, members) == (TeamInvitationStatus.PENDING, [])
+    else:
+        assert outcome is AcceptOutcome.ACCEPTED
+        assert (stored.status, members) == (TeamInvitationStatus.ACCEPTED, ["user-1"])

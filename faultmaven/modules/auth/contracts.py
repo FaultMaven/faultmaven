@@ -820,6 +820,19 @@ class ISSOTenantRetirementProvider(ABC):
                 confirmed before that.
         """
 
+    @abstractmethod
+    def delete_user(self, *, provider_user_id: str) -> int:
+        """Delete the IdP's user named by its recorded id; how many were deleted.
+
+        Only an erasure calls it (#3569): a retirement leaves the person their
+        sign-in. Idempotent: a user the IdP answers "not found" for is a
+        completed step, reported as 0.
+
+        Raises:
+            SSOProvisioningError: the id is empty, or the IdP could not be asked
+                or refused.
+        """
+
 
 @dataclass(frozen=True)
 class PersonalEnterpriseRecord:

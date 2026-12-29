@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.infrastructure.persistence.db_compat import dialect_insert
 from faultmaven.infrastructure.persistence.models import (
+    EnterpriseModel,
     TeamInvitationModel,
     TeamMemberModel,
     TeamModel,
@@ -721,6 +722,23 @@ class PostgreSQLTeamRepository(ITeamRepository):
                 user_id,
                 invitation.team_id,
             )
+            return AcceptOutcome.ABSENT, None
+
+        # A fenced tenant takes no new membership (#3569). Read here, not at the
+        # caller's token check, which passed before the fence; and locked, so a
+        # fence not seen here waits for this commit.
+        fenced = await self.db.execute(
+            select(EnterpriseModel.deleted_at)
+            .where(EnterpriseModel.enterprise_id == team.enterprise_id)
+            .with_for_update(read=True)
+        )
+        if fenced.scalar_one_or_none() is not None:
+            # Before the rollback, which expires the rows.
+            logger.warning(
+                "Refusing accept: the enterprise of team %s is out of service",
+                invitation.team_id,
+            )
+            await self.db.rollback()
             return AcceptOutcome.ABSENT, None
 
         stamped = await self.db.execute(

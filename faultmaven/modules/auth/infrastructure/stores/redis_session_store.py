@@ -100,6 +100,9 @@ _DRIVER_FAILURES: tuple[type[BaseException], ...] = (
 #: How many read-and-write attempts ``mutate_session`` makes in all.
 _MUTATE_ATTEMPTS = 5
 
+#: Keys per command in ``erase_user``.
+_ERASE_BATCH = 500
+
 
 class RedisSessionStore(ISessionStore):
     """Redis implementation of the ISessionStore interface.
@@ -468,6 +471,69 @@ class RedisSessionStore(ISessionStore):
             )
             raise SessionStoreException("Redis operation failed") from e
         return deleted > 0
+
+    async def erase_user(self, user_id: str) -> int:
+        """Delete every key that belongs to ``user_id`` and return how many
+        (#3569): its sessions, its client indexes, its index, and whatever else
+        is kept under the session prefix by its id or by a session's id.
+
+        The records are scanned, not only the index read: a session written
+        before the index existed is in no index, and :meth:`list_sessions` skips
+        an unreadable one. An unreadable record names nobody, so the index
+        decides for it; a readable one that names another user is kept.
+
+        Raises:
+            ValueError: ``user_id`` is empty.
+            SessionStoreException: Redis could not answer. Run it again.
+        """
+        if not user_id:
+            raise ValueError("No user id: nothing erased")
+
+        def text(raw: Union[bytes, str]) -> str:
+            return raw.decode("utf-8") if isinstance(raw, bytes) else raw
+
+        redis, index_key = self.redis_client, self._user_index_key(user_id)
+        try:
+            indexed = {text(m) for m in await redis.smembers(index_key)}
+            names = [
+                text(k)
+                async for k in redis.scan_iter(match=f"{self.prefix}*", count=1000)
+            ]
+            named = {user_id} | indexed
+            for start in range(0, len(names), _ERASE_BATCH):
+                batch = names[start : start + _ERASE_BATCH]
+                for name, value in zip(batch, await redis.mget(batch)):
+                    owner = self._record_owner(value)
+                    if owner == user_id:
+                        named.add(name[len(self.prefix) :])
+                    elif owner:
+                        named.discard(name[len(self.prefix) :])
+            doomed = [n for n in names if not named.isdisjoint(n.split(":")[1:])]
+            # Compared, not matched: an id is not a glob.
+            clients = f"{CLIENT_INDEX_PREFIX}{user_id}:"
+            async for key in redis.scan_iter(match=f"{CLIENT_INDEX_PREFIX}*"):
+                if text(key).startswith(clients):
+                    doomed.append(text(key))
+            doomed.append(index_key)
+            deleted = 0
+            for start in range(0, len(doomed), _ERASE_BATCH):
+                deleted += await redis.delete(*doomed[start : start + _ERASE_BATCH])
+        except _DRIVER_FAILURES as e:
+            logger.error(
+                f"Redis erase_user failed for user {user_id}: {exception_log_name(e)}"
+            )
+            raise SessionStoreException("Redis operation failed") from e
+        return deleted
+
+    @staticmethod
+    def _record_owner(value: Optional[Union[bytes, str]]) -> Optional[str]:
+        """The user a stored value names, or None: it is gone, unreadable, or no
+        session record."""
+        try:
+            record = json.loads(value) if value else None
+        except ValueError:
+            return None
+        return record.get("user_id") if isinstance(record, dict) else None
 
     async def list_sessions(self, user_id: str) -> List[SessionContext]:
         """``user_id``'s live sessions, oldest first.

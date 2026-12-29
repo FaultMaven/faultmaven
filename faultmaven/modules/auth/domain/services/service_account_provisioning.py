@@ -145,6 +145,8 @@ async def provision_service_account_credential(
             or belongs to a person, an administrator or another enterprise, a
             new one's username contains "@", the enterprise is not one this
             deployment can mint for, or the credential cannot be minted.
+        ConflictError: From the user store: the enterprise is being erased
+            (#3569), or another writer changed or took the account.
     """
     if not username or not username.strip():
         raise ServiceAccountProvisioningError("username is required")
@@ -320,7 +322,10 @@ def _is_a_persons(user: Any) -> bool:
 
 
 def _retired(enterprise_id: Optional[str]) -> str:
-    return f"Enterprise '{enterprise_id}' is retired; no credential can be issued."
+    return (
+        f"Enterprise '{enterprise_id}' is retired or does not exist; no "
+        "credential can be issued."
+    )
 
 
 def _validate_enterprise(enterprise_id: Optional[str]) -> None:
