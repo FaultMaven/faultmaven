@@ -660,6 +660,35 @@ class TestS3StorageBackend:
         )
 
     @_REQUIRES_BOTO3
+    async def test_erasing_an_enterprise_leaves_its_neighbours_objects(
+        self, mock_boto3_client
+    ):
+        """#3569, through the backend's own key prefix and its listing."""
+        from faultmaven.infrastructure.storage.s3 import S3StorageBackend
+        from faultmaven.modules.evidence.domain.services.file_storage_service import (
+            FileStorageService,
+        )
+
+        held = {
+            f"evidence/{key}" for key in ("ent_a/c/1", "ent_a/d/2", "ent_ab/c/3", "x/4")
+        }
+
+        def _pages(Bucket, Prefix):
+            yield {"Contents": [{"Key": k} for k in held if k.startswith(Prefix)]}
+
+        client = mock_boto3_client
+        client.get_paginator.return_value.paginate.side_effect = _pages
+        client.delete_object.side_effect = lambda Bucket, Key: held.discard(Key)
+
+        with patch("boto3.client", return_value=client):
+            storage = FileStorageService(
+                backend=S3StorageBackend(bucket_name="test-bucket", prefix="evidence")
+            )
+            assert await storage.erase_enterprise("ent_a") == 2
+            assert held == {"evidence/ent_ab/c/3", "evidence/x/4"}
+            assert await storage.erase_enterprise("ent_a") == 0
+
+    @_REQUIRES_BOTO3
     def test_s3_storage_type(self, mock_boto3_client):
         """The backend identifies itself as S3 to the factory and callers."""
         from faultmaven.infrastructure.storage.base import StorageType

@@ -81,6 +81,7 @@ if _WORKOS_AVAILABLE:
         UserManagementOrganizationMembershipStatuses,
     )
     from workos.organizations import Organizations
+    from workos.user_management import UserManagement
 
     from faultmaven.modules.auth.infrastructure.sso.workos_provider import (
         WorkOSIdentityProvider,
@@ -92,7 +93,7 @@ else:  # pragma: no cover - the standalone lane, where every test below skips
     # SDK. (This is the half the marker alone does not buy, and the reason the
     # standalone lane was red on the reviewed head.)
     ConflictError = UnprocessableEntityError = NotFoundError = ServerError = None
-    OrganizationMembershipService = Organizations = None
+    OrganizationMembershipService = Organizations = UserManagement = None
     UserManagementOrganizationMembershipStatuses = None
     WorkOSIdentityProvider = None
 
@@ -135,7 +136,7 @@ def build_provider(*, organizations=None, memberships=None):
     client = SimpleNamespace(
         organizations=orgs,
         organization_membership=members,
-        user_management=SimpleNamespace(),
+        user_management=create_autospec(UserManagement, spec_set=True, instance=True),
     )
     provider = WorkOSIdentityProvider(
         client=client, redirect_uri="https://api.test/callback"
@@ -601,6 +602,34 @@ def test_a_teardown_that_stops_partway_says_how_many_memberships_went(fails_at):
         provider.retire_personal_organization(provider_org_id=ORG_ID)
 
     assert exc.value.memberships_deleted == 1
+
+
+def test_deleting_the_user_twice_is_done_both_times():
+    """#3569. One the provider no longer has is a completed step, counted 0."""
+    provider, _, _ = build_provider()
+    delete = provider._client.user_management.delete_user
+    delete.side_effect = [None, _api_error(NotFoundError)]
+
+    assert provider.delete_user(provider_user_id="user_01A") == 1
+    assert provider.delete_user(provider_user_id="user_01A") == 0
+    assert [call.args for call in delete.call_args_list] == [("user_01A",)] * 2
+
+
+def test_a_failed_user_delete_raises_without_provider_detail():
+    provider, _, _ = build_provider()
+    provider._client.user_management.delete_user.side_effect = _api_error(ServerError)
+
+    with pytest.raises(SSOProvisioningError) as exc:
+        provider.delete_user(provider_user_id="user_01A")
+    assert "500" not in str(exc.value)
+
+
+def test_a_user_delete_with_no_id_never_reaches_the_provider():
+    provider, _, _ = build_provider()
+
+    with pytest.raises(SSOProvisioningError):
+        provider.delete_user(provider_user_id="")
+    provider._client.user_management.delete_user.assert_not_called()
 
 
 def test_the_teardown_port_is_separate_from_the_login_port():

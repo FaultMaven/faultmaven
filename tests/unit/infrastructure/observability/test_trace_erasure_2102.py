@@ -664,3 +664,55 @@ class TestAConversionsTraces:
             ServiceException, match=f"llm_traces for conversion {CONVERSION}: the"
         ):
             await eraser.erase_conversion(CONVERSION, ENTERPRISE)
+
+
+NEIGHBOUR = f"{ENTERPRISE}0"
+
+
+class TestAnEnterprisesTraces:
+    """#3569: the case's erase, by the enterprise's tag alone."""
+
+    async def test_every_trace_of_it_goes_whatever_else_it_is_tagged_with(self):
+        client = _FakeClient()
+        held = {
+            "case": {"case_id": CASE, "enterprise_id": ENTERPRISE},
+            "bare": {"enterprise_id": ENTERPRISE},
+            "theirs": {"case_id": CASE, "enterprise_id": NEIGHBOUR},
+        }
+
+        def _matching(filters, **kwargs):
+            wanted = f'metadata.enterprise_id = "{ENTERPRISE}"'
+            assert filters.partition(":")[2] == wanted
+            rows = [
+                SimpleNamespace(id=i, trace_id=i)
+                for i, tags in held.items()
+                if f'metadata.enterprise_id = "{tags["enterprise_id"]}"' == wanted
+            ]
+            return client._serve(rows, kwargs)
+
+        client.trace_page = client.span_page = _matching
+        client.rest_client.traces.delete_traces = lambda ids, request_options: [
+            held.pop(i) for i in ids
+        ]
+
+        assert await _eraser(client).erase_enterprise(ENTERPRISE) == 2
+        assert list(held) == ["theirs"]
+        assert await _eraser(client).erase_enterprise(ENTERPRISE) == 0
+
+    @pytest.mark.parametrize("enterprise_id", ["", 'e" OR metadata.x = "y'])
+    async def test_an_odd_id_is_refused_before_any_call(self, enterprise_id):
+        eraser = LLMTraceEraser("faultmaven", client_factory=_no_client)
+
+        with pytest.raises(ServiceException, match="not a valid id"):
+            await eraser.erase_enterprise(enterprise_id)
+
+    async def test_a_refusal_names_the_enterprise(self):
+        client = _FakeClient(traces=["t1"], flushed=False)
+
+        for eraser in (_eraser(client), UnavailableTraceEraser("no SDK")):
+            with pytest.raises(
+                ServiceException, match=f"llm_traces for enterprise {ENTERPRISE}: "
+            ):
+                await eraser.erase_enterprise(ENTERPRISE)
+
+        assert client.trace_reads == [] and client.deleted == []

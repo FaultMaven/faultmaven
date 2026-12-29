@@ -320,7 +320,10 @@ def _is_a_persons(user: Any) -> bool:
 
 
 def _retired(enterprise_id: Optional[str]) -> str:
-    return f"Enterprise '{enterprise_id}' is retired; no credential can be issued."
+    return (
+        f"Enterprise '{enterprise_id}' is retired or does not exist; no "
+        "credential can be issued."
+    )
 
 
 def _validate_enterprise(enterprise_id: Optional[str]) -> None:

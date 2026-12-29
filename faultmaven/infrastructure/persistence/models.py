@@ -266,6 +266,11 @@ class EnterpriseModel(Base):
     #: "a personal account can never share" true by construction rather than by
     #: rule. Unique among LIVE rows, for the reason ``slug`` is.
     domain = Column(String(255), nullable=True)
+    #: An erasure of the tenant has begun and cannot be withdrawn (ADR-022).
+    #: From then on no account moves into it or out of it (``account_anchor``).
+    #: Beside ``deleted_at``, not instead of it: sign-in and the token mint read
+    #: that one.
+    deleting_since = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # Unique among LIVE rows only. A retired tenant keeps its slug, and the

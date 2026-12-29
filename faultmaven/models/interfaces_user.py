@@ -652,8 +652,9 @@ class AcceptOutcome(str, Enum):
     #: The invitation was not pending when the transaction reached it (answered,
     #: withdrawn or expired). **Nothing was written**, membership included.
     NOT_PENDING = "not_pending"
-    #: The invitation, or its team, is not in this enterprise; or the account
-    #: cannot be a member of that team. Nothing was written.
+    #: The invitation, or its team, is not in this enterprise; the enterprise is
+    #: soft-deleted; or the account cannot be a member of that team. Nothing was
+    #: written.
     ABSENT = "absent"
 
 

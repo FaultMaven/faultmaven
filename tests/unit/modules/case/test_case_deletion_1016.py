@@ -342,6 +342,39 @@ class TestUploads:
         finally:
             day.chmod(0o755)
 
+    async def test_an_enterprises_whole_prefix_is_erased_and_no_other(
+        self, tmp_path: Path
+    ):
+        """#3569. ``ent_ab`` shares the prefix ``ent_a``."""
+        backend = FilesystemStorageBackend(storage_root=str(tmp_path))
+        storage = FileStorageService(backend=backend)
+        for enterprise in ("ent_a", "ent_ab", "ent_b"):
+            for case_id in ("case_1", "case_2"):
+                await storage.store_file(
+                    b"x", "a.log", enterprise, case_id, "text/plain"
+                )
+        others = [k for k in await backend.list_keys() if not k.startswith("ent_a/")]
+
+        assert await storage.erase_enterprise("ent_a") >= 2
+        assert sorted(await backend.list_keys()) == sorted(others)
+        assert await storage.erase_enterprise("ent_a") == 0
+
+    @pytest.mark.parametrize(
+        "enterprise_id",
+        ["", None, "/", ".", "..", "_", "unknown", "ent_a/", "ent_a/case_1", "ent.a"],
+    )
+    async def test_an_odd_enterprise_id_raises_before_anything_is_listed(
+        self, enterprise_id
+    ):
+        backend = SimpleNamespace(
+            get_storage_type=lambda: SimpleNamespace(value="s3"),
+            list_keys=AsyncMock(return_value=["ent_a/case_1/x"]),
+            delete_file=AsyncMock(return_value=True),
+        )
+        with pytest.raises(ValueError, match="Not an enterprise id"):
+            await FileStorageService(backend=backend).erase_enterprise(enterprise_id)
+        backend.list_keys.assert_not_awaited()
+
     async def test_a_case_that_never_had_an_upload_erases_nothing(self, tmp_path: Path):
         storage = FileStorageService(backend=FilesystemStorageBackend(str(tmp_path)))
         await storage.store_file(b"log", "a.log", "ent_a", "case_other", "text/plain")

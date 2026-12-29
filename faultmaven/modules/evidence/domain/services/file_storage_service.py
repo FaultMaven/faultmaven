@@ -579,7 +579,31 @@ class FileStorageService(BaseService):
         Raises:
             ServiceError: the backend could not list or delete.
         """
-        prefix = self._case_prefix(enterprise_id, case_id)
+        return await self._erase_prefix(
+            self._case_prefix(enterprise_id, case_id), "case", case_id
+        )
+
+    async def erase_enterprise(self, enterprise_id: str) -> int:
+        """Delete every object under ``{enterprise_id}/`` (#3569), as
+        :meth:`erase_case` does a case's, and return how many were deleted.
+
+        Raises:
+            ValueError: the id is empty, or not the component keys are written
+                under. Sanitizing it would erase another prefix.
+            ServiceError: the backend could not list or delete.
+        """
+        # "unknown" is where an id with nothing usable in it is written.
+        safe = self._sanitize_path_component(enterprise_id or "")
+        if safe != enterprise_id or safe == "unknown":
+            raise ValueError(f"Not an enterprise id: {enterprise_id!r}")
+        return await self._erase_prefix(
+            f"{enterprise_id}/", "enterprise", enterprise_id
+        )
+
+    async def _erase_prefix(self, prefix: str, kind: str, owner_id: str) -> int:
+        """Delete every object under ``prefix``, which belongs to the ``kind``
+        named ``owner_id``, and return how many were deleted."""
+        operation, id_field = f"erase_{kind}", f"{kind}_id"
         deleted = 0
         try:
             for key in await self.backend.list_keys(prefix=prefix):
@@ -590,17 +614,17 @@ class FileStorageService(BaseService):
             # backend's text can carry a storage key or its response (#2587).
             reason = exception_class_name(e)
             self.logger.error(
-                f"erase_case failed for case {case_id}: {reason}",
+                f"{operation} failed for {kind} {owner_id}: {reason}",
                 extra={
                     "service": self.service_name,
                     "error_type": reason,
-                    "case_id": case_id,
+                    id_field: owner_id,
                 },
             )
             raise ServiceError(
-                f"Failed to erase the uploads of case {case_id}: {reason}"
+                f"Failed to erase the uploads of {kind} {owner_id}: {reason}"
             ) from e
-        self.log_operation("erase_case", case_id=case_id, deleted=deleted)
+        self.log_operation(operation, **{id_field: owner_id}, deleted=deleted)
         return deleted
 
     def _sanitize_filename(self, filename: str) -> str:

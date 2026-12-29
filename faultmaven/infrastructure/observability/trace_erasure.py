@@ -1,5 +1,5 @@
-"""The eraser for the LLM traces held in Opik, of a case (#2102) or of a
-document conversion (#2575).
+"""The eraser for the LLM traces held in Opik, of a case (#2102), of a
+document conversion (#2575) or of a whole enterprise (#3569).
 
 ``LLMRouter`` tags each trace and span that records a case's prompt or response
 with the case and its enterprise, and each that carries an uploaded document's
@@ -40,7 +40,11 @@ STORE_NAME = "llm_traces"
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 #: The metadata key each kind of owner is tagged with (``router._opik_owner``).
-_OWNER_KEYS = {"case": "case_id", "conversion": "conversion_id"}
+_OWNER_KEYS = {
+    "case": "case_id",
+    "conversion": "conversion_id",
+    "enterprise": "enterprise_id",
+}
 
 TRACE_PAGE_SIZE = 2000
 TRACE_DELETE_CHUNK_SIZE = 1000
@@ -85,7 +89,7 @@ def _refused(owner: str, reason: str) -> ServiceException:
 
 class LLMTraceEraser:
     """Deletes the traces tagged with a case, or a conversion, and its
-    enterprise."""
+    enterprise; or every trace tagged with an enterprise."""
 
     store_name = STORE_NAME
 
@@ -108,6 +112,11 @@ class LLMTraceEraser:
         """The traces of every model call that carried the conversion's document
         (#2575): its triage, its analysis, and each mode's generation."""
         return await self._erase_owned("conversion", conversion_id, enterprise_id)
+
+    async def erase_enterprise(self, enterprise_id: str) -> int:
+        """Every trace tagged with the enterprise, whatever else it is tagged
+        with (#3569): a call that served no case or conversion included."""
+        return await self._erase_owned("enterprise", enterprise_id, enterprise_id)
 
     async def _erase_owned(self, kind: str, owner_id: str, enterprise_id: str) -> int:
         owner = f"{kind} {owner_id}"
@@ -148,9 +157,9 @@ class LLMTraceEraser:
         with _REPLAY_LOCK:
             self._deliver_queued(client, owner)
 
-        filter_string = (
-            f'metadata.{_OWNER_KEYS[kind]} = "{owner_id}" '
-            f'AND metadata.enterprise_id = "{enterprise_id}"'
+        tags = {_OWNER_KEYS[kind]: owner_id, "enterprise_id": enterprise_id}
+        filter_string = " AND ".join(
+            f'metadata.{key} = "{value}"' for key, value in tags.items()
         )
         deleted = _Project(
             client.rest_client,
@@ -235,6 +244,9 @@ class UnavailableTraceEraser:
 
     async def erase_conversion(self, conversion_id: str, enterprise_id: str) -> int:
         raise _refused(f"conversion {conversion_id}", self.reason)
+
+    async def erase_enterprise(self, enterprise_id: str) -> int:
+        raise _refused(f"enterprise {enterprise_id}", self.reason)
 
 
 @dataclass(frozen=True)
