@@ -316,12 +316,12 @@ def _build_da_system_instruction(
         "(e.g., <IP_ADDRESS_1>). The raw files contain ORIGINAL values. "
         "When calling search_file, use ORIGINAL values from the user's "
         "message, NOT PII tokens.\n\n"
-        "FILE-BACKED EVIDENCE — search_file only searches rows marked "
-        'file_backed="true" in <evidence_collected>. These are uploaded '
-        "files with raw content on disk. Rows WITHOUT this attribute "
-        "are investigation notes — they have no file to search. If you "
-        "need to search a file, take its id and its label from the "
-        'rows marked file_backed="true".\n\n'
+        "FILE-BACKED EVIDENCE — search_file only searches items marked "
+        'file_backed="true" in <evidence_collected>. Pass its id: the id '
+        "of an <evidence> block, or the file_id of an <uploaded_file> "
+        "block, which is how a file uploaded this turn appears. "
+        "Take its label from the same item. Items WITHOUT this "
+        "attribute have no file to search.\n\n"
         if has_search
         else ""
     )

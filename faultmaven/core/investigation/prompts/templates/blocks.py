@@ -1028,14 +1028,14 @@ def evidence_grounding_block(given: GivenTools) -> str:
             else ""
         ) + (
             f"When calling {' or '.join(present(given, 'search_file', 'deep_analysis'))}, "
-            "only pass evidence_ids tagged\n"
-            '`file_backed="true"` in the <evidence> blocks below. Those are file-backed\n'
-            "records and are the only ones the tools can read. An engine inference (no\n"
-            "``source_file_id`` — a fact the engine derived from other rows) is NOT\n"
+            "only pass the id of an\n"
+            'item marked `file_backed="true"` below: the `id` of an <evidence> block or\n'
+            "the `file_id` of an <uploaded_file> block, which is how a file uploaded\n"
+            "this turn appears. An engine inference (derived from other rows) is NOT\n"
             "file-backed: it records a conclusion, it doesn't point at stored bytes. "
             f"If a {' or '.join(present(given, 'search_file', 'deep_analysis'))} call\n"
-            'returns "Evidence X has no backing file; use a file-backed evidence_id"\n'
-            "with a list of alternatives, retry with one of the listed IDs in the very\n"
+            'returns "Evidence X has no stored file behind it" or "not found in this\n'
+            'case" with a list of files, retry with one of the listed IDs in the very\n'
             "next iteration — do not give up and do not report to the user that the\n"
             "file is inaccessible.\n\n"
         )
