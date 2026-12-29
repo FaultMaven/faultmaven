@@ -28,7 +28,7 @@ from faultmaven.core.investigation.prompts.templates.investigation import (
     INVESTIGATION_BASE,
     SCHEMA_INSTRUCTIONS,
 )
-from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
+from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN, NO_TOOLS
 
 
 @pytest.mark.unit
@@ -95,3 +95,17 @@ class TestInternalIdProhibitionCoversHypothesisIds:
 
     def test_schema_instructions_extend_the_rule(self):
         assert "hyp_/cn_ id" in SCHEMA_INSTRUCTIONS
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("given", [DEFAULT_GIVEN, NO_TOOLS], ids=["tools", "no-tools"])
+def test_only_submitted_data_verifies_a_fix(given):
+    """#3615: the rule listed "user confirmation" as proof of a fix, while the
+    design and the stage rules call the user's word a claim."""
+    block = " ".join(evidence_grounding_block(given).split())
+    _, _, rest = block.partition("NEVER state that a problem is resolved or fixed")
+    sentence, _, _ = rest.partition(" Use conditional language")
+
+    assert "post-fix telemetry or a successful test the user submitted" in sentence
+    assert "not their word" in sentence
+    assert "confirm" not in sentence
