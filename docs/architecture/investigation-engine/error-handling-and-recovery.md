@@ -469,7 +469,13 @@ as the engine's typed `OutputTruncationError` and is dispatched on type, never
 mistaken for an input overflow. Those turns therefore also get the minimal-prompt
 retry. That is a smaller *input* rather than a larger output cap, so it is not a
 targeted fix — the inner loop's `max_tokens` escalation is — but it frees budget
-and is strictly better than the hard failure it replaced.
+and is strictly better than the hard failure it replaced. When the
+tool loop cannot parse the answer in the schema tool's arguments, cut or malformed,
+it hands the turn to the no-tools path, which asks again with what the tools found
+(#3609), under the turn-budget check of #3238 below. A refused one is not handed
+over. On a schema with a field to omit it is re-issued once without it, which can
+still answer (#1770); on any other schema, or when the re-issue does not fit the
+turn or brings no answer, the turn ends in `PROVIDER_REFUSED`.
 
 ### 2.y Typed error categories (#509)
 
@@ -591,13 +597,16 @@ out a 429, failed over, or paid a prefill the retry would read from the prompt
 cache; then a retry that would have fit is not sent. The tool loop instead asks
 for `TruncationRetryUnaffordable`, which fails the iteration: the
 `ToolCallingUnsupportedError` carries the cost as `unaffordable_seconds`. When
+the answer in the schema tool's arguments does not parse, cut or malformed, the
+error carries the duration of that iteration's first send the same way (#3609);
+one that arrives as text and does not parse carries none. When
 the loop sent through the router (no `DA_PROVIDER`), the no-tools fallback asks
 the same receiver at the same cap and thinking control, so its `with_retry`
 takes the cost as `first_attempt_seconds`. It does not start that attempt
 unless the cost fits, and answers `TURN_BUDGET_EXHAUSTED` at once, naming the
-cut call as the cause. That is a judgment, not a certainty: the fallback is a
+failed call as the cause. That is a judgment, not a certainty: the fallback is a
 redraw without tools (carrying what the tool loop's finding tools returned, #3253), which might
-have finished where the cut call did not,
+have finished where the failed call did not,
 so a turn that could have answered by ~116 s now fails at ~61 s. Failing
 fast was the owner's choice on #3238; in the reported turn the attempt the
 registry clamped to what was left timed out. Unlike #2802's starved re-issue,

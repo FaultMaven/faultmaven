@@ -1114,13 +1114,14 @@ class LLMErrorHandler:
         failure on another provider configuration never spends it. Empty,
         every attempt counts exactly as it always has.
 
-        ``first_attempt_seconds`` is what the tool loop measured for a cut call
-        whose retry the turn could not afford (#3238), passed only when this
-        ladder sends to the same receiver. The first attempt is not started
-        unless it fits too: it redraws the answer from that receiver at the
-        same cap and thinking control, without tools, so the cut call's
-        duration is the best estimate of its cost, though the redraw might
-        have finished where the cut call did not. Refused, the ladder ends
+        ``first_attempt_seconds`` is what the tool loop measured for the first
+        send of an iteration whose cut call's retry the turn could not afford
+        (#3238), or whose schema-tool arguments did not parse (#3609), passed
+        only when this ladder sends to the same receiver. The first attempt is
+        not started unless it fits too: it redraws the answer from that
+        receiver at the same cap and thinking control, without tools, so that
+        send's duration is the best estimate of its cost, though the redraw
+        might have finished sooner. Refused, the ladder ends
         ``TURN_BUDGET_EXHAUSTED`` at once instead of spending the rest of the
         turn on an attempt clamped short of it.
         ``None``, the first attempt always starts.

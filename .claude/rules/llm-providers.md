@@ -126,8 +126,10 @@ when the ladder's per-attempt estimate fits the turn budget
 — in the tool loop on the same provider, in the single shot through the router,
 whose fallback chain may answer it. From then on the call takes neither the
 no-tools fallback nor #662's degrade; a second refusal, or a re-issue that fails
-or cannot be afforded, fails the turn with `PROVIDER_REFUSED` (503). Other
-schemas keep the path above (#1770).
+or cannot be afforded, fails the turn with `PROVIDER_REFUSED` (503). On other
+schemas nothing is re-issued: in the tool loop, a refused answer in the schema
+tool's arguments that does not parse fails the turn the same way at once (#3609),
+and any other refused reply keeps the path above (#1770).
 BEST_EFFORT providers (Fireworks incl.
 `deepseek-v3`/minimax, Groq, HuggingFace, Local) are fine for cheap
 `CLASSIFIER_PROVIDER`/`SYNTHESIS_PROVIDER` overrides but degrade primary CHAT.
@@ -288,7 +290,8 @@ once, and inside a turn only when the cut attempt's own duration, an estimate
 of the retry's least cost, still fits the turn budget: the tool loop then fails
 the iteration, and its no-tools fallback, a redraw from the same receiver (no
 `DA_PROVIDER`) at the same cap, does not start an attempt that cost does not
-fit, #3238); what happens if the
+fit, #3238; an answer in the schema tool's arguments that does not parse hands
+over its iteration's first send's duration the same way, #3609); what happens if the
 retry is also cut is per-consumer — read paths
 (KB/evidence QA, tier-2) annotate and return the partial, write paths (runbook
 conversion) refuse to persist. The one exception is a call carrying an output
