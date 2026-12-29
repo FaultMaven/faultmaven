@@ -18,6 +18,7 @@ import asyncio
 import functools
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -115,7 +116,12 @@ class LLMTraceEraser:
 
     async def erase_enterprise(self, enterprise_id: str) -> int:
         """Every trace tagged with the enterprise, whatever else it is tagged
-        with (#3569): a call that served no case or conversion included."""
+        with (#3569): a call that served no case or conversion included.
+
+        An enterprise has no bound on its traces, so each page read is deleted
+        before the next: a run that ends at the time limit has made progress,
+        and a retry has less to read. Answers the ids it sent, once a read to
+        the end finds no other."""
         return await self._erase_owned("enterprise", enterprise_id, enterprise_id)
 
     async def _erase_owned(self, kind: str, owner_id: str, enterprise_id: str) -> int:
@@ -161,15 +167,26 @@ class LLMTraceEraser:
         filter_string = " AND ".join(
             f'metadata.{key} = "{value}"' for key, value in tags.items()
         )
-        deleted = _Project(
+        target = _Project(
             client.rest_client,
             self.project_name or client.project_name,
             {"timeout_in_seconds": self._request_timeout_seconds},
             owner,
-        ).read_and_delete(
-            filter_string,
-            lambda read_page, row_key: _read_ids(read_page, row_key, owner, deadline),
         )
+        to_the_end = functools.partial(_read_ids, owner=owner, deadline=deadline)
+        if kind == "enterprise":
+            one_page = functools.partial(_first_page, owner=owner, deadline=deadline)
+            sent: set = set()
+            while True:
+                while target.read_and_delete(filter_string, one_page, sent):
+                    pass
+                # Spans the backend has not dropped yet can fill the first page
+                # and hide the rest, so only a read to the end shows it is done.
+                if not target.read_and_delete(filter_string, to_the_end, sent):
+                    break
+            deleted: Optional[int] = len(sent)
+        else:
+            deleted = target.read_and_delete(filter_string, to_the_end)
         if deleted is None:
             return 0
         logger.info("Deleted %d traces of %s", deleted, owner)
@@ -399,13 +416,7 @@ def purge_traces_before(
             found = target.read_each(filter_string, _total)
             return TraceCount(0, 0) if found is None else TraceCount(*found)
 
-        def one_page(read_page: Callable[..., Any], row_key: str) -> List[str]:
-            page = read_page(page=1, size=TRACE_PAGE_SIZE)
-            rows = [getattr(row, row_key) for row in page.content or []]
-            if not all(rows):
-                raise _refused(owner, "a row came back without its id")
-            return rows
-
+        one_page = functools.partial(_first_page, owner=owner)
         before, none = count(before_cutoff), TraceCount(0, 0)
         if not delete:
             return TracePurge(name, stamp, before)
@@ -473,6 +484,20 @@ def _no_such_project(rest: Any, project: str, options: dict) -> bool:
     )
     listed = page.content or []
     return page.total == len(listed) and all(p.name != project for p in listed)
+
+
+def _first_page(
+    read_page: Callable[..., Any], row_key: str, owner: str, deadline: float = math.inf
+) -> List[str]:
+    """``row_key`` of every row on the first page, for a caller that deletes
+    them and reads it again."""
+    if time.monotonic() > deadline:
+        raise _refused(owner, "ran past its time limit")
+    page = read_page(page=1, size=TRACE_PAGE_SIZE)
+    rows = [getattr(row, row_key) for row in page.content or []]
+    if not all(rows):
+        raise _refused(owner, "a row came back without its id")
+    return rows
 
 
 def _read_ids(

@@ -725,11 +725,12 @@ class PostgreSQLTeamRepository(ITeamRepository):
             return AcceptOutcome.ABSENT, None
 
         # A fenced tenant takes no new membership (#3569). Read here, not at the
-        # caller's token check, which passed before the fence.
+        # caller's token check, which passed before the fence; and locked, so a
+        # fence not seen here waits for this commit.
         fenced = await self.db.execute(
-            select(EnterpriseModel.deleted_at).where(
-                EnterpriseModel.enterprise_id == team.enterprise_id
-            )
+            select(EnterpriseModel.deleted_at)
+            .where(EnterpriseModel.enterprise_id == team.enterprise_id)
+            .with_for_update(read=True)
         )
         if fenced.scalar_one_or_none() is not None:
             # Before the rollback, which expires the rows.

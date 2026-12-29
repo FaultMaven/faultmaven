@@ -1618,7 +1618,8 @@ class SSOLoginService:
         try:
             created = await self._users.create(user)
         except ConflictError:
-            # Lost a create race. If the same subject was provisioned by a
+            # Lost a create race, or the enterprise is being erased, which the
+            # retry below meets again. If the same subject was provisioned by a
             # concurrent callback, that row is ours to log in with.
             existing = await self._users.get_by_sso(
                 identity.provider, identity.provider_user_id

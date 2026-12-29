@@ -872,17 +872,32 @@ class PostgreSQLUserRepository(UserRepository):
         writer wins. Reasons: ``repository-pattern.md`` §4.1.3.
 
         Raises:
-            ConflictError: the roles or the enterprise changed since the read, or
-                another account holds the email, username or sign-in identity.
+            ConflictError: the roles or the enterprise changed since the read,
+                another account holds the email, username or sign-in identity, or
+                the enterprise it would enter or leave is being erased (#3569).
             NotFoundError: the account was deleted since the read.
         """
         from sqlalchemy import insert, or_, select, update
         from sqlalchemy.exc import IntegrityError
 
         from faultmaven.exceptions import ACCOUNT_CHANGED, ConflictError, NotFoundError
+        from faultmaven.infrastructure.persistence.account_anchor import (
+            any_being_erased,
+        )
         from faultmaven.infrastructure.persistence.models import UserModel
 
         values = {**self._changes(user), "updated_at": datetime.now(timezone.utc)}
+        if "enterprise_id" in values:
+            left = (user._read_columns or {}).get("enterprise_id")
+            if await any_being_erased(self.db, left, values["enterprise_id"]):
+                await self.db.rollback()
+                raise ConflictError(
+                    "The enterprise is being erased: no account can be added to it, "
+                    "moved to it or moved out of it. Nothing was saved.",
+                    resource_type="User",
+                    resource_id=user.user_id,
+                    conflict_reason="enterprise_being_erased",
+                )
         if user._read_columns is None:
             stmt = insert(UserModel).values(**values)
         else:

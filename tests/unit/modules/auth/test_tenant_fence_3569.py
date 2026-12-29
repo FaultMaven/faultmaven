@@ -8,21 +8,25 @@ the identity provider is a double.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from faultmaven.cli import personal_tenant as cli
 from faultmaven.config.settings import TenantProvider
-from faultmaven.exceptions import EnterpriseUnavailableError
+from faultmaven.exceptions import ConflictError, EnterpriseUnavailableError
 from faultmaven.infrastructure.persistence import (
     account_anchor,
     database,
     enterprise_liveness,
 )
 from faultmaven.infrastructure.persistence.account_anchor import AnchorKind
+from faultmaven.infrastructure.persistence.models import EnterpriseModel
 from faultmaven.infrastructure.persistence.user_repository import (
     SessionlessUserRepository,
+    User,
 )
 from faultmaven.modules.auth.domain.services.sso_login_service import (
     ERROR_FAILED,
@@ -164,6 +168,103 @@ async def test_no_account_moves_into_a_marked_enterprise(db, marked):  # noqa: F
     assert (in_transaction, to_company) == (not marked, not marked)
     stored = (await _account(users)).enterprise_id
     assert stored == (ENT_A if marked else ENT_CO)
+
+
+async def test_a_destination_the_session_already_holds_is_read_again(db):  # noqa: F811
+    """``get_or_create_enterprise`` has loaded it in the mover's own session."""
+    await _retire(db, next_login="fresh-tenant")
+
+    async with async_sessionmaker(db, expire_on_commit=False)() as session:
+        held = await session.get(EnterpriseModel, ENT_B)
+        await _mark(db, ENT_B)
+        assert held.deleting_since is None
+        moved = await account_anchor.move_anchor_with_binding(
+            session,
+            provider="workos",
+            provider_user_id=SUBJECT_A,
+            to_enterprise_id=ENT_B,
+        )
+        await session.commit()
+
+    assert moved is False
+    assert (await _account(SessionlessUserRepository())).enterprise_id == ENT_A
+
+
+@pytest.mark.parametrize("marked", [ENT_A, ENT_CO], ids=["out-of-it", "into-it"])
+async def test_the_repository_moves_no_account_across_a_mark(db, marked):  # noqa: F811
+    """Whoever calls it, and whatever that caller checked before."""
+    users = SessionlessUserRepository()
+    await _mark(db, marked)
+    stored = await _rows(db, "SELECT * FROM users ORDER BY user_id")
+    user = await _account(users)
+    user.enterprise_id, user.display_name = ENT_CO, "Moved With It"
+
+    with pytest.raises(ConflictError, match="being erased") as refused:
+        await users.save(user)
+
+    assert refused.value.conflict_reason == "enterprise_being_erased"
+    assert await _rows(db, "SELECT * FROM users ORDER BY user_id") == stored
+
+
+async def test_no_account_is_created_in_a_marked_enterprise(db):  # noqa: F811
+    users = SessionlessUserRepository()
+    await _mark(db, ENT_CO)
+    stored = await _rows(db, "SELECT user_id FROM users ORDER BY user_id")
+
+    def _new(enterprise_id):
+        name = f"new-{enterprise_id[:8]}"
+        return User(
+            user_id=name,
+            username=name,
+            email=f"{name}@example.com",
+            display_name="New",
+            enterprise_id=enterprise_id,
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+
+    with pytest.raises(ConflictError, match="being erased"):
+        await users.create(_new(ENT_CO))
+    assert await _rows(db, "SELECT user_id FROM users ORDER BY user_id") == stored
+    assert (await users.create(_new(ENT_B))).enterprise_id == ENT_B
+
+
+async def test_an_account_in_a_marked_enterprise_is_still_saved(db):  # noqa: F811
+    users = SessionlessUserRepository()
+    await _mark(db)
+    user = await _account(users)
+    user.display_name = "Another Name"
+    statements = []
+
+    def _record(conn, cursor, statement, *_):
+        statements.append(statement.split()[0])
+
+    event.listen(db.sync_engine, "before_cursor_execute", _record)
+    await users.save(user)
+    event.remove(db.sync_engine, "before_cursor_execute", _record)
+
+    assert statements == ["UPDATE"], "a save that moves nobody asks nothing more"
+    assert (await _account(users)).display_name == "Another Name"
+
+
+async def test_a_first_sign_in_to_a_marked_company_creates_nothing(
+    db, service  # noqa: F811
+):
+    """The refusal is a conflict, which the sign-in retries once and gives up."""
+    await _mark(db, ENT_CO)
+    idp = service._provider
+    idp.identity = idp.identity.__class__(
+        **{
+            **vars(idp.identity),
+            "organization_id": IDP_ORG_CO,
+            "provider_user_id": "a-new-subject",
+            "email": "a-new-subject@acme.example",
+        }
+    )
+
+    assert await _sign_in(service) != "ok"
+
+    assert await service._users.get_by_sso("workos", "a-new-subject") is None
 
 
 async def test_re_anchor_refuses_a_marked_tenant_and_writes_nothing(

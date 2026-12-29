@@ -36,6 +36,10 @@ only ever move toward a company enterprise**, with the one exception below.
 * **an enterprise being erased → anywhere, and anything → it** is refused,
   whatever its retirement policy says: the erasure ends by deleting the accounts
   anchored to it, so none may leave it or join it once it has begun (#3569).
+  :func:`move_account_anchor` asks this early, to explain a refusal; what holds
+  it is asked again where ``users.enterprise_id`` is written, by the binding's
+  mover here and by ``PostgreSQLUserRepository.save`` for everything else: they
+  read the mark under a lock its writer waits for, held until the commit.
 * **a live company enterprise → anywhere else** is refused, as it always was.
   Moving an account between companies is an operator migration, never an
   implicit consequence of an IdP claim.
@@ -161,12 +165,23 @@ class AnchorState:
 
 
 async def read_anchor(enterprise_id: Optional[str], session: Any = None) -> AnchorState:
-    """Resolve an account's anchor from the typed columns, inside ``session``'s
-    transaction when one is given."""
+    """Resolve an account's anchor from the typed columns.
+
+    With ``session``, for a caller about to write ``users.enterprise_id`` in its
+    transaction: the enterprise is read from the database whatever the session
+    holds, under a share lock kept until the commit, so a mark is either seen
+    here or waits. Read several in id order. SQLite has no such lock.
+    """
     if not enterprise_id:
         return AnchorState(AnchorKind.ABSENT, None, None)
+    # FOR SHARE, not KEY SHARE: setting the mark updates no key column.
+    fresh = (
+        {"populate_existing": True, "with_for_update": {"read": True}}
+        if session
+        else {}
+    )
     async with nullcontext(session) if session else get_db_session() as session:
-        enterprise = await session.get(EnterpriseModel, enterprise_id)
+        enterprise = await session.get(EnterpriseModel, enterprise_id, **fresh)
         if enterprise is None:
             return AnchorState(AnchorKind.DANGLING, enterprise_id, None)
         if enterprise.deleting_since is not None:
@@ -198,6 +213,13 @@ async def read_anchor(enterprise_id: Optional[str], session: Any = None) -> Anch
         return AnchorState(
             kind, enterprise_id, policy, retirement_complete=outstanding_mapping is None
         )
+
+
+async def any_being_erased(session: Any, *enterprise_ids: Optional[str]) -> bool:
+    """Whether one of them is, locked in ``session`` as :func:`read_anchor` says."""
+    ids = sorted({e for e in enterprise_ids if e})
+    kinds = [(await read_anchor(e, session)).kind for e in ids]
+    return AnchorKind.ERASING in kinds
 
 
 def move_is_permitted(
@@ -257,7 +279,8 @@ async def move_account_anchor(
     ``own_live_personal`` is passed straight through to
     :func:`move_is_permitted`, which owns the rule about where an account may go.
     This function does the I/O, and refuses a retired enterprise or one being
-    erased: the caller resolved it earlier, when it was live.
+    erased: the caller resolved it earlier, when it was live. One marked after
+    this check is refused by ``users.update``, which counts as a failed write.
 
     Returns False without writing when the rule refuses, and also when the write
     failed, so a caller can turn either into its own refusal: False never means
@@ -317,8 +340,8 @@ async def move_anchor_with_binding(
 
     Re-pointing the binding uses up the ``fresh_tenant`` permission, so a move
     made after that commit could never be authorised again. The account is read
-    here, locked, because the sign-in's own check was made before this
-    transaction began.
+    here, locked, and both enterprises, share-locked, because the sign-in's own
+    check was made before this transaction began.
 
     True when the binding may be written: the account is on that tenant, or the
     subject has none yet and sign-up will create it there. False when the
@@ -337,12 +360,10 @@ async def move_anchor_with_binding(
     if account is None or account.enterprise_id == to_enterprise_id:
         return True
 
+    erasing = await any_being_erased(session, account.enterprise_id, to_enterprise_id)
     current = await read_anchor(account.enterprise_id, session)
     may_sign_in = account.is_active and account.deleted_at is None
-    destination = await read_anchor(to_enterprise_id, session)
-    permitted = destination.kind is not AnchorKind.ERASING and move_is_permitted(
-        current, destination_is_personal=True
-    )
+    permitted = not erasing and move_is_permitted(current, destination_is_personal=True)
     if not (may_sign_in and permitted):
         logger.warning(
             "account_anchor_move_refused",

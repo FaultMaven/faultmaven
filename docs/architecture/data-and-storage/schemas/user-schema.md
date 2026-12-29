@@ -289,7 +289,7 @@ CREATE TABLE enterprises (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted_at TIMESTAMPTZ,
     -- An erasure of the tenant has begun and cannot be withdrawn (ADR-022): no
-    -- account moves into it or out of it. Nothing sets it yet.
+    -- account is created in it or moves into it or out of it. Nothing sets it yet.
     deleting_since TIMESTAMPTZ,
 
     CONSTRAINT enterprises_name_not_empty CHECK (LENGTH(TRIM(name)) > 0),

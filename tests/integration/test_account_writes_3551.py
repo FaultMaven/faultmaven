@@ -130,6 +130,11 @@ async def accounts(request, tmp_path, monkeypatch):
         async with engine.begin() as conn:
             await conn.execute(change.values(deleted_at=NOW))
 
+    async def mark(enterprise_id: str) -> None:
+        change = update(enterprises).where(enterprises.c.enterprise_id == enterprise_id)
+        async with engine.begin() as conn:
+            await conn.execute(change.values(deleting_since=NOW))
+
     async def row() -> dict:
         stored = select(UserModel.__table__).where(UserModel.user_id == U)
         async with engine.connect() as conn:
@@ -143,7 +148,7 @@ async def accounts(request, tmp_path, monkeypatch):
             await conn.execute(insert(enterprises).values(**values))
     try:
         await repo.create(_account())
-        yield SimpleNamespace(repo=repo, sql=sql, row=row, retire=retire)
+        yield SimpleNamespace(repo=repo, sql=sql, row=row, retire=retire, mark=mark)
     finally:
         # The other accounts go with their enterprises (ON DELETE CASCADE).
         async with engine.begin() as conn:
@@ -550,6 +555,23 @@ async def test_an_account_on_the_sentinel_is_moved_with_its_credential(
     assert row["enterprise_id"] == E2
     assert (row["account_kind"], row["service_channel"]) == ("service", "slack")
     assert [await agents.claim(older), await agents.claim(newer)] == [E2, E2]
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["moved", "created"])
+async def test_no_credential_for_an_enterprise_being_erased(accounts, agents, stored):
+    """#3569. The command prints the refusal's sentence."""
+    home = f"enterprise_id = '{STANDALONE_ENTERPRISE_ID}'"
+    another = f"{home}, username = 'another', email = 'another@example.com'"
+    await accounts.sql(home if stored else another)
+    await accounts.mark(E2)
+    before, generator = await accounts.row(), AsyncMock()
+
+    with pytest.raises(ConflictError, match="The enterprise is being erased"):
+        await agents.provision(E2, token_generator=generator)
+
+    assert await accounts.row() == before
+    assert await accounts.repo.count_users(E2) == 0
+    generator.generate_refresh_token.assert_not_awaited()
 
 
 async def test_a_single_tenant_run_sets_the_one_enterprise_there_is(
