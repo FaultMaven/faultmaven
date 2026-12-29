@@ -670,7 +670,15 @@ NEIGHBOUR = f"{ENTERPRISE}0"
 
 
 class TestAnEnterprisesTraces:
-    """#3569: the case's erase, by the enterprise's tag alone."""
+    """#3569: by the enterprise's tag alone, each page deleted as it is read."""
+
+    @staticmethod
+    async def _run_to_its_end(client):
+        """One run, which succeeds or stops at the limit and nowhere else."""
+        try:
+            await _eraser(client).erase_enterprise(ENTERPRISE)
+        except ServiceException as refused:
+            assert "ran past its time limit" in str(refused)
 
     async def test_every_trace_of_it_goes_whatever_else_it_is_tagged_with(self):
         client = _FakeClient()
@@ -723,13 +731,11 @@ class TestAnEnterprisesTraces:
             client.span_rows = [r for r in client.span_rows if r.trace_id not in ids]
 
         client.rest_client.traces.delete_traces = _delete
-        held, runs = [40], 0
-        while client.trace_rows:
-            with pytest.raises(ServiceException, match="ran past its time limit"):
-                await _eraser(client).erase_enterprise(ENTERPRISE)
-            held.append(len(client.trace_rows))
-            runs += 1
-            assert held[-1] < held[-2], "a run that ended at the limit deleted nothing"
+        rows, runs = 40, 0
+        while rows:
+            await self._run_to_its_end(client)
+            assert len(client.trace_rows) < rows, "a run deleted nothing"
+            rows, runs = len(client.trace_rows), runs + 1
 
         assert runs > 1
         assert await _eraser(client).erase_enterprise(ENTERPRISE) == 0
@@ -753,6 +759,113 @@ class TestAnEnterprisesTraces:
 
         client.span_rows = []
         assert await _eraser(client).erase_enterprise(ENTERPRISE) == 0
+
+    @pytest.mark.parametrize("lag", [0, 1, 2, 3, 5, 10, 10**6])
+    async def test_spans_dropped_while_it_reads_do_not_fail_it(self, monkeypatch, lag):
+        """The backend drops a trace's spans ``lag`` reads after the delete."""
+        monkeypatch.setattr(trace_erasure, "TRACE_PAGE_SIZE", 3)
+        traces = [f"t{i}" for i in range(12)]
+        untagged = [f"u{i}" for i in range(5)]
+        client = _FakeClient(traces, [i for i in traces for _ in range(3)] + untagged)
+        reads, due = [0], []
+
+        def _read(rows, kwargs):
+            reads[0] += 1
+            for at, ids in due:
+                if at <= reads[0]:
+                    kept = [r for r in client.span_rows if r.trace_id not in ids]
+                    client.span_rows = kept
+            return client._serve(getattr(client, rows), kwargs)
+
+        client.trace_page = lambda **k: _read("trace_rows", k)
+        client.span_page = lambda **k: _read("span_rows", k)
+
+        def _delete(ids, request_options):
+            client.deleted.append(list(ids))
+            client.trace_rows = [r for r in client.trace_rows if r.id not in ids]
+            due.append((reads[0] + lag, ids))
+
+        client.rest_client.traces.delete_traces = _delete
+
+        assert await _eraser(client).erase_enterprise(ENTERPRISE) == 17
+
+        sent = [i for chunk in client.deleted for i in chunk]
+        assert sorted(sent) == sorted(traces + untagged)
+
+    async def test_spans_an_earlier_run_sent_do_not_hold_back_the_live(
+        self, monkeypatch
+    ):
+        """They fill the first page and never go; five reads reach the limit."""
+        monkeypatch.setattr(trace_erasure, "TRACE_PAGE_SIZE", 3)
+        clock = [0.0]
+        monkeypatch.setattr(trace_erasure.time, "monotonic", lambda: clock[0])
+        client = _FakeClient(spans=["gone"] * 3 + [f"live{i}" for i in range(30)])
+
+        def _slow(**kwargs):
+            clock[0] += trace_erasure.TRACE_ERASE_TIMEOUT_SECONDS / 4
+            return client._serve(client.span_rows, kwargs)
+
+        client.span_page = _slow
+
+        def _delete(ids, request_options):
+            dropped = set(ids) - {"gone"}
+            client.span_rows = [
+                r for r in client.span_rows if r.trace_id not in dropped
+            ]
+
+        client.rest_client.traces.delete_traces = _delete
+        rows, runs = len(client.span_rows), 0
+        while rows > 3:
+            await self._run_to_its_end(client)
+            assert len(client.span_rows) < rows, "a run sent no live id"
+            rows, runs = len(client.span_rows), runs + 1
+
+        assert runs > 1
+        assert {r.trace_id for r in client.span_rows} == {"gone"}
+
+    @pytest.mark.parametrize("wrong", ["rows", "total"])
+    @pytest.mark.parametrize("always", [False, True], ids=["once", "always"])
+    async def test_a_page_that_disagrees_with_its_total_is_read_again(
+        self, monkeypatch, wrong, always
+    ):
+        """The second of three pages. Taken as it is, it would lose an id."""
+        monkeypatch.setattr(trace_erasure, "TRACE_PAGE_SIZE", 3)
+        clock = [0.0]
+        monkeypatch.setattr(trace_erasure.time, "monotonic", lambda: clock[0])
+        ids = [f"t{i}" for i in range(8)]
+        client = _FakeClient(spans=ids)
+        torn = []
+
+        def _torn(**kwargs):
+            clock[0] += 1
+            page = client._serve(client.span_rows, kwargs)
+            if kwargs["page"] == 2 and (always or not torn):
+                torn.append(kwargs["page"])
+                if wrong == "rows":
+                    page.content = page.content[1:]
+                else:
+                    page.total -= 4
+            return page
+
+        client.span_page = _torn
+        erase = _eraser(client).erase_enterprise(ENTERPRISE)
+
+        if always:
+            with pytest.raises(ServiceException, match="ran past its time limit"):
+                await erase
+            assert len(torn) > 1
+            return
+        assert await erase == 8
+        assert sorted(i for chunk in client.deleted for i in chunk) == ids
+        assert [r["page"] for r in client.span_reads] == [1, 3, 2, 2, 1]
+
+    async def test_a_row_without_its_id_is_refused(self):
+        client = _FakeClient(traces=["t1", None])
+
+        with pytest.raises(ServiceException, match="without its id"):
+            await _eraser(client).erase_enterprise(ENTERPRISE)
+
+        assert client.deleted == []
 
     @pytest.mark.parametrize("enterprise_id", ["", 'e" OR metadata.x = "y'])
     async def test_an_odd_id_is_refused_before_any_call(self, enterprise_id):

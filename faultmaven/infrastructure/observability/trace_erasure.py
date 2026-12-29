@@ -118,10 +118,11 @@ class LLMTraceEraser:
         """Every trace tagged with the enterprise, whatever else it is tagged
         with (#3569): a call that served no case or conversion included.
 
-        An enterprise has no bound on its traces, so each page read is deleted
-        before the next: a run that ends at the time limit has made progress,
-        and a retry has less to read. Answers the ids it sent, once a read to
-        the end finds no other."""
+        An enterprise has no bound on its traces, so each page read is sent for
+        deletion before the next is read, and a run that ends at the time limit
+        has sent all it read but the page in hand. Success means that every
+        trace and span listed when its listing's walk began has been sent, if
+        none arrived meanwhile. Answers the number of distinct ids sent."""
         return await self._erase_owned("enterprise", enterprise_id, enterprise_id)
 
     async def _erase_owned(self, kind: str, owner_id: str, enterprise_id: str) -> int:
@@ -173,20 +174,18 @@ class LLMTraceEraser:
             {"timeout_in_seconds": self._request_timeout_seconds},
             owner,
         )
-        to_the_end = functools.partial(_read_ids, owner=owner, deadline=deadline)
         if kind == "enterprise":
-            one_page = functools.partial(_first_page, owner=owner, deadline=deadline)
             sent: set = set()
-            while True:
-                while target.read_and_delete(filter_string, one_page, sent):
-                    pass
-                # Spans the backend has not dropped yet can fill the first page
-                # and hide the rest, so only a read to the end shows it is done.
-                if not target.read_and_delete(filter_string, to_the_end, sent):
-                    break
+            walk = functools.partial(target.walk_back, sent=sent, deadline=deadline)
+            target.read_each(filter_string, walk)
             deleted: Optional[int] = len(sent)
         else:
-            deleted = target.read_and_delete(filter_string, to_the_end)
+            deleted = target.read_and_delete(
+                filter_string,
+                lambda read_page, row_key: _read_ids(
+                    read_page, row_key, owner, deadline
+                ),
+            )
         if deleted is None:
             return 0
         logger.info("Deleted %d traces of %s", deleted, owner)
@@ -332,6 +331,11 @@ class _Project:
         ids = list(dict.fromkeys(i for rows in found for i in rows))
         if sent is not None and not resend:
             ids = [i for i in ids if i not in sent]
+        self.delete(ids, sent)
+        return len(ids)
+
+    def delete(self, ids: List[str], sent: Optional[set] = None) -> None:
+        """Send ``ids`` in chunks, adding each chunk to ``sent`` first."""
         options = self.options
         if self.project_id is not None:
             # Else the delete, and its span cascade, reach across the workspace.
@@ -342,7 +346,32 @@ class _Project:
             if sent is not None:
                 sent.update(chunk)
             self.rest.traces.delete_traces(ids=chunk, request_options=options)
-        return len(ids)
+
+    def walk_back(
+        self, read_page: Callable[..., Any], row_key: str, sent: set, deadline: float
+    ) -> None:
+        """Send each page's ids for deletion before reading the next page: the
+        first, whose total names the last, then from the last back to the first.
+        The backend drops rows meanwhile, which only moves later rows to pages
+        still to be read. A page that disagrees with its own total is read
+        again, until ``deadline``."""
+
+        def send(number: int) -> int:
+            while time.monotonic() <= deadline:
+                page = read_page(page=number, size=TRACE_PAGE_SIZE)
+                rows = [getattr(row, row_key) for row in page.content or []]
+                if not all(rows):
+                    raise _refused(self.owner, "a row came back without its id")
+                left = page.total - (number - 1) * TRACE_PAGE_SIZE
+                if len(rows) == min(TRACE_PAGE_SIZE, max(0, left)):
+                    self.delete([i for i in dict.fromkeys(rows) if i not in sent], sent)
+                    return page.total
+            raise _refused(self.owner, "ran past its time limit")
+
+        pages = math.ceil(send(1) / TRACE_PAGE_SIZE)
+        if pages > 1:  # The first again too: rows have moved down to it.
+            for number in range(pages, 0, -1):
+                send(number)
 
 
 @dataclass(frozen=True)
@@ -416,7 +445,13 @@ def purge_traces_before(
             found = target.read_each(filter_string, _total)
             return TraceCount(0, 0) if found is None else TraceCount(*found)
 
-        one_page = functools.partial(_first_page, owner=owner)
+        def one_page(read_page: Callable[..., Any], row_key: str) -> List[str]:
+            page = read_page(page=1, size=TRACE_PAGE_SIZE)
+            rows = [getattr(row, row_key) for row in page.content or []]
+            if not all(rows):
+                raise _refused(owner, "a row came back without its id")
+            return rows
+
         before, none = count(before_cutoff), TraceCount(0, 0)
         if not delete:
             return TracePurge(name, stamp, before)
@@ -484,20 +519,6 @@ def _no_such_project(rest: Any, project: str, options: dict) -> bool:
     )
     listed = page.content or []
     return page.total == len(listed) and all(p.name != project for p in listed)
-
-
-def _first_page(
-    read_page: Callable[..., Any], row_key: str, owner: str, deadline: float = math.inf
-) -> List[str]:
-    """``row_key`` of every row on the first page, for a caller that deletes
-    them and reads it again."""
-    if time.monotonic() > deadline:
-        raise _refused(owner, "ran past its time limit")
-    page = read_page(page=1, size=TRACE_PAGE_SIZE)
-    rows = [getattr(row, row_key) for row in page.content or []]
-    if not all(rows):
-        raise _refused(owner, "a row came back without its id")
-    return rows
 
 
 def _read_ids(
