@@ -469,7 +469,10 @@ as the engine's typed `OutputTruncationError` and is dispatched on type, never
 mistaken for an input overflow. Those turns therefore also get the minimal-prompt
 retry. That is a smaller *input* rather than a larger output cap, so it is not a
 targeted fix — the inner loop's `max_tokens` escalation is — but it frees budget
-and is strictly better than the hard failure it replaced.
+and is strictly better than the hard failure it replaced. The tool loop hands a
+schema answer it cannot parse, cut or malformed, to the no-tools path, which asks
+again with what the tools found (#3609). After a refusal (#1770) it does not: the
+turn ends in `PROVIDER_REFUSED`.
 
 ### 2.y Typed error categories (#509)
 

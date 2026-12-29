@@ -1309,14 +1309,42 @@ class StructuredOutputGenerator:
                         "parsing structured output",
                         iteration,
                     )
-                    return _synthesize_agent_response(
-                        _parse_schema_tool_call(
+                    try:
+                        parsed = _parse_schema_tool_call(
                             tc,
                             schema_model,
                             cut=schema_answer_stop_reason(response)
                             is StopReason.MAX_TOKENS,
-                        ),
-                        schema_answer_stop_reason(response),
+                        )
+                    except RawModelContentRefused:
+                        # A refusal is a programming error, never a fallback (#1998).
+                        raise
+                    except Exception as parse_err:
+                        # Cut or malformed: the non-tool path asks again (#3609).
+                        # Class name only: a ValidationError quotes the answer.
+                        from faultmaven.exceptions import ToolCallingUnsupportedError
+
+                        logger.warning(
+                            "Tool loop: schema tool arguments at iteration %d "
+                            "not parseable as schema (%s); escalating to "
+                            "non-tool fallback path",
+                            iteration,
+                            exception_log_name(parse_err),
+                        )
+                        raise ToolCallingUnsupportedError(
+                            message=(
+                                f"Schema tool arguments at iteration {iteration} "
+                                f"did not parse ({exception_log_name(parse_err)}). "
+                                f"Falling back to non-tool path."
+                            ),
+                            provider=provider_name,
+                            model=da_model,
+                            gathered=await self._carried_results(
+                                gathered, redaction_ctx
+                            ),
+                        ) from parse_err
+                    return _synthesize_agent_response(
+                        parsed, schema_answer_stop_reason(response)
                     )
 
             # The model's own reply, tool calls and reasoning artifacts
