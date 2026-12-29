@@ -828,7 +828,7 @@ class TestAnEnterprisesTraces:
     async def test_a_page_that_disagrees_with_its_total_is_read_again(
         self, monkeypatch, wrong, always
     ):
-        """The second of three pages. Taken as it is, it would lose an id."""
+        """The second of three pages. Taken with a row short, it would lose an id."""
         monkeypatch.setattr(trace_erasure, "TRACE_PAGE_SIZE", 3)
         clock = [0.0]
         monkeypatch.setattr(trace_erasure.time, "monotonic", lambda: clock[0])
@@ -858,6 +858,70 @@ class TestAnEnterprisesTraces:
         assert await erase == 8
         assert sorted(i for chunk in client.deleted for i in chunk) == ids
         assert [r["page"] for r in client.span_reads] == [1, 3, 2, 2, 1]
+
+    async def test_a_full_first_page_counted_after_a_drop_hides_none(self, monkeypatch):
+        """The rows are read before the backend drops them and counted after."""
+        monkeypatch.setattr(trace_erasure, "TRACE_PAGE_SIZE", 3)
+        client = _FakeClient(spans=["gone"] * 3 + ["live0", "live1", "live2"])
+
+        def _torn(**kwargs):
+            page = client._serve(client.span_rows, kwargs)
+            client.span_rows = [r for r in client.span_rows if r.trace_id != "gone"]
+            page.total = len(client.span_rows)
+            return page
+
+        client.span_page = _torn
+
+        assert await _eraser(client).erase_enterprise(ENTERPRISE) == 4
+        assert client.deleted == [["gone"], ["live0", "live1", "live2"]]
+
+    async def test_one_exactly_full_page_is_read_again_and_sent_once(self, monkeypatch):
+        monkeypatch.setattr(trace_erasure, "TRACE_PAGE_SIZE", 3)
+        client = _FakeClient(traces=["t1", "t2", "t3"])
+
+        assert await _eraser(client).erase_enterprise(ENTERPRISE) == 3
+        assert client.deleted == [["t1", "t2", "t3"]]
+        assert [r["page"] for r in client.trace_reads] == [1, 1]
+
+    @pytest.mark.parametrize("gone_at", ["start", "delete", "later-page"])
+    async def test_a_project_that_goes_away_during_the_erase_is_refused(
+        self, monkeypatch, caplog, gone_at
+    ):
+        """Once something was sent; one missing from the start had nothing."""
+
+        class _NotFound(Exception):
+            pass
+
+        def _raise(**_):
+            raise _NotFound
+
+        monkeypatch.setattr(trace_erasure, "TRACE_PAGE_SIZE", 3)
+        monkeypatch.setattr(
+            opik_sdk, "is_not_found", lambda exc: isinstance(exc, _NotFound)
+        )
+        client = _FakeClient(traces=[f"t{i}" for i in range(5)])
+        client.rest_client.projects = SimpleNamespace(
+            find_projects=lambda **_: _page([])
+        )
+        if gone_at == "delete":
+            client.rest_client.traces.delete_traces = _raise
+        else:
+            first = 1 if gone_at == "start" else 2
+            client.trace_page = lambda **kwargs: (
+                _raise()
+                if kwargs["page"] >= first
+                else client._serve(client.trace_rows, kwargs)
+            )
+        erase = _eraser(client).erase_enterprise(ENTERPRISE)
+
+        with caplog.at_level(logging.INFO, logger=trace_erasure.__name__):
+            if gone_at == "start":
+                assert await erase == 0
+                return
+            with pytest.raises(ServiceException, match="went away during the erase"):
+                await erase
+
+        assert "Deleted" not in caplog.text
 
     async def test_a_row_without_its_id_is_refused(self):
         client = _FakeClient(traces=["t1", None])

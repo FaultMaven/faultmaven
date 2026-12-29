@@ -177,7 +177,8 @@ class LLMTraceEraser:
         if kind == "enterprise":
             sent: set = set()
             walk = functools.partial(target.walk_back, sent=sent, deadline=deadline)
-            target.read_each(filter_string, walk)
+            if target.read_each(filter_string, walk) is None and sent:
+                raise _refused(owner, "its project went away during the erase")
             deleted: Optional[int] = len(sent)
         else:
             deleted = target.read_and_delete(
@@ -299,7 +300,7 @@ class _Project:
             try:
                 results.append(read(read_page, row_key))
             except Exception as exc:
-                # Only the first read's 404 can mean the project does not exist.
+                # Only the trace listing's 404 can mean the project does not exist.
                 if not (entity == "traces" and opik_sdk.is_not_found(exc)):
                     raise
                 if not _no_such_project(rest, self.name, self.options):
@@ -368,9 +369,9 @@ class _Project:
                     return page.total
             raise _refused(self.owner, "ran past its time limit")
 
-        pages = math.ceil(send(1) / TRACE_PAGE_SIZE)
-        if pages > 1:  # The first again too: rows have moved down to it.
-            for number in range(pages, 0, -1):
+        total = send(1)
+        if total >= TRACE_PAGE_SIZE:  # Full: rows may have moved down to it since.
+            for number in range(math.ceil(total / TRACE_PAGE_SIZE), 0, -1):
                 send(number)
 
 
