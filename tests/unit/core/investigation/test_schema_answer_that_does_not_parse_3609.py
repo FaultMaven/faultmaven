@@ -1,5 +1,6 @@
 """A schema answer the tool loop cannot parse is asked for again on the no-tools
-path (#3609), when the turn has time for it. A refused one is final.
+path (#3609), when the turn has time for it. A refused one is not: it ends in
+``PROVIDER_REFUSED`` unless #1770's reduced re-issue answers.
 
 Before this, the parse ran outside every handler: a cut or malformed answer left
 the loop as a raw ``JSONDecodeError`` or ``ValidationError``, so neither the
@@ -10,10 +11,12 @@ router double, so a call reaching the router is the no-tools fallback.
 """
 
 import json
+import traceback
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 from faultmaven.core.investigation import llm_error_handler, turn_budget
 from faultmaven.core.investigation.llm_error_handler import TURN_BUDGET_EXHAUSTED
@@ -60,7 +63,8 @@ PARTIAL = '{"agent_response": "S3609 fu'
 CUT = _answer(PARTIAL, stop=StopReason.MAX_TOKENS)
 MALFORMED = _answer('{"agent_response": "S3609" x, "state_updates": {}}')
 # The marker is last: pydantic elides the middle of the text it quotes.
-SURROGATE = _answer('{"state_updates": {}, "agent_response": "S3609 \\ud800"}')
+UNPAIRED = '{"state_updates": {}, "agent_response": "S3609 \\ud800"}'
+SURROGATE = _answer(UNPAIRED)
 
 
 async def _generate(engine, schema=InvestigationResponse_Diagnosis):
@@ -192,29 +196,42 @@ async def test_a_refused_answer_with_no_field_to_omit_is_final(schema):
     assert (loop, fallback) == ([8000], [])
 
 
+@pytest.mark.parametrize("schema", [InquiryResponse, TerminalResponse])
+async def test_the_refusal_quotes_none_of_the_answer(schema):
+    refused = _answer(UNPAIRED, StopReason.CONTENT_FILTER, schema)
+    with pytest.raises(ValidationError, match="S3609"):  # the parse error does
+        generation._parse_schema_tool_call(refused.tool_calls[0], schema)
+
+    outcome, _, fallback = await _turn([refused], schema=schema)
+
+    assert outcome.error_code == PROVIDER_REFUSED and fallback == []
+    assert "S3609" not in str(outcome)
+    assert "S3609" not in "".join(traceback.format_exception(outcome))
+
+
+LOOP, RETRY, FALLBACK = ("loop", 8000), ("loop", 16000), ("fallback", 8000)
+
+
 @pytest.mark.parametrize(
-    "replies,seconds,sends,code",
+    "steps,sends,code",
     [
+        ([(CUT, 45), (CUT, 65), (CUT, 45)], [LOOP, RETRY], TURN_BUDGET_EXHAUSTED),
+        ([(CUT, 20), (CUT, 40), (GOOD, 20)], [LOOP, RETRY, FALLBACK], None),
+        # The first send's cost counts, not the retry's.
+        ([(CUT, 20), (CUT, 60), (GOOD, 20)], [LOOP, RETRY, FALLBACK], None),
+        ([(MALFORMED, 70), (GOOD, 70)], [LOOP], TURN_BUDGET_EXHAUSTED),
+        ([(MALFORMED, 30), (GOOD, 30)], [LOOP, FALLBACK], None),
+        # This iteration's first send, not the search's.
         (
-            [CUT] * 9,
-            {8000: 45, 16000: 65},
-            [("loop", 8000), ("loop", 16000)],
+            [(SEARCHED, 10), (MALFORMED, 70), (GOOD, 70)],
+            [LOOP, LOOP],
             TURN_BUDGET_EXHAUSTED,
         ),
         (
-            [CUT, CUT, GOOD],
-            {8000: 20, 16000: 40},
-            [("loop", 8000), ("loop", 16000), ("fallback", 8000)],
+            [(SEARCHED, 60), (MALFORMED, 20), (GOOD, 20)],
+            [LOOP, LOOP, FALLBACK],
             None,
         ),
-        (
-            [CUT, CUT, GOOD],
-            {8000: 20, 16000: 60},  # the first send's cost counts, not the retry's
-            [("loop", 8000), ("loop", 16000), ("fallback", 8000)],
-            None,
-        ),
-        ([MALFORMED, GOOD], {8000: 70}, [("loop", 8000)], TURN_BUDGET_EXHAUSTED),
-        ([MALFORMED, GOOD], {8000: 30}, [("loop", 8000), ("fallback", 8000)], None),
     ],
     ids=[
         "cut_no_time",
@@ -222,21 +239,24 @@ async def test_a_refused_answer_with_no_field_to_omit_is_final(schema):
         "cut_slow_retry",
         "malformed_no_time",
         "malformed_time_left",
+        "searched_malformed_no_time",
+        "slow_search_malformed_time_left",
     ],
 )
 async def test_the_fallback_starts_only_if_the_first_sends_cost_fits(
-    replies, seconds, sends, code, monkeypatch
+    steps, sends, code, monkeypatch
 ):
     """A 120 s turn whose loop and fallback ask the same receiver, the router.
-    The clock is the test's: each send moves it by its cap's cost."""
+    The clock is the test's: each send moves it by its own cost."""
     now = [0.0]
     clock = SimpleNamespace(monotonic=lambda: now[0])
     for module in (generation, llm_error_handler, truncation, turn_budget):
         monkeypatch.setattr(module, "time", clock)
-    reply, sent = _queue(replies)
+    reply, sent = _queue([reply for reply, _ in steps])
+    costs = iter([cost for _, cost in steps])
 
     async def _send(**kwargs):
-        now[0] += seconds[kwargs["max_tokens"]]
+        now[0] += next(costs)
         return await reply(**kwargs)
 
     engine = _engine()
