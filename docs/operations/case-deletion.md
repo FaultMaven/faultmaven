@@ -464,8 +464,9 @@ steps 5 and 6 such a sign-up is refused, usually for no longer than one pass.
 ### A row gone before the erasure ended
 
 After any restore of the database, read the lines of the next `fm-finish-deletes`. One
-that says a tenant's *row was gone before the erasure ended* is repeated on every run,
-with exit 0: its stores are cleared, and the rest is yours. (Two passes at once can also
+that says a tenant's *row was gone before the erasure ended* comes on every run that does
+not fail on that tenant, with exit 0: its stores are cleared, and the rest is yours. (A
+store that fails gives a `failed` line and exit 1 instead. Two passes at once can also
 print it, once; the next run then says `gone`.) The record names no person, and its
 account id maps to nothing any more, so work from the person's request:
 

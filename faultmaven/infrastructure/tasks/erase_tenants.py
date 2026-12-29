@@ -88,6 +88,7 @@ class End(NamedTuple):
 
 
 _CLOSED, _GONE = End("closed"), End("gone")
+_WENT = End("later: its row went during the pass")
 _UNENDED = End(
     "its row was gone before the erasure ended: the identity provider and the "
     "invitations elsewhere were not reached"
@@ -197,8 +198,10 @@ class _Erasing:
         row, settled = EnterpriseModel, datetime.now(timezone.utc) - SETTLED
         async with get_db_session() as session:
             tenant = select(row.slug, row.created_at, row.deleting_since < settled)
-            found = await session.execute(tenant.where(row.enterprise_id == self.id))
-            slug, created_at, is_settled = found.one()
+            own = await session.execute(tenant.where(row.enterprise_id == self.id))
+            if (found := own.first()) is None:
+                return _WENT
+            slug, created_at, is_settled = found
             older = select(func.count()).where(
                 row.slug == slug, row.created_at < created_at
             )
@@ -281,7 +284,7 @@ class _Erasing:
         async with get_db_session() as session:
             row = await session.get(EnterpriseModel, self.id, with_for_update=True)
             if row is None:
-                return End("later: its row went during the pass")
+                return _WENT
             own = select(user.user_id).where(user.enterprise_id == self.id)
             anchored = set(await session.scalars(own))
             left = bool(anchored - self.named)

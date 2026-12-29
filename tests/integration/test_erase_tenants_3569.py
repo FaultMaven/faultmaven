@@ -619,6 +619,33 @@ async def test_a_dry_run_writes_nothing_and_shows_what_would_go(world, capsys):
 
 
 @IN_OBJECTS
+@pytest.mark.parametrize("step", ["wait", "stores", "finish"])
+async def test_a_row_that_goes_during_a_pass_is_left_to_the_next(
+    world, monkeypatch, step
+):
+    """As another pass takes it: before the wait, amid the stores, before the end."""
+    await world.ask()
+    await world.settle()
+    await world.run()
+    erasures, closed = await world.close()
+
+    async def goes(*args):
+        await world.no_row()
+        return 0 if step == "stores" else {}
+
+    if step == "wait":
+        await goes()
+    elif step == "stores":
+        monkeypatch.setattr(world.erasers.files, "erase_enterprise", goes)
+    else:
+        monkeypatch.setattr(module, "invitations_elsewhere", goes)
+    ends = await erase_tenants(erasures, closed, world.erasers)
+
+    assert closed[world.id].text == "closed"
+    assert ends[world.id] == ("later: its row went during the pass", False)
+
+
+@IN_OBJECTS
 @pytest.mark.parametrize("replayed", [False, True], ids=["pass", "replay"])
 async def test_an_account_that_moved_after_the_record_keeps_its_sessions(
     world, monkeypatch, replayed
