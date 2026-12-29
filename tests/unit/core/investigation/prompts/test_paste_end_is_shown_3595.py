@@ -7,9 +7,11 @@ its last third to the end, from a line start; an extractor's index and a page
 capture, whose start holds what matters most, render as before.
 
 The end can open inside a secret, or below the heading that names one, where
-the redaction of the assembled prompt cannot know it. So every secret in the
-whole text is masked before the cut, and a reading that fails or stops early
-leaves the start-only cut.
+the redaction of the assembled prompt cannot know it. So the whole text is read
+for secrets before the cut. Each one in the end is masked; in the start, each
+one the prompt's redaction would miss there. The others keep the placeholder
+that redaction gives. A reading that fails or stops early leaves the start-only
+cut.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import json
 import random
 import re
 import string
+from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -275,7 +278,7 @@ def test_the_real_deadline_leaves_the_start_only_cut(monkeypatch):
 
 
 @_places
-def test_an_item_is_read_once(place, monkeypatch):
+def test_an_items_whole_text_is_read_once(place, monkeypatch):
     texts = []
     read = module.engine.read
 
@@ -284,8 +287,23 @@ def test_an_item_is_read_once(place, monkeypatch):
         return read(text, **kwargs)
 
     monkeypatch.setattr(module.engine, "read", counted)
-    _block(_PASTE, place)
-    assert texts == [_PASTE]
+    text = "DB_PASSWORD=" + _token(16) + "\n" + _PASTE
+    _block(text, place)
+    # The second reading is of the start as shown, for the password in it.
+    assert len(texts) == 2 and texts.count(text) == 1
+
+
+def test_a_second_reading_that_stops_leaves_the_start_only_cut(monkeypatch):
+    text = "DB_PASSWORD=" + _token(16) + "\n" + _PASTE
+    read = module.engine.read
+    monkeypatch.setattr(module.engine, "read", _raises)
+    before = _block(text, "arrival")
+    monkeypatch.setattr(
+        module.engine,
+        "read",
+        lambda t, **k: read(t, **k) if t == text else Reading([], "deadline"),
+    )
+    assert _block(text, "arrival") == before
 
 
 # --- Secrets, through the redaction of the assembled prompt -----------------
@@ -346,6 +364,14 @@ def _secret_heading_after_the_start() -> tuple[str, list[str]]:
     return text, values
 
 
+def _manifest_over_the_start() -> tuple[str, list[str]]:
+    """The start alone is a manifest that names its values. In the prompt the
+    item's first line and its marker break it, so they are masked."""
+    values = [_entry(i) for i in range(110)]
+    data = "".join(f"  item{i:03d}: {v}\n" for i, v in enumerate(values))
+    return "apiVersion: v1\nkind: Secret\ndata:\n" + data, values
+
+
 @_places
 @pytest.mark.parametrize(
     "build",
@@ -354,6 +380,7 @@ def _secret_heading_after_the_start() -> tuple[str, list[str]]:
         _environment_value,
         _secret_heading_hidden,
         _secret_heading_after_the_start,
+        _manifest_over_the_start,
     ],
 )
 def test_no_part_of_a_secret_is_in_the_redacted_prompt(build, place):
@@ -368,13 +395,41 @@ def test_no_part_of_a_secret_is_in_the_redacted_prompt(build, place):
     assert "[REDACTED]" in redacted
 
 
+@_places
+def test_a_password_in_the_start_keeps_its_placeholder(place, monkeypatch):
+    """Equal values read as equal and different ones as different, by the
+    placeholders the start-only cut gives, and each can be restored."""
+    same, other = _token(16, 1), _token(16, 2)
+    text = (
+        f"DB_PASSWORD={same}\nREPLICA_PASSWORD={same}\nOTHER_PASSWORD={other}\n"
+        + _PASTE
+    )
+
+    def redacted() -> tuple[list[str], dict]:
+        registry: dict = {}
+        prompt = DataSanitizer().sanitize_text_with_registry(
+            _prompt(text, place), registry
+        )
+        return re.findall(r"^\w+_PASSWORD=(.*)$", prompt, re.MULTILINE), registry
+
+    shown, registry = redacted()
+    # The prompt's own redaction reads on: only the cut's reading fails.
+    monkeypatch.setattr(module, "engine", SimpleNamespace(read=_raises))
+    before, _ = redacted()
+
+    assert shown == before
+    first, replica, different = shown
+    assert first == replica != different
+    assert registry["PASSWORD"] == {same: first, other: different}
+
+
 def test_masks_do_not_take_an_item_past_the_cap():
     """A mask is longer than a short password: less text is shown instead."""
     text = "".join(f"password={_token(6, i)}\n" for i in range(900))
 
     start, hidden, end = _shown(text)
 
-    assert "[REDACTED]" in start and "[REDACTED]" in end
+    assert "[REDACTED]" not in start and "[REDACTED]" in end
     assert CAP * 0.9 < len(start) + len(end) <= CAP
     kept = start.count("\n") + end.count("\n") + 1  # whole lines, 16 characters each
     assert abs(len(text) - kept * 16 - hidden) <= 32

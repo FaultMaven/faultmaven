@@ -19,7 +19,7 @@ from faultmaven.core.investigation.prompts.templates.tool_text import (
     GivenTools,
     has,
 )
-from faultmaven.infrastructure.security.secrets import engine
+from faultmaven.infrastructure.security.secrets import engine, marks
 from faultmaven.modules.case.contracts import Case
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -390,7 +390,7 @@ def _truncated_marker(
     )
 
 
-#: The thread time one paste's reading for secrets may take: some five times
+#: The thread time one paste's readings for secrets may take: some five times
 #: the slowest of 383 stored pastes (55 ms), and a short hold on the event loop.
 _CUT_READ_SECONDS = 0.25
 _LINE_START = re.compile(r"(?<=\n)")
@@ -415,6 +415,28 @@ def _cut_to_item_cap(extract: str, raw: bool, uf, lookup: str) -> Tuple[str, str
     return start, f"\n{marker}\n{end}"
 
 
+def _secret_ranges(text: str, due: float) -> Optional[List[Tuple[int, int]]]:
+    """The secrets in *text*, in order; None when it was not read whole by *due*."""
+    try:
+        found = engine.read(text, deadline=due, network=False)
+    except Exception as exc:
+        logger.warning("Reading a paste for secrets: %s", exception_log_name(exc))
+        return None
+    if found.limit is not None:
+        return None
+    return [(span.start, span.end) for span in found.spans]
+
+
+def _masked(text: str, ranges: List[Tuple[int, int]], begin: int, end: int) -> str:
+    """``text[begin:end]`` with ``[REDACTED]`` for each of *ranges* in it."""
+    pieces, at = [], begin
+    for start, stop in ranges:
+        if start < end and stop > begin:
+            pieces += [text[at : max(at, start)], "[REDACTED]"]
+            at = min(stop, end)
+    return "".join(pieces) + text[at:end]
+
+
 def _start_and_end(text: str, cap: int) -> Optional[Tuple[str, str, int]]:
     """The first two thirds of *cap* and at most its last third, from a line
     start, with how many characters lie between them. None when the end cannot
@@ -422,26 +444,17 @@ def _start_and_end(text: str, cap: int) -> Optional[Tuple[str, str, int]]:
 
     The prompt is redacted once assembled, by finders that know a secret by its
     start or by the structure around it, which a cut can hide. So the whole
-    text is read here, and each secret in it is masked in both parts: a
-    shorter start can lose the ``kind: Secret`` below its values too.
+    text is read here. Every secret in the end is masked. In the start, one the
+    finder also knows with the rest cut away is left for the prompt's redaction,
+    whose placeholder tells equal values from different ones; what only the
+    whole text shows to be secret, as a ``kind: Secret`` below its values does,
+    is masked. That second reading is of the item as rendered: its first line
+    and its marker can break a manifest that the start alone would show whole.
     """
-    try:
-        due = thread_time() + _CUT_READ_SECONDS
-        found = engine.read(text, deadline=due, network=False)
-    except Exception as exc:
-        logger.warning("Reading a paste for secrets: %s", exception_log_name(exc))
+    due = thread_time() + _CUT_READ_SECONDS
+    secrets = _secret_ranges(text, due)
+    if secrets is None:
         return None
-    if found.limit is not None:
-        return None
-
-    def masked(begin: int, end: int) -> str:
-        pieces, at = [], begin
-        for span in found.spans:
-            if span.start < end and span.end > begin:
-                pieces += [text[at : max(at, span.start)], "[REDACTED]"]
-                at = min(span.end, end)
-        return "".join(pieces) + text[at:end]
-
     room, last = cap, len(text.rstrip())
     while room > 0:
         head, tail = room - room // 3, len(text) - room // 3
@@ -449,7 +462,18 @@ def _start_and_end(text: str, cap: int) -> Optional[Tuple[str, str, int]]:
             text, tail, last
         )
         tail = begin.start() if begin else tail
-        start, end = masked(0, head), masked(tail, len(text))
+        end = _masked(text, secrets, tail, len(text))
+        unknown = [(a, min(b, head)) for a, b in secrets if a < head]
+        if unknown:
+            lead = "[Source: paste]\n"
+            marker = _truncated_marker(tail - head, None, end_follows=True)
+            known = _secret_ranges(f"{lead}{text[:head]}\n{marker}\n{end}", due)
+            if known is None:
+                return None
+            known = [(a - len(lead), b - len(lead)) for a, b in known]
+            left = marks.minus(unknown, known)
+            unknown = [(a, b) for a, b in left if text[a:b].strip()]
+        start = _masked(text, unknown, 0, head)
         total = len(start) + len(end)
         if total <= cap:
             shown = start.strip() and end.strip()

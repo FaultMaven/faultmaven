@@ -197,13 +197,15 @@ The budget is derived from the active model, not a fixed character count.
   output, keeps its first two thirds and its end, at most the last third of the
   cap from a line start, because its last lines carry the outcome. A cut can
   hide what marks a secret as one, and the prompt is redacted only once it is
-  assembled, so the whole text is read for secrets first and each one is masked
-  in both parts; if that reading fails or meets its limit, only the start is
-  shown. What accompanies the cut is the unseen-text rule (`unseen_text_rule`,
-  `templates/blocks.py`, #2401), rendered in `INQUIRY_TEMPLATE` and
-  `INVESTIGATION_BASE`: the model describes only the part of an item it was
-  shown and never states what the rest contains. The fallback prompt's upload
-  stub carries only the cut marker.
+  assembled, so the whole text is read for secrets first. Each one in the end is
+  masked. In the start, one that is still recognised once the item is cut and
+  rendered keeps the prompt redaction's placeholder, which tells equal values
+  from different ones; any other is masked. If a reading fails or meets its
+  limit, only the start is shown. What accompanies the cut is the unseen-text
+  rule (`unseen_text_rule`, `templates/blocks.py`, #2401), rendered in
+  `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model describes only the part
+  of an item it was shown and never states what the rest contains. The fallback
+  prompt's upload stub carries only the cut marker.
 - Defaults (see `InvestigationContextSettings`): a Gemini-class 15K-token prompt
   budget yields ~9K tokens (~36K chars) for evidence — more than double the old
   flat 16K-char cap — while a 6K-token Cohere/Fireworks budget yields a
