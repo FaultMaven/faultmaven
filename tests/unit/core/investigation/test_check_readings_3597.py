@@ -4,7 +4,8 @@ A model writes its structured response in the schema's order. With
 ``agent_response`` first, what a check supports was settled while the reply was
 written, or after it. ``check_readings`` is the model's working on its checks,
 sent as the first property so it is written before the reply. Nothing reads it:
-every parse path drops it whatever its value, and no dump carries it.
+every parse path drops the top-level key whatever its value, once the arguments
+have parsed to an object, and no dump carries it.
 
 What the order does to a model's answer needs a live model; these pin the order,
 and that a response with the field is read as the same response without it.
