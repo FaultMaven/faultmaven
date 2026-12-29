@@ -10,15 +10,18 @@ starts at the first:
 2. Wait until the mark is ``SETTLED`` old, for work in flight, and until the same
    person's older tenants are gone: a case there names this tenant's account.
 3. Delete its cases, then its documents, each as its own kind's delete does.
-4. Clear what is stored by enterprise or by account. A pass that still found
-   something leaves the rest to the next: finding nothing is the proof.
+4. Clear what is stored by enterprise or by account, but for an account that is now
+   anchored to another enterprise. A pass that still found something leaves the rest
+   to the next: finding nothing is the proof.
 5. Delete the organization and the users at the identity provider.
 6. Delete the enterprise's row, which takes the rest of the database with it, in the
    transaction that writes ``completed``.
 
 An account goes only if a record names it: one that a restore brought back waits, with
 the tenant closed, for the command to name it. A tenant whose row is gone has its stores
-cleared again, as a restore may have filled them. No lock: two passes at once are safe.
+cleared again, as a restore may have filled them. If no record is ``completed``, a
+restore took the row: steps 5 and 6 find no one to delete, and its line says so. No
+lock: two passes at once are safe.
 """
 
 import asyncio
@@ -65,6 +68,9 @@ from faultmaven.infrastructure.persistence.models import (
     UserModel,
 )
 from faultmaven.infrastructure.persistence.tenant_bootstrap import PROVIDER
+from faultmaven.modules.auth.domain.services.team_service import (
+    normalize_invitation_email,
+)
 from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
@@ -79,6 +85,13 @@ class End(NamedTuple):
 
     text: str
     failed: bool = False
+
+
+_CLOSED, _GONE = End("closed"), End("gone")
+_UNENDED = End(
+    "its row was gone before the erasure ended: the identity provider and the "
+    "invitations elsewhere were not reached"
+)
 
 
 @dataclass
@@ -110,24 +123,27 @@ async def close_tenants(
 ) -> Dict[str, End]:
     """Step 1 for each tenant, by id. ``start``: a start waits for it."""
     ends = {}
-    for id in (erasure.subject.id for erasure in erasures):
+    for erasure in erasures:
+        id = erasure.subject.id
         try:
             async with asyncio.timeout(start.store_seconds if start else None):
-                ends[id] = await _close(id, revoke)
+                closed = await _close(id, revoke)
+            ends[id] = _CLOSED if closed else _GONE if erasure.completed else _UNENDED
         except Exception as e:
             ends[id] = _failed(id, "close", e)
     return ends
 
 
-async def _close(id: str, revoke: Callable[[str], Awaitable[Any]]) -> End:
+async def _close(id: str, revoke: Callable[[str], Awaitable[Any]]) -> bool:
+    """Whether the tenant has a row to close."""
     async with get_db_session() as session:
         tenant = await session.get(EnterpriseModel, id, with_for_update=True)
         if tenant is None:
-            return End("gone")
+            return False
         mark_erasing(tenant)
     for account in await accounts_anchored_to(id):
         await revoke(account)
-    return End("closed")
+    return True
 
 
 def _failed(id: str, step: str, error: Exception) -> End:
@@ -148,7 +164,7 @@ async def erase_tenants(
                 continue
             # Every transaction from here on reads this enterprise's rows alone.
             set_current_enterprise_id(id)
-            end = await _Erasing(erasure, by).run(gone=closed[id].text == "gone")
+            end = await _Erasing(erasure, by).run(closed[id])
             if erasure.unread:
                 end = End(f"{end.text}; a record of it could not be read", failed=True)
             ends[id] = end
@@ -164,18 +180,18 @@ class _Erasing:
         self.id, self.erasure, self.by = erasure.subject.id, erasure, by
         self.named = erasure.ids["accounts"]
 
-    async def run(self, gone: bool) -> End:
+    async def run(self, closed: End) -> End:
         needed = ("vectors", "files", "sessions", "provider")
         if missing := [name for name in needed if getattr(self.by, name) is None]:
             return End(f"failed: not constructed: {', '.join(missing)}", failed=True)
         steps = [self._wait, self._subjects, self._stores, self._idp, self._finish]
-        for step in [self._replay] if gone else steps:
+        for step in steps if closed == _CLOSED else [self._replay]:
             try:
                 if end := await step():
                     return end
             except Exception as e:
                 return _failed(self.id, step.__name__.strip("_"), e)
-        return End("gone" if gone else "erased")
+        return End("erased") if closed == _CLOSED else closed
 
     async def _wait(self) -> Optional[End]:
         row, settled = EnterpriseModel, datetime.now(timezone.utc) - SETTLED
@@ -226,7 +242,13 @@ class _Erasing:
         ids = [id for of_one in chunks.values() for id in of_one]
         found = len(await self.by.vectors.delete_chunk_ids(ids, stamp)) if ids else 0
         found += await self.by.files.erase_enterprise(self.id)
-        for account in self.named:
+        user = UserModel
+        moved = select(user.user_id).where(
+            user.user_id.in_(self.named), user.enterprise_id != self.id
+        )
+        async with get_db_session() as session:
+            still_its = self.named - set(await session.scalars(moved))
+        for account in still_its:
             found += await self.by.sessions.erase_user(account)
         return found
 
@@ -259,7 +281,7 @@ class _Erasing:
         async with get_db_session() as session:
             row = await session.get(EnterpriseModel, self.id, with_for_update=True)
             if row is None:
-                return End("gone")
+                return End("later: its row went during the pass")
             own = select(user.user_id).where(user.enterprise_id == self.id)
             anchored = set(await session.scalars(own))
             left = bool(anchored - self.named)
@@ -306,7 +328,7 @@ async def invitations_elsewhere(
     """The invitations addressed to ``people``, by enterprise, in all but ``own``."""
     row = TeamInvitationModel
     addressed = or_(
-        row.email.in_([person.email.casefold() for person in people]),
+        row.email.in_([normalize_invitation_email(person.email) for person in people]),
         row.invited_user_id.in_([person.user_id for person in people]),
     )
     return await elsewhere(row.invitation_id, addressed, own) if people else {}

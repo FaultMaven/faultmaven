@@ -419,7 +419,9 @@ in another enterprise. For each tenant, the oldest first, it writes a `requested
 and marks the tenant in one transaction (`enterprises.deleting_since`, with
 `deleted_at`), then revokes the account's tokens. From then on no account gets in or out.
 If it says that an erasure was not confirmed, that erasure may still go ahead: run it
-again.
+again. It exits 1 only when it recorded nothing; 4 means that what is recorded goes
+ahead. Keep the person's request until the pass below shows the erasure as ended: each
+tenant's line is `erased`, then `gone`.
 
 `fm-finish-deletes` does the rest, about an hour and a half later at the earliest, and
 prints how far each tenant came:
@@ -429,7 +431,7 @@ prints how far each tenant came:
 2. It waits until the mark is an hour old, and until the person's older tenant is gone.
 3. It deletes the cases, then the documents, each as its own delete does.
 4. It clears the traces by tag, the vectors by stamp, the objects by prefix, and the
-   account's sessions. If it found anything, the next pass looks again.
+   account's sessions, unless the account is now another tenant's. If it found anything, the next pass looks again.
 5. It deletes the organization and the user at the identity provider.
 6. It deletes the enterprise's row, which takes the rest of the database with it, in the
    transaction that writes the `completed` record.
@@ -438,7 +440,7 @@ prints how far each tenant came:
 A restore brought that account back, and it goes once `fm-erase-tenant --enterprise-id`
 has been run again. After a restore a tenant with a record is closed before the API
 starts and erased again; once its row is gone, each pass clears its vectors, objects,
-sessions, and the invitations that other enterprises had sent the person.
+sessions, and the invitations that its `completed` record names.
 `enterprises_marked_over_a_day`, under `deletion_records` in
 `GET /admin/config/status`, is 0 in a healthy deployment.
 
@@ -451,10 +453,27 @@ What stays, and for how long:
 - Logs, for as long as your log pipeline keeps them, and backups, for as long as you keep
   them (30 days by design).
 - The operator access audit, by design, and the deletion records, which hold ids only.
+- After a restore of the database to before the sign-up, with the erasure not ended: the
+  person's user and organization at the identity provider, and the invitations elsewhere,
+  until you delete them ([by hand](#a-row-gone-before-the-erasure-ended)).
 - Chunks in the vector store that carry no tenant stamp and belong to no document's row.
 
 The person may sign up again with the same address and gets an empty tenant. Between
 steps 5 and 6 such a sign-up is refused, usually for no longer than one pass.
+
+### A row gone before the erasure ended
+
+After any restore of the database, read the lines of the next `fm-finish-deletes`. One
+that says a tenant's *row was gone before the erasure ended* is repeated on every run,
+with exit 0: its stores are cleared, and the rest is yours. (Two passes at once can also
+print it, once; the next run then says `gone`.) The record names no person, and its
+account id maps to nothing any more, so work from the person's request:
+
+1. At the identity provider, find the user by the address.
+2. Check that no account here has that user's id (`users.sso_provider_id`). If one does,
+   the person has come back: stop.
+3. Delete the user and their personal organization at the provider.
+4. Delete the invitations to that address in every enterprise (`team_invitations`).
 
 ## Residuals
 

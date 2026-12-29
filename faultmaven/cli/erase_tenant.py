@@ -9,10 +9,10 @@ Runs with the API's settings and database role.
 Exit codes
 ----------
 | 0 | recorded and closed, or a preview |
-| 1 | refused: nothing was written |
+| 1 | refused, or an error: nothing was recorded |
 | 2 | argparse usage error |
-| 4 | a record, a mark or a revocation was not confirmed, or a later tenant was refused:
-      what is recorded goes ahead; run it again to finish |
+| 4 | a record, a mark or a revocation was not confirmed, or a later tenant was refused
+      or met an error: what is recorded goes ahead; run it again to finish |
 """
 
 from __future__ import annotations
@@ -63,11 +63,6 @@ from faultmaven.infrastructure.persistence.rls_role_guard import (
     assert_app_db_role_enforces_rls,
 )
 from faultmaven.infrastructure.persistence.tenant_bootstrap import PROVIDER
-from faultmaven.infrastructure.tasks.erase_tenants import (
-    elsewhere,
-    invitations_elsewhere,
-    mark_erasing,
-)
 from faultmaven.modules.auth.contracts import PLATFORM_ADMIN_ROLE
 from faultmaven.modules.auth.domain.personal_tenant import (
     personal_enterprise_slug,
@@ -151,6 +146,8 @@ async def _accounts(session: Any, tenants: List[str]) -> List[UserModel]:
 
 async def _describe(tenants: Sequence[Any], people: List[UserModel]) -> None:
     """Print what would go."""
+    from faultmaven.infrastructure.tasks.erase_tenants import invitations_elsewhere
+
     bound = get_current_enterprise_id()
     try:
         for tenant in tenants:
@@ -172,16 +169,18 @@ async def _describe(tenants: Sequence[Any], people: List[UserModel]) -> None:
         print("No account is anchored here: the person's lives elsewhere, and stays.")
 
 
-async def _record_and_mark(id: str, known: Set[str], records: Any) -> None:
+async def _record_and_mark(id: str, known: Set[str], records: Any) -> bool:
     """In one transaction, under the row's lock: an account is written under a lock on
-    it too, so one that is added meanwhile is either seen here or refused there."""
+    it too, so one that is added meanwhile is either seen here or refused there.
+    ``False``: the tenant has no row any more."""
+    from faultmaven.infrastructure.tasks.erase_tenants import mark_erasing
+
     writing = False
     try:
         async with get_db_session() as session:
             tenant = await session.get(EnterpriseModel, id, with_for_update=True)
             if tenant is None:
-                print(f"Tenant {id} has no row any more: nothing was written for it.")
-                return
+                return False
             accounts = {a.user_id for a in await _accounts(session, [id])}
             if accounts - known:
                 raise _Refused(f"An account was added to {id} meanwhile: run it again.")
@@ -203,13 +202,16 @@ async def _record_and_mark(id: str, known: Set[str], records: Any) -> None:
             "still go ahead, and cannot be withdrawn. Run the command again.",
             wrote=True,
         ) from exc
-    print(f"Tenant {id}: recorded and closed.")
+    return True
 
 
 async def erase_tenant(
     *, subject: Optional[str], enterprise_id: Optional[str], erase: Optional[str]
 ) -> int:
     """Print what would go or, with ``erase``, record it. Returns the exit code."""
+    # Not at the top: the package imports a network client (TLS roots, #2692).
+    from faultmaven.infrastructure.tasks.erase_tenants import elsewhere
+
     recorded = False
     try:
         subject = _require_subject(subject)
@@ -234,15 +236,23 @@ async def erase_tenant(
         if erase != slug:
             raise _Refused(f"--erase names '{erase}', and the slug is '{slug}'.")
         for id in ids:
-            await _record_and_mark(id, known, records)
+            if not await _record_and_mark(id, known, records):
+                print(f"Tenant {id} has no row any more: nothing was written for it.")
+                continue
             recorded = True
-    except (_Refused, _StepIncomplete) as exc:
+            print(f"Tenant {id}: recorded and closed.")
+    except Exception as exc:  # noqa: BLE001 - what was recorded must be said
+        if not (recorded or isinstance(exc, (_Refused, _StepIncomplete))):
+            raise
         print(f"\n❌ {refusal_text(exc)}", file=sys.stderr)
+        if recorded:
+            print("What is recorded goes ahead. Run it again.", file=sys.stderr)
         incomplete = recorded or isinstance(exc, _StepIncomplete)
         return EXIT_INCOMPLETE if incomplete else EXIT_REFUSED
     print(
         "\nfm-finish-deletes erases it on its schedule, in about an hour and a half at "
-        "the earliest."
+        'the earliest. Keep the request until its line for each tenant is "erased", '
+        'then "gone".'
     )
     for account in sorted(known):
         try:

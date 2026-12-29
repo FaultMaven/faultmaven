@@ -20,9 +20,10 @@ holds the event loop, ends with the process. An operator's order
 Exit codes
 ----------
 | 0 | the pass ran; a case with work in flight, or a tenant whose erasure is not
-      finished, is left for the next one. Before a start also: one failed, but it is
-      closed (rule 2 of ``replay_deletes.py``), or a document's record is damaged; or
-      it was skipped |
+      finished, is left for the next one, or for the operator when its line says that
+      its row was gone first. Before a start also: one failed, but it is closed
+      (rule 2 of ``replay_deletes.py``), or a document's record is damaged; or it was
+      skipped |
 | 1 | refused (nothing done), the records could not be read or one not written, a
       store cannot be used, or a delete or an erasure failed (before a start: is not
       closed) |

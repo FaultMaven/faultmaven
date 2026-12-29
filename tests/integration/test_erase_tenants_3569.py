@@ -445,7 +445,14 @@ async def test_a_row_gone_with_its_erasure_not_ended_has_its_stores_cleared(worl
     await world.ask()
     await world.no_row()
 
-    assert (await world.run()).text == "gone"
+    unended = (
+        "its row was gone before the erasure ended: the identity provider and the "
+        "invitations elsewhere were not reached"
+    )
+    for _ in range(2):
+        assert await world.run() == (unended, False)
+    _, closed = await world.close(BeforeStart())
+    assert closed[world.id] == (unended, False)
 
     left = await world.left(world.id)
     # The identity provider's are found through the row alone, as the invitation is.
@@ -611,6 +618,91 @@ async def test_a_dry_run_writes_nothing_and_shows_what_would_go(world, capsys):
     assert "Marked:      no" not in capsys.readouterr().out
 
 
+@IN_OBJECTS
+@pytest.mark.parametrize("replayed", [False, True], ids=["pass", "replay"])
+async def test_an_account_that_moved_after_the_record_keeps_its_sessions(
+    world, monkeypatch, replayed
+):
+    """The record landed, the mark did not, and the person joined a company."""
+    monkeypatch.setattr(module, "mark_erasing", lambda tenant: 1 / 0)
+    assert await world.ask() == 4
+    monkeypatch.undo()
+    # An account that the records name too, and that has no row.
+    await world.erasers.sessions.set("s-other", {"user_id": "u_other"})
+    (erasure,) = await world.records.list_erasures()
+    erasure.ids["accounts"].add("u_other")
+    there = "UPDATE users SET enterprise_id = :n WHERE user_id = :u"
+    await world.here.rows(there, n=world.neighbour, u=world.account)
+    if replayed:
+        await world.no_row()
+
+    async def listed():
+        return [erasure]
+
+    monkeypatch.setattr(world.records, "list_erasures", listed)
+    ends = [await world.run()]
+    await world.settle()
+    ends += [await world.run() for _ in range(2)]
+
+    assert replayed or ends[-1].text == "erased"
+    kept = await world.erasers.sessions.get(f"s-{world.account}")
+    assert kept["user_id"] == world.account
+    assert await world.erasers.sessions.get("s-other") is None
+
+
+@IN_OBJECTS
+async def test_an_invitation_goes_by_the_spelling_it_is_stored_in(world):
+    """Case-folded, the two addresses are one."""
+    name = uuid4().hex[:8]
+    world.email = f"Ma\u00dfe-{name}@Example.com"
+    there = "UPDATE users SET email = :m WHERE user_id = :u"
+    await world.here.rows(there, m=world.email, u=world.account)
+    ids = {"enterprise_id": world.neighbour}
+    find = "SELECT team_id, invited_by FROM team_invitations WHERE enterprise_id = :e"
+    team, by = (await world.here.rows(find, e=world.neighbour))[0]
+    hers, other = f"ma\u00dfe-{name}@example.com", f"masse-{name}@example.com"
+    for email in (hers, other):
+        invitation = {"email": email, "status": "pending", "invited_by": by}
+        await world.add("team_invitations", {**ids, "team_id": team}, **invitation)
+
+    await world.ask()
+    await world.erased()
+
+    query = "SELECT email FROM team_invitations WHERE email IN (:a, :b)"
+    assert await world.here.rows(query, a=hers, b=other) == [(other,)]
+
+
+@IN_OBJECTS
+async def test_an_error_after_one_tenant_was_recorded_is_not_a_refusal(
+    world, monkeypatch, capsys
+):
+    older = {"enterprise_id": f"ent_{uuid4().hex[:8]}"}
+    when = datetime.now(timezone.utc) - timedelta(days=30)
+    past = {"slug": world.slug, "created_at": when, "deleted_at": when}
+    await world.add("enterprises", older, **past)
+    accounts, broken = cli._accounts, {world.id, older["enterprise_id"]}
+
+    async def unread(session, tenants):
+        if tenants[0] in broken and len(tenants) == 1:
+            raise ConnectionError("secret-host")
+        return await accounts(session, tenants)
+
+    monkeypatch.setattr(cli, "_accounts", unread)
+    # Nothing is recorded yet: the error is only an error.
+    with pytest.raises(ConnectionError):
+        await world.ask()
+    assert await world.records.list_erasures() == []
+
+    broken.remove(older["enterprise_id"])
+    assert await world.ask() == 4
+
+    err = capsys.readouterr().err
+    assert "ConnectionError" in err and "secret-host" not in err
+    assert "What is recorded goes ahead. Run it again." in err
+    (erasure,) = await world.records.list_erasures()
+    assert erasure.subject.id == older["enterprise_id"]
+
+
 REFUSED = {
     "slug": "and the slug is",
     "company": "is not a personal tenant",
@@ -673,7 +765,7 @@ async def test_no_account_here_means_the_person_lives_elsewhere(world, capsys):
 async def test_what_was_not_confirmed_is_said_and_goes_ahead(
     world, monkeypatch, capsys, fault
 ):
-    write = world.records.write
+    write, mark = world.records.write, module.mark_erasing
     if fault == "record":  # it landed, and the answer was lost
 
         async def lost(record, *, session=None):
@@ -686,7 +778,7 @@ async def test_what_was_not_confirmed_is_said_and_goes_ahead(
         def unanswered(tenant):
             raise ConnectionError("secret-host")
 
-        monkeypatch.setattr(cli, "mark_erasing", unanswered)
+        monkeypatch.setattr(module, "mark_erasing", unanswered)
     else:
         world.revoker.error = ConnectionError("secret-host")
 
@@ -697,6 +789,7 @@ async def test_what_was_not_confirmed_is_said_and_goes_ahead(
     assert ("were not revoked" if fault == "revocation" else said) in err
     assert "secret-host" not in err
     monkeypatch.setattr(world.records, "write", write)
+    monkeypatch.setattr(module, "mark_erasing", mark)
     world.revoker.error = None
     # The record is there, and the next pass closes a tenant with no mark.
     await world.erased()
