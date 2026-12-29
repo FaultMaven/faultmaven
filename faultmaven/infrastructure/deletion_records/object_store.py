@@ -90,6 +90,9 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
     async def list_completed(self) -> List[base.Completed]:
         return await asyncio.to_thread(self._read_completed)
 
+    async def list_erasures(self) -> List[base.Erasure]:
+        return await asyncio.to_thread(self._read_erasures)
+
     def _read_requested(self) -> List[base.Subject]:
         return list({s for _, s, state in self._listed() if state == "requested"})
 
@@ -101,6 +104,12 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
                 if subject.kind == "document":
                     completed.add(self._body(key))
         return list(found.values())
+
+    def _read_erasures(self) -> List[base.Erasure]:
+        return base.erasures(
+            (subject.id, state, self._body(key))
+            for key, subject, state in self._listed("enterprise/")
+        )
 
     def _body(self, key: str) -> Optional[bytes]:
         """One record, or ``None`` when the store says that it has no such object, or
@@ -120,8 +129,9 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
                     raise
         return None
 
-    def _listed(self) -> Iterator[Tuple[str, base.Subject, str]]:
-        """Each record's key, with the subject and the state it names."""
+    def _listed(self, kind: str = "") -> Iterator[Tuple[str, base.Subject, str]]:
+        """Each record's key, with the subject and the state it names. ``kind``: the
+        part of the key that names one, to list only its records."""
         if self._reader is None:
             raise base.DeletionRecordsError(
                 "Listing the deletion records needs DELETION_RECORDS_LIST_ACCESS_KEY_ID "
@@ -129,7 +139,7 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
             )
         passed_over = 0
         pages = self._reader.get_paginator("list_objects_v2").paginate(
-            Bucket=self._bucket, Prefix=PREFIX
+            Bucket=self._bucket, Prefix=PREFIX + kind
         )
         for page in pages:
             if page.get("Name") != self._bucket:  # an empty page has it too

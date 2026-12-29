@@ -53,6 +53,10 @@ def _no_marked_deletes_counted(monkeypatch):
     monkeypatch.setattr(
         "faultmaven.api.dependencies.count_marked", AsyncMock(return_value=Marked())
     )
+    monkeypatch.setattr(
+        "faultmaven.api.dependencies.count_marked_enterprises",
+        AsyncMock(return_value=2),
+    )
 
 
 @pytest.fixture
@@ -3663,6 +3667,7 @@ async def test_the_deletion_record_store_on_app_state_is_reported(
         "cases_marked_over_an_hour": 3,
         "documents_marked_over_an_hour": 0,
         "count_unavailable": None,
+        "enterprises_marked_over_a_day": 2,
         "replay_skipped_until": until if shown else None,
         "replay_skipped_reason": "the store is down" if shown else None,
     }

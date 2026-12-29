@@ -3,7 +3,8 @@
 What `DELETE /api/v1/cases/{case_id}` does, when it refuses, and what it can
 still miss, how the knowledge base's draft and document deletes purge their
 LLM traces the same way, and how an authored document's delete finishes once it
-has started. The full contract of each answer is in the generated
+has started. [Erasing a personal tenant](#erasing-a-personal-tenant-3569) uses all of them.
+The full contract of each answer is in the generated
 [API reference](../reference/api/README.md).
 
 ## What a delete clears
@@ -398,6 +399,62 @@ What this does not cover:
   without that order.
 - A single tenant, whose records are in the database that is restored: nothing is
   replayed.
+
+## Erasing a personal tenant (#3569)
+
+**Erasing is not retiring.** `fm-personal-tenant retire` closes a tenant and keeps its
+cases, evidence and knowledge. `fm-erase-tenant` deletes all of it, with the person's
+account and older personal tenants, and cannot be withdrawn. It needs
+`TENANT_PROVIDER=multi`, the store for the deletion records and the identity provider,
+and it erases personal tenants only.
+
+```bash
+fm-erase-tenant --subject user_01H...                   # what would go; writes nothing
+fm-erase-tenant --subject user_01H... --erase personal-3f9c...
+```
+
+Run it with the API's own settings and database role. It refuses a tenant with more
+than one account, a service account or an operator's, and an account that created a case
+in another enterprise. For each tenant, the oldest first, it writes a `requested` record
+and marks the tenant in one transaction (`enterprises.deleting_since`, with
+`deleted_at`), then revokes the account's tokens. From then on no account gets in or out.
+If it says that an erasure was not confirmed, that erasure may still go ahead: run it
+again.
+
+`fm-finish-deletes` does the rest, about an hour and a half later at the earliest, and
+prints how far each tenant came:
+
+1. It closes every tenant that has a record, before it does anything else. A failed
+   revocation ends that tenant's pass, and stops an API start (`--before-start`).
+2. It waits until the mark is an hour old, and until the person's older tenant is gone.
+3. It deletes the cases, then the documents, each as its own delete does.
+4. It clears the traces by tag, the vectors by stamp, the objects by prefix, and the
+   account's sessions. If it found anything, the next pass looks again.
+5. It deletes the organization and the user at the identity provider.
+6. It deletes the enterprise's row, which takes the rest of the database with it, in the
+   transaction that writes the `completed` record.
+
+"Later" in that line needs nothing from you, but for one: *an account no record names*.
+A restore brought that account back, and it goes once `fm-erase-tenant --enterprise-id`
+has been run again. After a restore a tenant with a record is closed before the API
+starts and erased again; once its row is gone, each pass clears its vectors, objects,
+sessions, and the invitations that other enterprises had sent the person.
+`enterprises_marked_over_a_day`, under `deletion_records` in
+`GET /admin/config/status`, is 0 in a healthy deployment.
+
+What stays, and for how long:
+
+- Until it lapses in Redis: replayed answers tied to no case (1 h), case number counters
+  (48 h), sign-in state, OAuth codes, rate-limit windows and token watermarks.
+- In each process until it ends: the response cache. The trace client's local buffer, on
+  the pod that holds it.
+- Logs, for as long as your log pipeline keeps them, and backups, for as long as you keep
+  them (30 days by design).
+- The operator access audit, by design, and the deletion records, which hold ids only.
+- Chunks in the vector store that carry no tenant stamp and belong to no document's row.
+
+The person may sign up again with the same address and gets an empty tenant. Between
+steps 5 and 6 such a sign-up is refused, usually for no longer than one pass.
 
 ## Residuals
 

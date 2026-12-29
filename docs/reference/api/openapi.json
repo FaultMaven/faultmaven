@@ -3099,7 +3099,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why both counts are null: the database is not migrated, its role for the API may not execute deletion_marks_older_than, or another failure, named in the server log.",
+            "description": "Why those two counts are null: the database is not migrated, its role for the API may not execute deletion_marks_older_than, or another failure, named in the server log.",
             "title": "Count Unavailable"
           },
           "documents_marked_over_an_hour": {
@@ -3113,6 +3113,18 @@
             ],
             "description": "The same for knowledge documents.",
             "title": "Documents Marked Over An Hour"
+          },
+          "enterprises_marked_over_a_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tenants whose erasure began over a day ago and has not ended. Null, never 0, when they could not be counted.",
+            "title": "Enterprises Marked Over A Day"
           },
           "last_write_at": {
             "anyOf": [
@@ -3176,6 +3188,7 @@
           "cases_marked_over_an_hour",
           "documents_marked_over_an_hour",
           "count_unavailable",
+          "enterprises_marked_over_a_day",
           "replay_skipped_until",
           "replay_skipped_reason"
         ],
@@ -8433,7 +8446,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "19.6.0"
+    "version": "19.7.0"
   },
   "openapi": "3.1.0",
   "paths": {

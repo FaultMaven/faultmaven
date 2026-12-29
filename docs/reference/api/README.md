@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.6.0
+**Version:** 19.7.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -5537,8 +5537,9 @@ The store for the record of a delete, and the deletes not finished (ADR-022).
 
 - `adapter` (object, required) — Where the records are written. Null when no store was built.
 - `cases_marked_over_an_hour` (object, required) — Cases marked as being deleted over an hour ago, in every enterprise. Null, never 0, when they could not be counted.
-- `count_unavailable` (object, required) — Why both counts are null: the database is not migrated, its role for the API may not execute deletion_marks_older_than, or another failure, named in the server log.
+- `count_unavailable` (object, required) — Why those two counts are null: the database is not migrated, its role for the API may not execute deletion_marks_older_than, or another failure, named in the server log.
 - `documents_marked_over_an_hour` (object, required) — The same for knowledge documents.
+- `enterprises_marked_over_a_day` (object, required) — Tenants whose erasure began over a day ago and has not ended. Null, never 0, when they could not be counted.
 - `last_write_at` (object, required) — This process's last write in its own transaction. Null: none yet.
 - `last_write_outcome` (object, required) — 'unconfirmed': the store did not confirm that write.
 - `replay_skipped_reason` (object, required) — The operator's reason for it, null with it.

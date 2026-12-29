@@ -1033,9 +1033,15 @@ class DeletionRecordsStatus(BaseModel):
         Literal["function_missing", "not_granted", "query_failed"]
     ] = Field(
         description=(
-            "Why both counts are null: the database is not migrated, its role for "
+            "Why those two counts are null: the database is not migrated, its role for "
             "the API may not execute deletion_marks_older_than, or another failure, "
             "named in the server log."
+        )
+    )
+    enterprises_marked_over_a_day: Optional[int] = Field(
+        description=(
+            "Tenants whose erasure began over a day ago and has not ended. Null, "
+            "never 0, when they could not be counted."
         )
     )
     replay_skipped_until: Optional[datetime] = Field(

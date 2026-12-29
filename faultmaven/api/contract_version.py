@@ -151,6 +151,16 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.7.0",
+        level="MINOR",
+        title=(
+            "`deletion_records` in `GET /admin/config/status` gains "
+            "`enterprises_marked_over_a_day` (#3569)."
+        ),
+        body=r"""How many tenants an operator asked to erase over a day ago that are not gone: 0 in
+a healthy deployment, null when they could not be counted. MINOR: one added field.""",
+    ),
+    ContractChange(
         version="19.6.0",
         level="MINOR",
         title=(

@@ -309,25 +309,24 @@ async def _resolve_auth_service() -> Any:
         # #828), and it did so before this function's own refusals could run —
         # so the operator saw a traceback instead of `_Refused`.
         raise _Refused(
-            f"Refusing to retire: this process could not be composed, so it "
+            f"Refusing: this process could not be composed, so it "
             f"cannot revoke ({refusal_text(exc)})."
         ) from exc
     auth_service = container.get_auth_service()
     if auth_service is None:
         raise _Refused(
             "No auth service is available, so the subject's tokens cannot be "
-            "revoked. Refusing: a retirement that leaves live tokens valid "
-            "for the retired tenant has not retired it."
+            "revoked. Refusing: a tenant whose tokens stay valid is not closed."
         )
     store = container.get_service("token_revocation_store")
     if store is None:
         raise _Refused(
             "No token revocation store is wired, so the watermark cannot be "
-            "written. Refusing to retire."
+            "written. Refusing."
         )
     unusable = await _revocation_store_unusable(store)
     if unusable is not None:
-        raise _Refused(f"Refusing to retire: {unusable}.")
+        raise _Refused(f"Refusing: {unusable}.")
     return auth_service
 
 

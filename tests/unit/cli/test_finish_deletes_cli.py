@@ -23,7 +23,13 @@ from faultmaven.config.settings import (
     DeletionReplaySettings,
     FaultMavenSettings,
 )
-from faultmaven.infrastructure.deletion_records.base import Completed, Subject
+from faultmaven.infrastructure.deletion_records.base import (
+    BeforeStart,
+    Completed,
+    Erasure,
+    Subject,
+)
+from faultmaven.infrastructure.tasks import erase_tenants as tenants
 from tests.integration.test_alembic_migrations import prepare_database
 from tests.integration.test_deletion_records import _REQUIRES_BOTO3
 
@@ -77,6 +83,7 @@ def deployment(monkeypatch):
         records=SimpleNamespace(
             list_requested=AsyncMock(return_value=[subject]),
             list_completed=AsyncMock(return_value=[]),
+            list_erasures=AsyncMock(return_value=[]),
         ),
         service=SimpleNamespace(
             marked_for_deletion=AsyncMock(return_value={"case_1"}),
@@ -174,8 +181,9 @@ async def test_a_document_is_finished_by_the_knowledge_service(deployment, capsy
     deployment.knowledge.finish_delete.assert_awaited_once_with("doc_1", "e1")
 
 
-async def test_records_that_cannot_be_listed_exit_1(deployment, capsys):
-    deployment.records.list_requested.side_effect = ConnectionError("s3.internal")
+@pytest.mark.parametrize("listing", ["list_requested", "list_erasures"])
+async def test_records_that_cannot_be_listed_exit_1(deployment, capsys, listing):
+    getattr(deployment.records, listing).side_effect = ConnectionError("s3.internal")
     assert await cli.finish_deletes() == 1
     out, err = capsys.readouterr()
     assert out == "" and "could not be read: ConnectionError" in err
@@ -219,6 +227,70 @@ async def test_what_a_replay_exits_with(
     assert await cli.finish_deletes() == scheduled
     service.finish_delete.assert_awaited_once_with("case_1", "e1")
     assert "Finished: 1" in capsys.readouterr().out
+
+
+@pytest.fixture
+def tenant(deployment, monkeypatch):
+    """One tenant to erase, how each half of its pass ends, and what ran in turn."""
+    subject = Subject(kind="enterprise", id="e9", enterprise_id="e9")
+    deployment.records.list_erasures.return_value = [Erasure(subject)]
+    made = SimpleNamespace(closed=tenants.End("closed"), end=tenants.End("erased"))
+    made.ran, made.start = [], None
+
+    async def close(erasures, revoke, start=None):
+        made.ran.append("close")
+        made.start = start
+        return {e.subject.id: made.closed for e in erasures}
+
+    async def erase(erasures, closed, erasers):
+        made.ran.append("erase")
+        assert erasers.records is deployment.records
+        return {id: made.end for id in closed}
+
+    def in_turn(name, answer):
+        async def run(*_):
+            made.ran.append(name)
+            return answer
+
+        return run
+
+    monkeypatch.setattr(tenants, "close_tenants", close)
+    monkeypatch.setattr(tenants, "erase_tenants", erase)
+    case = Completed(Subject(kind="case", id="case_2", enterprise_id="e1"))
+    deployment.records.list_completed.return_value = [case]
+    service = deployment.service
+    service.finish_delete.side_effect = in_turn("finish", "finished")
+    service.replay_delete.side_effect = in_turn("replay", "nothing")
+    return made
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_a_schedule_closes_first_and_erases_last(
+    deployment, tenant, capsys, failed
+):
+    tenant.end = tenants.End("how it ended", failed)
+    assert await cli.finish_deletes() == int(failed)
+    assert tenant.ran == ["close", "finish", "replay", "erase"]
+    assert "Tenant e9: how it ended" in capsys.readouterr().out
+
+
+async def test_a_replay_that_stops_keeps_no_tenant_open(deployment, tenant, capsys):
+    deployment.service.replay_delete.side_effect = _DOWN
+    deployment.service.probe_stores.side_effect = _DOWN
+    assert await cli.finish_deletes() == 1
+    assert tenant.ran == ["close", "finish"]
+    assert "Tenant e9: closed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_a_start_only_closes_and_needs_every_tenant_closed(
+    deployment, tenant, capsys, failed
+):
+    tenant.closed = tenants.End("how it ended", failed)
+    assert await cli.finish_deletes(Mock()) == int(failed)
+    assert tenant.ran == (["close"] if failed else ["close", "replay"])
+    assert isinstance(tenant.start, BeforeStart)
+    assert "Tenant e9: how it ended" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -362,7 +434,9 @@ if hangs == "records":
 container.container = SimpleNamespace(
     initialize=initialize,
     shutdown=AsyncMock(return_value=True),
-    get_service=lambda name: SimpleNamespace(list_completed=listed),
+    get_service=lambda name: SimpleNamespace(
+        list_completed=listed, list_erasures=AsyncMock(return_value=[])
+    ),
     get_case_service=lambda: service,
     get_knowledge_service=lambda: SimpleNamespace(probe_stores=AsyncMock()),
 )

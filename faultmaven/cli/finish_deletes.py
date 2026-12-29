@@ -1,5 +1,6 @@
-"""Finish the case and document deletes that stopped after their mark, and delete
-again those that a restore brought back, in every enterprise.
+"""Finish the case and document deletes that stopped after their mark, delete again
+those that a restore brought back, in every enterprise, and erase the tenants that
+``fm-erase-tenant`` marked.
 
 For a deployment that keeps the records of its deletes in the object store
 (``TENANT_PROVIDER=multi``): the API holds no key that can list them, so this
@@ -7,21 +8,24 @@ runs on a schedule as its own process, with the API's settings and the two
 ``DELETION_RECORDS_LIST_*`` keys. It refuses settings the API refuses as a
 deployment (``validate_deployment_coherence``). It is one pass of
 ``faultmaven/infrastructure/tasks/finish_deletes.py``, then one of
-``replay_deletes.py`` beside it.
+``replay_deletes.py`` beside it. ``erase_tenants.py`` closes its tenants before both,
+so that neither can keep one open, and does the rest after them.
 
-``--before-start`` runs the second alone, for an API start that waits for it. It
-always ends: composing the stores, reading the records and every store call after
-that have a time limit each, and a call that hangs in a thread, or holds the event
-loop, ends with the process. An operator's order
+``--before-start`` closes the tenants and runs the second alone, for an API start that
+waits for it. It always ends: composing the stores, reading the records and every
+store call after that have a time limit each, and a call that hangs in a thread, or
+holds the event loop, ends with the process. An operator's order
 (``DELETION_REPLAY_SKIP_UNTIL`` and ``_REASON``) passes it before anything opens.
 
 Exit codes
 ----------
-| 0 | the pass ran; a case with work in flight is left for the next one. Before a
-      start also: one failed, but it is closed (rule 2 of ``replay_deletes.py``), or
-      a document's record is damaged; or it was skipped |
+| 0 | the pass ran; a case with work in flight, or a tenant whose erasure is not
+      finished, is left for the next one. Before a start also: one failed, but it is
+      closed (rule 2 of ``replay_deletes.py``), or a document's record is damaged; or
+      it was skipped |
 | 1 | refused (nothing done), the records could not be read or one not written, a
-      store cannot be used, or a delete failed (before a start: is not closed) |
+      store cannot be used, or a delete or an erasure failed (before a start: is not
+      closed) |
 | 2 | argparse usage error |
 """
 
@@ -45,9 +49,9 @@ from faultmaven.utils.exception_name import exception_log_name
 
 #: argparse's ``description``. A literal: ``python -OO`` strips docstrings.
 _SUMMARY = (
-    "Finish the case and document deletes that stopped after their mark, and delete "
-    "again those that a restore brought back: one pass over the records in the "
-    "object store (TENANT_PROVIDER=multi)."
+    "Finish the case and document deletes that stopped after their mark, delete again "
+    "those that a restore brought back, and erase the tenants that fm-erase-tenant "
+    "marked: one pass over the records in the object store (TENANT_PROVIDER=multi)."
 )
 
 #: Before a start: how long the stores may take to be composed, the records to be
@@ -129,10 +133,12 @@ async def finish_deletes(composing: Optional[threading.Timer] = None) -> int:
     )
     from faultmaven.config.settings import get_settings
     from faultmaven.container import container
+    from faultmaven.container.providers.services import llm_trace_eraser
     from faultmaven.infrastructure.deletion_records.base import BeforeStart
     from faultmaven.infrastructure.persistence.rls_role_guard import (
         assert_app_db_role_enforces_rls,
     )
+    from faultmaven.infrastructure.tasks import erase_tenants as tenants
     from faultmaven.infrastructure.tasks import finish_deletes as task
     from faultmaven.infrastructure.tasks import replay_deletes as replay
 
@@ -154,6 +160,10 @@ async def finish_deletes(composing: Optional[threading.Timer] = None) -> int:
         "case": container.get_case_service(),
         "document": container.get_knowledge_service(),
     }
+
+    async def revoke(user_id: str) -> None:
+        await container.get_auth_service().revoke_user_tokens(user_id)
+
     start, reading, done = None, None, task.Pass()
     if composing:
         composing.cancel()
@@ -162,7 +172,9 @@ async def finish_deletes(composing: Optional[threading.Timer] = None) -> int:
         reading = _end_within(READ_SECONDS, 1, why)
     began = time.monotonic()
     try:
+        erasures = await records.list_erasures()
         if not start:
+            closed = await tenants.close_tenants(erasures, revoke)
             done = await task.finish_deletes(records, finishers)
             print(
                 f"Finished: {done.finished}  Left for the next run: {done.later}  "
@@ -176,10 +188,14 @@ async def finish_deletes(composing: Optional[threading.Timer] = None) -> int:
     finally:
         if reading:
             reading.cancel()
+    if start and _print_ends(await tenants.close_tenants(erasures, revoke, start)):
+        return 1
     try:
         again = await replay.replay_deletes(listed, finishers, start)
     except replay.ReplayStopped as exc:
         print(f"❌ The replay stopped: {refusal_text(exc)}", file=sys.stderr)
+        if not start:
+            _print_ends(closed)
         return 1
     print(
         f"Replayed: {again.replayed}  Marked, left for the next run: {again.later}  "
@@ -187,7 +203,26 @@ async def finish_deletes(composing: Optional[threading.Timer] = None) -> int:
     )
     if start and start.kept_traces:
         print(f"Cases that kept their LLM traces: {len(start.kept_traces)}")
-    return 1 if done.failed or (again.failed and not start) else 0
+    if start:
+        return 0
+    erasers = tenants.Erasers(
+        records=records,
+        deletes=finishers,
+        traces=llm_trace_eraser(settings),
+        vectors=container.get_service("knowledge_vector_store"),
+        files=container.get_service("file_storage_service"),
+        sessions=container.get_service("session_store"),
+        provider=container.get_service("sso_identity_provider"),
+    )
+    left = _print_ends(await tenants.erase_tenants(erasures, closed, erasers))
+    return 1 if done.failed or again.failed or left else 0
+
+
+def _print_ends(ends: Any) -> bool:
+    """One line for each tenant, by id; whether one failed."""
+    for id, end in ends.items():
+        print(f"Tenant {id}: {end.text}")
+    return any(end.failed for end in ends.values())
 
 
 async def _before_start(composing: threading.Timer) -> int:
@@ -207,7 +242,10 @@ def main() -> None:
     parser.add_argument(
         "--before-start",
         action="store_true",
-        help="Only delete again what a restore brought back; an API start waits for it.",
+        help=(
+            "Only close the tenants being erased and delete again what a restore "
+            "brought back; an API start waits for it."
+        ),
     )
     before_start = parser.parse_args().before_start
     require_persistent_database_or_exit()

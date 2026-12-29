@@ -7,7 +7,11 @@ from typing import NamedTuple, Optional
 from sqlalchemy import func, select, text
 
 from faultmaven.infrastructure.persistence.database import get_db_session
-from faultmaven.infrastructure.persistence.models import CaseModel, KnowledgeItemModel
+from faultmaven.infrastructure.persistence.models import (
+    CaseModel,
+    EnterpriseModel,
+    KnowledgeItemModel,
+)
 from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
@@ -46,3 +50,16 @@ async def count_marked(hours: int) -> Marked:
     except Exception as e:
         logger.error("Marked deletes were not counted: %s", exception_log_name(e))
         return Marked(unavailable="query_failed")
+
+
+async def count_marked_enterprises(hours: int) -> Optional[int]:
+    """The enterprises marked for more than ``hours``: no row security hides one.
+    ``None``: not counted. Never raises."""
+    before = datetime.now(timezone.utc) - timedelta(hours=hours)
+    try:
+        async with get_db_session() as session:
+            marked = select(func.count()).where(EnterpriseModel.deleting_since < before)
+            return await session.scalar(marked)
+    except Exception as e:
+        logger.error("Marked enterprises were not counted: %s", exception_log_name(e))
+        return None

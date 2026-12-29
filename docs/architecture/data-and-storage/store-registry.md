@@ -16,11 +16,11 @@ have since drifted (#2911). One exception: the trace SDK's own
 local buffer, which FaultMaven's code does not show, is cited to the document
 and the issue that state it.
 
-**Tenant retirement is deferred** ([ruling on #2616](https://github.com/FaultMaven/faultmaven/issues/2616#issuecomment-6716225805)).
-Retiring a tenant keeps its cases, evidence and knowledge items today
-(`faultmaven/cli/personal_tenant.py:59-60`). Each row's retirement cell says
-how a retirement would reach the store, by its own tenant stamp or through the
-owning row, and `not built`.
+**Retiring a tenant keeps its data** ([ruling on #2616](https://github.com/FaultMaven/faultmaven/issues/2616#issuecomment-6716225805)):
+its cases, evidence and knowledge items (`faultmaven/cli/personal_tenant.py`).
+**Erasing a personal tenant** deletes it (#3569;
+[Erasing a tenant](../../operations/case-deletion.md#erasing-a-personal-tenant-3569)).
+Each row's cell says how the erasure reaches the store.
 
 **In scope:** every store a FaultMaven process writes whose contents outlive the
 request that wrote them, or that another process reads. A Redis key family is
@@ -42,7 +42,7 @@ repository: its two SQLite files and the `faultmaven_slack` PostgreSQL database
 | Writer | the module that writes the store; no other module does |
 | Place relative to the turn's commit | inside · gated on it · outside, with the reason · not written by turns |
 | Delete | the end of life for each owner kind |
-| Tenant retirement | how a retirement would reach the store, and `not built` |
+| Tenant erasure | how the erasure of a personal tenant reaches the store, or what stays |
 | Wipe | what `fm-wipe-deployment` does to the store |
 | Retention bound | the time bound on what no delete reaches; `none` where there is none |
 
@@ -90,35 +90,35 @@ the Redis rows live in the API process's in-process FakeRedis and end with it;
 
 ## How each store's data ends
 
-| Store | Delete, per owner kind | Tenant retirement | Wipe | Retention bound |
+| Store | Delete, per owner kind | Tenant erasure | Wipe | Retention bound |
 |---|---|---|---|---|
-| **Relational tables** | case: the row goes after its erasers, with its `CASCADE` children; document: an authored one's row is deleted, a built-in one is unpublished; conversion: a case delete removes the case's conversion jobs and drafts, and a document delete discards its drafts with its mark, then removes them, and their conversions once nothing else uses them; user: `DELETE /auth/users/{username}`, refused while the account created cases, and deactivation is a soft delete; enterprise: `not built` | by `enterprise_id` (`ON DELETE CASCADE` from `enterprises`); a retirement soft-deletes the enterprise row and keeps its rows: `not built` | `DROP DATABASE`, an operator step. `--verify` asserts the tenant, case and identity tables empty and the five migration-seeded tables (`enterprises`, `teams`, `permissions`, `role_permissions`, `roles`) non-empty, and reports `knowledge_items` without asserting it | none, except the usage ledger and `token_revocations` (standalone): a revocation stops revoking at its `expires_at`, and each write that adds a revocation deletes every elapsed row |
-| **Usage ledger** | case: turn rows go with the case (`ON DELETE CASCADE`); daily rows name no case and stay | by the row's `enterprise_id`: `not built` | `DROP DATABASE` | daily rows 400 days, turn rows 90 days (`LLM_USAGE_DAILY_RETENTION_DAYS`, `LLM_USAGE_TURN_RETENTION_DAYS`), pruned by the `llm_usage_retention` job where it runs: the job runner, or the in-process scheduler under `RUN_SCHEDULER` (default off) |
-| **Case evidence vectors** | case: the collection is deleted before the row; a closed case keeps it | through the case row's `enterprise_id`: `not built` | cleared | none built. The orphan sweep reclaims a collection whose case row is gone: in-process every 6 h under `RUN_SCHEDULER` (refused under multi-tenancy), or the `case_cleanup` job |
-| **KB vectors** | document: an authored one's vectors are deleted once its row is marked, before it goes; a leftover chunk is never served (every read is row-checked) and the authored-orphan sweep removes it where an operator arms it; a built-in one's vectors go at the next pack-loading bootstrap | by the chunk's `enterprise_id` stamp: `not built` | cleared | none |
-| **Evidence objects** | case: every object under the case's prefix, sidecars included, before the row | by the key's `{enterprise_id}/` prefix: `not built` | cleared | none built in `infrastructure/storage/`; a bucket lifecycle policy is the operator's. An unlinked orphan older than `ORPHAN_FILE_TTL_HOURS` is swept where `ORPHAN_CLEANUP_ENABLED` (default off) |
-| **Redis `session:`, `sessions:user:`, `client_index:`** | user: `DELETE /sessions/{session_id}` deletes one session | through the user row: `not built` | cleared | `SESSION_TIMEOUT_MINUTES` (default 30) past the last write; an index lives as long as its newest session |
-| **Redis `session:case_seq:`** | none | through the user row: `not built` | cleared, under `session:` | 48 h |
-| **Redis `session:session:…:current_case_id`** | case: erased by the case delete | through the case row: `not built` | cleared, under `session:` | 24 h |
-| **Redis `idempotency:`** | case: every entry whose request acted on the case, as its route declared, not every case it mentions, through `idempotency:case:{case_id}`, erased by the case delete; one cached after the eraser read the index, or under an index Redis lost, is a [residual](../../operations/case-deletion.md#residuals); user: none | no stamp to reach it by: `not built` | cleared, the indexes with it | 1 h; an index, 1 h past its newest entry |
+| **Relational tables** | case: the row goes after its erasers, with its `CASCADE` children; document: an authored one's row is deleted, a built-in one is unpublished; conversion: a case delete removes the case's conversion jobs and drafts, and a document delete discards its drafts with its mark, then removes them, and their conversions once nothing else uses them; user: `DELETE /auth/users/{username}`, refused while the account created cases, and deactivation is a soft delete; enterprise: `fm-erase-tenant`, a personal tenant alone | a retirement soft-deletes the enterprise row and keeps its rows; an erasure deletes the row, and `ON DELETE CASCADE` takes every row with its `enterprise_id`, the accounts included. The operator access audit stays, by design | `DROP DATABASE`, an operator step. `--verify` asserts the tenant, case and identity tables empty and the five migration-seeded tables (`enterprises`, `teams`, `permissions`, `role_permissions`, `roles`) non-empty, and reports `knowledge_items` without asserting it | none, except the usage ledger and `token_revocations` (standalone): a revocation stops revoking at its `expires_at`, and each write that adds a revocation deletes every elapsed row |
+| **Usage ledger** | case: turn rows go with the case (`ON DELETE CASCADE`); daily rows name no case and stay | goes with the enterprise row (`ON DELETE CASCADE`) | `DROP DATABASE` | daily rows 400 days, turn rows 90 days (`LLM_USAGE_DAILY_RETENTION_DAYS`, `LLM_USAGE_TURN_RETENTION_DAYS`), pruned by the `llm_usage_retention` job where it runs: the job runner, or the in-process scheduler under `RUN_SCHEDULER` (default off) |
+| **Case evidence vectors** | case: the collection is deleted before the row; a closed case keeps it | with each case's delete | cleared | none built. The orphan sweep reclaims a collection whose case row is gone: in-process every 6 h under `RUN_SCHEDULER` (refused under multi-tenancy), or the `case_cleanup` job |
+| **KB vectors** | document: an authored one's vectors are deleted once its row is marked, before it goes; a leftover chunk is never served (every read is row-checked) and the authored-orphan sweep removes it where an operator arms it; a built-in one's vectors go at the next pack-loading bootstrap | with each document's delete, then by the chunk's `enterprise_id` stamp | cleared | none |
+| **Evidence objects** | case: every object under the case's prefix, sidecars included, before the row | with each case's delete, then by the key's `{enterprise_id}/` prefix | cleared | none built in `infrastructure/storage/`; a bucket lifecycle policy is the operator's. An unlinked orphan older than `ORPHAN_FILE_TTL_HOURS` is swept where `ORPHAN_CLEANUP_ENABLED` (default off) |
+| **Redis `session:`, `sessions:user:`, `client_index:`** | user: `DELETE /sessions/{session_id}` deletes one session | by the ids of the accounts that the erasure's records name | cleared | `SESSION_TIMEOUT_MINUTES` (default 30) past the last write; an index lives as long as its newest session |
+| **Redis `session:case_seq:`** | none | stays: bounded by its TTL | cleared, under `session:` | 48 h |
+| **Redis `session:session:…:current_case_id`** | case: erased by the case delete | with each case's delete | cleared, under `session:` | 24 h |
+| **Redis `idempotency:`** | case: every entry whose request acted on the case, as its route declared, not every case it mentions, through `idempotency:case:{case_id}`, erased by the case delete; one cached after the eraser read the index, or under an index Redis lost, is a [residual](../../operations/case-deletion.md#residuals); user: none | with each case's delete; an answer tied to no case stays: bounded by its TTL | cleared, the indexes with it | 1 h; an index, 1 h past its newest entry |
 | **Redis `sso:state:`, `sso:login:`** | consumed once | none needed: bounded by its TTL | cleared | 600 s and 60 s |
 | **Redis `oauth:code:`, `oauth:claim:`** | claimed once | none needed: bounded by its TTL | cleared | `OAUTH_CODE_EXPIRY_SECONDS` (default 600); a claim inherits its code's remaining TTL |
 | **Redis `password_reset:`** | none | none needed: bounded by its TTL | cleared | 1 h |
-| **Redis `redaction:registry:{case_id}`** | case: erased by the case delete | through the case row: `not built` | cleared, under `redaction:registry:` | 7 days, re-armed on every write |
+| **Redis `redaction:registry:{case_id}`** | case: erased by the case delete | with each case's delete | cleared, under `redaction:registry:` | 7 days, re-armed on every write |
 | **Redis `redaction:pseudonym_key_fingerprint`** | none; deleted by hand when the key is rotated | not tenant data | cleared, by its exact name | none |
-| **Redis token revocations** | none | through the user row: `not built` | cleared (the configured prefix) | a token id: the token's remaining life; a user watermark: the longest token lifetime plus the mint-basis carry and the final stamp's clock allowance (rounded up to 1 s) |
+| **Redis token revocations** | none | stays: bounded by its TTL | cleared (the configured prefix) | a token id: the token's remaining life; a user watermark: the longest token lifetime plus the mint-basis carry and the final stamp's clock allowance (rounded up to 1 s) |
 | **Redis `<preset>:rl:`** | none | none needed: bounded by its TTL | cleared, for all three namespaces (`faultmaven_dev`, `faultmaven_prod`, `faultmaven_staging`) | the limit's window plus 60 s |
 | **Redis `<preset>:dedup:`** | none | none needed: bounded by its TTL | cleared, for all three namespaces | the endpoint's TTL (default 30 s) |
-| **Redis `case-inflight:`, `case-deleting:`** | the tombstone is removed when its delete is refused or fails | by the key's enterprise id: `not built`; bounded by its TTL | cleared; a lease holder still renewing rewrites its lease and fails `--verify`, while a tombstone stays gone | 30 s after the holder's last renewal (every 10 s), plus a 5 s key margin for the lease |
-| **Redis `turn-inflight:`** | released once the turn is answered | by the key's enterprise id: `not built`; bounded by its TTL | cleared; never renewed, so it stays gone | the turn's response bound plus 30 s |
-| **Redis `kb-inflight:`** | released once the request is answered | by the key's enterprise id: `not built`; bounded by its TTL | cleared; renewed only while held, so it stays gone | 60 s, renewed every 20 s while the request runs |
+| **Redis `case-inflight:`, `case-deleting:`** | the tombstone is removed when its delete is refused or fails | stays: bounded by its TTL | cleared; a lease holder still renewing rewrites its lease and fails `--verify`, while a tombstone stays gone | 30 s after the holder's last renewal (every 10 s), plus a 5 s key margin for the lease |
+| **Redis `turn-inflight:`** | released once the turn is answered | stays: bounded by its TTL | cleared; never renewed, so it stays gone | the turn's response bound plus 30 s |
+| **Redis `kb-inflight:`** | released once the request is answered | stays: bounded by its TTL | cleared; renewed only while held, so it stays gone | 60 s, renewed every 20 s while the request runs |
 | **Redis `idem-inflight:`** | released once the request is answered, or, best effort, by a request cancelled before its route ran (a shutdown's anyio scope cancel can cut that release short; the claim then lapses at its TTL) | none needed: bounded by its TTL | cleared; renewed only while held, so it stays gone | 60 s, renewed every 20 s while the request runs |
 | **Redis `job:`** | no writer | — | left, reported under no known prefix | 24 h, were one written |
 | **Redis `lock:report_generation:case:`** | no writer | — | left, reported under no known prefix | 300 s, were one written |
 | **Redis `auth:`** | user: the account's keys | no stamp to reach it by: `not built` | left, reported under no known prefix: nothing boots the Redis user store (fm#1647), so another application's `auth:` keys are never deleted | none |
 | **Redis `faultmaven:llm_config:version`** | none | not tenant data | cleared, by its exact name; a live replica then stops reloading until the counter passes its applied version or it restarts | none |
-| **Trace store** | case and conversion: purged by their tags before the case delete and the draft and document deletes, with the residuals in [Case deletion](../../operations/case-deletion.md#residuals) | by the `enterprise_id` tag: `not built`, and no retention bound covers it | not covered by `fm-wipe-deployment`; `fm-purge-traces` deletes by start time | none: no bound can be verified through Opik's API (#2700), so content stays refused (#2616 K0, #2669). Content written before #2669 stays until an operator runs `fm-purge-traces` ([runbook](../../operations/case-deletion.md#purging-the-traces-written-before-2698)) |
-| **Trace SDK's local buffer** | replayed to the backend when a delete runs on that pod, and only then purgeable there | as the trace store | not covered: pending #2616 | none: a parked trace otherwise replays at the monitor's next ping once the backend is back: within the SDK's default interval when the backend URL has no path (the form checked live), and in effect never under any other form: #2573 |
+| **Trace store** | case and conversion: purged by their tags before the case delete and the draft and document deletes, with the residuals in [Case deletion](../../operations/case-deletion.md#residuals) | by the `enterprise_id` tag; no retention bound covers what a retirement keeps | not covered by `fm-wipe-deployment`; `fm-purge-traces` deletes by start time | none: no bound can be verified through Opik's API (#2700), so content stays refused (#2616 K0, #2669). Content written before #2669 stays until an operator runs `fm-purge-traces` ([runbook](../../operations/case-deletion.md#purging-the-traces-written-before-2698)) |
+| **Trace SDK's local buffer** | replayed to the backend when a delete runs on that pod, and only then purgeable there | not reached | not covered: pending #2616 | none: a parked trace otherwise replays at the monitor's next ping once the backend is back: within the SDK's default interval when the backend URL has no path (the form checked live), and in effect never under any other form: #2573 |
 | **LLM response cache** | none, a stated exclusion ([ruling on #2624](https://github.com/FaultMaven/faultmaven/issues/2624#issuecomment-6719598372)): entries outlive a case delete, at most 1,000 per replica, evicted oldest first, or until the process ends. No request asks for a deleted case id again, and an eraser would need a cross-replica broadcast for memory nothing can read | no stamp to reach it by; ends with the process | ends with the process | none: eviction is by count only |
 | **`cached_content_tokens`** | none, a stated exclusion ([ruling on #2624](https://github.com/FaultMaven/faultmaven/issues/2624#issuecomment-6719598372)): entries outlive a case delete, at most 4,096 per replica, least recently used, or until the process ends. No request reads a key back as text, and an eraser would need a cross-replica broadcast for memory nothing can read | no stamp to reach it by; ends with the process | ends with the process | none: eviction is by count only |
 | **Metrics** | none | not tenant data | ends with the process | the process's lifetime; the scraper's retention is the operator's |
@@ -144,7 +144,8 @@ Citations only. Paths are relative to `faultmaven/` unless they start with
 - Delete, document and its drafts: `modules/knowledge/domain/services/document_deletion.py`.
 - Delete, user: `modules/auth/api/auth.py:982-990`;
   `modules/auth/domain/services/user_service.py:791-797`.
-- Tenant retirement: `cli/personal_tenant.py:59-60`;
+- Tenant erasure: `infrastructure/tasks/erase_tenants.py`. Retirement:
+  `cli/personal_tenant.py`;
   `docs/operations/sso-org-provisioning.md:535-537`.
 - Wipe: [Deployment Wipe](../../operations/deployment-wipe.md#the-database-drop-and-recreate-never-delete);
   `cli/wipe_deployment.py:134-135`, `:204-225`, `:440-477`.

@@ -27,7 +27,10 @@ from faultmaven.api.models import (
 from faultmaven.config.settings import DeletionReplaySettings
 from faultmaven.infrastructure import index_slot
 from faultmaven.infrastructure.chroma_client import chroma_client_kind
-from faultmaven.infrastructure.deletion_records.marked import count_marked
+from faultmaven.infrastructure.deletion_records.marked import (
+    count_marked,
+    count_marked_enterprises,
+)
 from faultmaven.infrastructure.persistence.database import (
     active_database_backend,
     active_database_bounds,
@@ -244,6 +247,7 @@ async def deletion_records_status(
         cases_marked_over_an_hour=marked.cases,
         documents_marked_over_an_hour=marked.documents,
         count_unavailable=marked.unavailable,
+        enterprises_marked_over_a_day=await count_marked_enterprises(hours=24),
         replay_skipped_until=skipped_until,
         replay_skipped_reason=replay.skip_reason.strip() if skipped_until else None,
     )

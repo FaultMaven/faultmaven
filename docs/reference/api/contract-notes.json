@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.6.0",
+  "contractVersion": "19.7.0",
   "entries": [
+    {
+      "body": "How many tenants an operator asked to erase over a day ago that are not gone: 0 in\na healthy deployment, null when they could not be counted. MINOR: one added field.",
+      "level": "MINOR",
+      "title": "`deletion_records` in `GET /admin/config/status` gains `enterprises_marked_over_a_day` (#3569).",
+      "version": "19.7.0"
+    },
     {
       "body": "A start replays the completed deletes, so that a restore brings nothing deleted\nback. Both fields are set while an operator's order to start without that is in\nforce, and null otherwise. MINOR: two added fields.",
       "level": "MINOR",
