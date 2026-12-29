@@ -150,7 +150,7 @@ async def here(request, db, bucket):  # noqa: F811
     here = _Deployment(db, records)
     here.table = table
     for enterprise in here.enterprises:
-        ids = {"enterprise_id": enterprise}
+        ids = {"enterprise_id": enterprise, "user_id": str(uuid4())}
         for name in ("enterprises", "users"):
             row = here.world.row(name, ids)
             await here.world.run(insert(_TABLES[name]).values(row))
