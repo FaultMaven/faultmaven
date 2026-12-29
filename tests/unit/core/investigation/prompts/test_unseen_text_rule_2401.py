@@ -56,6 +56,8 @@ pytestmark = pytest.mark.unit
 _FILE_ID = "file_3031aaaaaaaa"
 _EV_ID = "ev_3031aaaaaaaa"
 _TAIL_KEY = "FragmentPath="
+#: In the middle of the paste, past what its shown start and end hold (#3595).
+_HIDDEN_KEY = "Property110="
 
 
 def _paste_text() -> str:
@@ -164,9 +166,17 @@ def _flat(text: str) -> str:
 def test_the_fixture_has_3031s_shape():
     assert 7_200 < len(_PASTE) < 7_400
     assert 6_000 < _PASTE.index("[Unit]") < _PASTE.index(_TAIL_KEY) < 6_500
+    assert _PASTE.index(_HIDDEN_KEY) > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
 
 
-_CUT = len(_PASTE) - EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
+_END = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 3
+#: A paste shows its start and, from a line start, its end (#3595).
+_CUT = (
+    _PASTE.index("\n", len(_PASTE) - _END - 1)
+    + 1
+    - (EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM - _END)
+)
+_FOLLOWS = "The last part of the extract follows."
 _ORPHAN = "file_id above for specific lookups"
 _TIER_A = "evidence id above to search"
 #: (turn, cited, processing mode) → the tool sentence the paste's cut marker
@@ -200,8 +210,9 @@ def test_a_cut_paste_renders_with_the_rule_and_a_held_marker(cell):
     assert _LEFT_OUT in flat
     assert _RULE_SENTENCE in flat
     assert _READ_STORED in flat
-    # The part past the cap is really not shown.
-    assert _TAIL_KEY not in prompt
+    # The part between the shown start and end is really not shown.
+    assert _HIDDEN_KEY not in prompt
+    assert (_TAIL_KEY in prompt) is (lookup is not None)
     if lookup is None:
         assert "[Structural index elided in directed-analysis mode" in prompt
     else:
@@ -220,7 +231,7 @@ def test_inquiry_renders_the_rule_on_the_arrival_turn():
 
     assert _RULE_SENTENCE in _flat(prompt)
     assert _HELD in prompt
-    assert _TAIL_KEY not in prompt
+    assert _HIDDEN_KEY not in prompt
 
 
 @pytest.mark.parametrize("state", [CaseState.INQUIRY, CaseState.INVESTIGATING])
@@ -230,7 +241,8 @@ def test_a_toolless_turn_names_no_tool_in_the_rule_or_the_marker(state):
     flat = _flat(prompt)
     assert _RULE_SENTENCE in flat
     assert _SAY_WHICH in flat
-    assert f"[TRUNCATED: {_CUT:,} more characters not shown. {_HELD}]" in prompt
+    marker = f"[TRUNCATED: {_CUT:,} more characters not shown. {_HELD} {_FOLLOWS}]"
+    assert marker in prompt
     assert "search_file" not in prompt
     assert "tool result" not in flat
 
@@ -246,7 +258,7 @@ def test_an_unstored_cut_item_is_neither_held_nor_sent_to_search_file():
 
     prompt = get_prompt_for_case(case, "why?", given_tools=DEFAULT_GIVEN)
 
-    assert f"[TRUNCATED: {_CUT:,} more characters not shown.]" in prompt
+    assert f"[TRUNCATED: {_CUT:,} more characters not shown. {_FOLLOWS}]" in prompt
     assert _HELD not in prompt
     tag = re.search(rf'<uploaded_file file_id="{_FILE_ID}"[^>]*>', prompt).group(0)
     assert 'file_backed="true"' not in tag

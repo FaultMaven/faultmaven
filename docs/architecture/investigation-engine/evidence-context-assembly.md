@@ -190,11 +190,20 @@ The budget is derived from the active model, not a fixed character count.
   budget, and no less than twice `max_chars_per_item`, so one full item fits.
 - Accounting is in **tokens** (via `faultmaven.utils.token_estimation`), with the
   char≈token/4 fallback when a tokenizer is unavailable. The per-item cap
-  (`max_chars_per_item`) still bounds any one structural index. What accompanies
-  the cut is the unseen-text rule (`unseen_text_rule`, `templates/blocks.py`,
-  #2401), rendered in `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model
-  describes only the part of an item it was shown and never states what the
-  rest contains. The fallback prompt's upload stub carries only the cut marker.
+  (`max_chars_per_item`) still bounds any one structural index. What it keeps
+  (`_cut_to_item_cap`, `context_builder/evidence.py`, #3595): an extractor's
+  index and a page capture keep their start, because the extractor or the
+  relevance rerank put what matters first. Raw text, such as pasted command
+  output, keeps its first two thirds and its end, at most the last third of the
+  cap from a line start, because its last lines carry the outcome. A cut can
+  hide what marks a secret as one, and the prompt is redacted only once it is
+  assembled, so the whole text is read for secrets first and each one is masked
+  in both parts; if that reading fails or meets its limit, only the start is
+  shown. What accompanies the cut is the unseen-text rule (`unseen_text_rule`,
+  `templates/blocks.py`, #2401), rendered in `INQUIRY_TEMPLATE` and
+  `INVESTIGATION_BASE`: the model describes only the part of an item it was
+  shown and never states what the rest contains. The fallback prompt's upload
+  stub carries only the cut marker.
 - Defaults (see `InvestigationContextSettings`): a Gemini-class 15K-token prompt
   budget yields ~9K tokens (~36K chars) for evidence — more than double the old
   flat 16K-char cap — while a 6K-token Cohere/Fireworks budget yields a

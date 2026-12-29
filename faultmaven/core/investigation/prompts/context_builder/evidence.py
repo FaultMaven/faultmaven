@@ -1,5 +1,7 @@
+import logging
 import re
 from datetime import datetime, time, timezone
+from time import thread_time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from faultmaven.core.investigation.coverage_trust import (
@@ -17,7 +19,9 @@ from faultmaven.core.investigation.prompts.templates.tool_text import (
     GivenTools,
     has,
 )
+from faultmaven.infrastructure.security.secrets import engine
 from faultmaven.modules.case.contracts import Case
+from faultmaven.utils.exception_name import exception_log_name
 
 from .budget import (
     EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM,
@@ -32,6 +36,8 @@ from .text_shaping import (
     _parse_extract,
     _rerank_page_capture_sections,
 )
+
+logger = logging.getLogger(__name__)
 
 _TIME_RANGE_PATTERNS: List[re.Pattern[str]] = [
     # "between 14:30 and 14:45" / "from 14:30 to 14:45"
@@ -364,9 +370,12 @@ def _is_stored(uf) -> bool:
     return uf is not None and uf.has_stored_content
 
 
-def _truncated_marker(remaining_chars: int, uf, lookup: str = "") -> str:
+def _truncated_marker(
+    remaining_chars: int, uf, lookup: str = "", *, end_follows: bool = False
+) -> str:
     """The marker on an extract cut short: the per-item cap here, the head of
-    the fallback stub (``templates/fallback.py``).
+    the fallback stub (``templates/fallback.py``). ``end_follows``: the marker
+    stands between the extract's start and its end (#3595).
 
     It says whether FaultMaven holds the whole item (#2401): a stored file is
     held whole, so the model is not left to guess that the user's data ends
@@ -374,7 +383,80 @@ def _truncated_marker(remaining_chars: int, uf, lookup: str = "") -> str:
     ``search_file`` is given and can read the file (#1939, #2375).
     """
     held = " FaultMaven holds the whole item." if _is_stored(uf) else ""
-    return f"[TRUNCATED: {remaining_chars:,} more characters not shown.{held}{lookup}]"
+    end = " The last part of the extract follows." if end_follows else ""
+    return (
+        f"[TRUNCATED: {remaining_chars:,} more characters not shown."
+        f"{held}{lookup}{end}]"
+    )
+
+
+#: The thread time one paste's reading for secrets may take: some five times
+#: the slowest of 383 stored pastes (55 ms), and a short hold on the event loop.
+_CUT_READ_SECONDS = 0.25
+_LINE_START = re.compile(r"(?<=\n)")
+_WORD_START = re.compile(r"(?<=\s)")
+
+
+def _cut_to_item_cap(extract: str, raw: bool, uf, lookup: str) -> Tuple[str, str]:
+    """An over-cap *extract* as shown: its start, and what follows that, the
+    marker and, for *raw* text, the extract's end (#3595).
+
+    Raw text is what the user sent, whose last lines carry the outcome. An
+    extractor's index and a page capture are ordered with what matters first,
+    so they keep their start alone, as raw text does when its end cannot be
+    shown safely.
+    """
+    cap = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
+    parts = _start_and_end(extract, cap) if raw else None
+    if parts is None:
+        return extract[:cap], "\n" + _truncated_marker(len(extract) - cap, uf, lookup)
+    start, end, hidden = parts
+    marker = _truncated_marker(hidden, uf, lookup, end_follows=True)
+    return start, f"\n{marker}\n{end}"
+
+
+def _start_and_end(text: str, cap: int) -> Optional[Tuple[str, str, int]]:
+    """The first two thirds of *cap* and at most its last third, from a line
+    start, with how many characters lie between them. None when the end cannot
+    be shown safely, or either part is blank.
+
+    The prompt is redacted once assembled, by finders that know a secret by its
+    start or by the structure around it, which a cut can hide. So the whole
+    text is read here, and each secret in it is masked in both parts: a
+    shorter start can lose the ``kind: Secret`` below its values too.
+    """
+    try:
+        due = thread_time() + _CUT_READ_SECONDS
+        found = engine.read(text, deadline=due, network=False)
+    except Exception as exc:
+        logger.warning("Reading a paste for secrets: %s", exception_log_name(exc))
+        return None
+    if found.limit is not None:
+        return None
+
+    def masked(begin: int, end: int) -> str:
+        pieces, at = [], begin
+        for span in found.spans:
+            if span.start < end and span.end > begin:
+                pieces += [text[at : max(at, span.start)], "[REDACTED]"]
+                at = min(span.end, end)
+        return "".join(pieces) + text[at:end]
+
+    room, last = cap, len(text.rstrip())
+    while room > 0:
+        head, tail = room - room // 3, len(text) - room // 3
+        begin = _LINE_START.search(text, tail, last) or _WORD_START.search(
+            text, tail, last
+        )
+        tail = begin.start() if begin else tail
+        start, end = masked(0, head), masked(tail, len(text))
+        total = len(start) + len(end)
+        if total <= cap:
+            shown = start.strip() and end.strip()
+            return (start, end, tail - head) if shown else None
+        # A mask is longer than what it covers: show less text, in few steps.
+        room = min(room * cap // total, room * 98 // 100)
+    return None
 
 
 def _file_observed_attr(uf) -> str:
@@ -812,8 +894,9 @@ def _render_orphan_file_block(
 
     Shared by the current-turn floor and the historical Tier-D fill so both
     paths produce byte-identical markup. The structural index is split into
-    ``file_extract`` (per-item capped, with a truncation marker that points at
-    ``search_file`` only when ``given`` has it, #1939),
+    ``file_extract`` (per-item capped by :func:`_cut_to_item_cap`, with a
+    truncation marker that points at ``search_file`` only when ``given`` has
+    it, #1939),
     ``search_map``, and ``file_meta``.
 
     The item is named by a single ``label`` attribute carrying
@@ -858,7 +941,8 @@ def _render_orphan_file_block(
     file's own content, emitted byte-verbatim, so the delimiters — not the
     body — are what has to be unforgeable.
     """
-    file_extract, search_map, file_meta = _parse_extract(uf.structural_index or "")
+    index = uf.structural_index or ""
+    file_extract, search_map, file_meta = _parse_extract(index)
     # search_file is pointed at a stored file only (#2375).
     readable = has(given, "search_file") and _is_stored(uf)
     file_id_attr = _attr("file_id", uf.file_id)
@@ -910,10 +994,9 @@ def _render_orphan_file_block(
     elif file_extract.strip():
         truncation_note = ""
         if len(file_extract) > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM:
-            remaining_chars = len(file_extract) - EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
-            file_extract = file_extract[:EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM]
-            truncation_note = "\n" + _truncated_marker(
-                remaining_chars,
+            file_extract, truncation_note = _cut_to_item_cap(
+                file_extract,
+                file_extract == index and not uf.is_page_capture,
                 uf,
                 (
                     " Use search_file with the file_id above for specific lookups."
@@ -1570,7 +1653,7 @@ def _render_evidence_block(
         if user_query and is_page_capture:
             file_extract = _rerank_page_capture_sections(file_extract, user_query)
 
-        truncated = False
+        truncation_note = ""
 
         # In DA index-only mode, evidence drops its file_extract body (stub +
         # search_map only). No row here needs exempting: a file minted this
@@ -1586,9 +1669,17 @@ def _render_evidence_block(
             not suppress_extract
             and len(file_extract) > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
         ):
-            remaining_chars = len(file_extract) - EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
-            file_extract = file_extract[:EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM]
-            truncated = True
+            file_extract, truncation_note = _cut_to_item_cap(
+                file_extract,
+                file_extract == structural_index_raw and not is_page_capture,
+                ev_file_meta,
+                (
+                    " Use search_file with the evidence id above to search "
+                    "for specific content in the raw file."
+                    if has(given_tools, "search_file") and _is_stored(ev_file_meta)
+                    else ""
+                ),
+            )
 
         # Total budget cap. A suppressed extract contributes no extract bytes to
         # the estimate. No item here is exempt: the floor above is what
@@ -1659,18 +1750,7 @@ def _render_evidence_block(
                 body += f"[Source: {_safe_name(ev_file_meta.display_name)}]\n"
             if confidence_advisory:
                 body += f"{confidence_advisory}\n"
-            body += file_extract
-            if truncated:
-                body += "\n" + _truncated_marker(
-                    remaining_chars,
-                    ev_file_meta,
-                    (
-                        " Use search_file with the evidence id above to search "
-                        "for specific content in the raw file."
-                        if has(given_tools, "search_file") and _is_stored(ev_file_meta)
-                        else ""
-                    ),
-                )
+            body += file_extract + truncation_note
             result += (
                 fence.element("file_extract", body, attrs=role_attr, indent="    ")
                 + "\n"
