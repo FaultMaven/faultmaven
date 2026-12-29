@@ -19,7 +19,9 @@ from faultmaven.core.investigation.prompts.templates.tool_text import (
     GivenTools,
     has,
 )
+from faultmaven.infrastructure.security.redaction import in_redaction_pool
 from faultmaven.infrastructure.security.secrets import engine
+from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.modules.case.contracts import Case
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -394,8 +396,10 @@ def _truncated_marker(
 #: the costliest of 383 stored pastes (598,646). A count, so the same paste is
 #: cut the same way whatever the machine is doing.
 _CUT_READ_STEPS = 700_000
-#: Where each text's start ends and its end begins, by the text's digest: a turn
-#: renders an item more than once, and later turns render it again.
+#: What the pastes read in one turn may be charged together, each counted once.
+_TURN_READ_STEPS = 3_000_000
+#: Where each read paste's start ends and its end begins, by the text's digest;
+#: None: its end is not shown. Written by :func:`prepare_paste_ends` alone.
 _CUTS: Dict[bytes, Optional[Tuple[int, int]]] = {}
 _CUTS_KEPT = 1_000
 #: The store's own cuts of a long upload (``cut_to_budget``,
@@ -405,36 +409,77 @@ _STORE_CUT = re.compile(
     r"^\.\.\. \[(\d+ characters of the upload cut here\] \.\.\.|Truncated \d+ chars\])$",
     re.MULTILINE,
 )
+#: The spans that are no credential: a paste holding only these shows its end.
+_ADDRESSES = frozenset(shape.type for shape in NETWORK)
+#: The secret finder reads neighbouring lines that look like YAML as one
+#: document, the bracket line and the next item's included, and misses a secret
+#: in one that does not parse. The plain line is no YAML, so the paste's own
+#: lines end there; after the bracket line it would leave that one with them.
+_ITEM_STOPS = (
+    "The last line of the item is above.\n[END OF EXTRACT: this item stops here.]"
+)
 
 
-def _cut_to_item_cap(extract: str, raw: bool, uf, lookup: str) -> Tuple[str, str]:
-    """An over-cap *extract* as shown: its start, and what follows that, the
-    marker and, for *raw* text where it may be shown, the extract's end (#3595).
+def _is_raw_text(uf, extract: str) -> bool:
+    """Whether *extract*, *uf*'s ``file_extract``, is what the user sent.
 
-    Raw text is what the user sent, whose last lines carry the outcome. An
-    extractor's index and a page capture are ordered with what matters first,
-    so they keep their start alone.
+    An extractor's index and a page capture are not: they are ordered with what
+    matters first, so an over-cap one keeps its start alone (#3595).
     """
-    cap = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
-    cut = _start_and_end(extract, cap) if raw else None
-    if cut is None:
-        return extract[:cap], "\n" + _truncated_marker(len(extract) - cap, uf, lookup)
-    head, tail = cut
-    marker = _truncated_marker(tail - head, uf, lookup, end_follows=True)
-    end = extract[tail:] + ("" if extract.endswith("\n") else "\n")
-    return extract[:head], f"{marker}\n{end}[END OF EXTRACT: this item stops here.]"
+    return extract == uf.structural_index and not uf.is_page_capture
 
 
-def _start_and_end(text: str, cap: int) -> Optional[Tuple[int, int]]:
-    """:func:`_find_cut`, once for each text."""
-    key = hashlib.sha256(f"{cap}:{text}".encode("utf-8", "surrogatepass")).digest()
-    if key in _CUTS:
-        return _CUTS[key]
-    cut = _find_cut(text, cap)
-    if len(_CUTS) >= _CUTS_KEPT:
-        _CUTS.clear()
-    _CUTS[key] = cut
-    return cut
+def _digest(text: str) -> bytes:
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+
+
+async def prepare_paste_ends(case: Case) -> None:
+    """Find which of *case*'s over-cap pastes may show their end, for the
+    prompts built after this. Assembly only looks the answers up: reading for
+    secrets is too slow for the event loop, so it is done here, on a redaction
+    thread, once for each text, this turn's and the newest first. A paste with
+    no answer keeps its start alone, and a failure never fails the turn. A
+    terminal turn does not call this: its prompt renders no evidence.
+    """
+    try:
+        cap, texts = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM, {}
+        files = _this_turn_first(case.uploaded_files or [], case.current_turn)
+        for uf in reversed(files):
+            text = uf.structural_index or ""
+            if len(text) > cap and _is_raw_text(uf, _parse_extract(text)[0]):
+                texts[_digest(text)] = text
+        texts = {key: text for key, text in texts.items() if key not in _CUTS}
+        if not texts:
+            return
+        _CUTS.update(
+            await in_redaction_pool(_find_cuts, texts, cap, reads=[*texts.values()])
+        )
+        while len(_CUTS) > _CUTS_KEPT:
+            del _CUTS[next(iter(_CUTS))]
+    except Exception as exc:
+        logger.warning("Reading pastes for secrets: %s", exception_log_name(exc))
+
+
+def _find_cuts(
+    texts: Dict[bytes, str], cap: int
+) -> Dict[bytes, Optional[Tuple[int, int]]]:
+    """:func:`_find_cut` for each of *texts* the turn's steps allow. The rest
+    get no answer, and are read on a later turn."""
+    left, cuts = _TURN_READ_STEPS, {}
+    for key, text in texts.items():
+        try:
+            steps = engine.steps(text)
+            if steps > _CUT_READ_STEPS:
+                cuts[key] = None
+                continue
+            left -= steps
+            if left < 0:
+                break
+            cuts[key] = _find_cut(text, cap)
+        except Exception as exc:
+            logger.warning("Reading a paste for secrets: %s", exception_log_name(exc))
+            cuts[key] = None
+    return cuts
 
 
 def _find_cut(text: str, cap: int) -> Optional[Tuple[int, int]]:
@@ -443,21 +488,39 @@ def _find_cut(text: str, cap: int) -> Optional[Tuple[int, int]]:
     are line starts. None: show the start alone.
 
     The end is shown only when the secret finder reads the whole text and finds
-    nothing in it. The assembled prompt is redacted by the same finder, which
-    knows a secret by its start or by the structure around it, and this cut can
-    hide either. The reading only chooses the cut: it replaces no text.
+    no credential in it. The assembled prompt is redacted by the same finder,
+    which knows a secret by its start or by the structure around it, and this
+    cut can hide either. The reading only chooses the cut: it replaces no text.
     """
     room = cap // 3
     head = text.rfind("\n", cap - 2 * room, cap - room) + 1
     tail = text.find("\n", len(text) - room - 1, len(text.rstrip())) + 1
     if not head or not tail or not text[:head].strip() or _STORE_CUT.search(text):
         return None
-    try:
-        found = engine.read(text, cap=_CUT_READ_STEPS, network=False)
-    except Exception as exc:
-        logger.warning("Reading a paste for secrets: %s", exception_log_name(exc))
-        return None
-    return None if found.spans or found.limit else (head, tail)
+    # Not ``reading.read``: it spends the turn's redaction allowance, and once
+    # that is gone the prompt's own redaction withholds whole texts. Read twice:
+    # without addresses, one that is a credential's value is found as that; with
+    # them, as the prompt is read, one can change what its line is read as.
+    for network in (False, True):
+        found = engine.read(text, network=network)
+        if found.limit or {span.type for span in found.spans} - _ADDRESSES:
+            return None
+    return head, tail
+
+
+def _cut_to_item_cap(extract: str, uf, lookup: str) -> Tuple[str, str]:
+    """An over-cap *extract* as shown: its start, and what follows that, the
+    marker and, for raw text :func:`prepare_paste_ends` found no credential in,
+    the extract's end: the last lines of what a user sent carry the outcome
+    (#3595)."""
+    cut = _CUTS.get(_digest(extract)) if _is_raw_text(uf, extract) else None
+    if cut is None:
+        cap = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
+        return extract[:cap], "\n" + _truncated_marker(len(extract) - cap, uf, lookup)
+    head, tail = cut
+    marker = _truncated_marker(tail - head, uf, lookup, end_follows=True)
+    end = extract[tail:] + ("" if extract.endswith("\n") else "\n")
+    return extract[:head], f"{marker}\n{end}{_ITEM_STOPS}"
 
 
 def _file_observed_attr(uf) -> str:
@@ -942,8 +1005,7 @@ def _render_orphan_file_block(
     file's own content, emitted byte-verbatim, so the delimiters — not the
     body — are what has to be unforgeable.
     """
-    index = uf.structural_index or ""
-    file_extract, search_map, file_meta = _parse_extract(index)
+    file_extract, search_map, file_meta = _parse_extract(uf.structural_index or "")
     # search_file is pointed at a stored file only (#2375).
     readable = has(given, "search_file") and _is_stored(uf)
     file_id_attr = _attr("file_id", uf.file_id)
@@ -997,7 +1059,6 @@ def _render_orphan_file_block(
         if len(file_extract) > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM:
             file_extract, truncation_note = _cut_to_item_cap(
                 file_extract,
-                file_extract == index and not uf.is_page_capture,
                 uf,
                 (
                     " Use search_file with the file_id above for specific lookups."
@@ -1672,7 +1733,6 @@ def _render_evidence_block(
         ):
             file_extract, truncation_note = _cut_to_item_cap(
                 file_extract,
-                file_extract == structural_index_raw and not is_page_capture,
                 ev_file_meta,
                 (
                     " Use search_file with the evidence id above to search "

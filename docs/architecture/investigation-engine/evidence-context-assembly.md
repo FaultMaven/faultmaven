@@ -196,13 +196,22 @@ The budget is derived from the active model, not a fixed character count.
   relevance rerank put what matters first. Raw text, such as pasted command
   output, keeps its start (at most two thirds of the cap) and its end (at most
   the last third), both cut at line ends, because its last lines carry the
-  outcome; a line after it says that the item stops there. A cut can hide what
-  marks a secret as one, and the prompt is redacted only once it is assembled,
-  so the end is shown only when the secret finder reads the whole text and finds
-  nothing in it. That check only chooses the cut: it replaces no text. Raw text
-  keeps its start alone when the finder finds something, fails, or would pass
-  its limit or a fixed count of steps, when no line ends where a cut could fall,
-  and when the store had already cut the text. What accompanies the cut is the
+  outcome; two lines after it say that the item stops there, the first of them
+  plain text so that the finder does not read the item's lines as one YAML
+  document with what follows. A cut can hide what marks a secret as one, and the
+  prompt is redacted only once it is assembled, so the end is shown only when
+  the secret finder reads the whole text and finds no credential in it, read
+  both with and without network addresses (an address alone is none). That
+  check only chooses the cut: it replaces no text. Assembly never runs it:
+  `prepare_paste_ends` does, before the turn's first prompt build
+  (`turn_generation.py`), on a redaction thread, once for each text, this turn's
+  and the newest first, within a fixed count of steps a turn, and assembly looks
+  the answers up. A terminal turn's prompt renders no evidence and prepares
+  nothing. Raw text keeps its start alone when it has no answer yet (the turn's
+  steps ran out, so a later turn reads it, or the reading failed), when the
+  finder finds a credential, fails, or would pass its limit or a text's own
+  count of steps, when no line ends where a cut could fall, and when the store
+  had already cut the text. What accompanies the cut is the
   unseen-text rule (`unseen_text_rule`, `templates/blocks.py`, #2401), rendered
   in `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model describes only the
   part of an item it was shown and never states what the rest contains. The

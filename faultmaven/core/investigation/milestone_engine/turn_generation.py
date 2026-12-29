@@ -8,6 +8,9 @@ from faultmaven.core.investigation.milestone_engine.generation import (
     TOOLLESS_INFERENCE_OUTPUT_FLOOR,
 )
 from faultmaven.core.investigation.offers import open_terminal_offer
+from faultmaven.core.investigation.prompts.context_builder.evidence import (
+    prepare_paste_ends,
+)
 from faultmaven.core.investigation.prompts.templates.assembly import get_prompt_for_case
 from faultmaven.core.investigation.prompts.templates.tool_text import (
     NO_TOOLS,
@@ -121,6 +124,10 @@ async def _generate_turn_response(
             case.case_id,
             exception_log_name(exc),
         )
+
+    # Which pastes may show their end (#3595): read for secrets here, off the
+    # event loop, because the prompt builds below only look the answers up.
+    await prepare_paste_ends(case)
 
     # Build the prompt for the tools this turn gives the model (#1939): every
     # tool the prompt names is in ``given``, and in directed-analysis turns
