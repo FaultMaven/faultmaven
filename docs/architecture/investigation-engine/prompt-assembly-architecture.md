@@ -43,7 +43,7 @@ To prevent drift between templates that share behavior, the module defines sever
 | `file_selection_default(given)` | "Default search target: the file uploaded this turn" rule (`_FILE_SELECTION_DEFAULT`), or "Default source: …" when no search tool is given | `evidence_grounding_block(given)` + `rca_diagnosis_block(given)` SEARCH STRATEGY |
 | `evidence_grounding_block(given)` | Anti-hallucination hard constraints, USING EVIDENCE DATA by question type, the next-data-point procedure, EXAMPLES; its tool sentences render per the given tool set (§2.2) | INVESTIGATION_BASE via `{evidence_grounding}` placeholder |
 | `tool_text.tools_line(given)` | The one line stating this turn's tools (§2.2) | every template, INQUIRY/INVESTIGATION_BASE/TERMINAL and the three fallbacks, via `{tools_this_turn}` |
-| `_DIAGNOSTIC_REASONING_BLOCK` | OBSERVATION → ANALYSIS → CONCLUSION + confidence calibration + no premature resolution + PROHIBITED PATTERNS | INVESTIGATION_BASE via `{diagnostic_reasoning}` placeholder |
+| `_DIAGNOSTIC_REASONING_BLOCK` | OBSERVATION → ANALYSIS → CONCLUSION, kept internal + confidence calibration + one sentence against ungrounded lists + one good example | INVESTIGATION_BASE via `{diagnostic_reasoning}` placeholder |
 
 The two blocks injected via placeholders (`evidence_grounding_block(given)` and `_DIAGNOSTIC_REASONING_BLOCK`) are waived in `knowledge_query` and `agent_meta` modes — see §4.
 

@@ -86,9 +86,9 @@ Three inputs are answered from the case's own state with no LLM call (`modules/a
 **Injection point**: INVESTIGATING base template (forced structure). Anti-hallucination constraints (do not fabricate data sources) apply in all templates. Rule 2 lives in two structurally-distinct constants, each injected via its own placeholder:
 
 - **EVIDENCE GROUNDING** (hard constraints + 4-step procedure + USING EVIDENCE DATA): stored in `evidence_grounding_block(given)` and injected via `{evidence_grounding}`. Appears after `READING DISCIPLINE` and before the evidence-handling rules (EVIDENCE FROM ATTACHMENTS, WORKING WITH EVIDENCE DATA, CLASSIFICATION, etc.).
-- **DIAGNOSTIC REASONING REQUIREMENTS** (OBSERVATION → ANALYSIS → CONCLUSION structure + confidence calibration + no premature resolution + EXAMPLES + PROHIBITED PATTERNS): stored in `_DIAGNOSTIC_REASONING_BLOCK` and injected via `{diagnostic_reasoning}`. Appears after `CONCISENESS` and before `CRITICAL: EVIDENCE-FIRST REQUIREMENT`.
+- **DIAGNOSTIC REASONING REQUIREMENTS** (OBSERVATION → ANALYSIS → CONCLUSION structure, kept internal + confidence calibration, including presenting competing possibilities + one sentence against step lists without reasoning, generic best practice and conclusions without case specifics + one good example): stored in `_DIAGNOSTIC_REASONING_BLOCK` and injected via `{diagnostic_reasoning}`. Appears after `CONCISENESS` and before `CRITICAL: EVIDENCE-FIRST REQUIREMENT`.
 
-For `knowledge_query` mode — and for `agent_meta` (Rule 9) — **both** placeholders gate to `""` so neither block appears in the rendered prompt. This matches the `knowledge_query_instructions(given)` waiver ("The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply") — rather than sandwiching the exemption text between constraint blocks.
+For `knowledge_query` mode — and for `agent_meta` (Rule 9) — `{diagnostic_reasoning}` renders `""` and `{evidence_grounding}` renders only the observation-time definition (`_OBSERVATION_TIME_BLOCK`), so neither rule block appears in the rendered prompt. This matches the `knowledge_query_instructions(given)` waiver ("The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply") — rather than sandwiching the exemption text between constraint blocks.
 
 **Prompt injection**:
 
@@ -101,8 +101,7 @@ you MUST ground it in evidence. Use this reasoning structure internally
 3. Conclusion — What is your answer, finding, or recommended next step?
 
 Write your response in natural conversational prose. Weave evidence references
-into your explanation — refer to evidence by its label (filename, description),
-never by internal IDs.
+into your explanation.
 ```
 
 The three-step framework is an internal reasoning scaffold, not an output format. The LLM thinks in Observation → Analysis → Conclusion but writes in natural prose.
@@ -519,7 +518,8 @@ CONCISENESS
 {diagnostic_reasoning} (Rule 2)                         _DIAGNOSTIC_REASONING_BLOCK constant; set to "" for
                                                         knowledge_query / agent_meta (block entirely absent, not exempted)
                                                         OBSERVATION -> ANALYSIS -> CONCLUSION +
-                                                        confidence calibration + no premature resolution
+                                                        confidence calibration + one sentence against
+                                                        ungrounded lists + one good example
 CRITICAL: EVIDENCE-FIRST REQUIREMENT                    evidence_trail emission gate for milestones
 YOUR TASK: {adaptive_instructions}                      Stage instructions; last in the prefix because
                                                         they change with the stage and the mode

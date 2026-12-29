@@ -172,11 +172,11 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
     tools on the tool iterations, the schema tool alone on the last. No request
     goes out whose *estimated* prompt plus requested completion exceeds a known
     window; one that would is refused before it is sent. Measured on
-    this tree (cl100k), the schema tool is 982 (`TerminalResponse`), 2,201
-    (`InquiryResponse`), 7,641 / 9,846 / 10,784 / 11,328
+    2026-12-29 at commit c0cf23b79 (cl100k), the schema tool is 982
+    (`TerminalResponse`), 2,472 (`InquiryResponse`), 9,252 / 12,741 / 13,361 / 13,905
     (`InvestigationResponse_Mitigation` / `_Treatment` / `_General` /
     `_Diagnosis`, strict form), and the six investigation tools the DA registry
-    can hold 1,131 (`web_search` among them is 121) — not the ~2,400 an earlier
+    can hold 1,179 (`web_search` among them is 121) — not the ~2,400 an earlier
     measurement quoted.
   - **The head is fitted to the window before the first call**
     (`_fit_tool_loop_base`). The base task arrives assembled for the route the
@@ -226,8 +226,8 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
   **The soft cap does not rule that out.** It bounds messages only; the tools
   payload rides on top of it, bounded only by the window. An uncached turn with
   a full-size base and the Diagnosis schema meters about
-  `3 × (32,000 + 1,350 + 11,300 + 1,100) ≈ 137,000` for the base, the system
-  instruction and the tools alone; the
+  `3 × (32,000 + 1,415 + 13,905 + 1,179) ≈ 145,500` for the base, the system
+  instruction and the tools alone (same date and commit); the
   observation allowance (up to 16,000 per call once tools have run), the
   outputs, or a `len // 4` undercount of the base carries it past 150,000, and
   the ceiling removes the last tool round. What keeps it out of normal turns is
