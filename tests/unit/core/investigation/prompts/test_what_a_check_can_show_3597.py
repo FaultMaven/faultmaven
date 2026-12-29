@@ -2,10 +2,9 @@
 reasons about evidence (#3597).
 
 FaultMaven asked for a plain HTTP request to a port that speaks another
-protocol, then read its failure as a fault. No prompt text said that a check
-a healthy target fails too is evidence of nothing. These tests pin that the
-rule is rendered, once, where it applies. They do not show that a model
-follows it.
+protocol, then read its failure as a fault. No prompt text said that a failure
+a healthy target would give too shows no fault. These tests pin that the rule
+is rendered, once, where it applies. They do not show that a model follows it.
 """
 
 from __future__ import annotations
@@ -23,10 +22,14 @@ from tests.unit.core.investigation.prompts.test_template_size_pin import _TOOLS
 
 _RULE = (
     "**What a check can show.** Before asking for a check, or reading its failure "
-    "as a fault, work out what a healthy target would return. A check that fails "
-    "there too (an HTTP request to a non-HTTP port) counts neither for nor against "
-    "a cause. The operation the user reported failing, run again, shows whether "
-    "the problem remains."
+    "as a fault, work out what a healthy target would return. A failure it would "
+    "give too (a reset, for HTTP sent to a non-HTTP port) shows no fault. "
+    "Re-running what the user reported failing better tests whether the problem "
+    "remains."
+)
+#: Shortened to make room for the rule; it must keep the freedom to answer.
+_NO_EVIDENCE = (
+    "With no relevant evidence, answer freely: comment, ask for data or suggest steps."
 )
 
 
@@ -52,6 +55,10 @@ def _prompt(monkeypatch, stage: str, tools: frozenset, mode: str | None = None) 
 )
 def test_each_investigating_stage_states_the_rule_once(monkeypatch, stage, tools):
     assert _prompt(monkeypatch, stage, _TOOLS[tools]).count(_RULE) == 1
+
+
+def test_with_no_evidence_the_model_may_still_answer_freely(monkeypatch):
+    assert _prompt(monkeypatch, "diagnosis", frozenset()).count(_NO_EVIDENCE) == 1
 
 
 @pytest.mark.parametrize("tools", sorted(_TOOLS))

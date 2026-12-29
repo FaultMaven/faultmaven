@@ -100,7 +100,7 @@ you MUST ground it in evidence. Use this reasoning structure internally
 2. Analysis — Why does this evidence matter and how does it lead to your conclusion?
 3. Conclusion — What is your answer, finding, or recommended next step?
 
-Write natural conversational prose, with the evidence references woven in.
+Write natural conversational prose, with evidence references woven in.
 ```
 
 The three-step framework is an internal reasoning scaffold, not an output format. The LLM thinks in Observation → Analysis → Conclusion but writes in natural prose.
@@ -109,7 +109,7 @@ The three-step framework is an internal reasoning scaffold, not an output format
 
 **Confidence calibration**: State confidence with your conclusions. When evidence strongly supports a claim, commit plainly. When evidence is partial or inferential, hedge ("most likely", "consistent with X but not confirmed", "suggests [Y]"). Calibration is the positive expression of the ambiguity clause — if ambiguity forbids false certainty, calibration prescribes the vocabulary for honest uncertainty.
 
-**What a check can show**: Before asking for a check, or reading its failure as a fault, the agent works out what a healthy target would return. A test is an action whose output is evidence that discriminates between hypotheses ([methodology §2](./two-dimensional-hypothesis-methodology.md#2-vocabulary-the-building-blocks)). A check that a healthy and a faulty target both fail (an HTTP request to a non-HTTP port) is not one: its failure counts neither for nor against a cause. The operation the user reported failing, run again, shows whether the problem remains.
+**What a check can show**: Before asking for a check, or reading its failure as a fault, the agent works out what a healthy target would return. A test is an action whose output is evidence that discriminates between hypotheses ([methodology §2](./two-dimensional-hypothesis-methodology.md#2-vocabulary-the-building-blocks)), so a check is worth asking for when a healthy and a faulty target would answer it differently. A failure that a healthy target would give in the same form (a reset, for HTTP sent to a non-HTTP port) shows no fault. How a check failed (a timeout, a refusal, a reset) is itself evidence: a timeout that becomes a reset is a change to explain. Re-running the operation the user reported failing tests whether the problem remains better than a substitute check does, but one good run does not clear an intermittent or past problem.
 
 **Hard constraints**:
 
