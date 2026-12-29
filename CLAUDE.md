@@ -202,7 +202,7 @@ alembic heads                                      # the only way to learn the c
 | LLM providers, structured output, stop reasons, turn budget, reasoning intent, provider checklist | `.claude/rules/llm-providers.md` | on touching `infrastructure/llm/`, `core/investigation/`, `modules/agent/`, LLM config and tests |
 | Auth modes, tenancy, teams, sharing, turn-usage ledger, auth/case module maps | `.claude/rules/data-model.md` | on touching `modules/auth/`, `modules/case/`, persistence, CLI, alembic |
 | API surface semantics, generated reference, debug endpoints | `.claude/rules/api-contract.md` | on touching `api/`, `modules/*/api/`, `docs/reference/api/` |
-| Redaction: the settled design, and what to do with a new gap | `.claude/rules/redaction.md` | on touching `infrastructure/security/`, `context_builder/`, the acceptance set |
+| Redaction: the settled design, and what to do with a new gap | `.claude/rules/redaction.md` | on touching redaction, the prompt's context builder, agent tools, the acceptance set and its tests |
 | Operator entrypoints (`fm-*`) | `docs/operations/operator-cli.md` | |
 | Local troubleshooting | `docs/development/local-troubleshooting.md` | |
 | Investigation framework, RAG, ingestion, architecture, brand copy | `.claude/skills/*/SKILL.md` | by skill trigger |
