@@ -339,10 +339,11 @@ TOKEN_LIMIT = "TOKEN_LIMIT"
 
 # Stable error_code for a structured call the provider REFUSED (a response
 # normalized to ``StopReason.CONTENT_FILTER``) and that still stood after the
-# one reduced re-issue (``REFUSAL_OMITTED_FIELDS``, #1770). Three participants:
-# the engine raises it (``milestone_engine/generation.py``), the error handler
-# dispatches its typed signal to it (``ProviderRefusalError``), and the API
-# boundary maps it. It is deliberately not ``TOKEN_LIMIT``: a refusal is never
+# one reduced re-issue (``REFUSAL_OMITTED_FIELDS``, #1770), or whose tool-loop
+# schema answer did not parse on a schema with no field to omit (#3609). Three
+# participants: the engine raises it (``milestone_engine/generation.py``), the
+# error handler dispatches its typed signal to it (``ProviderRefusalError``),
+# and the API boundary maps it. It is deliberately not ``TOKEN_LIMIT``: a refusal is never
 # answered by a raised cap or the #662 minimal-prompt degrade.
 PROVIDER_REFUSED = "PROVIDER_REFUSED"
 
@@ -1103,10 +1104,10 @@ class ToolCallingUnsupportedError(LLMException):
     deadlines per provider configuration (the dispatch's key: label and
     model); the fallback ladders count it (#2319).
 
-    ``unaffordable_seconds`` is set when the loop failed because a cut call's
-    retry did not fit the turn (``TruncationRetryUnaffordable``, #3238): the
-    measured cost of that call, which the fallback's first attempt must also
-    fit before it starts.
+    ``unaffordable_seconds`` is set when a cut call's retry did not fit the
+    turn (``TruncationRetryUnaffordable``, #3238) or the schema answer did not
+    parse (#3609): the measured cost of that iteration's first send, which the
+    fallback's first attempt must fit before it starts.
 
     ``gathered`` is what the loop's finding tools returned before it failed,
     in call order, each redacted and cut to the per-result cap. The fallback

@@ -1001,6 +1001,9 @@ class StructuredOutputGenerator:
                 except Exception:
                     pass
 
+            # Each cap's first send in this iteration, measured.
+            send_seconds: dict[int, float] = {}
+
             async def _tool_loop_call(cap: int):
                 """One tool-loop generation at *cap*, metered.
 
@@ -1030,6 +1033,7 @@ class StructuredOutputGenerator:
                     # exchange held is not in front of the reply.
                     kb_citations.sent(_tool_call_ids(call_kwargs["messages"]))
                 failed_send.clear()
+                sent_at = time.monotonic()
                 # Bound around the send only, never the tools (#2319).
                 with deadlines_spent_into(failed_send):
                     if direct_provider:
@@ -1039,6 +1043,7 @@ class StructuredOutputGenerator:
                     else:
                         result = await route_model_call(provider, **call_kwargs)
                 failed_send.clear()
+                send_seconds.setdefault(cap, time.monotonic() - sent_at)
                 record_investigation_call(
                     result,
                     path="tool_loop",
@@ -1320,6 +1325,12 @@ class StructuredOutputGenerator:
                         # A refusal is a programming error, never a fallback (#1998).
                         raise
                     except Exception as parse_err:
+                        if (
+                            schema_answer_stop_reason(response)
+                            is StopReason.CONTENT_FILTER
+                        ):
+                            # Refused, with no field to omit: final (#3609).
+                            raise _refused(f"tool-loop iteration {iteration}") from None
                         # Cut or malformed: the non-tool path asks again (#3609).
                         # Class name only: a ValidationError quotes the answer.
                         from faultmaven.exceptions import ToolCallingUnsupportedError
@@ -1339,6 +1350,7 @@ class StructuredOutputGenerator:
                             ),
                             provider=provider_name,
                             model=da_model,
+                            unaffordable_seconds=send_seconds.get(max_tokens),
                             gathered=await self._carried_results(
                                 gathered, redaction_ctx
                             ),
@@ -2171,9 +2183,9 @@ class StructuredOutputGenerator:
         # The deadlines the tool loop's failing send spent, handed to both
         # fallback ladders below (#2319); empty on every other path.
         tool_loop_deadlines: Mapping[str, int] = MappingProxyType({})
-        # The cost of a cut tool-loop call whose retry did not fit (#3238), and
-        # the failure that carried it: the fallback's first attempt must fit it
-        # too, and a refusal names it.
+        # The cost of the tool-loop send whose answer was cut or did not parse
+        # (#3238, #3609), and the failure that carried it: the fallback's first
+        # attempt must fit it, and a ladder that does not start names it.
         da_provider, _ = da_target(self.deps)
         tool_loop_unaffordable: Optional[float] = None
         tool_loop_failure: Optional[BaseException] = None
@@ -2704,8 +2716,8 @@ class StructuredOutputGenerator:
             and error_result.original_exception is None
             and tool_loop_failure is not None
         ):
-            # The ladder refused its first attempt on the cut tool-loop call's
-            # cost: that call is the cause the error and its log line name.
+            # The ladder refused its first attempt on the failed tool-loop
+            # call's cost: that call is the cause the error and its log line name.
             error_result.original_exception = tool_loop_failure
 
         starved = (
