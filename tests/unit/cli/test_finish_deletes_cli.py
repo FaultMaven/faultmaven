@@ -302,8 +302,8 @@ async def test_a_void_record_fails_the_schedule_and_stops_no_start(
 
     @contextlib.asynccontextmanager
     async def session():
-        company = SimpleNamespace(slug="personal-acme")
-        yield SimpleNamespace(get=AsyncMock(return_value=company))
+        company = Mock(all=lambda: [("e9", "personal-acme")])
+        yield SimpleNamespace(execute=AsyncMock(return_value=company))
 
     monkeypatch.setattr(tenants, "get_db_session", session)
     assert await cli.finish_deletes(composing) == code

@@ -23,8 +23,8 @@ Exit codes
       finished, is left for the next one, or for the operator when its line says that
       its row was gone first or that no record names an account. Before a start also:
       one failed, but it is closed (rule 2 of ``replay_deletes.py``), a document's
-      record is damaged, or a record names an enterprise that is not a personal
-      tenant; or it was skipped |
+      record is damaged, or a tenant's names an enterprise that is not a personal
+      tenant or an account by no account id; or it was skipped |
 | 1 | refused (nothing done), the records could not be read or one not written, a
       store cannot be used, or a delete or an erasure failed or was refused (before a
       start: is not closed) |

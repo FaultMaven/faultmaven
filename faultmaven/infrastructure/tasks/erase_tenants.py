@@ -6,7 +6,8 @@ starts at the first:
 
 1. Close: mark the tenant, then revoke the tokens of every account anchored to it. A
    revocation that fails ends the pass, as nothing else stops a token minted before
-   the mark. An enterprise that is not a personal tenant is refused: its record is void.
+   the mark. A record is void, and nothing of the enterprise is touched or waited for,
+   when that is not a personal tenant, or when its id is not exactly the record's.
 2. Wait until the mark is ``SETTLED`` old, for work in flight, and until the same
    person's older tenants are gone: a case there names this tenant's account.
 3. Delete its cases, then its documents, each as its own kind's delete does.
@@ -17,15 +18,17 @@ starts at the first:
 6. Delete the enterprise's row, which takes the rest of the database with it, in the
    transaction that writes ``completed``.
 
-An account goes only if a record names it: one that a restore brought back waits, with
-the tenant closed, for the command to name it. A tenant whose row is gone has its stores
-cleared again, as a restore may have filled them. If no record is ``completed``, a
-restore took the row: steps 5 and 6 find no one to delete, and its line says so. No
+A record that names an account by what is no account id fails the pass after the first
+step. An account goes only if a record names it: one that a restore brought back waits,
+with the tenant closed, for the command to name it. A tenant whose row is gone has its
+stores cleared again, as a restore may have filled them. If no record is ``completed``,
+a restore took the row: steps 5 and 6 find no one to delete, and its line says so. No
 lock: two passes at once are safe.
 """
 
 import asyncio
 import logging
+import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -77,6 +80,9 @@ from faultmaven.utils.exception_name import exception_log_name
 logger = logging.getLogger(__name__)
 
 SETTLED = timedelta(hours=1)
+#: The form of every account's id, ``str(uuid4())``. Another name could be a part of
+#: any session's key.
+_ACCOUNT_ID = re.compile("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 #: The key of a record's ``ids`` for another enterprise's invitations, before its id.
 _INVITATIONS = "invitations-"
 
@@ -139,8 +145,15 @@ async def close_tenants(
 
 
 async def _close(erasure: Erasure, revoke: Callable[[str], Awaitable[Any]]) -> End:
-    id = erasure.subject.id
+    id, row = erasure.subject.id, EnterpriseModel
     async with get_db_session() as session:
+        # Without the lock, which any writer in the enterprise can hold up, and
+        # without case, as the traces' store compares.
+        alike = func.lower(row.enterprise_id) == func.lower(id)
+        found = await session.execute(select(row.enterprise_id, row.slug).where(alike))
+        slugs = {row_id: slug for row_id, slug in found.all()}
+        if slugs and personal_key_of_slug(slugs.get(id, "")) is None:
+            return _VOID
         tenant = await session.get(EnterpriseModel, id, with_for_update=True)
         if tenant is None:
             return _GONE if erasure.completed else _UNENDED
@@ -187,6 +200,10 @@ class _Erasing:
         self.named = erasure.ids["accounts"]
 
     async def run(self, closed: End) -> End:
+        if not all(map(_ACCOUNT_ID.fullmatch, self.named)):
+            return End(
+                "failed: a record names an account by no account id", failed=True
+            )
         needed = ("vectors", "files", "sessions", "provider")
         if missing := [name for name in needed if getattr(self.by, name) is None]:
             return End(f"failed: not constructed: {', '.join(missing)}", failed=True)

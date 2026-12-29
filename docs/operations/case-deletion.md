@@ -428,8 +428,10 @@ prints how far each tenant came:
 
 1. It closes every personal tenant that has a record, before it does anything else. A
    failed revocation ends that tenant's pass, and stops an API start (`--before-start`).
-   A record that names any other enterprise is void. That enterprise is left as it is;
-   its line starts with `refused`, and the run exits 1. An API start is not stopped.
+   A record that names any other enterprise, or spells an id with other capitals, is
+   void. That enterprise is left as it is, and its line starts with `refused`. A record
+   that names an account by what is no account id ends the pass here, as `failed`. For
+   both the run exits 1, and an API start is not stopped.
 2. It waits until the mark is an hour old, and until the person's older tenant is gone.
 3. It deletes the cases, then the documents, each as its own delete does.
 4. It clears the traces by tag, the vectors by stamp, the objects by prefix, and the
@@ -465,8 +467,10 @@ steps 5 and 6 such a sign-up is refused, usually for no longer than one pass.
 
 **A false record.** Whoever holds the API's create-only key for the records can write one,
 and one that names a personal tenant erases it. That holder is in the API's process,
-which also holds its database credentials. A `refused` line means that something other
-than `fm-erase-tenant` wrote the record: find out what.
+which also holds its database credentials. The invitation ids in a record are trusted
+too: a false one deletes the invitations whose ids its writer knows, in any enterprise.
+A `refused` line, or one about an account id, means that something other than
+`fm-erase-tenant` wrote the record: find out what.
 
 ### A row gone before the erasure ended
 

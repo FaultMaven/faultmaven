@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, insert
+from sqlalchemy.exc import DBAPIError
 
 from faultmaven.cli import erase_tenant as cli
 from faultmaven.config.tenant_context import (
@@ -84,8 +85,9 @@ class _Traces:
         self.of = {}
 
     async def erase_enterprise(self, enterprise_id):
-        assert isinstance(enterprise_id, str)
-        return self.of.pop(enterprise_id, 0)
+        """As the backend does, which compares ids without case."""
+        alike = [id for id in self.of if id.lower() == enterprise_id.lower()]
+        return sum(self.of.pop(id) for id in alike)
 
 
 class _World:
@@ -657,9 +659,10 @@ async def test_an_account_that_moved_after_the_record_keeps_its_sessions(
     assert await world.ask() == 4
     monkeypatch.undo()
     # An account that the records name too, and that has no row.
-    await world.erasers.sessions.set("s-other", {"user_id": "u_other"})
+    other = str(uuid4())
+    await world.erasers.sessions.set("s-other", {"user_id": other})
     (erasure,) = await world.records.list_erasures()
-    erasure.ids["accounts"].add("u_other")
+    erasure.ids["accounts"].add(other)
     there = "UPDATE users SET enterprise_id = :n WHERE user_id = :u"
     await world.here.rows(there, n=world.neighbour, u=world.account)
     if replayed:
@@ -735,15 +738,16 @@ async def test_an_error_after_one_tenant_was_recorded_is_not_a_refusal(
 @IN_OBJECTS
 @pytest.mark.parametrize("state", ["requested", "completed"])
 async def test_a_record_of_no_personal_tenant_is_void(world, state):
-    """For a company and for the default enterprise, beside a true one."""
-    default = DEFAULT_TEST_ENTERPRISE_ID
-    world.here.creators[default] = "u_nobody"
+    """For a company, by its id and in capitals, and for the default enterprise,
+    beside a true one."""
+    default, capitals = DEFAULT_TEST_ENTERPRISE_ID, world.neighbour.upper()
+    world.here.creators[default] = str(uuid4())
     source = (default, "case_d", "text/plain")
     await world.erasers.files.store_file(b"x", "a.log", *source)
-    others = (world.neighbour, default)
-    for other in others:
-        ids = {"accounts": [world.here.creators[other]]}
-        false = _record(other, other, state=state, kind="enterprise", ids=ids)
+    others, named = (world.neighbour, default), (world.neighbour, default, capitals)
+    for name in named:
+        ids = {"accounts": [world.here.creators.get(name, str(uuid4()))]}
+        false = _record(name, name, state=state, kind="enterprise", ids=ids)
         await world.records.write(false)
     before = [await world.left(other) for other in others]
     assert "session" in before[0] and all(before)
@@ -752,18 +756,60 @@ async def test_a_record_of_no_personal_tenant_is_void(world, state):
     # What a start gives is not failed, and still leads to no other step.
     erasures, closed = await world.close(BeforeStart())
     ends = await erase_tenants(erasures, closed, world.erasers)
-    assert [ends[other] for other in others] == [(void, False)] * 2
+    assert [ends[name] for name in named] == [(void, False)] * 3
     assert [await world.left(other) for other in others] == before
 
     assert await world.ask() == 0
     await world.erased()
-    assert [world.ends[other] for other in others] == [(void, True)] * 2
+    assert [world.ends[name] for name in named] == [(void, True)] * 3
     assert await world.left(world.id) == []
     assert await world.unharmed() and await world.left(default) == before[1]
     assert set(world.revoker.revoked) == {world.account}
     unmarked = "SELECT count(*) FROM enterprises WHERE enterprise_id IN (:a, :b)"
     unmarked += " AND deleting_since IS NULL AND deleted_at IS NULL"
     assert (await world.here.rows(unmarked, a=others[0], b=default))[0][0] == 2
+
+
+@IN_OBJECTS
+@ON_POSTGRESQL
+async def test_a_void_record_waits_for_no_writer_of_the_enterprise(world):
+    id = world.neighbour
+    await world.records.write(_record(id, id, kind="enterprise"))
+    lock = "SELECT 1 FROM enterprises WHERE enterprise_id = :e FOR UPDATE NOWAIT"
+    user = world.here.world.row("users", {"enterprise_id": id})
+    async with world.here.world.engine.connect() as writer:
+        await writer.execute(insert(_TABLES["users"]).values(user))
+        with pytest.raises(DBAPIError, match="could not obtain lock"):
+            await world.here.rows(lock, e=id)
+        # The limit is met only by a pass that waits for the writer.
+        _, closed = await world.close(BeforeStart(store_seconds=5))
+        await writer.rollback()
+    assert closed[id].text.startswith("refused") and not closed[id].failed
+
+
+@IN_OBJECTS
+@pytest.mark.parametrize("name", ["session", "current_case_id"])
+async def test_a_name_that_is_no_account_id_fails_the_pass(world, name):
+    """Each is a part of the key of every session's open case."""
+    key = f"session:session:s-{world.here.creators[world.neighbour]}:current_case_id"
+    await world.redis.set(key, world.kept[f"{world.neighbour}-case"])
+    await world.ask()
+    await world.settle()
+    ids = {"accounts": [name]}
+    await world.records.write(_record(world.id, world.id, kind="enterprise", ids=ids))
+    before = await world.left(world.id)
+
+    _, closed = await world.close(BeforeStart())
+    assert closed[world.id] == ("closed", False)
+    for gone in (False, True):
+        if gone:  # the replay, too
+            await world.no_row()
+            before = await world.left(world.id)
+        for _ in range(2):
+            end = await world.run()
+            assert end == ("failed: a record names an account by no account id", True)
+        assert await world.left(world.id) == before
+        assert await world.redis.get(key)
 
 
 REFUSED = {
