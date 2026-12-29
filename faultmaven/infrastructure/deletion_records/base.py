@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import (
     Annotated,
     Dict,
+    Iterable,
     List,
     Literal,
     Mapping,
@@ -15,6 +16,7 @@ from typing import (
     Optional,
     Protocol,
     Set,
+    Tuple,
     Union,
 )
 from uuid import uuid4
@@ -40,7 +42,8 @@ class _Value(BaseModel):
 
 
 class Subject(_Value):
-    kind: Literal["case", "document"]
+    #: An enterprise's ``id`` is its ``enterprise_id``.
+    kind: Literal["case", "document", "enterprise"]
     id: Id
     enterprise_id: Id
 
@@ -76,6 +79,27 @@ class Completed:
             return
         for name, ids in record.ids.items():
             self.ids[name].update(ids)
+
+
+@dataclass
+class Erasure(Completed):
+    """An enterprise with a record of either state, and what all of them name:
+    ``accounts``, and ``invitations-<enterprise id>`` in other enterprises."""
+
+    completed: bool = False
+
+
+def erasures(
+    records: Iterable[Tuple[str, str, Union[str, bytes, None]]],
+) -> List[Erasure]:
+    """The enterprises of ``records``, each its enterprise, its state and its body."""
+    found: Dict[str, Erasure] = {}
+    for id, state, body in records:
+        subject = Subject(kind="enterprise", id=id, enterprise_id=id)
+        erasure = found.setdefault(id, Erasure(subject))
+        erasure.completed |= state == "completed"
+        erasure.add(body)
+    return list(found.values())
 
 
 class DeletionRecordsError(Exception):
@@ -135,6 +159,11 @@ class IDeletionRecords(ABC):
         """Every subject with a ``completed``, once. The records of a document are
         read for the ids they name; one that is missing, damaged or unparsable marks
         its subject ``unread``. Raises when the store cannot be read to the end."""
+
+    @abstractmethod
+    async def list_erasures(self) -> List[Erasure]:
+        """Every enterprise with a record, once, its records read as a document's
+        are. Raises when the store cannot be read to the end."""
 
 
 #: How long a delete waits for one of its records. ``completed`` holds the row's

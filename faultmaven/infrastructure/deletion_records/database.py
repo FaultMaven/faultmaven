@@ -66,3 +66,10 @@ class DatabaseDeletionRecords(base.IDeletionRecords):
                 if kind == "document":
                     completed.add(body)
         return list(found.values())
+
+    async def list_erasures(self) -> List[base.Erasure]:
+        query = select(Row.subject_id, Row.state, cast(Row.ids, Text)).where(
+            Row.subject_kind == "enterprise"
+        )
+        async with get_db_session() as session:
+            return base.erasures((await session.execute(query)).tuples())

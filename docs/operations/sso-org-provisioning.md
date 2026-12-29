@@ -498,6 +498,9 @@ its own command.
 
 ### Retiring a personal tenant
 
+This keeps the tenant's data. To delete it, see
+[Erasing a personal tenant](./case-deletion.md#erasing-a-personal-tenant-3569).
+
 ```bash
 kubectl exec -it deploy/faultmaven-api -n faultmaven -- \
   env DATABASE_URL="$OWNER_DSN" \

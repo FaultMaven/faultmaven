@@ -102,6 +102,10 @@ ARGV: dict[str, list[list[str]]] = {
     ],
     "fm-migrate": [[]],
     "fm-finish-deletes": [[]],
+    "fm-erase-tenant": [
+        ["--subject", "user_01H"],
+        [*_ENT, "--erase", "personal-0"],
+    ],
     "fm-llm-overrides": [
         ["--show"],
         ["--reset", "primary_provider", "--dry-run"],

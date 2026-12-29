@@ -18,6 +18,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+from unittest.mock import ANY
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
@@ -314,6 +315,27 @@ async def test_the_list_is_every_subject_requested_once(store):
 
     expected = [r.subject for r in (*pending, done, document)]
     assert sorted(requested, key=key) == sorted(expected, key=key)
+
+
+async def test_the_enterprises_with_a_record_are_listed_with_all_their_ids(store):
+    write, e = store.records.write, store.enterprise
+    for record in (
+        _record(e, e, kind="enterprise", ids={"accounts": ["u1"]}),
+        _record(e, e, "a2", kind="enterprise", ids={"accounts": ["u2"]}),
+        _record(e),
+        _record(e, state="completed", kind="document"),
+    ):
+        await write(record)
+    (asked,) = await store.records.list_erasures()
+    assert (asked.subject.kind, asked.subject.id) == ("enterprise", e)
+    assert (asked.completed, asked.unread) == (False, False)
+    assert asked.ids == {"accounts": {"u1", "u2"}}
+
+    gone = {"accounts": ["u1"], "invitations-e2": ["i1"]}
+    await write(_record(e, e, "a3", "completed", kind="enterprise", ids=gone))
+    (ended,) = await store.records.list_erasures()
+    assert ended.completed and ended.ids["accounts"] == {"u1", "u2"}
+    assert ended.ids["invitations-e2"] == {"i1"}
 
 
 async def test_the_completed_are_listed_once_with_the_ids_a_document_names(store):
@@ -661,6 +683,7 @@ async def test_a_count_that_failed_is_null_and_says_why(db):
         "cases_marked_over_an_hour": None,
         "documents_marked_over_an_hour": None,
         "count_unavailable": reason,
+        "enterprises_marked_over_a_day": 0 if db.kind == "sqlite" else ANY,
         "replay_skipped_until": None,
         "replay_skipped_reason": None,
     }

@@ -5,8 +5,10 @@ from typing import List
 from faultmaven.infrastructure.deletion_records.base import (
     Completed,
     DeletionRecord,
+    Erasure,
     IDeletionRecords,
     Subject,
+    erasures,
 )
 
 
@@ -24,3 +26,10 @@ class RecordsInMemory(IDeletionRecords):
 
     async def list_completed(self) -> List[Completed]:
         return [Completed(r.subject) for r in self.written if r.state == "completed"]
+
+    async def list_erasures(self) -> List[Erasure]:
+        return erasures(
+            (r.subject.id, r.state, r.model_dump_json())
+            for r in self.written
+            if r.subject.kind == "enterprise"
+        )

@@ -1199,6 +1199,7 @@ A formula over the container's limit is reported, never refused at startup ([rul
 | `faultmaven/infrastructure/security/redaction.py` | `in_redaction_pool`, the one way redaction leaves the event loop (the sanitizer, the case context, the title's scrubs): the secret finder, two long texts at a time in the process, each within `reading.DEADLINE_SECONDS` of its thread's time and a turn's within `reading.TURN_SECONDS`, and Presidio's calls | Redaction |
 | `faultmaven/infrastructure/storage/filesystem.py` | File reads, writes and walks | I/O |
 | `faultmaven/infrastructure/storage/s3.py` | S3 calls | I/O |
+| `faultmaven/infrastructure/tasks/erase_tenants.py` | The identity provider's organization and user deletes | I/O |
 | `faultmaven/modules/auth/domain/services/sso_login_service.py` | The identity provider's calls | I/O |
 | `faultmaven/modules/knowledge/api/conversion_routes.py` | Copying and hashing the upload | I/O |
 | `faultmaven/modules/knowledge/api/routes.py` | Hashing the upload for its idempotency fingerprint | I/O |
