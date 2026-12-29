@@ -124,9 +124,9 @@ class ProviderRefusalError(Exception):
     (#1770): a response normalized to ``StopReason.CONTENT_FILTER``.
 
     Raised by the engine's structured-output loop, the only caller that knows
-    whether the one re-issue without ``evidence_trail`` was spent. A refusal is
-    not transient, so it FAILs with ``PROVIDER_REFUSED``: never a retry at the
-    same size, a raised cap or the minimal-prompt degrade.
+    whether the one re-issue without ``REFUSAL_OMITTED_FIELDS`` was spent. A
+    refusal is not transient, so it FAILs with ``PROVIDER_REFUSED``: never a
+    retry at the same size, a raised cap or the minimal-prompt degrade.
     """
 
 

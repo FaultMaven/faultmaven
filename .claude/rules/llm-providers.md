@@ -119,9 +119,10 @@ FUNCTION_CALLING path (#662's minimal-prompt degrade is a call of its own;
 other single-shot strategies are unchanged), or is nudged with every tool on a DA
 iteration whose next iteration is not the final one, on every provider (#1755).
 A refused reply (`CONTENT_FILTER` with no parseable schema answer) is none of
-those: on a schema declaring `evidence_trail` it is re-issued once per engine
-call, where it was refused, without that field, never served from or stored in
-the cache, and only when the ladder's per-attempt estimate fits the turn budget
+those: on a schema declaring `evidence_trail` or `check_readings` it is
+re-issued once per engine call, where it was refused, without those fields
+(`REFUSAL_OMITTED_FIELDS`), never served from or stored in the cache, and only
+when the ladder's per-attempt estimate fits the turn budget
 — in the tool loop on the same provider, in the single shot through the router,
 whose fallback chain may answer it. From then on the call takes neither the
 no-tools fallback nor #662's degrade; a second refusal, or a re-issue that fails

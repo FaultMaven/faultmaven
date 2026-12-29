@@ -1196,7 +1196,7 @@ def _parse_nested_json(obj, schema_model):
 
     *obj* may be a string: the whole argument object encoded once more. It is
     decoded (repairs included) and then parsed as an object. Each top-level key
-    is decoded against the response field's annotation, else against the
+    but ``check_readings``, which is skipped (#3597), is decoded against the response field's annotation, else against the
     state-update model's field of that name (a leaked sibling, lifted
     afterwards by :func:`_recover_leaked_parameter`), else left as is; but a ``state_updates`` string is decoded only when it parses whole, at any depth, and every other one is left to :func:`_normalize_state_updates`.
     """
@@ -1211,6 +1211,8 @@ def _parse_nested_json(obj, schema_model):
     state_fields = state_model.model_fields if state_model is not None else {}
     out = {}
     for k, v in obj.items():
+        if k == "check_readings":
+            continue  # nothing reads it, so no value of it may cost anything (#3597)
         if k == "state_updates" and isinstance(v, str):
             ok, decoded = _decode_whole_json(v)
             out[k] = _parse_nested_json({k: decoded}, schema_model)[k] if ok else v

@@ -2179,7 +2179,54 @@ class TerminalResponse(BaseInteractionResponse):
 # =============================================================================
 
 
-class InvestigationResponse_Diagnosis(OpenCaseResponse):
+class CheckReading(NullTolerantModel):
+    """What one check can show, settled before the reply is written (#3597)."""
+
+    check: str = Field(description="The check, and what it talks to.")
+    healthy_result: str = Field(
+        description=(
+            "What a target with no fault would return to this same check, given "
+            "what that target speaks and needs. Example: an API that wants a token "
+            "answers 401 to an anonymous request, healthy or not."
+        )
+    )
+    result: Optional[str] = Field(
+        default=None,
+        description=(
+            "What came back, and how it differs from the same check run earlier. "
+            "Null for a check the reply asks for."
+        ),
+    )
+    shows: str = Field(
+        description=(
+            "What the result shows, or would show. A result that a target with no "
+            "fault gives too shows no fault; what changed since an earlier run is "
+            "the effect to explain."
+        )
+    )
+
+
+# Every ``InvestigationResponse_*`` names this LAST among its bases: pydantic
+# collects fields from the last base first, so ``check_readings`` is the first
+# property a provider is sent, ahead of ``agent_response`` (#3597). A model
+# writes in that order, so it reads its checks before it writes the reply.
+class ChecksReadFirst(BaseModel):
+    """The model's working on this turn's checks: excluded from every dump, so
+    neither stored on the case nor returned by the API."""
+
+    check_readings: Optional[List[CheckReading]] = Field(
+        default=None,
+        exclude=True,
+        description=(
+            "Written FIRST, before agent_response: one entry for each check whose "
+            "output is new this turn (a probe, a request, the user's own operation "
+            "run again), and one for each check the reply will ask for. The reply "
+            "and every evidence link follow from these. Null when there is neither."
+        ),
+    )
+
+
+class InvestigationResponse_Diagnosis(OpenCaseResponse, ChecksReadFirst):
     """Schema for DIAGNOSIS stage — covers symptom verification, hypothesis work, and solution proposal."""
 
     class DiagnosisStateUpdate(NullTolerantModel):
@@ -2258,7 +2305,7 @@ class InvestigationResponse_Diagnosis(OpenCaseResponse):
     state_updates: DiagnosisStateUpdate
 
 
-class InvestigationResponse_Mitigation(OpenCaseResponse):
+class InvestigationResponse_Mitigation(OpenCaseResponse, ChecksReadFirst):
     """Schema for MITIGATION stage — applying and verifying temporary fix."""
 
     class MitigationStateUpdate(NullTolerantModel):
@@ -2307,7 +2354,7 @@ class InvestigationResponse_Mitigation(OpenCaseResponse):
     state_updates: MitigationStateUpdate
 
 
-class InvestigationResponse_Treatment(OpenCaseResponse):
+class InvestigationResponse_Treatment(OpenCaseResponse, ChecksReadFirst):
     """Schema for TREATMENT stage — verifying fix, extended diagnosis if fix fails."""
 
     class TreatmentStateUpdate(NullTolerantModel):
@@ -2370,7 +2417,7 @@ class InvestigationResponse_Treatment(OpenCaseResponse):
     state_updates: TreatmentStateUpdate
 
 
-class InvestigationResponse_General(OpenCaseResponse):
+class InvestigationResponse_General(OpenCaseResponse, ChecksReadFirst):
     """Fallback 'Full' schema if stage is ambiguous or degraded."""
 
     class GeneralStateUpdate(NullTolerantModel):
