@@ -13,6 +13,7 @@ fails closed when either is unresolvable, so an unseeded user is refused
 membership rather than silently joined.
 """
 
+import logging
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -573,3 +574,37 @@ async def test_a_fenced_enterprise_takes_no_new_member(repo, fenced):
     else:
         assert outcome is AcceptOutcome.ACCEPTED
         assert (stored.status, members) == (TeamInvitationStatus.ACCEPTED, ["user-1"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_an_account_of_another_enterprise_is_refused_and_logged(repo, caplog):
+    """#3607: the refusal names the team in its log and answers ABSENT."""
+    now = datetime.now(timezone.utc)
+    await repo.create_team(make_team("t1"))
+    await repo.db.execute(
+        text("UPDATE users SET enterprise_id = :e WHERE user_id = 'user-1'"),
+        {"e": ENT_B},
+    )
+    await repo.create_invitation(
+        TeamInvitation(
+            invitation_id="inv-1",
+            enterprise_id=ENT_A,
+            team_id="t1",
+            email="user-1@example.test",
+            status=TeamInvitationStatus.PENDING,
+            created_at=now,
+            expires_at=now + timedelta(days=14),
+        )
+    )
+
+    with caplog.at_level(logging.WARNING):
+        outcome, _ = await repo.accept_invitation(
+            ENT_A, "inv-1", "user-1", "member", now
+        )
+
+    assert outcome is AcceptOutcome.ABSENT
+    assert "user-1 is not anchored to team t1's enterprise" in caplog.text
+    stored = await repo.get_invitation(ENT_A, "inv-1")
+    assert stored.status == TeamInvitationStatus.PENDING
+    assert await repo.list_team_members(ENT_A, "t1") == []

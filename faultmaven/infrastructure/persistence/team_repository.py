@@ -716,12 +716,13 @@ class PostgreSQLTeamRepository(ITeamRepository):
             )
         ).first()
         if not anchor or not anchor[0] or anchor[0] != team.enterprise_id:
-            await self.db.rollback()
+            # Before the rollback, which expires the rows.
             logger.warning(
                 "Refusing accept: %s is not anchored to team %s's enterprise",
                 user_id,
                 invitation.team_id,
             )
+            await self.db.rollback()
             return AcceptOutcome.ABSENT, None
 
         # A fenced tenant takes no new membership (#3569). Read here, not at the
