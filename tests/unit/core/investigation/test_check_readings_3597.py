@@ -4,13 +4,16 @@ A model writes its structured response in the schema's order. With
 ``agent_response`` first, what a check supports was settled while the reply was
 written, or after it. ``check_readings`` is the model's working on its checks,
 sent as the first property so it is written before the reply. Nothing reads it:
-a bad value costs neither the reply nor a state update, and no dump carries it.
+a bad value costs only itself wherever the rest of the response can be read, and
+no dump carries it.
 
 What the order does to a model's answer needs a live model; these pin the order
 and that the field costs nothing.
 """
 
 import json
+import sys
+import traceback
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -124,6 +127,10 @@ def _parse(model, args, *, cut=False):
     return _parse_schema_tool_call(call, model, cut=cut)
 
 
+def _nested(levels) -> list:
+    return json.loads("[" * levels + "]" * levels)
+
+
 @pytest.mark.parametrize("model", INVESTIGATING)
 @pytest.mark.parametrize(
     "value",
@@ -139,6 +146,10 @@ def _parse(model, args, *, cut=False):
             [{**READING, "result": "x" * schemas._MAX_CHECK_READINGS_CHARS}],
             id="oversized",
         ),
+        # What the body's own JSON parse would refuse, on any field.
+        pytest.param([{**READING, "result": "bad \ud83d"}], id="lone_surrogate"),
+        pytest.param(_nested(250), id="nested_past_the_validator"),
+        pytest.param(_nested(600), id="nested_past_a_recursive_walk"),
     ],
 )
 def test_a_bad_value_is_read_as_null_and_costs_nothing(model, value):
@@ -150,6 +161,108 @@ def test_a_bad_value_is_read_as_null_and_costs_nothing(model, value):
     assert parsed.agent_response == REPLY["agent_response"]
     assert parsed.state_updates.milestones.symptom_verified is True
     assert state_drop_of(parsed) is None
+
+
+def test_nesting_fails_the_response_only_where_the_body_does_not_parse():
+    """Around the limit: the reply, or the error of ``json.loads`` on the body."""
+    replies = 0
+    limit = sys.getrecursionlimit()
+    for levels in range(limit - 90, limit):
+        body = {"check_readings": "@", **REPLY}
+        text = json.dumps(body).replace('"@"', "[" * levels + "]" * levels)
+        call = ToolCall(
+            id="c1",
+            type="function",
+            function={"name": "InvestigationResponse_Diagnosis", "arguments": text},
+        )
+        try:
+            parsed = _parse_schema_tool_call(call, InvestigationResponse_Diagnosis)
+        except RecursionError as exc:
+            frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
+            assert "loads" in frames, f"{levels} levels: {frames}"
+        else:
+            replies += parsed.agent_response == REPLY["agent_response"]
+    assert replies > 0
+
+
+# --- The response's other fields leaked into it --------------------------------
+
+LIST = json.dumps([READING])
+MEMBERS = json.dumps(REPLY)[1:-1]
+TAG = '<parameter name="{}">'
+XML_REPLY = "</check_readings>\n" + TAG.format("agent_response") + "Leaked."
+XML_STATE = TAG.format("state_updates") + json.dumps(REPLY["state_updates"])
+
+
+@pytest.mark.parametrize("model", INVESTIGATING)
+@pytest.mark.parametrize("end", ["", "}"], ids=["brace_outside", "brace_inside"])
+@pytest.mark.parametrize("first", [LIST, "null", '{"a": 1}'])
+def test_fields_leaked_as_json_members_are_given_back(model, end, first):
+    parsed = _parse(model, {"check_readings": f"{first},{MEMBERS}{end}"})
+
+    assert parsed.model_dump() == _parse(model, REPLY).model_dump()
+    assert parsed.check_readings is None and state_drop_of(parsed) is None
+
+
+@pytest.mark.parametrize("closer", ["", "</parameter>"])
+def test_a_reply_leaked_as_one_parameter_is_given_back(closer):
+    args = {"check_readings": LIST + XML_REPLY + closer}
+    alone = _parse(InvestigationResponse_Diagnosis, args)
+    args["state_updates"] = REPLY["state_updates"]
+    beside = _parse(InvestigationResponse_Diagnosis, args)
+
+    assert alone.agent_response == beside.agent_response == "Leaked."
+    assert beside.state_updates.milestones.symptom_verified is True
+
+
+def test_state_leaked_as_one_parameter_is_given_back():
+    args = {"check_readings": LIST + "</check_readings>" + XML_STATE}
+    parsed = _parse(
+        InvestigationResponse_Diagnosis, {"agent_response": "Kept.", **args}
+    )
+
+    assert parsed.agent_response == "Kept." and state_drop_of(parsed) is None
+    assert parsed.state_updates.milestones.symptom_verified is True
+
+
+def test_a_leaked_field_never_replaces_one_already_there():
+    leaked = {"agent_response": "Leaked.", "milestones": {"symptom_verified": False}}
+    text = LIST + "," + json.dumps(leaked)[1:]
+    parsed = _parse(InvestigationResponse_Diagnosis, {"check_readings": text, **REPLY})
+
+    assert parsed.agent_response == REPLY["agent_response"]
+    assert parsed.state_updates.milestones.symptom_verified is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(LIST + XML_REPLY + "</parameter>" + XML_STATE, id="two_params"),
+        pytest.param(LIST[:-1] + "," + MEMBERS, id="list_not_closed"),
+        pytest.param(LIST + "," + MEMBERS + "}}", id="members_do_not_parse"),
+    ],
+)
+def test_state_lost_in_the_field_is_marked(text):
+    parsed = _parse(InvestigationResponse_Diagnosis, {"check_readings": text})
+
+    assert parsed.agent_response == ""  # named by the engine, one frame up
+    assert state_drop_of(parsed) is StateDrop.WHOLE
+
+
+@pytest.mark.parametrize("text", ["The milestones hold.", LIST[:-1], LIST])
+def test_a_string_with_nothing_leaked_marks_no_loss(text):
+    args = {"check_readings": text, "agent_response": "Kept."}
+    parsed = _parse(InvestigationResponse_Diagnosis, args)
+
+    assert parsed.agent_response == "Kept." and state_drop_of(parsed) is None
+
+
+def test_a_leak_in_a_cut_response_is_not_recovered():
+    """The cut can have taken the end of the last value."""
+    text = LIST + ',"agent_response": "The 401 is exp"'
+    parsed = _parse(InvestigationResponse_Diagnosis, {"check_readings": text}, cut=True)
+
+    assert parsed.agent_response == "" and state_drop_of(parsed) is StateDrop.WHOLE
 
 
 @pytest.mark.parametrize("value", [[READING], json.dumps([READING])])

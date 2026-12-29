@@ -837,14 +837,21 @@ def _recover_leaked_parameter(content_obj: dict, schema_model: Any) -> Optional[
     return result
 
 
-def _recover_leaked_json(content_obj: dict, schema_model: Any) -> tuple:
+def _recover_leaked_json(
+    content_obj: dict, schema_model: Any, field: str = "state_updates"
+) -> tuple:
     """``(STATE, rest_lost)`` from a ``state_updates`` string that is a JSON object
     holding an applied state field with the response leaked after it,
     ``{STATE},"evidence_trail":{…},…}`` (#3249), else ``(None, False)``. A rest of
     ``,`` plus members that parse as one object lifts each into *content_obj* (a
     response field the arguments lack and its field takes) or STATE (a state field
-    it lacks). *rest_lost*: a rest that does not lift could carry state."""
-    su = content_obj.get("state_updates")
+    it lacks). *rest_lost*: a rest that does not lift could carry state.
+
+    For *field* ``check_readings`` (#3597) the value itself is dropped, STATE holds
+    the leaked state fields alone, a leaked ``state_updates`` lifts too, and so does
+    a rest that is one ``<parameter name="K">VALUE`` after the value's closer."""
+    readings = field == "check_readings"
+    su = content_obj.get(field)
     state_model = _state_model_of(schema_model)
     if not isinstance(su, str) or state_model is None:
         return None, False
@@ -852,13 +859,19 @@ def _recover_leaked_json(content_obj: dict, schema_model: Any) -> tuple:
     try:
         state, end = json.JSONDecoder(strict=False).raw_decode(text)
     except (json.JSONDecodeError, RecursionError):
-        return None, False
-    ok, state = _bounded(state)
+        return None, readings and "state_updates" in text
+    ok, state = _bounded({} if readings else state)
     applied = state_model.model_fields.keys() - _UNAPPLIED_STATE_FIELDS
-    if not ok or not isinstance(state, dict) or not state.keys() & applied:
+    if not readings and not (ok and isinstance(state, dict) and state.keys() & applied):
         return None, False
+    tag = _LEAKED_PARAMETER.match(re.sub(r"\A(\s*</\w+>)+", "", text[end:]))
+    if readings and tag and "<parameter" not in tag[2]:  # as the JSON member it is
+        member = {tag[1]: tag[2].strip().removesuffix("</parameter>")}
+        text, end = "," + json.dumps(member)[1:], 0
     rest = text[end:].lstrip()
     lifts, tail = _decode_whole_json("{" + rest[1:]) if rest[:1] == "," else (False, {})
+    if readings and not lifts and rest[:1] == ",":  # the body's own "}" is outside
+        lifts, tail = _decode_whole_json("{" + rest[1:] + "}")
     fields = schema_model.model_fields
     for k, v in tail.items() if lifts else ():
         if k != "state_updates" and k in fields:
@@ -868,6 +881,8 @@ def _recover_leaked_json(content_obj: dict, schema_model: Any) -> tuple:
             except ValidationError:
                 continue
             content_obj.setdefault(k, v)
+        elif k == "state_updates" and readings and content_obj.get(k) is None:
+            content_obj[k] = _decode_against(v, state_model) if type(v) is dict else v
         elif k in state_model.model_fields and k not in state:
             state[k] = v
     lost = not lifts and _could_carry_state(rest, schema_model)
@@ -875,6 +890,25 @@ def _recover_leaked_json(content_obj: dict, schema_model: Any) -> tuple:
 
 
 _TAKES = {"agent_response": "x", "state_updates": {}}
+
+
+def _settle_check_readings(content_obj: dict, schema_model: Any, cut: bool) -> bool:
+    """Lift what leaked into ``check_readings`` unless *cut*, and drop a value the
+    body's own parse would refuse (#3597). True when it took the missing state."""
+    value, lost = content_obj.get("check_readings"), False
+    if value is None or "check_readings" not in schema_model.model_fields:
+        return False
+    if not cut:
+        state, lost = _recover_leaked_json(content_obj, schema_model, "check_readings")
+        own = content_obj.get("state_updates") or {}
+        if state and isinstance(own, dict):
+            content_obj["state_updates"] = {**state, **own}
+    try:
+        body = json.dumps({**_TAKES, "check_readings": value})
+        schema_model.model_validate_json(body)
+    except (ValidationError, RecursionError):
+        content_obj["check_readings"] = None
+    return lost and content_obj.get("state_updates") is None
 
 
 def _normalize_state_updates(
@@ -904,7 +938,8 @@ def _normalize_state_updates(
     blank string in a response that was not cut, ``[]``, a number or a bool —
     becomes ``{}`` and is counted as ``absent_defaulted``, without a warning:
     nothing was lost, unless *cut_may_truncate*, where a missing or ``null``
-    value is lost state (the cut can have taken it). A value that is already an
+    value is lost state (the cut can have taken it), or it was lost in
+    ``check_readings`` (:func:`_settle_check_readings`). A value that is already an
     object is left alone and not counted.
 
     *cut_may_truncate* says the body is provider-built tool input the provider
@@ -921,6 +956,7 @@ def _normalize_state_updates(
     """
     if not isinstance(content_obj, dict):
         return content_obj, None
+    readings_lost = _settle_check_readings(content_obj, schema_model, cut)
     su = content_obj.get("state_updates")
     schema_name = getattr(schema_model, "__name__", str(schema_model))
     if isinstance(su, dict):
@@ -970,10 +1006,11 @@ def _normalize_state_updates(
     else:
         # Missing, null, a blank string in a response that was not cut, [], a
         # number or a bool: nothing that could have carried a state field, so
-        # nothing is lost, unless a cut took a missing or null value.
+        # nothing is lost, unless a cut or ``check_readings`` took a missing or
+        # null value.
         content_obj["state_updates"] = {}
         repair = "absent_defaulted"
-        lost = cut_may_truncate and su is None
+        lost = readings_lost or (cut_may_truncate and su is None)
     schema_state_updates_repairs_total.labels(
         schema=response_schema_label(schema_name), repair=repair
     ).inc()
@@ -1198,7 +1235,7 @@ def _parse_nested_json(obj, schema_model):
     decoded (repairs included) and then parsed as an object. Each top-level key
     is decoded against the response field's annotation, else against the
     state-update model's field of that name (a leaked sibling, lifted
-    afterwards by :func:`_recover_leaked_parameter`), else left as is; but a ``state_updates`` string is decoded only when it parses whole, at any depth, and every other one is left to :func:`_normalize_state_updates`.
+    afterwards by :func:`_recover_leaked_parameter`), else left as is; but a ``state_updates`` or ``check_readings`` string is decoded only when it parses whole, at any depth, and every other one is left to :func:`_normalize_state_updates`.
     """
     if isinstance(obj, str):
         ok, decoded = _decode_json_text(obj)
@@ -1211,7 +1248,7 @@ def _parse_nested_json(obj, schema_model):
     state_fields = state_model.model_fields if state_model is not None else {}
     out = {}
     for k, v in obj.items():
-        if k == "state_updates" and isinstance(v, str):
+        if k in ("state_updates", "check_readings") and isinstance(v, str):
             ok, decoded = _decode_whole_json(v)
             out[k] = _parse_nested_json({k: decoded}, schema_model)[k] if ok else v
         elif k in fields:

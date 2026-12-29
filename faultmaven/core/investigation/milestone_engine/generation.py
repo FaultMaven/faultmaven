@@ -293,16 +293,25 @@ def _omitted(tools: list[dict]) -> list[dict]:
     return [omit_schema_properties(tool, REFUSAL_OMITTED_FIELDS) for tool in tools]
 
 
+def _has_reply(parsed: Any) -> bool:
+    """Whether *parsed* holds the model's own ``agent_response``. Read before
+    synthesis, while a missing one is still blank. A refused or cut response
+    without one is no answer: what stopped it came before the reply (#3597)."""
+    return bool(str(getattr(parsed, "agent_response", None) or "").strip())
+
+
 def _schema_answer(response: Any, schema_tool_name: str, schema_model: Any) -> Any:
-    """The schema-tool answer *response* carries, parsed, or ``None``."""
+    """The schema-tool answer a refused *response* carries, parsed, or ``None``
+    when it carries none (:func:`_has_reply`)."""
     for tc in getattr(response, "tool_calls", None) or []:
         if tc.function.get("name", "") == schema_tool_name:
             try:
-                return _parse_schema_tool_call(tc, schema_model)
+                parsed = _parse_schema_tool_call(tc, schema_model)
             except RawModelContentRefused:
                 raise
             except Exception:
                 return None
+            return parsed if _has_reply(parsed) else None
     return None
 
 
@@ -1144,8 +1153,8 @@ class StructuredOutputGenerator:
                 ) from e
 
             # A refusal (#1770), before any tool runs: a CONTENT_FILTER reply
-            # with no parseable schema answer, whatever else it carries (one
-            # that parses keeps #1442's path). Re-issued once, inline: the
+            # with no schema answer, whatever else it carries (one that parses
+            # with a reply is kept). Re-issued once, inline: the
             # refused request (its messages, and its tools and tool_choice
             # from before metering) without the omitted fields, on this
             # provider, at the refused call's own cap, bounded to the turn
@@ -1154,7 +1163,7 @@ class StructuredOutputGenerator:
             while _is_refusal(response, schema_model):
                 answer = _schema_answer(response, schema_tool_name, schema_model)
                 if answer is not None:
-                    return _synthesize_agent_response(answer, StopReason.CONTENT_FILTER)
+                    return answer
                 seconds = _reissue_budget(da_provider)
                 if refusal.seen or seconds is None:
                     raise _refused(f"tool-loop iteration {iteration}")
@@ -2565,6 +2574,12 @@ class StructuredOutputGenerator:
                 parsed = _validate_with_degradation(
                     content_obj, schema_model, pre_drop=pre_drop
                 )
+                # Partial tool input still parses: without a reply it takes the
+                # path below that a cut or refused body takes when it does not.
+                if not _has_reply(parsed) and (
+                    provider_reported_cut or _is_refusal(response, schema_model)
+                ):
+                    raise ValueError("cut or refused before agent_response")
                 return _synthesize_agent_response(
                     parsed, schema_answer_stop_reason(response)
                 )
@@ -2657,7 +2672,7 @@ class StructuredOutputGenerator:
                         RuntimeError(
                             f"provider {getattr(response, 'provider', '?')} "
                             f"reported stop_reason=max_tokens and the body did "
-                            f"not parse: {validation_error}"
+                            f"not give an answer: {validation_error}"
                         )
                     ) from None
                 # Re-raise to trigger retry

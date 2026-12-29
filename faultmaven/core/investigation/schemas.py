@@ -2236,8 +2236,8 @@ class ChecksReadFirst(BaseModel):
     def _null_when_malformed(
         cls, v: Any, handler: ValidatorFunctionWrapHandler
     ) -> Optional[List[CheckReading]]:
-        # Nothing reads the value, so a bad one costs only itself. Raised, the
-        # error of a value that is no list would fail the turn: the degradation
+        # Nothing reads the value, so one that parsed costs only itself. Raised,
+        # the error of a value that is no list would fail the turn: the degradation
         # ladder cannot place an error on a top-level list.
         try:
             readings = handler(v)

@@ -40,7 +40,6 @@ from faultmaven.core.investigation.milestone_engine.cause_state import (
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.milestone_engine.response_synthesis import (
     RESPONSE_EMPTY_TEXT,
-    RESPONSE_TRUNCATED_TEXT,
     is_agent_response_synthesized,
 )
 from faultmaven.core.investigation.milestone_engine.structured_output import (
@@ -334,10 +333,11 @@ PLACEHOLDER_ROWS = [
     (
         # AM6: string_dropped, then the blanked-answer rung with
         # ``state_dropped=False`` — only ``pre_drop`` makes it WHOLE.
-        "truncated_string_dropped",
+        # Not reported cut: a cut one with no reply is no answer (#3597).
+        "unclosed_string_dropped",
         {"state_updates": '{"hypotheses_to_add": [{"statement": "the aud'},
-        StopReason.MAX_TOKENS,
-        RESPONSE_TRUNCATED_TEXT,
+        StopReason.STOP,
+        RESPONSE_EMPTY_TEXT,
         ["response_synthesized"],
         ["string_dropped"],
         WHOLE_PLACEHOLDER_NOTE,

@@ -25,6 +25,7 @@ from faultmaven.core.investigation.milestone_engine.cause_state import (
 )
 from faultmaven.core.investigation.milestone_engine.dependencies import EngineDeps
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
+from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.response_synthesis import (
     RESPONSE_EMPTY_TEXT,
     RESPONSE_NO_SIGNAL_TEXT,
@@ -56,6 +57,9 @@ MATRIX = [
     (StopReason.UNKNOWN, RESPONSE_NO_SIGNAL_TEXT),
 ]
 MATRIX_IDS = [reason.value for reason, _ in MATRIX]
+#: The single shot reads a cut answer with no reply as no answer (#3597).
+UNCUT = [row for row in MATRIX if row[0] is not StopReason.MAX_TOKENS]
+UNCUT_IDS = [reason.value for reason, _ in UNCUT]
 
 
 class _Resp(BaseInteractionResponse):
@@ -147,7 +151,7 @@ class TestTheSingleShotPath:
     """``_generate_structured_output_inner`` — the path fm#1116's tool-less
     turns, tool-incapable models and every tool-loop fallback take."""
 
-    @pytest.mark.parametrize("reason,text", MATRIX, ids=MATRIX_IDS)
+    @pytest.mark.parametrize("reason,text", UNCUT, ids=UNCUT_IDS)
     async def test_an_empty_answer_is_named_by_its_stop_reason(self, reason, text):
         engine = _single_shot_engine({"agent_response": ""}, reason)
         parsed = await engine.generator._generate_structured_output_inner(
@@ -157,7 +161,7 @@ class TestTheSingleShotPath:
         assert parsed.agent_response == text
         assert is_agent_response_synthesized(parsed)
 
-    @pytest.mark.parametrize("reason,text", MATRIX, ids=MATRIX_IDS)
+    @pytest.mark.parametrize("reason,text", UNCUT, ids=UNCUT_IDS)
     async def test_a_missing_answer_is_named_by_its_stop_reason(self, reason, text):
         """The rung that used to write the fabricated reply now only blanks
         the field; the wording comes from here, and the model's other fields
@@ -170,6 +174,17 @@ class TestTheSingleShotPath:
         assert parsed.agent_response == text
         assert parsed.note == "model's own"
         assert is_agent_response_synthesized(parsed)
+
+    @pytest.mark.parametrize("content", [{"agent_response": ""}, {"note": "own"}])
+    async def test_a_cut_answer_without_a_reply_is_no_answer(self, content):
+        """It takes the truncation ladder instead of a placeholder (#3597)."""
+        engine = _single_shot_engine(content, StopReason.MAX_TOKENS)
+        with pytest.raises(MilestoneEngineError) as raised:
+            await engine.generator._generate_structured_output_inner(
+                "p", _Resp, redaction_ctx=disabled_redaction()
+            )
+
+        assert raised.value.error_code == "TOKEN_LIMIT"
 
     async def test_a_tool_calls_stop_is_a_completed_answer_here(self):
         """This site reads a response that has already answered: a
