@@ -52,10 +52,12 @@ from tests.integration.test_deletion_mark_triggers import _TABLES
 from tests.integration.test_deletion_records import (  # noqa: F401 - fixtures
     _POSTGRESQL,
     _REQUIRES_BOTO3,
+    _record,
     bucket,
     db,
 )
 from tests.integration.test_finish_deletes_3566 import composed, here  # noqa: F401
+from tests.utils import DEFAULT_TEST_ENTERPRISE_ID
 
 pytestmark = [pytest.mark.integration, pytest.mark.security]
 
@@ -229,8 +231,8 @@ class _World:
         await finish_deletes(self.records, self.erasers.deletes)
         listed = await self.records.list_completed()
         await replay_deletes(listed, self.erasers.deletes)
-        ends = await erase_tenants(erasures, closed, self.erasers)
-        return ends[self.id]
+        self.ends = await erase_tenants(erasures, closed, self.erasers)
+        return self.ends[self.id]
 
     async def settle(self):
         """An hour passes for what is marked."""
@@ -728,6 +730,40 @@ async def test_an_error_after_one_tenant_was_recorded_is_not_a_refusal(
     assert "What is recorded goes ahead. Run it again." in err
     (erasure,) = await world.records.list_erasures()
     assert erasure.subject.id == older["enterprise_id"]
+
+
+@IN_OBJECTS
+@pytest.mark.parametrize("state", ["requested", "completed"])
+async def test_a_record_of_no_personal_tenant_is_void(world, state):
+    """For a company and for the default enterprise, beside a true one."""
+    default = DEFAULT_TEST_ENTERPRISE_ID
+    world.here.creators[default] = "u_nobody"
+    source = (default, "case_d", "text/plain")
+    await world.erasers.files.store_file(b"x", "a.log", *source)
+    others = (world.neighbour, default)
+    for other in others:
+        ids = {"accounts": [world.here.creators[other]]}
+        false = _record(other, other, state=state, kind="enterprise", ids=ids)
+        await world.records.write(false)
+    before = [await world.left(other) for other in others]
+    assert "session" in before[0] and all(before)
+    void = "refused: not a personal tenant, so its record is void"
+
+    # What a start gives is not failed, and still leads to no other step.
+    erasures, closed = await world.close(BeforeStart())
+    ends = await erase_tenants(erasures, closed, world.erasers)
+    assert [ends[other] for other in others] == [(void, False)] * 2
+    assert [await world.left(other) for other in others] == before
+
+    assert await world.ask() == 0
+    await world.erased()
+    assert [world.ends[other] for other in others] == [(void, True)] * 2
+    assert await world.left(world.id) == []
+    assert await world.unharmed() and await world.left(default) == before[1]
+    assert set(world.revoker.revoked) == {world.account}
+    unmarked = "SELECT count(*) FROM enterprises WHERE enterprise_id IN (:a, :b)"
+    unmarked += " AND deleting_since IS NULL AND deleted_at IS NULL"
+    assert (await world.here.rows(unmarked, a=others[0], b=default))[0][0] == 2
 
 
 REFUSED = {

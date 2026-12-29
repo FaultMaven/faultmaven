@@ -6,7 +6,7 @@ starts at the first:
 
 1. Close: mark the tenant, then revoke the tokens of every account anchored to it. A
    revocation that fails ends the pass, as nothing else stops a token minted before
-   the mark.
+   the mark. An enterprise that is not a personal tenant is refused: its record is void.
 2. Wait until the mark is ``SETTLED`` old, for work in flight, and until the same
    person's older tenants are gone: a case there names this tenant's account.
 3. Delete its cases, then its documents, each as its own kind's delete does.
@@ -68,6 +68,7 @@ from faultmaven.infrastructure.persistence.models import (
     UserModel,
 )
 from faultmaven.infrastructure.persistence.tenant_bootstrap import PROVIDER
+from faultmaven.modules.auth.domain.personal_tenant import personal_key_of_slug
 from faultmaven.modules.auth.domain.services.team_service import (
     normalize_invitation_email,
 )
@@ -88,6 +89,7 @@ class End(NamedTuple):
 
 
 _CLOSED, _GONE = End("closed"), End("gone")
+_VOID = End("refused: not a personal tenant, so its record is void", failed=True)
 _WENT = End("later: its row went during the pass")
 _UNENDED = End(
     "its row was gone before the erasure ended: the identity provider and the "
@@ -122,29 +124,32 @@ async def close_tenants(
     revoke: Callable[[str], Awaitable[Any]],
     start: Optional[BeforeStart] = None,
 ) -> Dict[str, End]:
-    """Step 1 for each tenant, by id. ``start``: a start waits for it."""
+    """Step 1 for each tenant, by id. ``start``: a start waits for it, and a void
+    record does not stop it."""
     ends = {}
     for erasure in erasures:
         id = erasure.subject.id
         try:
             async with asyncio.timeout(start.store_seconds if start else None):
-                closed = await _close(id, revoke)
-            ends[id] = _CLOSED if closed else _GONE if erasure.completed else _UNENDED
+                end = await _close(erasure, revoke)
+            ends[id] = End(end.text) if start else end
         except Exception as e:
             ends[id] = _failed(id, "close", e)
     return ends
 
 
-async def _close(id: str, revoke: Callable[[str], Awaitable[Any]]) -> bool:
-    """Whether the tenant has a row to close."""
+async def _close(erasure: Erasure, revoke: Callable[[str], Awaitable[Any]]) -> End:
+    id = erasure.subject.id
     async with get_db_session() as session:
         tenant = await session.get(EnterpriseModel, id, with_for_update=True)
         if tenant is None:
-            return False
+            return _GONE if erasure.completed else _UNENDED
+        if personal_key_of_slug(tenant.slug) is None:
+            return _VOID
         mark_erasing(tenant)
     for account in await accounts_anchored_to(id):
         await revoke(account)
-    return True
+    return _CLOSED
 
 
 def _failed(id: str, step: str, error: Exception) -> End:
@@ -156,12 +161,12 @@ def _failed(id: str, step: str, error: Exception) -> End:
 async def erase_tenants(
     erasures: List[Erasure], closed: Mapping[str, End], by: Erasers
 ) -> Dict[str, End]:
-    """The other steps, for each tenant that ``close_tenants`` did not fail."""
+    """The other steps, for each tenant that is closed or has no row."""
     ends, bound = dict(closed), get_current_enterprise_id()
     try:
         for erasure in erasures:
             id = erasure.subject.id
-            if closed[id].failed:
+            if closed[id] not in (_CLOSED, _GONE, _UNENDED):
                 continue
             # Every transaction from here on reads this enterprise's rows alone.
             set_current_enterprise_id(id)

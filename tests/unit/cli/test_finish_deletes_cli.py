@@ -293,6 +293,23 @@ async def test_a_start_only_closes_and_needs_every_tenant_closed(
     assert "Tenant e9: how it ended" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("composing, code", [(None, 1), (Mock(), 0)])
+async def test_a_void_record_fails_the_schedule_and_stops_no_start(
+    deployment, monkeypatch, capsys, composing, code
+):
+    subject = Subject(kind="enterprise", id="e9", enterprise_id="e9")
+    deployment.records.list_erasures.return_value = [Erasure(subject)]
+
+    @contextlib.asynccontextmanager
+    async def session():
+        company = SimpleNamespace(slug="personal-acme")
+        yield SimpleNamespace(get=AsyncMock(return_value=company))
+
+    monkeypatch.setattr(tenants, "get_db_session", session)
+    assert await cli.finish_deletes(composing) == code
+    assert "Tenant e9: refused: not a personal tenant" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     "hours, reason, code, said",
     [
