@@ -1037,23 +1037,25 @@ def test_the_terminal_da_message_column_is_not_vacuous() -> None:
 #: terminal branch and left this text byte-identical (first captured from
 #: origin/main 069b9906e); recaptured at the merge of #1979 (6eb207216), whose
 #: file_backed rename changed the FILE-BACKED EVIDENCE paragraph and nothing
-#: else in seven rows (``none`` renders no search_file text). A change that
-#: edits this text on purpose recaptures these (the failure prints the digest).
+#: else in seven rows (``none`` renders no search_file text); recaptured for
+#: #3596, which added the ``file_id`` to that same paragraph, in the same seven
+#: rows. A change that edits this text on purpose recaptures these (the failure
+#: prints the digest).
 _MAIN_DA_INSTRUCTION_SHA256 = {
-    "entity": "42fec33c62f252b06d3c57925288fde9828696be3be11a0ee2f44330156c90e8",
+    "entity": "93fbdb113682324415d10162d3679987fad9323913b1d1f5fb618193fa43f11e",
     "no_deep_analysis": (
-        "802d56b602e77b7717017d974f23f7ff6272124b0dec5e1d6617b84735b5b12f"
+        "cf84a64db58b34c8b39b19813902b051da7e245bdda1ecfce1d417ba2d64f9c6"
     ),
-    "no_kb": "23cc6cda1aba9e568d0b4f6041f1b4634571d7d5079134b562b5efe02c113873",
+    "no_kb": "f823551a923e1b22af1be811fb438550311ca71b4ad7149912845892fa00f7a9",
     "no_vector_stores": (
-        "cac8b431002efe00985e81932ee62b60711c7cd584497ecb681e0fc2b2a8a465"
+        "cc33e4d0b5a2e49de2617c15e29e239607c86b997eea8cd1cccbb48edc70820a"
     ),
     "no_web_search": (
-        "edf4d970c838a74544e2f6061c308cea1828328602ca994058f0a7370c5f0808"
+        "5d6362960206b77a5b672cd42f401262ec80c5d38046416114bf8c87d9fbddbf"
     ),
     "none": "d936321c73db0ef7610e8e6d7f4709540d1dcace70f7f0f60e4a2d268386ed5d",
-    "reclassify": "55f3bd558ca54615da65120881259cd406b2c4adb4cee16cf66946a2ca81a0b0",
-    "six": "18c4a262faddb9e1e9741c082d1a148814692239cdcb60a979703efd450af66d",
+    "reclassify": "fe2b6a451ce9c1e37478e9ce1c696053def6eece16fc09b4f06a0d7f7ea49f7b",
+    "six": "814e29dc550635eb36402dc9e10df0bd1602cdbd74c24503eb0ae4d315ba632f",
 }
 
 

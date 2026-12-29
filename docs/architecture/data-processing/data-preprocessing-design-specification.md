@@ -845,6 +845,8 @@ Implemented in the **`search_file` agent tool**. When any search mode exposed by
 
 3. **Suggestion string** — Concatenates top 10 terms from patterns + frequent tokens into a human-readable hint: `"No matches found. File contains these terms: 503, ConnectionTimeout, 10.0.0.5, api-server:8080, kafka-consumer:9092"`.
 
+When this turn brought stored files and none of them is the file searched, the response begins with one more field, `uploaded_this_turn_not_read_by_this_search`: a list of `{"file_id", "label"}`, one for each of this turn's stored files (#3596). It comes first because a long tool result is cut at its end. Otherwise the field is absent, as in the example below.
+
 **Zero-result response format:**
 ```json
 {
