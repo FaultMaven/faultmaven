@@ -107,5 +107,5 @@ def test_only_submitted_data_verifies_a_fix(given):
     sentence, _, _ = rest.partition(" Use conditional language")
 
     assert "post-fix telemetry or a successful test the user submitted" in sentence
-    assert '"it worked" is a claim, not verification' in sentence
+    assert "not their word" in sentence
     assert "confirm" not in sentence
