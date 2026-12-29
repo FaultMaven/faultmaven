@@ -154,8 +154,10 @@ STRUCTURED_OUTPUT_MAX_TOKENS_CEILING = 16000
 
 
 # What a refused structured call is re-issued without, once (#1770 ruling): the
-# optional field the reasoning-first gate already handles the absence of.
-REFUSAL_OMITTED_FIELDS = frozenset({"evidence_trail"})
+# optional fields that ask the model to write out what it concludes from, whose
+# absence costs nothing new. The reasoning-first gate handles a missing
+# ``evidence_trail``; nothing reads ``check_readings`` (#3597).
+REFUSAL_OMITTED_FIELDS = frozenset({"check_readings", "evidence_trail"})
 
 
 #: Rebuilds the turn's prompt for the non-tool fallback, carrying the texts

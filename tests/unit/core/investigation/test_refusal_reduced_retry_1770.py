@@ -1,11 +1,12 @@
-"""A refused structured call is re-issued once without ``evidence_trail`` (#1770).
+"""A refused structured call is re-issued once without ``REFUSAL_OMITTED_FIELDS``
+(#1770): ``evidence_trail``, and ``check_readings`` since #3597.
 
 A refusal is a response normalized to ``StopReason.CONTENT_FILTER``. Before
 this, every layer read one as something else: the tool loop nudged it, then
 fell back to the no-tools single shot, whose ladder doubled the cap on the
 empty body, and #662's minimal-prompt degrade ran it twice more (six billed
-calls). Now, on a schema that declares ``evidence_trail``, the refused call is
-re-issued once, where it was refused, on the same provider, without the field
+calls). Now, on a schema that declares one of the fields, the refused call is
+re-issued once, where it was refused, on the same provider, without the fields
 and never from cache; a second refusal fails with ``PROVIDER_REFUSED``.
 
 Entered at ``generate_structured_output``. The DA provider is distinct from the
@@ -156,12 +157,15 @@ async def _turn(engine, schema=InvestigationResponse_Diagnosis, tools=True):
         )
 
 
-def _carries_the_field(request) -> bool:
+OMITTED = {"evidence_trail", "EvidenceTrail", "check_readings", "CheckReading"}
+
+
+def _omitted_names_in(request) -> set[str]:
     text = json.dumps(
         {k: request.get(k) for k in ("prompt", "messages", "tools", "response_format")},
         default=str,
     )
-    return "evidence_trail" in text or "EvidenceTrail" in text
+    return {name for name in OMITTED if name in text}
 
 
 def _names(call):
@@ -188,7 +192,8 @@ async def test_a_refused_iteration_is_reissued_once_on_the_da_provider(schema):
         first["tool_choice"],
         first["max_tokens"],
     )
-    assert _carries_the_field(first) and not _carries_the_field(second)
+    assert _omitted_names_in(first) >= {"evidence_trail", "check_readings"}
+    assert not _omitted_names_in(second)
 
 
 async def test_a_refusal_after_a_tool_call_keeps_the_tool_result():
@@ -200,7 +205,7 @@ async def test_a_refusal_after_a_tool_call_keeps_the_tool_result():
     assert len(sent) == 4
     assert sent[3]["messages"] == sent[2]["messages"]
     assert [m["role"] for m in sent[3]["messages"]].count("tool") == 2
-    assert not _carries_the_field(sent[3])
+    assert not _omitted_names_in(sent[3])
 
 
 async def test_a_refusal_on_the_final_iteration_is_still_reissued():
@@ -285,7 +290,7 @@ async def test_a_single_shot_refusal_is_reissued_once_past_the_cache(content):
         StructuredOutputCapability.FUNCTION_CALLING,
     ],
 )
-async def test_the_reduced_request_carries_no_trace_of_the_field(capability, schema):
+async def test_the_reduced_request_carries_no_trace_of_the_fields(capability, schema):
     """Through the real strategy: prompt, ``response_format`` and tools."""
     engine = _engine(capability)
     engine.deps.llm_provider.route, sent = _queue([REFUSED, REFUSED])
@@ -294,8 +299,9 @@ async def test_the_reduced_request_carries_no_trace_of_the_field(capability, sch
         await _turn(engine, schema, tools=False)
 
     full, reduced = sent
-    assert _carries_the_field(full), "positive control: the full request has it"
-    assert not _carries_the_field(reduced)
+    found = _omitted_names_in(full)
+    assert found >= {"evidence_trail", "check_readings"}, "positive control"
+    assert not _omitted_names_in(reduced)
 
 
 @pytest.mark.parametrize("tools", [True, False], ids=["tool_loop", "single_shot"])
@@ -430,7 +436,7 @@ async def test_a_refusal_carrying_an_investigation_tool_call_runs_no_tool():
     engine.deps.investigation_tools.execute_tool.assert_not_awaited()
     first, second = sent
     assert second["messages"] == first["messages"]
-    assert not _carries_the_field(second)
+    assert not _omitted_names_in(second)
 
 
 async def test_the_reissue_is_the_refused_request_even_over_the_token_ceiling(
@@ -472,7 +478,7 @@ async def test_a_refused_reask_is_reissued_as_the_reask():
     assert (await _turn(engine, tools=False)).agent_response == "disk"
     _, reask, reissue = sent
     assert "messages" in reask and reissue["messages"] == reask["messages"]
-    assert not _carries_the_field(reissue)
+    assert not _omitted_names_in(reissue)
 
 
 async def test_a_reduced_response_is_not_stored():
