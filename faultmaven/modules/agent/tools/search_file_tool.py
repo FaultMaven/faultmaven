@@ -339,19 +339,21 @@ def format_searchable_alternatives(
     return hint
 
 
-def _unread_this_turn(case: Any, evidence_id: str, label: str) -> str:
-    """What an empty search says first when it read none of this turn's stored
-    files (#3596): which file it read, and each of this turn's that it did not.
+def _unread_this_turn(case: Any, evidence_id: str) -> dict[str, Any]:
+    """The field an empty search adds when it read none of this turn's stored
+    files (#3596): every one of them, by ``file_id`` and label. ``{}``, no
+    field, when it read one of them, when the turn brought none, and when
+    ``case`` is None, that is, not the turn's live case: a reloaded one has
+    lost which rows this turn re-submitted (``UploadedFile.arrived_on``).
 
-    Compares files, not ids: an ``evidence_id`` can name this turn's file. A
-    fact and not an instruction, because the answer can be carried into a
-    prompt that gives no tools. ``""`` when a file of this turn was read, when
-    the turn brought none, and when ``case`` is None, that is, not the turn's
-    live case: a reloaded one has lost which rows this turn re-submitted
-    (``UploadedFile.arrived_on``).
+    Compares files, not ids: an ``evidence_id`` can name this turn's file. The
+    field's name states a fact and no instruction, because the answer can be
+    carried into a prompt that gives no tools. It comes first in the answer:
+    a long result is cut at its end, and the query and the vocabulary can each
+    pass the cut alone.
     """
     if case is None:
-        return ""
+        return {}
     searched = resolve_case_id(case, evidence_id).file
     arrived = [
         f
@@ -359,12 +361,12 @@ def _unread_this_turn(case: Any, evidence_id: str, label: str) -> str:
         if f.has_stored_content and f.arrived_on(case.current_turn)
     ]
     if not arrived or any(f is searched for f in arrived):
-        return ""
-    unread = ", ".join(f"{f.file_id} ({f.display_name})" for f in arrived)
-    return (
-        f"This search read only {evidence_id} ({label}). It did not read what "
-        f"was uploaded this turn: {unread}. "
-    )
+        return {}
+    return {
+        "uploaded_this_turn_not_read_by_this_search": [
+            {"file_id": f.file_id, "label": f.display_name} for f in arrived
+        ]
+    }
 
 
 def _search_error(error: str) -> ToolResult:
@@ -602,6 +604,7 @@ class SearchFileTool(AgentTool):
                 return ToolResult(
                     success=True,
                     data={
+                        **_unread_this_turn(context.in_memory_case, evidence_id),
                         "evidence_id": evidence_id,
                         "label": display_name,
                         "search_type": search_type,
@@ -612,10 +615,7 @@ class SearchFileTool(AgentTool):
                         "truncated": False,
                         "results": [],
                         "vocabulary": vocabulary,
-                        "suggestion": _unread_this_turn(
-                            context.in_memory_case, evidence_id, display_name
-                        )
-                        + (
+                        "suggestion": (
                             f"No matches found. File contains these terms: "
                             f"{', '.join(top_terms)}"
                             if top_terms
@@ -696,6 +696,7 @@ class SearchFileTool(AgentTool):
             return ToolResult(
                 success=True,
                 data={
+                    **_unread_this_turn(live_case, evidence_id),
                     "evidence_id": evidence_id,
                     "label": display_name,
                     "search_type": search_type,
@@ -706,10 +707,7 @@ class SearchFileTool(AgentTool):
                     "truncated": False,
                     "matched_lines": [],
                     "vocabulary": vocabulary,
-                    "suggestion": _unread_this_turn(
-                        live_case, evidence_id, display_name
-                    )
-                    + (
+                    "suggestion": (
                         f"No matches found. File contains these terms: "
                         f"{', '.join(top_terms)}"
                         if top_terms
