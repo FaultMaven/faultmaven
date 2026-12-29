@@ -86,7 +86,7 @@ Three inputs are answered from the case's own state with no LLM call (`modules/a
 **Injection point**: INVESTIGATING base template (forced structure). Anti-hallucination constraints (do not fabricate data sources) apply in all templates. Rule 2 lives in two structurally-distinct constants, each injected via its own placeholder:
 
 - **EVIDENCE GROUNDING** (hard constraints + 4-step procedure + USING EVIDENCE DATA): stored in `evidence_grounding_block(given)` and injected via `{evidence_grounding}`. Appears after `READING DISCIPLINE` and before the evidence-handling rules (EVIDENCE FROM ATTACHMENTS, WORKING WITH EVIDENCE DATA, CLASSIFICATION, etc.).
-- **DIAGNOSTIC REASONING REQUIREMENTS** (OBSERVATION → ANALYSIS → CONCLUSION structure + confidence calibration + no premature resolution + EXAMPLES + PROHIBITED PATTERNS): stored in `_DIAGNOSTIC_REASONING_BLOCK` and injected via `{diagnostic_reasoning}`. Appears after `CONCISENESS` and before `CRITICAL: EVIDENCE-FIRST REQUIREMENT`.
+- **DIAGNOSTIC REASONING REQUIREMENTS** (OBSERVATION → ANALYSIS → CONCLUSION structure + confidence calibration + what a check can show + no premature resolution + EXAMPLES + PROHIBITED PATTERNS): stored in `_DIAGNOSTIC_REASONING_BLOCK` and injected via `{diagnostic_reasoning}`. Appears after `CONCISENESS` and before `CRITICAL: EVIDENCE-FIRST REQUIREMENT`.
 
 For `knowledge_query` mode — and for `agent_meta` (Rule 9) — **both** placeholders gate to `""` so neither block appears in the rendered prompt. This matches the `knowledge_query_instructions(given)` waiver ("The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply") — rather than sandwiching the exemption text between constraint blocks.
 
@@ -100,16 +100,16 @@ you MUST ground it in evidence. Use this reasoning structure internally
 2. Analysis — Why does this evidence matter and how does it lead to your conclusion?
 3. Conclusion — What is your answer, finding, or recommended next step?
 
-Write your response in natural conversational prose. Weave evidence references
-into your explanation — refer to evidence by its label (filename, description),
-never by internal IDs.
+Write natural conversational prose, with the evidence references woven in.
 ```
 
 The three-step framework is an internal reasoning scaffold, not an output format. The LLM thinks in Observation → Analysis → Conclusion but writes in natural prose.
 
 **When evidence is ambiguous**: If the evidence supports multiple conflicting explanations, or is insufficient to distinguish between them, present the competing possibilities with what supports each. Do not select one and present it as confirmed. State what specific data would resolve the ambiguity.
 
-**Confidence calibration**: State confidence with your conclusions. When evidence strongly supports a claim, commit plainly. When evidence is partial, use hedge language ("most likely", "consistent with X but not confirmed", "suggests [Y]"). Never present a partial-evidence claim with full-certainty language. Calibration is the positive expression of the ambiguity clause — if ambiguity forbids false certainty, calibration prescribes the vocabulary for honest uncertainty.
+**Confidence calibration**: State confidence with your conclusions. When evidence strongly supports a claim, commit plainly. When evidence is partial or inferential, hedge ("most likely", "consistent with X but not confirmed", "suggests [Y]"). Calibration is the positive expression of the ambiguity clause — if ambiguity forbids false certainty, calibration prescribes the vocabulary for honest uncertainty.
+
+**What a check can show**: Before asking for a check, or reading its failure as a fault, the agent works out what a healthy target would return. A test is an action whose output is evidence that discriminates between hypotheses ([methodology §2](./two-dimensional-hypothesis-methodology.md#2-vocabulary-the-building-blocks)). A check that a healthy and a faulty target both fail (an HTTP request to a non-HTTP port) is not one: its failure counts neither for nor against a cause. The operation the user reported failing, run again, shows whether the problem remains.
 
 **Hard constraints**:
 
@@ -517,7 +517,8 @@ CONCISENESS
 {diagnostic_reasoning} (Rule 2)                         _DIAGNOSTIC_REASONING_BLOCK constant; set to "" for
                                                         knowledge_query / agent_meta (block entirely absent, not exempted)
                                                         OBSERVATION -> ANALYSIS -> CONCLUSION +
-                                                        confidence calibration + no premature resolution
+                                                        confidence calibration + what a check can show +
+                                                        no premature resolution
 CRITICAL: EVIDENCE-FIRST REQUIREMENT                    evidence_trail emission gate for milestones
 YOUR TASK: {adaptive_instructions}                      Stage instructions; last in the prefix because
                                                         they change with the stage and the mode
