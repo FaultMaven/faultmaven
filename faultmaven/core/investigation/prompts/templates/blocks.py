@@ -878,7 +878,8 @@ _GROUNDING_FORBIDDEN_REST = """
 - NEVER present one explanation as confirmed when the evidence equally supports
   alternatives — present the competing possibilities with what supports each
 - NEVER state that a problem is resolved or fixed without
-  verification evidence (post-fix telemetry, user confirmation, successful test).
+  verification evidence (post-fix telemetry or a successful test the user
+  submitted; their "it worked" is a claim, not verification).
   Use conditional language for proposed-but-unverified fixes ("if applied, this
   should resolve..." rather than "this resolves...")
 - If you need data not available from any source: ASK the user to provide it
