@@ -157,8 +157,6 @@ class TestGetCurrentUser:
             sample_user
         )
 
-        set_auth_service(mock_auth_service)
-
         user = await get_current_user(
             request_with_authorization("Bearer valid-token"),
             credentials=None,

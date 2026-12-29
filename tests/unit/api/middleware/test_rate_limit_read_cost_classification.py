@@ -1,13 +1,13 @@
 """Only reads that can reach the embedder need a cost verdict (fm#994).
 
-The rate limiter meters cheap reads in a roomy pair of per-session buckets so
+The rate limiter meters cheap reads in a roomy pair of per-account buckets so
 SPA navigation does not compete with POST turns. That is safe only while "cheap"
 is true of what it covers: a GET that embeds a query and searches the vector
-store costs what a write costs, and giving it the roomy bucket gives it the
-roomiest per-session ceiling in the system. The middleware names the exceptions
-in ``EXPENSIVE_READ_PATTERNS``, and a hand-maintained list of exceptions rots
-silently in the permissive direction — an endpoint added later inherits "cheap"
-by saying nothing.
+store is costly work, and giving it the roomy bucket gives it the roomiest
+ceiling an account has. The middleware names the costly routes in
+``COSTLY_ROUTES``, and a hand-maintained list rots silently in the permissive
+direction — an endpoint added later inherits "cheap" by saying nothing.
+(``test_rate_limit_write_cost_classification.py`` covers the writes.)
 
 The guard is a reachability property rather than a route inventory. For every
 read route on every mounted router, this asks whether the handler can reach the
@@ -44,9 +44,10 @@ import textwrap
 import pytest
 
 from faultmaven.api.middleware.rate_limiting import (
-    EXPENSIVE_READ_PATTERNS,
+    COSTLY_ROUTES,
     READ_ONLY_METHODS,
-    is_cheap_read,
+    RequestCost,
+    request_cost,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
@@ -99,11 +100,11 @@ _IMPORT_MARKERS = (
 # The reads that can reach the embedder, and what each actually costs.
 # ``True`` means the roomy read bucket is correct for it.
 EMBEDDER_REACHABLE_READS = {
-    # Embeds a query and runs a similarity search. Metered as a write.
+    # Embeds a query and runs a similarity search. Metered as costly work.
     "/api/v1/cases/{case_id}/report-recommendations": False,
     # ``get_relevant_snippet`` reads one row and picks a line window by word
     # overlap — no embedding, no vector search. It was recorded False here (and
-    # listed in EXPENSIVE_READ_PATTERNS) on the strength of its former name,
+    # listed as expensive in the middleware) on the strength of its former name,
     # ``get_semantic_snippet``, and a docstring claiming vector similarity;
     # #1288 measured the vector store being truthiness-tested and never called.
     # Metering it as a write charged hover cards to the quota that protects LLM
@@ -120,6 +121,10 @@ EMBEDDER_REACHABLE_READS = {
 }
 
 _PATH_PARAM = re.compile(r"\{[^}]+\}")
+
+
+def is_cheap_read(method, path):
+    return request_cost(method, path) is RequestCost.READ
 
 
 def _dependency_names(route):
@@ -198,7 +203,7 @@ def test_every_read_that_can_reach_the_embedder_has_a_verdict():
     assert not unclassified, (
         "these read routes can reach the embedder or vector store and have no "
         "cost verdict. For each: if it embeds a query or runs a similarity "
-        "search, add it to EXPENSIVE_READ_PATTERNS in the middleware and record "
+        "search, add it to COSTLY_ROUTES in the middleware and record "
         "it False here; if it only reads rows or counts, record it True with the "
         f"reason. {sorted(unclassified)}"
     )
@@ -232,12 +237,16 @@ def test_reads_that_cannot_reach_the_embedder_are_cheap():
 
     misclassified = [p for p in unreachable if not is_cheap_read("GET", _concrete(p))]
     assert not misclassified, (
-        "these reads cannot reach the embedder but are metered as writes: "
+        "these reads cannot reach the embedder but are metered as costly: "
         f"{sorted(misclassified)}"
     )
 
 
-@pytest.mark.parametrize("pattern", EXPENSIVE_READ_PATTERNS, ids=lambda p: p.pattern)
+@pytest.mark.parametrize(
+    "pattern",
+    [pattern for method, pattern in COSTLY_ROUTES if method in READ_ONLY_METHODS],
+    ids=lambda p: p.pattern,
+)
 def test_every_expensive_pattern_still_matches_a_live_route(pattern):
     """A pattern that matches nothing is a demotion to cheap, spelled quietly."""
     matches = [path for path in _read_routes() if pattern.match(_concrete(path))]

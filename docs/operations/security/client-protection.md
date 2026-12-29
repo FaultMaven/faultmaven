@@ -22,8 +22,7 @@ This document describes FaultMaven's defense mechanisms against malicious or mal
 **Purpose**: Prevent rapid-fire requests that can overwhelm the system.
 
 **Scope**:
-- Per-session limits: one pair of buckets for writes, one for cheap reads (below)
-- Per-endpoint limits: Specific limits for high-cost operations
+- Per-account limits: separate buckets for costly work, other writes and cheap reads (below)
 - Global limits: 500 requests/minute across all clients, keyed on client address
 
 **Implementation**: Redis-backed sliding window rate limiter. The window counts
@@ -39,73 +38,68 @@ below; the *degrade policy* is keyed separately, on `ENVIRONMENT`):
 ```python
 RATE_LIMITS = {
     "global": {"requests": 500, "window": 60},
-    "per_session": {"requests": 10, "window": 60},
-    "per_session_hourly": {"requests": 50, "window": 3600},
-    "per_session_read": {"requests": 120, "window": 60},
-    "per_session_read_hourly": {"requests": 1200, "window": 3600},
+    "per_account_costly": {"requests": 10, "window": 60},
+    "per_account_costly_hourly": {"requests": 60, "window": 3600},
+    "per_account_costly_slack": {"requests": 60, "window": 60},
+    "per_account_costly_slack_hourly": {"requests": 600, "window": 3600},
+    "per_account_write": {"requests": 60, "window": 60},
+    "per_account_write_hourly": {"requests": 600, "window": 3600},
+    "per_account_read": {"requests": 120, "window": 60},
+    "per_account_read_hourly": {"requests": 1200, "window": 3600},
     "title_generation": {"requests": 1, "window": 600},  # 10 minutes
 }
 ```
 
-#### 1a. Reads and writes are metered separately
+#### 1a. Limits are per account and by cost
 
-A session holds **two independent pairs** of per-session buckets, and every
-request is charged to exactly one pair:
+A request with a valid access token is counted against the account the token
+names (its `sub`), whichever client, device or session sent it. Every request is
+also counted against `global`, which is keyed on the client address; for a
+request without a valid token that is the only limit.
+
+An account holds independent pairs of buckets, a per-minute and an hourly one,
+and each request is charged to exactly one pair:
 
 | Traffic | Buckets | Why |
 |---------|---------|-----|
-| Cheap reads — `GET` / `HEAD` / `OPTIONS` outside the list below | `per_session_read`, `per_session_read_hourly` | Ordinary SPA navigation: loading a case, its messages, its files. Cheap to serve, and issued in bursts. |
-| Writes, plus the read endpoints listed below | `per_session`, `per_session_hourly` | Consumes LLM or embedding compute. This is the quota that protection exists for. |
+| Costly work: the routes listed below | `per_account_costly`, `per_account_costly_hourly` | Spends LLM, embedding or runbook-check compute. |
+| The same, from a Slack workspace's service account | `per_account_costly_slack`, `per_account_costly_slack_hourly` | One account speaks for everyone in the workspace. |
+| Every other write | `per_account_write`, `per_account_write_hourly` | A database write or two. |
+| Cheap reads: `GET` / `HEAD` / `OPTIONS` outside the list below | `per_account_read`, `per_account_read_hourly` | Ordinary navigation: loading a case, its messages, its files. Issued in bursts. |
 
-Both pairs are bounded by `global` on top, which is keyed on the client address
-rather than the session.
+Separate pairs, in both windows, keep the failure modes independent (fm#994): a
+burst of navigation can only refuse reads, never the next turn.
 
-**Why a second pair rather than an exemption.** A blanket per-session limit of
-10 requests/minute refused normal navigation (fm#994) — a case view issues well
-over ten GETs. Exempting reads from the per-minute bucket alone does not fix it:
-they stay charged to the shared *hourly* bucket, so a burst still exhausts the
-session, now for up to an hour and for its `POST` turns as well as its reads.
-Separate pairs are what makes the failure modes independent — a read flood can
-only refuse reads.
+**The costly routes** are `COSTLY_ROUTES` in
+`faultmaven/api/middleware/rate_limiting.py`:
 
-**Why the exception list.** The HTTP verb is a proxy for cost, and for a few
-endpoints it is the wrong one. These `GET`s each run a query embedding (BGE-M3,
-behind a process-wide lock) and a vector similarity search per call, so they are
-metered as writes:
+- `POST /cases/{case_id}/turns` and `/title`
+- `POST /knowledge/convert`, `/knowledge/runbooks/create`, `/knowledge/scan`,
+  `/knowledge/documents`, `/knowledge/search` and `/knowledge/drafts/verify-batch`
+- `PUT /knowledge/documents/{document_id}`
+- `PUT /knowledge/conversions/{conversion_id}/drafts/{draft_id}`, and `POST` to
+  its `/verify`
+- `GET /cases/{case_id}/report-recommendations`, which embeds a query
+- `POST /admin/llm/config/test`
 
-- `GET /api/v1/cases/{case_id}/report-recommendations`
+A turn re-sent under the same `Idempotency-Key`, to ask whether the first has
+finished, counts as a turn.
 
-`GET /api/v1/knowledge/documents/{document_id}/snippet` was listed here until
-fm#1288. It never embedded anything — it reads one row and picks a line window
-by word overlap — so it now meters as the cheap read it is. It was added on the
-strength of its handler's name and docstring, which claimed vector similarity;
-the reachability guard below cannot tell a real embedding from a convincing
-name, so a verdict in that table is a claim someone has to substantiate against
-the code.
+Two tests keep the list complete, both in `tests/unit/api/middleware/`:
 
-The list lives in `EXPENSIVE_READ_PATTERNS` in
-`faultmaven/api/middleware/rate_limiting.py`. A hand-maintained list of
-exceptions rots in the permissive direction — an endpoint added later inherits
-"cheap" by saying nothing — so
-`tests/unit/api/middleware/test_rate_limit_read_cost_classification.py` guards it
-by **reachability rather than by inventory**. For every read route on every
-mounted router it asks whether the handler can reach an embedder or vector store,
-through a declared dependency or an import inside the handler body. Six of the
-fifty-six can, and only those carry a recorded verdict; the rest are proved
-cheap on each run rather than listed.
+- `test_rate_limit_write_cost_classification.py` holds the recorded cost of every
+  write route. A new write route fails it until someone records one.
+- `test_rate_limit_read_cost_classification.py` asks, of every read route,
+  whether its handler can reach an embedder or vector store. Only the routes that
+  can need a recorded verdict, so an ordinary read endpoint costs nothing to add.
 
-What that means in practice:
+**How a Slack service account is recognised.** Its access token carries
+`service_channel: slack`, minted from `users.service_channel`. An access token
+minted before that claim existed gets the ordinary costly limits until the agent
+next refreshes it.
 
-- Adding an ordinary read endpoint costs nothing — no list to update.
-- Adding one that touches the vector store **fails the test** until someone
-  records whether it embeds. Four of the seven flagged today hold a
-  `KnowledgeService` but only read rows and counts; they are recorded cheap, with
-  the reason.
-- A pattern that stops matching any live route fails too — a rename would
-  otherwise demote an expensive endpoint to the roomy bucket in silence.
-- `MOUNTS` in that test is checked against `main.py`'s own `include_router` calls
-  by AST, so a router mounted there but missing from the probe is a failure
-  rather than a blind spot.
+**A revoked token** still counts against its own account until it expires: the
+limiter checks signature and expiry, and the route refuses the request.
 
 **Shipped values**:
 
@@ -127,10 +121,14 @@ development is who is editing the code; one value cannot answer both.
 | Bucket | development | hardened (the default) |
 |--------|-------------|--------------------------|
 | `global` | 5000 / 60s | 500 / 60s |
-| `per_session` | 50 / 60s | 10 / 60s |
-| `per_session_hourly` | 500 / 3600s | 50 / 3600s |
-| `per_session_read` | 600 / 60s | 120 / 60s |
-| `per_session_read_hourly` | 6000 / 3600s | 1200 / 3600s |
+| `per_account_costly` | 50 / 60s | 10 / 60s |
+| `per_account_costly_hourly` | 600 / 3600s | 60 / 3600s |
+| `per_account_costly_slack` | 300 / 60s | 60 / 60s |
+| `per_account_costly_slack_hourly` | 6000 / 3600s | 600 / 3600s |
+| `per_account_write` | 300 / 60s | 60 / 60s |
+| `per_account_write_hourly` | 6000 / 3600s | 600 / 3600s |
+| `per_account_read` | 600 / 60s | 120 / 60s |
+| `per_account_read_hourly` | 6000 / 3600s | 1200 / 3600s |
 
 **Sharing a Redis instance across environments is still not recommended, but the
 protection keys no longer collide.** The Redis key prefix is fixed rather than
@@ -154,14 +152,13 @@ That closes the collision that mattered, not every reason to keep the instances
 apart: the prefix scopes only the protection stack's own keys, and nothing
 separates two deployments' memory budget, eviction policy or a stray `FLUSHDB`.
 
-**A missing read bucket narrows, it never widens.** The limiter allows anything
-it holds no configuration for, so routing reads at an unconfigured bucket would
-leave them unmetered. The middleware therefore requires *both* read keys to be
-present before it applies the split; with either missing it charges reads to the
-write buckets — the pre-split behaviour — and logs why. Presence is the test,
-not `enabled`: an operator who ships `per_session_read` with `enabled: false` has
-asked for reads not to be metered separately, which is a different statement from
-never having been told the bucket exists.
+**A missing pair narrows, it never widens.** The limiter allows anything it holds
+no configuration for, so a request routed to an unconfigured bucket would not be
+metered. The middleware therefore requires *both* keys of a pair. With either
+missing it charges those requests to a tighter pair (reads to the write buckets,
+writes and Slack to the costly ones) and logs which key is missing. Presence is
+the test, not `enabled`: a bucket shipped with `enabled: false` has been asked not
+to be metered.
 
 #### 2. Request Deduplication
 **Purpose**: Prevent processing identical requests within short time windows.
@@ -216,7 +213,7 @@ class RateLimitMiddleware:
 
     Features:
     - Sliding window algorithm (counts requests, not seconds)
-    - Multiple limit types (global, per-session read/write, per-session hourly)
+    - Multiple limit types (global by address; per account by cost, per minute and hourly)
     - Every window a request is subject to decided in ONE atomic script, so a
       refusal by any of them consumes quota in none
     - Graceful degradation when Redis unavailable
@@ -572,7 +569,7 @@ the check was an awaited no-op that left the feature looking configurable. It
 was removed in fm#985 item 12. The `title_generation` entry the presets
 configure, and the `agent_query` entry the `ProtectionSettings` model default
 carries, remain configured but unchecked — no code path passes either type to
-the limiter. Per-session cost control is done by the read/write split above, not
+the limiter. Per-account cost control is done by the costly buckets above, not
 here.
 
 There is no progressive penalty ladder. A refused client is told how long its
@@ -677,11 +674,11 @@ path advertises too.
 - **Request flooding**: Rate limiting
 - **Infinite loops**: Deduplication + timeouts
 - **Resource exhaustion**: Timeouts + limits
-- **Session hijacking**: Per-session limits
+- **Many sessions or devices**: an account's requests share one allowance
 - **Cost attacks**: LLM call limits
 
 ### Potential Bypasses
-- **IP rotation**: Mitigated by session-based limits
+- **IP rotation**: Mitigated by account-based limits
 - **Request variation**: **Not mitigated by deduplication, by design.** Varying
   one byte produces a different hash and defeats the dedup window. Dedup exists
   to catch accidental resubmits, not adversaries; a client varying its payload

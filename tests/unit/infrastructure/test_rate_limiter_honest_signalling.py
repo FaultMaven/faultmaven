@@ -256,14 +256,14 @@ async def test_a_refusal_in_one_window_consumes_quota_in_none(clock, redis_clien
             LimitType.GLOBAL.value: RateLimitConfig(
                 enabled=True, requests=100, window=60
             ),
-            LimitType.PER_SESSION.value: RateLimitConfig(
+            LimitType.PER_ACCOUNT_WRITE.value: RateLimitConfig(
                 enabled=True, requests=1, window=60
             ),
         }
     )
     specs = [
         RateLimitSpec(key="10.2.0.20", limit_type=LimitType.GLOBAL),
-        RateLimitSpec(key="session-a", limit_type=LimitType.PER_SESSION),
+        RateLimitSpec(key="session-a", limit_type=LimitType.PER_ACCOUNT_WRITE),
     ]
     global_key = f"{limiter.key_prefix}:{LimitType.GLOBAL.value}:10.2.0.20"
 
@@ -274,7 +274,7 @@ async def test_a_refusal_in_one_window_consumes_quota_in_none(clock, redis_clien
     # The session window is now exhausted, so this one is refused.
     second = await limiter.check_rate_limits(specs)
     assert [r.allowed for r in second] == [True, False]
-    assert second[1].limit_type is LimitType.PER_SESSION
+    assert second[1].limit_type is LimitType.PER_ACCOUNT_WRITE
 
     # The refusal cost nothing anywhere — including in the window that admitted.
     assert (
@@ -297,14 +297,14 @@ async def test_the_first_window_in_precedence_order_is_the_one_reported(
             LimitType.GLOBAL.value: RateLimitConfig(
                 enabled=True, requests=1, window=60
             ),
-            LimitType.PER_SESSION.value: RateLimitConfig(
+            LimitType.PER_ACCOUNT_WRITE.value: RateLimitConfig(
                 enabled=True, requests=1, window=60
             ),
         }
     )
     specs = [
         RateLimitSpec(key="10.2.0.21", limit_type=LimitType.GLOBAL),
-        RateLimitSpec(key="session-b", limit_type=LimitType.PER_SESSION),
+        RateLimitSpec(key="session-b", limit_type=LimitType.PER_ACCOUNT_WRITE),
     ]
 
     assert all(r.allowed for r in await limiter.check_rate_limits(specs))

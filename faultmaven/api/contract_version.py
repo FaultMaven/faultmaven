@@ -151,6 +151,29 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.8.0",
+        level="MINOR",
+        title=(
+            "The request rate limits are per account, and costly work, other "
+            "writes and reads each have their own."
+        ),
+        body=r"""Every client an account is signed in on shares its allowance. Per minute and per
+hour:
+* 10 and 60 for costly work: turns, titles, document conversion, creating, editing
+  and publishing runbooks, and semantic search. 60 and 600 for the service account
+  of a Slack workspace.
+* 60 and 600 for other writes.
+* 120 and 1,200 for reads.
+A refusal is the same 429 with `Retry-After` as before. `X-RateLimit-Policy` names
+the limit, with new names: `per_account_costly`, `per_account_costly_slack`,
+`per_account_write`, `per_account_read`, and each with `_hourly`. A turn re-sent
+under its `Idempotency-Key` counts as a turn, so space the re-sends by
+`Retry-After`. The limit per address is unchanged.
+
+MINOR because no route, field or status changes, and every client already handles
+this 429.""",
+    ),
+    ContractChange(
         version="19.7.0",
         level="MINOR",
         title=(

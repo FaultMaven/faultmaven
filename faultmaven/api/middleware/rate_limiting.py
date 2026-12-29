@@ -9,7 +9,9 @@ import asyncio
 import logging
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -25,6 +27,10 @@ from ...models.protection import (
     RateLimitError,
     RateLimitResult,
     RateLimitSpec,
+)
+from ...modules.auth.domain.services.auth_service import AuthenticationError
+from ...modules.auth.domain.services.service_account_provisioning import (
+    SLACK_SERVICE_CHANNEL,
 )
 from .client_ip import parse_trusted_proxies, resolve_client_ip_once
 
@@ -48,53 +54,115 @@ INIT_RETRY_COOLDOWN_SECONDS = 30.0
 LIVENESS_PATHS = frozenset({"/health", "/readiness"})
 LIVENESS_PATH_PREFIXES = ("/health/",)
 
-# Read-only HTTP methods. Their *cheap* traffic — ordinary SPA navigation — is
-# metered in the per-session read buckets rather than the write ones, so a burst
-# of case-detail GETs cannot refuse the next POST turn (fm#994).
+# Read-only HTTP methods. Their traffic — ordinary SPA navigation — is metered in
+# the account's read buckets, so a burst of case-detail GETs cannot refuse the
+# next POST turn (fm#994).
 READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-# Read endpoints that are *not* cheap: each runs a query embedding (BGE-M3,
-# behind a process-wide lock) and a vector similarity search per call, which is
-# exactly the compute the tight per-session bucket exists to protect. The verb
-# is only a proxy for cost, and for these it is the wrong one — so they
-# are metered as writes despite being GETs.
+
+class RequestCost(str, Enum):
+    """What a request costs to serve, which decides the buckets it is charged to."""
+
+    READ = "read"
+    WRITE = "write"
+    COSTLY = "costly"
+
+
+# The requests that spend the compute the tight buckets exist to protect: an LLM
+# call, an embedding (BGE-M3, behind a process-wide lock) or the runbook check (a
+# worker process). The verb is only a proxy for cost, so a GET can be here.
 #
-# Anchored full-path patterns rather than prefixes: a read endpoint must not be
-# able to buy the strict bucket's roominess, or escape it, by sharing a prefix
-# with one of these.
+# Anchored full-path patterns rather than prefixes, so no route changes bucket by
+# sharing the start of its path with one of these.
 #
-# This list is the one thing here that rots in the permissive direction — an
-# endpoint added later inherits "cheap" by saying nothing. It is guarded by
-# reachability rather than by inventory:
-# ``tests/unit/api/middleware/test_rate_limit_read_cost_classification.py`` asks,
-# of every read route on every mounted router, whether the handler can reach an
-# embedder or vector store at all. Only the routes that can need a recorded
-# verdict, so adding an ordinary read endpoint costs nothing and adding one that
-# touches the vector store fails until someone decides what it costs.
-# The knowledge document snippet lookup was listed here until #1288, on the
-# strength of a docstring calling it semantic. It never embedded anything: it
-# reads one row and picks a line window by word overlap, which costs what
-# ``GET /knowledge/documents/{id}`` costs. Metering it as a write charged hover
-# cards to the quota that protects LLM compute, so a hover-heavy panel could
-# refuse the next POST turn — the fm#994 symptom, from a false cost belief
-# rather than from a verb.
-EXPENSIVE_READ_PATTERNS = (
-    # Runbook similarity search over the knowledge base.
-    re.compile(r"^/api/v1/cases/[^/]+/report-recommendations/?$"),
+# A route missing from this list is metered as an ordinary write or read. Two
+# tests keep that from happening by omission: every write route must carry a
+# recorded cost (``test_rate_limit_write_cost_classification.py``), and so must
+# every read route that can reach an embedder or vector store
+# (``test_rate_limit_read_cost_classification.py``).
+COSTLY_ROUTES: Tuple[Tuple[str, "re.Pattern[str]"], ...] = tuple(
+    (method, re.compile(rf"^/api/v1{path}$"))
+    for method, path in (
+        # LLM calls.
+        ("POST", r"/cases/[^/]+/turns"),
+        ("POST", r"/cases/[^/]+/title"),
+        ("POST", r"/knowledge/convert"),
+        ("POST", r"/admin/llm/config/test"),
+        # The runbook check, an embedding, or both.
+        ("POST", r"/knowledge/runbooks/create"),
+        ("POST", r"/knowledge/scan"),
+        ("PUT", r"/knowledge/conversions/[^/]+/drafts/[^/]+"),
+        ("POST", r"/knowledge/conversions/[^/]+/drafts/[^/]+/verify"),
+        ("POST", r"/knowledge/drafts/verify-batch"),
+        ("POST", r"/knowledge/documents"),
+        ("PUT", r"/knowledge/documents/[^/]+"),
+        # A query embedding and a vector similarity search.
+        ("POST", r"/knowledge/search"),
+        ("GET", r"/cases/[^/]+/report-recommendations"),
+    )
 )
 
 
-def is_cheap_read(method: str, path: str) -> bool:
-    """Whether a request is read-only *and* cheap enough for the read buckets.
+def request_cost(method: str, path: str) -> RequestCost:
+    """The cost of a request, from its method and decoded path.
 
     Exposed at module level so the classification the middleware enforces is the
-    same one the route-inventory test asserts over — a second copy of this rule
-    written in the test could agree with the docstring while disagreeing with
-    the code.
+    one the route tests assert over. Trailing slashes are dropped because
+    ``TrailingSlashMiddleware``, inside this one, drops them before routing.
     """
-    if method.upper() not in READ_ONLY_METHODS:
-        return False
-    return not any(pattern.match(path) for pattern in EXPENSIVE_READ_PATTERNS)
+    method = method.upper()
+    path = path.rstrip("/")
+    if any(method == verb and pattern.match(path) for verb, pattern in COSTLY_ROUTES):
+        return RequestCost.COSTLY
+    return RequestCost.READ if method in READ_ONLY_METHODS else RequestCost.WRITE
+
+
+# The per-minute and hourly bucket for each cost, and the pair that replaces the
+# costly one for a Slack workspace's service account.
+_COST_BUCKETS: Dict[RequestCost, Tuple[LimitType, LimitType]] = {
+    RequestCost.READ: (
+        LimitType.PER_ACCOUNT_READ,
+        LimitType.PER_ACCOUNT_READ_HOURLY,
+    ),
+    RequestCost.WRITE: (
+        LimitType.PER_ACCOUNT_WRITE,
+        LimitType.PER_ACCOUNT_WRITE_HOURLY,
+    ),
+    RequestCost.COSTLY: (
+        LimitType.PER_ACCOUNT_COSTLY,
+        LimitType.PER_ACCOUNT_COSTLY_HOURLY,
+    ),
+}
+_SLACK_COSTLY_BUCKETS = (
+    LimitType.PER_ACCOUNT_COSTLY_SLACK,
+    LimitType.PER_ACCOUNT_COSTLY_SLACK_HOURLY,
+)
+
+# Which pair stands in for one the configuration does not carry: always a
+# tighter one, see ``RateLimitMiddleware._configured_buckets``.
+_TIGHTER_BUCKETS = {
+    _COST_BUCKETS[RequestCost.READ]: _COST_BUCKETS[RequestCost.WRITE],
+    _COST_BUCKETS[RequestCost.WRITE]: _COST_BUCKETS[RequestCost.COSTLY],
+    _SLACK_COSTLY_BUCKETS: _COST_BUCKETS[RequestCost.COSTLY],
+}
+
+
+@dataclass(frozen=True)
+class RateLimitAccount:
+    """The account a request is metered as, read from its verified token."""
+
+    account_id: str
+    is_slack_service: bool = False
+
+
+def _bearer_token(authorization: Optional[str]) -> Optional[str]:
+    """The bearer token in an ``Authorization`` header, or ``None``.
+
+    The scheme is matched case-insensitively, as FastAPI's ``HTTPBearer`` does:
+    a token any route would accept has to be read here too.
+    """
+    scheme, _, token = (authorization or "").partition(" ")
+    return (token.strip() or None) if scheme.lower() == "bearer" else None
 
 
 def _result_policy(result: RateLimitResult) -> str:
@@ -136,7 +204,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     Multi-level rate limiting middleware
 
     Features:
-    - Global and per-session rate limits, decided together so a refusal by one
+    - Global and per-account rate limits, decided together so a refusal by one
       consumes quota in none (there are no per-endpoint limits; the hook that
       reserved them was an awaited no-op and was removed)
     - Redis-backed with in-memory fallback
@@ -167,48 +235,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Configure rate limits
         self.rate_limiter.configure_limits(settings.rate_limits)
 
-        # Whether this deployment's configuration carries the read buckets.
-        #
-        # This has to be decided here rather than left to the limiter, because
-        # ``check_rate_limits`` answers "allowed, limit 0" for a limit type it
-        # holds no config for. Routing reads to an unconfigured bucket would
-        # therefore not meter them at all — a settings object written before the
-        # split would silently gain an unlimited read path. Absence narrows
-        # instead: reads fall back to the write buckets, which is exactly the
-        # behaviour that configuration already described.
-        #
-        # Presence, not ``enabled``, is the test. An operator who ships
-        # ``per_session_read`` with ``enabled=False`` has said "do not meter
-        # reads separately"; honouring that is not the same as never having been
-        # told about the bucket at all.
-        configured = set(settings.rate_limits)
-        read_keys = {
-            LimitType.PER_SESSION_READ.value,
-            LimitType.PER_SESSION_READ_HOURLY.value,
-        }
-        self._read_limits_configured = read_keys <= configured
-
-        if not self._read_limits_configured and read_keys & configured:
-            # Half-configured is the dangerous shape: the per-minute read bucket
-            # without its hourly partner is how a read flood gets an hour-long
-            # ceiling of "whatever global allows". Refuse the split entirely and
-            # say which key is missing.
-            self.logger.error(
-                "Rate limiting has a partial read-bucket configuration (%s "
-                "missing); read requests will be metered against the write "
-                "buckets until both %s are configured",
-                ", ".join(sorted(read_keys - configured)),
-                " and ".join(sorted(read_keys)),
-            )
-        elif not self._read_limits_configured:
-            # Safe, but not silent: this is the state fm#994 was reported from,
-            # where ordinary navigation competes with POST turns for one quota.
-            self.logger.warning(
-                "Rate limiting has no read buckets configured (%s); read "
-                "requests are metered against the write buckets, so normal UI "
-                "navigation consumes the quota that protects LLM compute",
-                " and ".join(sorted(read_keys)),
-            )
+        self._buckets = self._configured_buckets(set(settings.rate_limits))
 
         # Metrics tracking
         self.metrics = {
@@ -294,6 +321,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         start_time = time.time()
         results: Optional[List[RateLimitResult]] = None
+        account: Optional[RateLimitAccount] = None
 
         try:
             # Resolve "does this request get rate limited at all" BEFORE
@@ -326,7 +354,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 # state that outlived the decision it belonged to and described
                 # it only partially. A return value cannot be partial: it exists
                 # only once every window has been decided.
-                results = await self._check_rate_limits(request)
+                account = self._account_of(request)
+                results = await self._check_rate_limits(request, account)
 
                 # ``rate_limit_results`` survives, but with one job instead of
                 # two: it is the inbox through which *inner* enforcers offer
@@ -352,7 +381,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             # fields (``message``/``retry_after``/``error_code``) rather than
             # from ``str(e)``. A caller told to back off has to be told what it
             # exceeded, which is the #866/#966 carve-out exactly.
-            return self._create_rate_limit_response(e, request)
+            return self._create_rate_limit_response(e, request, account)
 
         except Exception as e:
             self.logger.error(
@@ -578,7 +607,76 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         return False
 
-    async def _check_rate_limits(self, request: Request) -> List[RateLimitResult]:
+    def _configured_buckets(
+        self, configured: "set[str]"
+    ) -> Dict[Tuple[LimitType, LimitType], Tuple[LimitType, LimitType]]:
+        """Map each pair of buckets to the pair that enforces it here.
+
+        Decided here rather than left to the limiter, because the limiter answers
+        "allowed, limit 0" for a limit type it holds no config for: routing a
+        request to an unconfigured bucket would not meter it at all. So a missing
+        pair narrows instead, to a tighter pair that is configured.
+
+        Presence, not ``enabled``, is the test. An operator who ships a bucket
+        with ``enabled=False`` has said not to meter it, which is not the same as
+        never having been told about it.
+
+        Half a pair counts as missing: a per-minute bucket without its hourly
+        partner bounds a sustained flood by nothing but ``global``.
+        """
+        resolved = {}
+        for pair in (*_COST_BUCKETS.values(), _SLACK_COSTLY_BUCKETS):
+            names = {limit_type.value for limit_type in pair}
+            missing = sorted(names - configured)
+            target = pair
+            while (
+                target in _TIGHTER_BUCKETS
+                and not {limit_type.value for limit_type in target} <= configured
+            ):
+                target = _TIGHTER_BUCKETS[target]
+            resolved[pair] = target
+            if missing:
+                self.logger.log(
+                    logging.ERROR if len(missing) < len(names) else logging.WARNING,
+                    "Rate limiting has %s configuration for %s (%s missing); "
+                    "requests it covers are metered as %s",
+                    "a partial" if len(missing) < len(names) else "no",
+                    pair[0].value,
+                    ", ".join(missing),
+                    target[0].value,
+                )
+        return resolved
+
+    def _account_of(self, request: Request) -> Optional[RateLimitAccount]:
+        """The account the request's token names, or ``None``.
+
+        The token is verified — signature, expiry, issuer, audience, type — so
+        the account is the one the route will see. Revocation is not checked: it
+        needs a Redis read, and the route refuses a revoked token itself. Until
+        it expires, such a token still counts against its own account.
+
+        ``None`` means no valid token, or an app with no ``AuthService`` wired,
+        whose authenticated routes refuse. Those requests are held to ``global``.
+
+        Runs before the request's body is read, so a refused upload costs nothing
+        to parse.
+        """
+        token = _bearer_token(request.headers.get("authorization"))
+        auth_service = getattr(request.app.state, "auth_service", None)
+        if token is None or auth_service is None:
+            return None
+        try:
+            claims = auth_service.verify_token(token, token_type="access")
+        except AuthenticationError:
+            return None
+        return RateLimitAccount(
+            account_id=claims["sub"],
+            is_slack_service=claims.get("service_channel") == SLACK_SERVICE_CHANNEL,
+        )
+
+    async def _check_rate_limits(
+        self, request: Request, account: Optional[RateLimitAccount]
+    ) -> List[RateLimitResult]:
         """Decide every window this request is subject to, as one atomic check.
 
         Returns the results so the caller can advertise them on the way out. The
@@ -599,21 +697,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         somewhere else. Passing the specs together means a refusal by any window
         consumes quota in none of them.
 
-        A session gets two independent pairs of buckets, chosen by what the
-        request costs rather than by what it is called:
-
-        - **Cheap reads** — GET/HEAD/OPTIONS that are not in
-          ``EXPENSIVE_READ_PATTERNS`` — go to ``per_session_read`` and
-          ``per_session_read_hourly``. Ordinary SPA navigation lives here.
-        - **Everything else** — writes, and the read endpoints that really do
-          run an embedding and a vector search — goes to ``per_session`` and
-          ``per_session_hourly``, the quota that protects LLM compute.
-
-        The pairing is the point, and it is what fm#994's first fix got wrong.
-        Exempting reads from only the per-minute bucket left them counted in the
-        shared *hourly* one, so a read burst still exhausted a session — now for
-        up to an hour, and for its POST turns as well as its GETs. Reads can only
-        exhaust reads; a flood of them cannot refuse the next turn.
+        An account has independent pairs of buckets, and ``request_cost`` picks
+        the one a request is charged to: costly work, another write, or a read.
+        The pairs are independent in both windows, so a flood of one kind can
+        only refuse its own kind (fm#994): browsing cannot use up the next turn.
 
         Spec order is precedence order — global, then per-minute, then hourly —
         so the limit a refused client is told about is the same one it was told
@@ -629,25 +716,21 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         render instead.
         """
 
-        session_id = self._extract_session_id(request)
-        client_ip = self._get_client_ip(request)
+        # ``global`` is keyed on the client address, whoever is asking. It is the
+        # only limit on a request that names no account.
+        specs = [
+            RateLimitSpec(key=self._get_client_ip(request), limit_type=LimitType.GLOBAL)
+        ]
 
-        # ``global`` is keyed on the client address and covers unauthenticated
-        # traffic; the session pair is keyed on the session and bounded by it.
-        specs = [RateLimitSpec(key=client_ip, limit_type=LimitType.GLOBAL)]
-
-        if session_id:
-            if self._read_limits_configured and is_cheap_read(
-                request.method, request.url.path
-            ):
-                per_minute_type = LimitType.PER_SESSION_READ
-                hourly_type = LimitType.PER_SESSION_READ_HOURLY
-            else:
-                per_minute_type = LimitType.PER_SESSION
-                hourly_type = LimitType.PER_SESSION_HOURLY
-
-            specs.append(RateLimitSpec(key=session_id, limit_type=per_minute_type))
-            specs.append(RateLimitSpec(key=session_id, limit_type=hourly_type))
+        if account is not None:
+            cost = request_cost(request.method, request.scope["path"])
+            pair = _COST_BUCKETS[cost]
+            if cost is RequestCost.COSTLY and account.is_slack_service:
+                pair = _SLACK_COSTLY_BUCKETS
+            specs.extend(
+                RateLimitSpec(key=account.account_id, limit_type=limit_type)
+                for limit_type in self._buckets[pair]
+            )
 
         results = await self.rate_limiter.check_rate_limits(specs)
 
@@ -666,32 +749,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 )
 
         return results
-
-    def _extract_session_id(self, request: Request) -> Optional[str]:
-        """Extract session ID from request"""
-
-        # Try multiple methods to get session ID
-
-        # 1. From headers
-        session_id = request.headers.get("X-Session-ID")
-        if session_id:
-            return session_id
-
-        # 2. From query parameters
-        session_id = request.query_params.get("session_id")
-        if session_id:
-            return session_id
-
-        # 3. From cookies
-        session_id = request.cookies.get("session_id")
-        if session_id:
-            return session_id
-
-        # 4. Try to get from request body (for POST requests)
-        # Note: This is more complex and should be done carefully
-        # to avoid consuming the request body
-
-        return None
 
     def _get_client_ip(self, request: Request) -> str:
         """Get the client address the ``global`` limit is keyed on.
@@ -720,11 +777,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         away cost a scheduling round trip per served response to run straight-line
         code.
 
-        Two defects are closed here. The old version was gated on a session id,
-        so unauthenticated traffic — the only traffic the ``global`` limit
-        exists for — was never told anything at all; and it was hardwired to
-        ``PER_SESSION``, so even an authenticated client was never told about
-        the global limit it might actually be hitting first.
+        Every request the limiter checked is told, authenticated or not, and about
+        whichever limit it will hit first, ``global`` included.
 
         "Closest to exhausted" (least remaining quota) is the right one to
         report, and it is deliberately an *absolute* remaining count rather than
@@ -734,9 +788,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         count is genuinely the binding constraint on the next request. A client
         that respects it respects all of them.
 
-        What the numbers alone cannot say is *which* limit they describe. Five
+        What the numbers alone cannot say is *which* limit they describe. Several
         buckets can produce ``Limit: 1000, Remaining: 50``, and a client that
-        cannot tell an hourly session bucket from a per-minute global one cannot
+        cannot tell an hourly account bucket from a per-minute global one cannot
         pace itself against either — it sees a quota shrink and has no way to
         know which window will refill it, even though ``X-RateLimit-Reset``
         names the instant. ``X-RateLimit-Policy`` names the bucket, so the three
@@ -803,25 +857,25 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
 
     def _create_rate_limit_response(
-        self, error: RateLimitError, request: Request
+        self,
+        error: RateLimitError,
+        request: Request,
+        account: Optional[RateLimitAccount],
     ) -> JSONResponse:
         """Create rate limit exceeded response"""
 
         # Create standardized error response
         error_response = ProtectionErrorResponse.from_rate_limit_error(error)
 
-        # Log the rate limit violation. ``ip=`` is the RESOLVED client — the
-        # same address the limiter keyed on — while ``claimed_session=`` is
-        # whatever the caller put in the header, and the two labels have to
-        # say which is which. This is the line an operator reads to attribute
-        # abuse, so an unqualified ``session=`` there named a party the abuser
-        # chose (fm#1461).
+        # Log the rate limit violation. An operator reads this line to attribute
+        # abuse, so it holds only what the limiter keyed on: the RESOLVED client
+        # address and the account of the verified token (fm#1461).
         self.logger.warning(
             f"Rate limit exceeded: {error.limit_type}, "
             f"count={error.current_count}/{error.limit}, "
             f"retry_after={error.retry_after}s, "
             f"ip={self._get_client_ip(request)}, "
-            f"claimed_session={self._extract_session_id(request)}"
+            f"account={account.account_id if account else None}"
         )
 
         # Create response with appropriate headers

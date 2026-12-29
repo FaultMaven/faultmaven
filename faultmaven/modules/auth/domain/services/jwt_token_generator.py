@@ -672,6 +672,18 @@ async def _refuse_if_enterprise_retired(user: User, enterprise_claim: str) -> No
     )
 
 
+def _service_claims(user: User) -> Dict[str, str]:
+    """The integration a service account serves, for an access token.
+
+    Present only for an account that serves one (``users.service_channel``,
+    ADR-017 D6), so a person's token is unchanged. The rate limiter reads it to
+    size the account's allowance without a database read per request. It grants
+    nothing: no authorization decision may read it.
+    """
+    channel = getattr(user, "service_channel", None)
+    return {"service_channel": channel} if isinstance(channel, str) else {}
+
+
 async def _tenancy_claims(
     user: User,
     resolve_organizations: Optional[OrganizationResolver] = None,
@@ -1093,6 +1105,7 @@ class RS256JWTTokenGenerator(IJWTTokenGenerator):
             "username": user.username,
             "email": user.email if hasattr(user, "email") else "",
             **tenancy,
+            **_service_claims(user),
             "roles": user.roles if hasattr(user, "roles") else ["user"],
             "scopes": [
                 "openid",
@@ -1886,6 +1899,7 @@ class HS256JWTTokenGenerator(IJWTTokenGenerator):
             # enterprise_id = isolation (always present); organization_id =
             # billing (present only when an organization pays for this account).
             **tenancy,
+            **_service_claims(user),
             "roles": user.roles if hasattr(user, "roles") else ["user"],
             "scopes": [
                 "openid",

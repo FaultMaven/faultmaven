@@ -764,6 +764,10 @@ FaultMaven JWT tokens carry two separate tenancy claims, because they answer two
 | `enterprise_id` | | **Cloud Mode** | Minted from `users.enterprise_id` (NOT NULL), derived at sign-up from the verified email domain (ADR-017 D3) |
 | `organization_id` | *Who pays for this account?* (billing attribution; no role in visibility) | **Both** | Present only when the account is in one organization; absent otherwise — an account may be in no organization at all |
 
+An access token of a service account also carries `service_channel`, the
+integration the account serves (`slack`). The rate limiter reads it to size the
+account's allowance. It grants nothing, and a person's token never carries it.
+
 **JWT Payload Structure (all modes):**
 
 ```json

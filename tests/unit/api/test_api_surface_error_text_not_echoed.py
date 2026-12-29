@@ -152,7 +152,7 @@ _ALLOWED: dict[tuple[str, str, str], str] = {
     (
         "faultmaven/api/middleware/rate_limiting.py",
         "dispatch",
-        "self._create_rate_limit_response(e, request)",
+        "self._create_rate_limit_response(e, request, account)",
     ): (
         "Typed domain exception. `RateLimitError` is raised by this codebase "
         "and the 429 body is built from its declared fields, not `str(e)`. A "

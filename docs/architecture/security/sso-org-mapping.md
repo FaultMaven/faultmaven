@@ -609,7 +609,7 @@ from the rate limiter's "slow down".
 
 Nothing else is refused: sign-in, every read, case listing and the knowledge
 base never reach `process_turn`. A capped tenant also keeps its reading
-throughput — since fm#994 reads sit on their own per-session rate-limit windows,
+throughput — since fm#994 reads sit on their own rate-limit windows,
 so a refused turn cannot exhaust the quota a caller needs to look at its own
 cases.
 

@@ -1,28 +1,25 @@
-"""Cheap reads are metered apart from writes, by cost rather than by verb (fm#994).
+"""Each kind of request has its own allowance, per account (fm#994).
 
 Normal SPA navigation — loading case details, file lists, conversation history —
-exceeded the blanket ``per_session`` limit of 10 requests per minute, because the
-middleware applied the same quota to lightweight GETs as to POST turns that
-consume LLM compute.
+once shared one small quota with the POST turns that consume LLM compute, so
+browsing refused the next turn.
 
-The fix gives a session **two independent pairs of buckets**:
+An account has independent pairs of buckets, a per-minute and an hourly one:
 
-- cheap reads → ``per_session_read`` + ``per_session_read_hourly``
-- writes, and reads that run an embedding → ``per_session`` +
-  ``per_session_hourly``
+- cheap reads → ``per_account_read`` + ``per_account_read_hourly``
+- ordinary writes → ``per_account_write`` + ``per_account_write_hourly``
+- costly work → ``per_account_costly`` + ``per_account_costly_hourly``, or the
+  ``per_account_costly_slack`` pair for a Slack workspace's service account
 
-Both properties in that sentence are load-bearing, and each is the correction of
-a way the first attempt at this fix was wrong:
+Two properties are load-bearing:
 
-1. **The pairing.** Exempting reads from only the per-minute bucket left them
-   counted in the shared *hourly* one, so a read burst still exhausted the
-   session — for up to an hour, and for its POST turns too. That is a worse
-   outcome than the 60-second lockout it replaced, so the tests below check the
-   hourly bucket and the read-then-write sequence, not just the per-minute one.
+1. **The pairing.** Exempting reads from only the per-minute bucket would leave
+   them counted in a shared *hourly* one, so a read burst would still exhaust the
+   account — for up to an hour, and for its POST turns too. The tests below check
+   the hourly bucket and the read-then-write sequence, not just the per-minute one.
 
 2. **Cost, not verb.** ``GET .../report-recommendations`` embeds a query and runs
-   a similarity search per call. A verb-only rule handed exactly the requests the
-   strict bucket exists to protect the roomiest quota in the system.
+   a similarity search per call, so it is charged as costly work.
 
 The read buckets are a limit, not an exemption: reads are bounded by their own
 pair, and by ``global`` on top.
@@ -40,16 +37,20 @@ from starlette.responses import PlainTextResponse
 from faultmaven.api.middleware.rate_limiting import RateLimitMiddleware
 from faultmaven.config.protection import get_development_protection_settings
 from faultmaven.models.protection import RateLimitConfig
+from tests.utils import TokenIsAccountAuthService
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
 _IP_COUNTER = itertools.count(1)
 
-# A cheap read and a write that the UI actually issues.
+# A cheap read, a costly write and an ordinary one that the UI actually issues.
 CHEAP_READ_PATH = "/api/v1/cases/case-123/ui"
 WRITE_PATH = "/api/v1/cases/case-123/turns"
+ORDINARY_WRITE_PATH = "/api/v1/cases/case-123"
 
-# Reads that cost what a write costs: each embeds a query and searches the
+SLACK_ACCOUNT = "acct-slack"
+
+# Reads that cost what costly work costs: each embeds a query and searches the
 # vector store. Kept in sync with the middleware's own classification by
 # ``test_rate_limit_read_cost_classification.py``.
 #
@@ -76,8 +77,11 @@ def _unique_client():
 def _settings(
     *,
     global_requests=1000,
-    session_requests=1000,
-    session_hourly_requests=1000,
+    costly_requests=1000,
+    costly_hourly_requests=1000,
+    slack_requests=1000,
+    write_requests=1000,
+    write_hourly_requests=1000,
     read_requests=1000,
     read_hourly_requests=1000,
     omit_read_limits=False,
@@ -91,37 +95,55 @@ def _settings(
     settings = get_development_protection_settings()
     limits = {
         "global": RateLimitConfig(enabled=True, requests=global_requests, window=60),
-        "per_session": RateLimitConfig(
-            enabled=True, requests=session_requests, window=60
+        "per_account_costly": RateLimitConfig(
+            enabled=True, requests=costly_requests, window=60
         ),
-        "per_session_hourly": RateLimitConfig(
-            enabled=True, requests=session_hourly_requests, window=3600
+        "per_account_costly_hourly": RateLimitConfig(
+            enabled=True, requests=costly_hourly_requests, window=3600
         ),
-        "per_session_read": RateLimitConfig(
+        "per_account_costly_slack": RateLimitConfig(
+            enabled=True, requests=slack_requests, window=60
+        ),
+        "per_account_costly_slack_hourly": RateLimitConfig(
+            enabled=True, requests=1000, window=3600
+        ),
+        "per_account_write": RateLimitConfig(
+            enabled=True, requests=write_requests, window=60
+        ),
+        "per_account_write_hourly": RateLimitConfig(
+            enabled=True, requests=write_hourly_requests, window=3600
+        ),
+        "per_account_read": RateLimitConfig(
             enabled=True, requests=read_requests, window=60
         ),
-        "per_session_read_hourly": RateLimitConfig(
+        "per_account_read_hourly": RateLimitConfig(
             enabled=True, requests=read_hourly_requests, window=3600
         ),
     }
     if omit_read_limits:
-        del limits["per_session_read"]
-        del limits["per_session_read_hourly"]
+        del limits["per_account_read"]
+        del limits["per_account_read_hourly"]
     elif omit_read_hourly_only:
-        del limits["per_session_read_hourly"]
+        del limits["per_account_read_hourly"]
     settings.rate_limits = limits
     return settings
 
 
 def _app(redis_client):
-    return SimpleNamespace(state=SimpleNamespace(redis_client=redis_client))
+    auth_service = TokenIsAccountAuthService(slack={SLACK_ACCOUNT})
+    return SimpleNamespace(
+        state=SimpleNamespace(redis_client=redis_client, auth_service=auth_service)
+    )
 
 
-def _request(app, client, *, method="GET", path=CHEAP_READ_PATH, session_id="sess-1"):
-    """Build a Starlette Request with the given method, path and session."""
+def _request(
+    app, client, *, method="GET", path=CHEAP_READ_PATH, account="acct-1", headers=()
+):
+    """Build a Starlette Request with the given method, path and account."""
     hdrs = [(b"host", b"testserver")]
-    if session_id:
-        hdrs.append((b"x-session-id", session_id.encode()))
+    if account:
+        hdrs.append((b"authorization", f"Bearer {account}".encode()))
+    hdrs.extend((name.lower().encode(), value.encode()) for name, value in headers)
 
     scope = {
         "type": "http",
@@ -157,12 +179,12 @@ def _middleware(settings, redis):
 @pytest.mark.asyncio
 async def test_cheap_reads_do_not_consume_the_write_per_minute_bucket():
     mw, app, client = _middleware(
-        _settings(session_requests=2), fakeredis_aio.FakeRedis()
+        _settings(costly_requests=2), fakeredis_aio.FakeRedis()
     )
 
     for i in range(10):
         resp = await mw.dispatch(_request(app, client), _ok_response)
-        assert resp.status_code == 200, f"read #{i + 1} charged to per_session"
+        assert resp.status_code == 200, f"read #{i + 1} charged to per_account_costly"
 
 
 @pytest.mark.asyncio
@@ -170,15 +192,17 @@ async def test_cheap_reads_do_not_consume_the_write_hourly_bucket():
     """The regression the first fix left behind.
 
     Exempting reads from the per-minute bucket alone still charged them to the
-    shared hourly one, so a read burst locked the session out for up to an hour.
+    shared hourly one, so a read burst locked the account out for up to an hour.
     """
     mw, app, client = _middleware(
-        _settings(session_hourly_requests=2), fakeredis_aio.FakeRedis()
+        _settings(costly_hourly_requests=2), fakeredis_aio.FakeRedis()
     )
 
     for i in range(10):
         resp = await mw.dispatch(_request(app, client), _ok_response)
-        assert resp.status_code == 200, f"read #{i + 1} charged to per_session_hourly"
+        assert (
+            resp.status_code == 200
+        ), f"read #{i + 1} charged to per_account_costly_hourly"
 
 
 @pytest.mark.asyncio
@@ -189,7 +213,7 @@ async def test_a_read_burst_does_not_refuse_the_next_write():
     either of them the POST that follows would be refused.
     """
     mw, app, client = _middleware(
-        _settings(session_requests=1, session_hourly_requests=1),
+        _settings(costly_requests=1, costly_hourly_requests=1),
         fakeredis_aio.FakeRedis(),
     )
 
@@ -218,7 +242,7 @@ async def test_cheap_reads_are_bounded_by_the_read_per_minute_bucket():
         ).status_code == 200
 
     resp = await mw.dispatch(_request(app, client), _ok_response)
-    assert resp.status_code == 429, "reads are not bounded by per_session_read"
+    assert resp.status_code == 429, "reads are not bounded by per_account_read"
     assert resp.headers["X-RateLimit-Limit"] == "3"
     assert (
         int(resp.headers["Retry-After"]) <= 60
@@ -237,7 +261,7 @@ async def test_cheap_reads_are_bounded_by_the_read_hourly_bucket():
         ).status_code == 200
 
     resp = await mw.dispatch(_request(app, client), _ok_response)
-    assert resp.status_code == 429, "reads are not bounded by per_session_read_hourly"
+    assert resp.status_code == 429, "reads are not bounded by per_account_read_hourly"
     assert resp.headers["X-RateLimit-Limit"] == "3"
 
 
@@ -272,14 +296,14 @@ async def test_exhausting_the_read_bucket_leaves_writes_alone():
 
 
 # ---------------------------------------------------------------------------
-# Writes stay on the strict buckets
+# Writes: costly work on the strict buckets, the rest on their own
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_writes_consume_the_write_per_minute_bucket():
+async def test_costly_writes_consume_the_costly_per_minute_bucket():
     mw, app, client = _middleware(
-        _settings(session_requests=2), fakeredis_aio.FakeRedis()
+        _settings(costly_requests=2), fakeredis_aio.FakeRedis()
     )
 
     for i in range(2):
@@ -298,18 +322,18 @@ async def test_writes_consume_the_write_per_minute_bucket():
 @pytest.mark.parametrize("method", ["PUT", "PATCH", "DELETE"])
 async def test_other_write_verbs_consume_the_write_bucket(method):
     mw, app, client = _middleware(
-        _settings(session_requests=1), fakeredis_aio.FakeRedis()
+        _settings(write_requests=1), fakeredis_aio.FakeRedis()
     )
-    session = f"sess-{method}"
+    account = f"acct-{method}"
 
     resp = await mw.dispatch(
-        _request(app, client, method=method, path=WRITE_PATH, session_id=session),
+        _request(app, client, method=method, path=ORDINARY_WRITE_PATH, account=account),
         _ok_response,
     )
     assert resp.status_code == 200, f"first {method} should succeed"
 
     resp = await mw.dispatch(
-        _request(app, client, method=method, path=WRITE_PATH, session_id=session),
+        _request(app, client, method=method, path=ORDINARY_WRITE_PATH, account=account),
         _ok_response,
     )
     assert resp.status_code == 429, f"second {method} should be refused"
@@ -319,12 +343,12 @@ async def test_other_write_verbs_consume_the_write_bucket(method):
 @pytest.mark.parametrize("method", ["HEAD", "OPTIONS"])
 async def test_head_and_options_are_cheap_reads(method):
     mw, app, client = _middleware(
-        _settings(session_requests=1), fakeredis_aio.FakeRedis()
+        _settings(costly_requests=1), fakeredis_aio.FakeRedis()
     )
 
     for _ in range(5):
         resp = await mw.dispatch(_request(app, client, method=method), _ok_response)
-        assert resp.status_code == 200, f"{method} charged to per_session"
+        assert resp.status_code == 200, f"{method} charged to per_account_costly"
 
 
 # ---------------------------------------------------------------------------
@@ -337,11 +361,11 @@ async def test_head_and_options_are_cheap_reads(method):
 async def test_expensive_reads_consume_the_write_bucket(path):
     """These GETs run a query embedding and a vector search per call.
 
-    Metering them as cheap reads raised their per-session ceiling from the
+    Metering them as cheap reads would raise their ceiling from the
     strict bucket to the roomiest limit in the system.
     """
     mw, app, client = _middleware(
-        _settings(session_requests=2), fakeredis_aio.FakeRedis()
+        _settings(costly_requests=2), fakeredis_aio.FakeRedis()
     )
 
     for _ in range(2):
@@ -360,14 +384,14 @@ async def test_expensive_reads_do_not_consume_the_read_bucket(path):
 
     for _ in range(5):
         resp = await mw.dispatch(_request(app, client, path=path), _ok_response)
-        assert resp.status_code == 200, f"{path} was also charged to per_session_read"
+        assert resp.status_code == 200, f"{path} was also charged to per_account_read"
 
 
 @pytest.mark.asyncio
 async def test_sibling_paths_of_an_expensive_read_stay_cheap():
     """The patterns are anchored, so neither classification leaks by prefix."""
     mw, app, client = _middleware(
-        _settings(session_requests=1), fakeredis_aio.FakeRedis()
+        _settings(costly_requests=1), fakeredis_aio.FakeRedis()
     )
 
     neighbours = (
@@ -395,7 +419,7 @@ async def test_absent_read_buckets_fall_back_to_the_write_buckets():
     gain an unlimited one.
     """
     mw, app, client = _middleware(
-        _settings(session_requests=2, omit_read_limits=True), fakeredis_aio.FakeRedis()
+        _settings(write_requests=2, omit_read_limits=True), fakeredis_aio.FakeRedis()
     )
 
     for _ in range(2):
@@ -418,12 +442,12 @@ async def test_a_half_configured_read_split_is_refused(caplog):
     """
     with caplog.at_level(logging.ERROR):
         mw, app, client = _middleware(
-            _settings(session_hourly_requests=2, omit_read_hourly_only=True),
+            _settings(write_hourly_requests=2, omit_read_hourly_only=True),
             fakeredis_aio.FakeRedis(),
         )
 
     assert any(
-        "partial read-bucket configuration" in record.message
+        "a partial configuration for per_account_read" in record.getMessage()
         for record in caplog.records
     ), "a half-configured split was applied silently"
 
@@ -436,9 +460,139 @@ async def test_a_half_configured_read_split_is_refused(caplog):
     assert resp.status_code == 429, "reads escaped both hourly buckets"
 
 
+@pytest.mark.parametrize("missing", ["per_account_write", "per_account_costly_slack"])
+@pytest.mark.asyncio
+async def test_an_absent_pair_falls_back_to_the_costly_buckets(missing):
+    settings = _settings(costly_requests=2)
+    del settings.rate_limits[missing]
+    del settings.rate_limits[f"{missing}_hourly"]
+    mw, app, client = _middleware(settings, fakeredis_aio.FakeRedis())
+
+    slack = missing == "per_account_costly_slack"
+    request = {
+        "method": "POST" if slack else "PUT",
+        "path": WRITE_PATH if slack else ORDINARY_WRITE_PATH,
+        "account": SLACK_ACCOUNT if slack else "acct-1",
+    }
+    statuses = [
+        (await mw.dispatch(_request(app, client, **request), _ok_response)).status_code
+        for _ in range(3)
+    ]
+    assert statuses == [200, 200, 429]
+
+
 # ---------------------------------------------------------------------------
-# The shipped presets carry both pairs
+# Costly work and ordinary writes are separate
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first, then",
+    [
+        (("POST", WRITE_PATH), ("PUT", ORDINARY_WRITE_PATH)),
+        (("PUT", ORDINARY_WRITE_PATH), ("POST", WRITE_PATH)),
+    ],
+    ids=["costly-then-write", "write-then-costly"],
+)
+async def test_exhausting_one_kind_of_write_leaves_the_other_alone(first, then):
+    mw, app, client = _middleware(
+        _settings(costly_requests=1, write_requests=1), fakeredis_aio.FakeRedis()
+    )
+
+    async def send(method, path):
+        request = _request(app, client, method=method, path=path)
+        return (await mw.dispatch(request, _ok_response)).status_code
+
+    assert [await send(*first), await send(*first)] == [200, 429]
+    assert await send(*then) == 200
+
+
+# ---------------------------------------------------------------------------
+# Whose allowance it is
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_each_account_has_its_own_allowance():
+    mw, app, client = _middleware(
+        _settings(costly_requests=1), fakeredis_aio.FakeRedis()
+    )
+
+    async def send(account):
+        request = _request(app, client, method="POST", path=WRITE_PATH, account=account)
+        return (await mw.dispatch(request, _ok_response)).status_code
+
+    assert [await send("acct-a"), await send("acct-a")] == [200, 429]
+    assert await send("acct-b") == 200
+
+
+@pytest.mark.asyncio
+async def test_a_slack_service_account_has_its_own_costly_allowance():
+    mw, app, client = _middleware(
+        _settings(costly_requests=1, slack_requests=3), fakeredis_aio.FakeRedis()
+    )
+
+    responses = [
+        await mw.dispatch(
+            _request(
+                app, client, method="POST", path=WRITE_PATH, account=SLACK_ACCOUNT
+            ),
+            _ok_response,
+        )
+        for _ in range(4)
+    ]
+    assert [r.status_code for r in responses] == [200, 200, 200, 429]
+    assert responses[-1].headers["X-RateLimit-Policy"] == "per_account_costly_slack"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account", [None, "invalid-token"])
+async def test_a_request_naming_no_account_is_held_to_the_global_limit(account):
+    mw, app, client = _middleware(
+        _settings(global_requests=3, costly_requests=1), fakeredis_aio.FakeRedis()
+    )
+
+    responses = [
+        await mw.dispatch(
+            _request(app, client, method="POST", path=WRITE_PATH, account=account),
+            _ok_response,
+        )
+        for _ in range(4)
+    ]
+    assert [r.status_code for r in responses] == [200, 200, 200, 429]
+    assert responses[-1].headers["X-RateLimit-Policy"] == "global"
+
+
+@pytest.mark.parametrize(
+    "header, token",
+    [
+        ("Bearer abc", "abc"),
+        ("bearer abc", "abc"),
+        ("BEARER   abc ", "abc"),
+        ("Basic abc", None),
+        ("Bearer", None),
+        ("Bearer  ", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_the_token_is_read_as_the_routes_read_it(header, token):
+    from faultmaven.api.middleware.rate_limiting import _bearer_token
+
+    assert _bearer_token(header) == token
+
+
+# ---------------------------------------------------------------------------
+# The shipped presets
+# ---------------------------------------------------------------------------
+
+_PAIRS = (
+    "per_account_costly",
+    "per_account_costly_slack",
+    "per_account_write",
+    "per_account_read",
+)
 
 
 @pytest.mark.parametrize(
@@ -446,36 +600,36 @@ async def test_a_half_configured_read_split_is_refused(caplog):
     [
         "get_development_protection_settings",
         "get_production_protection_settings",
+        "ProtectionSettings",
     ],
 )
-def test_every_loader_configures_both_pairs(loader):
-    """A preset that omits the read keys silently reinstates fm#994."""
+def test_every_preset_configures_every_pair(loader):
+    """A preset that omits a pair charges its requests to a tighter one."""
     import faultmaven.config.protection as protection_config
 
-    settings = getattr(protection_config, loader)()
+    limits = getattr(protection_config, loader)().rate_limits
 
-    for key in (
-        "per_session",
-        "per_session_hourly",
-        "per_session_read",
-        "per_session_read_hourly",
-    ):
-        assert key in settings.rate_limits, f"{loader} omits {key}"
-
-    assert (
-        settings.rate_limits["per_session_read"].requests
-        > settings.rate_limits["per_session"].requests
-    ), f"{loader} gives reads no more room than writes"
-    assert (
-        settings.rate_limits["per_session_read_hourly"].requests
-        > settings.rate_limits["per_session_hourly"].requests
-    ), f"{loader} gives reads no more hourly room than writes"
+    for name in _PAIRS:
+        assert limits[name].window == 60, f"{loader}: {name}"
+        assert limits[f"{name}_hourly"].window == 3600, f"{loader}: {name}"
+    for roomier in _PAIRS[1:]:
+        for suffix in ("", "_hourly"):
+            assert (
+                limits[roomier + suffix].requests
+                > limits["per_account_costly" + suffix].requests
+            ), f"{loader} gives {roomier}{suffix} no more room than costly work"
 
 
-def test_the_default_settings_model_carries_both_pairs():
-    """``ProtectionSettings()`` with no arguments must not be the widening path."""
-    from faultmaven.models.protection import ProtectionSettings
+def test_the_hardened_presets_starting_limits():
+    from faultmaven.config.protection import get_production_protection_settings
 
-    limits = ProtectionSettings().rate_limits
-    assert "per_session_read" in limits
-    assert "per_session_read_hourly" in limits
+    limits = get_production_protection_settings().rate_limits
+    assert {
+        name: (limits[name].requests, limits[f"{name}_hourly"].requests)
+        for name in _PAIRS
+    } == {
+        "per_account_costly": (10, 60),
+        "per_account_costly_slack": (60, 600),
+        "per_account_write": (60, 600),
+        "per_account_read": (120, 1200),
+    }

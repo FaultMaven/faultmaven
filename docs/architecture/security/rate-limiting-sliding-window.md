@@ -125,17 +125,15 @@ Response headers:
   whichever checked limit has the **least remaining quota** — a client that
   respects the tightest limit it is under respects all of them. These are
   emitted from the `RateLimitResult`s the checks already produced, so they cost
-  no additional Redis round trip, and they are emitted whether or not the
-  request carried a session id. `global` is the only limit covering
-  unauthenticated traffic, so gating the headers on a session used to leave
-  precisely those callers with nothing to pace against.
+  no additional Redis round trip, and they are emitted for unauthenticated
+  requests too, which only `global` covers.
 - Both also carry **`X-RateLimit-Policy`**, naming which bucket the numbers
   describe, in the same token the configuration uses (`global`,
-  `per_session_read_hourly`, …). An enforcer that owns several buckets under
+  `per_account_read_hourly`, …). An enforcer that owns several buckets under
   one limit type qualifies the token itself: the OAuth limiter publishes
   `oauth:/token`, `oauth:/authorize` and so on, because those six endpoints
   share `LimitType.OAUTH` with limits from 5 to 20 and a client pacing against
-  a bare `oauth` would see the limit move underneath it. Five buckets can produce the same
+  a bare `oauth` would see the limit move underneath it. Several buckets can produce the same
   `Limit`/`Remaining` pair, and on a 429 the response body carries counts and a
   wait but no limit type — so without this header a refused client knows how
   long to wait and not what it hit, which is the difference between "slow this
@@ -217,24 +215,27 @@ costs roughly `limit × 100` bytes. The key's TTL is `window + 60`, so a key sto
 costing anything shortly after its last request — a minute later for the
 per-minute windows, an hour later for the hourly ones.
 
-The largest key is no longer `global`. Since reads were given their own
-per-session buckets (fm#994), production's ceilings are:
+Production's ceilings are:
 
 | Limit | Production | Keyed on | Saturated key | Held for |
 |-------|-----------|----------|---------------|----------|
 | `global` | 500 / 60s | client address | ~50 KB | ~2 min |
-| `per_session` | 10 / 60s | session | ~1 KB | ~2 min |
-| `per_session_hourly` | 50 / 3600s | session | ~5 KB | ~1 hr |
-| `per_session_read` | 120 / 60s | session | ~12 KB | ~2 min |
-| `per_session_read_hourly` | 1200 / 3600s | session | **~120 KB** | ~1 hr |
+| `per_account_costly` | 10 / 60s | account | ~1 KB | ~2 min |
+| `per_account_costly_hourly` | 60 / 3600s | account | ~6 KB | ~1 hr |
+| `per_account_costly_slack` | 60 / 60s | service account | ~6 KB | ~2 min |
+| `per_account_costly_slack_hourly` | 600 / 3600s | service account | ~60 KB | ~1 hr |
+| `per_account_write` | 60 / 60s | account | ~6 KB | ~2 min |
+| `per_account_write_hourly` | 600 / 3600s | account | ~60 KB | ~1 hr |
+| `per_account_read` | 120 / 60s | account | ~12 KB | ~2 min |
+| `per_account_read_hourly` | 1200 / 3600s | account | **~120 KB** | ~1 hr |
 
-`per_session_read_hourly` is both the largest and the one there is one of *per
-session*, so it is the term that scales with concurrency: a thousand sessions
+`per_account_read_hourly` is both the largest and the one there is one of *per
+account*, so it is the term that scales with concurrency: a thousand accounts
 that each saturate it cost on the order of 120 MB, held for an hour past their
 last request. That is a ceiling and not a typical cost — entries accumulate only
-on allowed requests, so a session that issues fifty reads holds fifty entries,
+on allowed requests, so an account that issues fifty reads holds fifty entries,
 not twelve hundred. It is worth watching when sizing Redis for a deployment with
-many simultaneous sessions, and it is the first number to lower if that sizing
+many simultaneous users, and it is the first number to lower if that sizing
 becomes a problem.
 
 ## The defect this replaced
@@ -325,6 +326,5 @@ awaiting the close instead of dispatching it; removing either early return from
 in production, but the "unmeasured is absent" contract is what makes it
 *testable*, so both spellings of the regression turn a test red. The raise-site
 mutation is swept per site rather than checked once: a limit's fallback is only
-reachable through the site that raises for it, and since the read/write split
-four limit types share the two session sites, so a single-site guard left most
-of that surface unguarded. Registering a middleware after CORS.
+reachable through the site that raises for it, so the sweep names every limit
+type. Registering a middleware after CORS.
