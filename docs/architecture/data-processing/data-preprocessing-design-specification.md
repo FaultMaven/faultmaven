@@ -843,7 +843,7 @@ Implemented in the **`search_file` agent tool**. When any search mode exposed by
 
 2. **Frequent tokens** — Statistical: split on whitespace/delimiters, filter stop words and log noise, return tokens appearing 2-10 times (not too rare, not too common). Top 20.
 
-3. **Suggestion string** — Concatenates top 10 terms from patterns + frequent tokens into a human-readable hint: `"No matches found. File contains these terms: 503, ConnectionTimeout, 10.0.0.5, api-server:8080, kafka-consumer:9092"`.
+3. **Suggestion string** — Concatenates top 10 terms from patterns + frequent tokens into a human-readable hint: `"No matches found. File contains these terms: 503, ConnectionTimeout, 10.0.0.5, api-server:8080, kafka-consumer:9092"`. When this turn brought stored files and none of them is the file searched, the string begins by saying which file was read and naming, by `file_id` and label, this turn's files that were not (#3596).
 
 **Zero-result response format:**
 ```json

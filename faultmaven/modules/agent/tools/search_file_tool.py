@@ -339,6 +339,34 @@ def format_searchable_alternatives(
     return hint
 
 
+def _unread_this_turn(case: Any, evidence_id: str, label: str) -> str:
+    """What an empty search says first when it read none of this turn's stored
+    files (#3596): which file it read, and each of this turn's that it did not.
+
+    Compares files, not ids: an ``evidence_id`` can name this turn's file. A
+    fact and not an instruction, because the answer can be carried into a
+    prompt that gives no tools. ``""`` when a file of this turn was read, when
+    the turn brought none, and when ``case`` is None, that is, not the turn's
+    live case: a reloaded one has lost which rows this turn re-submitted
+    (``UploadedFile.arrived_on``).
+    """
+    if case is None:
+        return ""
+    searched = resolve_case_id(case, evidence_id).file
+    arrived = [
+        f
+        for f in case.uploaded_files
+        if f.has_stored_content and f.arrived_on(case.current_turn)
+    ]
+    if not arrived or any(f is searched for f in arrived):
+        return ""
+    unread = ", ".join(f"{f.file_id} ({f.display_name})" for f in arrived)
+    return (
+        f"This search read only {evidence_id} ({label}). It did not read what "
+        f"was uploaded this turn: {unread}. "
+    )
+
+
 def _search_error(error: str) -> ToolResult:
     """A regex search the worker did not answer: never a timeout (#3116)."""
     return ToolResult(success=False, data=None, error=error, timed_out=False)
@@ -546,6 +574,7 @@ class SearchFileTool(AgentTool):
                     search_type,
                     effective_max_results,
                     searched,
+                    context.in_memory_case,
                 )
 
             # --- Excerpts format (default) ---
@@ -583,7 +612,10 @@ class SearchFileTool(AgentTool):
                         "truncated": False,
                         "results": [],
                         "vocabulary": vocabulary,
-                        "suggestion": (
+                        "suggestion": _unread_this_turn(
+                            context.in_memory_case, evidence_id, display_name
+                        )
+                        + (
                             f"No matches found. File contains these terms: "
                             f"{', '.join(top_terms)}"
                             if top_terms
@@ -628,6 +660,7 @@ class SearchFileTool(AgentTool):
         search_type: str,
         effective_max_results: int,
         searched: tuple[list[dict[str, Any]], int],
+        live_case: Any,
     ) -> ToolResult:
         """Count format: compact matched lines for counting/aggregation queries.
 
@@ -637,7 +670,8 @@ class SearchFileTool(AgentTool):
 
         ``filename`` is the stored name (operator log); ``display_name`` is
         what the LLM-facing result reports (#666). ``searched`` is the capped
-        matched lines and their total.
+        matched lines and their total. ``live_case`` is the turn's own case,
+        None when the tool had to reload it (``_unread_this_turn``).
         """
         returned, match_count = searched
         truncated = match_count > effective_max_results
@@ -672,7 +706,10 @@ class SearchFileTool(AgentTool):
                     "truncated": False,
                     "matched_lines": [],
                     "vocabulary": vocabulary,
-                    "suggestion": (
+                    "suggestion": _unread_this_turn(
+                        live_case, evidence_id, display_name
+                    )
+                    + (
                         f"No matches found. File contains these terms: "
                         f"{', '.join(top_terms)}"
                         if top_terms
