@@ -388,6 +388,48 @@ class TestTheDraftDelete:
         assert await kb.conversion.delete_draft("conv_a", "d1", OWNER) is False
         assert kb.eraser.owners == [("conv_a", ENT)]
 
+    @pytest.mark.parametrize("through", ["service", "route"])
+    @pytest.mark.parametrize("gone", ["draft", "draft and conversion"])
+    async def test_a_draft_gone_between_the_read_and_the_write_is_not_found(
+        self, stack, monkeypatch, gone, through
+    ):
+        """Another session deletes it once the write's session has read it. SQLite
+        has no row lock to hold that delete off."""
+        kb = stack(trace_eraser=None)
+        await _add(
+            kb.factory,
+            *_job("conv_a", kind="case", key=CASE_KEY),
+            _draft("d1", "conv_a"),
+        )
+        job, draft = ConversionJobModel, ConversionDraftModel
+        # A conversion's delete takes its drafts with it.
+        other = delete(draft) if gone == "draft" else delete(job)
+        read, deleted = ConversionService._owned_draft, []
+
+        async def read_then_deleted(session, *args, lock=False):
+            found = await read(session, *args, lock=lock)
+            if lock:
+                async with kb.factory() as second:
+                    deleted.append((await second.execute(other)).rowcount)
+                    await second.commit()
+            return found
+
+        monkeypatch.setattr(kb.conversion, "_owned_draft", read_then_deleted)
+
+        if through == "service":
+            assert await kb.conversion.delete_draft("conv_a", "d1", OWNER) is False
+        else:
+            answered = await _delete(kb, "/knowledge/conversions/conv_a/drafts/d1")
+            assert answered.status_code == 404
+            assert answered.json()["detail"] == "Draft not found"
+
+        assert deleted == [1]
+        assert (await _state(kb.factory))[0] == {}
+        async with kb.factory() as session:
+            keys = (await session.execute(select(job.live_case_id))).scalars().all()
+        # The discard wrote nothing: a conversion that stayed keeps its key.
+        assert keys == ([CASE_KEY] if gone == "draft" else [])
+
 
 class TestTheDocumentDelete:
     async def test_it_erases_the_conversion_before_the_row_with_no_session_open(

@@ -2694,7 +2694,7 @@ status: draft
         mode's prompt carried the whole document, so the traces of its sibling
         drafts go too. Read, purge and write run in that order with no
         transaction open across the purge: the write's session reads the job
-        and the draft again, and a draft gone meanwhile answers ``False``.
+        and the draft again, and a draft gone before the write answers ``False``.
 
         Raises:
             ServiceException: the traces could not be purged; the draft is
@@ -2723,10 +2723,19 @@ status: draft
             )
             if found is None:
                 return False
-            job, dm = found
-            # Soft delete in database
-            dm.status = DraftStatus.DISCARDED.value
-            await release_live_case_key_if_drained(session, job, dm.id)
+            job, _ = found
+            # The write names the row it expects: SQLite has no row lock, so
+            # another delete can commit after the read above.
+            discarded = await session.execute(
+                update(ConversionDraftModel)
+                .where(ConversionDraftModel.id == draft_id)
+                .values(status=DraftStatus.DISCARDED.value)
+                .execution_options(synchronize_session=False)
+            )
+            if discarded.rowcount != 1:
+                await session.rollback()
+                return False
+            await release_live_case_key_if_drained(session, job, draft_id)
             await session.commit()
 
             return True

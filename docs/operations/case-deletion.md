@@ -441,6 +441,10 @@ What this does not cover:
 - **Draft and document deletes** are subject to the backend's asynchronous
   delete, to other replicas' parked traces (#2573), and to tracing turned off
   later (#2581), as above.
+- **Deleted text in ChromaDB's own file.** On a self-hosted install, the text
+  of a deleted chunk stays in ChromaDB's database file, in its queue of writes,
+  until about 1,000 more writes to that collection. The pages that deleted text
+  leaves free in the file are not cleared either.
 - **Redis unreachable (ruled 2026-11-04).** The delete fails closed with 503,
   but a turn or a title call whose lease write or tombstone read fails runs
   unguarded. It is logged once per process and counted on
