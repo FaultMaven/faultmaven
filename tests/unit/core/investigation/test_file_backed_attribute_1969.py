@@ -42,6 +42,9 @@ from faultmaven.core.investigation.prompts.fence import PromptFence, mint_token
 from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
+from faultmaven.core.investigation.prompts.templates.blocks import (
+    evidence_grounding_block,
+)
 from faultmaven.core.investigation.prompts.templates.fallback import (
     get_fallback_prompt_for_case,
 )
@@ -359,15 +362,61 @@ class TestInstructionsKeyOnTheNewAttribute:
         with_readers = get_prompt_for_case(case, _MSG, given_tools=DEFAULT_GIVEN)
         without = get_prompt_for_case(case, _MSG, given_tools=NO_TOOLS)
 
-        assert f"`{FILE_BACKED}` in the <evidence> blocks below" in with_readers
+        assert f"item marked `{FILE_BACKED}` below" in with_readers
         assert "is NOT\nfile-backed" in with_readers
-        assert "in the <evidence> blocks below" not in without
+        assert f"item marked `{FILE_BACKED}` below" not in without
         assert OLD_ATTRIBUTE not in with_readers + without
+
+    @pytest.mark.parametrize(
+        "readers",
+        [("search_file",), ("deep_analysis",), ("search_file", "deep_analysis")],
+        ids="+".join,
+    )
+    def test_the_evidence_grounding_block_includes_this_turns_file_id(self, readers):
+        """#3596: a file uploaded this turn has no ``<evidence>`` block, so a rule
+        naming only those ids excludes the newest file."""
+        block = " ".join(evidence_grounding_block(frozenset(readers)).split())
+
+        assert (
+            "the `id` of an <evidence> block or the `file_id` of an <uploaded_file> "
+            "block, which is how a file uploaded this turn appears"
+        ) in block
+        for name in ("search_file", "deep_analysis"):
+            assert (f"calling {name}" in block or f"or {name}," in block) is (
+                name in readers
+            )
+
+    @pytest.mark.asyncio
+    async def test_the_error_the_grounding_block_quotes_is_the_one_sent(self):
+        """The rule quotes the tools' answers, so it must quote what they send."""
+        block = " ".join(evidence_grounding_block(DEFAULT_GIVEN).split())
+        case = TestToolErrorsKeyOnTheNewAttribute._inference_case()
+        ctx = TestToolErrorsKeyOnTheNewAttribute._ctx(case)
+        tools = (
+            SearchFileTool(storage_service=None),
+            DeepAnalysisTool(tier2_service=AsyncMock()),
+        )
+
+        for tool in tools:
+            for id_, quoted in (
+                (_eid(10), "has no stored file behind it"),
+                (_eid(99), "not found in this case"),
+            ):
+                result = await tool.execute_with_context(
+                    {"evidence_id": id_, "query": "ERROR"}, ctx
+                )
+                assert f'{quoted}"' in block
+                assert f"Evidence {id_} {quoted}" in result.error
 
     def test_the_directed_analysis_instruction_keys_on_it(self):
         text = _build_da_system_instruction(["search_file"], "Schema")
 
-        assert f"rows marked {FILE_BACKED}" in text
+        assert f"items marked {FILE_BACKED}" in text
+        # This turn's file is read by its file_id (#3596).
+        assert (
+            "the id of an <evidence> block, or the file_id of an <uploaded_file> "
+            "block, which is how a file uploaded this turn appears"
+        ) in text
         assert "SEARCHABLE EVIDENCE" not in text
         assert OLD_ATTRIBUTE not in text
         # Gated on the tool, as before.
