@@ -349,7 +349,7 @@ the store kept it.
 | Variable | Under `multi` | Notes |
 |---|---|---|
 | `DELETION_RECORDS_ENDPOINT` | required | The store's `http` or `https` URL, with no query or fragment; objects are addressed path-style |
-| `DELETION_RECORDS_BUCKET` | required | |
+| `DELETION_RECORDS_BUCKET` | required | One bucket and one key pair for each running copy of a deployment. A copy made to rehearse a restore must not have the live bucket or its keys: a `completed` in the bucket deletes the live row it names ([after a restore](../operations/case-deletion.md#after-a-restore-3566)) |
 | `DELETION_RECORDS_REGION` | default `us-east-1` | |
 | `DELETION_RECORDS_ACCESS_KEY_ID`, `DELETION_RECORDS_SECRET_ACCESS_KEY` | required | The writing key; it needs only to create an object |
 | `DELETION_RECORDS_LIST_ACCESS_KEY_ID`, `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY` | optional | A second key; it needs to list the bucket and to read its objects. Without it the records cannot be listed. For `fm-finish-deletes` alone, not the API |

@@ -68,7 +68,7 @@ class Completed:
     unread: bool = False
 
     def add(self, body: Union[str, bytes, None]) -> None:
-        """Take the ids of one record, ``None`` when the store did not give it."""
+        """Take the ids of one record; ``None``: it is missing or damaged."""
         try:
             record = DeletionRecord.model_validate_json(body)
         except ValueError:
@@ -133,8 +133,8 @@ class IDeletionRecords(ABC):
     @abstractmethod
     async def list_completed(self) -> List[Completed]:
         """Every subject with a ``completed``, once. The records of a document are
-        read for the ids they name; one that cannot be read marks its subject
-        ``unread``. Raises when the store cannot be read to the end."""
+        read for the ids they name; one that is missing, damaged or unparsable marks
+        its subject ``unread``. Raises when the store cannot be read to the end."""
 
 
 #: How long a delete waits for one of its records. ``completed`` holds the row's
@@ -212,6 +212,9 @@ class IDeleteFinisher(Protocol):
         exist. Raises when one does not answer."""
         ...
 
-    async def is_closed(self, id: str, enterprise_id: str) -> bool:
-        """Whether the subject's row is marked, or there is none."""
+    async def is_closed(
+        self, id: str, enterprise_id: str, ids: Mapping[str, Set[str]]
+    ) -> bool:
+        """Whether the subject's row is marked or gone, and no draft that ``ids``
+        names can still be used, but for one that a live document names."""
         ...

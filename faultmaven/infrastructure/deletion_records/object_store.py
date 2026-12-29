@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple, get_args
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, FlexibleChecksumError
 
 from faultmaven.config.settings import DeletionRecordsSettings
 from faultmaven.infrastructure.deletion_records import base
@@ -99,14 +99,18 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
         return list(found.values())
 
     def _body(self, key: str) -> Optional[bytes]:
-        """One record, or ``None`` when the store answers without it. Raises when
-        the store does not answer, or the key pair may not read."""
-        try:
-            return self._reader.get_object(Bucket=self._bucket, Key=key)["Body"].read()
-        except ClientError as e:
-            if e.response["ResponseMetadata"]["HTTPStatusCode"] == 403:
-                raise
-            return None
+        """One record, or ``None`` when the store says that it has no such object, or
+        sends it damaged twice. Any other failure is the store's, a connection that
+        breaks in the middle of a body too, and is raised."""
+        for _ in range(2):
+            try:
+                answer = self._reader.get_object(Bucket=self._bucket, Key=key)
+                return answer["Body"].read()
+            except self._reader.exceptions.NoSuchKey:
+                return None
+            except FlexibleChecksumError:
+                continue
+        return None
 
     def _listed(self) -> Iterator[Tuple[str, base.Subject, str]]:
         """Each record's key, with the subject and the state it names."""

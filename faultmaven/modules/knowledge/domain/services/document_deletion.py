@@ -52,6 +52,7 @@ from faultmaven.modules.knowledge.domain.services.conversion_service.draft_retir
     delete_drafts_naming_item,
     delete_recorded_drafts,
     discard_drafts_naming_item,
+    recorded_draft_in_use,
 )
 from faultmaven.modules.knowledge.domain.trace_purge import (
     TracePurge,
@@ -322,5 +323,10 @@ class DocumentDeletionMixin:
         )
         await self.marked_for_deletion(enterprise_id)
 
-    async def is_closed(self, id: str, enterprise_id: str) -> bool:
-        return await self._state_now(id) in ("marked", "gone")
+    async def is_closed(
+        self, id: str, enterprise_id: str, ids: Mapping[str, Set[str]]
+    ) -> bool:
+        if await self._state_now(id) not in ("marked", "gone"):
+            return False
+        async with self._db_session_factory() as session:
+            return not await recorded_draft_in_use(session, ids)

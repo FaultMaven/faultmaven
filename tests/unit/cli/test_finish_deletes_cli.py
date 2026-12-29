@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import socket
 import subprocess
 import sys
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -22,6 +25,7 @@ from faultmaven.config.settings import (
 )
 from faultmaven.infrastructure.deletion_records.base import Completed, Subject
 from tests.integration.test_alembic_migrations import prepare_database
+from tests.integration.test_deletion_records import _REQUIRES_BOTO3
 
 pytestmark = pytest.mark.unit
 
@@ -174,7 +178,7 @@ async def test_records_that_cannot_be_listed_exit_1(deployment, capsys):
     deployment.records.list_requested.side_effect = ConnectionError("s3.internal")
     assert await cli.finish_deletes() == 1
     out, err = capsys.readouterr()
-    assert out == "" and "could not be listed: ConnectionError" in err
+    assert out == "" and "could not be read: ConnectionError" in err
     assert "s3.internal" not in err
 
 
@@ -186,10 +190,10 @@ _DOWN = ConnectionError("s3.internal")
     [
         ({}, 0, 0, "Replayed: 1"),
         ({"replay_delete": _DOWN}, 0, 1, "Failed: 1"),
-        ({"replay_delete": _DOWN, "is_closed": [False]}, 1, 1, "neither marked nor"),
-        ({"replay_delete": _DOWN, "is_closed": _DOWN}, 1, 1, "neither marked nor"),
+        ({"replay_delete": _DOWN, "is_closed": [False]}, 1, 1, "could not be closed"),
+        ({"replay_delete": _DOWN, "is_closed": _DOWN}, 1, 1, "could not be closed"),
         ({"replay_delete": _DOWN, "probe_stores": _DOWN}, 1, 1, "cannot be used"),
-        ({"list_completed": _DOWN}, 1, 1, "could not be listed: ConnectionError"),
+        ({"list_completed": _DOWN}, 1, 1, "could not be read: ConnectionError"),
     ],
     ids=str,
 )
@@ -286,7 +290,29 @@ async def test_a_schema_behind_the_models_stops_a_start_before_any_store(
     deployment.schema.assert_awaited_once_with()
 
 
-#: The command, whole, over a server that accepts a connection and never answers.
+async def test_a_start_bounds_the_whole_read_of_the_records(deployment, monkeypatch):
+    """From the stores composed to ``list_completed`` returned. A schedule does not."""
+    ends = Mock()
+    monkeypatch.setattr(cli, "_end_within", ends)
+    composing = Mock()
+
+    async def listing():
+        composing.cancel.assert_called_once_with()
+        ends.assert_called_once()
+        assert ends.call_args.args[:2] == (120, 1)
+        ends.return_value.cancel.assert_not_called()
+        return []
+
+    deployment.records.list_completed.side_effect = listing
+    assert await cli.finish_deletes(composing) == 0
+    ends.return_value.cancel.assert_called_once_with()
+    deployment.records.list_completed.side_effect = None
+    assert await cli.finish_deletes() == 0
+    ends.assert_called_once()
+
+
+#: The command, whole, over a server that accepts a connection and never answers,
+#: or answers one byte at a time.
 _SILENT = """
 import asyncio, functools, socket, sys
 from types import SimpleNamespace
@@ -297,7 +323,7 @@ from faultmaven import container
 from faultmaven.bootstrap import data_init
 from faultmaven.cli import finish_deletes as cli
 from faultmaven.config import deployment_coherence
-from faultmaven.config.settings import get_settings
+from faultmaven.config.settings import DeletionRecordsSettings, get_settings
 from faultmaven.infrastructure import chroma_client
 from faultmaven.infrastructure.deletion_records import base
 from faultmaven.infrastructure.persistence import rls_role_guard
@@ -325,6 +351,14 @@ repository = SimpleNamespace(
 service = CaseService(repository, store_erasers=[Store()])
 subject = base.Subject(kind="case", id="case_1", enterprise_id="e1")
 listed = AsyncMock(return_value=[base.Completed(subject)])
+if hangs == "records":
+    from faultmaven.infrastructure.deletion_records import object_store
+
+    keys = "access_key_id secret_access_key list_access_key_id list_secret_access_key"
+    store = {"endpoint": f"http://127.0.0.1:{port}", "bucket": "b"}
+    store |= dict.fromkeys(keys.split(), "k")
+    settings = DeletionRecordsSettings(**store)
+    listed = object_store.ObjectStoreDeletionRecords(settings).list_completed
 container.container = SimpleNamespace(
     initialize=initialize,
     shutdown=AsyncMock(return_value=True),
@@ -338,11 +372,21 @@ cli.require_persistent_database_or_exit = lambda: None
 deployment_coherence.validate_deployment_coherence = lambda settings: None
 rls_role_guard.assert_app_db_role_enforces_rls = AsyncMock()
 base.BeforeStart = functools.partial(base.BeforeStart, store_seconds=0.2)
-cli.EXIT_SECONDS = 1
+cli.EXIT_SECONDS, cli.READ_SECONDS = 1, 3
 if hangs == "composition":
     cli.COMPOSE_SECONDS = 3
 cli.main()
 """
+
+
+def _trickle(server):
+    """Answer one request, a byte at a time, for as long as the client reads."""
+    connection, _ = server.accept()
+    with connection, contextlib.suppress(OSError):
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+        while True:
+            connection.sendall(b" ")
+            time.sleep(0.2)
 
 
 @pytest.mark.parametrize(
@@ -350,15 +394,23 @@ cli.main()
     [
         ("composition", "The stores were not composed in time"),
         ("store", "The replay stopped: a store cannot be used: TimeoutError"),
+        pytest.param(
+            "records",
+            "The deletion records were not read in time",
+            marks=_REQUIRES_BOTO3,
+        ),
     ],
 )
 def test_a_store_that_never_answers_ends_the_command(hangs, said):
     with socket.create_server(("127.0.0.1", 0)) as silent:
+        if hangs == "records":
+            threading.Thread(target=_trickle, args=(silent,), daemon=True).start()
         port = str(silent.getsockname()[1])
         command = [sys.executable, "-c", _SILENT, "--before-start", hangs, port]
         # The timeout only ends a run that hangs.
         done = subprocess.run(command, capture_output=True, text=True, timeout=300)
-        silent.settimeout(1)
-        silent.accept()[0].close()  # it was reached
+        if hangs != "records":
+            silent.settimeout(1)
+            silent.accept()[0].close()  # it was reached
     assert done.returncode == 1, done.stderr
     assert said in done.stderr

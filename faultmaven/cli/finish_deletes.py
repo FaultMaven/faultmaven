@@ -10,16 +10,18 @@ deployment (``validate_deployment_coherence``). It is one pass of
 ``replay_deletes.py`` beside it.
 
 ``--before-start`` runs the second alone, for an API start that waits for it. It
-always ends: every store call has a time limit, and a call that hangs in a thread,
-or holds the event loop, ends with the process. An operator's order
+always ends: composing the stores, reading the records and every store call after
+that have a time limit each, and a call that hangs in a thread, or holds the event
+loop, ends with the process. An operator's order
 (``DELETION_REPLAY_SKIP_UNTIL`` and ``_REASON``) passes it before anything opens.
 
 Exit codes
 ----------
 | 0 | the pass ran; a case with work in flight is left for the next one. Before a
-      start also: one failed, but its row is marked or gone; or it was skipped |
-| 1 | refused (nothing done), the records could not be listed, a store cannot be
-      used, or a delete failed (before a start: could be neither marked nor done) |
+      start also: one failed, but it is closed (rule 2 of ``replay_deletes.py``), or
+      a document's record is damaged; or it was skipped |
+| 1 | refused (nothing done), the records could not be read or one not written, a
+      store cannot be used, or a delete failed (before a start: is not closed) |
 | 2 | argparse usage error |
 """
 
@@ -48,9 +50,10 @@ _SUMMARY = (
     "object store (TENANT_PROVIDER=multi)."
 )
 
-#: Before a start: how long the stores may take to be composed, and the process to
-#: end once its work is done.
+#: Before a start: how long the stores may take to be composed, the records to be
+#: read, all of them, and the process to end once its work is done.
 COMPOSE_SECONDS = 180
+READ_SECONDS = 120
 EXIT_SECONDS = 15
 
 
@@ -151,10 +154,12 @@ async def finish_deletes(composing: Optional[threading.Timer] = None) -> int:
         "case": container.get_case_service(),
         "document": container.get_knowledge_service(),
     }
-    start, done = None, task.Pass()
+    start, reading, done = None, None, task.Pass()
     if composing:
         composing.cancel()
         start = BeforeStart()
+        why = "The deletion records were not read in time"
+        reading = _end_within(READ_SECONDS, 1, why)
     began = time.monotonic()
     try:
         if not start:
@@ -163,13 +168,18 @@ async def finish_deletes(composing: Optional[threading.Timer] = None) -> int:
                 f"Finished: {done.finished}  Left for the next run: {done.later}  "
                 f"Nothing to do: {done.nothing}  Failed: {done.failed}"
             )
-        again = await replay.replay_deletes(records, finishers, start)
+        listed = await records.list_completed()
+    except Exception as exc:  # noqa: BLE001 - only reading the records raises
+        name = exception_log_name(exc)
+        print(f"❌ The deletion records could not be read: {name}", file=sys.stderr)
+        return 1
+    finally:
+        if reading:
+            reading.cancel()
+    try:
+        again = await replay.replay_deletes(listed, finishers, start)
     except replay.ReplayStopped as exc:
         print(f"❌ The replay stopped: {refusal_text(exc)}", file=sys.stderr)
-        return 1
-    except Exception as exc:  # noqa: BLE001 - only a listing raises
-        name = exception_log_name(exc)
-        print(f"❌ The records could not be listed: {name}", file=sys.stderr)
         return 1
     print(
         f"Replayed: {again.replayed}  Marked, left for the next run: {again.later}  "

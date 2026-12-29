@@ -61,8 +61,8 @@ AUDITED_REFUSALS = frozenset(
         "faultmaven.bootstrap.data_init.UnusableDataDirError",
         # 2 raises: literals, declared names, the schema's name and revision ids.
         "faultmaven.bootstrap.data_init.SchemaBehindModelsError",
-        # 2 raises: the subject's kind and id, and exception_log_name of a caught
-        # exception.
+        # 3 raises: literals, the subject's kind and id, and exception_log_name of
+        # a caught exception.
         "faultmaven.infrastructure.tasks.replay_deletes.ReplayStopped",
         # 1 raise: the enterprise id.
         "faultmaven.infrastructure.persistence.tenant_bootstrap.EnterpriseNotUsable",

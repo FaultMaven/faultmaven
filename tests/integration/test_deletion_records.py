@@ -116,22 +116,23 @@ class _Bucket(BaseHTTPRequestHandler):
     two keys a page. ``server.answer`` replaces every answer with a status and the
     page an ordinary web server sends, and ``server.silent`` with nothing.
     ``server.cut`` ends every listing early, and ``server.name`` is its Name.
-    ``server.checksum`` is returned in place of the one sent. ``server.unread`` is
-    the status that answers a read of an object."""
+    ``server.checksum`` is returned in place of the one sent. ``server.read``
+    gives the status, the body and, for one that is cut off, the length announced for
+    a read of an object. It sends the checksum stored, as a store does."""
 
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *args) -> None:
         pass
 
-    def _reply(self, status: int, body: str = "", checksum: str = "") -> None:
+    def _reply(self, status: int, body="", checksum="", length=None) -> None:
         self.send_response(status)
         # An open connection would leave its thread to a later test's count of them.
         self.send_header("Connection", "close")
         self.send_header("ETag", f'"{hashlib.md5(body.encode()).hexdigest()}"')
         if checksum:
             self.send_header("x-amz-checksum-sha256", checksum)
-        self.send_header("Content-Length", str(len(body.encode())))
+        self.send_header("Content-Length", str(length or len(body.encode())))
         self.end_headers()
         self.wfile.write(body.encode())
 
@@ -161,13 +162,16 @@ class _Bucket(BaseHTTPRequestHandler):
             self._reply(412, "<Error><Code>PreconditionFailed</Code></Error>")
         else:
             self.server.objects[self.path] = body.decode()
+            self.server.checksums[self.path] = digest
             self._reply(200, checksum=self.server.checksum or digest)
 
     def do_GET(self) -> None:
         if self._refused("lister"):
             return
         if stored := self.server.objects.get(self.path):
-            self._reply(self.server.unread or 200, stored)
+            status, body, length = self.server.read(self.path, stored)
+            checksum = status == 200 and self.server.checksums.get(self.path)
+            self._reply(status, body, checksum, length)
             return
         url = urlsplit(self.path)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -190,7 +194,8 @@ def bucket():
     server.objects, server.requests = {}, 0
     server.name, server.cut, server.checksum = "bucket", False, None
     server.answer, server.silent, server.released = None, False, threading.Event()
-    server.unread = None
+    server.checksums = {}
+    server.read = lambda key, stored: (200, stored, None)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
     server.released.set()
@@ -334,22 +339,69 @@ async def test_the_completed_are_listed_once_with_the_ids_a_document_names(store
         await store.records.list_completed()
 
 
-@_REQUIRES_BOTO3
-async def test_a_record_that_cannot_be_read_marks_its_own_document(bucket):
+_NO_KEY = "<Error><Code>NoSuchKey</Code></Error>"
+_NO_BUCKET = "<Error><Code>NoSuchBucket</Code></Error>"
+
+
+@pytest.fixture
+async def three(bucket):
+    """The ``completed`` of two documents, the first with two."""
     records = _object_store(bucket)
     for id, attempt in (("cut", "a1"), ("cut", "a2"), ("whole", "a1")):
         named = {"kind": "document", "state": "completed", "ids": {"drafts": ["d1"]}}
         await records.write(_record("e1", id, attempt, **named))
-    first, *_ = [key for key in bucket.objects if "/cut/a1" in key]
-    bucket.objects[first] = '{"record_id": "'
+    return records
 
-    listed = {c.subject.id: c for c in await records.list_completed()}
+
+@_REQUIRES_BOTO3
+@pytest.mark.parametrize(
+    "answer",
+    [
+        lambda body: (200, body.replace("e1", "e2"), None),
+        lambda body: (200, body[:20], None),
+        lambda body: (200, "", None),
+        lambda body: (404, _NO_KEY, None),
+    ],
+    ids=["altered", "cut", "emptied", "missing"],
+)
+async def test_an_answer_about_one_record_marks_its_own_document(bucket, three, answer):
+    bucket.read = lambda key, body: (
+        answer(body) if "/cut/a1" in key else (200, body, None)
+    )
+    listed = {c.subject.id: c for c in await three.list_completed()}
     assert listed["cut"].unread and not listed["whole"].unread
     assert listed["cut"].ids == listed["whole"].ids == {"drafts": {"d1"}}
 
-    bucket.unread = 403  # the key pair may list, and not read
-    with pytest.raises(Exception, match="403"):
-        await records.list_completed()
+    # Damaged on the way, once.
+    if answer("")[0] == 200:
+        once = iter([answer])
+        bucket.read = lambda key, body: next(once, lambda b: (200, b, None))(body)
+        assert not any(c.unread for c in await three.list_completed())
+
+
+@_REQUIRES_BOTO3
+async def test_a_record_that_is_no_record_marks_its_own_document(bucket, three):
+    key, *_ = [key for key in bucket.objects if "/cut/a1" in key]
+    bucket.objects[key], bucket.checksums[key] = '{"record_id": "', ""
+    listed = {c.subject.id: c for c in await three.list_completed()}
+    assert listed["cut"].unread and not listed["whole"].unread
+
+
+@_REQUIRES_BOTO3
+@pytest.mark.parametrize(
+    "answer",
+    [
+        *((status, "", None) for status in (401, 403, 404, 500, 503)),
+        (404, _NO_BUCKET, None),
+        (200, "{", 400),
+    ],
+    ids=str,
+)
+async def test_any_other_answer_to_a_read_is_the_stores(bucket, three, answer):
+    """The last one is a connection that breaks in the middle of a body."""
+    bucket.read = lambda key, body: (answer if "/cut/a1" in key else (200, body, None))
+    with pytest.raises(Exception):  # noqa: B017 - the client's own
+        await three.list_completed()
 
 
 async def test_a_write_the_store_did_not_confirm_raises(store):

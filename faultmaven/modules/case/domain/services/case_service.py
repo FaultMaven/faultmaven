@@ -1417,7 +1417,9 @@ class CaseService(CaseDriverMixin, ICaseService):
         nobody = f"probe_{uuid4().hex}"
         await self._clear(nobody, enterprise_id, {}, start, traces=False)
 
-    async def is_closed(self, case_id: str, enterprise_id: str) -> bool:
+    async def is_closed(
+        self, case_id: str, enterprise_id: str, ids: Mapping[str, Set[str]]
+    ) -> bool:
         if case_id in await self.marked_for_deletion(enterprise_id):
             return True
         return await self.repository.get(case_id) is None

@@ -12,7 +12,7 @@ import time
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, text
 
 from faultmaven.api.middleware.idempotency import case_index_key
 from faultmaven.config.idempotency_key import IDEMPOTENCY_ENTRY_PREFIX
@@ -30,8 +30,10 @@ from faultmaven.infrastructure.tasks.replay_deletes import (
     replay_deletes,
 )
 from faultmaven.modules.case.domain.services.case_erasure import session_pointer_key
+from faultmaven.modules.knowledge.domain.services import document_deletion
 from tests.integration.test_deletion_mark_triggers import _TABLES
 from tests.integration.test_deletion_records import (  # noqa: F401 - fixtures
+    _POSTGRESQL,
     _REQUIRES_BOTO3,
     _record,
     bucket,
@@ -61,7 +63,8 @@ async def replay(here, start=None):  # noqa: F811
     finishers = {"case": here.service}
     if knowledge := getattr(here, "knowledge", None):
         finishers["document"] = knowledge
-    return await replay_deletes(here.records, finishers, start)
+    listed = await here.records.list_completed()
+    return await replay_deletes(listed, finishers, start)
 
 
 async def completed(here, id, kind="document", enterprise=None, **ids):  # noqa: F811
@@ -232,6 +235,113 @@ async def test_a_recorded_draft_goes_and_a_conversion_in_use_stays(order):  # no
     assert await order.left() == (1, 1, 4, 3, 3)
 
 
+async def drafts_left(order):  # noqa: F811
+    query = "SELECT id FROM conversion_drafts WHERE enterprise_id = :e"
+    return {id for (id,) in await order.rows(query, e=order.enterprise)}
+
+
+async def test_a_recorded_draft_that_a_live_document_names_stays(order):  # noqa: F811
+    """Published again while the data was back: only its other draft goes."""
+    pending = await order.draft(order.job)
+    named = {"drafts": [order.draft_id, pending], "conversions": [order.job]}
+    await completed(order, "doc_1", **named)
+
+    assert await replay(order, BeforeStart()) == Replay(replayed=1)
+
+    assert await order.left() == (1, 1, 1, 1, 1) and not await order.marked()
+    assert await order.draft_now() == ("verified", True, True)
+    # Marked, it names no document in use: its text goes with the record's.
+    await order.mark(order.id)
+    assert await replay(order, BeforeStart()) == Replay(replayed=1)
+    assert await order.left() == (1, 1, 0, 0, 0)
+
+
+@pytest.mark.parametrize("own_first", [True, False])
+async def test_a_document_that_waits_for_its_replay_keeps_its_draft_until_then(
+    order, own_first  # noqa: F811
+):
+    named = {"drafts": [order.draft_id], "conversions": [order.job]}
+    await completed(order, "doc_1", **named)
+    await completed(order, order.id)
+    listed = await order.records.list_completed()
+    listed.sort(key=lambda c: c.subject.id == order.id, reverse=own_first)
+
+    left = []
+    for each in listed:
+        done = await replay_deletes([each], {"document": order.knowledge})
+        assert done == Replay(replayed=1)
+        left.append(await order.left())
+
+    assert left == [(0,) * 5 if own_first else (1,) * 5, (0,) * 5]
+
+
+@pytest.mark.parametrize("db", [_POSTGRESQL], indirect=True)
+async def test_a_publish_that_commits_meanwhile_is_seen(order, db):  # noqa: F811
+    """It holds its draft, and no lock on the conversion."""
+    pending = await order.draft(order.job)
+    await completed(order, "doc_1", drafts=[pending], conversions=[order.job])
+    publish = "UPDATE conversion_drafts SET knowledge_item_id = :i WHERE id = :d"
+    async with order.world.engine.begin() as other:
+        await other.execute(text(publish), {"i": order.id, "d": pending})
+        replaying = asyncio.create_task(replay(order, BeforeStart()))
+        await order.waiting(1)
+    assert await replaying == Replay(replayed=1)
+    assert await drafts_left(order) == {order.draft_id, pending}
+
+
+@pytest.mark.parametrize("state", ["pending", "discarded", "published", "unknown"])
+async def test_a_start_waits_for_the_drafts_that_a_record_names(
+    order, monkeypatch, state  # noqa: F811
+):
+    """The document has no row, and its drafts could not be deleted."""
+    status = "discarded" if state == "discarded" else "draft"
+    draft = await order.draft(order.job, status=status)
+    named = order.draft_id if state == "published" else draft
+    await completed(order, "doc_1", drafts=[named])
+
+    async def failing(session, *_):
+        raise PermissionError("DELETE")
+
+    monkeypatch.setattr(document_deletion, "delete_recorded_drafts", failing)
+    if state == "unknown":
+        monkeypatch.setattr(document_deletion, "recorded_draft_in_use", failing)
+    if state in ("pending", "unknown"):
+        with pytest.raises(ReplayStopped, match="doc_1 could not be closed"):
+            await replay(order, BeforeStart())
+    else:
+        assert await replay(order, BeforeStart()) == Replay(failed=1)
+    assert await replay(order) == Replay(failed=1)
+    assert draft in await drafts_left(order)
+
+
+@IN_OBJECTS
+@pytest.mark.parametrize("before_start", [True, False])
+@pytest.mark.parametrize("kind", ["case", "document"])
+async def test_a_record_that_is_not_confirmed_ends_the_pass(
+    order, bucket, monkeypatch, kind, before_start  # noqa: F811
+):
+    """At the first, with no second try and no probe. The store lists and reads."""
+    if kind == "case":
+        for _ in range(2):
+            await order.case(marked=False, records=DONE)
+    else:
+        for id in (order.id, await order.document()):
+            await completed(order, id)
+    bucket.checksum = "AAAA"
+    writes, write = [], order.records.write
+
+    async def counted(record, **kwargs):
+        writes.append(record.subject.id)
+        await write(record, **kwargs)
+
+    monkeypatch.setattr(order.records, "write", counted)
+    with pytest.raises(ReplayStopped, match="^a record cannot be written: .*Deletion"):
+        await replay(order, BeforeStart() if before_start else None)
+
+    assert len(writes) == 1
+    assert len(order.eraser.cleared) + order.store.runs.total() == 1
+
+
 async def test_only_a_completed_is_replayed(order):  # noqa: F811
     """Asked for and never marked: the case and the document stay whole."""
     case = await order.case(marked=False)
@@ -300,7 +410,7 @@ async def test_a_store_that_cannot_be_used_ends_the_pass(
     assert [await here.left(c) for c in cases] == [CASE_KEPT] * 2
 
 
-async def test_a_row_that_could_be_neither_marked_nor_deleted(
+async def test_a_subject_that_could_not_be_closed_stops_a_start(
     order, monkeypatch  # noqa: F811
 ):
     case = await order.case(marked=False, records=DONE)
@@ -316,7 +426,7 @@ async def test_a_row_that_could_be_neither_marked_nor_deleted(
             patch.setattr(owner, name, refused)
             if id == order.id:
                 await completed(order, id)
-            with pytest.raises(ReplayStopped, match=f"{id} could be neither"):
+            with pytest.raises(ReplayStopped, match=f"{id} could not be closed"):
                 await replay(order, BeforeStart())
             assert (await replay(order)).failed == 1  # the schedule goes on
         await replay(order)
@@ -372,7 +482,7 @@ async def test_a_record_that_cannot_be_read_still_replays_its_key(
 ):
     await completed(order, order.id, drafts=["d1"])
     (key,) = bucket.objects
-    whole, bucket.objects[key] = bucket.objects[key], "{"
+    whole, bucket.objects[key] = bucket.objects[key], "{"  # not its checksum
 
     assert await replay(order, BeforeStart()) == Replay(failed=1)
 

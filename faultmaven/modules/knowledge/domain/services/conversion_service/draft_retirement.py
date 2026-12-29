@@ -13,7 +13,7 @@ the caller's rollback undoes it with the rest of its transaction."""
 
 from typing import Dict, Iterable, List, Mapping, Tuple
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.infrastructure.persistence.models import (
@@ -25,6 +25,12 @@ from faultmaven.modules.knowledge.domain.models.conversion import DraftStatus
 from faultmaven.modules.knowledge.domain.services.conversion_service.case_erasure import (
     delete_conversions,
     lock_conversions,
+)
+
+#: The draft names a document that is not marked.
+_NAMES_UNMARKED = exists().where(
+    KnowledgeItemModel.item_id == ConversionDraftModel.knowledge_item_id,
+    KnowledgeItemModel.deleting_since.is_(None),
 )
 
 
@@ -112,14 +118,33 @@ async def delete_recorded_drafts(
     session: AsyncSession, ids: Mapping[str, Iterable[str]]
 ) -> None:
     """Delete the drafts and conversions that a document's ``completed`` records
-    name (:func:`_delete_drafts`). A conversion that stays with no live draft
-    releases its case's key, as no mark has."""
+    name (:func:`_delete_drafts`), but for a draft that names an unmarked document:
+    it was published again, or that document waits for its own replay. A conversion
+    that stays with no live draft releases its case's key, as no mark has."""
     draft = ConversionDraftModel
     recorded = draft.id.in_(ids.get("drafts", ()))
     found = await session.execute(select(draft.id, draft.conversion_id).where(recorded))
-    drafts = [(id, conversion) for id, conversion in found]
-    await _delete_drafts(session, recorded, ids.get("conversions", ()))
-    await release_drained_case_keys(session, drafts)
+    of = {id: conversion for id, conversion in found}
+    jobs = [*of.values(), *ids.get("conversions", ())]
+    await lock_conversions(session, jobs)
+    # A publish holds its draft, not its conversion. Wait for one in flight here, so
+    # that the ``DELETE``, a later statement, sees the document it made.
+    held = select(draft.id).where(recorded).order_by(draft.id).with_for_update()
+    await session.execute(held)
+    gone = await _delete_drafts(session, and_(recorded, ~_NAMES_UNMARKED), jobs)
+    drained = [(id, of[id]) for id in gone["drafts"] if id in of]
+    await release_drained_case_keys(session, drained)
+
+
+async def recorded_draft_in_use(
+    session: AsyncSession, ids: Mapping[str, Iterable[str]]
+) -> bool:
+    """Whether a draft that the records name can still be listed or published, but
+    for those that :func:`delete_recorded_drafts` keeps."""
+    draft = ConversionDraftModel
+    live = (draft.status != DraftStatus.DISCARDED.value, ~_NAMES_UNMARKED)
+    query = select(draft.id).where(draft.id.in_(ids.get("drafts", ())), *live)
+    return (await session.execute(query.limit(1))).first() is not None
 
 
 async def _delete_drafts(
