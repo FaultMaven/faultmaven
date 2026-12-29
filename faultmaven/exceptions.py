@@ -339,9 +339,9 @@ TOKEN_LIMIT = "TOKEN_LIMIT"
 
 # Stable error_code for a structured call the provider REFUSED (a response
 # normalized to ``StopReason.CONTENT_FILTER``) and that still stood after the
-# one reduced re-issue (``REFUSAL_OMITTED_FIELDS``, #1770), or whose schema-tool
-# arguments did not parse in the tool loop, on a schema with no field to omit
-# (#3609). Three participants: the engine raises it
+# one reduced re-issue (``REFUSAL_OMITTED_FIELDS``, #1770), or whose re-issue did
+# not fit the turn, or whose schema-tool arguments did not parse in the tool loop,
+# on a schema with no field to omit (#3609). Three participants: the engine raises it
 # (``milestone_engine/generation.py``), the error handler dispatches its typed
 # signal to it (``ProviderRefusalError``), and the API boundary maps it. It is
 # deliberately not ``TOKEN_LIMIT``: a refusal is never answered by a raised cap or

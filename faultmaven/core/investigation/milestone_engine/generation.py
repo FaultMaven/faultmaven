@@ -2183,10 +2183,10 @@ class StructuredOutputGenerator:
         # The deadlines the tool loop's failing send spent, handed to both
         # fallback ladders below (#2319); empty on every other path.
         tool_loop_deadlines: Mapping[str, int] = MappingProxyType({})
-        # The cost of the tool-loop send whose retry did not fit (#3238) or whose
-        # schema-tool arguments did not parse (#3609), and the failure that
-        # carried it: the fallback's first attempt must fit it, and a ladder that
-        # does not start names it.
+        # The cost of the first send of the iteration whose retry did not fit
+        # (#3238) or whose schema-tool arguments did not parse (#3609), and the
+        # failure that carried it: the fallback's first attempt must fit it, and
+        # a ladder that does not start names it.
         da_provider, _ = da_target(self.deps)
         tool_loop_unaffordable: Optional[float] = None
         tool_loop_failure: Optional[BaseException] = None
