@@ -1627,7 +1627,9 @@ async def get_env_config_status(
             knowledge_indexing=knowledge_indexing,
             container_memory=container_memory,
             trace_backend=trace_backend,
-            deletion_records=await deletion_records_status(records),
+            deletion_records=await deletion_records_status(
+                records, settings.deletion_replay
+            ),
             timestamp=datetime.now(timezone.utc),
         )
 

@@ -1,7 +1,8 @@
 """Deletion records as objects in an S3-compatible store outside the deployment.
 
 The writing key needs only to create an object. Listing uses its own key pair,
-which needs only to list: a key names the whole subject.
+which needs to list, and to read an object: a key names the whole subject, and the
+record of a document's delete names what else went with it.
 """
 
 import asyncio
@@ -10,11 +11,15 @@ import hashlib
 import logging
 import re
 from functools import partial
-from typing import Any, List, get_args
+from typing import Any, Dict, Iterator, List, Optional, Tuple, get_args
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import (
+    ClientError,
+    FlexibleChecksumError,
+    ResponseStreamingError,
+)
 
 from faultmaven.config.settings import DeletionRecordsSettings
 from faultmaven.infrastructure.deletion_records import base
@@ -80,15 +85,49 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
                 raise base.DeletionRecordsError("The store returned no such checksum.")
 
     async def list_requested(self) -> List[base.Subject]:
+        return await asyncio.to_thread(self._read_requested)
+
+    async def list_completed(self) -> List[base.Completed]:
+        return await asyncio.to_thread(self._read_completed)
+
+    def _read_requested(self) -> List[base.Subject]:
+        return list({s for _, s, state in self._listed() if state == "requested"})
+
+    def _read_completed(self) -> List[base.Completed]:
+        found: Dict[base.Subject, base.Completed] = {}
+        for key, subject, state in self._listed():
+            if state == "completed":
+                completed = found.setdefault(subject, base.Completed(subject))
+                if subject.kind == "document":
+                    completed.add(self._body(key))
+        return list(found.values())
+
+    def _body(self, key: str) -> Optional[bytes]:
+        """One record, or ``None`` when the store says that it has no such object, or
+        sends it damaged. Any other failure is the store's, and is raised. A body
+        that is damaged or breaks off is read once more, and that read decides."""
+        for last in (False, True):
+            try:
+                answer = self._reader.get_object(Bucket=self._bucket, Key=key)
+            except self._reader.exceptions.NoSuchKey:
+                return None
+            try:
+                return answer["Body"].read()
+            except FlexibleChecksumError:
+                continue
+            except ResponseStreamingError:
+                if last:
+                    raise
+        return None
+
+    def _listed(self) -> Iterator[Tuple[str, base.Subject, str]]:
+        """Each record's key, with the subject and the state it names."""
         if self._reader is None:
             raise base.DeletionRecordsError(
                 "Listing the deletion records needs DELETION_RECORDS_LIST_ACCESS_KEY_ID "
                 "and DELETION_RECORDS_LIST_SECRET_ACCESS_KEY."
             )
-        return await asyncio.to_thread(self._read_requested)
-
-    def _read_requested(self) -> List[base.Subject]:
-        subjects, passed_over = set(), 0
+        passed_over = 0
         pages = self._reader.get_paginator("list_objects_v2").paginate(
             Bucket=self._bucket, Prefix=PREFIX
         )
@@ -100,12 +139,9 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
             for entry in page.get("Contents", ()):
                 if key := _KEY.fullmatch(entry["Key"]):
                     kind, enterprise, id, state = key.groups()
-                    if state == "requested":
-                        subjects.add(
-                            base.Subject(kind=kind, id=id, enterprise_id=enterprise)
-                        )
+                    subject = base.Subject(kind=kind, id=id, enterprise_id=enterprise)
+                    yield entry["Key"], subject, state
                 else:
                     passed_over += 1
         if passed_over:
             logger.warning("%d keys listed are not deletion records", passed_over)
-        return list(subjects)

@@ -17,7 +17,7 @@ import math
 import os
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import (
@@ -3219,7 +3219,7 @@ class DeletionRecordsSettings(BaseSettings):
     # This key needs only to create an object.
     access_key_id: Optional[str] = None
     secret_access_key: Optional[SecretStr] = None
-    # Optional, for listing the records: a key that needs only to list.
+    # Optional, for listing the records: a key that lists the bucket and reads its objects.
     list_access_key_id: Optional[str] = None
     list_secret_access_key: Optional[SecretStr] = None
 
@@ -3250,6 +3250,38 @@ class DeletionRecordsSettings(BaseSettings):
         if secret and re.search(r"\s", secret.get_secret_value()):
             wrong.append("DELETION_RECORDS_SECRET_ACCESS_KEY has white space in it")
         return wrong
+
+
+class DeletionReplaySettings(BaseSettings):
+    """An operator's order to start without replaying the completed deletes. Kept
+    as text: only ``fm-finish-deletes --before-start`` refuses a wrong one."""
+
+    skip_until: str = ""
+    skip_reason: str = ""
+
+    model_config = {"env_prefix": "DELETION_REPLAY_", "extra": "ignore"}
+
+    def skip_end(self) -> Optional[datetime]:
+        """When the skip ends, past or not; ``None`` with no order. Raises
+        ``ValueError`` for an order that cannot stand."""
+        if not self.skip_until.strip() and not self.skip_reason.strip():
+            return None
+        try:
+            end = datetime.fromisoformat(self.skip_until.strip())
+            ahead = end - datetime.now(timezone.utc)
+        except (TypeError, ValueError):  # a time with no offset; not a time
+            ahead = None
+        if ahead is None or ahead > timedelta(hours=24) or not self.skip_reason.strip():
+            raise ValueError("The order to skip the replay cannot stand.")
+        return end
+
+    def skip_in_force(self) -> Optional[datetime]:
+        """When the skip in force ends, or ``None``. Never raises."""
+        try:
+            end = self.skip_end()
+        except ValueError:
+            return None
+        return end if end and end > datetime.now(timezone.utc) else None
 
 
 # =============================================================================
@@ -3351,6 +3383,9 @@ class FaultMavenSettings(BaseSettings):
 
     deletion_records: DeletionRecordsSettings = Field(
         default_factory=DeletionRecordsSettings
+    )
+    deletion_replay: DeletionReplaySettings = Field(
+        default_factory=DeletionReplaySettings
     )
 
     # Agent orchestration configuration (TASK-015)

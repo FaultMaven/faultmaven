@@ -304,7 +304,7 @@ asked.
 | Where the records are | Who runs the pass |
 |---|---|
 | The deployment's own database (single tenant) | The API, at startup and every 5 minutes, whatever `RUN_SCHEDULER` says; never under `SKIP_SERVICE_CHECKS` |
-| The object store (`TENANT_PROVIDER=multi`) | `fm-finish-deletes`, one pass per run, scheduled by the deployment |
+| The object store (`TENANT_PROVIDER=multi`) | `fm-finish-deletes`, one pass per run, scheduled by the deployment; it then replays the completed deletes ([below](#after-a-restore-3566)) |
 
 Under `SKIP_SERVICE_CHECKS` no pass runs in the API, so a delete that stops after its
 mark waits for a retry, or for a start without that setting.
@@ -313,12 +313,91 @@ Run `fm-finish-deletes` with the API's image, settings and database role, plus
 `DELETION_RECORDS_LIST_ACCESS_KEY_ID` and
 `DELETION_RECORDS_LIST_SECRET_ACCESS_KEY`, which the API does not get. It clears
 the stores its own settings name, so they must be the API's. It exits 0 when the
-pass ran, cases left for the next pass included, and 1 when the records could not
-be listed, when a delete failed, when Redis or ChromaDB cannot be used, or when
-it refused: with the records in the database, under `SKIP_SERVICE_CHECKS`,
+passes ran, cases left for the next one included, and 1 when the records could not
+be read or the replay could not write one, when a delete failed, when a store cannot
+be used, or when it refused: with the records in the database, under `SKIP_SERVICE_CHECKS`,
 without a usable store or a listing key (it names the variable), with settings
 that contradict `DEPLOYMENT_MODE` (the API refuses to start with them too), or as
 a database role that row-level security does not bind.
+
+## After a restore (#3566)
+
+A backup holds what was deleted after it was taken. Where the records are in the
+object store, outside what is restored, `fm-finish-deletes` deletes it again: for
+each case and document with a `completed` record that is still kept, it marks the
+row, if there is one, and finishes that delete as above, or clears every store when
+there is none. For a document it then deletes the drafts and conversions its records
+name, as a backup taken before it was published holds its draft and no row of it. A
+subject with no `completed` is not touched. Doing it twice does nothing more.
+
+**One bucket and one key pair for each running copy of a deployment.** A `completed`
+in the bucket deletes the live row it names, and says nothing of the copy that wrote
+it: a delete made in a copy that shares the bucket is replayed on the original. A copy
+made to rehearse a restore must not have the live bucket or its keys.
+
+It runs after the finishing pass on every scheduled run, and alone, without that
+pass, with `--before-start`: run that before each API start, so that nothing deleted
+is served.
+
+Two rules decide how a failure ends:
+
+1. **An answer about one object is that subject's; anything else is the store's.** A
+   record that is missing, damaged or cannot be parsed leaves only its own document
+   unread. Any other answer from the records' store, none, one that is too slow or
+   breaks off, or a record it does not confirm means that the store cannot be used,
+   and the pass ends. A record that arrives damaged or breaks off is read once more,
+   and that read decides.
+2. **"Closed" and "in use" cover all that a record names, not only the row.** A case is
+   closed when its row is marked or gone. A document is closed when that holds and no
+   draft its records name can still be listed or published. A draft that names another
+   document, one that is not marked, is in use, by that document: it stays, with its
+   conversion, until that document is deleted or replayed itself.
+
+| | `--before-start` | On the schedule |
+|---|---|---|
+| Every subject replayed, or a case with work in flight marked and left | 0 | 0 |
+| The records' store cannot be used (rule 1), or another store does not answer | **1**, at once | **1**, at once |
+| One subject failed twice while every store answers | 0 if it is closed (rule 2), else **1** | **1** at the end |
+| One document's record is missing, damaged or cannot be parsed: its row and vectors go, drafts that only that record names may stay | 0 | **1** at the end |
+
+Before a start each call that clears a store has a time limit, 30 s, and one that
+takes longer counts as a store that does not answer. Reading the records, all of
+them, may take 2 minutes, and composing the stores 3; past either the command exits 1.
+It also exits 1, before it reads a record, when the database lacks a table or column
+this release declares: migrate it, then run the command again. The LLM traces hold up
+no start: they are cleared only for a case whose row came back, and after the first
+failure no more are, which the last line counts.
+
+**To start without it,** as when the records' store is down, set
+`DELETION_REPLAY_SKIP_UNTIL`, a time with its UTC offset at most 24 hours ahead, and
+`DELETION_REPLAY_SKIP_REASON`. Until then `--before-start` prints the reason and
+exits 0 before it opens anything, and `GET /admin/config/status` shows both under
+`deletion_records`. What a restore brought back is served until a scheduled run
+replays it, which the order does not stop. One variable without the other, or a time
+that is not valid, makes `--before-start` exit 1; a time that has passed is a
+warning, and it runs.
+
+What this does not cover:
+
+- A marked case can be read by its id, by whoever could read it, until the schedule
+  ends its delete.
+- Replayed answers of a deleted case that cannot be cleared from a restored Redis:
+  the caller who holds the same key can read one until it lapses, an hour at most.
+- Content published again while the data was back is a new document, which no record
+  names.
+- Traces made while the data was back stay if the trace store is down at the replay
+  before a start and the case's row went.
+- A store that answers and refuses to delete does not stop a start when the subject is
+  closed. The scheduled run fails.
+- Drafts that only a damaged record names stay, and can be listed and published. The
+  scheduled run exits 1 for as long as the record is damaged.
+- Deletes with no `completed` record: those from before the records, a draft discarded
+  on its own, the conversions `fm-reset-kb --all-drafts` deletes.
+- A start under the operator's order. And the wait before a start grows with the
+  number of records kept: past the 2 minutes for reading them, no start passes
+  without that order.
+- A single tenant, whose records are in the database that is restored: nothing is
+  replayed.
 
 ## Residuals
 

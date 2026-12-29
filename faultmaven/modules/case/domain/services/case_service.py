@@ -15,10 +15,21 @@ Core Responsibilities:
 - Case analytics and metrics
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -45,12 +56,16 @@ from faultmaven.infrastructure.concurrency.inflight import (
     CaseWorkInProgress,
 )
 from faultmaven.infrastructure.deletion_records.base import (
+    BeforeStart,
     DeletionRecord,
     DeletionRecordsError,
     FinishOutcome,
     IDeletionRecords,
     Subject,
     write_record,
+)
+from faultmaven.infrastructure.observability.trace_erasure import (
+    STORE_NAME as LLM_TRACES,
 )
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api import Source
@@ -1288,15 +1303,30 @@ class CaseService(CaseDriverMixin, ICaseService):
                 await tombstone.end(deleted=deleted)
 
     async def _clear(
-        self, case_id: str, enterprise_id: str, cleared: Dict[str, int]
+        self,
+        case_id: str,
+        enterprise_id: str,
+        cleared: Dict[str, int],
+        start: Optional[BeforeStart] = None,
+        traces: bool = True,
     ) -> None:
-        """Run the erasers, adding what each removed to ``cleared``."""
+        """Run the erasers, adding what each removed to ``cleared``. ``traces``:
+        the LLM traces too. With ``start`` each has a time limit, and the traces
+        never raise."""
         for eraser in self.store_erasers:
             name = eraser.store_name
+            if name == LLM_TRACES and (not traces or start and start.kept_traces):
+                if traces:
+                    start.kept_traces.add(case_id)
+                continue
             try:
-                removed = await eraser.erase_case(case_id, enterprise_id)
+                async with asyncio.timeout(start.store_seconds if start else None):
+                    removed = await eraser.erase_case(case_id, enterprise_id)
             except Exception:
                 logger.error(f"Could not clear {name} for case {case_id}")
+                if name == LLM_TRACES and start:
+                    start.kept_traces.add(case_id)
+                    continue
                 raise
             cleared[name] = cleared.get(name, 0) + removed
 
@@ -1307,12 +1337,13 @@ class CaseService(CaseDriverMixin, ICaseService):
         actor_user_id: Optional[str],
         attempt_id: str,
         cleared: Dict[str, int],
+        start: Optional[BeforeStart] = None,
     ) -> bool:
         """Run the erasers, then delete the row; whether there was one. The
         caller holds the gate. The attempt's ``completed`` is written in the
         row's transaction, before its commit. ``cleared``: what the attempt has
         removed so far."""
-        await self._clear(case_id, enterprise_id, cleared)
+        await self._clear(case_id, enterprise_id, cleared, start)
 
         async def completed(session: Any) -> None:
             record = DeletionRecord(
@@ -1343,7 +1374,9 @@ class CaseService(CaseDriverMixin, ICaseService):
         return await self.repository.list_marked_case_ids(enterprise_id)
 
     @trace("case_service_finish_delete")
-    async def finish_delete(self, case_id: str, enterprise_id: str) -> FinishOutcome:
+    async def finish_delete(
+        self, case_id: str, enterprise_id: str, start: Optional[BeforeStart] = None
+    ) -> FinishOutcome:
         """Finish the delete of a marked case that stopped (#3566), as
         ``infrastructure/tasks/finish_deletes.py`` asks.
 
@@ -1356,11 +1389,40 @@ class CaseService(CaseDriverMixin, ICaseService):
         try:
             async with self._deleting(case_id, enterprise_id):
                 deleted = await self._clear_and_delete(
-                    case_id, enterprise_id, None, str(uuid4()), {}
+                    case_id, enterprise_id, None, str(uuid4()), {}, start
                 )
         except CaseWorkInProgress:
             return "later"
         return "finished" if deleted else "nothing"
+
+    async def replay_delete(
+        self,
+        case_id: str,
+        enterprise_id: str,
+        ids: Mapping[str, Set[str]],
+        start: Optional[BeforeStart] = None,
+    ) -> FinishOutcome:
+        """See ``IDeleteFinisher``. Every store is keyed by the case, so ``ids`` is
+        not read. The traces are cleared only with a row: the delete that wrote
+        ``completed`` had cleared them, and their store has no backup."""
+        await self.repository.mark_deleting(case_id)
+        outcome = await self.finish_delete(case_id, enterprise_id, start)
+        if outcome == "nothing":
+            await self._clear(case_id, enterprise_id, {}, start, traces=False)
+        return outcome
+
+    async def probe_stores(
+        self, enterprise_id: str, start: Optional[BeforeStart] = None
+    ) -> None:
+        nobody = f"probe_{uuid4().hex}"
+        await self._clear(nobody, enterprise_id, {}, start, traces=False)
+
+    async def is_closed(
+        self, case_id: str, enterprise_id: str, ids: Mapping[str, Set[str]]
+    ) -> bool:
+        if case_id in await self.marked_for_deletion(enterprise_id):
+            return True
+        return await self.repository.get(case_id) is None
 
     async def delete_in_progress(self, case_id: str, enterprise_id: str) -> bool:
         """Whether a delete of the case runs (``delete_gate``, #2510); ``False``

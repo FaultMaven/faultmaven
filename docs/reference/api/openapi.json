@@ -3142,6 +3142,31 @@
             ],
             "description": "'unconfirmed': the store did not confirm that write.",
             "title": "Last Write Outcome"
+          },
+          "replay_skipped_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The operator's reason for it, null with it.",
+            "title": "Replay Skipped Reason"
+          },
+          "replay_skipped_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Until then a start does not wait for the completed deletes to be replayed (DELETION_REPLAY_SKIP_UNTIL). Null: no such order is in force.",
+            "title": "Replay Skipped Until"
           }
         },
         "required": [
@@ -3150,7 +3175,9 @@
           "last_write_outcome",
           "cases_marked_over_an_hour",
           "documents_marked_over_an_hour",
-          "count_unavailable"
+          "count_unavailable",
+          "replay_skipped_until",
+          "replay_skipped_reason"
         ],
         "title": "DeletionRecordsStatus",
         "type": "object"
@@ -8406,7 +8433,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "19.5.0"
+    "version": "19.6.0"
   },
   "openapi": "3.1.0",
   "paths": {

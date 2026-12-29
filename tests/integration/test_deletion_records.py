@@ -27,7 +27,10 @@ from sqlalchemy import insert, make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from faultmaven.api.dependencies import deletion_records_status
-from faultmaven.config.settings import DeletionRecordsSettings
+from faultmaven.config.settings import (
+    DeletionRecordsSettings,
+    DeletionReplaySettings,
+)
 from faultmaven.config.tenant_context import (
     get_current_enterprise_id,
     set_current_enterprise_id,
@@ -113,21 +116,23 @@ class _Bucket(BaseHTTPRequestHandler):
     two keys a page. ``server.answer`` replaces every answer with a status and the
     page an ordinary web server sends, and ``server.silent`` with nothing.
     ``server.cut`` ends every listing early, and ``server.name`` is its Name.
-    ``server.checksum`` is returned in place of the one sent."""
+    ``server.checksum`` is returned in place of the one sent. ``server.read``
+    gives the status, the body and, for one that is cut off, the length announced for
+    a read of an object. It sends the checksum stored, as a store does."""
 
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *args) -> None:
         pass
 
-    def _reply(self, status: int, body: str = "", checksum: str = "") -> None:
+    def _reply(self, status: int, body="", checksum="", length=None) -> None:
         self.send_response(status)
         # An open connection would leave its thread to a later test's count of them.
         self.send_header("Connection", "close")
         self.send_header("ETag", f'"{hashlib.md5(body.encode()).hexdigest()}"')
         if checksum:
             self.send_header("x-amz-checksum-sha256", checksum)
-        self.send_header("Content-Length", str(len(body.encode())))
+        self.send_header("Content-Length", str(length or len(body.encode())))
         self.end_headers()
         self.wfile.write(body.encode())
 
@@ -157,10 +162,16 @@ class _Bucket(BaseHTTPRequestHandler):
             self._reply(412, "<Error><Code>PreconditionFailed</Code></Error>")
         else:
             self.server.objects[self.path] = body.decode()
+            self.server.checksums[self.path] = digest
             self._reply(200, checksum=self.server.checksum or digest)
 
     def do_GET(self) -> None:
         if self._refused("lister"):
+            return
+        if stored := self.server.objects.get(self.path):
+            status, body, length = self.server.read(self.path, stored)
+            checksum = status == 200 and self.server.checksums.get(self.path)
+            self._reply(status, body, checksum, length)
             return
         url = urlsplit(self.path)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -183,6 +194,8 @@ def bucket():
     server.objects, server.requests = {}, 0
     server.name, server.cut, server.checksum = "bucket", False, None
     server.answer, server.silent, server.released = None, False, threading.Event()
+    server.checksums = {}
+    server.read = lambda key, stored: (200, stored, None)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
     server.released.set()
@@ -301,6 +314,128 @@ async def test_the_list_is_every_subject_requested_once(store):
 
     expected = [r.subject for r in (*pending, done, document)]
     assert sorted(requested, key=key) == sorted(expected, key=key)
+
+
+async def test_the_completed_are_listed_once_with_the_ids_a_document_names(store):
+    write, e = store.records.write, store.enterprise
+    ids = {"drafts": ["d1"], "conversions": ["j1"]}
+    gone, doc = uuid4().hex, uuid4().hex  # the records outlive the test
+    for record in (
+        _record(e, gone, state="completed", ids={"drafts": ["not-read"]}),
+        _record(e, gone, "a2", "completed"),
+        _record(e, doc, kind="document", state="completed", ids=ids),
+        _record(e, doc, "a2", "completed", kind="document", ids={"drafts": ["d2"]}),
+        _record(e, kind="document"),
+    ):
+        await write(record)
+
+    listed = {c.subject.id: c for c in await store.records.list_completed()}
+
+    assert set(listed) == {gone, doc} and not listed[gone].ids
+    assert listed[doc].ids == {"drafts": {"d1", "d2"}, "conversions": {"j1"}}
+    assert not listed[doc].unread
+    await store.refuse()
+    with pytest.raises(Exception):  # noqa: B017 - each store's own error
+        await store.records.list_completed()
+
+
+_NO_KEY = "<Error><Code>NoSuchKey</Code></Error>"
+_NO_BUCKET = "<Error><Code>NoSuchBucket</Code></Error>"
+
+
+@pytest.fixture
+async def three(bucket):
+    """The ``completed`` of two documents, the first with two."""
+    records = _object_store(bucket)
+    for id, attempt in (("cut", "a1"), ("cut", "a2"), ("whole", "a1")):
+        named = {"kind": "document", "state": "completed", "ids": {"drafts": ["d1"]}}
+        await records.write(_record("e1", id, attempt, **named))
+    return records
+
+
+@_REQUIRES_BOTO3
+@pytest.mark.parametrize(
+    "answer",
+    [
+        lambda body: (200, body.replace("e1", "e2"), None),
+        lambda body: (200, body[:20], None),
+        lambda body: (200, "", None),
+        lambda body: (404, _NO_KEY, None),
+    ],
+    ids=["altered", "cut", "emptied", "missing"],
+)
+async def test_an_answer_about_one_record_marks_its_own_document(bucket, three, answer):
+    bucket.read = lambda key, body: (
+        answer(body) if "/cut/a1" in key else (200, body, None)
+    )
+    listed = {c.subject.id: c for c in await three.list_completed()}
+    assert listed["cut"].unread and not listed["whole"].unread
+    assert listed["cut"].ids == listed["whole"].ids == {"drafts": {"d1"}}
+
+
+@_REQUIRES_BOTO3
+@pytest.mark.parametrize(
+    "first, second, end",
+    [
+        ("damaged", "whole", "read"),
+        ("short", "whole", "read"),
+        ("short", "short", "raised"),
+        ("damaged", "short", "raised"),
+        ("short", "damaged", "unread"),
+    ],
+)
+async def test_a_body_that_does_not_arrive_whole_is_read_again_once(
+    bucket, three, first, second, end
+):
+    """``short``: the connection breaks in the middle. The second read decides."""
+    reads = []
+
+    def read(key, body):
+        if "/cut/a1" not in key:
+            return 200, body, None
+        reads.append(key)
+        ways = {"damaged": (body[:20], None), "short": (body[:20], len(body))}
+        return 200, *ways.get((first, second)[len(reads) - 1], (body, None))
+
+    bucket.read = read
+    if end == "raised":
+        with pytest.raises(Exception, match="IncompleteRead"):
+            await three.list_completed()
+    else:
+        listed = {c.subject.id: c for c in await three.list_completed()}
+        assert listed["cut"].unread == (end == "unread")
+    assert len(reads) == 2
+
+
+@_REQUIRES_BOTO3
+async def test_a_record_that_is_no_record_marks_its_own_document(bucket, three):
+    key, *_ = [key for key in bucket.objects if "/cut/a1" in key]
+    bucket.objects[key], bucket.checksums[key] = '{"record_id": "', ""
+    listed = {c.subject.id: c for c in await three.list_completed()}
+    assert listed["cut"].unread and not listed["whole"].unread
+
+
+@_REQUIRES_BOTO3
+@pytest.mark.parametrize(
+    "answer",
+    [
+        *((status, "", None) for status in (401, 403, 404, 500, 503)),
+        (404, _NO_BUCKET, None),
+    ],
+    ids=str,
+)
+async def test_any_other_answer_to_a_read_is_the_stores(bucket, three, answer):
+    """At once: only the client's own second try, after a 5xx."""
+    reads = []
+
+    def read(key, body):
+        reads.append("/cut/a1" in key)
+        return answer if reads[-1] else (200, body, None)
+
+    bucket.read = read
+    with pytest.raises(Exception):  # noqa: B017 - the client's own
+        await three.list_completed()
+    assert sum(reads) == (2 if answer[0] >= 500 else 1)
 
 
 async def test_a_write_the_store_did_not_confirm_raises(store):
@@ -516,7 +651,9 @@ async def test_a_count_that_failed_is_null_and_says_why(db):
         reason = "query_failed"
         await _execute(db.owner, "ALTER TABLE knowledge_items RENAME TO gone")
 
-    status = await deletion_records_status(DatabaseDeletionRecords())
+    status = await deletion_records_status(
+        DatabaseDeletionRecords(), DeletionReplaySettings()
+    )
     assert status.model_dump() == {
         "adapter": "database",
         "last_write_at": None,
@@ -524,6 +661,8 @@ async def test_a_count_that_failed_is_null_and_says_why(db):
         "cases_marked_over_an_hour": None,
         "documents_marked_over_an_hour": None,
         "count_unavailable": reason,
+        "replay_skipped_until": None,
+        "replay_skipped_reason": None,
     }
 
 

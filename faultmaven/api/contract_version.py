@@ -151,6 +151,17 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.6.0",
+        level="MINOR",
+        title=(
+            "`deletion_records` in `GET /admin/config/status` gains "
+            "`replay_skipped_until` and `replay_skipped_reason` (#3566)."
+        ),
+        body=r"""A start replays the completed deletes, so that a restore brings nothing deleted
+back. Both fields are set while an operator's order to start without that is in
+force, and null otherwise. MINOR: two added fields.""",
+    ),
+    ContractChange(
         version="19.5.0",
         level="MINOR",
         title="A document that could not be read answers 500 or 503, not 404 (#3566).",

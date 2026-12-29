@@ -235,6 +235,7 @@ async def order(here):  # noqa: F811
     async def run():
         return await finish_deletes(here.records, {"document": here.knowledge})
 
+    here.left_of_case = here.left
     here.document, here.draft, here.delete, here.left = document, draft, delete, left
     here.add, here.waiting = add, waiting
     here.marked, here.written, here.mark, here.run = marked, written, mark, run

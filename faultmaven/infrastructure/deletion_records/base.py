@@ -2,8 +2,21 @@
 
 import asyncio
 from abc import ABC, abstractmethod
+from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Annotated, Dict, List, Literal, NamedTuple, Optional, Protocol, Set
+from typing import (
+    Annotated,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Protocol,
+    Set,
+    Union,
+)
 from uuid import uuid4
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
@@ -45,10 +58,30 @@ class DeletionRecord(_Value):
     ids: Dict[Id, List[Id]] = {}
 
 
+@dataclass
+class Completed:
+    """A subject with a ``completed``, and what the records of a document name."""
+
+    subject: Subject
+    ids: Dict[str, Set[str]] = field(default_factory=lambda: defaultdict(set))
+    #: One of those records could not be read, so ``ids`` may lack some.
+    unread: bool = False
+
+    def add(self, body: Union[str, bytes, None]) -> None:
+        """Take the ids of one record; ``None``: it is missing or damaged."""
+        try:
+            record = DeletionRecord.model_validate_json(body)
+        except ValueError:
+            self.unread = True
+            return
+        for name, ids in record.ids.items():
+            self.ids[name].update(ids)
+
+
 class DeletionRecordsError(Exception):
     """The store did not confirm a write, has no key pair to list with, or did not
-    list the whole bucket. ``list_requested`` may also raise the client's or the
-    database's own error.
+    list the whole bucket. Listing may also raise the client's or the database's
+    own error.
 
     An unconfirmed write may have landed. Write the same attempt and state
     again: the first one stored stays, and the repeat counts as written."""
@@ -60,7 +93,8 @@ class LastWrite(NamedTuple):
 
 
 class IDeletionRecords(ABC):
-    """Writes a record once and never over another; lists what was requested."""
+    """Writes a record once and never over another; lists what was requested, and
+    what was completed."""
 
     adapter: Literal["database", "object_store"]
     #: This process's last write that did not join a caller's transaction.
@@ -96,6 +130,12 @@ class IDeletionRecords(ABC):
         ``completed`` does not leave a subject out, as the commit after it can
         fail. Raises when the store cannot be read to the end."""
 
+    @abstractmethod
+    async def list_completed(self) -> List[Completed]:
+        """Every subject with a ``completed``, once. The records of a document are
+        read for the ids they name; one that is missing, damaged or unparsable marks
+        its subject ``unread``. Raises when the store cannot be read to the end."""
+
 
 #: How long a delete waits for one of its records. ``completed`` holds the row's
 #: transaction open meanwhile, and the application's database role ends an idle
@@ -126,8 +166,23 @@ async def write_record(
 FinishOutcome = Literal["finished", "later", "nothing"]
 
 
+#: How long a store call may take before a start.
+STORE_CALL_SECONDS = 30
+
+
+@dataclass
+class BeforeStart:
+    """What the replays that one start waits for share."""
+
+    store_seconds: float = STORE_CALL_SECONDS
+    #: The cases whose LLM traces were not cleared. The first failure of the trace
+    #: store ends the calls to it, so it holds up no start.
+    kept_traces: Set[str] = field(default_factory=set)
+
+
 class IDeleteFinisher(Protocol):
-    """Finishes the marked deletes of one kind of subject."""
+    """Finishes the marked deletes of one kind of subject, and replays the
+    completed ones that a restore undid. ``start``: a start waits for this."""
 
     async def marked_for_deletion(self, enterprise_id: str) -> Set[str]:
         """The ids of the enterprise's marked subjects, in one query."""
@@ -135,4 +190,31 @@ class IDeleteFinisher(Protocol):
 
     async def finish_delete(self, id: str, enterprise_id: str) -> FinishOutcome:
         """Finish one delete, if the subject is marked. Raises when it could not."""
+        ...
+
+    async def replay_delete(
+        self,
+        id: str,
+        enterprise_id: str,
+        ids: Mapping[str, Set[str]],
+        start: Optional[BeforeStart] = None,
+    ) -> FinishOutcome:
+        """Delete again a subject that has a ``completed``: mark its row, if there
+        is one, and finish that delete; else clear its stores. Then delete what
+        ``ids``, from its records, names. ``nothing``: there was no row. Raises
+        when it could not."""
+        ...
+
+    async def probe_stores(
+        self, enterprise_id: str, start: Optional[BeforeStart] = None
+    ) -> None:
+        """Ask every store but the LLM traces to clear a subject that does not
+        exist. Raises when one does not answer."""
+        ...
+
+    async def is_closed(
+        self, id: str, enterprise_id: str, ids: Mapping[str, Set[str]]
+    ) -> bool:
+        """Whether the subject's row is marked or gone, and no draft that ``ids``
+        names can still be used, but for one that a live document names."""
         ...
