@@ -170,7 +170,8 @@ async def read_anchor(enterprise_id: Optional[str], session: Any = None) -> Anch
     With ``session``, for a caller about to write ``users.enterprise_id`` in its
     transaction: the enterprise is read from the database whatever the session
     holds, under a share lock kept until the commit, so a mark is either seen
-    here or waits. Read several in id order. SQLite has no such lock.
+    here or waits. SQLite has no such lock. For more than one enterprise,
+    :func:`any_being_erased` first.
     """
     if not enterprise_id:
         return AnchorState(AnchorKind.ABSENT, None, None)
@@ -216,10 +217,15 @@ async def read_anchor(enterprise_id: Optional[str], session: Any = None) -> Anch
 
 
 async def any_being_erased(session: Any, *enterprise_ids: Optional[str]) -> bool:
-    """Whether one of them is, locked in ``session`` as :func:`read_anchor` says."""
-    ids = sorted({e for e in enterprise_ids if e})
-    kinds = [(await read_anchor(e, session)).kind for e in ids]
-    return AnchorKind.ERASING in kinds
+    """Whether one of them is, read and locked as :func:`read_anchor` does in
+    ``session``: in id order, as every caller has to take them."""
+    marks = await session.execute(
+        select(EnterpriseModel.deleting_since)
+        .where(EnterpriseModel.enterprise_id.in_([e for e in enterprise_ids if e]))
+        .order_by(EnterpriseModel.enterprise_id)
+        .with_for_update(read=True)
+    )
+    return any(mark is not None for mark in marks.scalars())
 
 
 def move_is_permitted(
