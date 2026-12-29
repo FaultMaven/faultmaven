@@ -118,8 +118,7 @@ refused, gets one re-ask per structured call on the single-shot
 FUNCTION_CALLING path (#662's minimal-prompt degrade is a call of its own;
 other single-shot strategies are unchanged), or is nudged with every tool on a DA
 iteration whose next iteration is not the final one, on every provider (#1755).
-A refused reply (`CONTENT_FILTER` with no schema answer that parses and holds
-an `agent_response`, #3597) is none of
+A refused reply (`CONTENT_FILTER` with no parseable schema answer) is none of
 those: on a schema declaring `evidence_trail` or `check_readings` it is
 re-issued once per engine call, where it was refused, without those fields
 (`REFUSAL_OMITTED_FIELDS`), never served from or stored in the cache, and only

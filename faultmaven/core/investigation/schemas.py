@@ -52,9 +52,7 @@ from pydantic import (
     BeforeValidator,
     Field,
     PrivateAttr,
-    ValidationError,
     ValidationInfo,
-    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
@@ -2208,10 +2206,6 @@ class CheckReading(NullTolerantModel):
     )
 
 
-# The most JSON text a ``check_readings`` is kept at; a longer one is dropped.
-_MAX_CHECK_READINGS_CHARS = 20_000
-
-
 # Every ``InvestigationResponse_*`` names this LAST among its bases: pydantic
 # collects fields from the last base first, so ``check_readings`` is the first
 # property a provider is sent, ahead of ``agent_response`` (#3597). A model
@@ -2230,21 +2224,6 @@ class ChecksReadFirst(BaseModel):
             "and every evidence link follow from these. Null when there is neither."
         ),
     )
-
-    @field_validator("check_readings", mode="wrap")
-    @classmethod
-    def _null_when_malformed(
-        cls, v: Any, handler: ValidatorFunctionWrapHandler
-    ) -> Optional[List[CheckReading]]:
-        # Nothing reads the value, so one that parsed costs only itself. Raised,
-        # the error of a value that is no list would fail the turn: the degradation
-        # ladder cannot place an error on a top-level list.
-        try:
-            readings = handler(v)
-        except ValidationError:
-            return None
-        size = sum(len(r.model_dump_json()) for r in readings or ())
-        return readings if size <= _MAX_CHECK_READINGS_CHARS else None
 
 
 class InvestigationResponse_Diagnosis(OpenCaseResponse, ChecksReadFirst):

@@ -4,22 +4,19 @@ A model writes its structured response in the schema's order. With
 ``agent_response`` first, what a check supports was settled while the reply was
 written, or after it. ``check_readings`` is the model's working on its checks,
 sent as the first property so it is written before the reply. Nothing reads it:
-a bad value costs only itself wherever the rest of the response can be read, and
-no dump carries it.
+every parse path drops it whatever its value, and no dump carries it.
 
-What the order does to a model's answer needs a live model; these pin the order
-and that the field costs nothing.
+What the order does to a model's answer needs a live model; these pin the order,
+and that a response with the field is read as the same response without it.
 """
 
+import copy
 import json
-import sys
-import traceback
+from functools import partial
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from faultmaven.core.investigation import schemas
-from faultmaven.core.investigation.llm_error_handler import LLMErrorHandler, RetryConfig
 from faultmaven.core.investigation.milestone_engine.affordances import (
     _schema_prompt_instruction,
 )
@@ -29,11 +26,14 @@ from faultmaven.core.investigation.milestone_engine.generation import (
     STRUCTURED_OUTPUT_MAX_TOKENS_CEILING,
 )
 from faultmaven.core.investigation.milestone_engine.response_synthesis import (
+    RESPONSE_TRUNCATED_TEXT,
+    RESPONSE_WITHHELD_TEXT,
     is_agent_response_synthesized,
     state_drop_of,
 )
 from faultmaven.core.investigation.milestone_engine.structured_output import (
     _parse_schema_tool_call,
+    _parse_text_as_schema,
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
@@ -49,7 +49,6 @@ from faultmaven.infrastructure.llm.providers import StopReason
 from faultmaven.infrastructure.llm.providers.base import LLMResponse, ToolCall
 from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputCapability,
-    create_strategy_for_capability,
 )
 from faultmaven.utils.schema_converter import (
     pydantic_to_openai_tools,
@@ -58,6 +57,12 @@ from faultmaven.utils.schema_converter import (
 from faultmaven.utils.serialization import to_json_compatible
 from tests.case_builders import investigating_case
 from tests.model_content import disabled_redaction
+from tests.unit.core.investigation.test_refusal_reduced_retry_1770 import (
+    _engine,
+    _queue,
+    _reply,
+    _turn,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -115,165 +120,175 @@ def test_the_other_responses_do_not_carry_the_field(model):
     assert "check_readings" not in model.model_fields
 
 
-# --- A value costs nothing -----------------------------------------------------
+# --- A response with the field is read as the one without it -------------------
+
+STATE = json.dumps(REPLY["state_updates"])
+#: The field's value, as the JSON text a model sends.
+VALUES = {
+    "prose": json.dumps('200 {"status": "ok"}, 3 milestones'),
+    "encoded_list": json.dumps(json.dumps([READING])),
+    "response_leaked": json.dumps(
+        json.dumps([READING]) + ',"agent_response":"Leaked.","state_updates":' + STATE
+    ),
+    "parameter_tag": json.dumps('<parameter name="agent_response">Leaked.'),
+    "number": "3",
+    "bool": "true",
+    "object": '{"a": 1}',
+    "bad_list": '[1, "x", {"check": 3}]',
+    "long_digits": json.dumps("[" + "9" * 5000 + "]"),
+    "lone_surrogate": '[{"check": "bad \\ud83d"}]',
+    "nested_200": "[" * 200 + "]" * 200,
+    "large_list": json.dumps([READING] * 300),
+}
+#: The rest of the response, by how it comes out.
+WHOLE_REPLY = '"agent_response": "The reply."'
+REST = {
+    "whole": [WHOLE_REPLY, f'"state_updates": {STATE}'],
+    "no_reply": [f'"state_updates": {STATE}'],
+    "nothing": [],
+    "state_lost": [WHOLE_REPLY, '"state_updates": "{\\"milestones\\": {\\"sym"'],
+    "state_pruned": [
+        WHOLE_REPLY,
+        '"state_updates": {"evidence_need_updates": [{"state": "fulfilled"}]}',
+    ],
+    "state_recovered": [
+        WHOLE_REPLY,
+        '"state_updates": ' + json.dumps(STATE + ',"evidence_trail": null}'),
+    ],
+    "refused_by_the_schema": [WHOLE_REPLY, '"suggested_follow_ups": 7'],
+}
 
 
-def _parse(model, args, *, cut=False):
-    call = ToolCall(
+def _tool_call(model, arguments):
+    return ToolCall(
         id="c1",
         type="function",
-        function={"name": model.__name__, "arguments": json.dumps(args)},
+        function={"name": model.__name__, "arguments": arguments},
     )
-    return _parse_schema_tool_call(call, model, cut=cut)
 
 
-def _nested(levels) -> list:
-    return json.loads("[" * levels + "]" * levels)
+async def _by_tool_call(model, body, cut):
+    return _parse_schema_tool_call(_tool_call(model, body), model, cut=cut)
 
 
-@pytest.mark.parametrize("model", INVESTIGATING)
+async def _by_text(model, body, cut):
+    return _parse_text_as_schema(f"Here:\n```json\n{body}\n```\n", model, cut=cut)
+
+
+async def _by_single_shot(model, body, cut):
+    reply = _reply(stop=StopReason.MAX_TOKENS if cut else StopReason.TOOL_CALLS)
+    reply.tool_calls = [_tool_call(model, body)]
+    engine = _engine()
+    engine.deps.llm_provider.route = AsyncMock(return_value=reply)
+    return await engine.generator._generate_structured_output_inner(
+        prompt="why 401?", schema_model=model, redaction_ctx=disabled_redaction()
+    )
+
+
+async def _outcome(parse, model, members, cut):
+    try:
+        parsed = await parse(model, "{" + ", ".join(members) + "}", cut)
+    except Exception as exc:
+        return type(exc)
+    return (
+        parsed.model_dump(),
+        state_drop_of(parsed),
+        is_agent_response_synthesized(parsed),
+    )
+
+
+@pytest.fixture
+def schemas_built_once(monkeypatch):
+    """Every parse builds its model's JSON schema; hundreds of parses share one."""
+    for model in (InvestigationResponse_Diagnosis, InquiryResponse):
+        build = partial(copy.deepcopy, model.model_json_schema())
+        monkeypatch.setattr(model, "model_json_schema", lambda *_, _b=build, **__: _b())
+
+
+@pytest.mark.usefixtures("schemas_built_once")
+@pytest.mark.parametrize("parse", [_by_tool_call, _by_text, _by_single_shot])
+@pytest.mark.parametrize("value", VALUES)
+async def test_a_response_with_the_field_reads_as_the_one_without_it(value, parse):
+    field = f'"check_readings": {VALUES[value]}'
+    for model in (InvestigationResponse_Diagnosis, InquiryResponse):
+        for name, rest in REST.items():
+            for cut in (False, True):
+                without = await _outcome(parse, model, rest, cut)
+                for members in ([field, *rest], [*rest, field]):
+                    where = f"{model.__name__}, {name}, cut={cut}"
+                    assert await _outcome(parse, model, members, cut) == without, where
+
+
+@pytest.mark.parametrize("parse", [_by_tool_call, _by_text, _by_single_shot])
+async def test_the_rests_compared_come_out_in_different_ways(parse):
+    """Positive control for the comparison above."""
+    model = InvestigationResponse_Diagnosis
+    got = {n: await _outcome(parse, model, rest, False) for n, rest in REST.items()}
+
+    assert got["whole"][0]["agent_response"] == "The reply."
+    assert got["whole"][0]["state_updates"]["milestones"]["symptom_verified"] is True
+    assert got["state_recovered"][0] == got["whole"][0]
+    assert got["state_lost"][1] is StateDrop.WHOLE
+    assert got["state_pruned"][1] is StateDrop.PARTIAL
+    assert isinstance(got["refused_by_the_schema"], type)
+
+
+# --- A response stopped before its reply ---------------------------------------
+
+
+@pytest.mark.parametrize("tools", [True, False], ids=["tool_loop", "single_shot"])
 @pytest.mark.parametrize(
-    "value",
+    "stop, text, drop",
     [
-        pytest.param(None, id="null"),
-        pytest.param(5, id="number"),
-        pytest.param("The 401 is expected.", id="prose"),
-        pytest.param(READING, id="object"),
-        pytest.param([READING, 5], id="entry_not_an_object"),
-        pytest.param([READING, {"check": "ping"}], id="entry_missing_texts"),
-        pytest.param([{**READING, "shows": ["x"]}], id="entry_wrong_type"),
-        pytest.param(
-            [{**READING, "result": "x" * schemas._MAX_CHECK_READINGS_CHARS}],
-            id="oversized",
-        ),
-        # What the body's own JSON parse would refuse, on any field.
-        pytest.param([{**READING, "result": "bad \ud83d"}], id="lone_surrogate"),
-        pytest.param(_nested(250), id="nested_past_the_validator"),
-        pytest.param(_nested(600), id="nested_past_a_recursive_walk"),
+        (StopReason.CONTENT_FILTER, RESPONSE_WITHHELD_TEXT, None),
+        (StopReason.MAX_TOKENS, RESPONSE_TRUNCATED_TEXT, StateDrop.WHOLE),
     ],
+    ids=["refused", "cut"],
 )
-def test_a_bad_value_is_read_as_null_and_costs_nothing(model, value):
-    without = _parse(model, REPLY)
-    parsed = _parse(model, {"check_readings": value, **REPLY})
-
-    assert without.check_readings is None and parsed.check_readings is None
-    assert parsed.model_dump() == without.model_dump()
-    assert parsed.agent_response == REPLY["agent_response"]
-    assert parsed.state_updates.milestones.symptom_verified is True
-    assert state_drop_of(parsed) is None
-
-
-def test_nesting_fails_the_response_only_where_the_body_does_not_parse():
-    """Around the limit: the reply, or the error of ``json.loads`` on the body."""
-    replies = 0
-    limit = sys.getrecursionlimit()
-    for levels in range(limit - 90, limit):
-        body = {"check_readings": "@", **REPLY}
-        text = json.dumps(body).replace('"@"', "[" * levels + "]" * levels)
-        call = ToolCall(
-            id="c1",
-            type="function",
-            function={"name": "InvestigationResponse_Diagnosis", "arguments": text},
-        )
-        try:
-            parsed = _parse_schema_tool_call(call, InvestigationResponse_Diagnosis)
-        except RecursionError as exc:
-            frames = [f.name for f in traceback.extract_tb(exc.__traceback__)]
-            assert "loads" in frames, f"{levels} levels: {frames}"
+async def test_the_readings_alone_end_as_an_empty_answer_does(stop, text, drop, tools):
+    """Through ``generate_structured_output``: tool input that holds only the
+    readings is named by its stop reason, as ``{}`` is, for as many sends."""
+    for args in ({}, {"check_readings": [READING]}):
+        model = InvestigationResponse_Diagnosis
+        reply = _reply(stop=stop)
+        reply.tool_calls = [_tool_call(model, json.dumps(args))]
+        engine = _engine()
+        send, sent = _queue([reply] * 9)
+        if tools:
+            engine.deps.da_target()[0]._generate = send
         else:
-            replies += parsed.agent_response == REPLY["agent_response"]
-    assert replies > 0
+            engine.deps.llm_provider.route = send
+
+        result = await _turn(engine, model, tools=tools)
+
+        assert result.agent_response == text and is_agent_response_synthesized(result)
+        assert state_drop_of(result) is drop
+        # The tool loop raises the cap of a cut call once, before it is parsed.
+        caps = [STRUCTURED_OUTPUT_MAX_TOKENS]
+        if tools and stop is StopReason.MAX_TOKENS:
+            caps.append(STRUCTURED_OUTPUT_MAX_TOKENS_CEILING)
+        assert [call["max_tokens"] for call in sent] == caps
 
 
-# --- The response's other fields leaked into it --------------------------------
-
-LIST = json.dumps([READING])
-MEMBERS = json.dumps(REPLY)[1:-1]
-TAG = '<parameter name="{}">'
-XML_REPLY = "</check_readings>\n" + TAG.format("agent_response") + "Leaked."
-XML_STATE = TAG.format("state_updates") + json.dumps(REPLY["state_updates"])
+# --- No dump carries it --------------------------------------------------------
 
 
-@pytest.mark.parametrize("model", INVESTIGATING)
-@pytest.mark.parametrize("end", ["", "}"], ids=["brace_outside", "brace_inside"])
-@pytest.mark.parametrize("first", [LIST, "null", '{"a": 1}'])
-def test_fields_leaked_as_json_members_are_given_back(model, end, first):
-    parsed = _parse(model, {"check_readings": f"{first},{MEMBERS}{end}"})
-
-    assert parsed.model_dump() == _parse(model, REPLY).model_dump()
-    assert parsed.check_readings is None and state_drop_of(parsed) is None
-
-
-@pytest.mark.parametrize("closer", ["", "</parameter>"])
-def test_a_reply_leaked_as_one_parameter_is_given_back(closer):
-    args = {"check_readings": LIST + XML_REPLY + closer}
-    alone = _parse(InvestigationResponse_Diagnosis, args)
-    args["state_updates"] = REPLY["state_updates"]
-    beside = _parse(InvestigationResponse_Diagnosis, args)
-
-    assert alone.agent_response == beside.agent_response == "Leaked."
-    assert beside.state_updates.milestones.symptom_verified is True
-
-
-def test_state_leaked_as_one_parameter_is_given_back():
-    args = {"check_readings": LIST + "</check_readings>" + XML_STATE}
-    parsed = _parse(
-        InvestigationResponse_Diagnosis, {"agent_response": "Kept.", **args}
+def _with_readings():
+    """A response that holds the field, built directly: a parse drops it."""
+    reply = InvestigationResponse_Diagnosis.model_validate(
+        {"check_readings": [READING], **REPLY}
     )
-
-    assert parsed.agent_response == "Kept." and state_drop_of(parsed) is None
-    assert parsed.state_updates.milestones.symptom_verified is True
-
-
-def test_a_leaked_field_never_replaces_one_already_there():
-    leaked = {"agent_response": "Leaked.", "milestones": {"symptom_verified": False}}
-    text = LIST + "," + json.dumps(leaked)[1:]
-    parsed = _parse(InvestigationResponse_Diagnosis, {"check_readings": text, **REPLY})
-
-    assert parsed.agent_response == REPLY["agent_response"]
-    assert parsed.state_updates.milestones.symptom_verified is True
+    assert reply.check_readings[0].model_dump() == READING
+    return reply
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        pytest.param(LIST + XML_REPLY + "</parameter>" + XML_STATE, id="two_params"),
-        pytest.param(LIST[:-1] + "," + MEMBERS, id="list_not_closed"),
-        pytest.param(LIST + "," + MEMBERS + "}}", id="members_do_not_parse"),
-    ],
-)
-def test_state_lost_in_the_field_is_marked(text):
-    parsed = _parse(InvestigationResponse_Diagnosis, {"check_readings": text})
+def test_no_dump_of_a_response_carries_it():
+    reply = _with_readings()
 
-    assert parsed.agent_response == ""  # named by the engine, one frame up
-    assert state_drop_of(parsed) is StateDrop.WHOLE
-
-
-@pytest.mark.parametrize("text", ["The milestones hold.", LIST[:-1], LIST])
-def test_a_string_with_nothing_leaked_marks_no_loss(text):
-    args = {"check_readings": text, "agent_response": "Kept."}
-    parsed = _parse(InvestigationResponse_Diagnosis, args)
-
-    assert parsed.agent_response == "Kept." and state_drop_of(parsed) is None
-
-
-def test_a_leak_in_a_cut_response_is_not_recovered():
-    """The cut can have taken the end of the last value."""
-    text = LIST + ',"agent_response": "The 401 is exp"'
-    parsed = _parse(InvestigationResponse_Diagnosis, {"check_readings": text}, cut=True)
-
-    assert parsed.agent_response == "" and state_drop_of(parsed) is StateDrop.WHOLE
-
-
-@pytest.mark.parametrize("value", [[READING], json.dumps([READING])])
-def test_a_good_value_is_read_and_no_dump_carries_it(value):
-    parsed = _parse(InvestigationResponse_Diagnosis, {"check_readings": value, **REPLY})
-
-    assert [r.model_dump() for r in parsed.check_readings] == [READING]
     for dump in (
-        parsed.model_dump_json(),
-        json.dumps(parsed.model_dump(mode="json")),
-        json.dumps(to_json_compatible(parsed)),
+        reply.model_dump_json(),
+        json.dumps(reply.model_dump(mode="json")),
+        json.dumps(to_json_compatible(reply)),
     ):
         assert REPLY["agent_response"] in dump
         assert MARK not in dump and "check_readings" not in dump
@@ -281,10 +296,7 @@ def test_a_good_value_is_read_and_no_dump_carries_it(value):
 
 async def test_a_turn_stores_and_returns_none_of_it():
     """Through ``process_turn``, with only the model call replaced."""
-    reply = _parse(
-        InvestigationResponse_Diagnosis, {"check_readings": [READING], **REPLY}
-    )
-    assert reply.check_readings  # the turn is given it
+    reply = _with_readings()
     repo = MagicMock()
     repo.save = AsyncMock(side_effect=lambda case, **_: case)
     engine = MilestoneEngine(MagicMock(), repo, investigation_tools=MagicMock())
@@ -322,16 +334,7 @@ CUT_BEFORE_THE_REPLY = {
 async def test_a_cut_inside_the_field_gets_a_bigger_cap(cut, fence):
     """Through the real single-shot generation: the cut body is not read as an
     answer, and the call is made again with a raised cap, past the cache."""
-    capability = StructuredOutputCapability.BEST_EFFORT
-    engine = MilestoneEngine(AsyncMock(), MagicMock(), investigation_tools=None)
-    engine.deps.llm_error_handler = LLMErrorHandler(
-        RetryConfig(max_retries=3, base_delay_seconds=0.0, max_delay_seconds=0.0)
-    )
-    engine.deps.llm_provider.get_structured_output_strategy = MagicMock(
-        side_effect=lambda schema, model=None: create_strategy_for_capability(
-            capability, schema
-        )
-    )
+    engine = _engine(StructuredOutputCapability.BEST_EFFORT)
     sent = []
 
     async def _route(**kwargs):
@@ -359,17 +362,3 @@ async def test_a_cut_inside_the_field_gets_a_bigger_cap(cut, fence):
         (STRUCTURED_OUTPUT_MAX_TOKENS, False),
         (STRUCTURED_OUTPUT_MAX_TOKENS_CEILING, True),
     ]
-
-
-def test_partial_tool_input_cut_inside_the_field_is_a_lost_reply():
-    """Tool input a provider built can be partial and still parse: a cut before
-    the reply leaves nothing, or the readings alone, and both read the same."""
-    parses = [
-        _parse(InvestigationResponse_Diagnosis, args, cut=True)
-        for args in ({}, {"check_readings": [READING, {"check": "pi"}]})
-    ]
-    for parsed in parses:
-        assert parsed.agent_response == ""  # named by the engine, one frame up
-        assert not is_agent_response_synthesized(parsed)
-        assert state_drop_of(parsed) is StateDrop.WHOLE
-    assert parses[0].model_dump() == parses[1].model_dump()
