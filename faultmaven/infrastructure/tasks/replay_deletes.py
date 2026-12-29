@@ -4,9 +4,11 @@
 Two rules decide how a failure ends:
 
 1. An answer about one object is that subject's; anything else is the store's. A
-   record that is missing, damaged (read twice) or unparsable leaves only its own
-   document unread. Any other answer, none, one that is too slow, or a write that is
-   not confirmed means that the record store cannot be used, and the pass ends.
+   record that is missing, damaged or unparsable leaves only its own document
+   unread. Any other answer, none, one that is too slow or breaks off, or a write
+   that is not confirmed means that the record store cannot be used, and the pass
+   ends. A body that is damaged or breaks off is read once more, and that read
+   decides.
 2. "Closed" and "in use" cover all that a record names, not only the row. A start
    passes a document only when no draft its records name can still be used, and a
    recorded draft that an unmarked document names stays, with its conversion.

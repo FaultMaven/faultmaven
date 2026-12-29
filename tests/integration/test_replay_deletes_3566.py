@@ -250,10 +250,26 @@ async def test_a_recorded_draft_that_a_live_document_names_stays(order):  # noqa
 
     assert await order.left() == (1, 1, 1, 1, 1) and not await order.marked()
     assert await order.draft_now() == ("verified", True, True)
+    # The case's key stays too, when the kept draft is all that a record names.
+    await completed(order, "doc_2", drafts=[order.draft_id])
+    assert await replay(order, BeforeStart()) == Replay(replayed=2)
+    assert await order.draft_now() == ("verified", True, True)
     # Marked, it names no document in use: its text goes with the record's.
     await order.mark(order.id)
-    assert await replay(order, BeforeStart()) == Replay(replayed=1)
+    assert await replay(order, BeforeStart()) == Replay(replayed=2)
     assert await order.left() == (1, 1, 0, 0, 0)
+
+
+async def test_a_recorded_draft_that_a_marked_document_names_goes(order):  # noqa: F811
+    """Its conversion stays, for a draft that no record names."""
+    live = await order.draft(order.job)
+    await completed(order, "doc_1", drafts=[order.draft_id])
+    await order.mark(order.id)
+
+    assert await replay(order, BeforeStart()) == Replay(replayed=1)
+
+    assert await drafts_left(order) == {live}
+    assert await order.left() == (1, 1, 1, 1, 1)
 
 
 @pytest.mark.parametrize("own_first", [True, False])

@@ -342,10 +342,11 @@ is served.
 Two rules decide how a failure ends:
 
 1. **An answer about one object is that subject's; anything else is the store's.** A
-   record that is missing, damaged (read twice) or cannot be parsed leaves only its
-   own document unread. Any other answer from the records' store, none, one that is
-   too slow, or a record it does not confirm means that the store cannot be used, and
-   the pass ends.
+   record that is missing, damaged or cannot be parsed leaves only its own document
+   unread. Any other answer from the records' store, none, one that is too slow or
+   breaks off, or a record it does not confirm means that the store cannot be used,
+   and the pass ends. A record that arrives damaged or breaks off is read once more,
+   and that read decides.
 2. **"Closed" and "in use" cover all that a record names, not only the row.** A case is
    closed when its row is marked or gone. A document is closed when that holds and no
    draft its records name can still be listed or published. A draft that names another

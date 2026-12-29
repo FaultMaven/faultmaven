@@ -372,11 +372,39 @@ async def test_an_answer_about_one_record_marks_its_own_document(bucket, three, 
     assert listed["cut"].unread and not listed["whole"].unread
     assert listed["cut"].ids == listed["whole"].ids == {"drafts": {"d1"}}
 
-    # Damaged on the way, once.
-    if answer("")[0] == 200:
-        once = iter([answer])
-        bucket.read = lambda key, body: next(once, lambda b: (200, b, None))(body)
-        assert not any(c.unread for c in await three.list_completed())
+
+@_REQUIRES_BOTO3
+@pytest.mark.parametrize(
+    "first, second, end",
+    [
+        ("damaged", "whole", "read"),
+        ("short", "whole", "read"),
+        ("short", "short", "raised"),
+        ("damaged", "short", "raised"),
+        ("short", "damaged", "unread"),
+    ],
+)
+async def test_a_body_that_does_not_arrive_whole_is_read_again_once(
+    bucket, three, first, second, end
+):
+    """``short``: the connection breaks in the middle. The second read decides."""
+    reads = []
+
+    def read(key, body):
+        if "/cut/a1" not in key:
+            return 200, body, None
+        reads.append(key)
+        ways = {"damaged": (body[:20], None), "short": (body[:20], len(body))}
+        return 200, *ways.get((first, second)[len(reads) - 1], (body, None))
+
+    bucket.read = read
+    if end == "raised":
+        with pytest.raises(Exception, match="IncompleteRead"):
+            await three.list_completed()
+    else:
+        listed = {c.subject.id: c for c in await three.list_completed()}
+        assert listed["cut"].unread == (end == "unread")
+    assert len(reads) == 2
 
 
 @_REQUIRES_BOTO3
@@ -393,15 +421,21 @@ async def test_a_record_that_is_no_record_marks_its_own_document(bucket, three):
     [
         *((status, "", None) for status in (401, 403, 404, 500, 503)),
         (404, _NO_BUCKET, None),
-        (200, "{", 400),
     ],
     ids=str,
 )
 async def test_any_other_answer_to_a_read_is_the_stores(bucket, three, answer):
-    """The last one is a connection that breaks in the middle of a body."""
-    bucket.read = lambda key, body: (answer if "/cut/a1" in key else (200, body, None))
+    """At once: only the client's own second try, after a 5xx."""
+    reads = []
+
+    def read(key, body):
+        reads.append("/cut/a1" in key)
+        return answer if reads[-1] else (200, body, None)
+
+    bucket.read = read
     with pytest.raises(Exception):  # noqa: B017 - the client's own
         await three.list_completed()
+    assert sum(reads) == (2 if answer[0] >= 500 else 1)
 
 
 async def test_a_write_the_store_did_not_confirm_raises(store):

@@ -15,7 +15,11 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple, get_args
 
 import boto3
 from botocore.config import Config
-from botocore.exceptions import ClientError, FlexibleChecksumError
+from botocore.exceptions import (
+    ClientError,
+    FlexibleChecksumError,
+    ResponseStreamingError,
+)
 
 from faultmaven.config.settings import DeletionRecordsSettings
 from faultmaven.infrastructure.deletion_records import base
@@ -100,16 +104,20 @@ class ObjectStoreDeletionRecords(base.IDeletionRecords):
 
     def _body(self, key: str) -> Optional[bytes]:
         """One record, or ``None`` when the store says that it has no such object, or
-        sends it damaged twice. Any other failure is the store's, a connection that
-        breaks in the middle of a body too, and is raised."""
-        for _ in range(2):
+        sends it damaged. Any other failure is the store's, and is raised. A body
+        that is damaged or breaks off is read once more, and that read decides."""
+        for last in (False, True):
             try:
                 answer = self._reader.get_object(Bucket=self._bucket, Key=key)
-                return answer["Body"].read()
             except self._reader.exceptions.NoSuchKey:
                 return None
+            try:
+                return answer["Body"].read()
             except FlexibleChecksumError:
                 continue
+            except ResponseStreamingError:
+                if last:
+                    raise
         return None
 
     def _listed(self) -> Iterator[Tuple[str, base.Subject, str]]:
