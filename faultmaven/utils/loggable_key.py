@@ -11,8 +11,9 @@ _MINTED = re.compile(
     f"({_ID}/{_ID}/[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}/[0-9a-f]{{12}})_([^/]+)"
 )
 _ID_PREFIX = re.compile(f"{_ID}/(?:{_ID}/)?")
-# An evidence or file id as our code mints it, or a slot of this response.
-_REF = re.compile("(?:ev|file)_[0-9a-f]{12}|new_index_[0-9]{1,3}")
+# An evidence or file id as our code mints it, a slot of this response, or the
+# engine's value for a refused row's slot (``REFUSED_EVIDENCE_SLOT``).
+_REF = re.compile("(?:ev|file)_[0-9a-f]{12}|new_index_[0-9]{1,3}|ev_refused")
 _MEDIA_TYPE = re.compile("[A-Za-z0-9.+-]+/[A-Za-z0-9.+*-]+")
 
 
@@ -29,8 +30,8 @@ def loggable_key(key: Optional[str]) -> str:
 
 
 def loggable_ref(ref: object) -> str:
-    """An evidence or file reference the model passed: an id or a slot as it is,
-    any other text by its length."""
+    """An evidence or file reference from the model or a client: an id or a slot
+    as it is, any other text by its length."""
     text = str(ref)
     if _REF.fullmatch(text):
         return text

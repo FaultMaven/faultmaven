@@ -60,6 +60,7 @@ from faultmaven.modules.case.domain.models.evidence import (
     EvidenceSourceType,
     UploadedFile,
 )
+from faultmaven.utils.loggable_key import loggable_ref
 
 logger = logging.getLogger(__name__)
 
@@ -426,8 +427,8 @@ async def _handle_file_reclassification(
         )
 
     logger.info(
-        f"Processing file reclassification: {file_id} → {data_type.value} "
-        f"for case {case.case_id}"
+        f"Processing file reclassification: {loggable_ref(file_id)} → "
+        f"{data_type.value} for case {case.case_id}"
     )
 
     file_index = next(

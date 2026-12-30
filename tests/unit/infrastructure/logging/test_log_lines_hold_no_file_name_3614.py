@@ -23,6 +23,9 @@ from faultmaven.core.investigation.milestone_engine import (
     milestone_inference,
     response_application,
 )
+from faultmaven.core.investigation.milestone_engine.turn_records import (
+    REFUSED_EVIDENCE_SLOT,
+)
 from faultmaven.core.investigation.schemas import (
     Attachment,
     EvidenceQualityIssue,
@@ -36,7 +39,10 @@ from faultmaven.infrastructure.logging.config import (
 from faultmaven.infrastructure.storage import s3
 from faultmaven.infrastructure.storage.filesystem import FilesystemStorageBackend
 from faultmaven.models.api import SourceMetadata
-from faultmaven.modules.agent.domain.services.investigation_service import attachments
+from faultmaven.modules.agent.domain.services.investigation_service import (
+    attachments,
+    reclassification,
+)
 from faultmaven.modules.agent.jobs.storage_cleanup import cleanup_orphaned_files
 from faultmaven.modules.agent.tools.deep_analysis_tool import DeepAnalysisTool
 from faultmaven.modules.agent.tools.reclassify_evidence_tool import (
@@ -137,7 +143,10 @@ def test_any_other_key_is_named_by_its_length(key):
     assert loggable_key("ent_1/") == "ent_1/"
 
 
-@pytest.mark.parametrize("ref", ["ev_0123456789ab", "file_0123456789ab", "new_index_2"])
+@pytest.mark.parametrize(
+    "ref",
+    ["ev_0123456789ab", "file_0123456789ab", "new_index_2", REFUSED_EVIDENCE_SLOT],
+)
 def test_a_reference_is_named_only_in_a_form_we_mint(ref):
     assert loggable_ref(ref) == ref
     for other in (f"{ref}\n", f"{ref} {NAME}", f"[{ref}]", ref.upper(), NAME, "", None):
@@ -373,9 +382,10 @@ async def test_a_file_name_in_a_response_as_a_reference(lines):
     need = SimpleNamespace(
         need_id="eneed_0123456789ab",
         motivating_hypothesis_ids=[],
-        fulfilling_evidence_ids=[NAME],
+        fulfilling_evidence_ids=[NAME, "new_index_0"],
     )
-    evidence_need_updates._apply_evidence_need_updates(case, [need], {}, 5)
+    slots = {"evidence_slots": [REFUSED_EVIDENCE_SLOT]}
+    evidence_need_updates._apply_evidence_need_updates(case, [need], slots, 5)
     assert response_application._journal_evidence_id(case, NAME, {}) is None
     assert not milestone_inference._source_file_resolves(case, NAME)
     trail = SimpleNamespace(evidence_analyzed=[f"turn_{NAME}"])
@@ -390,12 +400,28 @@ async def test_a_file_name_in_a_response_as_a_reference(lines):
     lines(
         f"Cannot resolve reference '{UNKNOWN}' to evidence ID '{UNKNOWN}'",
         f"dangling evidence ID(s) on evidence_need_update for case {case.case_id}: "
-        f"['{UNKNOWN}']",
+        f"['{UNKNOWN}', 'ev_refused']",
         f"without its evidence reference '{UNKNOWN}'",
         f"Evidence source_file_id {UNKNOWN} does not resolve",
         "Invalid turn reference format: <unrecognized reference",
         f"Evidence quality issue detected: {UNKNOWN} - corrupted",
     )
+
+
+async def test_a_file_name_in_a_clients_reclassification(lines):
+    case = inquiry_case(case_id="case_aabb11223344", enterprise_id="ent_1")
+    with pytest.raises(NotFoundError) as refused:
+        await reclassification._handle_file_reclassification(
+            MagicMock(),
+            MagicMock(),
+            case=case,
+            file_id=NAME,
+            data_type_value="logs_and_errors",
+            user_id="u1",
+        )
+    assert refused.value.resource_id == NAME
+    assert str(refused.value) == str(NotFoundError("UploadedFile", NAME))
+    lines(f"Processing file reclassification: {UNKNOWN} → logs_and_errors")
 
 
 async def test_preprocessing(lines):
