@@ -10,7 +10,9 @@ import re
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
     EMPTY_CONTENT_RESPONSE,
+    UNPARSED_KIND_META_KEY,
     UNPARSED_META_KEY,
+    UnparsedKind,
     has_content,
 )
 
@@ -67,7 +69,8 @@ class ProfilingDataExtractor:
         if metadata.get("top_function") is not None:
             file_meta["top_function"] = metadata["top_function"]
         if metadata.get(UNPARSED_META_KEY):
-            file_meta[UNPARSED_META_KEY] = metadata[UNPARSED_META_KEY]
+            for key in (UNPARSED_META_KEY, UNPARSED_KIND_META_KEY):
+                file_meta[key] = metadata[key]
         return ExtractResult(file_extract=result, file_meta=file_meta)
 
     def _detect_format(self, content: str) -> str:
@@ -579,5 +582,6 @@ class ProfilingDataExtractor:
         return "\n".join(summary), {
             UNPARSED_META_KEY: (
                 "not a profile format read here (cProfile, flame graph, perf)"
-            )
+            ),
+            UNPARSED_KIND_META_KEY: UnparsedKind.UNKNOWN_PROFILE_FORMAT,
         }

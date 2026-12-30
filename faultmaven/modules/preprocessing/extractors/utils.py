@@ -21,6 +21,7 @@ import re
 import time
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta, timezone
+from enum import StrEnum
 from typing import TYPE_CHECKING, Optional
 
 from faultmaven.core.investigation.coverage_trust import (
@@ -233,6 +234,27 @@ def truncate_output(text: str, max_chars: int = MAX_STRUCTURAL_INDEX_CHARS) -> s
 #: parse the shape it was given (#2791). The dispatch then keeps the content
 #: (``unparsed_preview``) in place of whatever fragment the extractor made.
 UNPARSED_META_KEY = "unparsed"
+
+#: The ``file_meta`` key set beside it, to the reason's ``UnparsedKind``. The
+#: reason is the model's and can quote the upload; the kind is the log's (#3624),
+#: and ``_keep_unparsed_content`` takes it out of what is stored.
+UNPARSED_KIND_META_KEY = "unparsed_kind"
+
+
+class UnparsedKind(StrEnum):
+    """Why an extractor did not parse a shape: one fixed literal per reason."""
+
+    TOO_COSTLY = "too_costly"
+    MAPPING_KEY_REPEATS = "mapping_key_repeats"
+    FEW_KEY_VALUE_LINES = "few_key_value_lines"
+    KEY_VALUE_REPEATS = "key_value_repeats"
+    UNKNOWN_COMMAND = "unknown_command"
+    UNKNOWN_METRICS_FORMAT = "unknown_metrics_format"
+    UNIFIED_DIFF = "unified_diff"
+    NO_CODE_STRUCTURE = "no_code_structure"
+    NOT_JSON_TRACE = "not_json_trace"
+    NO_TRACE_SPANS = "no_trace_spans"
+    UNKNOWN_PROFILE_FORMAT = "unknown_profile_format"
 
 
 def unparsed_preview(content: str, reason: str, *, redacted: bool = False) -> str:

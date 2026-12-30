@@ -63,8 +63,10 @@ from faultmaven.modules.preprocessing.extractors.sanity_check import (
 from faultmaven.modules.preprocessing.extractors.utils import (
     MAX_STORED_EXTRACT_CHARS,
     MAX_STRUCTURAL_INDEX_CHARS,
+    UNPARSED_KIND_META_KEY,
     UNPARSED_META_KEY,
     WITHHELD,
+    UnparsedKind,
     a_line_dates_the_content,
     cut_to_budget,
     extract_time_range_ts,
@@ -492,16 +494,21 @@ def _keep_unparsed_content(
     puts ``unparsed_preview`` in place of its ``file_extract``. The
     rest of the result (``search_map``, ``file_meta`` with the reason) stays,
     so the model reads why the content arrives as uploaded. Under ``redact``
-    its secrets, the reason's included, read ``[REDACTED]`` (#3179)."""
+    its secrets, the reason's included, read ``[REDACTED]`` (#3179).
+
+    The reason can quote the upload, so the log line names its kind, which is
+    not stored (#3624)."""
     result = answer.result
-    reason = result.file_meta[UNPARSED_META_KEY]
+    meta = dict(result.file_meta)
+    kind = meta.pop(UNPARSED_KIND_META_KEY, None)
+    reason = meta[UNPARSED_META_KEY]
     if redact:  # a repeated key's reason quotes the key
         reason = kept_upload(reason, MAX_STORED_EXTRACT_CHARS, redact=True)[0]
     logger.info(
         "Tier 1 %s could not parse %d chars (%s): keeping the content",
         extractor,
         len(content),
-        reason,
+        kind if kind in tuple(UnparsedKind) else "other",
     )
     PREPROCESSING_UNPARSED_SHAPE_TOTAL.labels(
         extractor=extractor_label(extractor)
@@ -512,7 +519,7 @@ def _keep_unparsed_content(
         MAX_STORED_EXTRACT_CHARS,
         redact=redact,
     )
-    meta = {**result.file_meta, UNPARSED_META_KEY: reason}
+    meta[UNPARSED_META_KEY] = reason
     kept = dataclasses.replace(result, file_extract=preview, file_meta=meta)
     payload = kept.to_json()
     index_bytes = len(payload.encode("utf-8")) + (answer.cut_bytes or 0)

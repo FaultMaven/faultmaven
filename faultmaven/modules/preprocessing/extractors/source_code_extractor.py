@@ -15,7 +15,9 @@ from typing import Any
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
     EMPTY_CONTENT_RESPONSE,
+    UNPARSED_KIND_META_KEY,
     UNPARSED_META_KEY,
+    UnparsedKind,
     has_content,
     truncate_output,
 )
@@ -173,6 +175,7 @@ class SourceCodeExtractor:
                         "a unified diff; the source parsers here read code, "
                         "not patches"
                     ),
+                    UNPARSED_KIND_META_KEY: UnparsedKind.UNIFIED_DIFF,
                     "files_changed": len(files),
                     "files": ", ".join(files[:10]),
                     "lines": total_lines,
@@ -216,6 +219,7 @@ class SourceCodeExtractor:
             file_meta[UNPARSED_META_KEY] = (
                 f"no class or function found (language: {language})"
             )
+            file_meta[UNPARSED_KIND_META_KEY] = UnparsedKind.NO_CODE_STRUCTURE
         return ExtractResult(file_extract=result, file_meta=file_meta)
 
     def _parse_python_ast(self, content: str) -> str | None:
