@@ -6,7 +6,8 @@ and every other job ``(principal, None)``. ``FairSlots`` applies ``main``'s
 rule to the account, per pool, and its requesters take turns among that
 account's own waiters: fewest held, then least recently granted since the
 account was idle, then earliest, a grant taking the account's earliest place.
-Each of the four ``FairSlots`` users acquires and releases one key.
+Each of the five ``FairSlots`` users acquires and releases one key. Under
+``multi`` the enterprise is the account: ``test_enterprise_admission``.
 """
 
 from __future__ import annotations
@@ -318,6 +319,17 @@ async def _token_count():
     assert await embedding_guard.count_index_tokens(["a"], principal=ACCOUNT) is None
 
 
+async def _search():
+    from faultmaven.modules.agent.tools.search_file_tool import SearchFileTool
+
+    tool = SearchFileTool.__new__(SearchFileTool)
+    tool.context_lines = 0
+    answer = await tool._regex_in_worker(
+        "one line", "one", "excerpts", 5, SimpleNamespace(user_id=ACCOUNT)
+    )
+    assert not answer.success
+
+
 #: Tier 1 and the gate are reached under a binding (a turn's attachment or
 #: reclassification, a Slack turn's runbook conversion). No declared route
 #: reaches preparation or the token counts: their cases pin the key rule only.
@@ -326,6 +338,7 @@ SITES = {
     "preparation": _preparation,
     "gate": lambda mp, tmp: _gate(),
     "token_count": lambda mp, tmp: _token_count(),
+    "search": lambda mp, tmp: _search(),
 }
 
 

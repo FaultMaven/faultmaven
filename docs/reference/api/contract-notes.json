@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.8.0",
+  "contractVersion": "19.8.1",
   "entries": [
+    {
+      "body": "Worker slots there are shared between enterprises first, then between the people of\neach. Someone a Slack service account names takes turns like any colleague. The\nheader still grants nothing, and a single-tenant deployment is unchanged.\n\nPATCH because no route, field or status changes.",
+      "level": "PATCH",
+      "title": "In a multi-tenant deployment, `X-FaultMaven-Requester` orders its person's jobs among everyone in the enterprise, not only among the Slack service account's.",
+      "version": "19.8.1"
+    },
     {
       "body": "Every client an account is signed in on shares its allowance. Per minute and per\nhour:\n* 10 and 60 for costly work: turns, titles, document conversion, creating, editing\n  and publishing runbooks, and semantic search. 60 and 600 for the service account\n  of a Slack workspace.\n* 60 and 600 for other writes. 300 and 3,000 for that service account.\n* 120 and 1,200 for reads.\nSemantic searches by callers who are not signed in share 10 and 60 per address.\nA refusal is the same 429 with `Retry-After` as before. `X-RateLimit-Policy` names\nthe limit, with new names: `per_account_costly`, `per_account_costly_slack`,\n`per_account_write`, `per_account_write_slack`, `per_account_read`,\n`per_address_costly`, and each with `_hourly`. The overall limit per address,\n`global`, is unchanged.\n\nA turn sent with an `Idempotency-Key` counts as a write each time it is sent, and\nas costly work only when it runs. Asking again about a turn that is running or\ncommitted is a write. A turn that failed and runs again is costly again.\n\nMINOR because no route, field or status changes, and every client already handles\nthis 429.",
       "level": "MINOR",

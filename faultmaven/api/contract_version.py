@@ -151,6 +151,20 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.8.1",
+        level="PATCH",
+        title=(
+            "In a multi-tenant deployment, `X-FaultMaven-Requester` orders its "
+            "person's jobs among everyone in the enterprise, not only among the "
+            "Slack service account's."
+        ),
+        body=r"""Worker slots there are shared between enterprises first, then between the people of
+each. Someone a Slack service account names takes turns like any colleague. The
+header still grants nothing, and a single-tenant deployment is unchanged.
+
+PATCH because no route, field or status changes.""",
+    ),
+    ContractChange(
         version="19.8.0",
         level="MINOR",
         title=(

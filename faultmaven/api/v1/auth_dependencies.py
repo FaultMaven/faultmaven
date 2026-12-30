@@ -377,7 +377,8 @@ async def admission_requester(
             description=(
                 "Optional. An opaque id of the person a Slack service account "
                 "asks for, 16-64 of `A-Za-z0-9_-`. It orders worker admission "
-                "within the account only and grants nothing; from any other "
+                "among the people who share the account's slots and grants "
+                "nothing; from any other "
                 "account, or malformed, it is ignored."
             ),
         ),

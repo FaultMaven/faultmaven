@@ -255,6 +255,32 @@ def usable_tenant_id(enterprise_id: Optional[str]) -> Optional[str]:
     return enterprise_id
 
 
+#: The admission key work with no usable enterprise shares under ``multi``. No
+#: enterprise id is empty.
+NO_ENTERPRISE = ""
+
+
+def admission_enterprise() -> Optional[str]:
+    """The enterprise this context's worker jobs are admitted under (Principle
+    14), or ``None`` where the user is the principal: any deployment but
+    ``multi``.
+
+    Under ``multi``, a context with no usable enterprise answers
+    :data:`NO_ENTERPRISE`, never ``None``: a path that lost its binding shares
+    one key, and is not admitted by user. The mode is asked here and not read off
+    :func:`get_current_tenant_id`, which under ``single`` answers the Standalone
+    enterprise. Admission order only, never a predicate.
+    """
+    from faultmaven.providers.tenancy.factory import (
+        BUILTIN_MULTI,
+        requested_tenant_provider,
+    )
+
+    if requested_tenant_provider() != BUILTIN_MULTI:
+        return None
+    return get_current_tenant_id() or NO_ENTERPRISE
+
+
 def get_current_tenant_id() -> Optional[str]:
     """Return the current context's enterprise iff it is usable as a predicate.
 
