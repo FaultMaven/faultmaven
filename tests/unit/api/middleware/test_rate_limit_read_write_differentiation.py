@@ -57,6 +57,7 @@ SLACK_ACCOUNT = "acct-slack"
 # ``/knowledge/documents/{id}/snippet`` was here until #1288. It never embedded
 # anything — it reads one row and picks a line window by word overlap — so it is
 # now metered as the cheap read it is.
+SEARCH_PATH = "/api/v1/knowledge/search"
 EXPENSIVE_READ_PATHS = ("/api/v1/cases/case-123/report-recommendations",)
 
 
@@ -80,6 +81,8 @@ def _settings(
     costly_requests=1000,
     costly_hourly_requests=1000,
     slack_requests=1000,
+    slack_write_requests=1000,
+    address_costly_requests=1000,
     write_requests=1000,
     write_hourly_requests=1000,
     read_requests=1000,
@@ -105,6 +108,18 @@ def _settings(
             enabled=True, requests=slack_requests, window=60
         ),
         "per_account_costly_slack_hourly": RateLimitConfig(
+            enabled=True, requests=1000, window=3600
+        ),
+        "per_account_write_slack": RateLimitConfig(
+            enabled=True, requests=slack_write_requests, window=60
+        ),
+        "per_account_write_slack_hourly": RateLimitConfig(
+            enabled=True, requests=1000, window=3600
+        ),
+        "per_address_costly": RateLimitConfig(
+            enabled=True, requests=address_costly_requests, window=60
+        ),
+        "per_address_costly_hourly": RateLimitConfig(
             enabled=True, requests=1000, window=3600
         ),
         "per_account_write": RateLimitConfig(
@@ -481,6 +496,37 @@ async def test_an_absent_pair_falls_back_to_the_costly_buckets(missing):
     assert statuses == [200, 200, 429]
 
 
+@pytest.mark.asyncio
+async def test_an_absent_slack_write_pair_falls_back_to_the_ordinary_one():
+    settings = _settings(write_requests=2, costly_requests=1)
+    del settings.rate_limits["per_account_write_slack"]
+    del settings.rate_limits["per_account_write_slack_hourly"]
+    mw, app, client = _middleware(settings, fakeredis_aio.FakeRedis())
+
+    request = {"method": "PUT", "path": ORDINARY_WRITE_PATH, "account": SLACK_ACCOUNT}
+    responses = [
+        await mw.dispatch(_request(app, client, **request), _ok_response)
+        for _ in range(3)
+    ]
+    assert [r.status_code for r in responses] == [200, 200, 429]
+    assert responses[-1].headers["X-RateLimit-Policy"] == "per_account_write"
+
+
+@pytest.mark.asyncio
+async def test_an_absent_address_pair_falls_back_to_the_costly_limits():
+    settings = _settings(costly_requests=2)
+    del settings.rate_limits["per_address_costly"]
+    del settings.rate_limits["per_address_costly_hourly"]
+    mw, app, client = _middleware(settings, fakeredis_aio.FakeRedis())
+
+    request = {"method": "POST", "path": SEARCH_PATH, "account": None}
+    statuses = [
+        (await mw.dispatch(_request(app, client, **request), _ok_response)).status_code
+        for _ in range(3)
+    ]
+    assert statuses == [200, 200, 429]
+
+
 # ---------------------------------------------------------------------------
 # Costly work and ordinary writes are separate
 # ---------------------------------------------------------------------------
@@ -547,10 +593,66 @@ async def test_a_slack_service_account_has_its_own_costly_allowance():
 
 
 @pytest.mark.asyncio
+async def test_a_slack_service_account_has_its_own_write_allowance():
+    mw, app, client = _middleware(
+        _settings(write_requests=1, slack_write_requests=3), fakeredis_aio.FakeRedis()
+    )
+
+    async def send(account):
+        request = _request(
+            app, client, method="PUT", path=ORDINARY_WRITE_PATH, account=account
+        )
+        return await mw.dispatch(request, _ok_response)
+
+    responses = [await send(SLACK_ACCOUNT) for _ in range(4)]
+    assert [r.status_code for r in responses] == [200, 200, 200, 429]
+    assert responses[-1].headers["X-RateLimit-Policy"] == "per_account_write_slack"
+    assert [(await send("acct-1")).status_code for _ in range(2)] == [200, 429]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account", [None, "invalid-token"])
+@pytest.mark.parametrize("path", [SEARCH_PATH, SEARCH_PATH + "/"])
+async def test_a_search_naming_no_account_is_charged_to_the_address(account, path):
+    mw, app, client = _middleware(
+        _settings(address_costly_requests=2), fakeredis_aio.FakeRedis()
+    )
+
+    async def search(account, client=client):
+        request = _request(app, client, method="POST", path=path, account=account)
+        return await mw.dispatch(request, _ok_response)
+
+    responses = [await search(account) for _ in range(3)]
+    assert [r.status_code for r in responses] == [200, 200, 429]
+    assert responses[-1].headers["X-RateLimit-Policy"] == "per_address_costly"
+    # Another address, and an account on this one, have allowances of their own.
+    assert (await search(account, _unique_client())).status_code == 200
+    assert (await search("acct-1")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_signed_in_search_does_not_draw_on_the_address():
+    mw, app, client = _middleware(
+        _settings(address_costly_requests=1), fakeredis_aio.FakeRedis()
+    )
+
+    async def search(account):
+        request = _request(
+            app, client, method="POST", path=SEARCH_PATH, account=account
+        )
+        return (await mw.dispatch(request, _ok_response)).status_code
+
+    assert [await search("acct-1") for _ in range(3)] == [200] * 3
+    assert [await search(None) for _ in range(2)] == [200, 429]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("account", [None, "invalid-token"])
 async def test_a_request_naming_no_account_is_held_to_the_global_limit(account):
+    """On a route that answers it 401: the client has to see that 401."""
     mw, app, client = _middleware(
-        _settings(global_requests=3, costly_requests=1), fakeredis_aio.FakeRedis()
+        _settings(global_requests=3, costly_requests=1, address_costly_requests=1),
+        fakeredis_aio.FakeRedis(),
     )
 
     responses = [
@@ -591,7 +693,9 @@ _PAIRS = (
     "per_account_costly",
     "per_account_costly_slack",
     "per_account_write",
+    "per_account_write_slack",
     "per_account_read",
+    "per_address_costly",
 )
 
 
@@ -612,12 +716,18 @@ def test_every_preset_configures_every_pair(loader):
     for name in _PAIRS:
         assert limits[name].window == 60, f"{loader}: {name}"
         assert limits[f"{name}_hourly"].window == 3600, f"{loader}: {name}"
-    for roomier in _PAIRS[1:]:
+    for roomier in _PAIRS[1:-1]:
         for suffix in ("", "_hourly"):
             assert (
                 limits[roomier + suffix].requests
                 > limits["per_account_costly" + suffix].requests
             ), f"{loader} gives {roomier}{suffix} no more room than costly work"
+    for suffix in ("", "_hourly"):
+        # Two writes open a thread and run its turn, and asking again is a third.
+        assert (
+            limits["per_account_write_slack" + suffix].requests
+            >= 3 * limits["per_account_costly_slack" + suffix].requests
+        ), f"{loader}: a Slack workspace runs out of writes before costly work"
 
 
 def test_the_hardened_presets_starting_limits():
@@ -631,5 +741,7 @@ def test_the_hardened_presets_starting_limits():
         "per_account_costly": (10, 60),
         "per_account_costly_slack": (60, 600),
         "per_account_write": (60, 600),
+        "per_account_write_slack": (300, 3000),
         "per_account_read": (120, 1200),
+        "per_address_costly": (10, 60),
     }

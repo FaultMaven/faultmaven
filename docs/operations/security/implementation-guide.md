@@ -324,10 +324,11 @@ protection_duration_seconds = Histogram(
 }
 ```
 
-`limit_type` is `global` or one of the per-account buckets: `per_account_costly`,
-`per_account_costly_slack`, `per_account_write`, `per_account_read`, and each with
-`_hourly`. Match on the prefix `per_account_` to cover all eight; an alert written
-against one of them sees no refusals by the others.
+`limit_type` is `global`, `per_address_costly` or one of the per-account buckets:
+`per_account_costly`, `per_account_costly_slack`, `per_account_write`,
+`per_account_write_slack`, `per_account_read`. All but `global` also exist with
+`_hourly`. Match on the prefix `per_account_` to cover every per-account bucket; an
+alert written against one of them sees no refusals by the others.
 
 Note that `RateLimitMiddleware` currently emits this as a single formatted
 message rather than as the structured fields above —

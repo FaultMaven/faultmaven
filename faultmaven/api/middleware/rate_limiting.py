@@ -120,8 +120,17 @@ def request_cost(method: str, path: str) -> RequestCost:
     return RequestCost.READ if method in READ_ONLY_METHODS else RequestCost.WRITE
 
 
-# The per-minute and hourly bucket for each cost, and the pair that replaces the
-# costly one for a Slack workspace's service account.
+# The costly routes that serve a caller with no valid token: such a request has no
+# account to charge, so its cost is charged to the client address. The others
+# answer it 401 and spend nothing, and charging those would turn the 401 that
+# tells a client to renew its token into a 429 for everyone behind one address.
+# ``test_no_unauthenticated_operations.py`` holds this to the recorded list of
+# open routes.
+ANONYMOUS_COSTLY_ROUTES = frozenset({("POST", "/api/v1/knowledge/search")})
+
+
+# The per-minute and hourly bucket for each cost, and the pairs that replace them
+# for a Slack workspace's service account.
 _COST_BUCKETS: Dict[RequestCost, Tuple[LimitType, LimitType]] = {
     RequestCost.READ: (
         LimitType.PER_ACCOUNT_READ,
@@ -136,17 +145,29 @@ _COST_BUCKETS: Dict[RequestCost, Tuple[LimitType, LimitType]] = {
         LimitType.PER_ACCOUNT_COSTLY_HOURLY,
     ),
 }
-_SLACK_COSTLY_BUCKETS = (
-    LimitType.PER_ACCOUNT_COSTLY_SLACK,
-    LimitType.PER_ACCOUNT_COSTLY_SLACK_HOURLY,
+_SLACK_BUCKETS: Dict[RequestCost, Tuple[LimitType, LimitType]] = {
+    RequestCost.WRITE: (
+        LimitType.PER_ACCOUNT_WRITE_SLACK,
+        LimitType.PER_ACCOUNT_WRITE_SLACK_HOURLY,
+    ),
+    RequestCost.COSTLY: (
+        LimitType.PER_ACCOUNT_COSTLY_SLACK,
+        LimitType.PER_ACCOUNT_COSTLY_SLACK_HOURLY,
+    ),
+}
+_ADDRESS_COSTLY_BUCKETS = (
+    LimitType.PER_ADDRESS_COSTLY,
+    LimitType.PER_ADDRESS_COSTLY_HOURLY,
 )
 
-# Which pair stands in for one the configuration does not carry: always a
-# tighter one, see ``RateLimitMiddleware._configured_buckets``.
+# Which pair stands in for one the configuration does not carry: never a roomier
+# one, see ``RateLimitMiddleware._configured_buckets``.
 _TIGHTER_BUCKETS = {
     _COST_BUCKETS[RequestCost.READ]: _COST_BUCKETS[RequestCost.WRITE],
     _COST_BUCKETS[RequestCost.WRITE]: _COST_BUCKETS[RequestCost.COSTLY],
-    _SLACK_COSTLY_BUCKETS: _COST_BUCKETS[RequestCost.COSTLY],
+    _SLACK_BUCKETS[RequestCost.WRITE]: _COST_BUCKETS[RequestCost.WRITE],
+    _SLACK_BUCKETS[RequestCost.COSTLY]: _COST_BUCKETS[RequestCost.COSTLY],
+    _ADDRESS_COSTLY_BUCKETS: _COST_BUCKETS[RequestCost.COSTLY],
 }
 
 
@@ -156,6 +177,11 @@ class RateLimitAccount:
 
     account_id: str
     is_slack_service: bool = False
+
+    def buckets_for(self, cost: RequestCost) -> Tuple[LimitType, LimitType]:
+        if self.is_slack_service and cost in _SLACK_BUCKETS:
+            return _SLACK_BUCKETS[cost]
+        return _COST_BUCKETS[cost]
 
 
 # The one costly route that can answer without running: a turn whose
@@ -640,7 +666,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         partner bounds a sustained flood by nothing but ``global``.
         """
         resolved = {}
-        for pair in (*_COST_BUCKETS.values(), _SLACK_COSTLY_BUCKETS):
+        for pair in (
+            *_COST_BUCKETS.values(),
+            *_SLACK_BUCKETS.values(),
+            _ADDRESS_COSTLY_BUCKETS,
+        ):
             names = {limit_type.value for limit_type in pair}
             missing = sorted(names - configured)
             target = pair
@@ -671,7 +701,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         it expires, such a token still counts against its own account.
 
         ``None`` means no valid token, or an app with no ``AuthService`` wired,
-        whose authenticated routes refuse. Those requests are held to ``global``.
+        whose authenticated routes refuse. Those requests are held to the limits
+        on the client address.
 
         Runs before the request's body is read, so a refused upload costs nothing
         to parse.
@@ -720,6 +751,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         A keyed turn is counted as a write here, and as costly work by the route
         if it runs (``DeferredCharge``).
 
+        A request that names no account is charged to the client address if the
+        route would serve it and is costly (``ANONYMOUS_COSTLY_ROUTES``). A
+        signed-in caller never draws on that pair.
+
         Spec order is precedence order — global, then per-minute, then hourly —
         so the limit a refused client is told about is the same one it was told
         about when these were three sequential checks.
@@ -734,21 +769,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         render instead.
         """
 
-        # ``global`` is keyed on the client address, whoever is asking. It is the
-        # only limit on a request that names no account.
-        specs = [
-            RateLimitSpec(key=self._get_client_ip(request), limit_type=LimitType.GLOBAL)
-        ]
+        # ``global`` is keyed on the client address, whoever is asking.
+        address = self._get_client_ip(request)
+        path = request.scope["path"]
+        specs = [RateLimitSpec(key=address, limit_type=LimitType.GLOBAL)]
 
         if account is not None:
-            cost = request_cost(request.method, request.scope["path"])
-            pair = _COST_BUCKETS[cost]
-            if cost is RequestCost.COSTLY and account.is_slack_service:
-                pair = _SLACK_COSTLY_BUCKETS
-            charged = self._account_specs(account, pair)
+            cost = request_cost(request.method, path)
+            charged = self._pair_specs(account.account_id, account.buckets_for(cost))
             if self._is_keyed_turn(request):
-                as_write = self._account_specs(
-                    account, _COST_BUCKETS[RequestCost.WRITE]
+                as_write = self._pair_specs(
+                    account.account_id, account.buckets_for(RequestCost.WRITE)
                 )
                 # Equal when no write pair is configured: charged once, here.
                 if as_write != charged:
@@ -757,14 +788,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     )
                     charged = as_write
             specs.extend(charged)
+        elif (request.method, path.rstrip("/")) in ANONYMOUS_COSTLY_ROUTES:
+            specs.extend(self._pair_specs(address, _ADDRESS_COSTLY_BUCKETS))
 
         return await self._enforce(specs)
 
-    def _account_specs(
-        self, account: RateLimitAccount, pair: Tuple[LimitType, LimitType]
+    def _pair_specs(
+        self, key: str, pair: Tuple[LimitType, LimitType]
     ) -> List[RateLimitSpec]:
         return [
-            RateLimitSpec(key=account.account_id, limit_type=limit_type)
+            RateLimitSpec(key=key, limit_type=limit_type)
             for limit_type in self._buckets[pair]
         ]
 

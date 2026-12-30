@@ -34,7 +34,7 @@ class LimitType(str, Enum):
     # LLM, embedding or runbook-check compute, any other write, or a cheap read.
     # Separate pairs keep a burst of one kind from refusing another (fm#994). A
     # Slack workspace's service account speaks for everyone in the workspace, so
-    # its costly work has a roomier pair of its own. See
+    # its costly work and its writes have roomier pairs of their own. See
     # ``RateLimitMiddleware._check_rate_limits``.
     PER_ACCOUNT_COSTLY = "per_account_costly"
     PER_ACCOUNT_COSTLY_HOURLY = "per_account_costly_hourly"
@@ -42,8 +42,13 @@ class LimitType(str, Enum):
     PER_ACCOUNT_COSTLY_SLACK_HOURLY = "per_account_costly_slack_hourly"
     PER_ACCOUNT_WRITE = "per_account_write"
     PER_ACCOUNT_WRITE_HOURLY = "per_account_write_hourly"
+    PER_ACCOUNT_WRITE_SLACK = "per_account_write_slack"
+    PER_ACCOUNT_WRITE_SLACK_HOURLY = "per_account_write_slack_hourly"
     PER_ACCOUNT_READ = "per_account_read"
     PER_ACCOUNT_READ_HOURLY = "per_account_read_hourly"
+    # Costly work for a caller with no account, keyed on the client address.
+    PER_ADDRESS_COSTLY = "per_address_costly"
+    PER_ADDRESS_COSTLY_HOURLY = "per_address_costly_hourly"
     TITLE_GENERATION = "title_generation"
     # The OAuth/SSO endpoint limiter in ``modules/auth/api/rate_limiting.py``.
     # It enforces a tighter quota (5–10/min) than any of the limits above, so a
@@ -114,8 +119,14 @@ class ProtectionSettings(BaseModel):
             ),
             "per_account_write": RateLimitConfig(requests=120, window=60),
             "per_account_write_hourly": RateLimitConfig(requests=1200, window=3600),
+            "per_account_write_slack": RateLimitConfig(requests=600, window=60),
+            "per_account_write_slack_hourly": RateLimitConfig(
+                requests=6000, window=3600
+            ),
             "per_account_read": RateLimitConfig(requests=240, window=60),
             "per_account_read_hourly": RateLimitConfig(requests=3000, window=3600),
+            "per_address_costly": RateLimitConfig(requests=20, window=60),
+            "per_address_costly_hourly": RateLimitConfig(requests=120, window=3600),
             "title_generation": RateLimitConfig(requests=1, window=300),
             "agent_query": RateLimitConfig(requests=5, window=60),
         }

@@ -226,10 +226,15 @@ Production's ceilings are:
 | `per_account_costly_slack_hourly` | 600 / 3600s | service account | ~60 KB | ~1 hr |
 | `per_account_write` | 60 / 60s | account | ~6 KB | ~2 min |
 | `per_account_write_hourly` | 600 / 3600s | account | ~60 KB | ~1 hr |
+| `per_account_write_slack` | 300 / 60s | service account | ~30 KB | ~2 min |
+| `per_account_write_slack_hourly` | 3000 / 3600s | service account | **~300 KB** | ~1 hr |
 | `per_account_read` | 120 / 60s | account | ~12 KB | ~2 min |
 | `per_account_read_hourly` | 1200 / 3600s | account | **~120 KB** | ~1 hr |
+| `per_address_costly` | 10 / 60s | client address | ~1 KB | ~2 min |
+| `per_address_costly_hourly` | 60 / 3600s | client address | ~6 KB | ~1 hr |
 
-`per_account_read_hourly` is both the largest and the one there is one of *per
+`per_account_write_slack_hourly` is the largest key, but there is one per Slack
+workspace. `per_account_read_hourly` is the largest there is one of *per
 account*, so it is the term that scales with concurrency: a thousand accounts
 that each saturate it cost on the order of 120 MB, held for an hour past their
 last request. That is a ceiling and not a typical cost — entries accumulate only

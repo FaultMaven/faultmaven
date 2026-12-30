@@ -51,6 +51,8 @@ def _request(peer, headers=None):
         raw=[(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
     )
     request.url = Mock(path="/api/v1/cases")
+    request.method = "GET"
+    request.scope = {"path": "/api/v1/cases"}
     request.query_params = {}
     request.cookies = {}
     return request

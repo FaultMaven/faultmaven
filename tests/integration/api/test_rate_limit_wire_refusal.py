@@ -502,6 +502,41 @@ def test_a_slack_service_account_has_the_workspaces_allowance(real_app, served):
     assert responses[-1].headers["X-RateLimit-Policy"] == "per_account_costly_slack"
 
 
+@pytest.fixture
+def search(real_app, served):
+    """Post a knowledge search to the real route, with the service stubbed."""
+    from faultmaven.modules.knowledge.api.routes import get_knowledge_service
+
+    service = MagicMock()
+    service.search_documents = AsyncMock(return_value={"results": []})
+    queries = itertools.count()
+
+    def _search(token=None):
+        return served.post(
+            "/api/v1/knowledge/search",
+            json={"query": f"disk full {next(queries)}"},
+            headers={"Authorization": f"Bearer {token}"} if token else {},
+        )
+
+    real_app.dependency_overrides[get_knowledge_service] = lambda: service
+    try:
+        yield _search
+    finally:
+        real_app.dependency_overrides.pop(get_knowledge_service)
+
+
+def test_anonymous_searches_share_their_addresss_allowance(real_app, search):
+    responses = [search() for _ in range(COSTLY_PER_MINUTE + 2)]
+
+    codes = [r.status_code for r in responses]
+    assert codes == [200] * COSTLY_PER_MINUTE + [429] * 2
+    assert responses[-1].headers["X-RateLimit-Policy"] == "per_address_costly"
+
+    signed_in = search(_token(real_app, f"acct-{uuid.uuid4()}"))
+    assert signed_in.status_code == 200
+    assert signed_in.headers["X-RateLimit-Policy"] == "per_account_costly"
+
+
 def test_a_token_that_does_not_verify_names_no_account(real_app, served):
     """Its requests are held to the address limit, and the route refuses them."""
     forged = _token(real_app, f"acct-{uuid.uuid4()}")[:-4] + "AAAA"
@@ -521,8 +556,9 @@ def test_a_token_that_does_not_verify_names_no_account(real_app, served):
 def keyed_turns(real_app, served):
     """The real app's turn route over one case, with the engine stubbed.
 
-    Yields ``(send, prepare_turn)``: ``send`` posts the same keyed turn, and
-    ``prepare_turn`` is what a turn that runs reaches.
+    Yields ``(send, prepare_turn)``: ``send`` posts the same keyed turn, unless
+    given headers of its own, and ``prepare_turn`` is what a turn that runs
+    reaches.
     """
     from faultmaven.api.v1.dependencies import get_investigation_service
     from faultmaven.modules.case.api.routes.dependencies import (
@@ -546,11 +582,11 @@ def keyed_turns(real_app, served):
         "Idempotency-Key": f"turn_{uuid.uuid4().hex}",
     }
 
-    def send():
+    def send(**own):
         return served.post(
             f"/api/v1/cases/{case.case_id}/turns",
             data={"query": "why is it slow?"},
-            headers=headers,
+            headers={**headers, **own},
         )
 
     real_app.dependency_overrides.update(overrides)
@@ -598,6 +634,31 @@ def test_every_run_under_one_key_draws_on_the_costly_allowance(keyed_turns):
     codes = [r.status_code for r in responses]
     assert codes == [418] * COSTLY_PER_MINUTE + [429] * 2
     assert prepare_turn.await_count == COSTLY_PER_MINUTE
+
+
+def test_a_slack_workspace_can_open_a_thread_for_every_turn_it_may_run(
+    real_app, served, keyed_turns
+):
+    """A thread writes its case, sends its turn and may ask about it again."""
+    send, prepare_turn = keyed_turns
+    prepare_turn.side_effect = HTTPException(status_code=418)
+    auth_service = real_app.state.auth_service
+    claims = auth_service.verify_token(_token(real_app, f"svc-{uuid.uuid4()}"))
+    token = sign_claims_for(auth_service, {**claims, "service_channel": "slack"})
+    bearer = {"Authorization": f"Bearer {token}"}
+
+    def open_thread(n):
+        written = served.post(
+            "/api/v1/cases/search", json={"query": f"thread {n}"}, headers=bearer
+        )
+        assert written.status_code != 429, f"thread {n} could not write its case"
+        return send(**bearer, **{"Idempotency-Key": f"turn_{uuid.uuid4().hex}"})
+
+    responses = [open_thread(n) for n in range(SLACK_COSTLY_PER_MINUTE + 1)]
+
+    codes = [r.status_code for r in responses]
+    assert codes == [418] * SLACK_COSTLY_PER_MINUTE + [429]
+    assert responses[-1].headers["X-RateLimit-Policy"] == "per_account_costly_slack"
 
 
 def test_a_refusal_from_the_route_is_the_limiters_own(real_app, served, keyed_turns):

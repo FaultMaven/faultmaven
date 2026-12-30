@@ -504,7 +504,7 @@ id. An author still reaches their own unpublished draft.
 
 | Method | Endpoint | Description | Required Role |
 |--------|----------|-------------|---------------|
-| POST | `/api/v1/knowledge/search` | Search Global KB | Any authenticated user |
+| POST | `/api/v1/knowledge/search` | Search the KB | Optional auth (anonymous sees global only, without body text) |
 | GET | `/api/v1/knowledge/documents` | List KB documents | Optional auth (anonymous sees global only) |
 | GET | `/api/v1/knowledge/documents/{id}` | Get specific document | Any authenticated user; 404 if not visible |
 | GET | `/api/v1/knowledge/documents/{id}/snippet` | Document snippet (hover card) | Any authenticated user; 404 if not visible |

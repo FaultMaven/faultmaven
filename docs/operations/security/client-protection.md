@@ -44,8 +44,12 @@ RATE_LIMITS = {
     "per_account_costly_slack_hourly": {"requests": 600, "window": 3600},
     "per_account_write": {"requests": 60, "window": 60},
     "per_account_write_hourly": {"requests": 600, "window": 3600},
+    "per_account_write_slack": {"requests": 300, "window": 60},
+    "per_account_write_slack_hourly": {"requests": 3000, "window": 3600},
     "per_account_read": {"requests": 120, "window": 60},
     "per_account_read_hourly": {"requests": 1200, "window": 3600},
+    "per_address_costly": {"requests": 10, "window": 60},
+    "per_address_costly_hourly": {"requests": 60, "window": 3600},
     "title_generation": {"requests": 1, "window": 600},  # 10 minutes
 }
 ```
@@ -54,8 +58,12 @@ RATE_LIMITS = {
 
 A request with a valid access token is counted against the account the token
 names (its `sub`), whichever client, device or session sent it. Every request is
-also counted against `global`, which is keyed on the client address; for a
-request without a valid token that is the only limit.
+also counted against `global`, which is keyed on the client address.
+
+Knowledge search also serves callers who are not signed in. Their searches are
+counted against `per_address_costly` and `per_address_costly_hourly`, keyed on the
+client address. A signed-in caller never draws on that pair. The other costly
+routes answer such a request `401`.
 
 An account holds independent pairs of buckets, a per-minute and an hourly one,
 and each request is charged to exactly one pair:
@@ -65,6 +73,7 @@ and each request is charged to exactly one pair:
 | Costly work: the routes listed below | `per_account_costly`, `per_account_costly_hourly` | Spends LLM, embedding or runbook-check compute. |
 | The same, from a Slack workspace's service account | `per_account_costly_slack`, `per_account_costly_slack_hourly` | One account speaks for everyone in the workspace. |
 | Every other write | `per_account_write`, `per_account_write_hourly` | A database write or two. |
+| The same, from a Slack workspace's service account | `per_account_write_slack`, `per_account_write_slack_hourly` | A new thread writes its case, and each turn counts as a write too (below), so this is five times the workspace's costly allowance. |
 | Cheap reads: `GET` / `HEAD` / `OPTIONS` outside the list below | `per_account_read`, `per_account_read_hourly` | Ordinary navigation: loading a case, its messages, its files. Issued in bursts. |
 
 Separate pairs, in both windows, keep the failure modes independent (fm#994): a
@@ -101,8 +110,8 @@ Two tests keep the list complete, both in `tests/unit/api/middleware/`:
 
 **How a Slack service account is recognised.** Its access token carries
 `service_channel: slack`, minted from `users.service_channel`. An access token
-minted before that claim existed gets the ordinary costly limits until the agent
-next refreshes it.
+minted before that claim existed gets the ordinary limits until the agent next
+refreshes it.
 
 **A revoked token** still counts against its own account until it expires: the
 limiter checks signature and expiry, and the route refuses the request.
@@ -133,8 +142,12 @@ development is who is editing the code; one value cannot answer both.
 | `per_account_costly_slack_hourly` | 6000 / 3600s | 600 / 3600s |
 | `per_account_write` | 300 / 60s | 60 / 60s |
 | `per_account_write_hourly` | 6000 / 3600s | 600 / 3600s |
+| `per_account_write_slack` | 1500 / 60s | 300 / 60s |
+| `per_account_write_slack_hourly` | 30000 / 3600s | 3000 / 3600s |
 | `per_account_read` | 600 / 60s | 120 / 60s |
 | `per_account_read_hourly` | 6000 / 3600s | 1200 / 3600s |
+| `per_address_costly` | 50 / 60s | 10 / 60s |
+| `per_address_costly_hourly` | 600 / 3600s | 60 / 3600s |
 
 **Sharing a Redis instance across environments is still not recommended, but the
 protection keys no longer collide.** The Redis key prefix is fixed rather than
@@ -161,10 +174,10 @@ separates two deployments' memory budget, eviction policy or a stray `FLUSHDB`.
 **A missing pair narrows, it never widens.** The limiter allows anything it holds
 no configuration for, so a request routed to an unconfigured bucket would not be
 metered. The middleware therefore requires *both* keys of a pair. With either
-missing it charges those requests to a tighter pair (reads to the write buckets,
-writes and Slack to the costly ones) and logs which key is missing. Presence is
-the test, not `enabled`: a bucket shipped with `enabled: false` has been asked not
-to be metered.
+missing it charges those requests to another pair that is no roomier (reads and
+Slack writes to the write buckets, everything else to the costly ones) and logs
+which key is missing. Presence is the test, not `enabled`: a bucket shipped with
+`enabled: false` has been asked not to be metered.
 
 #### 2. Request Deduplication
 **Purpose**: Prevent processing identical requests within short time windows.

@@ -125,14 +125,14 @@ async def test_a_turn_without_a_valid_key_is_charged_before_the_route(
     assert await _counts(world) == {"per_account_costly": 1}
 
 
-async def test_a_slack_workspaces_turn_draws_on_its_own_costly_allowance(
+async def test_a_slack_workspaces_turn_draws_on_its_own_allowances(
     world, limited  # noqa: F811
 ):
     await limited(slack=(OWNER,))()
 
     assert await _counts(world) == {
         "per_account_costly_slack": 1,
-        "per_account_write": 1,
+        "per_account_write_slack": 1,
     }
 
 

@@ -162,12 +162,14 @@ hour:
 * 10 and 60 for costly work: turns, titles, document conversion, creating, editing
   and publishing runbooks, and semantic search. 60 and 600 for the service account
   of a Slack workspace.
-* 60 and 600 for other writes.
+* 60 and 600 for other writes. 300 and 3,000 for that service account.
 * 120 and 1,200 for reads.
+Semantic searches by callers who are not signed in share 10 and 60 per address.
 A refusal is the same 429 with `Retry-After` as before. `X-RateLimit-Policy` names
 the limit, with new names: `per_account_costly`, `per_account_costly_slack`,
-`per_account_write`, `per_account_read`, and each with `_hourly`. The limit per
-address is unchanged.
+`per_account_write`, `per_account_write_slack`, `per_account_read`,
+`per_address_costly`, and each with `_hourly`. The overall limit per address,
+`global`, is unchanged.
 
 A turn sent with an `Idempotency-Key` counts as a write each time it is sent, and
 as costly work only when it runs. Asking again about a turn that is running or
