@@ -16,10 +16,10 @@ refusal can state honestly to the person it refuses ("30 turns today; resets at
 00:00 UTC"). Not a rolling window, for the same reason — a sliding 24 h window
 cannot promise a reset instant, so the message would have to lie or say nothing.
 
-It is not the session rate limiter and does not interact with it. That limiter
-meters request *rate* per session to protect the service from a burst; this
+It is not the request rate limiter and does not interact with it. That limiter
+meters request *rate* per account to protect the service from a burst; this
 meters *volume* per tenant per day to bound a bill. A capped tenant keeps
-reading: since fm#994 reads sit on their own per-session windows, so a refused
+reading: since fm#994 reads sit on their own windows, so a refused
 turn cannot exhaust the quota a caller needs to look at its own cases.
 
 Who is charged, and who is capped

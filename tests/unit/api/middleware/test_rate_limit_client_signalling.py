@@ -3,9 +3,8 @@
 Two holes on the response side. A 429 advertised ``Retry-After`` and
 ``X-RateLimit-Limit`` but no ``X-RateLimit-Reset``, so a client tracking reset
 instants lost the value on exactly the response that mattered. And the 2xx
-header path was gated on a session id *and* hardwired to ``PER_SESSION``, so
-unauthenticated traffic — the only traffic the ``global`` limit exists for —
-was never told anything at all, and an authenticated client was never told
+header path covered one limit and one kind of caller, so an unauthenticated
+client was never told anything at all, and an authenticated one was never told
 about the global limit it might be hitting first.
 
 The headers now come from the ``RateLimitResult``s the checks already produced,
@@ -26,6 +25,7 @@ from starlette.responses import PlainTextResponse
 from faultmaven.api.middleware.rate_limiting import RateLimitMiddleware
 from faultmaven.config.protection import get_development_protection_settings
 from faultmaven.models.protection import LimitType, RateLimitConfig, RateLimitResult
+from tests.utils import TokenIsAccountAuthService
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
@@ -82,16 +82,16 @@ def _unique_client():
     return (f"10.3.0.{next(_IP_COUNTER)}", 1234)
 
 
-def _settings(*, global_requests=2, session_requests=None):
+def _settings(*, global_requests=2, write_requests=None):
     settings = get_development_protection_settings()
     limits = {
         "global": RateLimitConfig(enabled=True, requests=global_requests, window=60)
     }
-    if session_requests is not None:
-        limits["per_session"] = RateLimitConfig(
-            enabled=True, requests=session_requests, window=60
+    if write_requests is not None:
+        limits["per_account_write"] = RateLimitConfig(
+            enabled=True, requests=write_requests, window=60
         )
-        limits["per_session_hourly"] = RateLimitConfig(
+        limits["per_account_write_hourly"] = RateLimitConfig(
             enabled=True, requests=10_000, window=3600
         )
     settings.rate_limits = limits
@@ -99,7 +99,11 @@ def _settings(*, global_requests=2, session_requests=None):
 
 
 def _app(redis_client):
-    return SimpleNamespace(state=SimpleNamespace(redis_client=redis_client))
+    return SimpleNamespace(
+        state=SimpleNamespace(
+            redis_client=redis_client, auth_service=TokenIsAccountAuthService()
+        )
+    )
 
 
 def _settings_with(**overrides):
@@ -139,7 +143,7 @@ def _middleware(settings):
 
 
 async def test_an_unauthenticated_2xx_advertises_the_global_limit():
-    """The hole: no session id used to mean no headers at all.
+    """An unauthenticated request is told about the limit it is under.
 
     ``global`` is the only limit covering unauthenticated traffic, so silence
     here left exactly the callers who most need to pace themselves with nothing
@@ -324,9 +328,9 @@ async def test_an_unmeasured_wait_is_absent_not_defaulted():
 
     original = mw._create_rate_limit_response
 
-    def _capture(error, request):
+    def _capture(error, request, account):
         captured.append(error)
-        return original(error, request)
+        return original(error, request, account)
 
     mw._create_rate_limit_response = _capture
 
@@ -350,42 +354,36 @@ async def test_an_unmeasured_wait_is_absent_not_defaulted():
     assert body["retry_after"] is None, body
 
 
+_TURN = "/api/v1/cases/c-1/turns"
 _ALL_SITES = [
-    (LimitType.GLOBAL, "GET"),
-    (LimitType.PER_SESSION, "POST"),
-    (LimitType.PER_SESSION_HOURLY, "POST"),
-    (LimitType.PER_SESSION_READ, "GET"),
-    (LimitType.PER_SESSION_READ_HOURLY, "GET"),
+    (LimitType.GLOBAL, "GET", "/api/v1/cases"),
+    (LimitType.PER_ACCOUNT_COSTLY, "POST", _TURN),
+    (LimitType.PER_ACCOUNT_COSTLY_HOURLY, "POST", _TURN),
+    (LimitType.PER_ACCOUNT_WRITE, "POST", "/api/v1/cases"),
+    (LimitType.PER_ACCOUNT_WRITE_HOURLY, "POST", "/api/v1/cases"),
+    (LimitType.PER_ACCOUNT_READ, "GET", "/api/v1/cases"),
+    (LimitType.PER_ACCOUNT_READ_HOURLY, "GET", "/api/v1/cases"),
 ]
 
 
-@pytest.mark.parametrize("refusing_type, method", _ALL_SITES)
-async def test_no_raise_site_defaults_an_unmeasured_wait(refusing_type, method):
+@pytest.mark.parametrize("refusing_type, method, path", _ALL_SITES)
+async def test_no_raise_site_defaults_an_unmeasured_wait(refusing_type, method, path):
     """The contract above is a property of every raise site, not of one of them.
 
     The test beside this one drives a ``global`` refusal, and for a long time
     that was the whole guard — so restoring ``or 60`` / ``or 3600`` on either
-    *session* raise site turned nothing red, and the read/write split (fm#994)
-    then routed four limit types through those same two sites. A limit's own
-    fallback is only reachable through the site that raises for it, so the
-    sweep has to name each one: the method chosen per case is what decides
-    which pair ``_check_rate_limits`` selects.
+    other raise site turned nothing red. The sweep names each limit type: the
+    method and path chosen per case decide which pair ``_check_rate_limits``
+    selects.
     """
     settings = get_development_protection_settings()
     settings.rate_limits = {
-        LimitType.GLOBAL.value: RateLimitConfig(enabled=True, requests=7, window=60),
-        LimitType.PER_SESSION.value: RateLimitConfig(
-            enabled=True, requests=7, window=60
-        ),
-        LimitType.PER_SESSION_HOURLY.value: RateLimitConfig(
-            enabled=True, requests=7, window=3600
-        ),
-        LimitType.PER_SESSION_READ.value: RateLimitConfig(
-            enabled=True, requests=7, window=60
-        ),
-        LimitType.PER_SESSION_READ_HOURLY.value: RateLimitConfig(
-            enabled=True, requests=7, window=3600
-        ),
+        limit_type.value: RateLimitConfig(
+            enabled=True,
+            requests=7,
+            window=3600 if limit_type.value.endswith("_hourly") else 60,
+        )
+        for limit_type, _, _ in _ALL_SITES
     }
 
     mw = _middleware(settings)
@@ -421,14 +419,18 @@ async def test_no_raise_site_defaults_an_unmeasured_wait(refusing_type, method):
 
     original = mw._create_rate_limit_response
 
-    def _capture(error, request):
+    def _capture(error, request, account):
         captured.append(error)
-        return original(error, request)
+        return original(error, request, account)
 
     mw._create_rate_limit_response = _capture
 
     request = _request(
-        app, _unique_client(), headers={"X-Session-ID": "s-1"}, method=method
+        app,
+        _unique_client(),
+        headers={"Authorization": "Bearer acct-1"},
+        method=method,
+        path=path,
     )
     refused = await mw.dispatch(request, _call_next)
 
@@ -482,16 +484,15 @@ async def test_the_headers_report_the_tightest_limit():
 
     Reporting a roomier one would invite it to speed up into the tighter one.
 
-    Uses POST because fm#994 exempts read-only methods (GET/HEAD/OPTIONS)
-    from the per-session per-minute limit, so only a write request produces
-    a ``per_session`` result for the header comparison.
+    Uses POST because a read is charged to the read buckets, so only a write
+    produces a ``per_account_write`` result for the header comparison.
     """
-    mw = _middleware(_settings(global_requests=100, session_requests=4))
+    mw = _middleware(_settings(global_requests=100, write_requests=4))
     app = _app(fakeredis_aio.FakeRedis(decode_responses=True))
     ip = _unique_client()
-    headers = {"X-Session-ID": "session-tightest"}
+    headers = {"Authorization": "Bearer acct-tightest"}
 
-    # Build a POST request to exercise the per_session check
+    # Build a POST request to exercise the per_account_write check
     scope = {
         "type": "http",
         "http_version": "1.1",
@@ -567,24 +568,29 @@ async def test_a_disabled_limit_is_not_advertised_as_a_limit_of_zero():
 async def test_the_advertised_numbers_name_the_bucket_they_describe():
     """fm#985 item 11: three numbers with no policy identity are uninterpretable.
 
-    Five buckets can produce the same ``Limit``/``Remaining`` pair, so a client
-    that cannot tell an hourly session bucket from a per-minute global one
+    Several buckets can produce the same ``Limit``/``Remaining`` pair, so a client
+    that cannot tell an hourly account bucket from a per-minute global one
     cannot pace itself against either. The header names which one the numbers
     came from, in the same token the configuration uses.
     """
-    settings = _settings(global_requests=1000, session_requests=4)
+    settings = _settings(global_requests=1000, write_requests=4)
     mw = _middleware(settings)
     app = _app(fakeredis_aio.FakeRedis(decode_responses=True))
 
-    request = _request(app, _unique_client(), headers={"X-Session-ID": "s-policy"})
+    request = _request(
+        app,
+        _unique_client(),
+        headers={"Authorization": "Bearer acct-policy"},
+        method="POST",
+    )
     served = await mw.dispatch(request, _call_next)
 
     assert served.status_code == 200
-    # The session bucket (4) is far tighter than the global one (1000), so it is
+    # The account bucket (4) is far tighter than the global one (1000), so it is
     # the one advertised — and the policy header must say so rather than leaving
     # the client to guess which of the two it is reading.
     assert served.headers["X-RateLimit-Limit"] == "4"
-    assert served.headers["X-RateLimit-Policy"] == LimitType.PER_SESSION.value
+    assert served.headers["X-RateLimit-Policy"] == LimitType.PER_ACCOUNT_WRITE.value
 
 
 async def test_a_refusal_names_the_bucket_that_refused():
@@ -632,14 +638,12 @@ async def test_all_windows_are_decided_in_one_round_trip():
     the script boundary rather than timed, so the assertion cannot pass by
     being slow.
     """
-    settings = _settings(global_requests=1000, session_requests=50)
+    settings = _settings(global_requests=1000, write_requests=50)
     mw = _middleware(settings)
     app = _app(fakeredis_aio.FakeRedis(decode_responses=True))
 
     # Force initialization so the count covers the request path only.
-    await mw.dispatch(
-        _request(app, _unique_client(), headers={"X-Session-ID": "warm"}), _call_next
-    )
+    await mw.dispatch(_request(app, _unique_client(), method="POST"), _call_next)
 
     calls = []
     real_script = mw.rate_limiter._window_script
@@ -650,7 +654,12 @@ async def test_all_windows_are_decided_in_one_round_trip():
 
     mw.rate_limiter._window_script = _counting_script
 
-    request = _request(app, _unique_client(), headers={"X-Session-ID": "s-rtt"})
+    request = _request(
+        app,
+        _unique_client(),
+        headers={"Authorization": "Bearer acct-rtt"},
+        method="POST",
+    )
     served = await mw.dispatch(request, _call_next)
 
     assert served.status_code == 200

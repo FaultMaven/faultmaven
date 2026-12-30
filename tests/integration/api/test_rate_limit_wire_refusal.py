@@ -56,15 +56,23 @@ tripped it would show up as a rise in ``metrics["errors"]`` rather than as a
 silent pass.
 """
 
+import asyncio
 import contextlib
 import itertools
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from faultmaven.api.middleware.rate_limiting import RateLimitMiddleware
 from faultmaven.api.protection import live_protection_middleware
+from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.models.protection import RateLimitConfig
+from tests.utils import forge_access_token, sign_claims_for
 
 pytestmark = [pytest.mark.integration, pytest.mark.security]
 
@@ -359,3 +367,314 @@ def test_a_bypass_header_does_not_switch_the_real_app_off(real_app):
                 middleware.metrics["errors"] == errors_before
             ), "the limiter swallowed an exception, so the refusal is unattributable"
             assert middleware.rate_limiter.is_degraded is False
+
+
+# ---------------------------------------------------------------------------
+# The per-account limits
+# ---------------------------------------------------------------------------
+
+#: The hardened preset's costly allowance, per minute: what the app under test runs.
+COSTLY_PER_MINUTE = 10
+SLACK_COSTLY_PER_MINUTE = 60
+
+
+def _token(app, account_id: str) -> str:
+    return forge_access_token(
+        app.state.auth_service,
+        user_id=account_id,
+        enterprise_id=STANDALONE_ENTERPRISE_ID,
+        email=f"{account_id}@example.com",
+        roles=["user"],
+    )
+
+
+def _send_turn(client, token, n, *, scheme="Bearer", session=None, suffix=""):
+    """One turn on a case that does not exist: 404 past the limiter, no LLM call."""
+    headers = {"Authorization": f"{scheme} {token}"} if token else {}
+    if session is not None:
+        headers["X-Session-ID"] = session
+    return client.post(
+        f"/api/v1/cases/case_{uuid.uuid4().hex[:12]}/turns{suffix}",
+        data={"query": f"question {n}"},
+        headers=headers,
+    )
+
+
+@pytest.fixture
+def served(real_app):
+    """The real app at its shipped limits, on a Redis of this test's own."""
+    with _serving_with_global_limit(real_app, 500) as (client, middleware):
+        errors_before = middleware.metrics["errors"]
+        yield client
+        assert middleware.metrics["errors"] == errors_before
+        assert middleware.rate_limiter.is_degraded is False
+
+
+@pytest.mark.parametrize(
+    "session_for",
+    [lambda n: "one-session", lambda n: None, lambda n: f"session-{n}"],
+    ids=["one-session", "no-session", "several-sessions"],
+)
+def test_an_accounts_turns_share_one_allowance(real_app, served, session_for):
+    token = _token(real_app, f"acct-{uuid.uuid4()}")
+
+    responses = [
+        _send_turn(served, token, n, session=session_for(n))
+        for n in range(COSTLY_PER_MINUTE + 3)
+    ]
+
+    codes = [r.status_code for r in responses]
+    assert codes == [404] * COSTLY_PER_MINUTE + [429] * 3
+    refused = responses[-1]
+    assert refused.headers["X-RateLimit-Policy"] == "per_account_costly"
+    assert refused.headers["X-RateLimit-Limit"] == str(COSTLY_PER_MINUTE)
+    assert 0 < int(refused.headers["Retry-After"]) <= 60
+
+
+def test_an_accounts_allowance_spans_its_tokens(real_app, served):
+    """A refreshed token is the same account, so it draws on the same allowance."""
+    account = f"acct-{uuid.uuid4()}"
+
+    codes = [
+        _send_turn(served, _token(real_app, account), n).status_code
+        for n in range(COSTLY_PER_MINUTE + 1)
+    ]
+
+    assert codes == [404] * COSTLY_PER_MINUTE + [429]
+
+
+def test_one_account_cannot_use_up_anothers_allowance(real_app, served):
+    """Both send from one address, as two people behind an office router do."""
+    first, second = (_token(real_app, f"acct-{uuid.uuid4()}") for _ in range(2))
+
+    codes = [
+        _send_turn(served, first, n).status_code for n in range(COSTLY_PER_MINUTE + 1)
+    ]
+    assert codes[-1] == 429
+
+    assert _send_turn(served, second, 0).status_code == 404
+
+
+def test_spending_the_costly_allowance_leaves_reads_and_other_writes(real_app, served):
+    token = _token(real_app, f"acct-{uuid.uuid4()}")
+    headers = {"Authorization": f"Bearer {token}"}
+    for n in range(COSTLY_PER_MINUTE):
+        _send_turn(served, token, n)
+    assert _send_turn(served, token, 99).status_code == 429
+
+    search = served.post("/api/v1/cases/search", json={"query": "x"}, headers=headers)
+    read = served.get("/api/v1/auth/me", headers=headers)
+
+    assert search.headers["X-RateLimit-Policy"] == "per_account_write"
+    assert search.status_code != 429
+    assert read.headers["X-RateLimit-Policy"] == "per_account_read"
+    assert read.status_code != 429
+
+
+@pytest.mark.parametrize(
+    "variation", [{"scheme": "bearer"}, {"suffix": "/"}, {"suffix": "//"}], ids=str
+)
+def test_the_spelling_of_a_request_does_not_change_its_limit(
+    real_app, served, variation
+):
+    token = _token(real_app, f"acct-{uuid.uuid4()}")
+
+    codes = [
+        _send_turn(served, token, n, **variation).status_code
+        for n in range(COSTLY_PER_MINUTE + 1)
+    ]
+
+    assert 429 not in codes[:-1]
+    assert codes[-1] == 429
+
+
+def test_a_slack_service_account_has_the_workspaces_allowance(real_app, served):
+    auth_service = real_app.state.auth_service
+    claims = auth_service.verify_token(_token(real_app, f"svc-{uuid.uuid4()}"))
+    token = sign_claims_for(auth_service, {**claims, "service_channel": "slack"})
+
+    responses = [
+        _send_turn(served, token, n) for n in range(SLACK_COSTLY_PER_MINUTE + 1)
+    ]
+
+    codes = [r.status_code for r in responses]
+    assert codes == [404] * SLACK_COSTLY_PER_MINUTE + [429]
+    assert responses[-1].headers["X-RateLimit-Policy"] == "per_account_costly_slack"
+
+
+@pytest.fixture
+def search(real_app, served):
+    """Post a knowledge search to the real route, with the service stubbed."""
+    from faultmaven.modules.knowledge.api.routes import get_knowledge_service
+
+    service = MagicMock()
+    service.search_documents = AsyncMock(return_value={"results": []})
+    queries = itertools.count()
+
+    def _search(token=None):
+        return served.post(
+            "/api/v1/knowledge/search",
+            json={"query": f"disk full {next(queries)}"},
+            headers={"Authorization": f"Bearer {token}"} if token else {},
+        )
+
+    real_app.dependency_overrides[get_knowledge_service] = lambda: service
+    try:
+        yield _search
+    finally:
+        real_app.dependency_overrides.pop(get_knowledge_service)
+
+
+def test_anonymous_searches_share_their_addresss_allowance(real_app, search):
+    responses = [search() for _ in range(COSTLY_PER_MINUTE + 2)]
+
+    codes = [r.status_code for r in responses]
+    assert codes == [200] * COSTLY_PER_MINUTE + [429] * 2
+    assert responses[-1].headers["X-RateLimit-Policy"] == "per_address_costly"
+
+    signed_in = search(_token(real_app, f"acct-{uuid.uuid4()}"))
+    assert signed_in.status_code == 200
+    assert signed_in.headers["X-RateLimit-Policy"] == "per_account_costly"
+
+
+def test_a_token_that_does_not_verify_names_no_account(real_app, served):
+    """Its requests are held to the address limit, and the route refuses them."""
+    forged = _token(real_app, f"acct-{uuid.uuid4()}")[:-4] + "AAAA"
+
+    responses = [_send_turn(served, forged, n) for n in range(COSTLY_PER_MINUTE + 1)]
+
+    assert {r.status_code for r in responses} == {401}
+    assert {r.headers["X-RateLimit-Policy"] for r in responses} == {"global"}
+
+
+# ---------------------------------------------------------------------------
+# A turn asked about again under its Idempotency-Key
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def keyed_turns(real_app, served):
+    """The real app's turn route over one case, with the engine stubbed.
+
+    Yields ``(send, prepare_turn)``: ``send`` posts the same keyed turn, unless
+    given headers of its own, and ``prepare_turn`` is what a turn that runs
+    reaches.
+    """
+    from faultmaven.api.v1.dependencies import get_investigation_service
+    from faultmaven.modules.case.api.routes.dependencies import (
+        _di_get_case_service_dependency,
+    )
+    from tests.case_builders import investigating_case
+
+    case = investigating_case()
+    case_service = MagicMock()
+    case_service.get_case = AsyncMock(return_value=case)
+    case_service.require_case = AsyncMock(return_value=case)
+    case_service.get_turn_receipt = AsyncMock(return_value=None)
+    service = MagicMock()
+    service.prepare_turn = AsyncMock()
+    overrides = {
+        _di_get_case_service_dependency: lambda: case_service,
+        get_investigation_service: lambda: service,
+    }
+    headers = {
+        "Authorization": f"Bearer {_token(real_app, f'acct-{uuid.uuid4()}')}",
+        "Idempotency-Key": f"turn_{uuid.uuid4().hex}",
+    }
+
+    def send(**own):
+        return served.post(
+            f"/api/v1/cases/{case.case_id}/turns",
+            data={"query": "why is it slow?"},
+            headers={**headers, **own},
+        )
+
+    real_app.dependency_overrides.update(overrides)
+    try:
+        yield send, service.prepare_turn
+    finally:
+        for dependency in overrides:
+            real_app.dependency_overrides.pop(dependency)
+
+
+def test_asking_again_about_a_running_turn_draws_on_the_write_allowance(
+    served, keyed_turns
+):
+    send, prepare_turn = keyed_turns
+    running, finish = threading.Event(), asyncio.Event()
+
+    async def _run(*_args, **_kwargs):
+        running.set()
+        await finish.wait()
+        raise HTTPException(status_code=418)
+
+    prepare_turn.side_effect = _run
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(send)
+        try:
+            assert running.wait(30)
+            asks = [send() for _ in range(COSTLY_PER_MINUTE * 2)]
+        finally:
+            served.portal.call(finish.set)
+        assert first.result(30).status_code == 418
+
+    assert {r.status_code for r in asks} == {409}
+    assert {r.headers["x-error-code"] for r in asks} == {"TURN_IN_PROGRESS"}
+    assert {r.headers["X-RateLimit-Policy"] for r in asks} == {"per_account_write"}
+    assert prepare_turn.await_count == 1
+
+
+def test_every_run_under_one_key_draws_on_the_costly_allowance(keyed_turns):
+    """A turn that commits nothing runs again under its key, at full cost."""
+    send, prepare_turn = keyed_turns
+    prepare_turn.side_effect = HTTPException(status_code=418)
+
+    responses = [send() for _ in range(COSTLY_PER_MINUTE + 2)]
+
+    codes = [r.status_code for r in responses]
+    assert codes == [418] * COSTLY_PER_MINUTE + [429] * 2
+    assert prepare_turn.await_count == COSTLY_PER_MINUTE
+
+
+def test_a_slack_workspace_can_open_a_thread_for_every_turn_it_may_run(
+    real_app, served, keyed_turns
+):
+    """A thread writes its case, sends its turn and may ask about it again."""
+    send, prepare_turn = keyed_turns
+    prepare_turn.side_effect = HTTPException(status_code=418)
+    auth_service = real_app.state.auth_service
+    claims = auth_service.verify_token(_token(real_app, f"svc-{uuid.uuid4()}"))
+    token = sign_claims_for(auth_service, {**claims, "service_channel": "slack"})
+    bearer = {"Authorization": f"Bearer {token}"}
+
+    def open_thread(n):
+        written = served.post(
+            "/api/v1/cases/search", json={"query": f"thread {n}"}, headers=bearer
+        )
+        assert written.status_code != 429, f"thread {n} could not write its case"
+        return send(**bearer, **{"Idempotency-Key": f"turn_{uuid.uuid4().hex}"})
+
+    responses = [open_thread(n) for n in range(SLACK_COSTLY_PER_MINUTE + 1)]
+
+    codes = [r.status_code for r in responses]
+    assert codes == [418] * SLACK_COSTLY_PER_MINUTE + [429]
+    assert responses[-1].headers["X-RateLimit-Policy"] == "per_account_costly_slack"
+
+
+def test_a_refusal_from_the_route_is_the_limiters_own(real_app, served, keyed_turns):
+    """Same body and headers, whether the turn has a key or not."""
+    send, prepare_turn = keyed_turns
+    prepare_turn.side_effect = HTTPException(status_code=418)
+    unkeyed_token = _token(real_app, f"acct-{uuid.uuid4()}")
+
+    keyed = [send() for _ in range(COSTLY_PER_MINUTE + 1)][-1]
+    unkeyed = [
+        _send_turn(served, unkeyed_token, n) for n in range(COSTLY_PER_MINUTE + 1)
+    ][-1]
+
+    assert keyed.status_code == unkeyed.status_code == 429
+    assert keyed.json().keys() == unkeyed.json().keys()
+    for name in ("X-RateLimit-Policy", "X-RateLimit-Limit"):
+        assert keyed.headers[name] == unkeyed.headers[name]
+    assert keyed.headers["X-RateLimit-Policy"] == "per_account_costly"
+    assert 0 < int(keyed.headers["Retry-After"]) <= 60

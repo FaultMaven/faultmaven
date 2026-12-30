@@ -572,13 +572,33 @@ def get_development_protection_settings() -> ProtectionSettings:
         rate_limiting_enabled=True,
         rate_limits={
             "global": RateLimitConfig(enabled=True, requests=5000, window=60),
-            "per_session": RateLimitConfig(enabled=True, requests=50, window=60),
-            "per_session_hourly": RateLimitConfig(
-                enabled=True, requests=500, window=3600
+            "per_account_costly": RateLimitConfig(enabled=True, requests=50, window=60),
+            "per_account_costly_hourly": RateLimitConfig(
+                enabled=True, requests=600, window=3600
             ),
-            "per_session_read": RateLimitConfig(enabled=True, requests=600, window=60),
-            "per_session_read_hourly": RateLimitConfig(
+            "per_account_costly_slack": RateLimitConfig(
+                enabled=True, requests=300, window=60
+            ),
+            "per_account_costly_slack_hourly": RateLimitConfig(
                 enabled=True, requests=6000, window=3600
+            ),
+            "per_account_write": RateLimitConfig(enabled=True, requests=300, window=60),
+            "per_account_write_hourly": RateLimitConfig(
+                enabled=True, requests=6000, window=3600
+            ),
+            "per_account_write_slack": RateLimitConfig(
+                enabled=True, requests=1500, window=60
+            ),
+            "per_account_write_slack_hourly": RateLimitConfig(
+                enabled=True, requests=30000, window=3600
+            ),
+            "per_account_read": RateLimitConfig(enabled=True, requests=600, window=60),
+            "per_account_read_hourly": RateLimitConfig(
+                enabled=True, requests=6000, window=3600
+            ),
+            "per_address_costly": RateLimitConfig(enabled=True, requests=50, window=60),
+            "per_address_costly_hourly": RateLimitConfig(
+                enabled=True, requests=600, window=3600
             ),
             "title_generation": RateLimitConfig(enabled=True, requests=5, window=300),
         },
@@ -733,13 +753,39 @@ def get_production_protection_settings(
         rate_limiting_enabled=True,
         rate_limits={
             "global": RateLimitConfig(enabled=True, requests=500, window=60),
-            "per_session": RateLimitConfig(enabled=True, requests=10, window=60),
-            "per_session_hourly": RateLimitConfig(
-                enabled=True, requests=50, window=3600
+            # Per account, chosen as starting points rather than measured. The
+            # hourly value is what bounds sustained use; the per-minute one
+            # bounds a burst.
+            "per_account_costly": RateLimitConfig(enabled=True, requests=10, window=60),
+            "per_account_costly_hourly": RateLimitConfig(
+                enabled=True, requests=60, window=3600
             ),
-            "per_session_read": RateLimitConfig(enabled=True, requests=120, window=60),
-            "per_session_read_hourly": RateLimitConfig(
+            "per_account_costly_slack": RateLimitConfig(
+                enabled=True, requests=60, window=60
+            ),
+            "per_account_costly_slack_hourly": RateLimitConfig(
+                enabled=True, requests=600, window=3600
+            ),
+            "per_account_write": RateLimitConfig(enabled=True, requests=60, window=60),
+            "per_account_write_hourly": RateLimitConfig(
+                enabled=True, requests=600, window=3600
+            ),
+            # Every Slack turn is a write as well as costly work, and a new thread
+            # writes its case too, so this has to be well above the costly pair
+            # or that one is never reached.
+            "per_account_write_slack": RateLimitConfig(
+                enabled=True, requests=300, window=60
+            ),
+            "per_account_write_slack_hourly": RateLimitConfig(
+                enabled=True, requests=3000, window=3600
+            ),
+            "per_account_read": RateLimitConfig(enabled=True, requests=120, window=60),
+            "per_account_read_hourly": RateLimitConfig(
                 enabled=True, requests=1200, window=3600
+            ),
+            "per_address_costly": RateLimitConfig(enabled=True, requests=10, window=60),
+            "per_address_costly_hourly": RateLimitConfig(
+                enabled=True, requests=60, window=3600
             ),
             "title_generation": RateLimitConfig(
                 enabled=True, requests=1, window=600

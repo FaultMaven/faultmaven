@@ -1346,6 +1346,30 @@ def uncomposed_auth_service():
     return AuthService()
 
 
+class TokenIsAccountAuthService:
+    """An ``auth_service`` for limiter tests: the bearer token is the account.
+
+    ``verify_token`` returns ``{"sub": token}``, plus a ``service_channel`` for a
+    token in ``slack``. A token starting ``invalid`` is refused as the real
+    service refuses one.
+    """
+
+    def __init__(self, slack=()):
+        self._slack = frozenset(slack)
+
+    def verify_token(self, token: str, token_type: str = "access"):
+        from faultmaven.modules.auth.domain.services.auth_service import (
+            AuthenticationError,
+        )
+
+        if token.startswith("invalid"):
+            raise AuthenticationError("Invalid token", error_code="INVALID_TOKEN")
+        claims = {"sub": token, "type": token_type}
+        if token in self._slack:
+            claims["service_channel"] = "slack"
+        return claims
+
+
 def log_field(record, name):
     """Read a structured field off a captured log record, wherever this stack put it.
 

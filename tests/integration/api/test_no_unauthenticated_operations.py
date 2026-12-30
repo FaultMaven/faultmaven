@@ -384,6 +384,24 @@ def _format(operations) -> str:
 
 @pytest.mark.integration
 @pytest.mark.security
+def test_the_costly_open_operations_are_the_ones_limited_by_address():
+    """A caller with no account is charged for costly work by its address."""
+    from faultmaven.api.middleware.rate_limiting import (
+        ANONYMOUS_COSTLY_ROUTES,
+        RequestCost,
+        request_cost,
+    )
+
+    costly = {
+        (method, path)
+        for method, path in PUBLIC_OPERATIONS
+        if request_cost(method, path) is RequestCost.COSTLY
+    }
+    assert costly == ANONYMOUS_COSTLY_ROUTES
+
+
+@pytest.mark.integration
+@pytest.mark.security
 def test_the_document_under_test_is_the_whole_surface():
     """The guard must not pass by having nothing to check.
 

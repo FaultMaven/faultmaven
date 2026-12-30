@@ -82,6 +82,7 @@ from faultmaven.infrastructure.concurrency.request_fingerprint import (
 )
 from faultmaven.infrastructure.logging.coordinator import current_correlation_id
 from faultmaven.infrastructure.observability.tracing import trace
+from faultmaven.infrastructure.protection.deferred_charge import charge_deferred_cost
 from faultmaven.infrastructure.protection.tenant_turn_cap import (
     TenantTurnCapExceeded,
     TenantTurnCapUnavailable,
@@ -927,6 +928,10 @@ async def submit_turn(
                 if http_response is not None:
                     http_response.headers[IDEMPOTENCY_REPLAYED_HEADER] = "true"
                 return await _turn_gated_for_viewer(request, current_user, keyed.replay)
+
+        # Not a replay and not a duplicate of a running turn, so this one runs:
+        # the rate limiter's costly charge, which it left to here for a keyed turn.
+        await charge_deferred_cost(request)
 
         # Marked as being deleted (ADR-022): refused before anything runs, and
         # after a replay, which writes nothing.

@@ -312,9 +312,9 @@ protection_duration_seconds = Histogram(
 # Structured logging format
 {
     "event": "rate_limit_exceeded",
-    "session_id": "abc123",
+    "account_id": "user_abc123",
     "endpoint": "/api/v1/cases/{case_id}/turns",
-    "limit_type": "per_session",
+    "limit_type": "per_account_costly",
     "current_count": 15,
     "limit": 10,
     "window": 60,
@@ -324,17 +324,16 @@ protection_duration_seconds = Histogram(
 }
 ```
 
-`limit_type` takes one of five values, not one: `global`, `per_session`,
-`per_session_hourly`, `per_session_read`, `per_session_read_hourly`. **An alert
-written against `per_session` alone sees no read refusals at all** — reads were
-moved to their own pair of buckets in fm#994, so a throttled UI now reports
-`per_session_read` or `per_session_read_hourly`. Match on the prefix
-`per_session` (which covers all four) or enumerate them.
+`limit_type` is `global`, `per_address_costly` or one of the per-account buckets:
+`per_account_costly`, `per_account_costly_slack`, `per_account_write`,
+`per_account_write_slack`, `per_account_read`. All but `global` also exist with
+`_hourly`. Match on the prefix `per_account_` to cover every per-account bucket; an
+alert written against one of them sees no refusals by the others.
 
 Note that `RateLimitMiddleware` currently emits this as a single formatted
 message rather than as the structured fields above —
-`Rate limit exceeded: per_session_read, count=121/120, retry_after=60s, ip=…,
-session=…` — so a log-based alert has to match within the message text. The
+`Rate limit exceeded: per_account_read, count=121/120, retry_after=60s, ip=…,
+account=…` — so a log-based alert has to match within the message text. The
 structured shape above is the target, not what ships today.
 
 ## Testing Strategy
@@ -388,13 +387,9 @@ points at it.
 
 Two things to know before turning a dial:
 
-- **Reads and writes are separate buckets.** `per_session` / `per_session_hourly`
-  meter writes and the few embedding-backed GETs; `per_session_read` /
-  `per_session_read_hourly` meter ordinary navigation. Raising `per_session`
-  because the UI is being throttled treats the wrong bucket — that symptom is
-  almost always the read pair.
-- **Both read keys must be set together.** The middleware applies the split only
-  when it finds both, and meters reads against the write buckets (logging why)
-  when either is missing. That is deliberate: the limiter allows anything it
-  holds no configuration for, so a half-configured split would leave reads
-  unmetered rather than merely tighter.
+- **Costly work, other writes and reads are separate buckets.** Raising
+  `per_account_costly` because the UI is being throttled treats the wrong bucket:
+  that symptom is almost always the read pair. `X-RateLimit-Policy` on the refusal
+  names the bucket.
+- **Both keys of a pair must be set together.** With either missing, the
+  middleware meters those requests against a tighter pair and logs why.

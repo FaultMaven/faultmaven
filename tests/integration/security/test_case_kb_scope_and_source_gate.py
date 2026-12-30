@@ -542,6 +542,7 @@ def _viewer(user_id: str) -> Any:
 
 def _request(world: _World) -> Any:
     return SimpleNamespace(
+        state=SimpleNamespace(),
         app=SimpleNamespace(
             state=SimpleNamespace(
                 knowledge_service=world.knowledge,
@@ -549,7 +550,7 @@ def _request(world: _World) -> Any:
                 llm_provider=None,
                 redis_client=None,
             )
-        )
+        ),
     )
 
 

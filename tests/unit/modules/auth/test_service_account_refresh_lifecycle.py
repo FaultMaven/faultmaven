@@ -237,6 +237,8 @@ class TestServiceAccountRefreshLifecycle:
         assert claims is not None
         assert claims["sub"] == "user-slack-agent"
         assert claims["type"] == "access"
+        # What the rate limiter sizes the account's allowance by.
+        assert claims["service_channel"] == "slack"
 
     async def test_a_deactivated_account_cannot_refresh(
         self, credential, oauth_service, user_store

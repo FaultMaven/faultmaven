@@ -51,6 +51,8 @@ def _request(peer, headers=None):
         raw=[(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
     )
     request.url = Mock(path="/api/v1/cases")
+    request.method = "GET"
+    request.scope = {"path": "/api/v1/cases"}
     request.query_params = {}
     request.cookies = {}
     return request
@@ -108,7 +110,7 @@ class TestTheLimiterKeysOnTheResolvedAddress:
         middleware.rate_limiter.check_rate_limits = AsyncMock(side_effect=capture)
         request = _request(ATTACKER, {"X-Forwarded-For": "1.2.3.4"})
 
-        await middleware._check_rate_limits(request)
+        await middleware._check_rate_limits(request, None)
 
         global_specs = [
             spec for spec in recorded["specs"] if spec.limit_type is LimitType.GLOBAL

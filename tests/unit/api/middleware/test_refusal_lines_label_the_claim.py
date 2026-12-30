@@ -14,9 +14,10 @@ anything at all. Two labels of the same shape, one fact and one assertion —
 which is the shape fm#1461 ruled against, here in prose rather than in a
 structured field.
 
-Both are still recorded, because correlating a flood by the id it rotates
-through is useful. They are called ``claimed_session``, so an operator cannot
-mistake one for the other.
+The deduplication line still records the caller's id, as ``claimed_session``, so
+an operator cannot mistake it for a checked one. The rate-limit line names what
+the limiter keyed on instead: the resolved address and the account of the
+verified token.
 
 These drive the response builders directly. The refusal path is what produces
 the line, and the dispatcher's own route to it is covered elsewhere
@@ -31,7 +32,10 @@ import pytest
 from starlette.requests import Request
 
 from faultmaven.api.middleware.deduplication import DeduplicationMiddleware
-from faultmaven.api.middleware.rate_limiting import RateLimitMiddleware
+from faultmaven.api.middleware.rate_limiting import (
+    RateLimitAccount,
+    RateLimitMiddleware,
+)
 from faultmaven.config.protection import get_development_protection_settings
 from faultmaven.models.protection import RateLimitError
 
@@ -66,22 +70,25 @@ def _messages(caplog):
 @pytest.mark.unit
 @pytest.mark.security
 class TestARefusalNamesTheClaimAsAClaim:
-    def test_the_rate_limit_warning(self, caplog):
+    @pytest.mark.parametrize("account", ["acct-verified", None])
+    def test_the_rate_limit_warning(self, caplog, account):
         middleware = RateLimitMiddleware(
             app=MagicMock(), settings=get_development_protection_settings()
         )
         error = RateLimitError(
-            retry_after=30, limit_type="per_session", current_count=11, limit=10
+            retry_after=30, limit_type="per_account_costly", current_count=11, limit=10
         )
 
         with caplog.at_level("DEBUG"):
             middleware._create_rate_limit_response(
-                error, _request({"X-Session-ID": CLAIMED_SESSION})
+                error,
+                _request({"X-Session-ID": CLAIMED_SESSION}),
+                RateLimitAccount(account) if account else None,
             )
 
         line = _messages(caplog)
-        assert f"claimed_session={CLAIMED_SESSION}" in line
-        assert f"session={CLAIMED_SESSION}" not in line.replace("claimed_session=", "")
+        assert f"account={account}" in line
+        assert CLAIMED_SESSION not in line
         assert "ip=" in line, "the resolved client is the fact on this line"
 
     def test_the_duplicate_request_line(self, caplog):

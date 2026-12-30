@@ -152,12 +152,20 @@ _ALLOWED: dict[tuple[str, str, str], str] = {
     (
         "faultmaven/api/middleware/rate_limiting.py",
         "dispatch",
-        "self._create_rate_limit_response(e, request)",
+        "self._create_rate_limit_response(e, request, account)",
     ): (
         "Typed domain exception. `RateLimitError` is raised by this codebase "
         "and the 429 body is built from its declared fields, not `str(e)`. A "
         "caller told to back off has to be told what it exceeded — the "
         "#866/#966 carve-out."
+    ),
+    (
+        "faultmaven/api/middleware/rate_limiting.py",
+        "_settle_deferred",
+        "self._create_rate_limit_response(e, request, account)",
+    ): (
+        "The same `RateLimitError` body as `dispatch`'s, for a charge the turn "
+        "route settles."
     ),
     (
         "faultmaven/api/protection.py",

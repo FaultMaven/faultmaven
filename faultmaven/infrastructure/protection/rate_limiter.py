@@ -193,7 +193,7 @@ class RedisRateLimiter:
     Redis-backed sliding window rate limiter
 
     Features:
-    - Multiple limit types (global, per-session read/write, per-session hourly)
+    - Multiple limit types (global by address; per account by cost, per minute and hourly)
     - Sliding window algorithm for smooth rate limiting
     - One Lua script per request, deciding every window atomically
     """

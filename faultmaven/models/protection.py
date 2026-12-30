@@ -28,16 +28,27 @@ class LimitType(str, Enum):
     """Types of rate limits"""
 
     GLOBAL = "global"
-    PER_SESSION = "per_session"
     PER_ENDPOINT = "per_endpoint"
-    PER_SESSION_HOURLY = "per_session_hourly"
-    # Cheap read traffic — SPA navigation — is metered in its own pair of
-    # buckets rather than in ``per_session``/``per_session_hourly``. Sharing the
-    # write buckets is what made a burst of GETs refuse the next POST turn; the
-    # split is what keeps a read flood out of the quota that protects LLM
-    # compute. See ``RateLimitMiddleware._check_rate_limits``.
-    PER_SESSION_READ = "per_session_read"
-    PER_SESSION_READ_HOURLY = "per_session_read_hourly"
+    # One account's requests, in pairs of a per-minute and an hourly bucket. A
+    # request is charged to one pair, chosen by what it costs: work that spends
+    # LLM, embedding or runbook-check compute, any other write, or a cheap read.
+    # Separate pairs keep a burst of one kind from refusing another (fm#994). A
+    # Slack workspace's service account speaks for everyone in the workspace, so
+    # its costly work and its writes have roomier pairs of their own. See
+    # ``RateLimitMiddleware._check_rate_limits``.
+    PER_ACCOUNT_COSTLY = "per_account_costly"
+    PER_ACCOUNT_COSTLY_HOURLY = "per_account_costly_hourly"
+    PER_ACCOUNT_COSTLY_SLACK = "per_account_costly_slack"
+    PER_ACCOUNT_COSTLY_SLACK_HOURLY = "per_account_costly_slack_hourly"
+    PER_ACCOUNT_WRITE = "per_account_write"
+    PER_ACCOUNT_WRITE_HOURLY = "per_account_write_hourly"
+    PER_ACCOUNT_WRITE_SLACK = "per_account_write_slack"
+    PER_ACCOUNT_WRITE_SLACK_HOURLY = "per_account_write_slack_hourly"
+    PER_ACCOUNT_READ = "per_account_read"
+    PER_ACCOUNT_READ_HOURLY = "per_account_read_hourly"
+    # Costly work for a caller with no account, keyed on the client address.
+    PER_ADDRESS_COSTLY = "per_address_costly"
+    PER_ADDRESS_COSTLY_HOURLY = "per_address_costly_hourly"
     TITLE_GENERATION = "title_generation"
     # The OAuth/SSO endpoint limiter in ``modules/auth/api/rate_limiting.py``.
     # It enforces a tighter quota (5–10/min) than any of the limits above, so a
@@ -100,10 +111,22 @@ class ProtectionSettings(BaseModel):
     rate_limits: Dict[str, RateLimitConfig] = Field(
         default_factory=lambda: {
             "global": RateLimitConfig(requests=1000, window=60),
-            "per_session": RateLimitConfig(requests=20, window=60),
-            "per_session_hourly": RateLimitConfig(requests=100, window=3600),
-            "per_session_read": RateLimitConfig(requests=240, window=60),
-            "per_session_read_hourly": RateLimitConfig(requests=3000, window=3600),
+            "per_account_costly": RateLimitConfig(requests=20, window=60),
+            "per_account_costly_hourly": RateLimitConfig(requests=120, window=3600),
+            "per_account_costly_slack": RateLimitConfig(requests=120, window=60),
+            "per_account_costly_slack_hourly": RateLimitConfig(
+                requests=1200, window=3600
+            ),
+            "per_account_write": RateLimitConfig(requests=120, window=60),
+            "per_account_write_hourly": RateLimitConfig(requests=1200, window=3600),
+            "per_account_write_slack": RateLimitConfig(requests=600, window=60),
+            "per_account_write_slack_hourly": RateLimitConfig(
+                requests=6000, window=3600
+            ),
+            "per_account_read": RateLimitConfig(requests=240, window=60),
+            "per_account_read_hourly": RateLimitConfig(requests=3000, window=3600),
+            "per_address_costly": RateLimitConfig(requests=20, window=60),
+            "per_address_costly_hourly": RateLimitConfig(requests=120, window=3600),
             "title_generation": RateLimitConfig(requests=1, window=300),
             "agent_query": RateLimitConfig(requests=5, window=60),
         }
@@ -159,7 +182,7 @@ class RateLimitSpec:
     """One window to weigh as part of an all-or-nothing rate limit decision.
 
     A request is usually subject to several windows at once (an address-keyed
-    global limit, a session-keyed per-minute and hourly pair). They are passed
+    global limit, an account-keyed per-minute and hourly pair). They are passed
     together rather than checked one at a time so that a refusal by any of them
     consumes quota in none of them — see ``_WINDOWS_SCRIPT``.
 
