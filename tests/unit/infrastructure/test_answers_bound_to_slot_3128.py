@@ -337,7 +337,7 @@ async def test_a_count_lists_the_workers_lines_uncopied(monkeypatch):
         lambda got: (order.append("read"), read_answer(got))[1],
     )
     tool = SearchFileTool()
-    resolved = AsyncMock(return_value=(content, "a.log", "a.log", MagicMock()))
+    resolved = AsyncMock(return_value=(content, "a.log", MagicMock()))
     monkeypatch.setattr(tool, "_resolve_evidence_content", resolved)
     params = {"evidence_id": "ev", "query": "ERROR", "search_type": "regex"}
     result = await tool.execute_with_context(

@@ -592,7 +592,7 @@ async def _reextract_under_override(
         content = _binary_placeholder(filename, file_meta.content_type, len(raw_bytes))
         logger.info(
             "binary content: skipping UTF-8 decode on reclassify",
-            extra={"filename": filename, "size_bytes": len(raw_bytes)},
+            extra={"file_id": file_meta.file_id, "size_bytes": len(raw_bytes)},
         )
     else:
         content = raw_bytes.decode("utf-8", errors="replace")

@@ -412,7 +412,6 @@ class ConversionService:
             "document_conversion_started",
             extra={
                 "conversion_id": conversion_id,
-                "source_filename": original_filename,
                 "content_type": content_type,
                 "scope": scope,
             },
@@ -442,7 +441,6 @@ class ConversionService:
         analysis = await _analyze_document(
             self._llm_router,
             preprocessing.extracted_text,
-            original_filename,
             sanitizer=self._sanitizer,
             conversion_id=conversion_id,
         )

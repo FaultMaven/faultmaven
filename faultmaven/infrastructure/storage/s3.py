@@ -27,6 +27,7 @@ from faultmaven.infrastructure.storage.base import (
     StorageType,
     StoredFile,
 )
+from faultmaven.utils.loggable_key import loggable_key
 from faultmaven.utils.optional_dependency import module_is_usable
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,10 @@ class S3StorageBackend(IFileStorageBackend):
         """
         return f"{self.prefix}{key}"
 
+    def _log_name(self, key: str) -> str:
+        """The full key as a log line names it, without the file's name."""
+        return f"{self.prefix}{loggable_key(key)}"
+
     async def _call(self, method_name: str, **kwargs: Any) -> Any:
         """Run a blocking boto3 client call off the event loop.
 
@@ -177,7 +182,7 @@ class S3StorageBackend(IFileStorageBackend):
 
         await self._call("put_object", **put_kwargs)
 
-        logger.info(f"Stored file to S3: {full_key} ({len(data)} bytes)")
+        logger.info(f"Stored file to S3: {self._log_name(key)} ({len(data)} bytes)")
 
         return StoredFile(
             key=key,
@@ -210,7 +215,9 @@ class S3StorageBackend(IFileStorageBackend):
 
         try:
             data = await asyncio.to_thread(_get)
-            logger.debug(f"Retrieved file from S3: {full_key} ({len(data)} bytes)")
+            logger.debug(
+                f"Retrieved file from S3: {self._log_name(key)} ({len(data)} bytes)"
+            )
             return data
         except ClientError as e:
             if e.response.get("Error", {}).get("Code") == "NoSuchKey":
@@ -238,7 +245,7 @@ class S3StorageBackend(IFileStorageBackend):
 
         await self._call("delete_object", Bucket=self.bucket_name, Key=full_key)
 
-        logger.info(f"Deleted file from S3: {full_key}")
+        logger.info(f"Deleted file from S3: {self._log_name(key)}")
         return True
 
     async def get_file_info(self, key: str) -> Optional[StoredFile]:

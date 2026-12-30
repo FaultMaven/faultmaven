@@ -190,7 +190,7 @@ async def _extract(monkeypatch):
         classifier=MagicMock(), logs_extractor=stubs.CrimeScene()
     )
     return await service._extract_with_timeout(
-        stubs.CrimeScene(), "content", "x.log", principal="u1"
+        stubs.CrimeScene(), "content", principal="u1"
     )
 
 

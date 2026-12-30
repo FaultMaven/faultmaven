@@ -168,6 +168,7 @@ from faultmaven.modules.evidence.domain.services.file_storage_service import (
     FileStorageService,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_key
 
 logger = logging.getLogger(__name__)
 
@@ -377,7 +378,7 @@ async def cleanup_orphaned_files(
             "%d sidecar(s) have no corresponding file and were left in place; "
             "first few: %s",
             len(strays),
-            strays[:5],
+            [loggable_key(key) for key in strays[:5]],
         )
 
     # Fail-closed guard on how the reference set lines up with the candidates.
@@ -411,6 +412,7 @@ async def cleanup_orphaned_files(
 
     for storage_key in candidates:
         result["scanned"] += 1
+        log_name = loggable_key(storage_key)
 
         # Classify against the authority for every candidate, before any
         # decision branch can `continue` past it — otherwise the standing
@@ -430,7 +432,7 @@ async def cleanup_orphaned_files(
             # licence to delete.
             logger.warning(
                 "Unreadable sidecar for %s — skipping: %s",
-                storage_key,
+                log_name,
                 exception_log_name(e),
             )
             result["errors"] += 1
@@ -447,7 +449,7 @@ async def cleanup_orphaned_files(
 
         uploaded_at_str = payload.get("uploaded_at")
         if not uploaded_at_str:
-            logger.warning("Sidecar for %s missing uploaded_at — skipping", storage_key)
+            logger.warning("Sidecar for %s missing uploaded_at — skipping", log_name)
             result["errors"] += 1
             continue
 
@@ -456,7 +458,7 @@ async def cleanup_orphaned_files(
         except ValueError:
             logger.warning(
                 "Sidecar for %s has unparseable uploaded_at=%r — skipping",
-                storage_key,
+                log_name,
                 uploaded_at_str,
             )
             result["errors"] += 1
@@ -475,7 +477,7 @@ async def cleanup_orphaned_files(
         # Its own bucket, not skipped_linked: this is the drift the sweep would
         # have destroyed, and folding it into a neighbouring counter would make
         # the count lie about why. It is also the operator signal the mark_linked
-        # path never had — the WARNING names the file.
+        # path never had — the WARNING names the object.
         if is_referenced:
             result["skipped_db_referenced"] += 1
             _inc(EVIDENCE_ORPHAN_FILES_RESCUED_TOTAL)
@@ -484,7 +486,7 @@ async def cleanup_orphaned_files(
                 "uploaded_files row still references it — NOT deleting "
                 "(uploaded=%s). The sidecar's linked flag was never flipped; "
                 "see issue #1232.",
-                storage_key,
+                log_name,
                 uploaded_at_str,
             )
             continue
@@ -497,7 +499,7 @@ async def cleanup_orphaned_files(
         if dry_run:
             logger.info(
                 "[DRY RUN] would delete orphan: %s (uploaded=%s, linked=False)",
-                storage_key,
+                log_name,
                 uploaded_at_str,
             )
             continue
@@ -513,12 +515,12 @@ async def cleanup_orphaned_files(
             _inc(EVIDENCE_ORPHAN_FILES_DELETED_TOTAL)
             logger.info(
                 "Deleted orphan: %s (uploaded=%s)",
-                storage_key,
+                log_name,
                 uploaded_at_str,
             )
         except Exception as e:
             logger.error(
-                "Failed to delete orphan %s: %s", storage_key, exception_log_name(e)
+                "Failed to delete orphan %s: %s", log_name, exception_log_name(e)
             )
             result["errors"] += 1
 

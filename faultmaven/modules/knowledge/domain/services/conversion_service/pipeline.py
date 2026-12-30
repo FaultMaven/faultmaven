@@ -38,7 +38,6 @@ def knowledge_route() -> RoleRoute:
 async def _analyze_document(
     llm_router,
     text: str,
-    filename: str,
     *,
     sanitizer,
     conversion_id: str,
@@ -84,7 +83,7 @@ async def _analyze_document(
         _analyze,
         max_tokens=ANALYSIS_MAX_TOKENS,
         ceiling=ANALYSIS_MAX_TOKENS_CEILING,
-        label=f"document analysis ({filename})",
+        label=f"document analysis ({conversion_id})",
     )
 
     if response.is_truncated:

@@ -481,7 +481,6 @@ def _sanity_of(
 def _keep_unparsed_content(
     answer: _UnparsedAnswer,
     content: str,
-    filename: str,
     extractor: str,
     redact: bool,
 ) -> _Tier1Extract:
@@ -499,9 +498,9 @@ def _keep_unparsed_content(
     if redact:  # a repeated key's reason quotes the key
         reason = kept_upload(reason, MAX_STORED_EXTRACT_CHARS, redact=True)[0]
     logger.info(
-        "Tier 1 %s could not parse %s (%s): keeping the content",
+        "Tier 1 %s could not parse %d chars (%s): keeping the content",
         extractor,
-        filename,
+        len(content),
         reason,
     )
     PREPROCESSING_UNPARSED_SHAPE_TOTAL.labels(
@@ -786,7 +785,7 @@ class PreprocessingService:
         unified_data_type = to_unified_data_type(detailed_data_type)
 
         logger.info(
-            f"classify_and_extract: {filename} → {detailed_data_type.value} "
+            f"classify_and_extract: {len(content)} chars → {detailed_data_type.value} "
             f"(unified={unified_data_type.value}, "
             f"source={classification.source}, "
             f"confidence={classification.confidence:.2f})"
@@ -852,9 +851,7 @@ class PreprocessingService:
                     "skipping extractor (content already structured)"
                 )
                 detailed_data_type, unified_data_type, epoch_policy_type = (
-                    self._settle_uncertain(
-                        classification, filename, content, detailed_data_type
-                    )
+                    self._settle_uncertain(classification, content, detailed_data_type)
                 )
                 metadata = {
                     "passthrough": True,
@@ -907,7 +904,6 @@ class PreprocessingService:
                 "classify_and_extract: page_capture shape invalid, "
                 "falling through to standard extractor dispatch",
                 extra={
-                    "attachment_filename": filename,
                     "content_len": len(content),
                     "captured_at_preamble": has_captured_at,
                     "h2_heading": has_h2_heading,
@@ -938,18 +934,15 @@ class PreprocessingService:
             not over_bound or classification.classification_failed
         ):
             logger.info(
-                "classify_and_extract: %s has %d lines (< %d) and %d chars "
+                "classify_and_extract: %d lines (< %d) and %d chars "
                 "(stored bound %d) — raw passthrough, skipping extraction",
-                filename,
                 line_count,
                 MIN_EXTRACTION_LINES,
                 len(content),
                 MAX_STORED_EXTRACT_CHARS,
             )
             detailed_data_type, unified_data_type, epoch_policy_type = (
-                self._settle_uncertain(
-                    classification, filename, content, detailed_data_type
-                )
+                self._settle_uncertain(classification, content, detailed_data_type)
             )
             extraction = ExtractionResult(
                 method="raw_passthrough",
@@ -980,7 +973,7 @@ class PreprocessingService:
                 outcome="clarification"
             ).inc()
             logger.warning(
-                f"Classification failed for {filename} "
+                f"Classification failed for {len(content)} chars "
                 f"(confidence={classification.confidence:.2f}) — "
                 f"requesting user input"
             )
@@ -1044,7 +1037,6 @@ class PreprocessingService:
         # shot run matching pre-Phase-2 behaviour.
         return await self._dispatch_with_optional_retry(
             content=content,
-            filename=filename,
             principal=principal,
             classification=classification,
             initial_data_type=detailed_data_type,
@@ -1053,9 +1045,7 @@ class PreprocessingService:
         )
 
     @staticmethod
-    def _settle_uncertain(
-        classification, filename: str, content: str, detailed_data_type
-    ):
+    def _settle_uncertain(classification, content: str, detailed_data_type):
         """The type a passthrough records, and the type whose bare-epoch
         timestamp policy applies to it.
 
@@ -1076,10 +1066,10 @@ class PreprocessingService:
             )
         PREPROCESSING_UNCERTAIN_CLASSIFICATION_TOTAL.labels(outcome="passthrough").inc()
         logger.info(
-            "classify_and_extract: %s classification uncertain "
+            "classify_and_extract: %d chars, classification uncertain "
             "(confidence=%.2f, guess=%s, %d lines) and no extractor runs — "
             "passthrough as unstructured_text, no clarification",
-            filename,
+            len(content),
             classification.confidence,
             detailed_data_type.value,
             _line_count(content),
@@ -1093,7 +1083,6 @@ class PreprocessingService:
     async def _dispatch_with_optional_retry(
         self,
         content: str,
-        filename: str,
         classification,
         initial_data_type: DataType,
         initial_triggered_by: str,
@@ -1115,7 +1104,7 @@ class PreprocessingService:
         retry_enabled = get_settings().preprocessing.extractor_retry_enabled
 
         initial = await self._run_single_dispatch(
-            content, filename, initial_data_type, principal, check=retry_enabled
+            content, initial_data_type, principal, check=retry_enabled
         )
 
         if not retry_enabled:
@@ -1181,7 +1170,7 @@ class PreprocessingService:
                 alt_type.value,
             )
             alt_extraction = await self._run_single_dispatch(
-                content, filename, alt_type, principal, check=True
+                content, alt_type, principal, check=True
             )
             alt_sanity = _sanity_of(alt_extraction, alt_type, content)
             attempts.append(
@@ -1206,9 +1195,9 @@ class PreprocessingService:
             # we reuse ``"direct"`` here and rely on the metadata block
             # carrying the ``chosen_type = "direct_fallback"`` signal.
             logger.warning(
-                "Phase 2 retry exhausted for %s: all %d candidates failed "
+                "Phase 2 retry exhausted for %d chars: all %d candidates failed "
                 "sanity; falling back to direct truncation",
-                filename,
+                len(content),
                 len(attempts),
             )
             winning_extraction = ExtractionResult(
@@ -1232,7 +1221,6 @@ class PreprocessingService:
     async def _run_single_dispatch(
         self,
         content: str,
-        filename: str,
         data_type: DataType,
         principal: str,
         *,
@@ -1248,7 +1236,7 @@ class PreprocessingService:
         extractor = self.extractors.get(data_type)
         if extractor:
             return await self._extract_with_timeout(
-                extractor, content, filename, principal, data_type if check else None
+                extractor, content, principal, data_type if check else None
             )
         logger.warning(f"No extractor for {data_type.value}, using direct truncation")
         return ExtractionResult(
@@ -1570,7 +1558,6 @@ class PreprocessingService:
         self,
         extractor: object,
         content: str,
-        filename: str,
         principal: str,
         check_as: Optional[DataType] = None,
     ) -> ExtractionResult:
@@ -1610,7 +1597,7 @@ class PreprocessingService:
         except TimeoutError:
             logger.warning(
                 f"Tier 1 extraction found no slot free within "
-                f"{TIER1_SLOT_WAIT_SECONDS}s for {filename}. "
+                f"{TIER1_SLOT_WAIT_SECONDS}s for {len(content)} chars. "
                 f"Falling back to TEXT preview."
             )
             return await preview(busy_fallback=True)
@@ -1627,7 +1614,7 @@ class PreprocessingService:
             if end.bound == "work":
                 logger.warning(
                     f"Tier 1 extraction timed out after {TIER1_TIMEOUT_SECONDS}s "
-                    f"for {filename}. Falling back to TEXT preview."
+                    f"for {len(content)} chars. Falling back to TEXT preview."
                 )
                 return await preview(timeout_fallback=True)
             if end.timed_out:
@@ -1650,7 +1637,8 @@ class PreprocessingService:
             payload, file_extract = end.result
         except Exception as e:
             logger.error(
-                f"Tier 1 extraction failed for {filename}: {exception_log_name(e)}. "
+                f"Tier 1 extraction failed for {len(content)} chars: "
+                f"{exception_log_name(e)}. "
                 f"Falling back to TEXT preview."
             )
             return await preview(
@@ -1667,6 +1655,6 @@ class PreprocessingService:
             return answer
         # The upload's redaction can take seconds, so it holds no slot.
         keep = functools.partial(
-            _keep_unparsed_content, answer, content, filename, cls.__name__, redact
+            _keep_unparsed_content, answer, content, cls.__name__, redact
         )
         return await _off_loop(content, keep) if redact else keep()

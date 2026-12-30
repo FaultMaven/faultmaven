@@ -593,7 +593,9 @@ async def upload_document(
     saved (#2461).
     """
     logger = logging.getLogger(__name__)
-    logger.info(f"Uploading document: {file.filename}")
+    logger.info(
+        f"Uploading document: name_len={len(file.filename or '')}, size={file.size}"
+    )
 
     # Uploading a finished runbook file is an INPUT METHOD, not a publishing
     # tier. It used to be both: the route carried a `require_platform_admin`
@@ -668,7 +670,8 @@ async def upload_document(
             and file_ext not in allowed_extensions
         ):
             logger.warning(
-                f"Invalid file type for runbook upload: {file.content_type} ({filename})"
+                f"Invalid file type for runbook upload: {file.content_type} "
+                f"(name_len={len(filename)})"
             )
             raise HTTPException(
                 status_code=415,

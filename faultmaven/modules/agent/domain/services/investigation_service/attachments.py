@@ -34,6 +34,7 @@ from faultmaven.modules.agent.domain.services.query_classifier import (
 from faultmaven.modules.case.contracts import Case, CaseState
 from faultmaven.modules.case.domain.models.evidence import UploadedFile
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_key
 
 logger = logging.getLogger(__name__)
 
@@ -370,7 +371,7 @@ async def _preprocess_attachment(
         logger.info(
             "binary attachment: skipping UTF-8 decode",
             extra={
-                "attachment_filename": attachment.filename,
+                "case_id": case.case_id,
                 "content_type": attachment.content_type,
                 "size_bytes": len(attachment.content),
             },
@@ -443,18 +444,18 @@ async def _preprocess_attachment(
             existing_file = min(in_case_matches, key=lambda f: f.uploaded_at_turn)
     else:
         logger.warning(
-            "No content_hash for '%s' on case %s — per-case dedup could not "
-            "run and novelty is UNDETERMINED for this attachment; the turn "
+            "No content_hash for an attachment of %d bytes on case %s — per-case "
+            "dedup could not run and novelty is UNDETERMINED for this attachment; the turn "
             "is scored conservatively (#1136's upload progress arm will not "
             "arm on it).",
-            attachment.filename,
+            len(attachment.content),
             case.case_id,
         )
     if existing_file is not None:
         logger.info(
-            "Duplicate upload detected: file '%s' matches %s (turn %s) "
+            "Duplicate upload detected: %d bytes match %s (turn %s) "
             "in case %s — reusing existing UploadedFile",
-            attachment.filename,
+            len(attachment.content),
             existing_file.file_id,
             existing_file.uploaded_at_turn,
             case.case_id,
@@ -681,7 +682,7 @@ async def _mark_turn_uploads_linked(
                     "mark_linked returned False for %s (non-fatal; the "
                     "orphan sweep asks the database, so the file is safe "
                     "— but a sidecar write just failed)",
-                    storage_ref,
+                    loggable_key(storage_ref),
                 )
         except asyncio.TimeoutError:
             _record_mark_linked_failure("timed_out")
@@ -690,7 +691,7 @@ async def _mark_turn_uploads_linked(
                 "orphan sweep asks the database, so the file is safe — but a "
                 "sidecar write did not finish)",
                 MARK_LINKED_TIMEOUT_SECONDS,
-                storage_ref,
+                loggable_key(storage_ref),
             )
         except Exception as e:
             _record_mark_linked_failure("raised")
@@ -698,7 +699,7 @@ async def _mark_turn_uploads_linked(
                 "mark_linked failed for %s (non-fatal; the orphan sweep "
                 "asks the database, so the file is safe — but a sidecar "
                 "write just failed): %s",
-                storage_ref,
+                loggable_key(storage_ref),
                 exception_log_name(e),
             )
 

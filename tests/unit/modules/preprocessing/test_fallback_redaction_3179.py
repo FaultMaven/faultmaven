@@ -93,7 +93,7 @@ async def _route(route: str, extractor, content: str, monkeypatch):
         monkeypatch.setattr(worker_process, "run", run)
     try:
         return await _service()._extract_with_timeout(
-            extractor, content, "upload.txt", principal="u1"
+            extractor, content, principal="u1"
         )
     finally:
         if route == "busy":

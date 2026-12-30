@@ -1077,7 +1077,7 @@ async def test_a_section_named_as_a_key_is_a_repeat_that_keeps_its_pairs():
     )
 
     extraction = await service._extract_with_timeout(
-        StructuredConfigExtractor(), SECTION_NAMED_AS_A_KEY, "app.ini", principal="u1"
+        StructuredConfigExtractor(), SECTION_NAMED_AS_A_KEY, principal="u1"
     )
 
     reason = (
