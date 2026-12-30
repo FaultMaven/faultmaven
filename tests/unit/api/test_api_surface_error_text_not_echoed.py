@@ -160,6 +160,14 @@ _ALLOWED: dict[tuple[str, str, str], str] = {
         "#866/#966 carve-out."
     ),
     (
+        "faultmaven/api/middleware/rate_limiting.py",
+        "_settle_deferred",
+        "self._create_rate_limit_response(e, request, account)",
+    ): (
+        "The same `RateLimitError` body as `dispatch`'s, for a charge the turn "
+        "route settles."
+    ),
+    (
         "faultmaven/api/protection.py",
         "setup_protection_middleware",
         "setup_info",

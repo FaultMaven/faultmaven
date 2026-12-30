@@ -11,15 +11,18 @@ import re
 import time
 from dataclasses import dataclass
 from enum import Enum
+from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from faultmaven.config.idempotency_key import is_valid_idempotency_key
 from faultmaven.utils.exception_name import exception_log_name
 
 from ...infrastructure.protection import RedisRateLimiter
+from ...infrastructure.protection.deferred_charge import DeferredCharge
 from ...models.protection import (
     LimitType,
     ProtectionErrorResponse,
@@ -153,6 +156,12 @@ class RateLimitAccount:
 
     account_id: str
     is_slack_service: bool = False
+
+
+# The one costly route that can answer without running: a turn whose
+# ``Idempotency-Key`` names a turn already running or already committed. Which it
+# is, only the route can tell, so it settles the charge (``DeferredCharge``).
+_TURN_PATH = re.compile(r"^/api/v1/cases/[^/]+/turns$")
 
 
 def _bearer_token(authorization: Optional[str]) -> Optional[str]:
@@ -414,6 +423,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # is outside the handlers above, so a failure in the route — or in the
         # header path on the way back — can never re-enter ``call_next``.
         response = await call_next(request)
+
+        deferred = getattr(request.state, "deferred_charge", None)
+        if isinstance(deferred, DeferredCharge) and deferred.refusal is not None:
+            if deferred.refusal.status_code == 429:
+                self._update_metrics(check_duration, blocked=True)
+            return deferred.refusal
 
         # ``results is None`` means no check was performed at all: limiting is
         # off, the request was bypassed (headers, probe paths, static), there was
@@ -702,6 +717,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         The pairs are independent in both windows, so a flood of one kind can
         only refuse its own kind (fm#994): browsing cannot use up the next turn.
 
+        A keyed turn is counted as a write here, and as costly work by the route
+        if it runs (``DeferredCharge``).
+
         Spec order is precedence order — global, then per-minute, then hourly —
         so the limit a refused client is told about is the same one it was told
         about when these were three sequential checks.
@@ -727,11 +745,71 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             pair = _COST_BUCKETS[cost]
             if cost is RequestCost.COSTLY and account.is_slack_service:
                 pair = _SLACK_COSTLY_BUCKETS
-            specs.extend(
-                RateLimitSpec(key=account.account_id, limit_type=limit_type)
-                for limit_type in self._buckets[pair]
-            )
+            charged = self._account_specs(account, pair)
+            if self._is_keyed_turn(request):
+                as_write = self._account_specs(
+                    account, _COST_BUCKETS[RequestCost.WRITE]
+                )
+                # Equal when no write pair is configured: charged once, here.
+                if as_write != charged:
+                    request.state.deferred_charge = DeferredCharge(
+                        partial(self._settle_deferred, request, account, charged)
+                    )
+                    charged = as_write
+            specs.extend(charged)
 
+        return await self._enforce(specs)
+
+    def _account_specs(
+        self, account: RateLimitAccount, pair: Tuple[LimitType, LimitType]
+    ) -> List[RateLimitSpec]:
+        return [
+            RateLimitSpec(key=account.account_id, limit_type=limit_type)
+            for limit_type in self._buckets[pair]
+        ]
+
+    @staticmethod
+    def _is_keyed_turn(request: Request) -> bool:
+        """A turn carrying a key the route will accept."""
+        return (
+            request.method == "POST"
+            and _TURN_PATH.match(request.scope["path"].rstrip("/")) is not None
+            and is_valid_idempotency_key(request.headers.get("idempotency-key", ""))
+        )
+
+    async def _settle_deferred(
+        self,
+        request: Request,
+        account: RateLimitAccount,
+        specs: List[RateLimitSpec],
+    ) -> Optional[JSONResponse]:
+        """Charge ``specs``; the refusal to answer with, or ``None`` to go on.
+
+        The same outcomes as ``dispatch``'s own check, a failed check included.
+        """
+        try:
+            results = await self._enforce(specs)
+        except RateLimitError as e:
+            return self._create_rate_limit_response(e, request, account)
+        except Exception as e:
+            self.logger.error(
+                f"Rate limiting error: {exception_log_name(e)}", exc_info=e
+            )
+            self.metrics["errors"] += 1
+            if self.settings.fail_open_on_redis_error:
+                return None
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": "service_unavailable",
+                    "message": "Rate limiting service temporarily unavailable",
+                },
+            )
+        request.state.rate_limit_results.extend(results)
+        return None
+
+    async def _enforce(self, specs: List[RateLimitSpec]) -> List[RateLimitResult]:
+        """Check ``specs`` as one, raising ``RateLimitError`` if any refuses."""
         results = await self.rate_limiter.check_rate_limits(specs)
 
         for result in results:

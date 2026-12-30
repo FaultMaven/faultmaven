@@ -166,9 +166,12 @@ hour:
 * 120 and 1,200 for reads.
 A refusal is the same 429 with `Retry-After` as before. `X-RateLimit-Policy` names
 the limit, with new names: `per_account_costly`, `per_account_costly_slack`,
-`per_account_write`, `per_account_read`, and each with `_hourly`. A turn re-sent
-under its `Idempotency-Key` counts as a turn, so space the re-sends by
-`Retry-After`. The limit per address is unchanged.
+`per_account_write`, `per_account_read`, and each with `_hourly`. The limit per
+address is unchanged.
+
+A turn sent with an `Idempotency-Key` counts as a write each time it is sent, and
+as costly work only when it runs. Asking again about a turn that is running or
+committed is a write. A turn that failed and runs again is costly again.
 
 MINOR because no route, field or status changes, and every client already handles
 this 429.""",

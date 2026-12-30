@@ -56,11 +56,16 @@ tripped it would show up as a rise in ``metrics["errors"]`` rather than as a
 silent pass.
 """
 
+import asyncio
 import contextlib
 import itertools
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from faultmaven.api.middleware.rate_limiting import RateLimitMiddleware
@@ -505,3 +510,110 @@ def test_a_token_that_does_not_verify_names_no_account(real_app, served):
 
     assert {r.status_code for r in responses} == {401}
     assert {r.headers["X-RateLimit-Policy"] for r in responses} == {"global"}
+
+
+# ---------------------------------------------------------------------------
+# A turn asked about again under its Idempotency-Key
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def keyed_turns(real_app, served):
+    """The real app's turn route over one case, with the engine stubbed.
+
+    Yields ``(send, prepare_turn)``: ``send`` posts the same keyed turn, and
+    ``prepare_turn`` is what a turn that runs reaches.
+    """
+    from faultmaven.api.v1.dependencies import get_investigation_service
+    from faultmaven.modules.case.api.routes.dependencies import (
+        _di_get_case_service_dependency,
+    )
+    from tests.case_builders import investigating_case
+
+    case = investigating_case()
+    case_service = MagicMock()
+    case_service.get_case = AsyncMock(return_value=case)
+    case_service.require_case = AsyncMock(return_value=case)
+    case_service.get_turn_receipt = AsyncMock(return_value=None)
+    service = MagicMock()
+    service.prepare_turn = AsyncMock()
+    overrides = {
+        _di_get_case_service_dependency: lambda: case_service,
+        get_investigation_service: lambda: service,
+    }
+    headers = {
+        "Authorization": f"Bearer {_token(real_app, f'acct-{uuid.uuid4()}')}",
+        "Idempotency-Key": f"turn_{uuid.uuid4().hex}",
+    }
+
+    def send():
+        return served.post(
+            f"/api/v1/cases/{case.case_id}/turns",
+            data={"query": "why is it slow?"},
+            headers=headers,
+        )
+
+    real_app.dependency_overrides.update(overrides)
+    try:
+        yield send, service.prepare_turn
+    finally:
+        for dependency in overrides:
+            real_app.dependency_overrides.pop(dependency)
+
+
+def test_asking_again_about_a_running_turn_draws_on_the_write_allowance(
+    served, keyed_turns
+):
+    send, prepare_turn = keyed_turns
+    running, finish = threading.Event(), asyncio.Event()
+
+    async def _run(*_args, **_kwargs):
+        running.set()
+        await finish.wait()
+        raise HTTPException(status_code=418)
+
+    prepare_turn.side_effect = _run
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(send)
+        try:
+            assert running.wait(30)
+            asks = [send() for _ in range(COSTLY_PER_MINUTE * 2)]
+        finally:
+            served.portal.call(finish.set)
+        assert first.result(30).status_code == 418
+
+    assert {r.status_code for r in asks} == {409}
+    assert {r.headers["x-error-code"] for r in asks} == {"TURN_IN_PROGRESS"}
+    assert {r.headers["X-RateLimit-Policy"] for r in asks} == {"per_account_write"}
+    assert prepare_turn.await_count == 1
+
+
+def test_every_run_under_one_key_draws_on_the_costly_allowance(keyed_turns):
+    """A turn that commits nothing runs again under its key, at full cost."""
+    send, prepare_turn = keyed_turns
+    prepare_turn.side_effect = HTTPException(status_code=418)
+
+    responses = [send() for _ in range(COSTLY_PER_MINUTE + 2)]
+
+    codes = [r.status_code for r in responses]
+    assert codes == [418] * COSTLY_PER_MINUTE + [429] * 2
+    assert prepare_turn.await_count == COSTLY_PER_MINUTE
+
+
+def test_a_refusal_from_the_route_is_the_limiters_own(real_app, served, keyed_turns):
+    """Same body and headers, whether the turn has a key or not."""
+    send, prepare_turn = keyed_turns
+    prepare_turn.side_effect = HTTPException(status_code=418)
+    unkeyed_token = _token(real_app, f"acct-{uuid.uuid4()}")
+
+    keyed = [send() for _ in range(COSTLY_PER_MINUTE + 1)][-1]
+    unkeyed = [
+        _send_turn(served, unkeyed_token, n) for n in range(COSTLY_PER_MINUTE + 1)
+    ][-1]
+
+    assert keyed.status_code == unkeyed.status_code == 429
+    assert keyed.json().keys() == unkeyed.json().keys()
+    for name in ("X-RateLimit-Policy", "X-RateLimit-Limit"):
+        assert keyed.headers[name] == unkeyed.headers[name]
+    assert keyed.headers["X-RateLimit-Policy"] == "per_account_costly"
+    assert 0 < int(keyed.headers["Retry-After"]) <= 60

@@ -82,8 +82,14 @@ burst of navigation can only refuse reads, never the next turn.
 - `GET /cases/{case_id}/report-recommendations`, which embeds a query
 - `POST /admin/llm/config/test`
 
-A turn re-sent under the same `Idempotency-Key`, to ask whether the first has
-finished, counts as a turn.
+**A turn sent with an `Idempotency-Key`** counts as an ordinary write each time it
+is sent, and as costly work only when it runs. A client that lost its connection
+asks again about the same turn every few seconds, and those asks run nothing.
+Only the turn route can tell an ask from a run, so the limiter leaves the costly
+charge for it to settle: after its replay and in-progress answers, before anything
+of the turn runs (`infrastructure/protection/deferred_charge.py`). A turn that
+failed and runs again under its key is charged again. A turn without a key is
+charged as costly before the route.
 
 Two tests keep the list complete, both in `tests/unit/api/middleware/`:
 
