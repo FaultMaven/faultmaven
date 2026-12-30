@@ -765,16 +765,17 @@ class SSOLoginService:
             if refusal is not None:
                 return None, refusal
 
+        slug = None
         try:
+            slug = domain_enterprise_slug(domain)
             enterprise = await self._enterprises.get_or_create_for_domain(
-                domain=domain,
-                name=domain,
-                slug=domain_enterprise_slug(domain),
+                domain=domain, name=domain, slug=slug
             )
         except Exception:
             logger.exception(
                 "sso_domain_enterprise_failed",
                 provider=identity.provider,
+                enterprise_slug=slug,  # a digest: tells companies apart, not by name
                 enterprise_id=existing.enterprise_id if existing else None,
             )
             return None, ERROR_FAILED

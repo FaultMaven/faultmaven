@@ -25,6 +25,7 @@ from faultmaven.infrastructure.persistence import user_repository as accounts
 from faultmaven.models.interfaces_user import Organization
 from faultmaven.modules.auth.api import auth as auth_routes
 from faultmaven.modules.auth.domain.models.api_auth import DevLoginRequest
+from faultmaven.modules.auth.domain.personal_tenant import domain_enterprise_slug
 from faultmaven.modules.auth.domain.services import user_service as user_module
 from tests.unit.infrastructure.llm import test_log_lines_name_exceptions_2889 as named
 from tests.unit.infrastructure.persistence import test_enterprise_repository as ents
@@ -220,6 +221,9 @@ async def test_an_sso_domain(lines, existing, fails):
     event = f"sso_domain_enterprise_{'failed' if fails else 'resolved'}"
     fields = _says(lines(), event, "workos")
     assert fields["enterprise_id"] == ("ent-1" if existing or not fails else None)
+    if fails:
+        assert fields["enterprise_slug"] == domain_enterprise_slug(f"{MARKER}.com")
+        assert fields["enterprise_slug"] != domain_enterprise_slug("other.com")
 
 
 async def test_the_operator_account(lines):
