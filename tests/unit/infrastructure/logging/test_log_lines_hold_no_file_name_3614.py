@@ -154,6 +154,22 @@ def test_a_reference_is_named_only_in_a_form_we_mint(ref):
         assert loggable_ref(other) == f"<unrecognized reference, {size} characters>"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ev_payroll-outage",
+        "ev_0123456789abc",
+        "file_payroll.log",
+        "file_0123456789abc",
+        "new_index_payroll",
+        "new_index_1234",
+        "ev_refused_payroll",
+    ],
+)
+def test_a_text_that_only_begins_as_a_reference_is_named_by_its_length(text):
+    assert loggable_ref(text) == f"<unrecognized reference, {len(text)} characters>"
+
+
 def test_a_content_type_is_named_without_its_parameters():
     assert loggable_media_type(MIME) == "image/png"
     assert loggable_media_type("text/markdown") == "text/markdown"
