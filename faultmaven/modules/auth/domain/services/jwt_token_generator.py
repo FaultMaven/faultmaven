@@ -1135,7 +1135,6 @@ class RS256JWTTokenGenerator(IJWTTokenGenerator):
             "JWT access token generated",
             extra={
                 "user_id": user.user_id,
-                "username": user.username,
                 "jti": jti,
                 "expires_in_minutes": self.access_token_expire_minutes,
             },
@@ -1367,7 +1366,6 @@ class RS256JWTTokenGenerator(IJWTTokenGenerator):
                 "JWT access token validated",
                 extra={
                     "user_id": payload.get("sub"),
-                    "username": payload.get("username"),
                     "jti": jti,
                 },
             )
@@ -1929,7 +1927,6 @@ class HS256JWTTokenGenerator(IJWTTokenGenerator):
             "JWT access token generated (HS256)",
             extra={
                 "user_id": user.user_id,
-                "username": user.username,
                 "jti": jti,
                 "expires_in_minutes": self.access_token_expire_minutes,
                 "auth_mode": "local",

@@ -177,7 +177,7 @@ class PostgreSQLTeamRepository(ITeamRepository):
                 raise TeamNameTakenError(team.name) from error
             raise
 
-        logger.info(f"Created team: {team.team_id} ({team.name})")
+        logger.info(f"Created team: {team.team_id}")
         return team
 
     async def create_team_with_admin(
@@ -230,9 +230,7 @@ class PostgreSQLTeamRepository(ITeamRepository):
                 raise TeamNameTakenError(team.name) from error
             raise
 
-        logger.info(
-            "Created team %s (%s) with admin %s", team.team_id, team.name, admin_user_id
-        )
+        logger.info("Created team %s with admin %s", team.team_id, admin_user_id)
         return team
 
     async def get_team(self, enterprise_id: str, team_id: str) -> Optional[Team]:

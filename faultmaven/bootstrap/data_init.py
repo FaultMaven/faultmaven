@@ -817,9 +817,9 @@ async def _create_admin_user(user_store: Any) -> Any:
         enterprise_id=get_current_enterprise_id(),
     )
     logger.info(
-        f"Default admin account created: {user.username} ({user.email})\n"
+        f"Default admin account created: {DEFAULT_ADMIN_USERNAME} ({user.user_id})\n"
         f"  Login via: POST /api/v1/auth/login "
-        f'with {{"username": "{user.username}"}}'
+        f'with {{"username": "{DEFAULT_ADMIN_USERNAME}"}}'
     )
     return user
 
@@ -871,10 +871,10 @@ async def assign_operator_roles(
     if not missing:
         return user, [], None
 
-    logger.info(f"User '{user.username}' missing operator roles {missing} — granting")
+    logger.info(f"User {user.user_id} missing operator roles {missing} — granting")
     user.roles = list(user.roles or []) + missing
     user = await user_store.update_user(user)
-    logger.info(f"Operator roles granted to '{user.username}': {user.roles}")
+    logger.info(f"Operator roles granted to {user.user_id}: {user.roles}")
 
     # Audited HERE, not in the CLI, for the same reason the grant itself lives
     # here: this is the single writer. Recording it in the promote command left
@@ -901,7 +901,7 @@ async def assign_operator_roles(
         audit_error = exc
         logger.error(
             f"operator_role_grant_unaudited: granted {missing} to "
-            f"'{user.username}' via {invoked_via}, but the audit record failed: "
+            f"{user.user_id} via {invoked_via}, but the audit record failed: "
             f"{exception_log_name(exc)}"
         )
 

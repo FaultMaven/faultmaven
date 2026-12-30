@@ -430,10 +430,7 @@ async def local_login(
 
         if not user:
             # User doesn't exist - require explicit account creation
-            logger.warning(
-                f"Login attempt for non-existent user: {request_body.username}",
-                extra={"username": request_body.username},
-            )
+            logger.warning("Login attempt for non-existent user")
             raise HTTPException(
                 status_code=401,
                 detail={
@@ -449,11 +446,8 @@ async def local_login(
             )
 
         logger.info(
-            f"User login: {request_body.username} (user: {user.user_id})",
-            extra={
-                "user_id": user.user_id,
-                "username": request_body.username,
-            },
+            f"User login: {user.user_id}",
+            extra={"user_id": user.user_id},
         )
 
         # No watermark is cleared here (#2050): a mint captured after the
@@ -609,7 +603,7 @@ async def local_register(
         existing_user = await user_store.get_user_by_username(request_body.username)
         if existing_user:
             logger.warning(
-                f"Registration attempt for existing user: {request_body.username}"
+                f"Registration attempt for existing user: {existing_user.user_id}"
             )
             raise HTTPException(
                 status_code=409,
@@ -627,9 +621,7 @@ async def local_register(
             # claim cannot re-scope the account being created.
             enterprise_id=get_current_enterprise_id(),
         )
-        logger.info(
-            f"User registration: {request_body.username} (new user: {user.user_id})"
-        )
+        logger.info(f"User registration: new user {user.user_id}")
 
         # Generate JWT tokens (HS256 for local mode)
         # Per iam-design.md: "Unified JWT Format: Both Local and Cloud modes use JWT tokens"
@@ -1153,7 +1145,7 @@ async def delete_user(
             )
 
         if success:
-            logger.info(f"Deleted user: {username} ({user.user_id})")
+            logger.info(f"Deleted user: {user.user_id}")
             message = f"User '{username}' deleted successfully"
             # One more stamp after the delete (#2050): a refresh or SSO
             # exchange that read the account between the revocation above and
