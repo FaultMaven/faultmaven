@@ -80,6 +80,7 @@ from faultmaven.modules.knowledge.domain.services.document_preprocessor import (
 from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     KnowledgeService,
 )
+from faultmaven.modules.preprocessing.extractors import StructuredConfigExtractor
 from faultmaven.modules.preprocessing.preprocessing_service import PreprocessingService
 from tests.case_builders import investigating_case, make_case
 from tests.model_content import disabled_redaction, vetted
@@ -791,6 +792,29 @@ async def test_invalid_page_capture_is_named_by_length(lines):
     )
     fields = _named(lines(), "page_capture shape invalid")
     assert fields["content_len"] == len(content)
+
+
+@pytest.mark.parametrize(
+    ("content", "kind"),
+    [
+        (f'{{"{MARKER}": 1, "{MARKER}": 2}}', "mapping_key_repeats"),
+        (f"a:\n  {MARKER}: 1\n  {MARKER}: 2\n", "mapping_key_repeats"),
+        (f"{MARKER}=1\nother=2\n{MARKER}=3\n", "key_value_repeats"),
+        (f"[{MARKER}]\nx=1\n[t]\ny=2\n[{MARKER}]\nz=3\n", "key_value_repeats"),
+        (f"{MARKER}=1\n[{MARKER}]\nx=1\n", "key_value_repeats"),
+    ],
+    ids=["json", "yaml", "key-value", "section", "section-named-as-key"],
+)
+async def test_a_repeated_key_is_named_by_kind_not_quoted(lines, content, kind):
+    """The reason is written for the model and quotes the key (#3624)."""
+    extractor = StructuredConfigExtractor()
+    service = PreprocessingService(classifier=MagicMock(), logs_extractor=extractor)
+    result = await service._extract_with_timeout(extractor, content, principal="u1")
+    assert MARKER in result.metadata["unparsed"], "premise: the reason quotes it"
+    _named(
+        lines(),
+        f"StructuredConfigExtractor could not parse {len(content)} chars ({kind})",
+    )
 
 
 # ── search_file_tool.py ───────────────────────────────────────────────────

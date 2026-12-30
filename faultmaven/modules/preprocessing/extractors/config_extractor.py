@@ -21,7 +21,9 @@ from faultmaven.infrastructure.security.secrets import reading
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
     EMPTY_CONTENT_RESPONSE,
+    UNPARSED_KIND_META_KEY,
     UNPARSED_META_KEY,
+    UnparsedKind,
     has_content,
     truncate_output,
 )
@@ -247,6 +249,7 @@ class StructuredConfigExtractor:
                 file_extract="[Too costly to read for secrets: not parsed]",
                 file_meta={
                     UNPARSED_META_KEY: "it is too costly to read for secrets",
+                    UNPARSED_KIND_META_KEY: UnparsedKind.TOO_COSTLY,
                     "size_bytes": size_bytes,
                 },
             )
@@ -263,11 +266,12 @@ class StructuredConfigExtractor:
                         f"the key {key} repeats within one mapping, "
                         f"and a parser keeps only its last value"
                     ),
+                    UNPARSED_KIND_META_KEY: UnparsedKind.MAPPING_KEY_REPEATS,
                     "size_bytes": size_bytes,
                 },
             )
 
-        unparsed = None
+        unparsed = kind = None
         dropped: list[tuple[int, str]] = []
         if parsed is not None:
             config_data, format_detected = parsed
@@ -285,11 +289,13 @@ class StructuredConfigExtractor:
                     f"only {read} of {total} lines are key=value pairs "
                     f"or [section] headers"
                 )
+                kind = UnparsedKind.FEW_KEY_VALUE_LINES
             elif repeated:
                 unparsed = (
                     f"the {masked.shown(repeated)}, and a key=value reading keeps "
                     f"only one value per key"
                 )
+                kind = UnparsedKind.KEY_VALUE_REPEATS
             else:
                 # Read: the lines it dropped open the extract, ahead of the
                 # prompt's head cut (#3031); unparsed content is kept whole.
@@ -315,6 +321,7 @@ class StructuredConfigExtractor:
                 "size_bytes": size_bytes,
                 **({"dropped_lines": _line_ranges(dropped)} if dropped else {}),
                 **({UNPARSED_META_KEY: unparsed} if unparsed else {}),
+                **({UNPARSED_KIND_META_KEY: kind} if kind else {}),
             },
         )
 

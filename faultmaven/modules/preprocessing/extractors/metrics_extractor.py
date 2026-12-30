@@ -17,7 +17,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
     EMPTY_CONTENT_RESPONSE,
+    UNPARSED_KIND_META_KEY,
     UNPARSED_META_KEY,
+    UnparsedKind,
     extract_timestamp,
     has_content,
     truncate_output,
@@ -119,6 +121,7 @@ class MetricsAndPerformanceExtractor:
                         "no metrics format read here (JSON time series, CSV, "
                         "whitespace table, Prometheus text) reads it"
                     ),
+                    UNPARSED_KIND_META_KEY: UnparsedKind.UNKNOWN_METRICS_FORMAT,
                     "size_bytes": len(content.encode("utf-8", errors="replace")),
                 },
             )

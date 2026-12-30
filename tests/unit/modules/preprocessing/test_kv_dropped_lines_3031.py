@@ -31,6 +31,7 @@ from faultmaven.modules.preprocessing.extractors.config_extractor import (
 )
 from faultmaven.modules.preprocessing.extractors.utils import (
     MAX_STRUCTURAL_INDEX_CHARS,
+    UNPARSED_KIND_META_KEY,
     UNPARSED_META_KEY,
 )
 from tests.case_builders import investigating_case
@@ -244,4 +245,7 @@ def test_more_than_ten_ranges_are_named_ten_and_counted():
 def test_content_with_no_dropped_line_or_kept_whole_is_unchanged(name):
     case = json.loads(ORACLE.read_text())["cases"][name]
 
-    assert _extract(case["content"]).to_json() == case["result"]
+    result = _extract(case["content"])
+    # The kind is for the log line and is never stored (#3624).
+    result.file_meta.pop(UNPARSED_KIND_META_KEY, None)
+    assert result.to_json() == case["result"]
