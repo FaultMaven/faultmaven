@@ -32,7 +32,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Dict, Optional
+from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Dict, Hashable, Optional
 
 import faultmaven
 from faultmaven.utils.exception_name import (
@@ -109,7 +109,10 @@ class WorkerEnd:
 
 
 class FairSlots:
-    """Slots under Principle 14's admission rule (#2645): an account holding
+    """Slots under Principle 14's admission rule (#2645). ``account`` is the
+    principal the rule holds, and ``requester`` who takes turns within it: an
+    enterprise and its people under ``multi``, else a user and the people it
+    names (``admission_principal``). An account holding
     none takes one while one is free, one holding some only while two are free.
     A freed slot goes to the account holding the fewest, earliest place first,
     as the rule admits it. Within it (#2852): the waiter whose requester holds
@@ -122,14 +125,14 @@ class FairSlots:
     def __init__(self, count: int) -> None:
         self._free, self._held, self._by_key = count, Counter(), Counter()
         self._waiting: list = []  # [arrival, (account, requester), future, place]
-        self._granted: Dict[str, Dict[Optional[str], int]] = {}  # since idle
+        self._granted: Dict[str, Dict[Hashable, int]] = {}  # since idle
         self._order = itertools.count()
 
     def locked(self) -> bool:
         """No slot free, or someone waits."""
         return self._free == 0 or bool(self._waiting)
 
-    async def acquire(self, account: str, requester: Optional[str] = None) -> None:
+    async def acquire(self, account: str, requester: Hashable = None) -> None:
         import asyncio
 
         arrival = next(self._order)
@@ -147,7 +150,7 @@ class FairSlots:
                 self.release(account, requester)
             raise
 
-    def release(self, account: str, requester: Optional[str] = None) -> None:
+    def release(self, account: str, requester: Hashable = None) -> None:
         key = (account, requester)
         if not self._by_key[key]:
             raise ValueError(f"FairSlots released for {key!r}, which holds none")
@@ -194,18 +197,26 @@ class FairSlots:
                 return
 
 
-def admission_principal(principal: str) -> tuple[str, Optional[str]]:
-    """``principal``'s ``FairSlots`` key: ``(principal, requester)`` when this
-    context bound one for that account, so its requester takes turns with the
-    account's others, else ``(principal, None)``; never one joined string, as a
-    principal may hold a colon. Admission only: never an authorization check, a
-    query, an ownership field or a stored row (#2852)."""
-    from faultmaven.config.tenant_context import get_admission_requester
+def admission_principal(principal: str) -> tuple[str, Hashable]:
+    """``principal``'s ``FairSlots`` key. The person is ``(principal,
+    requester)`` when this context bound one for that account (#2852), else
+    ``(principal, None)``; never one joined string, as a principal may hold a
+    colon. Under ``multi`` the key is ``(enterprise, person)``: slots are shared
+    between enterprises first, then between an enterprise's people. Elsewhere it
+    is the person, so an account's requesters take turns within it. Admission
+    only: never an authorization check, a query, an ownership field or a stored
+    row."""
+    from faultmaven.config.tenant_context import (
+        admission_enterprise,
+        get_admission_requester,
+    )
 
     bound = get_admission_requester()
-    if bound is not None and bound[0] == principal:
-        return principal, bound[1]
-    return principal, None
+    named = bound[1] if bound is not None and bound[0] == principal else None
+    enterprise = admission_enterprise()
+    if enterprise is None:
+        return principal, named
+    return enterprise, (principal, named)
 
 
 def loop_slots(held: Optional[tuple], count: int) -> tuple:

@@ -1,7 +1,7 @@
 """The runbook gate, in a worker its deadline stops (Principle 14, #2661).
 
 The checks one request needs run in one ``validation_worker`` process, never in
-the API process, under ``FairSlots`` keyed by the user who asked, and fail
+the API process, under ``FairSlots``, admitted as the user who asked, and fail
 closed. A refusal that depends only on the input is a 422 with its ``reason``
 (``GateRefused``): past the CPU-time deadline, past the memory limit, or an
 answer past the output limit. One that depends on load is a 503 with

@@ -172,8 +172,8 @@ async def count_index_tokens(
     priced by each text's length (#2920), as ``(tokens, priced)``, in a
     ``token_count_worker`` its call bound kills (Principle 14, #2851).
 
-    The worker runs under ``TOKEN_COUNT_SLOTS`` slots keyed by ``principal``,
-    the user who asked. A count waits for a slot for its hang bound at most.
+    The worker runs under ``TOKEN_COUNT_SLOTS`` slots, admitted as ``principal``,
+    the user who asked (``worker_process.admission_principal``). A count waits for a slot for its hang bound at most.
     None when the worker gave no count: any end but an answer, or an answer
     that is not two decimal counts, the priced one at least the count.
 

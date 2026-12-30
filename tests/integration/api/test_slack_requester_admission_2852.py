@@ -341,7 +341,32 @@ async def test_the_lookup_runs_under_the_tenant_the_binder_bound(world, monkeypa
     answer = await world.post(requester=ID1, enterprise_id=enterprise)
     assert answer.status_code == 409
     assert read_under == [enterprise]
-    assert world.seen.keys == [(world.ids["slack"], ID1)]
+    assert world.seen.keys == [(enterprise, (world.ids["slack"], ID1))]
+
+
+async def test_an_enterprises_accounts_are_admitted_under_one_key(world, monkeypatch):
+    """Multi-tenant: a user and a Slack service account of one enterprise share
+    its slots; the same user in another enterprise's token does not (Principle
+    14, *Between enterprises*)."""
+    acme = "0b2a3c4d-2852-4e5f-8a6b-7c8d9e0f1a2b"
+    globex = "1c3b4d5e-2852-4e5f-8a6b-7c8d9e0f1a2b"
+    monkeypatch.setattr(
+        tenancy_factory,
+        "requested_tenant_provider",
+        lambda: tenancy_factory.BUILTIN_MULTI,
+    )
+    answers = [
+        await world.post(who="individual", enterprise_id=acme),
+        await world.post(who="slack", requester=ID1, enterprise_id=acme),
+        await world.post(who="individual", enterprise_id=globex),
+    ]
+    assert [a.status_code for a in answers] == [409] * 3
+    user, slack = world.ids["individual"], world.ids["slack"]
+    assert world.seen.keys == [
+        (acme, (user, None)),
+        (acme, (slack, ID1)),
+        (globex, (user, None)),
+    ]
 
 
 def _records(caplog, level):

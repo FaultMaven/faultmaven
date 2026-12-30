@@ -72,8 +72,8 @@ KEYWORD_QUERY_MAX_CHARS = 128
 # 8-character lines 2.76-2.79 s and 103 MiB (18.9 MiB); one-letter lines
 # 9.8-14.1 s and 207 MiB (53.9 MiB). Count format, at most 6.1 s and 19 MiB.
 
-#: Regex searches at once in each serving process, under ``FairSlots`` keyed by
-#: the user who asked (#2645).
+#: Regex searches at once in each serving process, under ``FairSlots``, admitted
+#: as the user who asked (#2645; ``worker_process.admission_principal``).
 SEARCH_SLOTS = 2
 
 #: How long a search waits for a slot before the model is told to retry.
@@ -857,7 +857,7 @@ class SearchFileTool(AgentTool):
         context: ToolContext,
     ) -> tuple[list[dict[str, Any]], int] | ToolResult:
         """The model's ``pattern`` over ``content`` in a ``search_file_worker``
-        (Principle 14, #2686), under a slot keyed by the user who asked: the
+        (Principle 14, #2686), under a slot admitted as the user who asked: the
         capped results and their total, or the error the model reads. No error
         is a timeout for the engine (``timed_out`` stays false): a pattern past
         its bound is not answered by indexing the file (#3116)."""
