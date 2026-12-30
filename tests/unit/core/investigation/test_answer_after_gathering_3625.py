@@ -28,6 +28,7 @@ from faultmaven.core.investigation.milestone_engine.tool_messages import (
     _build_da_system_instruction,
 )
 from faultmaven.core.investigation.prompts.templates.assembly import (
+    PromptReport,
     get_prompt_for_case,
 )
 from faultmaven.exceptions import LLMException, ServiceException
@@ -417,6 +418,22 @@ def test_the_results_have_their_own_room_beside_the_case(monkeypatch):
     assert "a finding" in beside
     assert count(beside) <= target + 16_000
     assert count(capped) <= target + 3_000
+
+
+@pytest.mark.parametrize("target", range(16_000, 32_001, 2_000))
+def test_the_results_room_does_not_put_off_the_starvation_fallback(monkeypatch, target):
+    """The room is the results' alone: counted as the case's, it let a prompt
+    whose case had no room through, without the turn's own file."""
+    results = tuple(f"RESULT-{i} " + "pool wait 12 ms; " * 460 for i in range(4))
+    monkeypatch.setattr(model_context, "_configured_target", lambda: target)
+
+    def fallback_reason(*args, **kw):
+        report = PromptReport()
+        _answer_prompt_text(*args, prompt_report=report, **kw)
+        return report.fallback_reason
+
+    without = fallback_reason(())
+    assert fallback_reason(results, observation_tokens=16_000) == without
 
 
 async def test_the_answer_is_told_a_file_was_reclassified():

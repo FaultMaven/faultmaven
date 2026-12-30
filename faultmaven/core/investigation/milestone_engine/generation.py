@@ -218,6 +218,16 @@ _ADVISORY_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
 )
 
 
+def _observation_tokens() -> int:
+    """The tool results' allowance beside the prompt's target."""
+    from faultmaven.config.settings import get_settings
+
+    try:
+        return get_settings().prompt_budget.tool_observation_max_tokens
+    except Exception:
+        return 16_000
+
+
 def _tool_call_ids(messages: list[dict]) -> frozenset[str]:
     """The ids of the tool results ``messages`` carries."""
     return frozenset(
@@ -476,7 +486,7 @@ class StructuredOutputGenerator:
         """
         from faultmaven.utils.model_context import resolve_model_budget
 
-        obs = self._observation_tokens()
+        obs = _observation_tokens()
         try:
             pn = provider_name if isinstance(provider_name, str) else None
             resolved = resolve_model_budget(pn, model_name)
@@ -488,16 +498,6 @@ class StructuredOutputGenerator:
         except Exception:
             # Best-effort — never let budget resolution break a turn.
             return _ToolLoopBudget(soft=32_000 + obs, window=None)
-
-    @staticmethod
-    def _observation_tokens() -> int:
-        """The tool results' allowance beside the prompt's target."""
-        from faultmaven.config.settings import get_settings
-
-        try:
-            return get_settings().prompt_budget.tool_observation_max_tokens
-        except Exception:
-            return 16_000
 
     def _bound_tool_loop_messages(
         self,
@@ -2194,7 +2194,7 @@ class StructuredOutputGenerator:
         try:
             built = build(
                 tuple(text for _, text in carried),
-                observation_tokens=self._observation_tokens(),
+                observation_tokens=_observation_tokens(),
             )
             answer_prompt = await case_redacted(built, redaction_ctx)
         except RawModelContentRefused:

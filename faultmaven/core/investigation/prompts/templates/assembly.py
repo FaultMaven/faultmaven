@@ -973,6 +973,8 @@ def _budgeted_prompt(
             resolved, prompt_target=resolved.prompt_target + room
         )
         build_ctx = functools.partial(build_ctx, tool_results_room=room)
+        # It is no room for the case, so it does not put off the fallback.
+        min_viable += room
     return _assemble_allocated(
         case,
         build_ctx,
