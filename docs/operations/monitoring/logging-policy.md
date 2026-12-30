@@ -59,7 +59,8 @@ except Exception as e:
 
 ## Structure
 - JSON logs with fields: timestamp, level, component, claimed_session_id, claimed_case_id, event
-- `request_id` (from the `X-Request-ID` header, or generated) is bound into
+- `request_id` (from the `X-Request-ID` header when it is a UUID or 32 hex
+  characters, else generated) is bound into
   structlog contextvars by `RequestIdMiddleware` for the duration of each
   request — every log line emitted while handling a request carries it.
 - The maintenance jobs (stdout), alembic and the `fm-*` commands (stderr) write the API's line,
@@ -140,15 +141,15 @@ and a `__main__` run followed by uvicorn importing the string mounts them twice.
 
 | Field | On | Meaning |
 |---|---|---|
-| `method`, `path` | all | The request line. `path` is the raw path; the *route template* is what the Prometheus `endpoint` label carries |
+| `method`, `path` | all | The request line. `path` is the matched route's template with the ids we mint filled in, never the raw path (`loggable_path`, #3621): `/api/v1/cases/case_0a1b2c3d4e5f`, `/api/v1/auth/users/{username, 5 characters}`, `/api/v1/<unmatched, 2 segments, 9 characters>`. The bare template is what the Prometheus `endpoint` label carries |
 | `status_code` | completed | |
 | `duration_seconds` | completed, failed | |
 | `error`, `error_type` | failed | `error` is `str(e)` today (`api/middleware/logging.py:459`), pending S3 (#2889), which names the class chain instead |
 | `correlation_id` | all | Ties the pair together, and to every line logged while handling the request |
 | `client_ip` | started | The **resolved** client — the same address the rate limiters enforce on, not the socket peer |
 | `query_param_names` | started | Parameter **names** only. Values never reach a record: the SSO callback carries the IdP authorization code as a query parameter |
-| `claimed_session_id` | all | The session id the **caller** sent, off the header / query / JSON body. Recorded for correlation, never resolved to an account, and named so no reader takes it as established fact (fm#1461) |
-| `claimed_case_id` | all | The case id the request names, off the header / query / JSON body. Caller-asserted, and a WHAT rather than a WHO, so it need not be verified; named apart from `case_id` because, stamped on every record of the request, it used to displace the case a line was actually about (#2268). A record's own `case_id` is the case the code logging it knows it is about |
+| `claimed_session_id` | all | The session id the **caller** sent, off the header / query / JSON body: its text when it has the shape of an id we mint, else its length (#3621). Recorded for correlation, never resolved to an account, and named so no reader takes it as established fact (fm#1461) |
+| `claimed_case_id` | all | The case id the request names, off the header / query / JSON body, by the same rule. Caller-asserted, and a WHAT rather than a WHO, so it need not be verified; named apart from `case_id` because, stamped on every record of the request, it used to displace the case a line was actually about (#2268). A record's own `case_id` is the case the code logging it knows it is about |
 | `user_id` | all | Who the request acts as — the **verified** subject, or nothing. See below |
 | `enterprise_id` | completed, failed | The enterprise the request was bound to: the isolation boundary (ADR-017) |
 | `organization_id` | completed, failed | The billing organization, or `null` for an account in none. Attribution only, never a visibility predicate |
@@ -196,5 +197,5 @@ Two fallbacks are worth knowing when reading a line:
 - What a log line may hold is [principles §7's rule](../../architecture/core-architecture/architectural-design-principles.md#7-observability-by-default),
   with the outputs it covers and the redactor's table; it is the authority, and this
   section does not restate it.
-- Strip or hash PII. The caller's session id is the exception: it is recorded verbatim as
+- Strip or hash PII. The caller's session id is the exception: an id of a shape we mint is recorded as
   `claimed_session_id`, for correlation (see [Fields](#fields)).

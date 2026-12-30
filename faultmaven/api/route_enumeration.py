@@ -99,6 +99,12 @@ class ServedRoute(NamedTuple):
     dependant: object
 
 
+def route_entries(app) -> list:
+    """The app's route entries, unread: compare two to see that the table changed
+    (a router added after the app was built). For the routes, use the others."""
+    return list(app.routes)
+
+
 def iter_served_routes(app) -> list[ServedRoute]:
     """Flatten ``app`` into its served API operations.
 

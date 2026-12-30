@@ -310,6 +310,18 @@ def _call(module_name: str, name: str):
 _CASE_SURFACE = "tests.integration.security.test_unauthenticated_case_surface"
 _KNOWLEDGE_SURFACE = "tests.integration.security.test_unauthenticated_knowledge_surface"
 
+
+def _names_the_path(path: str):
+    def sees(app) -> bool:
+        # The table is kept until the app's own entries change; the injection
+        # changes none.
+        app.state.loggable_path_table = None
+        scope = {"app": app, "method": "GET", "path": path}
+        return _call("faultmaven.api.loggable_path", "loggable_path")(scope) == path
+
+    return sees
+
+
 SITES = {
     # --- the global tenant binder's escape probe, one case per shape ---------
     "binder probe: Mount on the app": _binder_probe_site(
@@ -472,7 +484,20 @@ SITES = {
             )()
         },
     ),
+    "loggable-path positive control (_operations)": Site(
+        "tests/unit/api/test_loggable_path_3621.py::_operations",
+        lambda: _app("/direct"),
+        _api_canary("/pre/canary"),
+        lambda app: ("/pre/canary", "GET")
+        in _call("tests.unit.api.test_loggable_path_3621", "_operations")(app),
+    ),
     # --- production -----------------------------------------------------------
+    "loggable_path._table": Site(
+        "faultmaven/api/loggable_path.py::_table",
+        lambda: _app("/direct"),
+        _api_canary("/pre/canary"),
+        _names_the_path("/pre/canary"),
+    ),
     "admin_config._oauth_flow_is_mounted": Site(
         "faultmaven/api/routes/admin_config.py::_oauth_flow_is_mounted",
         lambda: _app("/direct"),

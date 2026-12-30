@@ -24,6 +24,7 @@ from tests.integration._app_rebuild import rebuild_app_under
 pytestmark = pytest.mark.integration
 
 PATH = "/fault-2670"
+SENT_REQUEST_ID = "26700000000000000000000000002670"
 
 
 def _wrapped_failure():
@@ -53,7 +54,7 @@ def stack(request):
 def test_the_503_names_the_request(stack):
     deployed, client = stack
 
-    response = client.get(PATH, headers={"X-Request-ID": "rid-2670"})
+    response = client.get(PATH, headers={"X-Request-ID": SENT_REQUEST_ID})
 
     assert response.status_code == 503, response.text
     assert response.headers["x-error-code"] == "DATABASE_UNAVAILABLE"
@@ -61,7 +62,7 @@ def test_the_503_names_the_request(stack):
     body = response.json()
     assert body["correlation_id"] == response.headers["x-correlation-id"]
     if deployed:
-        assert body["request_id"] == response.headers["x-request-id"] == "rid-2670"
+        assert body["request_id"] == response.headers["x-request-id"] == SENT_REQUEST_ID
 
 
 def test_the_middlewares_record_the_503(stack):
