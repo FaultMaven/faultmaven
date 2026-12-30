@@ -482,7 +482,7 @@ def _c5_stored(text: str) -> tuple[str, dict[str, Any], str | None]:
         )
         if isinstance(extraction, ps._UnparsedAnswer):
             extraction = ps._keep_unparsed_content(
-                extraction, text, "upload.txt", type(extractor).__name__, True
+                extraction, text, type(extractor).__name__, True
             )
     capped = ps._cap_stored_extract(extraction)
     payload = capped.metadata.get("extract_result_json")

@@ -20,6 +20,7 @@ from faultmaven.modules.agent.tools.search_file_tool import (
     resolve_case_id,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_ref
 
 logger = logging.getLogger(__name__)
 
@@ -264,9 +265,10 @@ class DeepAnalysisTool(AgentTool):
             # A refusal is a programming error, never a fallback (#1998).
             raise
         except Exception as e:
+            ref = loggable_ref(evidence_id)
             logger.warning(
-                f"Deep analysis failed for evidence {evidence_id}: {exception_log_name(e)}",
+                f"Deep analysis failed for evidence {ref}: {exception_log_name(e)}",
                 exc_info=True,
-                extra={"case_id": context.case_id, "evidence_id": evidence_id},
+                extra={"case_id": context.case_id, "evidence_id": ref},
             )
             return tool_failure("Deep analysis failed", e)

@@ -162,6 +162,7 @@ from faultmaven.utils.frontmatter import (
     match_frontmatter,
 )
 from faultmaven.utils.line_endings import normalize_line_endings
+from faultmaven.utils.loggable_key import loggable_media_type
 from faultmaven.utils.runbook_id import (
     knowledge_root,
     runbook_id_from_parts,
@@ -412,8 +413,7 @@ class ConversionService:
             "document_conversion_started",
             extra={
                 "conversion_id": conversion_id,
-                "source_filename": original_filename,
-                "content_type": content_type,
+                "content_type": loggable_media_type(content_type),
                 "scope": scope,
             },
         )
@@ -442,7 +442,6 @@ class ConversionService:
         analysis = await _analyze_document(
             self._llm_router,
             preprocessing.extracted_text,
-            original_filename,
             sanitizer=self._sanitizer,
             conversion_id=conversion_id,
         )

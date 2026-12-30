@@ -32,6 +32,7 @@ from faultmaven.modules.agent.tools.search_file_tool import (
     upload_without_its_row,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_ref
 
 logger = logging.getLogger(__name__)
 
@@ -326,7 +327,8 @@ class VectorizeFileTool(AgentTool):
 
         except Exception as e:
             logger.exception(
-                f"vectorize_file failed for {evidence_id}: {exception_log_name(e)}"
+                f"vectorize_file failed for {loggable_ref(evidence_id)}: "
+                f"{exception_log_name(e)}"
             )
             return tool_failure(
                 "Vectorization failed",

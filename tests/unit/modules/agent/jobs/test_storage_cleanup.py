@@ -1344,13 +1344,14 @@ class TestRescueSignalsArePinned:
         self, storage_service, storage_root, caplog
     ):
         """The runbook tells an operator to grep for this line and act on the
-        key in it, so both the phrase and the key are load-bearing."""
+        key in it, so both the phrase and the key are load-bearing. The key
+        stops before the file's name (#3614)."""
         import logging
 
         old = datetime.now(UTC) - timedelta(hours=48)
         at_risk = _write_file_with_sidecar(
             storage_root,
-            relative_path="org/case/1/drifted.log",
+            relative_path="org/case/2026-01-01/0123456789ab_drifted.log",
             linked=False,
             uploaded_at=old,
         )
@@ -1370,7 +1371,8 @@ class TestRescueSignalsArePinned:
         assert (
             len(drift) == 1
         ), "the runbook's 'Sidecar drift: … NOT deleting' signal is missing"
-        assert key in drift[0].getMessage(), (
+        assert "org/case/2026-01-01/0123456789ab " in drift[0].getMessage(), (
             "the warning must name the file — an operator cannot act on a "
             "count alone"
         )
+        assert "drifted" not in drift[0].getMessage()

@@ -307,7 +307,10 @@ async def convert_document(
 
         # Save upload to temp file. Streamed off the event loop rather than
         # read() into a bytes object, so the whole upload is never resident.
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+        # The log names the temp file, so of the user's file name it holds an
+        # allowed extension and nothing else (#3614).
+        suffix = ext if ext in CONVERSION_ALLOWED_EXTENSIONS else ""
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             await asyncio.to_thread(shutil.copyfileobj, file.file, tmp)
             tmp_path = Path(tmp.name)
 

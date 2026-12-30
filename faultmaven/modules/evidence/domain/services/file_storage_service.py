@@ -28,6 +28,7 @@ from faultmaven.utils.exception_name import (
     exception_class_chain,
     exception_class_name,
 )
+from faultmaven.utils.loggable_key import loggable_key, loggable_media_type
 
 # Sidecar metadata suffix for orphan-file tracking
 # (evidence-failure-modes.md).
@@ -129,10 +130,9 @@ class FileStorageService(BaseService):
         """
         self.log_operation(
             "store_file",
-            original_filename=original_filename,
             enterprise_id=enterprise_id,
             case_id=case_id,
-            mime_type=mime_type,
+            mime_type=loggable_media_type(mime_type),
             file_size=len(file_data),
         )
 
@@ -170,8 +170,7 @@ class FileStorageService(BaseService):
 
             self.log_operation(
                 "store_file_success",
-                stored_filename=stored_filename,
-                storage_key=storage_key,
+                storage_key=loggable_key(storage_key),
                 file_size=file_size,
             )
 
@@ -184,7 +183,9 @@ class FileStorageService(BaseService):
         except ValidationException:
             raise
         except Exception as e:
-            self.log_error("store_file", e, original_filename=original_filename)
+            self.log_error(
+                "store_file", e, enterprise_id=enterprise_id, case_id=case_id
+            )
             # Named by class chain: the backend's text can carry its output
             # (#2844). The chain each raise has is unchanged.
             raise ServiceError(f"Failed to store file: {exception_class_chain(e)}")
@@ -228,7 +229,7 @@ class FileStorageService(BaseService):
                 content_type="application/json",
             )
         except Exception as e:
-            self.log_error("write_sidecar", e, sidecar_key=sidecar_key)
+            self.log_error("write_sidecar", e, sidecar_key=loggable_key(sidecar_key))
 
     async def mark_linked(self, storage_key: str) -> bool:
         """Flip a stored file's sidecar `linked` flag to True.
@@ -254,7 +255,9 @@ class FileStorageService(BaseService):
                 # No sidecar — file was stored before the sidecar protocol
                 # landed, or the sidecar write failed at store time.
                 # Either way: nothing to update. Not an error.
-                self.log_operation("mark_linked_no_sidecar", storage_key=storage_key)
+                self.log_operation(
+                    "mark_linked_no_sidecar", storage_key=loggable_key(storage_key)
+                )
                 return False
 
             if payload.get("linked") is True:
@@ -267,10 +270,12 @@ class FileStorageService(BaseService):
                 content_type="application/json",
             )
 
-            self.log_operation("mark_linked_success", storage_key=storage_key)
+            self.log_operation(
+                "mark_linked_success", storage_key=loggable_key(storage_key)
+            )
             return True
         except Exception as e:
-            self.log_error("mark_linked", e, storage_key=storage_key)
+            self.log_error("mark_linked", e, storage_key=loggable_key(storage_key))
             return False
 
     async def read_sidecar(self, storage_key: str) -> Optional[Dict[str, Any]]:
@@ -294,7 +299,7 @@ class FileStorageService(BaseService):
         try:
             raw = await self.backend.retrieve_file(f"{storage_key}{SIDECAR_SUFFIX}")
         except Exception as e:
-            self.log_error("read_sidecar", e, storage_key=storage_key)
+            self.log_error("read_sidecar", e, storage_key=loggable_key(storage_key))
             raise ServiceError(f"Failed to read sidecar: {exception_class_chain(e)}")
 
         if raw is None:
@@ -303,7 +308,7 @@ class FileStorageService(BaseService):
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as e:
-            self.log_error("read_sidecar", e, storage_key=storage_key)
+            self.log_error("read_sidecar", e, storage_key=loggable_key(storage_key))
             raise ServiceError(
                 f"Corrupt sidecar for {storage_key}: {exception_class_chain(e)}"
             )
@@ -376,7 +381,7 @@ class FileStorageService(BaseService):
             NotFoundError: If file doesn't exist
             ServiceError: If read fails
         """
-        self.log_operation("retrieve_file", storage_key=storage_key)
+        self.log_operation("retrieve_file", storage_key=loggable_key(storage_key))
 
         try:
             # Reject traversal / absolute keys before the backend sees them
@@ -391,7 +396,7 @@ class FileStorageService(BaseService):
 
             self.log_operation(
                 "retrieve_file_success",
-                storage_key=storage_key,
+                storage_key=loggable_key(storage_key),
                 file_size=len(data),
             )
 
@@ -400,7 +405,7 @@ class FileStorageService(BaseService):
         except Exception as e:
             if hasattr(e, "resource_type"):  # NotFoundError
                 raise
-            self.log_error("retrieve_file", e, storage_key=storage_key)
+            self.log_error("retrieve_file", e, storage_key=loggable_key(storage_key))
             # ``from e``: a caller that reacts to the cause's class (a storage
             # timeout, #2332) finds it on the cause chain.
             raise ServiceError(
@@ -430,7 +435,7 @@ class FileStorageService(BaseService):
             ValidationException: If the key is invalid
             ServiceError: If the backend fails to delete
         """
-        self.log_operation("delete_file", storage_key=storage_key)
+        self.log_operation("delete_file", storage_key=loggable_key(storage_key))
 
         self._validate_key(storage_key)
 
@@ -440,14 +445,16 @@ class FileStorageService(BaseService):
             # its removal is part of the delete, not a best-effort extra.
             await self.backend.delete_file(f"{storage_key}{SIDECAR_SUFFIX}")
         except Exception as e:
-            self.log_error("delete_file", e, storage_key=storage_key)
+            self.log_error("delete_file", e, storage_key=loggable_key(storage_key))
             raise ServiceError(f"Failed to delete file: {exception_class_chain(e)}")
 
         if not deleted:
-            self.log_operation("delete_file_not_found", storage_key=storage_key)
+            self.log_operation(
+                "delete_file_not_found", storage_key=loggable_key(storage_key)
+            )
             return False
 
-        self.log_operation("delete_file_success", storage_key=storage_key)
+        self.log_operation("delete_file_success", storage_key=loggable_key(storage_key))
 
         return True
 

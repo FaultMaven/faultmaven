@@ -162,8 +162,7 @@ async def _scan_for_runbooks_impl(
                     discarded.append(draft_model.id)
                     logger.info(
                         f"Discarded phantom draft {draft_model.id} "
-                        f"(runbook '{draft_model.runbook_id}' already "
-                        f"published in knowledge_items)"
+                        f"(its runbook is already published in knowledge_items)"
                     )
                     continue
 
@@ -214,7 +213,11 @@ async def _scan_for_runbooks_impl(
             "drafts": [],
         }
 
-    for md_file in sorted(knowledge_dir.rglob("*.md")):
+    for position, md_file in enumerate(sorted(knowledge_dir.rglob("*.md")), start=1):
+        # A log line never holds the name. The caller gets it in ``errors`` for a
+        # file that cannot be imported, never for one the walk passes over.
+        log_name = f"file {position} of the walk (name_len={len(md_file.name)})"
+
         # Skip a ``sources`` directory: what it would hold is source uploads,
         # not runbooks. Nothing writes one (sources are not retained,
         # document-to-runbook-conversion.md §9.4); the skip only keeps such a
@@ -238,9 +241,10 @@ async def _scan_for_runbooks_impl(
         except RunbookPathEscape as exc:
             logger.warning(
                 "skipping a scanned file outside the tree: %s (%s)",
-                md_file.name,
+                log_name,
                 exception_log_name(exc),
             )
+            errors.append(f"{md_file.name}: outside the knowledge folder")
             skipped += 1
             continue
 
@@ -248,10 +252,9 @@ async def _scan_for_runbooks_impl(
         try:
             content = md_file.read_text(encoding="utf-8")
         except Exception as e:
-            # The file's NAME and the exception's CLASS, never the exception's
-            # text (#836): an ``OSError`` names the file's server path, and
-            # ``errors`` is returned to the client. The log line names the class.
-            logger.warning("scan cannot read %s: %s", md_file, exception_log_name(e))
+            # The caller gets the file's NAME and the exception's CLASS, never
+            # its text (#836): an ``OSError`` names the file's server path.
+            logger.warning("scan cannot read %s: %s", log_name, exception_log_name(e))
             errors.append(f"{md_file.name}: cannot read ({type(e).__name__})")
             continue
 
@@ -323,9 +326,9 @@ async def _scan_for_runbooks_impl(
         # still proceed (#770, R4).
         if scope == "global" and not global_authoring_allowed:
             logger.info(
-                "Scan skipped global-scope file %s: caller not permitted to "
+                "Scan skipped global-scope %s: caller not permitted to "
                 "author global (platform corpus) knowledge",
-                md_file.name,
+                log_name,
             )
             skipped += 1
             continue
@@ -422,8 +425,10 @@ async def _scan_for_runbooks_impl(
             )
         except ConflictError as exc:
             logger.warning(
-                "skipping a scanned runbook whose id is already taken: %s (%s)",
-                md_file.name,
+                "skipping a scanned runbook whose id is already taken: %s, "
+                "scope=%s (%s)",
+                log_name,
+                scope,
                 exception_log_name(exc),
             )
             errors.append(

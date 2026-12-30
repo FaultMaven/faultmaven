@@ -448,7 +448,6 @@ class TestAnalysisPhase:
         result = await _analyze_document(
             service._llm_router,
             "sample text",
-            "test.md",
             sanitizer=None,
             conversion_id="conv_test",
         )
@@ -477,7 +476,6 @@ class TestAnalysisPhase:
         result = await _analyze_document(
             service._llm_router,
             "sample text",
-            "test.md",
             sanitizer=None,
             conversion_id="conv_test",
         )
@@ -500,7 +498,6 @@ class TestAnalysisPhase:
             await _analyze_document(
                 service._llm_router,
                 "sample text",
-                "test.md",
                 sanitizer=None,
                 conversion_id="conv_test",
             )

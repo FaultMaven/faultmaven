@@ -218,7 +218,7 @@ Alert on these lines via the log pipeline (Loki queries below):
 |--------|-------|---------|
 | `found=` high in the summary line | INFO | Systematic link/store failure upstream |
 | `skipped_db_referenced=` non-zero | INFO (+ a WARNING per file) | **The cross-check saved a live file.** Sidecar drift is happening — the pre-#1232 sweep would have deleted referenced evidence here. Investigate the `mark_linked` path |
-| `Sidecar drift: … NOT deleting` | WARNING | The same event, naming the file |
+| `Sidecar drift: … NOT deleting` | WARNING | The same event, naming the object. A log line names a stored object by its key up to the generated id (`<enterprise>/<case>/<date>/<12 hex>`), never by the uploaded file's name (#3614): list the store by that prefix to find it |
 | `referenced_by_db=0` with `scanned` non-zero | INFO | The authority is answering, but references nothing it enumerated — on a live deployment this usually means an RLS-scoped view, not the truth. (A total zero refuses the run outright; this is the partial case, which cannot be distinguished automatically) |
 | `Storage cleanup REFUSED: …` | ERROR | Zero referenced refs beside live candidates — nothing deleted, exit 1 |
 | `Failed to delete orphan …` | ERROR | Storage backend rejecting deletes |
@@ -1232,7 +1232,8 @@ metrics note under [Storage Cleanup Job](#1-storage-cleanup-job)):
 ### Sidecar Drift (`skipped_db_referenced` non-zero)
 
 **Symptoms:** the summary line reports `skipped_db_referenced=N` with `N > 0`,
-and one `Sidecar drift: <key> … NOT deleting` WARNING per file.
+and one `Sidecar drift: <key> … NOT deleting` WARNING per file, `<key>` being the
+storage key up to its generated id.
 
 **What it means:** the cross-check saved a live file. Its `uploaded_files` row
 exists and the case references it, but its sidecar still says `linked: false`

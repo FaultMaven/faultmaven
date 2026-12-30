@@ -223,5 +223,6 @@ class TestTheScanWalkRefusesASymlinkOutOfTheTree:
             "secret-runbook" not in minted
         ), "a symlink out of the tree was read and minted as a draft"
         assert any(
-            "outside the tree: innocent.md (" in r.getMessage() for r in caplog.records
+            "outside the tree: file 1 of the walk (name_len=11) (" in r.getMessage()
+            for r in caplog.records
         )

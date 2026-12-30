@@ -319,6 +319,22 @@ class TestEveryRowBehindTheFileIsRealigned:
         assert other.source_type == EvidenceSourceType.CONFIGURATION
 
 
+async def test_a_binary_upload_is_reclassified(caplog):
+    """Its log line passed ``extra={"filename": ...}``, a field ``LogRecord``
+    reserves, so every binary reclassification raised ``KeyError`` (#3614)."""
+    caplog.set_level("INFO")
+    rig = _build()
+    rig.case.uploaded_files[0].filename = "zqxmarker3614.png"
+    rig.service.file_storage_service.retrieve_file.return_value = b"\x89PNG\x00"
+
+    saved = await _out_of_band(rig)
+
+    assert saved.uploaded_files[0].data_type == DataType.LOGS_AND_ERRORS.value
+    [line] = [r for r in caplog.records if "on reclassify" in r.getMessage()]
+    assert line.file_id == FILE_A
+    assert "zqxmarker3614" not in str(vars(line))
+
+
 class TestTheCoverageWindowMovesWithTheExtractor:
     """#1471 — a reclassified file must not keep the span it no longer has."""
 

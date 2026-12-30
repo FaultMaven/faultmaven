@@ -164,9 +164,7 @@ def _extract_of(structural_index: str) -> ExtractResult:
 
 async def _dispatch(extractor, content: str):
     """The extraction as the dispatch returns it, through a real worker."""
-    return await _service()._extract_with_timeout(
-        extractor, content, "upload.txt", principal="u1"
-    )
+    return await _service()._extract_with_timeout(extractor, content, principal="u1")
 
 
 class TestTheDispatchKeepsWhatWasNotParsed:

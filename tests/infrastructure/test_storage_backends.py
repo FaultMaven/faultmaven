@@ -492,8 +492,8 @@ class TestFilesystemPathContainment:
         travels: ``FileStorageService.retrieve_file`` re-wraps it into a
         ``ServiceError`` whose message carries its own.
 
-        So the message names only the key, and the log names the key and the
-        class: the resolved path is in neither (#2889).
+        So the message names only the key, and the log names the key's length and
+        the class: the resolved path is in neither (#2889, #3614).
         """
         (Path(temp_storage_dir) / "linked").symlink_to(
             outside_dir, target_is_directory=True
@@ -509,9 +509,13 @@ class TestFilesystemPathContainment:
         assert str(temp_storage_dir) not in message
         assert "linked/evidence.log" in message
 
-        # ...and the log line names the refused key and the class.
+        # ...and the log line names the class and not the refused text.
         logged = "\n".join(r.getMessage() for r in caplog.records)
-        assert "Refusing storage key 'linked/evidence.log': PathEscape" in logged
+        assert (
+            "Refusing storage key <unrecognized storage key, 19 characters>: "
+            "PathEscape" in logged
+        )
+        assert "evidence.log" not in logged
         assert str(outside_dir) not in logged
 
     # -- An in-root symlink is legal, and deleting it deletes the LINK --------

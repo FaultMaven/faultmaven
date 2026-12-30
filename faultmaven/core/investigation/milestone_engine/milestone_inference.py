@@ -13,6 +13,7 @@ from faultmaven.modules.case.contracts import (
     EvidenceCategory,
     InvestigationProgress,
 )
+from faultmaven.utils.loggable_key import loggable_ref
 
 from .stage_gates import CATEGORY_MILESTONE_MAP, justification_skipped
 
@@ -178,7 +179,7 @@ def _source_file_resolves(case: "Case", source_file_id: str) -> bool:
     logger.warning(
         "Evidence source_file_id %s does not resolve to an uploaded file for "
         "case %s; the row is refused (evidence is submitted data, #1930).",
-        source_file_id,
+        loggable_ref(source_file_id),
         case.case_id,
     )
     return False

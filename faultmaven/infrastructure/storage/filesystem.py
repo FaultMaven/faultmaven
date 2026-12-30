@@ -23,6 +23,7 @@ from faultmaven.infrastructure.storage.base import (
     StoredFile,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_key
 from faultmaven.utils.path_containment import PathEscape, resolve_within_root
 
 logger = logging.getLogger(__name__)
@@ -124,7 +125,11 @@ class FilesystemStorageBackend(IFileStorageBackend):
                 tree="storage",
             )
         except PathEscape as exc:
-            logger.warning("Refusing storage key %r: %s", key, exception_log_name(exc))
+            logger.warning(
+                "Refusing storage key %s: %s",
+                loggable_key(key),
+                exception_log_name(exc),
+            )
             raise PathEscape(f"Invalid storage key: {key!r}") from exc
         return candidate
 
@@ -177,7 +182,7 @@ class FilesystemStorageBackend(IFileStorageBackend):
                     )
                 )
 
-        logger.info(f"Stored file: {key} ({len(data)} bytes)")
+        logger.info(f"Stored file: {loggable_key(key)} ({len(data)} bytes)")
 
         return StoredFile(
             key=key,
@@ -204,7 +209,7 @@ class FilesystemStorageBackend(IFileStorageBackend):
         async with aiofiles.open(full_path, "rb") as f:
             data = await f.read()
 
-        logger.debug(f"Retrieved file: {key} ({len(data)} bytes)")
+        logger.debug(f"Retrieved file: {loggable_key(key)} ({len(data)} bytes)")
         return data
 
     async def delete_file(self, key: str) -> bool:
@@ -228,7 +233,7 @@ class FilesystemStorageBackend(IFileStorageBackend):
         if await aiofiles.os.path.exists(str(metadata_path)):
             await aiofiles.os.remove(str(metadata_path))
 
-        logger.info(f"Deleted file: {key}")
+        logger.info(f"Deleted file: {loggable_key(key)}")
         return True
 
     async def get_file_info(self, key: str) -> Optional[StoredFile]:

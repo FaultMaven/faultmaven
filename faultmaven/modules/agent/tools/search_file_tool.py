@@ -32,6 +32,7 @@ from faultmaven.modules.agent.tools import search_file_worker
 from faultmaven.modules.agent.tools.base import AgentTool, ToolContext, tool_failure
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.host_port import HOST_PORT_RE
+from faultmaven.utils.loggable_key import loggable_key, loggable_ref
 
 logger = logging.getLogger(__name__)
 
@@ -511,21 +512,19 @@ class SearchFileTool(AgentTool):
                 context,
             )
             # ISS-025: helper now returns either a
-            # (content, filename, display_name, row) tuple on success (the row
-            # is the evidence row, or the upload a file_id names) or a
+            # (content, display_name, row) tuple on success (the row is the
+            # evidence row, or the upload a file_id names) or a
             # human-readable error string on failure that already enumerates
             # file-backed alternatives the LLM should retry against. Surface
             # that string verbatim so the LLM can redirect.
             #
-            # #666: two names, deliberately. ``filename`` is the STORED name
-            # and is what the operator log records, so a log line still
-            # correlates to a blob on disk and several pastes stay apart in
-            # it. ``display_name`` is what goes in the result the LLM reads.
+            # ``display_name`` goes in the result the LLM reads (#666); a log
+            # line names the evidence id, never a file's name (#3614).
             if isinstance(resolved, str):
                 return ToolResult(success=False, data=None, error=resolved)
             if isinstance(resolved, ToolResult):
                 return resolved
-            content, filename, display_name, evidence_obj = resolved
+            content, display_name, evidence_obj = resolved
 
             # Phase 2c — triage-to-escalation counter. Fires when this
             # tool call targets an evidence whose structural_index was
@@ -569,7 +568,6 @@ class SearchFileTool(AgentTool):
             if output_format == "count":
                 return self._execute_count_format(
                     content,
-                    filename,
                     display_name,
                     evidence_id,
                     query,
@@ -584,10 +582,9 @@ class SearchFileTool(AgentTool):
             truncated = total_matches > effective_max_results
 
             logger.info(
-                "search_file: %s (%s), mode=%s, format=excerpts, query_len=%d, "
+                "search_file: %s, mode=%s, format=excerpts, query_len=%d, "
                 "results=%d (total=%d, truncated=%s)",
                 evidence_id,
-                filename,
                 search_type,
                 len(query),
                 len(results),
@@ -646,14 +643,15 @@ class SearchFileTool(AgentTool):
 
         except Exception as e:
             logger.exception(
-                "search_file failed for %s: %s", evidence_id, exception_log_name(e)
+                "search_file failed for %s: %s",
+                loggable_ref(evidence_id),
+                exception_log_name(e),
             )
             return tool_failure("Search failed", e)
 
     def _execute_count_format(
         self,
         content: str,
-        filename: str,
         display_name: str,
         evidence_id: str,
         query: str,
@@ -668,19 +666,18 @@ class SearchFileTool(AgentTool):
         ~7x more compact than excerpts, fits far more results within the
         milestone engine's TOOL_RESULT_MAX_CHARS budget.
 
-        ``filename`` is the stored name (operator log); ``display_name`` is
-        what the LLM-facing result reports (#666). ``searched`` is the capped
-        matched lines and their total. ``live_case`` is the turn's own case,
-        None when the tool had to reload it (``_unread_this_turn``).
+        ``display_name`` is what the LLM-facing result reports (#666).
+        ``searched`` is the capped matched lines and their total. ``live_case``
+        is the turn's own case, None when the tool had to reload it
+        (``_unread_this_turn``).
         """
         returned, match_count = searched
         truncated = match_count > effective_max_results
 
         logger.info(
-            "search_file: %s (%s), mode=%s, format=count, query_len=%d, "
+            "search_file: %s, mode=%s, format=count, query_len=%d, "
             "match_count=%d (returned=%d, truncated=%s)",
             evidence_id,
-            filename,
             search_type,
             len(query),
             match_count,
@@ -741,7 +738,7 @@ class SearchFileTool(AgentTool):
         self,
         evidence_id: str,
         context: ToolContext,
-    ) -> tuple[str, str, str, Any] | str | ToolResult:
+    ) -> tuple[str, str, Any] | str | ToolResult:
         """Resolve evidence content from the case-embedded evidence list.
 
         Storage redesign 2026-04 phase 2 deleted the standalone
@@ -750,11 +747,8 @@ class SearchFileTool(AgentTool):
         Case (`case.evidence`) with `content_ref` pointing to the stored file.
 
         Returns:
-            On success: (content_str, stored_filename, display_name, row), the
-                row being the evidence row, or the upload a ``file_id`` names.
-                The two names differ only for pasted/captured content — see
-                ``UploadedFile.display_name`` (#666). Logs take the stored
-                one, the LLM-facing result takes the display one.
+            On success: (content_str, display_name, row), the row being the
+                evidence row, or the upload a ``file_id`` names.
             On failure: a human-readable error string. When other file-backed
             evidence exists in the case, the error enumerates those evidence_ids
             so the LLM can retry against the correct one (ISS-025). A failed
@@ -781,7 +775,7 @@ class SearchFileTool(AgentTool):
         if resolved_id.outcome is IdOutcome.NOT_FOUND:
             logger.warning(
                 "search_file: evidence %s not found in case %s (has %d evidence items)",
-                evidence_id,
+                loggable_ref(evidence_id),
                 context.case_id,
                 len(all_evidence),
             )
@@ -826,16 +820,15 @@ class SearchFileTool(AgentTool):
         ):
             try:
                 file_data = await self.storage_service.retrieve_file(storage_ref)
-                filename = file_meta.filename or evidence_id
                 display_name = file_meta.display_name or evidence_id
                 content = file_data.decode("utf-8", errors="replace")
-                return content, filename, display_name, resolved_row
+                return content, display_name, resolved_row
             except Exception as e:
                 logger.warning(
                     "search_file: storage_service.retrieve_file failed for "
                     "evidence %s (storage_ref=%s): %s",
                     evidence_id,
-                    storage_ref,
+                    loggable_key(storage_ref),
                     exception_log_name(e),
                 )
                 alts = format_searchable_alternatives(
@@ -851,7 +844,7 @@ class SearchFileTool(AgentTool):
             "search_file: storage_service unavailable; cannot read evidence %s "
             "(storage_ref=%s)",
             evidence_id,
-            storage_ref,
+            loggable_key(storage_ref),
         )
         return f"Evidence {evidence_id}: storage service unavailable."
 

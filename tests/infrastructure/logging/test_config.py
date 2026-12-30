@@ -488,10 +488,14 @@ class TestFaultMavenLogger:
         Opik's connection monitor probes its backend from a daemon thread on a
         timer, and httpcore emits a record per TCP/TLS step; aiosqlite emits
         two per SQL statement (#1944). Inheriting DEBUG floods the log.
+        botocore and urllib3 write a stored file's name in the URL (#3614).
         """
         assert NOISY_THIRD_PARTY_LOGGERS == {
             "httpcore": logging.WARNING,
             "aiosqlite": logging.INFO,
+            "botocore": logging.INFO,
+            "urllib3": logging.INFO,
+            "urllib3.connection": logging.ERROR,
         }
         for name in NOISY_THIRD_PARTY_LOGGERS:
             logging.getLogger(name).setLevel(logging.NOTSET)

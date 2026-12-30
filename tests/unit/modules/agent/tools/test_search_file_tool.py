@@ -1217,8 +1217,8 @@ class TestNonFileBackedEvidenceGuard:
         )
 
         upload = case.uploaded_files[-2]
-        assert resolved[1:] == ("notes.txt", "notes.txt", upload)
-        assert resolved[3] is upload
+        assert resolved[1:] == ("notes.txt", upload)
+        assert resolved[2] is upload
         assert "ERROR timeout" in resolved[0]
 
     @pytest.mark.asyncio
