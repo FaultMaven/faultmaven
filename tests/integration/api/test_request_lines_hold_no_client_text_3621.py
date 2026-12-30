@@ -14,7 +14,7 @@ import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
 from faultmaven.api.middleware import body_size, performance
 from faultmaven.modules.auth.api import auth as auth_routes
@@ -68,21 +68,25 @@ def metrics(monkeypatch):
 
 
 @pytest.fixture
-def call(app, metrics, monkeypatch):
-    """Sends one request; returns its answer and every record of the app's."""
+async def call(app, metrics, monkeypatch):
+    """Sends one request; returns its answer and every record of the app's.
+
+    The app is served from the test's own event loop: the Redis client it makes
+    on the first request belongs to that loop."""
     store = MagicMock(get_user_by_username=AsyncMock(return_value=None))
     monkeypatch.setattr(auth_routes, "get_user_store", AsyncMock(return_value=store))
-    client = TestClient(app, raise_server_exceptions=False)
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
 
-    def send(method, path, **request):
+    async def send(method, path, **request):
         with _log_lines() as lines, _at_debug():
-            response = client.request(method, path, **request)
+            response = await client.request(method, path, **request)
         # The test client logs the URL it calls; it is not the app.
         return response, [
             line for line in lines if not str(line.get("logger")).startswith("httpx")
         ]
 
-    return send
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        yield send
 
 
 def _line(lines, start):
@@ -122,8 +126,8 @@ MARKED = f"/api/v1/cases/{MARKER}/marked/{MARKER}"
         ("PUT", MARKED, 500, SHOWN),
     ],
 )
-def test_the_path(call, metrics, method, path, status, shown):
-    response, lines = call(method, path)
+async def test_the_path(call, metrics, method, path, status, shown):
+    response, lines = await call(method, path)
 
     assert response.status_code == status, response.text
     end = "Request failed" if status == 500 else "Request completed"
@@ -166,8 +170,10 @@ def test_the_path(call, metrics, method, path, status, shown):
     ],
     ids=["headers", "query", "body"],
 )
-def test_the_ids_a_request_claims(call, metrics, request_, session, case):
-    response, lines = call("POST", f"/api/v1/cases/{CASE}/marked/{FILE}", **request_)
+async def test_the_ids_a_request_claims(call, metrics, request_, session, case):
+    response, lines = await call(
+        "POST", f"/api/v1/cases/{CASE}/marked/{FILE}", **request_
+    )
 
     assert response.status_code == 200, response.text
     _holds_no_marker(lines, metrics)
@@ -180,10 +186,11 @@ def test_the_ids_a_request_claims(call, metrics, request_, session, case):
     assert _line(lines, "serving 3621")["request_id"] == sent
 
 
-def test_a_duplicate_and_a_refused_body(call, metrics, monkeypatch):
+async def test_a_duplicate_and_a_refused_body(call, metrics, monkeypatch):
     request = {"headers": {"X-Session-ID": MARKER}, "content": b"duplicate 3621"}
-    assert call("POST", MARKED, **request)[0].status_code == 200
-    response, lines = call("POST", MARKED, **request)
+    first, _ = await call("POST", MARKED, **request)
+    assert first.status_code == 200, first.text
+    response, lines = await call("POST", MARKED, **request)
     assert response.status_code == 409, response.text
     assert (
         f": {SHOWN}, claimed_session=<unrec"
@@ -193,7 +200,7 @@ def test_a_duplicate_and_a_refused_body(call, metrics, monkeypatch):
 
     limit = body_size.RequestBodySizeLimitMiddleware
     monkeypatch.setattr(limit, "_cap_bytes", staticmethod(lambda: 4))
-    response, lines = call("POST", MARKED, **request)
+    response, lines = await call("POST", MARKED, **request)
     assert response.status_code == 413, response.text
     assert SHOWN in _line(lines, "Request body refused")["event"]
     _holds_no_marker(lines, metrics)
@@ -202,8 +209,8 @@ def test_a_duplicate_and_a_refused_body(call, metrics, monkeypatch):
 @pytest.mark.parametrize(
     "username", ["admin", "users", "ann_deadbeefcafe", SESSION, CASE]
 )
-def test_a_username_that_reads_as_our_text_or_as_an_id(call, username):
-    response, lines = call("DELETE", f"/api/v1/auth/users/{username}")
+async def test_a_username_that_reads_as_our_text_or_as_an_id(call, username):
+    response, lines = await call("DELETE", f"/api/v1/auth/users/{username}")
 
     assert response.status_code == 404, response.text
     for start in ("Request started", "Request completed"):
@@ -215,11 +222,11 @@ def test_a_username_that_reads_as_our_text_or_as_an_id(call, username):
 @pytest.mark.parametrize(
     "method, end", [("POST", "Request completed"), ("PUT", "Request failed")]
 )
-def test_our_own_ids_stay_on_the_lines(call, method, end):
+async def test_our_own_ids_stay_on_the_lines(call, method, end):
     path = f"/api/v1/cases/{CASE}/marked/{FILE}"
     headers = {"X-Session-ID": SESSION, "X-Case-ID": CASE, "X-Request-ID": SESSION}
 
-    response, lines = call(method, path, headers=headers)
+    response, lines = await call(method, path, headers=headers)
 
     assert response.headers["X-Request-ID"] == SESSION
     for start in ("Request started", end):

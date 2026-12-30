@@ -2,11 +2,14 @@
 (#3621), swept over the served routes.
 
 Every operation with a path parameter, and the ones that read a session, case or
-document id from the body or the query, is sent :data:`MARKER` in place of each
-id: once against stores that answer and hold no such row, once with the database
-unreachable and once with Redis unreachable. The two faults reach the lines a
-handler writes when its lookup fails. A line written after the row was found is
-out of reach here: its id is one the store holds.
+document id from the body or the query, is sent :data:`MARKER` for each path
+parameter, whatever its name, and for each such id: once against stores that
+answer and hold no such row, once with the database unreachable and once with
+Redis unreachable. The two faults reach the lines a handler writes when its
+lookup fails. A path parameter whose declaration refuses the marker is sent it
+all the same, for the refusal's own lines, and then a value it accepts. A line
+written after the row was found is out of reach here: its id is one the store
+holds.
 """
 
 import logging
@@ -54,8 +57,12 @@ CLAIMS = [
     ("/api/v1/admin/grants", "POST"),
     ("/api/v1/knowledge/drafts/verify-batch", "POST"),
 ]
+# Its handler refuses any text but a role's, before it reads the account.
+A_ROLE = ("/api/v1/admin/users/{user_id}/roles/member", "DELETE")
 # Sorted: the workers of one run must collect the same order.
-SWEPT = sorted(CLAIMS + [served for served in _operations(app) if "{" in served[0]])
+SWEPT = sorted(
+    [*CLAIMS, A_ROLE] + [served for served in _operations(app) if "{" in served[0]]
+)
 
 
 class _Written(logging.Handler):
@@ -80,6 +87,8 @@ def _value(name, schema, text):
         return _value(name, options[0], text)
     if "enum" in schema:
         return schema["enum"][0]
+    if "const" in schema:
+        return schema["const"]
     if schema.get("type") == "object":
         required = schema.get("required", ())
         return {
@@ -114,8 +123,8 @@ def _unreachable(store):
 
 @pytest.fixture
 def send(booted_app_client, monkeypatch):
-    """Sends one operation with ``text`` for each id; returns its answer and
-    every line the app wrote for it."""
+    """Sends one operation with ``text`` for each id and each path parameter, bar
+    those in ``valid``; returns its answer and every line the app wrote for it."""
     client = booted_app_client
     monkeypatch.setattr(client._transport, "raise_server_exceptions", False)
     for identity, answer in OPERATORS.items():
@@ -123,7 +132,7 @@ def send(booted_app_client, monkeypatch):
     # Each request is the first of its account and its address.
     client.portal.call(app.state.redis_client.flushall)
 
-    def request(path, method, unreachable, text):
+    def request(path, method, unreachable, text, valid=()):
         documented = app.openapi()["paths"].get(path, {}).get(method.lower(), {})
         body = documented.get("requestBody", {}).get("content", {})
         sent = {
@@ -136,7 +145,12 @@ def send(booted_app_client, monkeypatch):
         for media_type, content in body.items():
             key = "json" if media_type == "application/json" else "data"
             sent[key] = _value("", content["schema"], text)
-        url = re.sub(r"{(\w+)}", lambda p: _value(p[1], {"type": "string"}, text), path)
+        placed = {
+            parameter["name"]: _value("", parameter["schema"], text)
+            for parameter in documented.get("parameters", ())
+            if parameter["in"] == "path" and parameter["name"] in valid
+        }
+        url = re.sub(r"{(\w+)}", lambda p: str(placed.get(p[1], text)), path)
         [root] = [
             handler
             for handler in logging.getLogger().handlers
@@ -153,17 +167,30 @@ def send(booted_app_client, monkeypatch):
     return request
 
 
+def _refused(response):
+    """Where each value stood that the route's declaration refused."""
+    errors = response.json().get("errors") if response.status_code == 422 else None
+    return [error["loc"] for error in errors or ()]
+
+
 @pytest.mark.parametrize("unreachable", [None, "database", "redis"])
 @pytest.mark.parametrize("path, method", SWEPT)
 def test_no_line_holds_what_was_sent_for_an_id(send, path, method, unreachable):
     response, lines = send(path, method, unreachable, MARKER)
+    refusal = []
+    if in_path := [loc[1] for loc in _refused(response) if loc[0] == "path"]:
+        refusal = lines
+        response, lines = send(path, method, unreachable, MARKER, valid=in_path)
 
-    # Not vacuous: the route's own code ran.
-    assert response.status_code not in (405, 422, 429), response.text
+    # Not vacuous: the route's own code ran, and only the store named is down.
+    assert response.status_code not in (405, 429), response.text
+    assert _refused(response) == [], response.text
     assert "Authentication required" not in response.text
-    assert unreachable or response.status_code < 500, response.text
     assert any("Request started" in line for line in lines)
-    assert [line for line in lines if MARKER in line] == []
+    if unreachable is None:
+        assert response.status_code < 500, response.text
+        assert [line for line in lines if '"level": "error"' in line] == []
+    assert [line for line in refusal + lines if MARKER in line] == []
 
 
 @pytest.mark.parametrize(
