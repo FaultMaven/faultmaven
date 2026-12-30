@@ -51,6 +51,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _key_log_name(key: str) -> str:
+    """``key`` as a log line names it: an index key without its username or email."""
+    kind = key.removeprefix("auth:").partition(":")[0]
+    return f"auth:{kind}" if kind in ("username", "email") else key
+
+
 class RedisUserStore:
     """Redis-based user storage system
 
@@ -151,9 +157,7 @@ class RedisUserStore:
             username_key = self.username_key_pattern.format(username.lower())
             user_id = await self._redis_get(username_key)
         except Exception as e:
-            logger.error(
-                f"Failed to get user by username {username}: {exception_log_name(e)}"
-            )
+            logger.error(f"Failed to get user by username: {exception_log_name(e)}")
             raise UserLookupFailed(
                 f"Could not look up username {username!r}: {e}. This is NOT "
                 "'no such user' — the lookup itself failed, so the account's "
@@ -187,9 +191,7 @@ class RedisUserStore:
             email_key = self.email_key_pattern.format(email.lower())
             user_id = await self._redis_get(email_key)
         except Exception as e:
-            logger.error(
-                f"Failed to get user by email {email}: {exception_log_name(e)}"
-            )
+            logger.error(f"Failed to get user by email: {exception_log_name(e)}")
             raise UserLookupFailed(
                 f"Could not look up email {email!r}: {e}. This is NOT "
                 "'no such user' — the lookup itself failed, so the account's "
@@ -323,13 +325,13 @@ class RedisUserStore:
             # Add to user list
             await self._redis_sadd(self.user_list_key, user_id)
 
-            logger.info(f"Created user {user_id} with username '{username}'")
+            logger.info(f"Created user {user_id}")
             return user
 
         except (ValidationException, ConflictError):
             raise
         except Exception as e:
-            logger.error(f"Failed to create user '{username}': {exception_log_name(e)}")
+            logger.error(f"Failed to create user: {exception_log_name(e)}")
             raise Exception(f"User creation failed: {str(e)}")
 
     async def update_user(self, user: DevUser) -> DevUser:
@@ -530,7 +532,9 @@ class RedisUserStore:
         try:
             return await self.redis.set(key, value)
         except Exception as e:
-            logger.error(f"Redis SET failed for key {key}: {exception_log_name(e)}")
+            logger.error(
+                f"Redis SET failed for key {_key_log_name(key)}: {exception_log_name(e)}"
+            )
             raise
 
     async def _redis_get(self, key: str) -> Optional[str]:
@@ -551,7 +555,9 @@ class RedisUserStore:
             result = await self.redis.get(key)
             return result if result else None
         except Exception as e:
-            logger.error(f"Redis GET failed for key {key}: {exception_log_name(e)}")
+            logger.error(
+                f"Redis GET failed for key {_key_log_name(key)}: {exception_log_name(e)}"
+            )
             raise
 
     async def _redis_delete(self, key: str) -> None:
@@ -559,7 +565,9 @@ class RedisUserStore:
         try:
             return await self.redis.delete(key)
         except Exception as e:
-            logger.error(f"Redis DELETE failed for key {key}: {exception_log_name(e)}")
+            logger.error(
+                f"Redis DELETE failed for key {_key_log_name(key)}: {exception_log_name(e)}"
+            )
 
     async def _redis_sadd(self, key: str, value: str) -> None:
         """Add to Redis set"""

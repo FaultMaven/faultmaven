@@ -97,11 +97,7 @@ class PostgreSQLEnterpriseRepository(IEnterpriseRepository):
         )
         self.db.add(model)
         await self.db.commit()
-        logger.info(
-            "Created enterprise: %s (%s)",
-            enterprise.enterprise_id,
-            enterprise.name,
-        )
+        logger.info("Created enterprise: %s", enterprise.enterprise_id)
         return enterprise
 
     async def get_enterprise(self, enterprise_id: str) -> Optional[Enterprise]:

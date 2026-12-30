@@ -371,7 +371,7 @@ class UserService(BaseService):
             5. Create user record
             6. Return created user
         """
-        self.logger.info(f"Registering new user: {email}")
+        self.logger.info("Registering new user")
 
         # Validate email format
         self._validate_email(email)
@@ -463,7 +463,7 @@ class UserService(BaseService):
         """
         signer = self._signer()
 
-        self.logger.debug(f"Password reset requested for: {email}")
+        self.logger.debug("Password reset requested")
 
         # #831: before the account lookup. One instant for both branches —
         # real and decoy mints must not differ by the lookup's latency in
@@ -496,7 +496,7 @@ class UserService(BaseService):
         if not user:
             # In production this still answers "check your email" — the caller
             # cannot tell this branch from the one above.
-            self.logger.debug(f"Password reset for non-existent email: {email}")
+            self.logger.debug("Password reset for non-existent email")
             return await signer.generate_dummy_reset_token(
                 email, state_read_at=state_read_at
             )

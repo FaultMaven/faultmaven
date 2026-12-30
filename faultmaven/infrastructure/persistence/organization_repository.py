@@ -139,7 +139,7 @@ class PostgreSQLOrganizationRepository(IOrganizationRepository):
         self.db.add(model)
         await self.db.commit()
 
-        logger.info(f"Created organization: {org.organization_id} ({org.name})")
+        logger.info(f"Created organization: {org.organization_id}")
         return org
 
     async def get_organization(self, organization_id: str) -> Optional[Organization]:
