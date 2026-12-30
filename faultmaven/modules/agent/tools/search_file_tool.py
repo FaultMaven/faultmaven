@@ -32,7 +32,7 @@ from faultmaven.modules.agent.tools import search_file_worker
 from faultmaven.modules.agent.tools.base import AgentTool, ToolContext, tool_failure
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.host_port import HOST_PORT_RE
-from faultmaven.utils.loggable_key import loggable_key
+from faultmaven.utils.loggable_key import loggable_key, loggable_ref
 
 logger = logging.getLogger(__name__)
 
@@ -643,7 +643,9 @@ class SearchFileTool(AgentTool):
 
         except Exception as e:
             logger.exception(
-                "search_file failed for %s: %s", evidence_id, exception_log_name(e)
+                "search_file failed for %s: %s",
+                loggable_ref(evidence_id),
+                exception_log_name(e),
             )
             return tool_failure("Search failed", e)
 
@@ -773,7 +775,7 @@ class SearchFileTool(AgentTool):
         if resolved_id.outcome is IdOutcome.NOT_FOUND:
             logger.warning(
                 "search_file: evidence %s not found in case %s (has %d evidence items)",
-                evidence_id,
+                loggable_ref(evidence_id),
                 context.case_id,
                 len(all_evidence),
             )

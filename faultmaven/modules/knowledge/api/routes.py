@@ -117,6 +117,7 @@ from faultmaven.utils.exception_name import (
     exception_log_name,
 )
 from faultmaven.utils.line_endings import decode_text
+from faultmaven.utils.loggable_key import loggable_media_type
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge_base"])
 
@@ -670,7 +671,8 @@ async def upload_document(
             and file_ext not in allowed_extensions
         ):
             logger.warning(
-                f"Invalid file type for runbook upload: {file.content_type} "
+                f"Invalid file type for runbook upload: "
+                f"{loggable_media_type(file.content_type)} "
                 f"(name_len={len(filename)})"
             )
             raise HTTPException(

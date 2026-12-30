@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from faultmaven.modules.case.contracts import Case, EvidenceCategory
+from faultmaven.utils.loggable_key import loggable_ref
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +125,9 @@ def validate_milestone_claims(
                     turn_num = int(ref.split("_")[1])
                     cited_turns.append(turn_num)
                 except (IndexError, ValueError):
-                    logger.warning(f"Invalid turn reference format: {ref}")
+                    logger.warning(
+                        f"Invalid turn reference format: {loggable_ref(ref)}"
+                    )
 
     for milestone in milestones_claimed:
         expectations = MILESTONE_EVIDENCE_EXPECTATIONS.get(milestone)

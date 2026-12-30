@@ -28,7 +28,7 @@ from faultmaven.utils.exception_name import (
     exception_class_chain,
     exception_class_name,
 )
-from faultmaven.utils.loggable_key import loggable_key
+from faultmaven.utils.loggable_key import loggable_key, loggable_media_type
 
 # Sidecar metadata suffix for orphan-file tracking
 # (evidence-failure-modes.md).
@@ -132,7 +132,7 @@ class FileStorageService(BaseService):
             "store_file",
             enterprise_id=enterprise_id,
             case_id=case_id,
-            mime_type=mime_type,
+            mime_type=loggable_media_type(mime_type),
             file_size=len(file_data),
         )
 

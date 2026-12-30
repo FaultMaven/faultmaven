@@ -29,6 +29,7 @@ from faultmaven.modules.case.contracts import (
     Case,
     HypothesisState,
 )
+from faultmaven.utils.loggable_key import loggable_ref
 
 from .stage_gates import (
     _add_system_feedback,
@@ -543,7 +544,8 @@ def _apply_hypothesis_evidence_links(
 
             logger.warning(
                 f"Hypothesis-evidence link validation failed: "
-                f"Cannot resolve reference '{link.evidence_id_ref}' to evidence ID '{e_id}'. "
+                f"Cannot resolve reference '{loggable_ref(link.evidence_id_ref)}' "
+                f"to evidence ID '{loggable_ref(e_id)}'. "
                 f"Evidence created this turn: {evidence_this_turn}. "
                 f"Recent evidence IDs: {all_evidence_ids[-5:] if len(all_evidence_ids) > 5 else all_evidence_ids}. "
                 f"Note: This is expected if no evidence was created (user_text messages)."

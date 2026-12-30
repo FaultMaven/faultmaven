@@ -214,7 +214,8 @@ async def _scan_for_runbooks_impl(
         }
 
     for position, md_file in enumerate(sorted(knowledge_dir.rglob("*.md")), start=1):
-        # The caller gets the name (``errors``, ``notes``); a log line does not.
+        # A log line never holds the name. The caller gets it in ``errors`` for a
+        # file that cannot be imported, never for one the walk passes over.
         log_name = f"file {position} of the walk (name_len={len(md_file.name)})"
 
         # Skip a ``sources`` directory: what it would hold is source uploads,
@@ -243,6 +244,7 @@ async def _scan_for_runbooks_impl(
                 log_name,
                 exception_log_name(exc),
             )
+            errors.append(f"{md_file.name}: outside the knowledge folder")
             skipped += 1
             continue
 

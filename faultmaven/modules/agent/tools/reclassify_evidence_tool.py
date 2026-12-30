@@ -37,6 +37,7 @@ from faultmaven.modules.agent.tools.search_file_tool import (
     upload_without_its_row,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_ref
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +185,7 @@ class ReclassifyEvidenceTool(AgentTool):
             # own argument instead; the log names its class (#2889).
             logger.warning(
                 "reclassify_evidence: not found for %s: %s",
-                evidence_id,
+                loggable_ref(evidence_id),
                 exception_log_name(e),
             )
             if e.resource_type != "Evidence":

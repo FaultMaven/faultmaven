@@ -41,6 +41,11 @@ from faultmaven.utils.exception_name import (
 #   and the commit's p50 rose from ~70 ms to 224 ms (#1944). Pinned at INFO,
 #   not WARNING, so its one INFO record
 #   ("exception occurred while closing connection") still reaches the log.
+# * botocore and urllib3 log each request's URL, headers and parameters at
+#   DEBUG, and so the name of a file stored in S3 (#3614). Pinned at INFO.
+# * urllib3.connection logs the URL at WARNING too, when a response's headers do
+#   not parse. Pinned at ERROR; its other WARNING, a certificate that does not
+#   match, is also raised to the caller.
 #
 # The other database loggers need no pin: SQLAlchemy pins its own "sqlalchemy"
 # logger at WARN when nothing set it (its echo flag is the opt-in), and asyncpg
@@ -54,6 +59,9 @@ NOISY_THIRD_PARTY_LOGGERS: Mapping[str, int] = MappingProxyType(
     {
         "httpcore": logging.WARNING,
         "aiosqlite": logging.INFO,
+        "botocore": logging.INFO,
+        "urllib3": logging.INFO,
+        "urllib3.connection": logging.ERROR,
     }
 )
 

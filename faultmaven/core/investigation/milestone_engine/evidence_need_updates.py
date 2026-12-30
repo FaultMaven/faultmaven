@@ -18,6 +18,7 @@ from faultmaven.modules.case.contracts import (
     NeedPurpose,
     NeedState,
 )
+from faultmaven.utils.loggable_key import loggable_ref
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +139,8 @@ def _apply_evidence_need_updates(
             dropped = set(resolved_fulfillments) - set(valid_fulfillments)
             logger.warning(
                 f"Dropped {len(dropped)} dangling evidence ID(s) on "
-                f"evidence_need_update for case {case.case_id}: {dropped}"
+                f"evidence_need_update for case {case.case_id}: "
+                f"{sorted(map(loggable_ref, dropped))}"
             )
             metadata.setdefault("validation_repairs", []).append(
                 f"Dropped {len(dropped)} dangling evidence ID(s) "

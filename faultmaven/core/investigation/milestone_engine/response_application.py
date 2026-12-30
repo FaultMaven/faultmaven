@@ -107,6 +107,7 @@ from faultmaven.modules.case.contracts import (
     fix_identity,
     solution_title,
 )
+from faultmaven.utils.loggable_key import loggable_ref
 
 from .affordances import (
     _restates_standing_evidence,
@@ -679,7 +680,7 @@ def _journal_evidence_id(
         "Case %s: journal entry stored without its evidence reference %r, "
         "no row on the case",
         case.case_id,
-        ref,
+        loggable_ref(ref),
     )
     return None
 
@@ -1540,7 +1541,9 @@ class ResponseApplier:
         ):
             for issue in updates.evidence_quality_issues:
                 logger.info(
-                    f"Evidence quality issue detected: {issue.evidence_id} - {issue.issue_type} ({issue.severity})"
+                    f"Evidence quality issue detected: "
+                    f"{loggable_ref(issue.evidence_id)} - {issue.issue_type} "
+                    f"({issue.severity})"
                 )
                 # Could store these in case metadata for future reference
                 metadata.setdefault("evidence_quality_issues", []).append(

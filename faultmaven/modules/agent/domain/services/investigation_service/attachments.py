@@ -34,7 +34,7 @@ from faultmaven.modules.agent.domain.services.query_classifier import (
 from faultmaven.modules.case.contracts import Case, CaseState
 from faultmaven.modules.case.domain.models.evidence import UploadedFile
 from faultmaven.utils.exception_name import exception_log_name
-from faultmaven.utils.loggable_key import loggable_key
+from faultmaven.utils.loggable_key import loggable_key, loggable_media_type
 
 logger = logging.getLogger(__name__)
 
@@ -372,7 +372,7 @@ async def _preprocess_attachment(
             "binary attachment: skipping UTF-8 decode",
             extra={
                 "case_id": case.case_id,
-                "content_type": attachment.content_type,
+                "content_type": loggable_media_type(attachment.content_type),
                 "size_bytes": len(attachment.content),
             },
         )
