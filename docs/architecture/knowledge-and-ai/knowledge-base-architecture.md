@@ -339,7 +339,8 @@ came from the tool loop that ran the search, and only for calls whose result the
 last request still carried: an exchange elided to fit the loop's budget, and a reply from
 the minimal prompt after a context-length rejection, did not see them. A reply from the
 no-tools fallback cites none either: the tool results its prompt carries (#3253) leave
-out `kb_qa` answers. At most five sections, two per runbook, the best-scored first. That minimal
+out `kb_qa` answers. The answer after a gathering step (#3625) cites the ones its
+prompt held whole. At most five sections, two per runbook, the best-scored first. That minimal
 prompt carries no pushed runbook either, so after it only the question lookup's entries
 are cited. A section two channels carry is cited once: the lookup's over `kb_qa`'s, and
 either over the push's. A search that takes a pushed section over marks it

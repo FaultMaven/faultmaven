@@ -231,6 +231,28 @@ def bind_turn_deadline(seconds: Optional[float]) -> Iterator[None]:
         _turn_deadline.reset(token)
 
 
+@contextmanager
+def hold_back_turn_budget(seconds: float) -> Iterator[None]:
+    """Keep ``seconds`` of the bound turn for a step that runs after the block.
+
+    Everything inside reads a deadline that much earlier, so each attempt's
+    clamp and every affordability check leaves the later step its time. At
+    most half of what is spendable is held back, so a short turn still runs
+    the block. Inert outside a bound turn.
+    """
+    spendable = spendable_turn_budget()
+    deadline = _turn_deadline.get()
+    if spendable is None or deadline is None:
+        yield
+        return
+    held = min(seconds, max(spendable, 0.0) / 2)
+    token = _turn_deadline.set(deadline - held)
+    try:
+        yield
+    finally:
+        _turn_deadline.reset(token)
+
+
 def remaining_turn_budget() -> Optional[float]:
     """Seconds until the current turn's deadline, or ``None`` when unbound.
 

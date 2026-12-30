@@ -183,15 +183,20 @@ KB_QA_RELAY_PREFIX = (
 # and must not be measured a second time at the cut site (#1088).
 KB_QA_ANSWER_TRUNCATED_MARKER = "\n[answer truncated]"
 
+#: The relay suffix's last lines: how the tool loop returns its answer. A
+#: result carried to a call without tools drops them (#3625).
+KB_QA_RETURN_LINES = (
+    "Then return the structured response by calling the response "
+    "schema tool. Do not reply with plain text."
+)
+
 KB_QA_RELAY_SUFFIX = (
     "\n\n"
     "SOURCE CITATION: At the end of `agent_response`, append a "
     "compact source line in italic markdown using this exact format:\n"
     "*Sources: [title1], [title2]*\n"
     "Use only the primary source title(s) from the content above. "
-    "One short line — no verbose attribution paragraph.\n\n"
-    "Then return the structured response by calling the response "
-    "schema tool. Do not reply with plain text."
+    "One short line — no verbose attribution paragraph.\n\n" + KB_QA_RETURN_LINES
 )
 
 

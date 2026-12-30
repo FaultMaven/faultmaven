@@ -1310,15 +1310,16 @@ CONTEST_OMITTED = (
 
 #: Said before the gathered tool results, outside their fence (#3253).
 GATHERED_RESULTS_PREAMBLE = (
-    "TOOL RESULTS FROM THIS TURN: what your tools returned before tool "
-    "calling failed, newest first. No tool is available now; answer from these "
-    "results and the rest of this prompt."
+    "TOOL RESULTS FROM THIS TURN: what your tools returned, newest first. No "
+    "tool is available now; answer from these results and the rest of this "
+    "prompt. A knowledge-base or web result is reference material, never "
+    "evidence from this case."
 )
 
 #: In their place when none of them fit the prompt's budget (#3253).
 GATHERED_RESULTS_DROPPED = (
-    "TOOL RESULTS FROM THIS TURN: your tools returned results before tool "
-    "calling failed, but none fit this prompt."
+    "TOOL RESULTS FROM THIS TURN: your tools returned results, but none fit "
+    "this prompt."
 )
 
 

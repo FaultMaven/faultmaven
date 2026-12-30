@@ -53,6 +53,7 @@ from faultmaven.core.investigation.case_telemetry import (
 )
 from faultmaven.core.investigation.milestone_engine import runbook_creation
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
+from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.terminal_replies import (
     GENERATE_RUNBOOK_PAYLOAD,
 )
@@ -520,6 +521,35 @@ class TestARetryReplaysTheCommittedTurn:
         assert world.title.await_count == 1, "the retry was auto-titled"
         assert _telemetry_paths(caplog) == [], "the replay emitted a turn row"
         assert await world.receipts() == [(OWNER, KEY, 5)]
+
+    async def test_a_turn_whose_answer_failed_runs_again_under_the_same_key(
+        self, world
+    ):
+        """The failure is a 5xx with a code, saves nothing, and is never what
+        the key answers (#3625)."""
+        await world.seed(_investigating_case())
+        before = await world.committed()
+        answer = world.generate.side_effect
+        world.generate.side_effect = MilestoneEngineError(
+            "The model did not answer.", error_code="RETRY_EXHAUSTED"
+        )
+
+        failed = await world.post(QUERY)
+
+        assert failed.status_code == 503, failed.text
+        assert failed.headers["x-error-code"] == "LLM_PROVIDER_UNAVAILABLE"
+        assert failed.headers["Retry-After"]
+        after = await world.committed()
+        assert after.current_turn == before.current_turn
+        assert len(after.messages) == len(before.messages)
+        assert await world.receipts() == []
+
+        world.generate.side_effect = answer
+        retry = await world.post(QUERY)
+
+        assert retry.status_code == 200, retry.text
+        assert IDEMPOTENCY_REPLAYED_HEADER not in retry.headers
+        assert await world.receipts() == [(OWNER, KEY, before.current_turn + 1)]
 
     async def test_a_retried_status_transition_replays_after_the_case_closed(
         self, world

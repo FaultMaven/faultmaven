@@ -1,15 +1,17 @@
 """Generating the engine's structured LLM output: the tool-augmented investigation loop, the tool-loop token budget, and the single-shot fallback, all behind one collaborator so every caller shares the same tool-loop constants."""
 
 import asyncio
+import inspect
 import json
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType, SimpleNamespace
-from typing import Any, Callable, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, NamedTuple, Optional, Sequence
 
 from faultmaven.config.tenant_context import usable_tenant_id
 from faultmaven.core.investigation.lifecycle_metrics import (
+    answer_after_gathering_total,
     inference_starved_total,
     prompt_context_recovery_total,
 )
@@ -43,7 +45,9 @@ from faultmaven.core.investigation.milestone_engine.terminal_turns import (
 )
 from faultmaven.core.investigation.milestone_engine.tool_messages import (
     _build_da_system_instruction,
+    _build_finish_gathering_tool,
     _build_schema_tool,
+    _gathering_nudge,
     _schema_tool_nudge,
     _tool_call_nudge,
 )
@@ -66,6 +70,7 @@ from faultmaven.core.investigation.tool_loop_metrics import (
 from faultmaven.core.investigation.turn_budget import (
     can_afford_next_attempt,
     clamp_to_turn_budget,
+    hold_back_turn_budget,
     spendable_turn_budget,
 )
 from faultmaven.exceptions import (
@@ -125,6 +130,7 @@ from .text_budget import (
     KB_QA_ANSWER_TRUNCATED_MARKER,
     KB_QA_RELAY_PREFIX,
     KB_QA_RELAY_SUFFIX,
+    KB_QA_RETURN_LINES,
     TOOL_RESULT_NOT_READ,
     TOOL_RESULT_TRUNCATED_MARKER,
     TOOL_RESULT_WAIT_SECONDS,
@@ -182,16 +188,29 @@ _FALLBACK_CARRIED_TOOLS = frozenset(
     }
 )
 
+#: What a gathering step hands to its answer (#3625): the fallback's set, and
+#: the two whose reasons for being left out do not hold there. The answer
+#: confirms the runbooks it was shown (``KbCitations``), and it must know a file
+#: was reclassified this turn.
+_GATHERED_TOOLS = _FALLBACK_CARRIED_TOOLS | {"kb_qa", "reclassify_evidence"}
+
+#: The turn time a gathering step leaves for the answer (#3625). Measured
+#: 2026-12-30 on gpt-6-luna-1 at low effort: 67 answer calls, median 16 s, the
+#: slowest 37 s.
+ANSWER_RESERVE_SECONDS = 40.0
+
 #: The fields a carried dict result loses, per tool: what the tool wrote to
 #: direct the loop's next call (list_top_entities' ``note`` names
 #: find_entity; search_file's ``truncation_note`` names a parameter in its
-#: excerpts form, and its counts are carried in other fields), not a finding
-#: (#3253). find_entity's ``note``, which says what an empty list means, is
+#: excerpts form, and its counts are carried in other fields;
+#: reclassify_evidence's ``note`` says the new index comes next turn, and the
+#: answer's prompt is built after it), not a finding (#3253). find_entity's ``note``, which says what an empty list means, is
 #: carried.
 _ADVISORY_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "list_top_entities": frozenset({"note"}),
         "search_file": frozenset({"truncation_note"}),
+        "reclassify_evidence": frozenset({"note"}),
     }
 )
 
@@ -220,6 +239,36 @@ class StarveState:
     the reasoning intent and its floor: the re-issue runs once per engine call."""
 
     lowered: bool = False
+
+
+class ToolFinding(NamedTuple):
+    """One tool result kept for a later call: the tool, its data, its call."""
+
+    tool: str
+    data: Any
+    call_id: str = ""
+
+
+@dataclass
+class GatheringStep:
+    """One engine call's gathering step (#3625): the tool loop calls tools and
+    says when it is done, and a call without tools then writes the answer. The
+    loop fills ``findings``, whichever way it ends."""
+
+    findings: list[ToolFinding] = field(default_factory=list)
+
+
+def _record_answer_reasoning(response: Any) -> None:
+    """Count whether an answer after gathering was reasoned (#3625)."""
+    if getattr(response, "cached", False) is True:
+        return
+    tokens = getattr(response, "thinking_tokens", None)
+    if not isinstance(tokens, int):
+        outcome = "unreported"
+    else:
+        outcome = "reasoned" if tokens > 0 else "unreasoned"
+    answer_after_gathering_total.labels(outcome=outcome).inc()
+    logger.info("Answer after gathering: %s (reasoning tokens: %s)", outcome, tokens)
 
 
 def _is_refusal(response: Any, schema_model: Any) -> bool:
@@ -684,7 +733,8 @@ class StructuredOutputGenerator:
         *,
         redaction_ctx: CaseRedactionContext,
         refusal: Optional[RefusalState] = None,
-    ) -> BaseInteractionResponse:
+        gathering: Optional[GatheringStep] = None,
+    ) -> Optional[BaseInteractionResponse]:
         """Run a bounded tool-calling loop with investigation tools.
 
         The LLM gets real investigation tools (search_file, deep_analysis,
@@ -727,9 +777,14 @@ class StructuredOutputGenerator:
                 not fit a KNOWN window beside the completion, the system
                 instruction and the tools (see ``_fit_tool_loop_base``).
                 ``None``: a base that does not fit is refused instead.
+            gathering: Set, the loop only gathers (#3625): the schema tool is
+                replaced by ``FINISH_GATHERING_TOOL``, no reply is read as an
+                answer, and the loop ends without the forced last call. What
+                the tools returned is in ``gathering.findings``.
 
         Returns:
-            Instantiated Pydantic model (BaseInteractionResponse)
+            Instantiated Pydantic model (BaseInteractionResponse); ``None``
+            from a gathering loop, which never answers.
         """
         # Use dedicated DA provider (DA_PROVIDER from .env) if available,
         # otherwise fall back to the default router
@@ -806,7 +861,11 @@ class StructuredOutputGenerator:
         # the request can still land elsewhere carrying `strict: true`; that is
         # valid OpenAI-spec (Anthropic and Gemini rebuild tool definitions and
         # drop it), and the alternative — marking nothing — is the bug itself.
-        schema_tools = _build_schema_tool(schema_model, provider)
+        schema_tools = (
+            _build_schema_tool(schema_model, provider)
+            if gathering is None
+            else _build_finish_gathering_tool()
+        )
         schema_tool_name = schema_tools[0]["function"]["name"]
 
         # Combine investigation tools + schema tool
@@ -834,6 +893,7 @@ class StructuredOutputGenerator:
             tool_names,
             schema_tool_name,
             terminal=terminal,
+            gathering=gathering is not None,
         )
         # Size the base to the WINDOW of the model that receives it (#614): when
         # the window is known, the head must fit it beside the first attempt's
@@ -862,7 +922,10 @@ class StructuredOutputGenerator:
         # What the finding tools returned, for the non-tool fallback (#3253):
         # each tool's data, before the loop's advisories, uncut by the loop's
         # message bound; made into text only if the loop fails.
-        gathered: list[tuple[str, Any]] = []
+        gathered = gathering.findings if gathering is not None else []
+        carried_tools = (
+            _FALLBACK_CARRIED_TOOLS if gathering is None else _GATHERED_TOOLS
+        )
 
         # Per-evidence DA failure tracking for auto-vectorization (v5.2)
         # Same pattern as deep_analysis_count above — mechanical counters
@@ -902,6 +965,11 @@ class StructuredOutputGenerator:
 
         for iteration in range(self.MAX_TOOL_ITERATIONS + 1):
             is_final = iteration == self.MAX_TOOL_ITERATIONS
+            if gathering is not None and (
+                is_final or force_schema_next or ceiling_reached
+            ):
+                # Where the loop would force the answer, gathering is over.
+                return None
 
             # Tool availability per iteration:
             # - Iteration 0..N-1: all tools (investigation + schema)
@@ -1154,7 +1222,9 @@ class StructuredOutputGenerator:
             # provider, at the refused call's own cap, bounded to the turn
             # budget, metered and held to the turn ceiling like any other call.
             # Anything but an answer to it is final.
-            while _is_refusal(response, schema_model):
+            # A gathering call has no answer to re-issue: the answer call
+            # that follows has this handling of its own.
+            while gathering is None and _is_refusal(response, schema_model):
                 answer = _schema_answer(response, schema_tool_name, schema_model)
                 if answer is not None:
                     return _synthesize_agent_response(answer, StopReason.CONTENT_FILTER)
@@ -1289,9 +1359,13 @@ class StructuredOutputGenerator:
                         "role": "user",
                         # Fixed text naming the offered tools: no case content.
                         "content": non_case_text(
-                            _tool_call_nudge(tool_names, schema_tool_name, echoed)
-                            if keep_tools
-                            else _schema_tool_nudge(schema_tool_name, echoed)
+                            _gathering_nudge(tool_names)
+                            if gathering is not None
+                            else (
+                                _tool_call_nudge(tool_names, schema_tool_name, echoed)
+                                if keep_tools
+                                else _schema_tool_nudge(schema_tool_name, echoed)
+                            )
                         ),
                     }
                 )
@@ -1304,8 +1378,21 @@ class StructuredOutputGenerator:
             force_schema_next = False
             prose_nudged = False
 
+            tool_calls = response.tool_calls
+            finished = False
+            if gathering is not None:
+                # Tools called beside the finish call still run.
+                tool_calls = [
+                    tc
+                    for tc in response.tool_calls
+                    if tc.function.get("name", "") != schema_tool_name
+                ]
+                finished = len(tool_calls) < len(response.tool_calls)
+                if not tool_calls:
+                    return None
+
             # Check if LLM called the schema tool (termination signal)
-            for tc in response.tool_calls:
+            for tc in tool_calls:
                 func_name = tc.function.get("name", "")
                 if func_name == schema_tool_name:
                     logger.info(
@@ -1363,7 +1450,7 @@ class StructuredOutputGenerator:
             messages.append(model_output(response))
 
             # Execute each investigation tool call
-            for tc in response.tool_calls:
+            for tc in tool_calls:
                 func_name = tc.function.get("name", "")
                 args_str = tc.function.get("arguments", "{}")
                 logger.info(
@@ -1455,11 +1542,13 @@ class StructuredOutputGenerator:
                             tool_result, tool_name=func_name
                         )
                         if (
-                            func_name in _FALLBACK_CARRIED_TOOLS
+                            func_name in carried_tools
                             and getattr(tool_result, "success", True)
                             and tool_result.data is not None
                         ):
-                            gathered.append((func_name, tool_result.data))
+                            gathered.append(
+                                ToolFinding(func_name, tool_result.data, tc.id)
+                            )
 
                         # --- Per-evidence DA failure tracking (v5.2) ---
                         # Track search_file empty results and check vectorization
@@ -1606,6 +1695,9 @@ class StructuredOutputGenerator:
                     }
                 )
 
+            if finished:
+                return None
+
         # Should not reach here (final iteration forces schema)
         raise MilestoneEngineError(
             "Tool loop exhausted without producing structured output"
@@ -1650,6 +1742,31 @@ class StructuredOutputGenerator:
         if "supports" not in memo:
             memo["supports"] = self._receiver_supports_tools()
         return memo["supports"]
+
+    def _answers_after_gathering(self, case: Any) -> bool:
+        """Whether this turn's tool loop only gathers and a call without tools
+        writes the answer (#3625): where the loop's receiver stops reasoning
+        once it is sent tools, the conclusion would otherwise be written
+        without reasoning. Not on a terminal case's Q&A, which concludes
+        nothing. Asked once per turn, like ``_da_provider_supports_tools``."""
+        if getattr(case, "is_terminal", False) is True:
+            return False
+        memo = turn_routing.get()
+        if memo is None:
+            return self._tools_disable_reasoning()
+        if "gathers" not in memo:
+            memo["gathers"] = self._tools_disable_reasoning()
+        return memo["gathers"]
+
+    def _tools_disable_reasoning(self) -> bool:
+        provider, model = self._tool_receiver()
+        asks = getattr(provider, "tools_disable_reasoning", None)
+        if asks is None or inspect.iscoroutinefunction(asks):
+            return False
+        try:
+            return asks(model) is True
+        except Exception:
+            return False
 
     def _receiver_supports_tools(self) -> bool:
         provider, model = self._tool_receiver()
@@ -1859,8 +1976,16 @@ class StructuredOutputGenerator:
             return non_case_text(TOOL_RESULT_NOT_READ), 0
 
     async def _carried_results(
-        self, gathered: list[tuple[str, Any]], redaction_ctx: Any
+        self, gathered: list[ToolFinding], redaction_ctx: Any
     ) -> tuple[str, ...]:
+        """The texts of ``_carried_findings``."""
+        return tuple(
+            text for _, text in await self._carried_findings(gathered, redaction_ctx)
+        )
+
+    async def _carried_findings(
+        self, gathered: list[ToolFinding], redaction_ctx: Any
+    ) -> tuple[tuple[ToolFinding, str], ...]:
         """The texts the non-tool fallback carries (#3253): each finding tool's
         data as the loop formats it, without the tool's advisory fields
         (``_ADVISORY_KEYS``), redacted, then cut to the per-result cap, so no
@@ -1869,7 +1994,8 @@ class StructuredOutputGenerator:
         fallback runs without them."""
         try:
             carried = []
-            for tool_name, data in gathered:
+            for finding in gathered:
+                tool_name, data = finding.tool, finding.data
                 if isinstance(data, dict):
                     advisory = _ADVISORY_KEYS.get(tool_name, frozenset())
                     data = {k: v for k, v in data.items() if k not in advisory}
@@ -1883,8 +2009,10 @@ class StructuredOutputGenerator:
                 text = str.__str__(redacted)
                 if len(text) > self.TOOL_RESULT_MAX_CHARS:
                     text = self._truncate_tool_result(text, tool_name)[0]
-                if text.strip():
-                    carried.append(text)
+                # The answer that reads it has no schema tool to call.
+                text = text.removesuffix(KB_QA_RETURN_LINES).rstrip()
+                if text:
+                    carried.append((finding, text))
             return tuple(carried)
         except RawModelContentRefused:
             # A refusal is a programming error, never a fallback (#1998).
@@ -2007,6 +2135,37 @@ class StructuredOutputGenerator:
         if isinstance(result.data, str):
             return result.data
         return json.dumps(result.data)
+
+    async def _answer_prompt(
+        self,
+        prompt: str,
+        gathering: GatheringStep,
+        build: FallbackPromptBuilder,
+        kb_citations: Any,
+        redaction_ctx: CaseRedactionContext,
+    ) -> str:
+        """The prompt the answer after a gathering step is asked with (#3625):
+        built for no tools, carrying what the tools returned, redacted like
+        every rebuild (#1949). Notes which ``kb_qa`` results it holds whole, so
+        only runbooks the answer was shown are cited. ``prompt``, already
+        redacted, when the build fails."""
+        carried = await self._carried_findings(gathering.findings, redaction_ctx)
+        try:
+            built = build(tuple(text for _, text in carried))
+            answer_prompt = await case_redacted(built, redaction_ctx)
+        except RawModelContentRefused:
+            # A refusal is a programming error, never a fallback (#1998).
+            raise
+        except Exception as exc:  # never break the turn
+            logger.warning(
+                "answer prompt not rebuilt (non-fatal): %s", exception_log_name(exc)
+            )
+            return prompt
+        if kb_citations is not None:
+            kb_citations.sent(
+                frozenset(f.call_id for f, text in carried if text in built)
+            )
+        return answer_prompt
 
     async def generate_structured_output(
         self,
@@ -2189,6 +2348,10 @@ class StructuredOutputGenerator:
         da_provider, _ = da_target(self.deps)
         tool_loop_unaffordable: Optional[float] = None
         tool_loop_failure: Optional[BaseException] = None
+        # Set when this call's tool loop only gathers (#3625). It needs the
+        # caller's builder: the answer is asked from a prompt for no tools
+        # that carries what the tools returned.
+        gathering: Optional[GatheringStep] = None
         if investigation_tools and tool_context:
             from faultmaven.exceptions import ToolCallingUnsupportedError
 
@@ -2202,6 +2365,41 @@ class StructuredOutputGenerator:
                     "Falling back to non-tool structured output path.",
                     getattr(provider, "provider_name", type(provider).__name__),
                     model or "default",
+                )
+            elif fallback_prompt_builder is not None and self._answers_after_gathering(
+                case
+            ):
+                gathering = GatheringStep()
+                try:
+                    # The answer's time is held back from every send in here.
+                    with hold_back_turn_budget(ANSWER_RESERVE_SECONDS):
+                        await self._tool_augmented_generate(
+                            prompt,
+                            schema_model,
+                            investigation_tools,
+                            tool_context,
+                            force_tool_use=force_tool_use,
+                            redaction_ctx=redaction_ctx,
+                            case=case,
+                            base_prompt_builder=base_prompt_builder,
+                            refusal=refusal,
+                            gathering=gathering,
+                        )
+                except ToolCallingUnsupportedError as e:
+                    # The answer is asked all the same, from what was gathered.
+                    # Its ladder counts the deadlines this send spent (#2319).
+                    logger.warning(
+                        "Gathering stopped early: %s. Answering from what was "
+                        "gathered.",
+                        exception_log_name(e),
+                    )
+                    tool_loop_deadlines = MappingProxyType(dict(e.deadlines_spent))
+                prompt = await self._answer_prompt(
+                    prompt,
+                    gathering,
+                    fallback_prompt_builder,
+                    getattr(tool_context, "kb_citations", None),
+                    redaction_ctx,
                 )
             else:
                 # Layer 2: Runtime fallback for unknown incompatibilities
@@ -2412,8 +2610,12 @@ class StructuredOutputGenerator:
                 from faultmaven.config.role_routing import resolve_role
                 from faultmaven.config.settings import get_settings
 
+                # The answer after gathering is the tool loop's, so it goes to
+                # the loop's model (da's route, which is structured output's
+                # when no DA variable is set).
+                role = "structured_output" if gathering is None else "da"
                 generate_params.update(
-                    resolve_role(get_settings().llm, "structured_output").route_kwargs()
+                    resolve_role(get_settings().llm, role).route_kwargs()
                 )
             except RawModelContentRefused:
                 # A refusal is a programming error, never a fallback (#1998).
@@ -2485,6 +2687,8 @@ class StructuredOutputGenerator:
                     position="first",
                     model=generate_params.get("model"),
                 )
+                if gathering is not None:
+                    _record_answer_reasoning(response)
             except RawModelContentRefused:
                 # A refusal is a programming error, never a fallback (#1998).
                 raise
@@ -2710,6 +2914,11 @@ class StructuredOutputGenerator:
         )
 
         if result is not None:
+            if gathering is not None:
+                # The answer was shown the kb_qa results its prompt holds.
+                citations = getattr(tool_context, "kb_citations", None)
+                if citations is not None:
+                    citations.confirm()
             return result
         if (
             error_result is not None

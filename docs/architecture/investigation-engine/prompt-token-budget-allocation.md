@@ -262,9 +262,9 @@ budget redistributes automatically):
    `FALLBACK_*` templates — §7 — so anti-amnesia survives the tight-budget case
    that would otherwise drop it.)
 4. **KB results.**
-5. **Tool results**, on the non-tool fallback's prompt only: what the tool
-   loop's finding tools returned before it failed (#3253), no floor, newest
-   first and head-cut, after the case's own state, which the fallback's
+5. **Tool results**, on the prompt of a call that follows the tool loop: the
+   non-tool fallback (#3253) and the answer after a gathering step (#3625), no floor, newest
+   first and head-cut, after the case's own state, which that call's
    answer updates.
 6. **Entity highlights** — convenience surface; first to go.
 

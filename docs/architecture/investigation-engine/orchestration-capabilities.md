@@ -199,7 +199,8 @@ its per-result cap, so no cut splits a secret. Not carried: an empty
 case-evidence search, which is no finding; a `kb_qa` answer, whose runbook
 citations a fallback reply cannot confirm; an action's text
 (`vectorize_file`, `reclassify_evidence`), which directs the next tool call;
-and a refusal or failure. If preparing them fails, the fallback runs without
+and a refusal or failure. (An answer after gathering, §5.5, carries `kb_qa` and
+`reclassify_evidence` too.) If preparing them fails, the fallback runs without
 them. The fallback's prompt is rebuilt for no tools
 with those results in a `<tool_results>` block: one fenced leaf
 headed by a sentence saying no tool is available now, each result numbered and
@@ -307,7 +308,7 @@ See [Data Preprocessing Design §5.0](../data-processing/data-preprocessing-desi
 
 | condition | why |
 |---|---|
-| tools are not forced (`_should_force_tools()` is False) | a Directed-Analysis turn must search before concluding; that guarantee outranks reasoning |
+| tools are not forced (`_should_force_tools()` is False) | a Directed-Analysis turn must search before concluding; where tools switch reasoning off, its answer is a call of its own ("Gather, then answer" below), so it gives up neither |
 | the case has no searchable material (`_has_searchable_material()` is False) | no evidence row, and no upload with a stored file and a searchable structural index (#2375) — the loop would offer tools with nothing to target |
 | the turn is not `knowledge_query` | `kb_qa` and `web_search` exist only inside the loop, and a knowledge question needs them; a question about the knowledge base that reports nothing about the case is one (§5.6) |
 
@@ -338,6 +339,39 @@ Open: whether a deeper push changes single-shot replies. The push takes at most 
 | gpt-6-luna-1, `"low"` | 0 of 48 | 20 of 33 replies (3 of 16 on the turn that asks for the root cause and what rules out the alternatives) | 11-19 s |
 
 `"low"` alone would trade starvation for the evidence links this route exists to protect, and a bigger cap does not fit the turn budget (a doubled 16,000-token attempt takes about the whole 120 s at ~140 output tokens/s). So the call keeps `INFERENCE`, and a starved one is re-issued once per engine call without the intent, at the provider's structured default (`"low"` effort on the OpenAI reasoning families, the capped thinking level on Gemini 3.x), outside the cache, when the turn budget affords a fraction of the starved attempt's own duration (`STARVED_INFERENCE_RETRY_COST_FRACTION`, `generation.py`). "Starved" is one signal from three sources while the intent is on: the router's floor check (`LLMOutputFloorError`), a provider that reports the cut itself (Gemini), and a body returned cut at the cap; none of them doubles the cap. Outcomes are counted on `faultmaven_inference_starved_total`. Before, a starved call failed the turn on the router path (the error is non-retryable) and doubled the cap with the intent kept on Gemini.
+
+#### Gather, then answer (#3625)
+
+**Statement**: where sending tools switches the model's reasoning off, the tool loop gathers and does not conclude. A call without tools, which reasons, writes the turn's answer and is the only one that updates the case.
+
+**Problem**: a turn with something to search runs the tool loop, and the loop's answer was itself a tool call. On the families pinned to `reasoning_effort: "none"` beside tools, every such turn concluded without reasoning. On the reported case (`gpt-6-luna-1`, the cause already identified) the replies kept asking for output they had been shown instead of proposing the fix. Replayed with the same prompt and no tools, three of its turns gave the fix in 21 of 21 runs at `"low"` effort and 3 of 21 at `"none"`. Showing older pastes in full, or removing the engine's own mistaken notes, did not change it.
+
+**Mechanism** (`_answers_after_gathering()`, `GatheringStep` and `_answer_prompt()` in `milestone_engine/generation.py`):
+
+1. The provider declares it: `tools_disable_reasoning(model)`, False by default, True on `OpenAIProvider` for the families it pins. The engine asks the loop's receiver once per turn and names no model. Everywhere else the loop answers as before, with the same requests.
+2. The loop runs as in §5.4, with the schema tool replaced by `finish_gathering`, which takes no arguments. It ends when the model calls it, replies in text, or reaches the point where the loop would force the answer. No reply is read as an answer.
+3. The answer is the single-shot structured call, on the loop's model, with the prompt the non-tool fallback uses: built for no tools, every paste without an evidence row in full, and the tools' results in `<tool_results>` (§5.3). Beyond the fallback's set it carries `kb_qa` answers, whose runbooks are cited when the answer's prompt held them, and `reclassify_evidence`.
+4. It declares no reasoning intent, so it runs at the structured default (`"low"`). The single-shot route above keeps `INFERENCE`: its measurements are its own.
+5. `ANSWER_RESERVE_SECONDS` of the turn is held back from gathering (at most half of what is left), so a slow search cannot spend the answer's time. If gathering fails, the answer is asked from what was gathered. If the answer fails, `with_retry` asks again while the turn affords it, and then the turn fails with a 503 and commits nothing ([error handling §2.3](./error-handling-and-recovery.md)).
+
+`reclassify_evidence` is the one tool that changes the case while gathering. It changes the turn's in-memory case only, which the turn's single commit saves, so a failed turn discards it.
+
+A terminal case's Q&A is not split: it concludes nothing, and it was not measured.
+
+`faultmaven_answer_after_gathering_total{outcome}` counts whether each answer reasoned (`reasoned`, `unreasoned`, `unreported`), because a model can accept an effort and skip it.
+
+**Measured** (2026-12-30, Azure `gpt-6-luna-1`, stored turns replayed through the engine; 8 turns of 3 cases, which are 2 incidents):
+
+| | Loop answers | Gather, then answer |
+|---|---|---|
+| Fix recorded, cause already known | 6 of 40 | 29 of 32 |
+| Turns that recorded it in at least half the runs | 3 of 8 | 8 of 8 |
+| Fix recorded before the cause was known | 0 of 8 | 0 of 8 |
+| Replies calling supplied output missing, one case, read blind | 22 of 24 | 2 of 16, 3 more borderline |
+| Model time per turn | 8–16 s | 10–16 s |
+| Model cost per turn | $0.002 | $0.006 |
+
+**Considered**: OpenAI's Responses endpoint accepts tools with reasoning. At `"low"` the model still mostly skipped it when its answer was a function call (6 of 15 gave the fix); at `"medium"` it did not (9 of 9), at a median of 69 s and up to 99 s of a 120 s turn.
 
 **Degradation parity**: this path validates through `_validate_with_degradation()`, the same ladder the tool path uses. Before that was true, one rejected list entry — for example a `suggested_follow_ups` item carrying `evidence_need_id` under a non-`EVIDENCE` `action_type` — failed the entire turn here while the tool path pruned the entry and continued.
 

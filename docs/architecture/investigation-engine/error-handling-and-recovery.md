@@ -395,6 +395,17 @@ for the with-tools row):
 | Ladder only | 96 → 62 s | 104 → 62 s | 120 → 120 s (`TURN_BUDGET_EXHAUSTED`) |
 | With tools | 92 → 60 s | 92 → 60 s | 235.5 → 235.5 s (`TURN_BUDGET_EXHAUSTED` → `RETRY_EXHAUSTED`) |
 
+**A gathering step leaves the answer its time (#3625).** Where the tool loop
+only gathers (`orchestration-capabilities.md` §5.5, "Gather, then answer"),
+`hold_back_turn_budget(ANSWER_RESERVE_SECONDS)` moves the deadline that every
+send in the loop reads 40 s earlier, or by half of what is left when that is
+less. A gathering send that fails or runs out of time ends the step, and the
+answer is asked from what was gathered. The answer runs on the ladder above,
+which counts the deadlines the gathering send spent. When the ladder gives up,
+the turn answers 503 with an `x-error-code` and `Retry-After`, never a reply and
+never the provider's own 429. Nothing of the turn is committed, so the same
+message can be sent again, under the same `Idempotency-Key` or a new one.
+
 **Breaker consequence.** The router's breaker opens on the third consecutive
 failure. At the shipped timeouts (T = 30 s, A = 120 s), a hung provider (every
 attempt a timeout) reaches two breaker failures of three on a ladder-only turn,

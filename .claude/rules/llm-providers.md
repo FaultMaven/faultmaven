@@ -496,6 +496,13 @@ default caps thinking only on the 3.7+ surface, so on the shipped
 `gemini-3.5-flash-lite` synthesis model that plain call would otherwise run
 uncapped.
 
+Where tools do target something, a model whose reasoning tools switch off
+(`tools_disable_reasoning()`, True on the pinned OpenAI families, asked of the
+loop's receiver once per turn) does not answer in the loop: the loop only
+gathers, and a structured call without tools writes the answer at the shape
+default, `"low"`, declaring no intent (#3625,
+`docs/architecture/investigation-engine/orchestration-capabilities.md` §5.5).
+
 The `INFERENCE` site is the one call that asks for *more*, and it is a
 **structured** call. fm#1116: a turn with nothing to search takes a single-shot
 structured path instead of the tool loop, because gpt-5.x must pin

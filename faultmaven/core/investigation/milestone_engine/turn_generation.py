@@ -294,9 +294,10 @@ async def _generate_turn_response(
             kb_lookup=kb_lookup,
             kb_rendered=kb_rendered,
             prompt_report=prompt_report,
-            # The non-tool fallback rebuilds for no tools: no tool names,
-            # full evidence, and what the tools returned (#3253). Nothing to
-            # rebuild when nothing was given.
+            # A call without tools rebuilds for no tools: no tool names, full
+            # evidence, and what the tools returned. It is the non-tool
+            # fallback (#3253), and the answer after a gathering step (#3625).
+            # Nothing to rebuild when nothing was given.
             fallback_prompt_builder=(
                 (lambda gathered: _build_prompt(NO_TOOLS, gathered_results=gathered))
                 if given
