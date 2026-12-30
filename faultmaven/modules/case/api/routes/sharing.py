@@ -30,6 +30,7 @@ from faultmaven.modules.case.api.routes.dependencies import (
     check_case_service_available,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
@@ -88,7 +89,7 @@ async def share_case_with_team(
         raise
     except Exception as e:
         logger.error(
-            f"Error sharing case {case_id} with team: {exception_log_name(e)}",
+            f"Error sharing case {loggable_id(case_id)} with team: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(
@@ -148,7 +149,7 @@ async def unshare_case_from_team(
         raise
     except Exception as e:
         logger.error(
-            f"Error unsharing case {case_id} from team: {exception_log_name(e)}",
+            f"Error unsharing case {loggable_id(case_id)} from team: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(

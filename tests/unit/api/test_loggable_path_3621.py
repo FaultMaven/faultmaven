@@ -1,11 +1,13 @@
 """How a log line names a path and an id (#3621)."""
 
 import re
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
+from faultmaven.api import route_enumeration
 from faultmaven.api.loggable_path import loggable_path, route_template
 from faultmaven.api.route_enumeration import iter_served_routes
 from faultmaven.infrastructure.health.component_monitor import component_monitor
@@ -97,6 +99,21 @@ def test_the_answer_follows_the_request_and_the_apps_routes():
     assert loggable_path(fresh) == "/items/ann"
     fresh["path"] = "/items/bob"
     assert loggable_path(fresh) == "/items/{name, 3 characters}"
+
+
+def test_naming_a_path_does_not_need_the_routes_dependencies(monkeypatch):
+    """A log line may not fail a request where ``iter_served_routes`` refuses."""
+    served = APIRoute("/items/{name}", lambda name: None)
+    context = SimpleNamespace(
+        route=served, path=served.path, methods=served.methods, include_in_schema=True
+    )
+    monkeypatch.setattr(
+        route_enumeration, "iter_route_contexts", lambda routes: [context]
+    )
+    app = FastAPI()
+    with pytest.raises(RuntimeError):
+        _operations(app)
+    assert loggable_path(_scope(app, "/items/ann")) == "/items/{name, 3 characters}"
 
 
 def test_an_id_keeps_its_text_only_in_a_shape_we_mint():

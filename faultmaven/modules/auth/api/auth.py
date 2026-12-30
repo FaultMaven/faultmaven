@@ -101,6 +101,7 @@ from faultmaven.modules.auth.exceptions import (
 )
 from faultmaven.modules.knowledge.contracts import is_global_authoring_allowed
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import to_json_compatible
 
 # Initialize router and logger
@@ -1817,7 +1818,7 @@ async def revoke_user_tokens(
                 "FAILED so the id could not be confirmed",
                 extra={
                     "operator_user_id": operator.user_id,
-                    "target_user_id": user_id,
+                    "target_user_id": loggable_id(user_id),
                     "lookup": exc.lookup,
                 },
                 exc_info=True,
@@ -1838,7 +1839,7 @@ async def revoke_user_tokens(
                 "written anyway (the lookup completed and matched nothing)",
                 extra={
                     "operator_user_id": operator.user_id,
-                    "target_user_id": user_id,
+                    "target_user_id": loggable_id(user_id),
                 },
             )
             # Say that the revocation landed. A bare "user not found" would be

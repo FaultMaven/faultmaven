@@ -5,7 +5,8 @@ Driven through the real app with the deployed middleware stack, at DEBUG, each
 record rendered as the root handler renders it. :data:`MARKER` stands for a
 person's name. The app also serves three routes of this module's own, added after
 it was built, to answer a 200, a 2xx with a violation of the contract and an
-unhandled 500 with nothing behind them.
+unhandled 500 with nothing behind them. The lines the served routes write are
+swept in ``test_route_lines_hold_no_client_text_3621``.
 """
 
 import json
@@ -111,24 +112,6 @@ MARKED = f"/api/v1/cases/{MARKER}/marked/{MARKER}"
 @pytest.mark.parametrize(
     "method, path, status, shown",
     [
-        (
-            "DELETE",
-            f"/api/v1/auth/users/{MARKER}",
-            404,
-            f"/api/v1/auth/users/{{username, {N} characters}}",
-        ),
-        (
-            "GET",
-            f"/health/components/{MARKER}",
-            200,
-            f"/health/components/{{component_name, {N} characters}}",
-        ),
-        (
-            "GET",
-            f"/api/v1/cases/{CASE}/uploaded-files/{MARKER}",
-            401,
-            f"/api/v1/cases/{CASE}/uploaded-files/{{file_id, {N} characters}}",
-        ),
         (
             "GET",
             f"/api/v1/cases/{CASE}/{MARKER}/{MARKER}/",

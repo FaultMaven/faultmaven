@@ -51,6 +51,7 @@ from tests.unit.modules.auth.test_revocation_fails_closed import (
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
+SESSION = "5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11"
 
 
 def _framed(rendered: list[str], event: str, cls: str) -> None:
@@ -194,7 +195,7 @@ class _Unanswerable:
     [
         pytest.param(
             AsyncMock(side_effect=SessionStoreException(f"store {MARKER}")),
-            "Session store unavailable during heartbeat for s-1",
+            f"Session store unavailable during heartbeat for {SESSION}",
             "SessionStoreException",
             503,
             "Session store temporarily unavailable",
@@ -202,7 +203,7 @@ class _Unanswerable:
         ),
         pytest.param(
             AsyncMock(side_effect=RuntimeError(f"pool {MARKER}")),
-            "Unexpected error during heartbeat for s-1",
+            f"Unexpected error during heartbeat for {SESSION}",
             "RuntimeError",
             500,
             "Internal server error",
@@ -210,7 +211,7 @@ class _Unanswerable:
         ),
         pytest.param(
             AsyncMock(return_value=_Unanswerable()),
-            "Unexpected error in heartbeat for session s-1",
+            f"Unexpected error in heartbeat for session {SESSION}",
             "RuntimeError",
             500,
             "Internal server error during heartbeat operation",
@@ -229,7 +230,7 @@ async def test_a_failed_heartbeat_carries_its_frames(
     app.include_router(session_router, prefix="/api/v1")
     app.dependency_overrides[get_session_service] = lambda: service
 
-    answer = await _call(app, "POST", "/api/v1/sessions/s-1/heartbeat")
+    answer = await _call(app, "POST", f"/api/v1/sessions/{SESSION}/heartbeat")
 
     assert answer.status_code == status
     assert answer.json()["detail"] == detail

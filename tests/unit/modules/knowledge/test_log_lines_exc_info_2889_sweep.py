@@ -43,6 +43,8 @@ from tests.unit.infrastructure.llm.test_log_lines_name_exceptions_2889 import (
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
+DOCUMENT = "doc_0a1b2c3d4e5f"
+DRAFT = "draft_0a1b2c3d4e5f"
 
 
 def _framed(rendered: list[str], event: str, cls: str) -> None:
@@ -137,17 +139,17 @@ async def test_a_failed_upload_carries_its_frames(lines):
         ),
         pytest.param(
             "GET",
-            "/api/v1/knowledge/documents/doc1",
+            f"/api/v1/knowledge/documents/{DOCUMENT}",
             None,
-            "Failed to retrieve document doc1",
+            f"Failed to retrieve document {DOCUMENT}",
             "Failed to retrieve document",
             id="get",
         ),
         pytest.param(
             "GET",
-            "/api/v1/knowledge/documents/doc1/snippet",
+            f"/api/v1/knowledge/documents/{DOCUMENT}/snippet",
             None,
-            "Failed to get snippet for document doc1",
+            f"Failed to get snippet for document {DOCUMENT}",
             "Failed to get document snippet",
             id="snippet",
         ),
@@ -324,13 +326,13 @@ async def test_a_failed_draft_delete_carries_its_frames(lines):
 
     answer = await _call(
         "DELETE",
-        "/api/v1/knowledge/conversions/conv1/drafts/draft1",
+        f"/api/v1/knowledge/conversions/conv1/drafts/{DRAFT}",
         conversion=conversion,
     )
 
     assert answer.status_code == 500
     assert answer.json()["detail"] == "Failed to delete draft"
-    _framed(lines(), "Failed to delete draft draft1", "ServiceException")
+    _framed(lines(), f"Failed to delete draft {DRAFT}", "ServiceException")
 
 
 # ── modules/knowledge/domain/services/runbook_gate.py ─────────────────────

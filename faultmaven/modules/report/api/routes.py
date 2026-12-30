@@ -83,6 +83,7 @@ from faultmaven.modules.case.contracts import (
     ReportType,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import to_json_compatible
 
 # Create router
@@ -419,7 +420,7 @@ async def generate_report(
     logger.info(
         f"Generating reports for case",
         extra={
-            "case_id": case_id,
+            "case_id": loggable_id(case_id),
             "user_id": current_user.user_id,
             "report_types": [t.value for t in request.report_types],
         },
@@ -476,7 +477,7 @@ async def generate_report(
         # the failure is recorded here, by class and frames, rather than
         # discarded.
         logger.error(
-            f"Error generating reports for case {case_id}: {exception_log_name(e)}",
+            f"Error generating reports for case {loggable_id(case_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to generate reports")
@@ -516,7 +517,7 @@ async def get_report(
 
     logger.info(
         f"Getting report",
-        extra={"report_id": report_id, "user_id": current_user.user_id},
+        extra={"report_id": loggable_id(report_id), "user_id": current_user.user_id},
     )
 
     try:
@@ -539,7 +540,8 @@ async def get_report(
         raise
     except Exception as e:
         logger.error(
-            f"Error getting report {report_id}: {exception_log_name(e)}", exc_info=True
+            f"Error getting report {loggable_id(report_id)}: {exception_log_name(e)}",
+            exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to retrieve report")
 
@@ -587,7 +589,7 @@ async def update_report(
 
     logger.info(
         f"Updating report",
-        extra={"report_id": report_id, "user_id": current_user.user_id},
+        extra={"report_id": loggable_id(report_id), "user_id": current_user.user_id},
     )
 
     try:
@@ -651,7 +653,8 @@ async def update_report(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(
-            f"Error updating report {report_id}: {exception_log_name(e)}", exc_info=True
+            f"Error updating report {loggable_id(report_id)}: {exception_log_name(e)}",
+            exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to update report")
 
@@ -692,7 +695,7 @@ async def delete_report(
 
     logger.info(
         f"Deleting report",
-        extra={"report_id": report_id, "user_id": current_user.user_id},
+        extra={"report_id": loggable_id(report_id), "user_id": current_user.user_id},
     )
 
     try:
@@ -735,7 +738,8 @@ async def delete_report(
         raise
     except Exception as e:
         logger.error(
-            f"Error deleting report {report_id}: {exception_log_name(e)}", exc_info=True
+            f"Error deleting report {loggable_id(report_id)}: {exception_log_name(e)}",
+            exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to delete report")
 
@@ -862,7 +866,7 @@ async def get_report_versions(
 
     logger.info(
         f"Getting report versions",
-        extra={"report_id": report_id, "user_id": current_user.user_id},
+        extra={"report_id": loggable_id(report_id), "user_id": current_user.user_id},
     )
 
     try:
@@ -906,7 +910,7 @@ async def get_report_versions(
         raise
     except Exception as e:
         logger.error(
-            f"Error getting versions for report {report_id}: {exception_log_name(e)}",
+            f"Error getting versions for report {loggable_id(report_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to get report versions")
@@ -956,7 +960,7 @@ async def link_report_to_case_closure(
 
     logger.info(
         f"Linking report to case closure",
-        extra={"report_id": report_id, "user_id": current_user.user_id},
+        extra={"report_id": loggable_id(report_id), "user_id": current_user.user_id},
     )
 
     try:
@@ -1015,7 +1019,7 @@ async def link_report_to_case_closure(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(
-            f"Error linking report {report_id} to closure: {exception_log_name(e)}",
+            f"Error linking report {loggable_id(report_id)} to closure: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(

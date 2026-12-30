@@ -15,6 +15,7 @@ from faultmaven.modules.auth.exceptions import (
     revocation_outcome,
     revocation_watermark,
 )
+from faultmaven.utils.loggable_key import loggable_id
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ def revocation_incomplete(
     logger.error(
         "Token revocation did not finish: "
         + revocation_outcome(exc, "Their outstanding tokens may still be valid."),
-        extra={"target_user_id": user_id},
+        extra={"target_user_id": loggable_id(user_id)},
         exc_info=exc,
     )
     if saved:

@@ -13,7 +13,7 @@ from starlette.requests import HTTPConnection
 from starlette.routing import compile_path
 
 from faultmaven.api.route_enumeration import (
-    iter_served_routes,
+    iter_served_endpoints,
     iter_unresolved_routes,
     route_entries,
 )
@@ -48,7 +48,7 @@ def _table(app: Any) -> _Table:
     table = getattr(app.state, _STATE_KEY, None)
     if isinstance(table, _Table) and table.source == source:
         return table
-    paths = [(served.path, served.methods) for served in iter_served_routes(app)]
+    paths = [(served.path, served.methods) for served in iter_served_endpoints(app)]
     paths += [(plain.path, None) for plain in iter_unresolved_routes(app) if plain.path]
     compiled, literals = [], set()
     for path, methods in paths:

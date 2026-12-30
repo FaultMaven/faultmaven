@@ -127,6 +127,7 @@ from faultmaven.utils.exception_name import (
     exception_log_name,
 )
 from faultmaven.utils.line_endings import normalize_line_endings
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import decode_json_blob, to_json_compatible
 from faultmaven.utils.text_fold import fold_text, folded_span_in
 
@@ -2872,7 +2873,7 @@ class KnowledgeService(DocumentDeletionMixin):
 
         except Exception as e:
             logger.error(
-                f"Failed to get document {document_id}: {exception_log_name(e)}"
+                f"Failed to get document {loggable_id(document_id)}: {exception_log_name(e)}"
             )
             raise
 
@@ -2926,7 +2927,7 @@ class KnowledgeService(DocumentDeletionMixin):
 
         except Exception as e:
             logger.error(
-                f"Failed to get visible document {document_id}: {exception_log_name(e)}"
+                f"Failed to get visible document {loggable_id(document_id)}: {exception_log_name(e)}"
             )
             raise
 
@@ -3682,7 +3683,9 @@ class KnowledgeService(DocumentDeletionMixin):
                 )
 
             if item is None or item.deleting_since:
-                logger.warning(f"Document {document_id} not found for update")
+                logger.warning(
+                    f"Document {loggable_id(document_id)} not found for update"
+                )
                 return None
             if not item.ingest_complete:
                 # ``ingest_complete`` is false (#2394): refused before anything
