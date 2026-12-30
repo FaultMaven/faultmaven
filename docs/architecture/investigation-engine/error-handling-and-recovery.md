@@ -399,7 +399,8 @@ for the with-tools row):
 only gathers (`orchestration-capabilities.md` §5.5, "Gather, then answer"),
 `hold_back_turn_budget(ANSWER_RESERVE_SECONDS)` moves the deadline that every
 send in the loop reads 40 s earlier, or by half of what is left when that is
-less. A gathering send that fails or runs out of time ends the step, and the
+less; a send to a dedicated DA provider, which no router clamps, is bounded by
+it too. A gathering send that fails or runs out of time ends the step, and the
 answer is asked from what was gathered. The answer runs on the ladder above,
 which counts the deadlines the gathering send spent. When the ladder gives up,
 the turn answers 503 with an `x-error-code` and `Retry-After`, never a reply and

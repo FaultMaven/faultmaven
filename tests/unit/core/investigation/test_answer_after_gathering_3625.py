@@ -11,6 +11,7 @@ model's requests are what they were.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -26,6 +27,9 @@ from faultmaven.core.investigation.milestone_engine.tool_messages import (
     FINISH_GATHERING_TOOL,
     _build_da_system_instruction,
 )
+from faultmaven.core.investigation.prompts.templates.assembly import (
+    get_prompt_for_case,
+)
 from faultmaven.exceptions import LLMException, ServiceException
 from faultmaven.infrastructure.llm.providers.base import (
     LLMResponse,
@@ -39,7 +43,10 @@ from faultmaven.infrastructure.llm.structured_output_capability import (
 )
 from faultmaven.models.interfaces import ToolResult
 from faultmaven.modules.agent.tools.base import KbCitations
+from faultmaven.utils import model_context
+from faultmaven.utils.token_estimation import estimate_tokens
 from tests.model_content import disabled_redaction
+from tests.unit.core.investigation.test_fallback_keeps_tool_results_3253 import _case
 from tests.unit.core.investigation.test_rebuilt_prompts_are_redacted_1949 import (
     _SEARCH_TOOL,
     PSEUDONYM,
@@ -133,9 +140,10 @@ async def _run(
     provider,
     *results,
     tool="search_file",
-    builder=lambda gathered: "REBUILT\n" + "\n".join(gathered),
+    builder=lambda gathered, **kw: "REBUILT\n" + "\n".join(gathered),
     citations=None,
     redaction_ctx=None,
+    da=None,
     **kw,
 ):
     registry = MagicMock()
@@ -153,7 +161,10 @@ async def _run(
     repo = MagicMock()
     repo.save = AsyncMock()
     engine = MilestoneEngine(
-        llm_provider=provider, repository=repo, investigation_tools=registry
+        llm_provider=provider,
+        repository=repo,
+        investigation_tools=registry,
+        da_target=(lambda: (da, "da-model")) if da is not None else None,
     )
     engine.deps.llm_error_handler.calculate_delay = lambda retry_count: 0.0
     result = await engine.generator.generate_structured_output(
@@ -291,7 +302,7 @@ async def test_the_answer_prompt_is_redacted():
     await _run(
         provider,
         f"owner {RAW}",
-        builder=lambda gathered: f"{RAW}\n" + "\n".join(gathered),
+        builder=lambda gathered, **kw: f"{RAW}\n" + "\n".join(gathered),
         redaction_ctx=_MarkingRedaction(),
     )
     assert provider.answers[0]["prompt"] == f"{PSEUDONYM}\nowner {PSEUDONYM}"
@@ -316,7 +327,7 @@ async def test_a_runbook_is_cited_only_when_the_answer_was_shown_it(shown):
         provider,
         "Allow the caller's label.",
         tool="kb_qa",
-        builder=lambda gathered: "\n".join(gathered) if shown else "DROPPED",
+        builder=lambda gathered, **kw: "\n".join(gathered) if shown else "DROPPED",
         citations=citations,
     )
 
@@ -327,6 +338,85 @@ async def test_a_runbook_is_cited_only_when_the_answer_was_shown_it(shown):
         assert "SOURCE CITATION" in prompt
         # The answer has no schema tool to call.
         assert "schema tool" not in prompt
+
+
+async def test_no_runbook_is_cited_when_the_answer_prompt_was_not_rebuilt():
+    """The loop's own prompt holds no ``kb_qa`` answer, whatever the last
+    gathering request carried."""
+
+    def broken(gathered, **kw):
+        raise RuntimeError("no prompt")
+
+    entry = {"title": "NetworkPolicy", "parent_document_id": "rb_1"}
+    citations = KbCitations()
+    citations.start_loop = lambda: None
+    citations.add([entry])
+    provider = _Provider(
+        _response(("kb_qa", {"question": "q"})), _response(FINISH), _answer()
+    )
+
+    await _run(provider, "Allow it.", tool="kb_qa", builder=broken, citations=citations)
+
+    assert "LOOP PROMPT" in provider.answers[0]["prompt"]
+    assert citations.confirmed == []
+
+
+async def test_the_answer_is_told_a_reclassification_failed():
+    provider = _Provider(
+        _response(("reclassify_evidence", {"evidence_id": "ev_1"})),
+        _response(FINISH),
+        _answer(),
+    )
+    failed = ToolResult(success=False, data=None, error="The file has no stored copy.")
+
+    await _run(provider, failed, tool="reclassify_evidence")
+
+    assert "Error: The file has no stored copy." in provider.answers[0]["prompt"]
+
+
+def _answer_prompt_text(gathered, **kw):
+    case = _case()
+    return get_prompt_for_case(
+        case,
+        "that is a log file",
+        processing_mode="directed_analysis",
+        provider_name="openai",
+        model_name="gpt-6-luna",
+        gathered_results=gathered,
+        **kw,
+    )
+
+
+def test_the_answer_prompt_does_not_deny_what_the_tools_did():
+    without, carrying = _answer_prompt_text(()), _answer_prompt_text(("a result",))
+    for denial in (
+        "your reply does not change the file's",
+        "The knowledge base cannot be searched on",
+    ):
+        assert denial in without
+        assert denial not in carrying
+    assert "says whether the file was reclassified this turn" in carrying
+
+
+def test_the_results_have_their_own_room_beside_the_case(monkeypatch):
+    """The target rises by what the results need, so neither they nor the
+    case is cut for the other, as in the tool loop's messages (#614)."""
+    results = tuple(f"RESULT-{i} " + "pool wait 12 ms; " * 460 for i in range(4))
+    alone = _answer_prompt_text(())
+    count = lambda text: estimate_tokens(text, provider="openai", model="gpt-6-luna")
+    # Holds the case with a little to spare, and not the results as well.
+    target = count(alone) + 2_000
+    monkeypatch.setattr(model_context, "_configured_target", lambda: target)
+
+    shared = _answer_prompt_text(results)
+    beside = _answer_prompt_text(results, observation_tokens=16_000)
+    capped = _answer_prompt_text(results, observation_tokens=3_000)
+
+    assert not all(r.strip() in shared for r in results)
+    assert all(r.strip() in beside for r in results)
+    assert "a finding" in beside
+    assert count(beside) <= target + 16_000
+    assert count(capped) <= target + 3_000
 
 
 async def test_the_answer_is_told_a_file_was_reclassified():
@@ -366,6 +456,61 @@ async def test_gathering_leaves_the_answer_its_time():
         await _run(provider)
     held = seen["answer"] - seen["gather"]
     assert held == pytest.approx(generation.ANSWER_RESERVE_SECONDS, abs=1.0)
+
+
+async def test_a_dedicated_providers_slow_gathering_leaves_the_answer_its_time(
+    monkeypatch,
+):
+    """Its sends reach it without the router, whose attempts clamp their own
+    deadline."""
+    sends = []
+
+    async def slow(provider, **kwargs):
+        sends.append(turn_budget.spendable_turn_budget())
+        await asyncio.sleep(0.45)
+        return _response(SEARCH)
+
+    monkeypatch.setattr(generation, "send_to_model", slow)
+    monkeypatch.setattr(generation, "record_provider_call", MagicMock())
+    monkeypatch.setattr(turn_budget, "TURN_BUDGET_RESERVE_SECONDS", 0.0)
+    monkeypatch.setattr(turn_budget, "TURN_COMMIT_RESERVE_SECONDS", 0.0)
+    monkeypatch.setattr(generation, "ANSWER_RESERVE_SECONDS", 0.4)
+    chat = _Provider(_answer())
+
+    with turn_budget.bind_turn_deadline(1.2):
+        result, _ = await _run(chat, FOUND, FOUND, FOUND, FOUND, da=_Provider(None))
+        left = turn_budget.spendable_turn_budget()
+
+    assert result.agent_response == "Allow the frontend."
+    assert all(s > 0 for s in sends)
+    assert left > 0.2
+    assert FOUND in chat.answers[0]["prompt"]
+
+
+async def test_the_answer_takes_the_shape_of_the_model_that_writes_it(monkeypatch):
+    """A chat provider that answers through a forced tool does not make the
+    answering model take one, which would switch its reasoning off again."""
+
+    async def finish(provider, **kwargs):
+        return _response(FINISH)
+
+    monkeypatch.setattr(generation, "send_to_model", finish)
+    monkeypatch.setattr(generation, "record_provider_call", MagicMock())
+    chat = _Provider(_answer())
+    chat.get_structured_output_strategy = lambda schema, model=None: (
+        StructuredOutputStrategy(
+            capability=StructuredOutputCapability.FUNCTION_CALLING,
+            mode=StructuredOutputMode.FUNCTION_CALLING,
+            include_schema_in_prompt=False,
+            response_format=None,
+        )
+    )
+
+    await _run(chat, da=_Provider(None))
+
+    (answer,) = chat.requests
+    assert not answer.get("tools")
+    assert answer["response_format"] == {"type": "json_schema"}
 
 
 def test_a_short_turn_holds_back_half_and_an_unbound_one_nothing():

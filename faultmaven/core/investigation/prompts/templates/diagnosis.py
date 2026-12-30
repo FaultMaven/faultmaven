@@ -434,9 +434,17 @@ Example (unobservable race, two rivals both refuted):
 # this turn gives it, and otherwise renders a tool-less wording.
 
 
-def _kb_first(given: GivenTools) -> str:
+def _kb_first(given: GivenTools, carried: bool = False) -> str:
     if has(given, "kb_qa"):
         return "□ MUST search KB (`kb_qa`) for the symptom ONCE at the start of\n  Zone 2 (after symptom_verified=True, before forming hypotheses independently).\n  Do NOT call kb_qa in Zone 1 — it contains procedures, not incident facts.\n"
+    if carried:
+        return (
+            "□ Runbooks the engine matched to this case, if any, are in "
+            "<knowledge_context> below, and\n"
+            "  any this turn's search found are in <tool_results> — treat them as "
+            "the KB result.\n"
+            "  Do not claim a search that <tool_results> does not show.\n"
+        )
     return (
         "□ Runbooks the engine matched to this case, if any, are in "
         "<knowledge_context> below —\n"
@@ -655,7 +663,7 @@ def zone_1_procedure(given: GivenTools) -> str:
 # renders in the prompt's per-turn tail as {focus_emphasis}, not in this block
 # (#613).
 # =============================================================================
-def rca_diagnosis_block(given: GivenTools) -> str:
+def rca_diagnosis_block(given: GivenTools, carried: bool = False) -> str:
     """The DIAGNOSIS stage instructions, naming only the tools ``given``."""
     return (
         """
@@ -694,7 +702,7 @@ for the user to execute — their compliance implies acceptance and transitions 
 
 **KNOWLEDGE & RUNBOOK AUTHORITY (CRITICAL INSTRUCTION — Zone 2 only):**
 """
-        + _kb_first(given)
+        + _kb_first(given, carried)
         + """□ Retrieved runbooks are structured around per-Cause subsections (`### Cause A`,
   `### Cause B`, ..., plus a mandatory fallback `### Cause Z: Unidentified`). Each
   Cause is a causal chain with exactly one ROOT, carrying: **Statement:** (the

@@ -919,6 +919,17 @@ RECLASSIFICATION:
   silently ignore it.
 """
 
+#: The same rule where tools ran before this reply (#3625).
+_RECLASSIFICATION_AFTER_TOOLS = """\
+RECLASSIFICATION:
+- When the user corrects a file's type ("that's actually a log file",
+  "treat server.log as config", "it's metrics, not a report"), <tool_results>
+  says whether the file was reclassified this turn. If it was, say so briefly
+  ("I'll treat server.log as a log file now"). If it failed, or no result
+  mentions it, acknowledge the correction and say the file's classification
+  has not changed; weigh what the user said when you read its <file_extract>.
+"""
+
 _EVIDENCE_EXAMPLES = """\
 EXAMPLES:
 ❌ BAD: "The user-profile service seems to be taking an unusually long time" (confabulated observation)
@@ -930,8 +941,9 @@ If evidence is missing: Use missing_critical_data to report the gap.
 """
 
 
-def evidence_grounding_block(given: GivenTools) -> str:
-    """The ``{evidence_grounding}`` block for a case-investigating turn."""
+def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
+    """The ``{evidence_grounding}`` block for a case-investigating turn.
+    ``carried``: the prompt gives no tool and carries this turn's results."""
     sf = has(given, "search_file")
     readers = " / ".join(present(given, "search_file", "deep_analysis"))
     # "call search_file" where this turn gives it, else the user is the source.
@@ -965,7 +977,9 @@ def evidence_grounding_block(given: GivenTools) -> str:
     block += (
         _RECLASSIFICATION_WITH_TOOL
         if has(given, "reclassify_evidence")
-        else _RECLASSIFICATION_WITHOUT_TOOL
+        else (
+            _RECLASSIFICATION_AFTER_TOOLS if carried else _RECLASSIFICATION_WITHOUT_TOOL
+        )
     )
     block += (
         "\nUSING EVIDENCE DATA (file extracts):\n"

@@ -76,6 +76,7 @@ from faultmaven.core.investigation.turn_budget import (
 from faultmaven.exceptions import (
     PROVIDER_REFUSED,
     LLMOutputFloorError,
+    LLMTurnBudgetSpent,
     RawModelContentRefused,
     TruncationRetryUnaffordable,
 )
@@ -166,8 +167,10 @@ REFUSAL_OMITTED_FIELDS = frozenset({"check_readings", "evidence_trail"})
 
 
 #: Rebuilds the turn's prompt for the non-tool fallback, carrying the texts
-#: the tool loop's finding tools returned (#3253, ``_carried_results``).
-FallbackPromptBuilder = Callable[[Sequence[str]], str]
+#: the tool loop's finding tools returned (#3253, ``_carried_results``). The
+#: answer after a gathering step also passes ``observation_tokens``, the
+#: results' own allowance beside the prompt's target (#3625).
+FallbackPromptBuilder = Callable[..., str]
 
 
 #: The tools whose results the non-tool fallback carries (#3253): what they
@@ -242,11 +245,13 @@ class StarveState:
 
 
 class ToolFinding(NamedTuple):
-    """One tool result kept for a later call: the tool, its data, its call."""
+    """One tool result kept for a later call: the tool, its data, its call,
+    and its error when it failed."""
 
     tool: str
     data: Any
     call_id: str = ""
+    error: Optional[str] = None
 
 
 @dataclass
@@ -469,13 +474,9 @@ class StructuredOutputGenerator:
         known: no call's prompt — messages plus the tools payload it carries —
         plus the completion it asks for may exceed it (``_ToolLoopBudget.hard``).
         """
-        from faultmaven.config.settings import get_settings
         from faultmaven.utils.model_context import resolve_model_budget
 
-        try:
-            obs = get_settings().prompt_budget.tool_observation_max_tokens
-        except Exception:
-            obs = 16_000
+        obs = self._observation_tokens()
         try:
             pn = provider_name if isinstance(provider_name, str) else None
             resolved = resolve_model_budget(pn, model_name)
@@ -487,6 +488,16 @@ class StructuredOutputGenerator:
         except Exception:
             # Best-effort — never let budget resolution break a turn.
             return _ToolLoopBudget(soft=32_000 + obs, window=None)
+
+    @staticmethod
+    def _observation_tokens() -> int:
+        """The tool results' allowance beside the prompt's target."""
+        from faultmaven.config.settings import get_settings
+
+        try:
+            return get_settings().prompt_budget.tool_observation_max_tokens
+        except Exception:
+            return 16_000
 
     def _bound_tool_loop_messages(
         self,
@@ -1105,8 +1116,17 @@ class StructuredOutputGenerator:
                 with deadlines_spent_into(failed_send):
                     if direct_provider:
                         # A concrete provider: the dispatch checks the call and
-                        # hands its ``_generate`` plain values (#1998).
-                        result = await send_to_model(provider, **call_kwargs)
+                        # hands its ``_generate`` plain values (#1998). A routed
+                        # attempt clamps its own deadline; this one's is
+                        # clamped here while gathering, whose turn time ends
+                        # before the answer's begins (#3625).
+                        left = (
+                            spendable_turn_budget() if gathering is not None else None
+                        )
+                        if left is not None and left <= 0:
+                            raise LLMTurnBudgetSpent()
+                        async with asyncio.timeout(left):
+                            result = await send_to_model(provider, **call_kwargs)
                     else:
                         result = await route_model_call(provider, **call_kwargs)
                 failed_send.clear()
@@ -1548,6 +1568,21 @@ class StructuredOutputGenerator:
                         ):
                             gathered.append(
                                 ToolFinding(func_name, tool_result.data, tc.id)
+                            )
+                        elif (
+                            gathering is not None
+                            and func_name == "reclassify_evidence"
+                            and not getattr(tool_result, "success", True)
+                        ):
+                            # The user asked for it, so the reply must be able
+                            # to say it did not happen (#3625).
+                            gathered.append(
+                                ToolFinding(
+                                    func_name,
+                                    None,
+                                    tc.id,
+                                    str(tool_result.error or "Unknown error"),
+                                )
                             )
 
                         # --- Per-evidence DA failure tracking (v5.2) ---
@@ -2002,7 +2037,9 @@ class StructuredOutputGenerator:
                 elif tool_name == "case_evidence_search" and is_empty_result(str(data)):
                     continue
                 text = self._format_tool_result(
-                    SimpleNamespace(success=True, data=data, error=None),
+                    SimpleNamespace(
+                        success=finding.error is None, data=data, error=finding.error
+                    ),
                     tool_name=tool_name,
                 )
                 redacted, _ = await self._redact_tool_result(text, redaction_ctx)
@@ -2149,9 +2186,16 @@ class StructuredOutputGenerator:
         every rebuild (#1949). Notes which ``kb_qa`` results it holds whole, so
         only runbooks the answer was shown are cited. ``prompt``, already
         redacted, when the build fails."""
+        if kb_citations is not None:
+            # Until the rebuilt prompt is known to hold them: ``prompt`` holds
+            # none, whatever the last gathering request carried.
+            kb_citations.sent(frozenset())
         carried = await self._carried_findings(gathering.findings, redaction_ctx)
         try:
-            built = build(tuple(text for _, text in carried))
+            built = build(
+                tuple(text for _, text in carried),
+                observation_tokens=self._observation_tokens(),
+            )
             answer_prompt = await case_redacted(built, redaction_ctx)
         except RawModelContentRefused:
             # A refusal is a programming error, never a fallback (#1998).
@@ -2480,9 +2524,18 @@ class StructuredOutputGenerator:
                 else schema
             )
             # Get provider-specific structured output strategy
-            strategy = self.deps.llm_provider.get_structured_output_strategy(
-                shape_schema
-            )
+            if gathering is None:
+                strategy = self.deps.llm_provider.get_structured_output_strategy(
+                    shape_schema
+                )
+            else:
+                # The answer goes to the loop's receiver, so its shape is that
+                # one's: the chat provider's could be a forced tool, which
+                # switches the reasoning off again (#3625).
+                receiver, receiver_model = self._tool_receiver()
+                strategy = receiver.get_structured_output_strategy(
+                    shape_schema, receiver_model
+                )
             if not strategy.include_schema_in_prompt:
                 # Provider supports strict json_schema - no schema in prompt
                 return strategy, prompt

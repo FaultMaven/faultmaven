@@ -568,9 +568,11 @@ def _focus_emphasis(
     return _focus_lines(selection, given, procedure=procedure)
 
 
-def _select_diagnosis_block(case: Case, given: GivenTools) -> str:
+def _select_diagnosis_block(
+    case: Case, given: GivenTools, carried: bool = False
+) -> str:
     """The RCA diagnosis block for a diagnosing turn, naming only the tools
-    ``given``.
+    ``given``; ``carried`` as in ``evidence_grounding_block``.
 
     Diagnosis has no path fork (redesign R5): hypothesis formulation and
     evidence-needs run as a single opportunistic flow. Stage guidance is
@@ -588,7 +590,7 @@ def _select_diagnosis_block(case: Case, given: GivenTools) -> str:
     prefix. It renders as ``{focus_emphasis}`` at the top of the per-turn
     tail instead (``get_prompt_for_case``).
     """
-    return rca_diagnosis_block(given) + _CHAIN_EMISSION_BLOCK
+    return rca_diagnosis_block(given, carried) + _CHAIN_EMISSION_BLOCK
 
 
 def _page_capture_hint(source: "str | None") -> str:
@@ -633,6 +635,7 @@ def get_prompt_for_case(
     kb_lookup: Optional[KbLookup] = None,
     prompt_report: Optional[PromptReport] = None,
     gathered_results: Sequence[str] = (),
+    observation_tokens: int = 0,
 ) -> str:
     """Build the final prompt based on case state and stage.
 
@@ -689,6 +692,10 @@ def get_prompt_for_case(
             tools returned before tool calling failed: the non-tool
             fallback's rebuild carries them (#3253). The minimal fallback
             prompt does not.
+        observation_tokens: The most that ``gathered_results`` may take beside
+            the prompt's target, as the tool loop's messages do (#3625): the
+            target rises by what they need of it, never past the model's
+            window, and that room is theirs. 0: they share the target.
 
     Returns:
         Formatted prompt for the LLM
@@ -752,6 +759,7 @@ def get_prompt_for_case(
         ctx["tool_results_rule"] = tool_results_note(
             given_tools, carried="<tool_results" in ctx.get("tool_results", "")
         )
+        carried = "<tool_results" in ctx.get("tool_results", "")
         # Both templates that render a cut, elided or omitted item (#2401).
         ctx["unseen_text"] = unseen_text_rule(given_tools)
 
@@ -794,13 +802,13 @@ def get_prompt_for_case(
                 adaptive_instr = AGENT_META_INSTRUCTIONS
             # Dispatch to stage instructions (derived display stage)
             elif stage == InvestigationStage.DIAGNOSIS:
-                adaptive_instr = _select_diagnosis_block(case, given_tools)
+                adaptive_instr = _select_diagnosis_block(case, given_tools, carried)
             elif stage == InvestigationStage.MITIGATION:
                 adaptive_instr = mitigation_instructions(given_tools)
             elif stage == InvestigationStage.TREATMENT:
                 adaptive_instr = treatment_instructions(given_tools)
             else:
-                adaptive_instr = rca_diagnosis_block(given_tools)
+                adaptive_instr = rca_diagnosis_block(given_tools, carried)
             focus_emphasis = _focus_emphasis(
                 narration_fold,
                 case.current_turn,
@@ -833,7 +841,7 @@ def get_prompt_for_case(
             evidence_grounding = (
                 _OBSERVATION_TIME_BLOCK
                 if waive_grounding
-                else evidence_grounding_block(given_tools)
+                else evidence_grounding_block(given_tools, carried)
             )
             diagnostic_reasoning = (
                 "" if waive_grounding else _DIAGNOSTIC_REASONING_BLOCK
@@ -882,6 +890,8 @@ def get_prompt_for_case(
         kb_lookup=kb_lookup,
         narration_fold=narration_fold,
         build=build,
+        gathered_results=gathered_results,
+        observation_tokens=observation_tokens,
     )
     # The overflow/starvation backstop returned the minimal fallback in place
     # of the assembled prompt.
@@ -907,6 +917,8 @@ def _budgeted_prompt(
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
     build: Optional["_PromptBuild"] = None,
+    gathered_results: Sequence[str] = (),
+    observation_tokens: int = 0,
 ) -> str:
     """Whole-prompt token-budget accountant + overflow/starvation backstop.
 
@@ -949,6 +961,18 @@ def _budgeted_prompt(
                 else min(resolved.prompt_budget, cap)
             ),
         )
+    if gathered_results and observation_tokens > 0:
+        # The results' own room (#3625), reserved for them as their floor.
+        room = min(
+            observation_tokens,
+            _count("\n\n".join(gathered_results)) + _GATHERED_WRAP_TOKENS,
+        )
+        if resolved.prompt_budget is not None:
+            room = min(room, max(0, resolved.prompt_budget - resolved.prompt_target))
+        resolved = dataclasses.replace(
+            resolved, prompt_target=resolved.prompt_target + room
+        )
+        build_ctx = functools.partial(build_ctx, tool_results_room=room)
     return _assemble_allocated(
         case,
         build_ctx,
@@ -966,6 +990,9 @@ def _budgeted_prompt(
         build=build,
     )
 
+
+#: What the gathered results' preamble, fence and numbering cost beyond their text.
+_GATHERED_WRAP_TOKENS = 160
 
 #: What the message's own fence and cut marker cost beyond its text, so the
 #: cap that closes the deficit closes it once the message is re-rendered.

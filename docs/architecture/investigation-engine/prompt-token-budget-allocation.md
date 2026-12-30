@@ -265,7 +265,10 @@ budget redistributes automatically):
 5. **Tool results**, on the prompt of a call that follows the tool loop: the
    non-tool fallback (#3253) and the answer after a gathering step (#3625), no floor, newest
    first and head-cut, after the case's own state, which that call's
-   answer updates.
+   answer updates. For the answer after a gathering step the target rises by
+   what they need of `PROMPT_TOOL_OBSERVATION_MAX_TOKENS`, never past the
+   model's window, and that room is theirs alone; the other sections are
+   sized without it.
 6. **Entity highlights** — convenience surface; first to go.
 
 ### 5.2 Compaction selects cheaply, renders once
