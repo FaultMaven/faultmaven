@@ -626,7 +626,6 @@ class OAuthServiceImpl(IOAuthService):
             "OAuth tokens issued",
             extra={
                 "user_id": user.user_id,
-                "username": user.username,
                 "access_token_expires_in": self.settings.jwt_access_token_expire_minutes
                 * 60,
                 "refresh_token_expires_in": self.settings.jwt_refresh_token_expire_days
@@ -868,7 +867,6 @@ class OAuthServiceImpl(IOAuthService):
             "OAuth tokens refreshed",
             extra={
                 "user_id": user.user_id,
-                "username": user.username,
                 "client_id": client_id,
                 "token_rotated": True,
             },

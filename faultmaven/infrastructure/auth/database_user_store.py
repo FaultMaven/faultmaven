@@ -171,9 +171,7 @@ class DatabaseUserStore:
         try:
             user = await self.user_repository.get_by_username(username)
         except Exception as e:
-            logger.error(
-                f"Failed to get user by username {username}: {exception_log_name(e)}"
-            )
+            logger.error(f"Failed to get user by username: {exception_log_name(e)}")
             raise UserLookupFailed(
                 f"Could not look up username {username!r}: {e}. This is NOT "
                 "'no such user' — the lookup itself failed, so the account's "
@@ -203,9 +201,7 @@ class DatabaseUserStore:
         try:
             user = await self.user_repository.get_by_email(email)
         except Exception as e:
-            logger.error(
-                f"Failed to get user by email {email}: {exception_log_name(e)}"
-            )
+            logger.error(f"Failed to get user by email: {exception_log_name(e)}")
             raise UserLookupFailed(
                 f"Could not look up email {email!r}: {e}. This is NOT "
                 "'no such user' — the lookup itself failed, so the account's "
@@ -343,7 +339,7 @@ class DatabaseUserStore:
             return self._user_to_devuser(saved_user)
 
         except Exception as e:
-            logger.error(f"Failed to create user {username}: {exception_log_name(e)}")
+            logger.error(f"Failed to create user: {exception_log_name(e)}")
             raise
 
     async def update_user(self, user: DevUser) -> DevUser:

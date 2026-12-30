@@ -116,12 +116,15 @@ async def bootstrap_application(container: Any) -> None:
     ):
         logger.info("Multi-tenant mode: skipping default admin bootstrap")
     else:
-        from faultmaven.bootstrap.data_init import ensure_default_admin_exists
+        from faultmaven.bootstrap.data_init import (
+            DEFAULT_ADMIN_USERNAME,
+            ensure_default_admin_exists,
+        )
 
         logger.info("Ensuring default admin user exists")
         admin_user = await ensure_default_admin_exists(container)
         if admin_user:
-            logger.info(f"Default admin user ready: {admin_user.username}")
+            logger.info(f"Default admin user ready: {DEFAULT_ADMIN_USERNAME}")
         else:
             logger.info("Default admin user check complete (already exists or skipped)")
 
