@@ -18,7 +18,9 @@ from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from faultmaven.api.loggable_path import loggable_path
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 
 from ...infrastructure.logging.coordinator import current_correlation_id
 from ...infrastructure.protection import RequestHasher
@@ -576,9 +578,9 @@ class DeduplicationMiddleware(BaseHTTPMiddleware):
         # query parameter or a cookie. Labelling it ``session=`` invited a
         # reader to treat a caller's word as a fact about who was refused
         # (fm#1461).
-        claimed_session_id = self._extract_session_id(request)
+        claimed_session_id = loggable_id(self._extract_session_id(request))
         self.logger.info(
-            f"Duplicate request blocked: {request.url.path}, "
+            f"Duplicate request blocked: {loggable_path(request)}, "
             f"claimed_session={claimed_session_id}, "
             f"ttl_remaining={ttl_remaining}s"
         )

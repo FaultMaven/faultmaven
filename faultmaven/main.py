@@ -1281,8 +1281,10 @@ async def health_check_component(component_name: str):
         try:
             sla_details = sla_tracker.get_component_sla_details(component_name)
         except Exception as e:
+            # The name is the path's, whatever the client wrote (#3621).
             logger.warning(
-                f"Failed to get SLA details for {component_name}: {exception_log_name(e)}"
+                "Failed to get SLA details for the component of a request's path: "
+                f"{exception_log_name(e)}"
             )
             sla_details = {"error": "SLA details unavailable"}
 
@@ -1308,7 +1310,8 @@ async def health_check_component(component_name: str):
 
     except Exception as e:
         logger.error(
-            f"Component health check failed for {component_name}: {exception_log_name(e)}"
+            "Component health check failed for the component of a request's path: "
+            f"{exception_log_name(e)}"
         )
         return {
             "error": "Component health check failed",

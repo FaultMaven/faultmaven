@@ -67,7 +67,7 @@ def mock_request():
     """Create a mock FastAPI request."""
     request = MagicMock(spec=Request)
     request.method = "GET"
-    request.url.path = "/api/v1/test"
+    request.scope = {"type": "http", "method": "GET", "path": "/api/v1/test"}
     return request
 
 

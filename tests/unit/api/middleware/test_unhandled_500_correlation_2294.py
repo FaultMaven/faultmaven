@@ -32,6 +32,7 @@ from tests.unit.api.middleware.test_access_log_omits_credentials import (
 pytestmark = pytest.mark.unit
 
 FAULT = "unhandled fault 2294"
+SENT_REQUEST_ID = "3f1f7a52-6f0e-4d0c-9f0e-2b1f7c9d2294"
 SECRET = "authcode-2294-c2VjcmV0"
 
 
@@ -66,21 +67,21 @@ def test_the_body_keeps_the_request_id_beside_the_correlation_id():
     app.add_middleware(LoggingMiddleware)
 
     response = TestClient(app, raise_server_exceptions=False).get(
-        "/fault", headers={"X-Request-ID": "chosen-by-the-caller-2294"}
+        "/fault", headers={"X-Request-ID": SENT_REQUEST_ID}
     )
 
     assert response.status_code == 500
     correlation_id = response.headers.get("X-Correlation-ID")
     assert correlation_id, "no X-Correlation-ID on the 500"
-    assert correlation_id != "chosen-by-the-caller-2294"
+    assert correlation_id != SENT_REQUEST_ID
     assert response.json() == {
         "detail": "Internal server error",
         "correlation_id": correlation_id,
-        "request_id": "chosen-by-the-caller-2294",
+        "request_id": SENT_REQUEST_ID,
     }
     # RequestIdMiddleware sets its header on every response it returns; the
     # exception left it none, so the 500 carries it.
-    assert response.headers.get("X-Request-ID") == "chosen-by-the-caller-2294"
+    assert response.headers.get("X-Request-ID") == SENT_REQUEST_ID
 
 
 def test_an_exception_logging_middleware_never_saw_is_logged_once_by_the_handler(

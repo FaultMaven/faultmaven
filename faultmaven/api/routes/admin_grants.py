@@ -33,6 +33,7 @@ from faultmaven.models.api_models import (
 )
 from faultmaven.models.interfaces_operator_grant import IOperatorGrantRepository
 from faultmaven.modules.auth.domain.models.auth import AuthenticatedUser
+from faultmaven.utils.loggable_key import loggable_id
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +80,8 @@ async def create_grant(
         extra={
             "grant_id": grant.grant_id,
             "operator_user_id": current_user.user_id,
-            "target_case_id": grant.target_case_id,
-            "target_enterprise_id": grant.target_enterprise_id,
+            "target_case_id": loggable_id(grant.target_case_id),
+            "target_enterprise_id": loggable_id(grant.target_enterprise_id),
             "expires_at": grant.expires_at.isoformat(),
         },
     )

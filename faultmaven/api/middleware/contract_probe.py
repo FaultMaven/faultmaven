@@ -18,6 +18,7 @@ from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
+from faultmaven.api.loggable_path import loggable_path
 from faultmaven.infrastructure.logging.config import get_logger
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -62,7 +63,7 @@ class ContractProbeMiddleware(BaseHTTPMiddleware):
 
         # Extract request context
         method = request.method
-        path = request.url.path
+        path = loggable_path(request)
         query_params = dict(request.query_params) if request.query_params else {}
 
         # Capture pre-call request signals the violation rules need.

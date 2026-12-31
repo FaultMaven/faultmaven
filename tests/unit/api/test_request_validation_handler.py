@@ -709,7 +709,7 @@ def test_missing_non_body_params_keep_their_null_input(auth_client):
 def test_the_log_line_does_not_carry_the_query_string(auth_client, logs):
     """`request.url` would put a query-string credential on an ERROR record.
 
-    Every sibling handler in the module logs `request.url.path`. This one
+    Every sibling handler in the module logs `loggable_path`. This one
     logged the full URL, so the one channel #1156 was about — the ERROR
     record — still carried request content the response never echoed.
     """

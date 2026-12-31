@@ -38,6 +38,7 @@ from faultmaven.modules.auth.domain.models.rbac import (
     effective_roles,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 
 if TYPE_CHECKING:
     from faultmaven.modules.auth.domain.models.user import User
@@ -1074,7 +1075,7 @@ async def is_team_member(team_service, user_id: Optional[str], team_id: str) -> 
         logging.getLogger(__name__).warning(
             "Team membership resolution failed for user %s / team %s: %s",
             user_id,
-            team_id,
+            loggable_id(team_id),
             exception_log_name(exc),
         )
         return False

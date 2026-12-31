@@ -143,6 +143,7 @@ from faultmaven.modules.knowledge.api.platform_tier import (
     require_global_authoring_allowed,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 
 # Every route below declares the gate TWICE: once on the decorator's
 # ``dependencies=[...]``, where FastAPI solves it ahead of every handler
@@ -775,7 +776,8 @@ async def delete_draft(
         )
     except ServiceException as e:
         logger.error(
-            f"Failed to delete draft {draft_id}: {exception_log_name(e)}", exc_info=e
+            f"Failed to delete draft {loggable_id(draft_id)}: {exception_log_name(e)}",
+            exc_info=e,
         )
         raise HTTPException(status_code=500, detail="Failed to delete draft")
     if not success:

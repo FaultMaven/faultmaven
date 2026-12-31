@@ -35,6 +35,9 @@ from tests.utils import regex_only_sanitizer
 #: fact the code under test reads is keyed on this, never on the organization.
 ENTERPRISE_ID = "00000000-0000-0000-0000-000000000002"
 
+#: A team's id as ``TeamService`` mints it.
+TEAM_ID = "5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11"
+
 #: Billing attribution only (ADR-017 D2) — never a visibility predicate. It is
 #: here because ``share_case_with_team`` carries it onto the share row, not
 #: because anything decides access with it.
@@ -94,10 +97,21 @@ class TestIsTeamMember:
         assert await is_team_member(svc, None, "t1") is False
         assert await is_team_member(svc, "u1", "") is False
 
-    async def test_resolution_error_false(self):
+    @pytest.mark.parametrize(
+        "team_id, shown",
+        [
+            (TEAM_ID, TEAM_ID),
+            ("ann.marker", "<unrecognized id, 10 characters>"),
+        ],
+    )
+    async def test_resolution_error_false(self, caplog, team_id, shown):
+        """The team is what the caller sent: only an id of ours is on the line."""
         svc = AsyncMock()
         svc.list_all_user_team_ids = AsyncMock(side_effect=RuntimeError("db down"))
-        assert await is_team_member(svc, "u1", "t1") is False
+        assert await is_team_member(svc, "u1", team_id) is False
+        assert [record.getMessage() for record in caplog.records] == [
+            f"Team membership resolution failed for user u1 / team {shown}: RuntimeError"
+        ]
 
 
 # ===========================================================================

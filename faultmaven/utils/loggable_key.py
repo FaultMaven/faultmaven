@@ -1,5 +1,6 @@
 """How a log line names what the user or the model gave: a stored object's key,
-a reference, a content type, none with the text of a file's name (#3614)."""
+a reference, a content type, none with the text of a file's name (#3614), and an
+id, only when it has the shape of one we mint (#3621)."""
 
 import re
 from typing import Optional
@@ -11,9 +12,19 @@ _MINTED = re.compile(
     f"({_ID}/{_ID}/[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}/[0-9a-f]{{12}})_([^/]+)"
 )
 _ID_PREFIX = re.compile(f"{_ID}/(?:{_ID}/)?")
+_HEX12 = "[0-9a-f]{12}"
+UUID = f"[0-9a-f]{{8}}-(?:[0-9a-f]{{4}}-){{3}}{_HEX12}"
+# Every id our code mints: a UUID, or one of our prefixes and 12 or 16 hex
+# characters. The prefixes are listed, not "any word", so that a name such as
+# ``ann_deadbeefcafe`` is not an id.
+_MINTED_ID = re.compile(
+    f"{UUID}|(?:act|att|case|cdo|ce|cn|conv|doc|draft|eneed|ev|file|hyp|job|kb|msg"
+    f"|sol|tmp)_{_HEX12}(?:[0-9a-f]{{4}})?"
+)
 # An evidence or file id as our code mints it, a slot of this response, or the
-# engine's value for a refused row's slot (``REFUSED_EVIDENCE_SLOT``).
-_REF = re.compile("(?:ev|file)_[0-9a-f]{12}|new_index_[0-9]{1,3}|ev_refused")
+# engine's value for a refused row's slot (``REFUSED_EVIDENCE_SLOT``). Narrower
+# than ``_MINTED_ID``: no other kind of id belongs in a reference.
+_REF = re.compile(f"(?:ev|file)_{_HEX12}|new_index_[0-9]{{1,3}}|ev_refused")
 _MEDIA_TYPE = re.compile("[A-Za-z0-9.+-]+/[A-Za-z0-9.+*-]+")
 
 
@@ -36,6 +47,21 @@ def loggable_ref(ref: object) -> str:
     if _REF.fullmatch(text):
         return text
     return f"<unrecognized reference, {len(text)} characters>"
+
+
+def is_minted_id(value: str) -> bool:
+    """Whether ``value`` has the shape of an id our code mints."""
+    return _MINTED_ID.fullmatch(value) is not None
+
+
+def loggable_id(value: object) -> str:
+    """What a client sent where one of our ids belongs: an id of a shape we mint
+    as it is, any other text by its length, any other value by its type."""
+    if not isinstance(value, str):
+        return f"<{type(value).__name__} in place of an id>"
+    if is_minted_id(value):
+        return value
+    return f"<unrecognized id, {len(value)} characters>"
 
 
 def loggable_media_type(content_type: Optional[str]) -> str:

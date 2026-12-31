@@ -94,6 +94,7 @@ from faultmaven.modules.case.domain.services.case_ui_adapter import (
     transform_case_for_ui,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import to_json_compatible
 
 router = APIRouter(prefix="/cases", tags=["cases"])
@@ -361,14 +362,14 @@ async def delete_case(
         # NotFoundError is treated as success for idempotent DELETE
         # REST principle: DELETE is idempotent, resource deletion succeeds whether or not resource exists
         logger.info(
-            f"Case not found in delete_case, treating as idempotent success: {case_id}",
+            f"Case not found in delete_case, treating as idempotent success: {loggable_id(case_id)}",
         )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     except Exception as e:
         # By class and frames only: a store's or repository's error
         # interpolates its client's text (#2587).
         logger.error(
-            f"Unexpected error in delete_case {case_id}: {exception_log_name(e)}",
+            f"Unexpected error in delete_case {loggable_id(case_id)}: {exception_log_name(e)}",
             exc_info=e,
         )
         error_response = ErrorResponse(
@@ -467,7 +468,7 @@ async def create_case(
                 # nothing below catches it, and no exception handler answered
                 # `SessionException` then.
                 logger.warning(
-                    f"Cannot evaluate session ownership for {request.session_id}: {exception_log_name(exc)}",
+                    f"Cannot evaluate session ownership for {loggable_id(request.session_id)}: {exception_log_name(exc)}",
                     exc_info=exc,
                 )
                 # A store that could not answer may answer a retry; an
@@ -498,7 +499,7 @@ async def create_case(
                 # an attempt and the log is not published to the caller.
                 logger.warning(
                     "Refusing case creation on session %s for %s: %s",
-                    request.session_id,
+                    loggable_id(request.session_id),
                     current_user.user_id,
                     (
                         "invalid or expired session"
@@ -1178,8 +1179,8 @@ async def generate_case_title(
     try:
         logger = logging.getLogger(__name__)
         logger.info(
-            f"🔍 Title generation started for case {case_id}",
-            extra={"case_id": case_id, "force_query": force},
+            f"🔍 Title generation started for case {loggable_id(case_id)}",
+            extra={"case_id": loggable_id(case_id), "force_query": force},
         )
 
         # Parse request body parameters (optional) - force can be in body or query
@@ -1199,10 +1200,10 @@ async def generate_case_title(
             max_words = MAX_TITLE_WORDS_DEFAULT
 
         logger.info(
-            f"🔍 Effective parameters: case_id={case_id}, max_words={max_words}, "
+            f"🔍 Effective parameters: case_id={loggable_id(case_id)}, max_words={max_words}, "
             f"hint_len={len(str(hint or ''))}, force={effective_force}",
             extra={
-                "case_id": case_id,
+                "case_id": loggable_id(case_id),
                 "max_words": max_words,
                 "hint_len": len(str(hint or "")),
                 "effective_force": effective_force,

@@ -31,6 +31,7 @@ from faultmaven.models.common import SessionContext
 from faultmaven.models.interfaces import ISessionStore
 from faultmaven.utils.datetime import parse_utc_timestamp
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import to_json_compatible
 
 logger = logging.getLogger(__name__)
@@ -158,7 +159,7 @@ class RedisSessionStore(ISessionStore):
             return None
         except _DRIVER_FAILURES as e:
             logger.error(
-                f"Redis get operation failed for key {key}: {exception_log_name(e)}"
+                f"Redis get operation failed for key {loggable_id(key)}: {exception_log_name(e)}"
             )
             raise SessionStoreException("Redis operation failed") from e
 
@@ -400,7 +401,7 @@ class RedisSessionStore(ISessionStore):
                 raw = await self.redis_client.get(key)
             except _DRIVER_FAILURES as e:
                 logger.error(
-                    f"Redis get operation failed for key {session_id}: {exception_log_name(e)}"
+                    f"Redis get operation failed for key {loggable_id(session_id)}: {exception_log_name(e)}"
                 )
                 raise SessionStoreException("Redis operation failed") from e
             if raw is None:

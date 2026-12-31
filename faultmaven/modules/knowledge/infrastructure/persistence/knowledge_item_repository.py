@@ -74,6 +74,7 @@ from faultmaven.modules.knowledge.domain.models.knowledge_item import (
 )
 from faultmaven.modules.knowledge.taxonomy import KnowledgeScope
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import decode_json_blob
 
 logger = logging.getLogger(__name__)
@@ -605,7 +606,7 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
 
         except Exception as e:
             logger.error(
-                f"Failed to get knowledge item {item_id}: {exception_log_name(e)}"
+                f"Failed to get knowledge item {loggable_id(item_id)}: {exception_log_name(e)}"
             )
             raise KnowledgeItemRepositoryException(
                 f"Failed to get knowledge item {item_id}: {e}"
@@ -937,7 +938,7 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
 
         except Exception as e:
             logger.error(
-                f"Failed to get visible knowledge item {item_id}: {exception_log_name(e)}"
+                f"Failed to get visible knowledge item {loggable_id(item_id)}: {exception_log_name(e)}"
             )
             raise KnowledgeItemRepositoryException(
                 f"Failed to get visible knowledge item {item_id}: {e}"
