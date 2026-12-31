@@ -371,7 +371,16 @@ A terminal case's Q&A is not split: it concludes nothing, and it was not measure
 | Model time per turn | 8–16 s | 10–16 s |
 | Model cost per turn | $0.002 | $0.006 |
 
-The table is the prototype's. The shipped code was replayed on ten early turns of five incidents, three runs each (2026-12-30): a run recorded evidence 17 of 30 times with the loop's answer and 15 of 30 with this path, 0 and 30 of 30 answers reasoned, and the median model time was 12.1 s and 15.8 s (slowest 24.8 s and 32.7 s).
+The table is the prototype's: one of its incidents is #3625's, from a live test cluster, and the other is an authored scenario. The shipped code was replayed on 15 turns of four live-cluster cases with one reported fault, three runs each (2026-12-31):
+
+| | Loop answers | Gather, then answer |
+|---|---|---|
+| Fix recorded, #3625's four stalled turns | 1 of 12 | 12 of 12 |
+| Evidence recorded, 11 early turns | 23 of 33 | 18 of 33 |
+| Answers that reasoned | 0 of 45 | 45 of 45 |
+| Median / slowest model time | 14.3 / 24.4 s | 16.7 / 28.1 s |
+
+Where the paste showed a failure, both recorded evidence in 17 of 18 runs. The difference is in pastes that show a healthy reading or a check that did not run, which the answer step reads in its reply but seldom records.
 
 **Considered**: OpenAI's Responses endpoint accepts tools with reasoning. At `"low"` the model still mostly skipped it when its answer was a function call (6 of 15 gave the fix); at `"medium"` it did not (9 of 9), at a median of 69 s and up to 99 s of a 120 s turn.
 
