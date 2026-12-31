@@ -752,7 +752,7 @@ async def test_gathering_leaves_the_answer_its_time():
     with turn_budget.bind_turn_deadline(120.0):
         await _run(provider)
     held = seen["answer"] - seen["gather"]
-    assert held == pytest.approx(generation.ANSWER_RESERVE_SECONDS, abs=1.0)
+    assert held == pytest.approx(generation.ANSWER_SECONDS, abs=1.0)
 
 
 async def test_a_dedicated_providers_slow_gathering_leaves_the_answer_its_time(
@@ -771,7 +771,7 @@ async def test_a_dedicated_providers_slow_gathering_leaves_the_answer_its_time(
     monkeypatch.setattr(generation, "record_provider_call", MagicMock())
     monkeypatch.setattr(turn_budget, "TURN_BUDGET_RESERVE_SECONDS", 0.0)
     monkeypatch.setattr(turn_budget, "TURN_COMMIT_RESERVE_SECONDS", 0.0)
-    monkeypatch.setattr(generation, "ANSWER_RESERVE_SECONDS", 0.4)
+    monkeypatch.setattr(generation, "ANSWER_SECONDS", 0.4)
     chat = _Provider(_answer())
 
     with turn_budget.bind_turn_deadline(1.2):

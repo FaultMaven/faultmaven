@@ -41,7 +41,10 @@ from faultmaven.infrastructure.llm.dispatch import (
     send_to_model,
 )
 from faultmaven.infrastructure.llm.metering import record_provider_call
-from faultmaven.infrastructure.llm.provider_timeout import provider_timeout
+from faultmaven.infrastructure.llm.provider_timeout import (
+    attempt_seconds,
+    provider_timeout,
+)
 from faultmaven.infrastructure.security.model_content import non_case_text
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -961,12 +964,12 @@ class ProviderRegistry:
                 continue
 
             # This attempt's deadline (#2983): the provider's own ``T``, from the
-            # settings its client was built with, clamped to what the turn can
-            # still spend. A spent turn stops the walk here, charging nothing
-            # to the providers it never tried; with none tried, nothing failed,
-            # so the refusal is raised here rather than reported as the
-            # chain's failure.
-            own_timeout = provider_timeout(provider_name, self.settings)
+            # settings its client was built with (or the longer time the step
+            # asks for, #3625), clamped to what the turn can still spend. A
+            # spent turn stops the walk here, charging nothing to the providers
+            # it never tried; with none tried, nothing failed, so the refusal
+            # is raised here rather than reported as the chain's failure.
+            own_timeout = attempt_seconds(provider_name, self.settings)
             spendable = spendable_turn_budget()
             if spendable is not None and spendable <= 0:
                 self.logger.warning(

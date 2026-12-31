@@ -354,7 +354,9 @@ ceiling, `provider_timeout(name)` (`infrastructure/llm/provider_timeout.py`, the
 one resolver, which the provider's client is built with too): its
 `LLM_PROVIDER_TIMEOUT_OVERRIDES` entry, which can lower as well as raise it,
 else `LLM_REQUEST_TIMEOUT`; either `<= 0` is refused at settings load, and
-the `local` schema carries no timeout of its own (#2983). So `T` is the chat
+the `local` schema carries no timeout of its own (#2983). The answer after a
+gathering step is the one call that asks for more: at least `ANSWER_SECONDS`
+(`allow_call_time`, #3625), unless an override names the provider. So `T` is the chat
 provider's ceiling under `STRICT_PROVIDER_MODE=true` (a
 `STRUCTURED_OUTPUT_PROVIDER` pin's, when larger), and under non-strict the sum
 over the fallback chain, the worst case of every provider hanging: at the

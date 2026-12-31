@@ -397,12 +397,17 @@ for the with-tools row):
 
 **A gathering step leaves the answer its time (#3625).** Where the tool loop
 only gathers (`orchestration-capabilities.md` §5.5, "Gather, then answer"),
-`hold_back_turn_budget(ANSWER_RESERVE_SECONDS)` moves the deadline that every
-send in the loop reads 40 s earlier, or by half of what is left when that is
+`hold_back_turn_budget(ANSWER_SECONDS)` moves the deadline that every
+send in the loop reads 50 s earlier, or by half of what is left when that is
 less; a send to a dedicated DA provider, which no router clamps, is bounded by
 it too. A gathering send that fails or runs out of time ends the step, and the
 answer is asked from what was gathered. The answer runs on the ladder above,
-which counts the deadlines the gathering send spent. When the ladder gives up,
+which counts the deadlines the gathering send spent. Its `T` is `ANSWER_SECONDS`
+where the provider's is shorter (`allow_call_time`), in the routed attempt and in
+the client: this call reasons, and about a quarter of the measured ones ran past
+the 30 s default. A provider's own `LLM_PROVIDER_TIMEOUT_OVERRIDES` entry is kept
+as it is. At the defaults a hung provider's answer costs `2·50 + 2 = 102 s`, so
+its retry fits the 120 s turn only after a short gathering. When the ladder gives up,
 the turn answers 503 with an `x-error-code` and `Retry-After`, never a reply and
 never the provider's own 429. Nothing of the turn is committed, so the same
 message can be sent again, under the same `Idempotency-Key` or a new one.
