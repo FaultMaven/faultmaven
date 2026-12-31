@@ -24,6 +24,7 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 
+from faultmaven.api.case_lease import case_lease, take_case_lease
 from faultmaven.api.middleware.idempotency import declare_replay_case
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.exceptions import (
@@ -31,7 +32,6 @@ from faultmaven.exceptions import (
     CASE_VERSION_CONFLICT,
     DUPLICATE_REQUEST,
     AuthorizationError,
-    CaseBeingDeletedError,
     CaseNotDriverError,
     CommitOutcomeUnknown,
     ConflictError,
@@ -47,14 +47,13 @@ from faultmaven.infrastructure.concurrency.inflight import (
     CASE_DELETE_UNAVAILABLE,
     CASE_WORK_IN_PROGRESS,
     DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS,
-    CaseDeleteInProgress,
     CaseDeleteUnavailable,
     CaseWorkInProgress,
-    hold_case,
 )
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api import ErrorDetail, ErrorResponse, TitleResponse
 from faultmaven.models.api_models import (
+    CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     CASE_ARCHIVED_RESPONSE,
     CASE_MARKED_CODES,
     KEYED_CODES,
@@ -79,7 +78,6 @@ from faultmaven.modules.case.api.routes.dependencies import (
     _di_get_creator_service_channel,
     _di_get_session_service_dependency,
     _is_default_case_title,
-    case_marked_http,
     case_not_driver_http,
     case_not_found_http,
     check_case_service_available,
@@ -135,8 +133,9 @@ CASE_DELETE_OUTCOME_UNKNOWN = "CASE_DELETE_OUTCOME_UNKNOWN"
         409: {
             "description": (
                 f"`{CASE_WORK_IN_PROGRESS}`: a turn on the case, or work one "
-                "started, or a title generation on the case is still running, "
-                "or another delete of it is. Nothing was cleared; retry after "
+                "started, or a title generation or a write to its title, "
+                "description or reports is still running, or another delete or "
+                "the archiving of it is. Nothing was cleared; retry after "
                 f"`Retry-After` seconds. `{DUPLICATE_REQUEST}`: this session sent "
                 "the same request moments ago, and this one did nothing; the "
                 "first may already have gone through."
@@ -237,10 +236,11 @@ async def delete_case(
     Any other reader — the driver included — is refused with 403.
 
     While a turn on the case, or work one started (its upload links, evidence
-    indexing, a runbook draft), or a title generation on the case is still
-    running, on any server, the delete answers 409 `CASE_WORK_IN_PROGRESS`
-    with `Retry-After` and clears nothing. A turn or a title generation sent
-    while the delete runs is refused with 409 `CASE_DELETE_IN_PROGRESS`, and
+    indexing, a runbook draft), a title generation, a report being generated or
+    another write to its title, description or reports, or its archiving, is
+    still running, on any server, the delete answers 409 `CASE_WORK_IN_PROGRESS`
+    with `Retry-After` and clears nothing. Any of them but the archiving, sent
+    while the delete runs, is refused with 409 `CASE_DELETE_IN_PROGRESS`, and
     `GET /cases/{case_id}` reads `deleting: true` while the delete's tombstone
     stands: until it is removed or lapses, or the case is gone (404) (#2510).
     If whether work is in flight cannot be read (#2096), or the record that a
@@ -1008,12 +1008,14 @@ async def get_case_ui(
             "or `concurrent_update`); the turn route's `x-expected-version` and "
             "`x-actual-version` are not sent. ",
         ),
+        **CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     },
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_update_case")
 async def update_case(
     case_id: str,
+    raw_request: Request,
     request: CaseUpdateRequest,
     case_service: Optional[ICaseService] = Depends(_di_get_case_service_dependency),
     current_user: UserDTO = Depends(require_authentication),
@@ -1061,7 +1063,9 @@ async def update_case(
 
         # Raises its access verdict rather than answering False: the case
         # deleted, or its driver changed, while the update ran (#2806).
-        await case_service.update_case(case_id, updates, current_user.user_id)
+        # Under the case's lease it reads the driver and the marks again.
+        async with case_lease(raw_request, case):
+            await case_service.update_case(case_id, updates, current_user.user_id)
 
         # Return successful update response as expected by tests
         return {
@@ -1133,6 +1137,7 @@ async def update_case(
             *KEYED_CODES,
             lead="Conflict; this request wrote no title. ",
         ),
+        **CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -1170,6 +1175,8 @@ async def generate_case_title(
       generates and writes the title, as a turn does, so a delete of the case
       meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).
     - 409 ``CASE_ARCHIVED``: the case is archived; no title was written.
+    - 503 ``CASE_ARCHIVE_IN_PROGRESS`` + ``Retry-After``: the case is being
+      archived; no title was written (#3576).
     - 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a
       different request body; nothing was generated or written.
     - 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request
@@ -1182,7 +1189,7 @@ async def generate_case_title(
       a title (pre-LLM length gate, or LLM + fallback both fail).
       Clients SHOULD keep the existing title unchanged and may retry
       later.
-    - 503: the check that keeps sensitive data out of titles could not run
+    - 503, unlabelled: the check that keeps sensitive data out of titles could not run
       (a server-side dependency is unavailable), so no title was written.
       The detail is generic. Clients SHOULD keep the existing title and may
       retry later.
@@ -1262,13 +1269,7 @@ async def generate_case_title(
         # its row, which a delete erases. A delete refuses while this stands;
         # one already running refuses this call before the registry or the
         # conversation is read (#2580).
-        try:
-            case_hold = await hold_case(
-                getattr(request.app.state, "redis_client", None),
-                (case.enterprise_id, case.case_id),
-            )
-        except CaseDeleteInProgress:
-            raise case_marked_http(CaseBeingDeletedError()) from None
+        case_hold = await take_case_lease(request, case)
         try:
             generated_title, title_source, substance_length = (
                 await _generate_and_persist_title(

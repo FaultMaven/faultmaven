@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import threading
 
+import fakeredis
 import fakeredis.aioredis as fakeredis_aio
 import pytest
 
@@ -20,8 +21,10 @@ from faultmaven.core.preprocessing import vector_storage
 from faultmaven.core.preprocessing.models import UnifiedDataType
 from faultmaven.infrastructure.concurrency import inflight
 from faultmaven.infrastructure.concurrency.inflight import (
+    CaseArchiveInProgress,
     CaseDeleteGate,
     CaseDeleteInProgress,
+    CaseDeleteUnavailable,
     CaseWorkInProgress,
     Kind,
 )
@@ -379,6 +382,10 @@ async def test_a_task_spawned_in_a_turn_holds_the_lease_before_its_first_step():
     assert started.is_set()
 
 
+#: What a turn that meets the gate is refused with, by what took the gate.
+REFUSED = {"begin": CaseDeleteInProgress, "begin_archiving": CaseArchiveInProgress}
+
+
 class _Sequenced:
     """FakeRedis whose named commands run only in ``order``: T1 the turn's
     lease take, T2 its tombstone read, D1 the delete's tombstone write, D2 its
@@ -404,7 +411,7 @@ class _Sequenced:
             return {inflight.READ_LEASES: "D2", RELEASE_IF_HELD: "DR"}.get(script)
         if command == "set" and kwargs.get("nx"):
             return "D1"
-        return {"exists": "T2", "zrem": "TR"}.get(command)
+        return {"get": "T2", "zrem": "TR"}.get(command)
 
     def __getattr__(self, command):
         call = getattr(self._redis, command)
@@ -425,12 +432,12 @@ class _Sequenced:
         return _in_order
 
 
-async def _race(order):
+async def _race(order, begin="begin"):
     redis = _Sequenced(fakeredis_aio.FakeRedis(decode_responses=True), order)
     racing = asyncio.ensure_future(
         asyncio.gather(
             inflight.hold_case(redis, CASE),
-            CaseDeleteGate(redis).begin(CASE),
+            getattr(CaseDeleteGate(redis), begin)(CASE),
             return_exceptions=True,
         )
     )
@@ -439,7 +446,8 @@ async def _race(order):
         await asyncio.wait({racing})
         pytest.fail(f"the sides never ran in the order {order}")
     turn, delete = racing.result()
-    assert isinstance(turn, (inflight.CaseHold, CaseDeleteInProgress)), turn
+    refused = REFUSED[begin]
+    assert isinstance(turn, (inflight.CaseHold, refused)), turn
     assert isinstance(delete, (inflight.CaseTombstone, CaseWorkInProgress)), delete
     if isinstance(turn, inflight.CaseHold):
         await turn.release()
@@ -462,8 +470,9 @@ async def _race(order):
     ],
     ids="-".join,
 )
-async def test_a_turn_and_a_delete_never_both_pass(order):
-    turn_passed, delete_passed = await _race(order)
+@pytest.mark.parametrize("begin", REFUSED)
+async def test_a_turn_and_a_delete_or_archiving_never_both_pass(order, begin):
+    turn_passed, delete_passed = await _race(order, begin)
 
     assert not (turn_passed and delete_passed)
     if order[1] == "T2":
@@ -476,3 +485,55 @@ async def test_both_sides_can_refuse_and_that_is_safe():
     """The turn's lease lands, the delete's tombstone lands, each reads the
     other's: both refuse, nothing runs and nothing is cleared. A retry decides."""
     assert await _race(("T1", "D1", "T2", "D2", "TR", "DR")) == (False, False)
+
+
+@pytest.mark.parametrize("value", ["0f" * 16, "", "archive", "trim:0f0f"])
+async def test_a_gate_value_that_does_not_name_archiving_is_a_deletes(value):
+    """What an older release writes, and any value this one does not know."""
+    redis = fakeredis_aio.FakeRedis(decode_responses=True)
+    await redis.set(inflight.tombstone_key(CASE), value)
+
+    assert await CaseDeleteGate(redis).deleting(CASE) is True
+    with pytest.raises(CaseDeleteInProgress):
+        await inflight.hold_case(redis, CASE)
+    assert await _live(redis) == 0
+
+
+@pytest.mark.parametrize("begin", REFUSED)
+@pytest.mark.parametrize("other", REFUSED)
+async def test_whoever_holds_the_gate_refuses_the_other_and_lets_it_go(
+    begin, other, monkeypatch
+):
+    """The whole value is the token: the renewal and the release find it. A
+    delete's stays a bare token, which an older release reads as it always did."""
+    monkeypatch.setattr(inflight, "TOMBSTONE_RENEW_SECONDS", 0.01)
+    redis = fakeredis_aio.FakeRedis(decode_responses=True)
+    gate, key = CaseDeleteGate(redis), inflight.tombstone_key(CASE)
+
+    held = await getattr(gate, begin)(CASE)
+    stored = await redis.get(key)
+    assert stored.startswith("archive:") is (begin == "begin_archiving")
+    assert len(stored.removeprefix("archive:")) == 32
+    assert await gate.deleting(CASE) is (begin == "begin")
+    with pytest.raises(CaseWorkInProgress) as busy:
+        await getattr(gate, other)(CASE)
+    assert 1 <= busy.value.retry_after <= inflight.TOMBSTONE_TTL_SECONDS
+
+    await redis.pexpire(key, 5_000)
+
+    async def _renewed():
+        while await redis.pttl(key) <= 5_000:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(_renewed(), timeout=5)
+    await held.end(deleted=False)
+    assert not await redis.exists(key)
+    await (await getattr(gate, other)(CASE)).end(deleted=False)
+
+
+async def test_archiving_does_not_start_when_the_lease_store_is_down():
+    server = fakeredis.FakeServer()
+    server.connected = False
+    for redis in (None, fakeredis_aio.FakeRedis(server=server, decode_responses=True)):
+        with pytest.raises(CaseDeleteUnavailable):
+            await CaseDeleteGate(redis).begin_archiving(CASE)

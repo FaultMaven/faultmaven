@@ -224,26 +224,31 @@ A turn on the case holds the case's **in-flight lease** from before it writes
 anything until it has answered. So does every task a turn starts that outlives
 it: the turn's commit, its upload links, evidence vectorization and a runbook
 draft. So does a title generation (`POST /cases/{case_id}/title`) while it
-generates and writes the title (#2580). The lease is shared by every API
+generates and writes the title (#2580), and so do an edit of the title or
+description, a close, and generating, editing, deleting or linking a report
+(#3576). Generating a report can take minutes. The lease is shared by every API
 replica: a Redis sorted set, `case-inflight:{enterprise_id}:{case_id}`, of one
 member per process, renewed every 10 s and lapsing 30 s after its last
 renewal.
 
 | Answer | `x-error-code` | `Retry-After` | Meaning | Client action |
 |---|---|---|---|---|
-| Delete **409** | `CASE_WORK_IN_PROGRESS` | yes | A turn on the case, or work one started, or a title generation is still running, or another delete of the case is. Nothing was cleared. | Retry after `Retry-After`; the work may run longer, so the retry may be refused again. |
-| Any write to the case **409** | `CASE_DELETE_IN_PROGRESS` | no | A turn or a title call: a delete of the case is running. Any write: the case is marked as being deleted (below). No retry succeeds while the mark stands, and what the request had already saved goes with the case. | Reload the case. While it reads `deleting: true`, show it read-only and read it again (from 2 s, at most every 10 s, for at most 60 s) until it is gone (404) or `deleting` clears. |
+| Delete **409** | `CASE_WORK_IN_PROGRESS` | yes | A turn on the case, or work one started, or a title generation, a report being generated or another write above is still running, or another delete or the archiving of the case is. Nothing was cleared. | Retry after `Retry-After`; the work may run longer, so the retry may be refused again. |
+| Any write to the case **409** | `CASE_DELETE_IN_PROGRESS` | no | A turn, a title call or a write above: a delete of the case is running. Any write: the case is marked as being deleted (below). No retry succeeds while the mark stands, and what the request had already saved goes with the case. | Reload the case. While it reads `deleting: true`, show it read-only and read it again (from 2 s, at most every 10 s, for at most 60 s) until it is gone (404) or `deleting` clears. |
 | Delete **503** | `CASE_DELETE_UNAVAILABLE` | yes | Whether work is in flight could not be read, as Redis is unreachable; or the delete's `requested` record was not confirmed within 30 s. Nothing was cleared. | Retry after `Retry-After`. |
 
 How the two sides avoid a race: the delete first writes a tombstone,
 `case-deleting:{enterprise_id}:{case_id}`, and only then reads the lease; a
-turn or a title call first takes the lease, and only then reads the tombstone.
+turn, a title call or a write above first takes the lease, and only then reads
+the tombstone.
 Each writes before it reads, so they cannot both proceed. Both can refuse at once, which
 is safe: nothing runs and nothing is cleared, and a retry decides. The
 tombstone is renewed while the delete runs, and the delete removes it when it
 is refused or fails. Otherwise (a successful delete, or a removal that failed
 or never ran) it lapses 30 s after it was written or last renewed, and holds
-the case's turns and title calls off until then.
+the case's turns, title calls and writes above off until then. Archiving will
+take the same key, with a value that names it, and is not a delete:
+[Case Archiving](../architecture/data-and-storage/case-archiving.md).
 
 While the tombstone stands, `GET /cases/{case_id}` reads `deleting: true`
 for every reader of the case (#2510). Unless the case is marked (below), it reads
@@ -534,10 +539,11 @@ account id maps to nothing any more, so work from the person's request:
   until about 1,000 more writes to that collection. The pages that deleted text
   leaves free in the file are not cleared either.
 - **Redis unreachable (ruled 2026-11-04).** The delete fails closed with 503,
-  but a turn or a title call whose lease write or tombstone read fails runs
-  unguarded. It is logged once per process and counted on
+  but a turn, a title call or a write that holds the lease as they do, whose
+  lease write or tombstone read fails, runs unguarded. It is logged once per
+  process and counted on
   `case_unleased_turns_total{reason}` (`no_store`, `store_error`; title calls
-  included). A delete that passes meanwhile can race that work: a turn's
+  and those writes included). A delete that passes meanwhile can race that work: a turn's
   vectors or upload, or a title call's registry save, can land after the
   delete. A deployment that runs on
   the in-process stand-in for Redis cannot reach this.

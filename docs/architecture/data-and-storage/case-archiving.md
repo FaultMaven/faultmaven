@@ -12,9 +12,22 @@ Four operations make it up: the **mark**, the **archive**, the **trim** and the 
 the gate that a case delete uses, from its first check to its last write, so none of them runs
 beside another, a delete, or a turn, title call or runbook conversion in flight. A gate can lapse,
 so each also locks the case's row and checks again in the transaction that writes. A case whose gate
-cannot be had is left for the next run. While archiving holds the gate, the case does not read as
-being deleted, and a turn is not refused as if it were: the gate's record says which kind of work
-holds it.
+cannot be had is left for the next run.
+
+The gate's stored value says when archiving holds it. A value that does not say so is a delete's.
+While archiving holds the gate:
+
+- `GET /cases/{id}` does not say `deleting`.
+- A turn, a title call and the writes below answer 503 `CASE_ARCHIVE_IN_PROGRESS` with `Retry-After`.
+  Nothing ran and nothing was saved. The same request sent again goes on, or finds the case archived.
+- A delete answers 409 `CASE_WORK_IN_PROGRESS`, as it does for any work in flight.
+
+Most writes to a case raise its version, and the mark is refused if the version moved. These do not,
+so they hold the case's lease while they run, as a turn does, and archiving cannot start beside them:
+generating, editing, deleting and linking a report, a title or description typed by hand, and a
+close, for its report update. Each checks the mark again under the lease. A share and a resume hold
+no lease, because the archive holds nothing that they write. A request whose lease cannot be written
+or read, because Redis fails, runs without one.
 
 ## The mark
 

@@ -23,8 +23,9 @@ Design Reference: docs/architecture/document-generation-and-closure-design.md
 """
 
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import AsyncIterator, List, Optional
 
 from fastapi import (
     APIRouter,
@@ -38,6 +39,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 
+from faultmaven.api.case_lease import case_lease
 from faultmaven.api.exception_handlers import (
     is_quota_exhausted_service_error,
     quota_exhausted_http_exception,
@@ -64,6 +66,7 @@ from faultmaven.exceptions import (
 )
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api_models import (
+    CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     CASE_ARCHIVED_RESPONSE,
     CASE_MARKED_POST_RESPONSE,
     CASE_MARKED_RESPONSE,
@@ -254,9 +257,10 @@ def validate_enterprise_access(
         )
 
 
-#: The 403 every report write answers a reader of the case who does not drive
-#: it (ADR-020 D2, #2806).
+#: What every report write can answer: the 403 of a reader of the case who does
+#: not drive it (ADR-020 D2, #2806), and the 503 while the case is archived.
 _CASE_NOT_DRIVER_RESPONSE: dict = {
+    **CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     403: {
         "description": (
             f"`x-error-code: {CASE_NOT_DRIVER}`: the caller reads the case but "
@@ -269,7 +273,7 @@ _CASE_NOT_DRIVER_RESPONSE: dict = {
                 "schema": {"type": "string", "enum": [CASE_NOT_DRIVER]},
             }
         },
-    }
+    },
 }
 
 
@@ -367,6 +371,19 @@ async def authorize_case_access(
     return case
 
 
+@asynccontextmanager
+async def _report_write(
+    request: Request, case: Case, user: UserDTO, case_service: Optional[ICaseService]
+) -> AsyncIterator[Case]:
+    """Hold the authorized ``case``'s lease for a write to its reports, which
+    raises no version (#3576), and authorize again under it: the case can have
+    been marked or handed off meanwhile."""
+    async with case_lease(request, case):
+        yield await authorize_case_access(
+            case.case_id, user, case_service, "Case not found", driver_only=True
+        )
+
+
 # ============================================================
 # Report Endpoints
 # ============================================================
@@ -386,6 +403,7 @@ async def authorize_case_access(
 )
 @trace("api_generate_report")
 async def generate_report(
+    raw_request: Request,
     request: ReportGenerationRequest,
     case_id: str = Query(..., description="Case ID to generate reports for"),
     current_user: UserDTO = Depends(require_authentication),
@@ -451,9 +469,10 @@ async def generate_report(
             )
 
         # Generate reports
-        response = await generation_service.generate_reports(
-            case=case, report_types=request.report_types
-        )
+        async with _report_write(raw_request, case, current_user, case_service) as case:
+            response = await generation_service.generate_reports(
+                case=case, report_types=request.report_types
+            )
 
         logger.info(
             f"Reports generated successfully",
@@ -560,6 +579,7 @@ async def get_report(
 )
 @trace("api_update_report")
 async def update_report(
+    raw_request: Request,
     report_id: str = Path(..., description="Report UUID"),
     request: ReportUpdateRequest = Body(...),
     current_user: UserDTO = Depends(require_authentication),
@@ -604,7 +624,7 @@ async def update_report(
             raise HTTPException(status_code=404, detail=f"Report {report_id} not found")
 
         # Authorize against the parent case (its driver), then its organization
-        await authorize_case_access(
+        case = await authorize_case_access(
             existing_report.case_id,
             current_user,
             case_service,
@@ -643,7 +663,8 @@ async def update_report(
         )
 
         # Save updated report
-        updated_report = await case_repository.update_report(updated_report)
+        async with _report_write(raw_request, case, current_user, case_service):
+            updated_report = await case_repository.update_report(updated_report)
 
         logger.info(
             f"Report updated",
@@ -673,6 +694,7 @@ async def update_report(
 )
 @trace("api_delete_report")
 async def delete_report(
+    raw_request: Request,
     report_id: str = Path(..., description="Report UUID"),
     current_user: UserDTO = Depends(require_authentication),
     case_repository: Optional[ICaseRepository] = Depends(get_case_repository),
@@ -712,7 +734,7 @@ async def delete_report(
         # Authorize against the parent case (its driver), then its organization.
         # Ordered ahead of the runbook rule so the 403 below cannot tell an
         # unauthorized caller what type someone else's report is.
-        await authorize_case_access(
+        case = await authorize_case_access(
             report.case_id,
             current_user,
             case_service,
@@ -730,7 +752,8 @@ async def delete_report(
             )
 
         # Actually delete the report
-        deleted = await case_repository.delete_report(report_id)
+        async with _report_write(raw_request, case, current_user, case_service):
+            deleted = await case_repository.delete_report(report_id)
         if not deleted:
             raise HTTPException(status_code=500, detail="Failed to delete report")
 
@@ -977,7 +1000,7 @@ async def link_report_to_case_closure(
             raise HTTPException(status_code=404, detail=f"Report {report_id} not found")
 
         # Authorize against the parent case (its driver), then its organization
-        await authorize_case_access(
+        case = await authorize_case_access(
             report.case_id,
             current_user,
             case_service,
@@ -1001,9 +1024,10 @@ async def link_report_to_case_closure(
         report_ids = [r.report_id for r in current_reports]
 
         # Mark reports as linked by updating each one
-        for r in current_reports:
-            r.linked_to_closure = True
-            await case_repository.update_report(r)
+        async with _report_write(raw_request, case, current_user, case_service):
+            for r in current_reports:
+                r.linked_to_closure = True
+                await case_repository.update_report(r)
 
         linked_at = to_json_compatible(datetime.now(timezone.utc))
 

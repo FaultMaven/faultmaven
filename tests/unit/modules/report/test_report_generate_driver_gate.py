@@ -85,6 +85,7 @@ async def test_a_teammate_with_a_read_share_cannot_generate_reports():
 
     with pytest.raises(HTTPException) as exc:
         await generate_report(
+            raw_request=MagicMock(),
             request=ReportGenerationRequest(report_types=[ReportType.CLOSURE_SUMMARY]),
             case_id=CASE_ID,
             case_service=case_service,
@@ -103,6 +104,7 @@ async def test_the_owner_still_generates_reports():
     generation = _generation_service()
 
     response = await generate_report(
+        raw_request=MagicMock(),
         request=ReportGenerationRequest(report_types=[ReportType.CLOSURE_SUMMARY]),
         case_id=CASE_ID,
         case_service=_case_service(),
@@ -119,6 +121,7 @@ async def test_the_creator_cannot_generate_while_another_drives():
 
     with pytest.raises(HTTPException) as exc:
         await generate_report(
+            raw_request=MagicMock(),
             request=ReportGenerationRequest(report_types=[ReportType.CLOSURE_SUMMARY]),
             case_id=CASE_ID,
             case_service=_case_service(driver=DRIVER),
@@ -135,6 +138,7 @@ async def test_the_assigned_driver_generates_reports():
     generation = _generation_service()
 
     response = await generate_report(
+        raw_request=MagicMock(),
         request=ReportGenerationRequest(report_types=[ReportType.CLOSURE_SUMMARY]),
         case_id=CASE_ID,
         case_service=_case_service(driver=DRIVER),

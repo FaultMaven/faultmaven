@@ -20,6 +20,7 @@ from faultmaven.config.idempotency_key import (
     IDEMPOTENCY_REQUEST_IN_PROGRESS,
 )
 from faultmaven.exceptions import (
+    CASE_ARCHIVE_IN_PROGRESS,
     CASE_ARCHIVED,
     CASE_DELETE_IN_PROGRESS,
     CASE_TERMINAL,
@@ -476,6 +477,27 @@ CASE_ARCHIVED_RESPONSE = {
                 "description": "Which conflict.",
                 "schema": {"type": "string", "enum": [CASE_ARCHIVED]},
             }
+        },
+    }
+}
+
+#: What the 503 of a request that archiving holds off means to a client.
+CASE_ARCHIVE_IN_PROGRESS_MEANING = (
+    f"`{CASE_ARCHIVE_IN_PROGRESS}` (the case is being archived: nothing ran and "
+    "nothing was saved; send the same request again after `Retry-After` seconds)"
+)
+#: The ``responses`` 503 of a write that holds the case's lease.
+CASE_ARCHIVE_IN_PROGRESS_RESPONSE = {
+    503: {
+        "description": (
+            f"Told apart by `x-error-code`: {CASE_ARCHIVE_IN_PROGRESS_MEANING}. "
+            "Without one, a service the route depends on is not available."
+        ),
+        "headers": {
+            "x-error-code": {
+                "schema": {"type": "string", "enum": [CASE_ARCHIVE_IN_PROGRESS]}
+            },
+            "Retry-After": {"schema": {"type": "integer"}},
         },
     }
 }

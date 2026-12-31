@@ -19,18 +19,22 @@ are not refused (#2532).
 **Per case, across replicas.** A case's lease is the Redis sorted set
 ``case-inflight:{enterprise_id}:{case_id}``: holder tokens scored by expiry on
 the Redis clock (``TIME``). A process has ONE member per case, counted here.
-Every turn, and every ``POST /cases/{case_id}/title`` call, writes it
+Every turn, every ``POST /cases/{case_id}/title`` call and every write that
+changes the case's content without raising its version (#3576) writes it
 (:func:`hold_case`), joining or not, before it reads the tombstone (the
 in-turn auto-title rides its turn's hold); :func:`track` with ``case=`` counts
 a task synchronously, before its first step, so no window opens at a turn's
 release. The member goes with the
 last local holder. Renewals and releases are never tracked. A delete
 (:class:`CaseDeleteGate`) writes a tombstone and then reads the lease. Each
-side writes before it reads, so both cannot pass; both may refuse.
+side writes before it reads, so both cannot pass; both may refuse. Archiving
+takes the same gate (#3576), and only its value names its kind
+(``ARCHIVING``): a value that names none is a delete's.
 
-**Residual, ruled (2026-11-04):** a turn (or a title call) whose lease
-write or tombstone read fails runs unguarded (logged once, counted) while a delete fails closed (503);
-a delete that passes meanwhile can race it. Standalone's Redis is in-process.
+**Residual, ruled (2026-11-04):** a turn, a title call or a content write whose
+lease write or tombstone read fails runs unguarded (logged once, counted) while
+a delete fails closed (503); a delete that passes meanwhile can race it.
+Standalone's Redis is in-process.
 """
 
 import asyncio
@@ -63,6 +67,11 @@ LEASE_KEY_MARGIN_MS = 5_000
 #: one whose process died.
 TOMBSTONE_TTL_SECONDS = 30
 TOMBSTONE_RENEW_SECONDS = 10.0
+#: What the gate's value starts with while archiving holds it.
+ARCHIVING = "archive:"
+#: ``Retry-After`` of work refused while archiving holds the gate: the longest
+#: the gate stands after its last renewal.
+ARCHIVE_RETRY_AFTER_SECONDS = TOMBSTONE_TTL_SECONDS
 #: ``Retry-After`` of a delete refused because a store it needs first is unreachable.
 DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS = 10
 
@@ -294,12 +303,16 @@ def let_leases_lapse() -> None:
 
 
 class CaseDeleteInProgress(Exception):
-    """A delete of the case runs: the turn or title call refuses, and its lease
-    is gone."""
+    """A delete of the case runs: the work refuses, and its lease is gone."""
+
+
+class CaseArchiveInProgress(Exception):
+    """Archiving holds the case's gate: the work refuses, and its lease is gone."""
 
 
 class CaseWorkInProgress(Exception):
-    """Work on the case is in flight (or another delete runs): nothing cleared."""
+    """Work on the case is in flight, or a delete or archiving of it runs:
+    nothing cleared."""
 
     def __init__(self, retry_after: int) -> None:
         self.retry_after = retry_after
@@ -312,13 +325,13 @@ class CaseDeleteUnavailable(Exception):
 
 
 def _unguarded(reason: str, exc: Optional[BaseException]) -> None:
-    """A turn or a title call proceeds that a delete cannot see: logged
-    once per reason, counted."""
+    """A turn, a title call or a content write proceeds that a delete cannot
+    see: logged once per reason, counted."""
     if reason not in _REPORTED:
         _REPORTED.add(reason)
         logger.warning(
-            "Case in-flight lease unavailable (%s%s): turns and title calls "
-            "run without one, so a delete may race them (#2096)",
+            "Case in-flight lease unavailable (%s%s): turns, title calls and "
+            "content writes run without one, so a delete may race them (#2096)",
             reason,
             f": {exception_class_chain(exc)}" if exc is not None else "",
         )
@@ -449,8 +462,8 @@ def _release_soon(lease: _CaseLease) -> None:
 
 
 class CaseHold:
-    """A turn's or a title call's hold on its case's lease. ``release`` it
-    once, in a ``finally``."""
+    """A request's hold on its case's lease. ``release`` it once, in a
+    ``finally``."""
 
     def __init__(self, lease: _CaseLease) -> None:
         self._lease: Optional[_CaseLease] = lease
@@ -464,33 +477,45 @@ class CaseHold:
 
 
 async def hold_case(redis: Any, case: CaseKey) -> CaseHold:
-    """Write ``case``'s lease member for a turn or a title call, then read
-    its tombstone.
+    """Write ``case``'s lease member for a turn, a title call or a content
+    write, then read its tombstone. A request asks through ``api/case_lease.py``.
 
-    Raises :class:`CaseDeleteInProgress`, having let the lease go, while a
-    delete of the case runs. If either command fails the work proceeds
-    unguarded (the module docstring's residual).
+    Raises :class:`CaseDeleteInProgress` or :class:`CaseArchiveInProgress`,
+    having let the lease go, while a delete or archiving of the case runs. If
+    either command fails the work proceeds unguarded (the module docstring's
+    residual). A second hold in one process is counted with the first and never
+    waits for it, but it reads the tombstone again and can be refused: work that
+    runs inside a holder takes none of its own.
     """
     lease = _join(case, redis)
     hold = CaseHold(lease)
     try:
         landed = await lease.write()
-        deleting = await redis.exists(tombstone_key(case)) if redis else False
+        gate = await redis.get(tombstone_key(case)) if redis else None
     except Exception as exc:  # noqa: BLE001 - the work runs unguarded (ruled)
-        landed, deleting, lease.error = False, False, exc
+        landed, gate, lease.error = False, None, exc
     except BaseException:
         await hold.release()
         raise
-    if deleting:
+    if gate is not None:
         await hold.release()
-        raise CaseDeleteInProgress()
+        if _is_delete(gate):
+            raise CaseDeleteInProgress()
+        raise CaseArchiveInProgress()
     if not landed:
         _unguarded("no_store" if redis is None else "store_error", lease.error)
     return hold
 
 
+def _is_delete(gate: str) -> bool:
+    """Whether a gate's stored value is a delete's, as every one is that does
+    not say it is archiving's."""
+    return not gate.startswith(ARCHIVING)
+
+
 class CaseDeleteGate:
-    """Where a case delete writes its tombstone and reads the case's lease."""
+    """Where a case delete, or archiving, writes its tombstone and reads the
+    case's lease."""
 
     def __init__(self, redis: Any) -> None:
         self._redis = redis
@@ -499,22 +524,33 @@ class CaseDeleteGate:
         """Write the tombstone, then read the lease; the tombstone, held.
 
         Raises :class:`CaseWorkInProgress` while a lease stands or another
-        delete holds the tombstone, and :class:`CaseDeleteUnavailable` with no
-        store or one that fails. Either way the delete clears nothing, and no
-        tombstone of this delete is left.
+        delete, or archiving, holds the tombstone, and
+        :class:`CaseDeleteUnavailable` with no store or one that fails. Either
+        way the delete clears nothing, and no tombstone of this delete is left.
         """
+        return await self._take(case, secrets.token_hex(16))
+
+    async def begin_archiving(self, case: CaseKey) -> "CaseTombstone":
+        """``begin`` for archiving, which raises as it does. What meets the gate
+        is then told of archiving, and ``deleting`` stays ``False``. ``end`` it
+        with ``deleted=False``. Nothing calls this yet: the archiving job will
+        (#3576)."""
+        return await self._take(case, ARCHIVING + secrets.token_hex(16))
+
+    async def _take(self, case: CaseKey, token: str) -> "CaseTombstone":
+        """Take the gate under ``token``, the whole stored value: the renewal
+        and the release compare all of it."""
         redis, name = self._redis, tombstone_key(case)
         if redis is None:
             raise CaseDeleteUnavailable()
-        token = secrets.token_hex(16)
         try:
             written = await redis.set(name, token, nx=True, ex=TOMBSTONE_TTL_SECONDS)
             left_ms = None if written else await redis.pttl(name)
         except Exception as exc:
             raise CaseDeleteUnavailable() from exc
-        if not written:  # another delete runs
+        if not written:  # another delete, or archiving, runs
             raise CaseWorkInProgress(_seconds(left_ms))
-        claim = OwnedClaim(redis, name, token, purpose=f"case deletes ({name})")
+        claim = OwnedClaim(redis, name, token, purpose=f"case gates ({name})")
         claim._keep(renew_every(TOMBSTONE_RENEW_SECONDS), TOMBSTONE_TTL_SECONDS * 1000)
         tombstone = CaseTombstone(claim)
         try:
@@ -530,9 +566,9 @@ class CaseDeleteGate:
         return tombstone
 
     async def work_in_flight(self, case: CaseKey) -> bool:
-        """Whether a lease on ``case`` stands: a turn, a task one spawned, or a
-        title call holds it on some replica (read as ``begin`` reads it, writing no
-        tombstone). ``False`` with no store, where no lease is ever written.
+        """Whether a lease on ``case`` stands: a turn, a task one spawned, a title
+        call or a content write holds it on some replica (read as ``begin`` reads it,
+        writing no tombstone). ``False`` with no store, where no lease is ever written.
         A read that fails raises: a caller that writes the case refuses on it.
         Read by ``fm-backfill-case-outcome`` before it writes a case (#2636).
         """
@@ -542,7 +578,8 @@ class CaseDeleteGate:
         return bool(live)
 
     async def deleting(self, case: CaseKey) -> bool:
-        """Whether a delete of ``case`` runs: its tombstone stands (#2510).
+        """Whether a delete of ``case`` runs: its tombstone stands (#2510), and
+        is not archiving's (#3576).
 
         Best-effort: ``False`` with no store or a read that fails (logged once
         per reason), as for a tombstone that lapsed under a stalled delete, so
@@ -552,7 +589,8 @@ class CaseDeleteGate:
         if self._redis is None:
             return _tombstone_unread("no_store", None)
         try:
-            return bool(await self._redis.exists(tombstone_key(case)))
+            gate = await self._redis.get(tombstone_key(case))
+            return gate is not None and _is_delete(gate)
         except Exception as exc:  # noqa: BLE001 - the read is best-effort
             return _tombstone_unread("store_error", exc)
 
@@ -575,7 +613,7 @@ def _seconds(ms: Any) -> int:
 
 
 class CaseTombstone:
-    """A delete's tombstone, held while it runs."""
+    """A delete's or archiving's tombstone, held while it runs."""
 
     def __init__(self, claim: OwnedClaim) -> None:
         self._claim = claim

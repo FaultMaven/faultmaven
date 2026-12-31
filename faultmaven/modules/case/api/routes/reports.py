@@ -12,6 +12,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
+from faultmaven.api.case_lease import case_lease
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.api.v1.dependencies import get_case_repository
 from faultmaven.config.tenant_context import get_current_enterprise_id
@@ -23,6 +24,7 @@ from faultmaven.exceptions import (
 from faultmaven.infrastructure.knowledge.runbook_kb import RESULTS_UNREADABLE_CODE
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api_models import (
+    CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     CASE_ARCHIVED_RESPONSE,
     CASE_MARKED_CODES,
     CASE_MARKED_POST_RESPONSE,
@@ -250,6 +252,7 @@ async def get_report_recommendations(
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
         **CASE_MARKED_POST_RESPONSE,
+        **CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -296,7 +299,12 @@ async def generate_case_reports(
                 detail="Report generation service not available",
             )
 
-        response = await report_service.generate_reports(case, request.report_types)
+        # Read again under the lease: it can have been marked meanwhile (#3576).
+        async with case_lease(fastapi_request, case):
+            case = await resolve_case(
+                case_service, case_id, current_user.user_id, driver_only=True
+            )
+            response = await report_service.generate_reports(case, request.report_types)
         return response.model_dump()
 
     except HTTPException:
@@ -525,12 +533,14 @@ async def download_case_report(
             *CASE_MARKED_CODES,
             *KEYED_CODES,
         ),
+        **CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     },
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_close_case")
 async def close_case(
     case_id: str,
+    request: Request,
     request_body: Optional[Dict[str, Any]] = Body(default=None),
     case_service: Optional[ICaseService] = Depends(_di_get_case_service_dependency),
     case_repository: Optional[CaseRepository] = Depends(get_case_repository),
@@ -554,11 +564,26 @@ async def close_case(
     Returns:
         CaseClosureResponse with list of archived reports
     """
+    case_service = check_case_service_available(case_service)
+    user_id = current_user.user_id
+
+    # The lease is held from before the close to its report update, which raises
+    # no version (#3576): refused, the request has changed nothing.
+    case = await case_service.require_case(case_id, user_id, driver_only=True)
+    async with case_lease(request, case):
+        return await _close_and_link(case_id, user_id, case_service, case_repository)
+
+
+async def _close_and_link(
+    case_id: str,
+    user_id: str,
+    case_service: ICaseService,
+    case_repository: Optional[CaseRepository],
+) -> Dict[str, Any]:
+    """``close_case`` under the lease its caller holds."""
     from faultmaven.modules.case.contracts import CaseClosureResponse
 
-    case_service = check_case_service_available(case_service)
-
-    closed_case = await case_service.close_case(case_id, current_user.user_id)
+    closed_case = await case_service.close_case(case_id, user_id)
 
     # Get current reports for closure (TD-001: via CaseRepository)
     archived_reports = []
