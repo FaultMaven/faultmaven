@@ -691,8 +691,10 @@ match wins:
   message (`offer_set_aside_line`, #3651): the message did not accept the offer,
   the case is still open, never say it was accepted, and, when the message also
   reads as agreement, that the user can ask for the same action in their next
-  message and will be asked to confirm. It names no button or phrase: nothing is
-  open under that reply to accept (#3669). The offer returns on a later
+  message. It names no button or phrase, since that offer is gone (#3669), and
+  while a standing decline binds the offer the model would propose
+  (`offers.can_be_asked_for`) it does not name asking either: the proposal would
+  be refused. The offer returns on a later
   turn while it is still earned (fm#1122). The model's own proposal on that
   turn is not held back yet (#2471).
 
