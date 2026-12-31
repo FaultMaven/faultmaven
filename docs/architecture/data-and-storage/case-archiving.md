@@ -111,8 +111,9 @@ backup can be restored.
 **If the content differs,** the transaction changes nothing. The job writes a new archive from the
 live case and the 60 days start again. Any such case raises an alert. The replaced archive and its
 row stay, and go only with the case or an undo, so that a damaged live case can still be compared
-with it and repaired. A new column does not count as a difference. A listed column that no longer
-exists does, and so does a migration that rewrites content.
+with it and repaired. A new column that is not listed does not count as a difference. A listed table
+that does not exist does, and so do a listed column that the snapshot does not show and a migration
+that rewrites content.
 
 **What stays:** the case's row with its title, state, how it ended, creator, driver and enterprise,
 and a fixed text as its description; the case's shares, so that links still lead to the record; the

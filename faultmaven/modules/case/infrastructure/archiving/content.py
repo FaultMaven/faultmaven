@@ -48,7 +48,9 @@ class ArchiveContentError(Exception):
 @dataclass(frozen=True)
 class CaseContent:
     """The canonical bytes and their SHA-256, or no bytes and what is ``missing``:
-    each listed table and ``table.column`` that does not exist."""
+    each listed table that does not exist now, and as ``table.column`` each listed
+    column that the snapshot does not show in a table that does. A column added
+    after the snapshot was taken is one of those, though it exists now."""
 
     data: bytes = field(default=b"", repr=False)
     sha256: str = ""

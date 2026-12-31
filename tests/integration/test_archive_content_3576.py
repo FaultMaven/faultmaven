@@ -303,7 +303,7 @@ async def test_a_value_with_no_form_fails_and_is_not_named(stored):
 
 
 @both
-async def test_only_a_listed_table_or_column_that_is_gone_is_a_difference(stored):
+async def test_a_listed_table_or_column_that_is_not_there_is_missing(stored):
     await stored.add("cases", **CASE)
     built = await stored.build()
     await stored.run("ALTER TABLE cases ADD COLUMN later text DEFAULT 'x'")
