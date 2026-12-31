@@ -24,7 +24,10 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 
-from faultmaven.api.exception_handlers import DATABASE_UNAVAILABLE
+from faultmaven.api.exception_handlers import (
+    DATABASE_UNAVAILABLE,
+    REVOCATION_STATE_UNKNOWN,
+)
 from faultmaven.api.middleware.idempotency import declare_replay_case
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.exceptions import (
@@ -915,11 +918,12 @@ async def get_case(
         )
 
 
-def _told_apart(meanings: Dict[str, str], **headers: Any) -> dict:
+def _told_apart(meanings: Dict[str, str], more: str = "", **headers: Any) -> dict:
     """A published answer whose ``x-error-code`` is one of ``meanings``."""
     schema = {"type": "string", "enum": [*meanings]}
+    told = "; ".join(f"`{code}`: {meaning}" for code, meaning in meanings.items())
     return {
-        "description": "; ".join(f"`{c}`: {m}" for c, m in meanings.items()) + ".",
+        "description": f"{told}.{more}",
         "headers": {"x-error-code": {"schema": schema}, **headers},
     }
 
@@ -940,9 +944,19 @@ def _told_apart(meanings: Dict[str, str], **headers: Any) -> dict:
             {
                 CASE_RECORD_UNAVAILABLE: "the record is missing or damaged, or its "
                 "storage failed, which says nothing about what the case held",
-                DATABASE_UNAVAILABLE: "the database did not answer",
+                DATABASE_UNAVAILABLE: "the database could not be reached or did "
+                "not answer in time",
+                REVOCATION_STATE_UNKNOWN: "the authentication every route requires "
+                "could not read the token revocation store",
             },
-            **{"Retry-After": {"schema": {"type": "integer"}}},
+            " A 503 with no `x-error-code` is an unlabelled one: a service the "
+            "route depends on is not available.",
+            **{
+                "Retry-After": {
+                    "description": "Seconds; never with an unlabelled 503.",
+                    "schema": {"type": "integer"},
+                }
+            },
         ),
     },
     dependencies=[Depends(require_authentication)],

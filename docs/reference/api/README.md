@@ -2172,7 +2172,7 @@ The text is given only when it is exactly what was archived.
 - `200` — Successful Response ([`CaseRecord`](#caserecord))
 - `404` — `CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart; `CASE_RECORD_NOT_FOUND`: the caller can read the case, and it is not archived.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
-- `503` — `CASE_RECORD_UNAVAILABLE`: the record is missing or damaged, or its storage failed, which says nothing about what the case held; `DATABASE_UNAVAILABLE`: the database did not answer.
+- `503` — `CASE_RECORD_UNAVAILABLE`: the record is missing or damaged, or its storage failed, which says nothing about what the case held; `DATABASE_UNAVAILABLE`: the database could not be reached or did not answer in time; `REVOCATION_STATE_UNKNOWN`: the authentication every route requires could not read the token revocation store. A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
 
 ---
 

@@ -259,7 +259,7 @@ async def test_a_case_that_is_not_archived_has_no_record(record, errors):
 
 @pytest.mark.parametrize("failure", [DatabaseTimeout, DatabaseUnavailable])
 @pytest.mark.parametrize("look", [1, 2])
-async def test_a_failure_of_the_database_is_the_databases_503(
+async def test_a_database_that_cannot_be_reached_or_is_late_is_its_own_503(
     record, errors, monkeypatch, failure, look
 ):
     """At the first look at the row, and at the second, after a read error."""
@@ -372,28 +372,12 @@ async def test_a_record_that_cannot_be_read_is_an_error_and_logged_once(
         assert never not in told
 
 
+#: Each other form is in test_archive_objects_3576.
 _UNUSABLE = {
     "not JSON": lambda m: b"{",
-    "not UTF-8": lambda m: b"\xff\xfe\xff",
-    "a list": lambda m: b"[]",
-    "too deep": lambda m: b"[" * 100_000,
-    "another format": lambda m: m | {"format": 2},
-    "no ids": lambda m: {"format": 1},
-    "another case": lambda m: m | {"case_id": "case_other"},
-    "no objects": lambda m: m | {"objects": {}},
-    "objects a list": lambda m: m | {"objects": []},
-    "no size": lambda m: _entry(m, size=None),
-    "a size in words": lambda m: _entry(m, size="ten"),
-    "no hash": lambda m: _entry(m, sha256=None),
-    "another case's key": lambda m: _entry(m, key="ent_other/case_other/a.log"),
-    "the content's key": lambda m: _entry(m, **m["objects"][CONTENT]),
+    "another format": lambda m: json.dumps(m | {"format": 2}).encode(),
+    "no objects": lambda m: json.dumps(m | {"objects": {}}).encode(),
 }
-
-
-def _entry(manifest, **changes):
-    entry = manifest["objects"][TEXT] | changes
-    entry = {k: v for k, v in entry.items() if v is not None}
-    return manifest | {"objects": manifest["objects"] | {TEXT: entry}}
 
 
 async def test_a_manifest_with_the_right_hash_can_be_of_no_use(record, errors):
@@ -403,7 +387,6 @@ async def test_a_manifest_with_the_right_hash_can_be_of_no_use(record, errors):
     archives = _TABLES["case_archives"]
     for name, change in _UNUSABLE.items():
         data = change(manifest)
-        data = data if isinstance(data, bytes) else json.dumps(data).encode()
         record.path(written, MANIFEST).write_bytes(data)
         digest = archiving._measured(data)["sha256"]
         await record.kept.world.run(update(archives).values(manifest_hash=digest))

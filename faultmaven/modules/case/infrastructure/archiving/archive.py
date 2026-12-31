@@ -41,7 +41,8 @@ MANIFEST, CONTENT, TEXT = "manifest.json", "content.json", "case.txt"
 #: Room for more than ten thousand uploads.
 MANIFEST_LIMIT_BYTES = 8 * 1024 * 1024
 
-#: The largest text a record is served with: a request holds all of it in memory.
+#: Of the stored text. No archive with a larger one is written, and none is read
+#: for a record: a request holds all of it in memory.
 TEXT_LIMIT_BYTES = 32 * 1024 * 1024
 
 #: How long the writer waits for its table locks, all of them together. It holds
@@ -52,6 +53,14 @@ _LOCK_WAIT_MS = 800
 
 #: What is wrong with an object that a manifest names.
 MISSING, DIFFERS = "missing", "differs"
+
+#: What a reader uses of the manifest's entries, an upload's by its status.
+_OBJECT = {"key": str, "size": int, "sha256": str}
+_UPLOAD = {
+    "stored": {"file_id": str, **_OBJECT},
+    "missing": {"file_id": str, "key": str},
+    "no_key": {"file_id": str, "key": type(None)},
+}
 
 
 class ArchiveReadError(Exception):
@@ -138,6 +147,8 @@ async def write_archive(
     uploads = [await _upload(storage, case, row) for row in rows]
 
     page = readable_text(content.data).encode()
+    if len(page) > TEXT_LIMIT_BYTES:
+        raise ArchiveContentError("the text is over its size limit")
     files = {
         CONTENT: (content.data, "application/json"),
         TEXT: (page, "text/plain; charset=utf-8"),
@@ -212,7 +223,7 @@ async def read_archive(storage: ArchiveStorage, archive: Archive) -> tuple[bytes
         read[name], wrong = await _fetch(storage, archive, manifest["objects"][name])
         if wrong:
             raise ArchiveReadError(archive.archive_id, f"{name} {wrong}")
-    return read[CONTENT], read[TEXT].decode()
+    return read[CONTENT], _decoded(archive, read[TEXT])
 
 
 async def archive_that_counts(
@@ -247,8 +258,7 @@ async def read_text(storage: ArchiveStorage | None, archive: Archive) -> str:
 
     Raises:
         ArchiveReadError: storage failed, the manifest is not one this program can
-            use, whatever its hash says, or the text is missing, differs or is
-            too large.
+            use, or the text is missing, differs or is too large.
     """
     try:
         if storage is None:
@@ -262,12 +272,16 @@ async def read_text(storage: ArchiveStorage | None, archive: Archive) -> str:
             data, wrong = await _fetch(storage, archive, entry)
         if wrong:
             raise ArchiveReadError(archive.archive_id, f"{name} {wrong}")
-        return data.decode()
+        return _decoded(archive, data)
     except ServiceError as error:
         raise ArchiveReadError(archive.archive_id, "storage failed") from error
-    except (LookupError, TypeError, ValueError, AttributeError, RecursionError):
-        # ``from None``: the cause can hold a text of the case.
-        raise ArchiveReadError(archive.archive_id, "of no known form") from None
+
+
+def _decoded(archive: Archive, text: bytes) -> str:
+    try:
+        return text.decode()
+    except UnicodeDecodeError:  # it holds the text
+        raise ArchiveReadError(archive.archive_id, f"{TEXT} is not UTF-8") from None
 
 
 @asynccontextmanager
@@ -333,19 +347,27 @@ def _measured(data: bytes) -> dict[str, Any]:
 
 async def _manifest(storage: ArchiveStorage, archive: Archive) -> tuple[dict, str]:
     """The manifest, or what is wrong with it. Its size and then its hash are
-    compared before anything in it is used, and then its format and its keys."""
+    compared before anything in it is used, and then its format, its form and its
+    keys: what a reader uses of it is there and of its kind."""
     case = (archive.enterprise_id, archive.case_id)
     key = storage.archive_key(*case, archive.archive_id, MANIFEST)
     expected = {"key": key, "sha256": archive.manifest_hash}
     data, wrong = await _fetch(storage, archive, expected)
     if wrong:
         return {}, wrong
-    manifest = json.loads(data)
-    if manifest.get("format") != ARCHIVE_FORMAT:
-        raise ArchiveReadError(archive.archive_id, "an unknown format")
+    try:
+        manifest = json.loads(data)
+        known = manifest.get("format") == ARCHIVE_FORMAT
+        formed = known and _is_formed(manifest["objects"], manifest["uploads"])
+    except (LookupError, TypeError, ValueError, AttributeError, RecursionError):
+        # ``from None``: it can hold a text of the case.
+        raise ArchiveReadError(archive.archive_id, "of no known form") from None
+    if not formed:
+        why = "of no known form" if known else "an unknown format"
+        raise ArchiveReadError(archive.archive_id, why)
     ids = ("archive_id", "enterprise_id", "case_id")
     if not (
-        all(manifest[name] == getattr(archive, name) for name in ids)
+        all(manifest.get(name) == getattr(archive, name) for name in ids)
         and all(
             entry["key"] == storage.archive_key(*case, archive.archive_id, name)
             for name, entry in manifest["objects"].items()
@@ -353,11 +375,23 @@ async def _manifest(storage: ArchiveStorage, archive: Archive) -> tuple[dict, st
         and all(
             storage.is_case_key(*case, entry["key"], upload=True)
             for entry in manifest["uploads"]
-            if entry["key"]
+            if entry["key"] is not None
         )
     ):
         raise ArchiveReadError(archive.archive_id, "not of this case")
     return manifest, ""
+
+
+def _is_formed(objects: dict, uploads: list) -> bool:
+    entries = [(entry, _OBJECT) for entry in objects.values()]
+    entries += [(entry, _UPLOAD[entry["status"]]) for entry in uploads]
+    return (
+        objects.keys() == {CONTENT, TEXT}
+        and type(uploads) is list
+        and all(
+            type(e[name]) is kind for e, form in entries for name, kind in form.items()
+        )
+    )
 
 
 async def _fetch(

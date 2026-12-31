@@ -105,8 +105,8 @@ time just before the snapshot, the layout number of the readable text, and:
 
 The manifest's own hash is not in storage: it goes into the archive's database row. A check starts
 from that hash. It reads each object by its key, compares the size first, and downloads the object
-only when the size is right. A manifest that is too large, has another hash or an unknown format, or
-names a key outside the case is not used.
+only when the size is right. A manifest that is too large, has another hash, an unknown format or
+another form, or names a key outside the case is not used.
 
 ### The readable text
 
@@ -117,7 +117,8 @@ whether it is the current one or was replaced. It says "User", "Assistant" or "S
 spoke, not which account. Only the archive's headings and labels start a line. Every line of text
 from the case is indented by four spaces, whatever kind of line break came before it, so that it
 cannot pass for a heading or a speaker. A stored text is never made again: a new layout is for new
-archives only.
+archives only. A case whose text would be over 32 MiB is not archived, because its record could not
+be read.
 
 ### What an archive does not protect against
 
@@ -152,14 +153,17 @@ at every read, as for `GET /cases/{id}`, before the archive's row or storage is 
 One function finds the archive that counts: the newest by `written_at`, then by `archive_id`. The
 storage keys are built from the case's own enterprise and id, and a row that names another enterprise
 is refused. Only the manifest and the text are read, each checked against its hash before anything is
-answered. A text over 32 MiB is refused without being loaded.
+answered. A text over 32 MiB is refused without being loaded; no such archive is written.
 
 | What is found | Answer |
 |---|---|
 | The caller may not read the case | 404 `CASE_NOT_FOUND` |
 | The case is not archived | 404 `CASE_RECORD_NOT_FOUND` |
 | The case is archived, and its archive is missing or cannot be read, or its storage fails | 503 `CASE_RECORD_UNAVAILABLE`, `Retry-After` |
-| The database does not answer | 503 `DATABASE_UNAVAILABLE` |
+| The database could not be reached, or did not answer in time | 503 `DATABASE_UNAVAILABLE`, `Retry-After` |
+
+Any other failure of the database is a 500, as on every route: a connection lost in the middle of a
+query is one.
 
 A missing or changed record is therefore an error, never an empty record. A delete, an undo or a
 repair can take the archive away during a read, so on an error the case and the newest row are read
