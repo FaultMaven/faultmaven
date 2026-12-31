@@ -103,6 +103,64 @@ compaction are unaware of each other.
    exceeding the model's hard limit *or* by starvation below a minimum-viable
    floor (§7).
 
+### 2.1 Composition rules
+
+What a prompt rule may assume about a section that can be cut. The sections that
+can be cut are the variable ones: evidence, conversation, narrative journal,
+runbooks, tool results and entity highlights (§5). The rest are reserved (§6).
+Each rule is stated here only; other documents point here.
+
+1. **A fact a prompt rule depends on must not have a section that can be cut as
+   its only home.** *Partly built:* for journal entries
+   ([Investigation Journal](./investigation-journal.md), "Durable facts are
+   typed"). The prompt rules that break it are in the audit below.
+2. **Every file the user sent has at least a stub in the evidence section, on
+   every step:** its turn, its id and whether it is shown. The stub uses the
+   section's own shortening, with room set aside as the omission marker's is.
+   Past a bound the oldest are grouped, never dropped. *Partly built:* for this
+   turn's files (INV-1). An earlier file that does not fit is counted in the
+   omission marker and not named, with or without tools
+   ([Evidence Context Assembly §2.3](./evidence-context-assembly.md)).
+3. **A file named but not shown is never called missing.** This extends the
+   `UNSEEN TEXT` rule, in one place. With tools the model fetches it. Without,
+   the reply says it was received, and may ask for the part it needs. *Partly
+   built:* `unseen_text_rule` covers an item that carries a cut marker. It does
+   not cover a file that is only counted, or an evidence row rendered as its
+   summary alone, which carries no marker.
+4. **The 0.6 evidence cap's reason (§5.1) covers steps that have the tools it
+   pushes toward.** *Design, not built:* `_evidence_bounds` applies the cap
+   whatever tools the step is given.
+
+**Audit of the prompt rules that read a section that can be cut** (at
+`370d33a82`). A rule **fails** when it treats absence from such a section as a
+fact about the user or the case.
+
+| Prompt rule | Reads | Verdict |
+|---|---|---|
+| "Already provided": "If no match exists, do not agree" (`INVESTIGATION_BASE`) | evidence | **Fails** |
+| "Prior files remain in `<evidence_collected>`" (`prior_files_note`) | evidence | **Fails:** untrue when one is left out |
+| Next data point: "If it is in `<evidence_collected>`, use it", "Otherwise ask the user for it" (`evidence_grounding_block`) and "Ask the user for it" (`next_data_point_fetch`), both without search tools | evidence | **Fails** |
+| Missing data: "If evidence is missing" (`_EVIDENCE_EXAMPLES`), "data not available from any source" (`_GROUNDING_FORBIDDEN_REST`), "When no evidence is available or relevant" (`_DIAGNOSTIC_REASONING_BLOCK`) | evidence | **Fails** |
+| The omission marker: "ask for what you need" (`_omitted_marker`, without `search_file`) | evidence | **Fails:** it names no earlier file |
+| "No evidence: What data can you share?" and "Do NOT ask the user to re-upload data that is already in `<evidence_collected>`" (`INQUIRY_TEMPLATE`) | evidence | **Fails:** silent on a file left out |
+| Symptom signatures: "look in `<evidence_collected>` … (or ask the user for them)" (`_symptom_signature_step`, without `search_file`) | evidence | **Fails** |
+| Changes: "look in `<evidence_collected>` for changes" (`_timeline_anchor`, without `search_file`), then "When no change on the failing path turns up — ask specifically" (`rca_diagnosis_block`) | evidence | **Fails** |
+| "When nothing on record excludes a competitor, leave it open and ask for the check" (`_EXCLUSION_GROUNDS_BLOCK`) | evidence | **Fails:** the row that excludes it may be one left out |
+| `UNSEEN TEXT` (`unseen_text_rule`) | evidence | Holds, too narrow: rule 3 |
+| "User implies new data … ask for the file" (`INVESTIGATION_BASE`); "they submitted no data showing it this turn" (`_CHAT_DATA_BLOCK`) | this turn's files | Holds: they come first, and one left out for room is counted as this turn's |
+| `<search_map>` "FIRST" (`evidence_grounding_block`) | evidence, inside an item | Holds: nothing is concluded from an absent map |
+| "do not repeat the request"; "Do not … repeat the ruled-out step" (`INVESTIGATION_BASE`) | conversation | **Fails after a cut,** unless a standing fact records it |
+| Ask once: "at most once in total per outside operator", "ask once what access they have" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "ask once how it was issued or set" (`_ROOT_CAUSE_TEST_BLOCK`) | conversation | **Fails after a cut,** unless a need or a standing fact records it |
+| "for an offer awaiting an answer read the conversation, `<standing_facts>`, the journal and the milestones" (`_URGENCY_RECOGNITION_BLOCK`) | conversation, journal | **Fails after a cut,** when `<pending_action>` shows another action and no standing fact records the offer |
+| A dismissed problem: "do not re-propose it" (`INQUIRY_TEMPLATE`) | conversation | **Fails after a cut:** `<inquiry_state>` records no dismissal |
+| "If you proposed a diagnostic command or query in a prior turn" (`INVESTIGATION_BASE`) | conversation | Holds: it acts only on a proposal it can see |
+| The once-per-case change question (`rca_diagnosis_block`) | conversation, standing facts | Holds: a cut marker is never grounds to ask |
+| How often a need was asked (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`) | evidence needs | Holds: reserved, and it says not to use the conversation |
+| "do not re-discover what is recorded" (`INVESTIGATION_BASE`) | journal | Holds: audited in [Investigation Journal](./investigation-journal.md) |
+| No relevant runbook: "proceed silently" (`_kb_none`), "proceed without mentioning the knowledge base" (`INQUIRY_TEMPLATE`) | runbooks | Holds: nothing is claimed from the absence |
+
+What the rules leave open is in §15.
+
 ---
 
 ## 3. Inputs: the resolved budget
@@ -243,7 +301,8 @@ routinely starved (§15.1).
 > scarce resource budgeted to force the agent onto RAG tools (`search_file`/KB)
 > rather than lazy context-dumping (the rationale behind the flat
 > `PROMPT_TARGET_TOKENS`). A future maintainer must not relax the cap to "use the
-> unused headroom" — that reintroduces context-dumping.
+> unused headroom" — that reintroduces context-dumping. Which steps that reason
+> covers: §2.1, rule 4.
 
 **Priority order, highest first** (one global order; composes with the existing
 stage-specific section loading, which already zeroes irrelevant sections so their
@@ -567,8 +626,9 @@ The fallback's size must fit the budget of the call that falls back to it,
 because the overflow arms return it without measuring it against the model
 ceiling. The arms pass the budget they hold: the hard ceiling when there is one,
 the resolved target otherwise. The runtime recovery holds none, so it
-uses `_FALLBACK_MAX_TOKENS`: `MIN_PROMPT_BUDGET`, the floor of any ceiling, less
-room for the degraded-mode notice it appends.
+uses `_FALLBACK_MAX_TOKENS`: `MIN_PROMPT_BUDGET`, the smallest ceiling
+`resolve_model_budget` returns (a caller's `target_tokens` can set a lower one,
+§3), less room for the degraded-mode notice it appends.
 
 The fallback's channels are capped (mostly in characters), which keeps an
 ordinary case well inside the smallest budget. A case at every cap need not fit,
@@ -727,7 +787,8 @@ evidence renderer and the backstop already hold; nothing is rendered to measure.
 
 ## 12. Invariants the allocator must satisfy
 
-These are properties of the allocator's structure, asserted by tests (§14):
+INV-1 to INV-5 are properties of the allocator's structure, asserted by tests
+(§14). INV-6 is design, not built:
 
 - **INV-1 (current-turn floor / INV-EC-1):** ≥1 current-turn upload is always
   present, at minimum as its `search_file`-addressable stub, regardless of how
@@ -769,6 +830,8 @@ These are properties of the allocator's structure, asserted by tests (§14):
   reduced to the marker without the starvation fallback firing (§7).
 - **INV-5 (never negative):** `section_budget` floors at 0; an oversized reserve
   degrades via §6 caps and the §7 starvation backstop, never a negative budget.
+- **INV-6 (composition), design, not built:** every prompt satisfies rules 1 to 3
+  of §2.1. No test asserts it.
 
 ---
 
@@ -786,6 +849,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
 | Runtime context-length-error recovery → one `FALLBACK_*` retry (§7.1) | Implemented — `milestone_engine.generation.StructuredOutputGenerator.generate_structured_output` wrapper |
 | Token-native accounting (§8) | Implemented (`TokenBudget`, token-native only) |
 | Sole assembly path | The allocator is the only path — the char-based first draft and the `PROMPT_ALLOCATOR_*` gate flags were removed |
+| Composition rules 1 to 3 on every prompt (§2.1, INV-6) | Design, not built; no test. §2.1 says which part of each rule is built |
 | Invariant test matrix (§14) | Implemented — `tests/.../test_prompt_budget_allocator.py` |
 
 The allocator assembles every prompt; there is no alternate path to fall back to.
@@ -849,3 +913,14 @@ sim/playbook eval before merge.
    stage block is about 12K) would serve small targets, but it is a reduced
    rule set against the same schema and needs live evaluation; worth doing only
    if small local models become a supported target.
+4. **What the composition rules (§2.1) leave open.** No answer is proposed here:
+   - the order that decides what stays whole beyond this turn's files;
+   - whether the limits by turn count (§13) stay;
+   - how evidence, conversation, runbooks and journal share the room;
+   - how small the fixed instructions must get (their sizes:
+     [Prompt-Sizing Optimization §7](./prompt-sizing-optimization.md));
+   - whether an answer step without tools keeps the 0.6 evidence cap;
+   - where a healthy reading is kept once its paste is cut. A stub names a file
+     but does not keep what it showed. The reading may be kept as an evidence row
+     or as a journal `finding`; nothing guarantees either, and the narrative
+     journal can itself be cut.

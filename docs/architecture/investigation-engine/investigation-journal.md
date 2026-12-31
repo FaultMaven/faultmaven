@@ -42,7 +42,7 @@ An append-only list of short, structured entries that capture the key decisions,
 
 ### Durable facts are typed; the journal is narrative
 
-A fact the engine or a prompt rule depends on must not have a cut channel as its only home (#3413; #3332 lost a declined relief offer that way). No engine code reads the journal; prompt rules do. The audit, per entry type:
+A fact the engine or a prompt rule depends on must not have a cut channel as its only home (#3413; #3332 lost a declined relief offer that way). This is the journal's case of rule 1 in [Prompt Token Budget Allocation §2.1](./prompt-token-budget-allocation.md). No engine code reads the journal; prompt rules do. The audit, per entry type:
 
 | Type | Facts it carries | Read by | Typed home | Verdict |
 |---|---|---|---|---|

@@ -333,3 +333,48 @@ accumulated tool results (per-turn totals 115K–240K on S9). The measurement’
 lesson is the §4.3 course correction: **the tool-loop re-send is the dominant cost
 and the next lever.** Do not treat §4.2 as the finish line — it is one contributor;
 the large win is in not re-paying for the stable prefix every tool iteration.
+
+## 7. What the fixed instructions cost
+
+This sizes a later trim (#3643) and proposes none. Tokens are tiktoken
+`cl100k_base` counts of the template text at `370d33a82`, before its slots are
+filled, with no tools given; a second figure is with every tool. §4.3's figures
+are from an earlier date, and
+[`prompt-token-budget-allocation.md`](./prompt-token-budget-allocation.md) §7
+counts by `len // 4`. `get_prompt_for_case` (`templates/assembly.py`) decides
+which part is sent. INQUIRY and terminal prompts are not sized here.
+
+`INVESTIGATION_BASE` is sent whole on every INVESTIGATING turn, with the stage's
+instructions in its last slot before the case. On a knowledge question, or a
+question about FaultMaven, that mode's instructions take the stage's place.
+
+In the table a bold row is one part. The plain rows under it are pieces of that
+part, already in its count, and not a full split of it.
+
+| Part | Tokens | Applies | Sent when it does not apply |
+|---|---|---|---|
+| **`INVESTIGATION_BASE`** | 10,041 | every INVESTIGATING turn | — |
+| `_FOLLOW_UP_SUGGESTIONS_BLOCK` | 1,440 | every turn | — |
+| Evidence classification, step 3 (re-check after a fix) | 974 | once a fix or a mitigation is carried out | Yes, in every stage and mode |
+| `_PROMPT_FENCE_RULE` | 773 | every turn | — |
+| `_ROOT_CAUSE_TEST_BLOCK` | 738 | when a cause is judged or a fix is proposed | Yes, in every stage and mode |
+| `_EXCLUSION_GROUNDS_BLOCK` | 550 | when a competing cause is weighed or the user questions a conclusion | Yes, in every stage and mode |
+| `_CHAT_DATA_BLOCK` | 455 | when the message holds system output or reports the system's state | Yes, in every stage and mode |
+| PROACTIVE BLOCKER DETECTION | 182 | when evidence is unusable | Yes, in every stage and mode |
+| PAGE CAPTURES | 136 | when the case holds a page capture | Yes, in every stage and mode |
+| **`evidence_grounding_block`** | 1,920 / 2,239 | turns that work the case | No: the two question modes get only its `_OBSERVATION_TIME_BLOCK` (617) |
+| **`_DIAGNOSTIC_REASONING_BLOCK`** | 366 | turns that work the case | No |
+| **`rca_diagnosis_block`** | 7,618 / 7,928 | DIAGNOSIS | No |
+| `_EVIDENCE_NEEDS_LIFECYCLE_BLOCK` (also in the MITIGATION and TREATMENT instructions) | 1,335 | every stage | — |
+| Propose Solution (progression step 4) | 992 | once there is relief or a fix to propose | Yes, on earlier DIAGNOSIS turns |
+| `_URGENCY_RECOGNITION_BLOCK` | 723 | once the problem is verified and is hurting users now | Yes, on other DIAGNOSIS turns |
+| Runbook Causes, attribution and conflicts | 662 | when a runbook was retrieved | Yes, on other DIAGNOSIS turns |
+| `_HYPOTHESIS_EVIDENCE_ORDERING_BLOCK` and `_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK` | 571 | once the symptom is verified | Yes, before it is |
+| Compliance detection | 343 | once a fix is proposed | Yes, on earlier DIAGNOSIS turns |
+| **`_CHAIN_EMISSION_BLOCK`** | 2,174 | DIAGNOSIS, once the symptom is verified | Yes, before it is |
+| **`zone_1_procedure`** | 453 / 591 | DIAGNOSIS, until the symptom is verified | No, unless the case record cannot be read |
+| **`mitigation_instructions`** | 3,370 / 3,389 | MITIGATION | No |
+| **`treatment_instructions`** | 6,191 / 6,188 | TREATMENT | No |
+| Failure path (extended diagnosis) | 886 | when the fix failed | Yes, on other TREATMENT turns |
+| **`knowledge_query_instructions`** | 86 / 140 | a knowledge question | No |
+| **`AGENT_META_INSTRUCTIONS`** | 1,159 | a question about FaultMaven | No |

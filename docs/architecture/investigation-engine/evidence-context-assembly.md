@@ -171,8 +171,11 @@ the over-budget item and continues — so a single large item never drops every
 lower-ranked item behind it. A Tier-A item that doesn't fit downgrades to a
 Tier-B summary — Tier A is walked in score order, so the item that gives way is
 the least relevant one that does not fit, and as a Tier-B summary it still
-ranks above every item that never made Tier A. A historical orphan that doesn't
-fit is skipped. Historical
+ranks above every item that never made Tier A. A Tier-B summary or a historical
+orphan that doesn't fit is skipped: the omission marker counts it and does not
+name it, with or without tools. That falls short of the design, which gives every
+file a stub ([Prompt Token Budget Allocation §2.1](./prompt-token-budget-allocation.md),
+rule 2). Historical
 orphans are filled **greedily, newest-first** — newer orphans are *attempted*
 before older ones, but this is a greedy fit, not a strict newest-wins policy: a
 large newer orphan may be skipped while a smaller older one fits. Current-turn
@@ -217,7 +220,9 @@ The budget is a share of the prompt's own target, not a fixed character count.
   ends where a cut could fall, and when the store had already cut the text. What
   accompanies the cut is the unseen-text rule (`unseen_text_rule`, `templates/blocks.py`, #2401), rendered
   in `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model describes only the
-  part of an item it was shown and never states what the rest contains. The
+  part of an item it was shown and never states what the rest contains. What the
+  rule does not cover yet: [Prompt Token Budget Allocation
+  §2.1](./prompt-token-budget-allocation.md), rule 3. The
   fallback prompt's upload stub carries only the cut marker.
 - On a case long enough to need the second build, the share is far smaller than
   0.6 of 32,000: the template alone is most of the target in DIAGNOSIS
@@ -282,7 +287,8 @@ same turn or a later one.
   and the section allocator does not cut it. No share of the cap is held back for historical
   evidence.
 - **INV-EC-2 (no cliff):** an oversized item is skipped and the fill continues;
-  it does not `break` and drop every lower-ranked item behind it.
+  it does not `break` and drop every lower-ranked item behind it. Today a skipped
+  older file is counted, not named (§2.3).
 - **INV-EC-3 (graceful degrade):** a Tier-A evidence item that cannot be rendered
   in full downgrades to a Tier-B summary, and a current-turn orphan that cannot
   fit the allotment degrades to a summary stub — rather than vanishing. Historical
