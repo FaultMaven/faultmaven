@@ -77,7 +77,8 @@ _MESSAGES = "SELECT count(*) FROM case_messages WHERE case_id = :c"
 
 async def _trim(conn, case_id: str) -> None:
     """The trim's one transaction, which the caller commits: lock the case's row,
-    delete its rows, empty its own, and last say that it is trimmed."""
+    delete its rows, empty its own, and last say that it is trimmed. No savepoint,
+    by the rule in the revision's docstring."""
     of_case = {"c": case_id}
     if conn.dialect.name == "sqlite":
         await conn.exec_driver_sql("BEGIN IMMEDIATE")
@@ -276,8 +277,9 @@ async def test_a_trimmed_case_that_is_being_deleted_answers_as_the_delete(
 
 
 @asynccontextmanager
-async def _waits_for(world, conn):  # noqa: F811
-    """Ends once another connection waits for a lock that ``conn`` holds."""
+async def _waits_for(world, conn, writer=None):  # noqa: F811
+    """Ends once another connection waits for a lock that ``conn`` holds, or
+    ``writer`` failed without waiting."""
     pid = (await conn.execute(text("SELECT pg_backend_pid()"))).scalar()
     yield
     waiting = text(
@@ -285,6 +287,8 @@ async def _waits_for(world, conn):  # noqa: F811
     )
     async with asyncio.timeout(60), world.owner.engine.connect() as look:
         while not (await look.execute(waiting, {"p": pid})).scalar():
+            if writer and writer.done():
+                break
             await asyncio.sleep(0.01)
 
 
@@ -302,11 +306,13 @@ def _late_writes(world, case: dict) -> dict:  # noqa: F811
 @pytest.mark.parametrize("isolation", ["READ COMMITTED", "REPEATABLE READ"])
 @pytest.mark.parametrize("waits", [True, False], ids=["waits", "read_before"])
 @pytest.mark.parametrize("write", ["insert", "title"])
+@pytest.mark.parametrize("updated", [False, True], ids=["unchanged", "updated"])
 async def test_a_write_beside_the_trim_leaves_nothing(
-    world, case, isolation, waits, write  # noqa: F811
+    world, case, isolation, waits, write, updated  # noqa: F811
 ):
     """One that waits for the trim, and one whose transaction read before it and
-    writes after it."""
+    writes after it; also where the case's row was updated between that read and
+    the trim, as the mark does."""
     has_read, may_write = asyncio.Event(), asyncio.Event()
 
     async def writer():
@@ -319,10 +325,15 @@ async def test_a_write_beside_the_trim_leaves_nothing(
 
     late = asyncio.create_task(writer())
     await has_read.wait()
+    if updated:
+        mark = "UPDATE cases SET archived_at = :now, version = version + 1"
+        await world.run(
+            f"{mark} WHERE case_id = :c", {"now": NOW, "c": case["case_id"]}
+        )
     async with world.engine.begin() as conn:
         await _trim(conn, case["case_id"])
         if waits:
-            async with _waits_for(world, conn):
+            async with _waits_for(world, conn, late):
                 may_write.set()
     may_write.set()
 

@@ -200,6 +200,8 @@ backup can be restored.
    It builds the content again from the live rows, with the tables, columns and left-out paths that
    the manifest lists, and compares its hash. If they are equal, it deletes the case's child rows,
    empties the case's own row, raises its version and records the trim. All of it commits, or none.
+   No savepoint holds the lock or an update of the case's row, not even one that is rolled back:
+   otherwise PostgreSQL can take a late write whose transaction began before the trim.
 3. **Clear the stores.** After the commit, the job clears the stores that a case's delete clears,
    except the uploads, the archive and the runbook drafts. Every run does this again for each case
    trimmed in the last 60 days, which repairs a run that stopped here.
