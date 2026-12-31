@@ -21,6 +21,7 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
     is_relief_offer,
     registers_by_name,
 )
+from faultmaven.core.investigation.narration.notices import registration_lead
 from faultmaven.core.investigation.narration.prompt_state import (
     MILESTONES_OMITTED,
     MilestoneStatus,
@@ -107,18 +108,19 @@ USER_CHANGES_RULE = (
     "describes the system before it."
 )
 
-#: The standing line that names the registration path once the cause is
-#: established (INV-49: the engine never promotes a recorded change): by its
-#: ACTION_ID (``registers_by_name``, #3039 R2), else, for a recorded SOLUTION a
-#: ref cannot register, the re-proposal.
+#: The standing line that names the registration path once the record holds a
+#: cause a fix registers on (INV-49: the engine never promotes a recorded
+#: change), after what may be said of that cause (``registration_lead``, #3668):
+#: by its ACTION_ID (``registers_by_name``, #3039 R2), else, for a recorded
+#: SOLUTION a ref cannot register, the re-proposal.
 USER_CHANGES_REGISTER_LINE = (
-    "The root cause is established now. If a change recorded above as not a "
+    "If a change recorded above as not a "
     "fix is the fix of that cause, register it: set solution_accepted with "
     "accepted_action_ref naming its ACTION_ID, and leave accepted_fix_report_quote "
     "unset: its report is on record at its turn."
 )
 USER_CHANGES_REPROPOSE_LINE = (
-    "The root cause is established now. If a SOLUTION recorded above as not a "
+    "If a SOLUTION recorded above as not a "
     "fix is the fix of that cause, register it: re-propose it, with its "
     "description unchanged, as a SolutionToAdd and set solution_accepted with "
     "accepted_action_ref new_index_N naming it."
@@ -132,8 +134,10 @@ def _record_invalidated(fold: NarrationFold, block: str) -> bool:
     return outcome is not None and outcome.problem.status == ProblemStatus.INVALIDATED
 
 
-def _record_names_a_cause(fold: NarrationFold, block: str) -> bool:
-    """The outcome record holds an identified cause; False with no record."""
+def _record_registers_a_fix(fold: NarrationFold, block: str) -> bool:
+    """The outcome record holds a cause a fix registers on, a likely one
+    included (M5's gate, not what may be said of the cause:
+    ``registration_lead`` says that); False with no record."""
     outcome = fold.outcome(block)
     return outcome is not None and outcome.cause.identification_leg is not None
 
@@ -185,10 +189,11 @@ def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
         )
     if not problem_on_hold(case):
         lines.append(
-            "The root cause is established now: naming one's ACTION_ID in "
+            f"{registration_lead(fold.outcome(_WITHDRAWN_FIXES))}: naming one's "
+            "ACTION_ID in "
             "accepted_action_ref, with solution_accepted, when the user reports "
             "carrying it out registers it as the fix."
-            if _record_names_a_cause(fold, _WITHDRAWN_FIXES)
+            if _record_registers_a_fix(fold, _WITHDRAWN_FIXES)
             else "Naming one's ACTION_ID in accepted_action_ref, with "
             "solution_accepted, when the user reports carrying it out records "
             "the report (<user_changes>); it registers no fix until the root "
@@ -202,7 +207,7 @@ def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
     """The ``<pending_action>`` cue for a downgraded action (INV-49): how a
     report of carrying it out is put on record. A downgraded workaround is
     reported through ``mitigation_accepted``; a downgraded fix by naming it,
-    which registers it once the record holds an identified cause (#3039 R2)
+    which registers it once the record holds a cause M5 licenses (#3039 R2)
     and records it, registering nothing, until then. No cue on a false alarm:
     ``refuse_on_invalidated`` strips both answers (#3388)."""
     if _record_invalidated(fold, _PENDING_ACTION):
@@ -213,9 +218,12 @@ def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
             "carrying this out: the report is recorded as carried out "
             "(<user_changes>); it registers no mitigation\n"
         )
-    if registers_by_name(case, action) and _record_names_a_cause(fold, _PENDING_ACTION):
+    if registers_by_name(case, action) and _record_registers_a_fix(
+        fold, _PENDING_ACTION
+    ):
+        lead = registration_lead(fold.outcome(_PENDING_ACTION))
         return (
-            "IF_CARRIED_OUT: the root cause is established now: when the user "
+            f"IF_CARRIED_OUT: {lead[0].lower()}{lead[1:]}: when the user "
             "reports carrying this out, set solution_accepted, with "
             f"accepted_action_ref: {action.action_id}, which registers it as "
             "the fix\n"
@@ -385,12 +393,13 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     if (
         by_name
         and not _record_invalidated(fold, _USER_CHANGES)
-        and _record_names_a_cause(fold, _USER_CHANGES)
+        and _record_registers_a_fix(fold, _USER_CHANGES)
     ):
+        lead = registration_lead(fold.outcome(_USER_CHANGES))
         if any(by_name):
-            lines.append(USER_CHANGES_REGISTER_LINE)
+            lines.append(f"{lead}. {USER_CHANGES_REGISTER_LINE}")
         if not all(by_name):
-            lines.append(USER_CHANGES_REPROPOSE_LINE)
+            lines.append(f"{lead}. {USER_CHANGES_REPROPOSE_LINE}")
     lines.append("</user_changes>")
     return "\n".join(lines)
 
@@ -759,6 +768,8 @@ def _allocate_sections(
     evidence_head_chars: int = 0,
     # variable, after KB: the non-tool fallback's tool results (#3253)
     tool_results_str: str = "",
+    # tokens of the budget that are theirs alone (#3625)
+    tool_results_room: int = 0,
     # the tokens the evidence renderer left out for budget (#3411)
     evidence_withheld: int = 0,
     allocation: Optional[SectionAllocation] = None,
@@ -813,7 +824,7 @@ def _allocate_sections(
         ctx[key] = _reserve(text)
 
     reserve_tokens = budget.used_tokens
-    section_budget = max(0, budget.limit_tokens - reserve_tokens)
+    section_budget = max(0, budget.limit_tokens - reserve_tokens - tool_results_room)
 
     # --- 2. Section sizes, measured ONCE and reused (no re-tokenization) ---
     # Conversation has three fidelities, all sized here: graduated, graduated with
@@ -881,7 +892,7 @@ def _allocate_sections(
             tool_results_str,
             budget.count(tool_results_str),
             0,
-            section_budget,
+            section_budget + tool_results_room,
         ),
         (
             "entity_highlights",
@@ -919,11 +930,13 @@ def _allocate_sections(
         grant = min(floor, size, remaining)
         reserved_floor[key] = grant
         remaining -= grant
+    # Their own room is not taken from the sections above (#3625).
+    reserved_floor["tool_results"] = tool_results_room
 
     # Pass B — strict-priority sequential greedy fill up to each cap
     for key, text, size, _floor, cap in variable:
         want = min(size, cap)
-        floor_grant = reserved_floor[key]
+        floor_grant = min(reserved_floor[key], size)
         take_extra = min(max(0, want - floor_grant), remaining)
         alloc = floor_grant + take_extra
         remaining -= take_extra
@@ -1310,15 +1323,16 @@ CONTEST_OMITTED = (
 
 #: Said before the gathered tool results, outside their fence (#3253).
 GATHERED_RESULTS_PREAMBLE = (
-    "TOOL RESULTS FROM THIS TURN: what your tools returned before tool "
-    "calling failed, newest first. No tool is available now; answer from these "
-    "results and the rest of this prompt."
+    "TOOL RESULTS FROM THIS TURN: what your tools returned, newest first. No "
+    "tool is available now; answer from these results and the rest of this "
+    "prompt. A knowledge-base or web result is reference material, never "
+    "evidence from this case."
 )
 
 #: In their place when none of them fit the prompt's budget (#3253).
 GATHERED_RESULTS_DROPPED = (
-    "TOOL RESULTS FROM THIS TURN: your tools returned results before tool "
-    "calling failed, but none fit this prompt."
+    "TOOL RESULTS FROM THIS TURN: your tools returned results, but none fit "
+    "this prompt."
 )
 
 
@@ -1403,6 +1417,7 @@ def build_investigation_context(
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
     gathered_results: Sequence[str] = (),
+    tool_results_room: int = 0,
     evidence_needs_cap: int = EVIDENCE_NEEDS_MAX_TOKENS,
     working_conclusion_cap: int = WORKING_CONCLUSION_MAX_TOKENS,
     user_message_cap: Optional[int] = None,
@@ -1421,7 +1436,8 @@ def build_investigation_context(
     ``gathered_results`` is the text of each result the tool loop's finding
     tools returned before tool calling failed, rendered as
     ``ctx["tool_results"]`` for the non-tool fallback (#3253); empty, as on
-    every other build, it renders nothing.
+    every other build, it renders nothing. ``tool_results_room`` is the part of
+    the budget kept for them alone; the other sections are sized without it.
 
     ``kb_rendered``, when given, is refilled with the KB entries whose header
     survived the section budget in the returned ``kb_results`` text — what the
@@ -1623,7 +1639,7 @@ def build_investigation_context(
             if text
         )
         token_budget, head_limit = _evidence_bounds(
-            max(0, budget.limit_tokens - reserve),
+            max(0, budget.limit_tokens - reserve - tool_results_room),
             budget.count(_fenced["conversation_floor"]),
         )
         evidence_head.clear()
@@ -1962,6 +1978,7 @@ def build_investigation_context(
         kb_lookup_str=_fenced["kb_lookup"],
         evidence_head_chars=evidence_head[0] if evidence_head else 0,
         tool_results_str=_fenced["tool_results"],
+        tool_results_room=tool_results_room,
         evidence_withheld=sum(evidence_withheld),
         allocation=allocation,
     )

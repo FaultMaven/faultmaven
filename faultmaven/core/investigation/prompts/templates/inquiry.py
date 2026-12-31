@@ -14,8 +14,17 @@ from .blocks import (
 from .tool_text import GivenTools, has
 
 
-def inquiry_knowledge_help(given: GivenTools) -> str:
-    """``{knowledge_help}``: how to answer a knowledge or how-to question."""
+def inquiry_knowledge_help(given: GivenTools, carried: bool = False) -> str:
+    """``{knowledge_help}``: how to answer a knowledge or how-to question;
+    ``carried`` as in ``evidence_grounding_block``."""
+    if carried:
+        return (
+            "→ Answer or help: from a knowledge-base result in <tool_results> or a\n"
+            "    runbook in <knowledge_context> that covers the question (cite it),\n"
+            "    otherwise from your own knowledge (no mention of the search;\n"
+            "    a KNOWLEDGE BASE LOOKUP section, when present, overrides that:\n"
+            "    the user asked about the knowledge base itself)."
+        )
     if not has(given, "kb_qa"):
         return (
             "→ Answer or help: from a runbook in <knowledge_context> that covers\n"
@@ -39,9 +48,18 @@ def inquiry_knowledge_help(given: GivenTools) -> str:
     )
 
 
-def inquiry_reading_uploaded_files(given: GivenTools) -> str:
+def inquiry_reading_uploaded_files(given: GivenTools, carried: bool = False) -> str:
     """``{reading_uploaded_files}``: reading an uploaded file, and searching it when the
-    raw file can be searched on this turn."""
+    raw file can be searched on this turn; ``carried`` as in
+    ``evidence_grounding_block``."""
+    if carried:
+        return (
+            "This is the orientation response — use <file_extract> for this.\n\n"
+            "SEARCHING UPLOADED FILES — no more searches can run on this turn. "
+            "Answer from <tool_results> and <file_extract>: a count or a specific "
+            "line comes from <tool_results>. Say when one that is in neither would "
+            "need the raw file."
+        )
     if not has(given, "search_file"):
         return (
             "This is the orientation response — use <file_extract> for this.\n\n"

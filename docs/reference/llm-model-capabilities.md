@@ -670,7 +670,7 @@ Probe of an Azure deployment of `gpt-6-luna-2026-09-22`, named `gpt-6-luna-1`, r
 - **Token cap:** 400 on `max_tokens`.
 - **Temperature:** 400 on `temperature: 0.2` ("only the default (1)").
 - **Reasoning effort:** accepts `none`, `low`, `medium`, `high` and `xhigh`; 400 on `minimal`.
-- **Tools:** 400 unless `reasoning_effort` is `"none"`.
+- **Tools:** 400 unless `reasoning_effort` is `"none"`. So `tools_disable_reasoning()` is True for the family, and the engine writes a tool turn's answer in a call without tools (`orchestration-capabilities.md` §5.5, #3625).
 - **Schemas:** strict `json_schema` accepted.
 - **Default reasoning:** reasons when no effort is sent.
 

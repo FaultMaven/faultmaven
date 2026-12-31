@@ -1086,6 +1086,21 @@ inference_starved_total = Counter(
 )
 
 
+# #3625: whether the answer a gathering step hands over to was reasoned. The
+# split exists to buy that reasoning, and a model can accept the setting and
+# skip it, so it is counted per answer call: ``reasoned`` (the provider reported
+# hidden-reasoning tokens), ``unreasoned`` (it reported zero), ``unreported``.
+ANSWER_AFTER_GATHERING_OUTCOMES = ("reasoned", "unreasoned", "unreported")
+
+answer_after_gathering_total = Counter(
+    "faultmaven_answer_after_gathering_total",
+    "Answer calls made after a tool-gathering step, by ``outcome`` "
+    "(reasoned | unreasoned | unreported).",
+    ["outcome"],
+    label_values={"outcome": ANSWER_AFTER_GATHERING_OUTCOMES},
+)
+
+
 # #1096 trust-grant observability. Since a conjunction is no longer a MECE
 # contest (§7.1.2), an ``and_group`` the model emits over two ALREADY-VALIDATED
 # rivals dissolves an arbitration hold: identification is granted, the

@@ -17,6 +17,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Callable, NamedTuple, Optional, Sequence
 
+from faultmaven.core.investigation.cause_identification import (
+    CauseClaim,
+    cause_claim,
+)
 from faultmaven.modules.case.contracts import (
     DECLARED_STABLE,
     PROBLEM_ON_HOLD,
@@ -43,7 +47,7 @@ from .offers import (
     at_turn,
     pool_empty_user_line,
 )
-from .replies import NO_ROOT_ON_RECORD, carried_out_turn, confirming_attempt
+from .replies import carried_out_turn, confirming_attempt
 
 
 class OutcomeChange(StrEnum):
@@ -104,10 +108,6 @@ class OutcomeBaseline:
 
 
 _BACKSTOP_LEGS = frozenset({"rcc", "working_conclusion"})
-#: The legs a user is told identify a cause. ``working_conclusion`` is a
-#: likelihood over a threshold: it opens the engine's gates, but nobody has
-#: concluded a cause, so the reply above may well say none is (#3654).
-_STATED_LEGS = frozenset({"chain", "rcc"})
 _FALLEN_REASONS = frozenset(
     {
         PoolEmptyReason.FALLEN_WITH_OTHER_STANDING,
@@ -121,6 +121,12 @@ def pool_fallen(cause: CauseOutcome) -> bool:
     empty confirmation pool. ``fallen_root_ids`` also holds an identified
     root, so the pool decides (critique of 2026-11-24, 1)."""
     return bool(cause.fallen_root_ids) and not cause.confirmation_root_ids
+
+
+def _identified(leg: Optional[str]) -> bool:
+    """A user may be told that ``leg`` identifies a cause: never on a
+    likelihood, so the reply above may well say none is (#3654)."""
+    return cause_claim(leg) is CauseClaim.IDENTIFIED
 
 
 def _problem(base: OutcomeBaseline, prior: ProblemStatus, now: ProblemStatus) -> list:
@@ -147,7 +153,8 @@ def _cause(prior: CaseOutcome, now: CaseOutcome) -> list:
     """The cause clause. Across a hold's start or end, a backstop leg
     appearing or going is the hold's verified gate, not the cause: stated
     for a ``chain`` leg only (ruling of 2026-11-24 (a)). A
-    ``working_conclusion`` leg is never stated as identified (#3654): the leg
+    ``working_conclusion`` leg is never stated as identified, nor as an
+    identified cause standing again (#3654, #3668): the leg
     that follows it is, and one that goes unstated is not stated as cleared."""
     was, leg = prior.cause.identification_leg, now.cause.identification_leg
     if (
@@ -157,7 +164,7 @@ def _cause(prior: CaseOutcome, now: CaseOutcome) -> list:
     ):
         return []
     fell, falls = pool_fallen(prior.cause), pool_fallen(now.cause)
-    told, tells = was in _STATED_LEGS, leg in _STATED_LEGS
+    told, tells = _identified(was), _identified(leg)
     if leg is not None and falls and (was is None or not fell):
         return [Change(OutcomeChange.CAUSE_FALLEN)]
     if told and not tells:
@@ -165,7 +172,7 @@ def _cause(prior: CaseOutcome, now: CaseOutcome) -> list:
     standing = {*now.cause.confirmation_root_ids, *now.cause.identified_root_ids}
     if (
         was is not None
-        and leg is not None
+        and tells
         and fell
         and now.cause.pool_empty_reason is None
         and standing & set(prior.cause.fallen_root_ids)
@@ -435,12 +442,11 @@ def _seen_gone(record_lines: str, attempts) -> set:
 
 
 def _deferred_resolve(params: dict, attempts) -> set:
-    """The deferred resolve prints the record lines alone: it names a cause
-    only on a cause line that is not the no-root label."""
-    named = any(
-        line.startswith(_CAUSE_LINE)
-        and not line[len(_CAUSE_LINE) :].startswith(NO_ROOT_ON_RECORD)
-        for line in params["record_lines"].splitlines()
+    """The deferred resolve prints the record lines alone: they name an
+    identified cause only on a cause line, and only when the leg identifies
+    one (a likely cause is named there too, as not established, #3668)."""
+    named = _identified(params["identification_leg"]) and any(
+        line.startswith(_CAUSE_LINE) for line in params["record_lines"].splitlines()
     )
     stated = _seen_gone(params["record_lines"], attempts)
     if named:
@@ -450,19 +456,20 @@ def _deferred_resolve(params: dict, attempts) -> set:
 
 def _backstop(params: dict, attempts) -> set:
     """The backstop prints the record lines, and says it records the
-    attribution when a cause is on record."""
+    attribution when a cause is identified."""
     stated = _seen_gone(params["record_lines"], attempts)
-    if params["identification_leg"] is not None:
+    if _identified(params["identification_leg"]):
         stated.add((OutcomeChange.CAUSE_IDENTIFIED, None))
     return stated
 
 
 def _confirmation(params: dict, attempts: Sequence[AttemptOutcome]) -> set:
-    """The resolve confirmation: a cause when its root line names one, the
+    """The resolve confirmation: a cause when its root line names an
+    identified one, the
     confirming attempt when it is named as carried out, and, as the backstop,
     the window its record lines show seen gone."""
     stated = _seen_gone(params["record_lines"], attempts)
-    if params["root"] != NO_ROOT_ON_RECORD:
+    if _identified(params["identification_leg"]):
         stated.add((OutcomeChange.CAUSE_IDENTIFIED, None))
     attempt = confirming_attempt(attempts)
     if (

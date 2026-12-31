@@ -261,9 +261,12 @@ LLM_BREAKER_SERVICE = "LLM_Providers"
 class LLMAttemptTimeout(ExternalCallTimeout):
     """One attempt of a routed walk ran out its deadline (#2983): ``provider``'s
     own ``T``, or less when the turn's spendable budget clamped it. Raised
-    inside the walk, and passed through ``call_external`` unwrapped."""
+    inside the walk, and passed through ``call_external`` unwrapped.
 
-    def __init__(self, provider: str, timeout: float):
+    ``held_back``: the cut came from time the turn kept for a later step
+    (``hold_back_turn_budget``, #3625), which then asks the same service."""
+
+    def __init__(self, provider: str, timeout: float, *, held_back: bool = False):
         super().__init__(
             f"LLM provider '{provider}' timed out after {timeout:g}s",
             service=LLM_BREAKER_SERVICE,
@@ -271,6 +274,7 @@ class LLMAttemptTimeout(ExternalCallTimeout):
             timeout=timeout,
         )
         self.provider = provider
+        self.held_back = held_back
 
 
 def is_llm_breaker(exc: BaseException, *, transient: bool = False) -> bool:
@@ -1025,13 +1029,17 @@ def counts_against_breaker(exc: BaseException) -> bool:
     """Whether ``call_external`` records ``exc`` on its circuit breaker.
 
     In order: a call refused for a spent turn reached no provider and does not
-    count (``LLMTurnBudgetSpent``, #2983); a service-scoped failure (quota,
+    count (``LLMTurnBudgetSpent``, #2983), nor does an attempt cut short to
+    leave a later step its time (``LLMAttemptTimeout.held_back``, #3625: that
+    step asks the service itself, and its own failure counts); a service-scoped failure (quota,
     rejected credentials) counts, whatever its category, so its code latches;
     a caller remedy (:data:`CALLER_REMEDY_CATEGORIES`) does not, retryable or
     not (#2858); a non-retryable failure is request-scoped and does not; any
     other counts, except a throttle (#2793).
     """
     if isinstance(exc, LLMTurnBudgetSpent):
+        return False
+    if isinstance(exc, LLMAttemptTimeout) and exc.held_back:
         return False
     if getattr(exc, "error_code", None) in SERVICE_SCOPED_ERROR_CODES:
         return True

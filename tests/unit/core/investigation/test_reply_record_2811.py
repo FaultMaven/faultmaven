@@ -153,13 +153,14 @@ def test_resolution_content_holds_the_rulings_reading():
     """Ruling of 2026-11-21 (S2b-2b (a)): the root-cause text, the latest
     solution's text and two presence flags; and the conclusion's own text,
     which the model's closure proposal names, read at render (#3053 S3d-3);
-    no outcome fact."""
+    and the likely cause's text (#3668); no outcome fact."""
     assert {f.name: f.type for f in dataclasses.fields(ResolutionContent)} == {
         "root_cause": str,
         "solution": str,
         "has_evidence": bool,
         "has_commands": bool,
         "conclusion": Optional[str],
+        "likely": Optional[str],
     }
     with pytest.raises(dataclasses.FrozenInstanceError):
         ResolutionContent("r", "s", True, True).root_cause = "x"

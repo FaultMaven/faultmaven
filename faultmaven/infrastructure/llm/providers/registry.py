@@ -18,7 +18,10 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Collection, Dict, List, Mapping, Optional, Type, Union
 
-from faultmaven.core.investigation.turn_budget import spendable_turn_budget
+from faultmaven.core.investigation.turn_budget import (
+    spendable_turn_budget,
+    turn_budget_held_back,
+)
 from faultmaven.exceptions import (
     CALLER_REMEDY_CATEGORIES,
     SERVICE_SCOPED_ERROR_CODES,
@@ -28,6 +31,7 @@ from faultmaven.exceptions import (
     LLMException,
     LLMTurnBudgetSpent,
     RawModelContentRefused,
+    counts_against_breaker,
     declared_llm_category,
     is_rate_limit_throttle,
     walk_cause_chain,
@@ -941,6 +945,9 @@ class ProviderRegistry:
             routing_order = [self._fallback_chain[0]]
 
         last_error = None
+        # Whether any attempt failed for the service's own reasons, which a cut
+        # made for a later step must not hide from the breaker (#3625).
+        service_failed = False
         best_low_confidence_response = None
         best_low_confidence_score = -1.0
 
@@ -1000,7 +1007,10 @@ class ProviderRegistry:
                         if not deadline.expired():
                             raise
                         raise LLMAttemptTimeout(
-                            provider_name, attempt_timeout
+                            provider_name,
+                            attempt_timeout,
+                            held_back=attempt_timeout < own_timeout
+                            and turn_budget_held_back(),
                         ) from None
 
                 # Calculate latency
@@ -1114,6 +1124,7 @@ class ProviderRegistry:
                     extra={"category": declared_llm_category(e), "status": status},
                 )
                 last_error = _higher_ranked(last_error, e)
+                service_failed = service_failed or counts_against_breaker(e)
                 continue
 
         # If we have a low-confidence response, return it with appropriate metadata
@@ -1139,6 +1150,8 @@ class ProviderRegistry:
             extra={"category": declared_llm_category(last_error), "status": status},
         )
         if last_error is not None:
+            if isinstance(last_error, LLMAttemptTimeout) and service_failed:
+                last_error.held_back = False
             raise last_error
         raise Exception("All providers failed with no error details")
 

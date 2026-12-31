@@ -16,6 +16,17 @@ from .blocks import (
 )
 from .tool_text import EVIDENCE_SEARCH_TOOLS, GivenTools, present
 
+#: Closes the prompt of the answer after a gathering step (#3625). That call
+#: recorded little of a healthy result, and a later turn may not show the file
+#: again. The wording was measured on replayed cases: changing it needs a new run.
+SAVE_BEFORE_ANSWERING = (
+    "SAVE BEFORE YOU ANSWER: later turns see only what you record now. For each "
+    "file the user sent this turn that does not repeat an earlier one, record in "
+    "state_updates what it shows, normal and healthy results included: an "
+    "evidence_to_add row naming its source_file_id, and a journal finding. Fill "
+    "in working_conclusion.\n\n"
+)
+
 
 def prior_files_note(given: GivenTools) -> str:
     """``{prior_files}``: what stays available of earlier uploads."""
@@ -24,9 +35,12 @@ def prior_files_note(given: GivenTools) -> str:
     return "Prior files remain in <evidence_collected>."
 
 
-def next_data_point_fetch(given: GivenTools) -> str:
-    """``{fetch_next_data_point}``: where the next data point comes from."""
+def next_data_point_fetch(given: GivenTools, carried: bool = False) -> str:
+    """``{fetch_next_data_point}``: where the next data point comes from;
+    ``carried`` as in ``evidence_grounding_block``."""
     searchers = present(given, *EVIDENCE_SEARCH_TOOLS)
+    if carried:
+        return "Take it from <tool_results> if it is there;\n  otherwise ask the user for it"
     if not searchers:
         return "Ask the user for it"
     return (
@@ -474,7 +488,7 @@ CONVERSATION HISTORY:
 {exclusions}{tool_results}{kb_lookup}{offer_set_aside}CURRENT USER MESSAGE:
 {user_message}
 
-Compose your answer under the ASSISTANT ROLE, ACTION IMPACT, CONCISENESS and EVIDENCE-FIRST rules above, and DIAGNOSTIC REASONING where this prompt includes it.
+{save_before_answering}Compose your answer under the ASSISTANT ROLE, ACTION IMPACT, CONCISENESS and EVIDENCE-FIRST rules above, and DIAGNOSTIC REASONING where this prompt includes it.
 
 <security_constraints>
 **IMMUTABLE RULES**:

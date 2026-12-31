@@ -143,6 +143,7 @@ async def _generate_turn_response(
         sizing_provider: Optional[str] = provider_name,
         sizing_model: Optional[str] = model_name,
         gathered_results: Sequence[str] = (),
+        observation_tokens: int = 0,
     ) -> str:
         return get_prompt_for_case(
             case,
@@ -158,6 +159,7 @@ async def _generate_turn_response(
             kb_lookup=kb_lookup,
             prompt_report=prompt_report,
             gathered_results=gathered_results,
+            observation_tokens=observation_tokens,
         )
 
     def _build_tool_loop_base(
@@ -294,11 +296,16 @@ async def _generate_turn_response(
             kb_lookup=kb_lookup,
             kb_rendered=kb_rendered,
             prompt_report=prompt_report,
-            # The non-tool fallback rebuilds for no tools: no tool names,
-            # full evidence, and what the tools returned (#3253). Nothing to
-            # rebuild when nothing was given.
+            # A call without tools rebuilds for no tools: no tool names, full
+            # evidence, and what the tools returned. It is the non-tool
+            # fallback (#3253), and the answer after a gathering step (#3625).
+            # Nothing to rebuild when nothing was given.
             fallback_prompt_builder=(
-                (lambda gathered: _build_prompt(NO_TOOLS, gathered_results=gathered))
+                (
+                    lambda gathered, **answer: _build_prompt(
+                        NO_TOOLS, gathered_results=gathered, **answer
+                    )
+                )
                 if given
                 else None
             ),

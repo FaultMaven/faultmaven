@@ -572,7 +572,7 @@ class BaseExternalClient(ABC):
                         timezone.utc
                     ).isoformat()
 
-                    if self.circuit_breaker:
+                    if self.circuit_breaker and counts_against_breaker(timeout_error):
                         self.circuit_breaker.record_failure(timeout_error)
 
                     self.logger.error(

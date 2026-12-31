@@ -41,6 +41,10 @@ from faultmaven.core.investigation.causal_graph.projection import (
     identification_is_held_open,
 )
 from faultmaven.core.investigation.cause_assurance import cause_pool_empty_reason
+from faultmaven.core.investigation.cause_identification import (
+    CauseClaim,
+    cause_claim,
+)
 from faultmaven.core.investigation.milestone_engine import (
     turn_application,
     turn_completion,
@@ -190,9 +194,14 @@ def _readiness_facts(r):
     }
 
 
+def _identified(leg) -> bool:
+    """A likelihood names no identified root (#3668)."""
+    return cause_claim(leg) is CauseClaim.IDENTIFIED
+
+
 def _closure_facts(r, params):
     leg = r.cause.identification_leg
-    facts = {"identification_leg": leg, "root_named": leg is not None}
+    facts = {"identification_leg": leg, "root_named": _identified(leg)}
     if params["verdict"] == ClosureEligibility.SUGGEST_RESOLVE:
         facts["record_lines"] = r.resolution.statement
     else:
@@ -220,12 +229,12 @@ RECORD_FACTS = {
     (OfferCode.REQUEST_READY, None): lambda r, p: {
         "record_lines": r.resolution.statement,
         "identification_leg": r.cause.identification_leg,
-        "root_named": r.cause.identification_leg is not None,
+        "root_named": _identified(r.cause.identification_leg),
     },
     (OfferCode.MODEL_PROPOSAL, "confirmation"): lambda r, p: {
         "record_lines": r.resolution.statement,
         "identification_leg": r.cause.identification_leg,
-        "root_named": r.cause.identification_leg is not None,
+        "root_named": _identified(r.cause.identification_leg),
     },
     (OfferCode.MODEL_PROPOSAL, "closure"): _closure_facts,
 }

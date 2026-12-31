@@ -253,7 +253,11 @@ async def test_an_analyzer_that_is_down_still_fails_the_tool_result(monkeypatch)
 
 async def test_generation_carried_results():
     carried = await _generator([])._carried_results(
-        [("search_file", TEXT), ("search_file", "the disk is full")], _context()
+        [
+            generation.ToolFinding("search_file", TEXT),
+            generation.ToolFinding("search_file", "the disk is full"),
+        ],
+        _context(),
     )
     assert carried[0] == TOOL_RESULT_WITHHELD
     assert "the disk is full" in carried[1] and len(carried) == 2

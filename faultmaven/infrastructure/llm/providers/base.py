@@ -652,7 +652,8 @@ class LLMResponse:
     # `None` means the provider reported no figure — never read it as 0. An
     # int is PART of `output_tokens` (thinking bills inside the output
     # budget), never in addition to it, so the two are not summed for cost.
-    # Filled by Anthropic from `usage.output_tokens_details.thinking_tokens`.
+    # Filled by Anthropic from `usage.output_tokens_details.thinking_tokens` and
+    # by the OpenAI wire from `usage.completion_tokens_details.reasoning_tokens`.
     thinking_tokens: Optional[int] = None
 
     @property
@@ -977,6 +978,16 @@ class BaseLLMProvider(ABC):
         """
         self._discard_router_kwargs(kwargs, model=model)
         payload.update({k: v for k, v in kwargs.items() if v is not None})
+
+    def tools_disable_reasoning(self, model: Optional[str] = None) -> bool:
+        """Whether this adapter turns the model's reasoning OFF on a call that
+        carries function tools, where the same call without tools reasons.
+
+        True makes the investigation engine write a tool turn's answer in a
+        call of its own, without tools (#3625). Default False: the model
+        reasons (or does not) the same with and without tools.
+        """
+        return False
 
     def supports_tool_calling(self, model: Optional[str] = None) -> bool:
         """Whether this provider/model supports function calling (tools API).

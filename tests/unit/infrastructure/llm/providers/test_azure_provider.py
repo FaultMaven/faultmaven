@@ -184,6 +184,8 @@ class TestGpt6LunaDeployment:
     )
     def test_only_the_probed_gpt6_line_is_default_reasoning(self, model, defaults):
         assert AzureProvider._defaults_reasoning(model) is defaults
+        # What makes the engine answer in a call without tools (#3625).
+        assert _provider(model).tools_disable_reasoning() is defaults
 
 
 @pytest.mark.unit

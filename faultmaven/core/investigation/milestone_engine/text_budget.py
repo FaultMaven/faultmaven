@@ -183,7 +183,9 @@ KB_QA_RELAY_PREFIX = (
 # and must not be measured a second time at the cut site (#1088).
 KB_QA_ANSWER_TRUNCATED_MARKER = "\n[answer truncated]"
 
-_RELAY_CLOSING = (
+#: The relay suffix's last lines: how the tool loop returns its answer. A
+#: result carried to a call without tools drops them (#3625).
+KB_QA_RETURN_LINES = (
     "Then return the structured response by calling the response "
     "schema tool. Do not reply with plain text."
 )
@@ -195,14 +197,14 @@ KB_QA_RELAY_SUFFIX = (
     "Use only title(s) from the content above that your reply draws on; if "
     "it draws on none, leave the line out. "
     "One short line — no verbose attribution paragraph.\n\n"
-) + _RELAY_CLOSING
+) + KB_QA_RETURN_LINES
 #: The same for an answer that lists no source: nothing retrieved, nothing
 #: close enough, or nothing the answer drew on (#3650).
 KB_QA_RELAY_SUFFIX_NO_SOURCES = (
     "\n\n"
     "NO SOURCES: This answer draws on no runbook. Do not append a source line "
     "or present a runbook as supporting it.\n\n"
-) + _RELAY_CLOSING
+) + KB_QA_RETURN_LINES
 
 
 def kb_qa_relay_suffix(content: str) -> str:

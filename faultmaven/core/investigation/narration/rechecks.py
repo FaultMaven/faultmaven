@@ -64,7 +64,7 @@ def no_window_text(window: NoConfirmingWindow) -> str:
     if window.kind == NoWindowKind.OFF_CAUSE_ATTEMPT:
         return (
             f"the fix executed at turn {window.fix_turn} did not act on the cause "
-            "now identified; only a fix of that cause can confirm it"
+            "now on record; only a fix of that cause can confirm it"
         )
     pending = (
         f"; the newer fix (executed turn {window.newer_fix_turn}) is not "
@@ -76,7 +76,7 @@ def no_window_text(window: NoConfirmingWindow) -> str:
         return (
             f"the fix executed at turn {window.fix_turn} acted on a cause no "
             "longer identified"
-        ) + (pending or "; only a fix of the cause now identified can confirm it")
+        ) + (pending or "; only a fix of the cause now on record can confirm it")
     if window.kind == NoWindowKind.FAILED:
         which = (
             "the fix done outside the case"
