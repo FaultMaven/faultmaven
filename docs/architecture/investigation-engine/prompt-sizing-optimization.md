@@ -344,16 +344,24 @@ are from an earlier date, and
 counts by `len // 4`. `get_prompt_for_case` (`templates/assembly.py`) decides
 which part is sent. INQUIRY and terminal prompts are not sized here.
 
-`INVESTIGATION_BASE` is sent whole on every INVESTIGATING turn, with the stage's
-instructions in its last slot before the case. On a knowledge question, or a
-question about FaultMaven, that mode's instructions take the stage's place.
+`INVESTIGATION_BASE` is the main investigating template. When it is sent it is
+sent whole, with the stage's instructions in its last slot before the case; in
+`knowledge_query` or `agent_meta` mode that mode's instructions take the stage's
+place. Some turns of an INVESTIGATING case do not carry it: one on the fallback
+prompt ([Prompt Token Budget Allocation §7](./prompt-token-budget-allocation.md)),
+and one answered out of band (`_handle_out_of_band`). Out-of-band triage
+(`OutOfBandTriage`) takes every message classified `agent_meta` it is given, so
+such a question reaches the template only when triage does not run, for example
+while an offer to resolve or close the case is open. In either mode, a turn that
+delivers evidence runs as directed analysis instead (`attachment_reroute`).
 
-In the table a bold row is one part. The plain rows under it are pieces of that
-part, already in its count, and not a full split of it.
+In the table "turn" means a turn that carries the main template. A bold row is
+one part. The plain rows under it are pieces of that part, already in its count,
+and not a full split of it.
 
 | Part | Tokens | Applies | Sent when it does not apply |
 |---|---|---|---|
-| **`INVESTIGATION_BASE`** | 10,041 | every INVESTIGATING turn | — |
+| **`INVESTIGATION_BASE`** | 10,041 | every turn | — |
 | `_FOLLOW_UP_SUGGESTIONS_BLOCK` | 1,440 | every turn | — |
 | Evidence classification, step 3 (re-check after a fix) | 974 | once a fix or a mitigation is carried out | Yes, in every stage and mode |
 | `_PROMPT_FENCE_RULE` | 773 | every turn | — |
@@ -376,5 +384,5 @@ part, already in its count, and not a full split of it.
 | **`mitigation_instructions`** | 3,370 / 3,389 | MITIGATION | No |
 | **`treatment_instructions`** | 6,191 / 6,188 | TREATMENT | No |
 | Failure path (extended diagnosis) | 886 | when the fix failed | Yes, on other TREATMENT turns |
-| **`knowledge_query_instructions`** | 86 / 140 | a knowledge question | No |
-| **`AGENT_META_INSTRUCTIONS`** | 1,159 | a question about FaultMaven | No |
+| **`knowledge_query_instructions`** | 86 / 140 | a knowledge question that reaches this template | No |
+| **`AGENT_META_INSTRUCTIONS`** | 1,159 | a question about FaultMaven that reaches this template | No |

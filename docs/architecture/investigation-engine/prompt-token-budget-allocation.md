@@ -105,22 +105,34 @@ compaction are unaware of each other.
 
 ### 2.1 Composition rules
 
-What a prompt rule may assume about a section that can be cut. The sections that
-can be cut are the variable ones: evidence, conversation, narrative journal,
-runbooks, tool results and entity highlights (§5). The rest are reserved (§6).
+What a prompt rule may assume about a section that can lose content. There are
+two kinds:
+
+- **Sections that can be cut.** The variable sections (§5) lose content to the
+  other sections' share of the budget, and to their own caps: evidence,
+  conversation, narrative journal, runbooks, tool results and entity highlights.
+- **Reserved sections with a cap.** No other section's share cuts a reserved
+  section (§6), but past its own cap it drops, shortens or only counts the rest:
+  the user's message, the standing facts, the needs, the causal graph, the working
+  conclusion, the system feedback, the named exclusions and `<fix_verification>`.
+  The working conclusion, the needs and the user's message also give way before
+  the fallback (§7). `<pending_action>` shows one pending action only.
+
 Each rule is stated here only; other documents point here.
 
 1. **A fact a prompt rule depends on must not have a section that can be cut as
    its only home.** *Partly built:* for journal entries
    ([Investigation Journal](./investigation-journal.md), "Durable facts are
-   typed"). The prompt rules that break it are in the audit below.
+   typed"). The audit below lists the prompt rules found to break it.
 2. **Every file the user sent has at least a stub in the evidence section, on
    every step:** its turn, its id and whether it is shown. The stub uses the
    section's own shortening, with room set aside as the omission marker's is.
-   Past a bound the oldest are grouped, never dropped. *Partly built:* for this
-   turn's files (INV-1). An earlier file that does not fit is counted in the
-   omission marker and not named, with or without tools
-   ([Evidence Context Assembly §2.3](./evidence-context-assembly.md)).
+   Past a bound the oldest are grouped, never dropped. *Partly built.* A file of
+   this turn that fits the head limit (§7) is shown, in full or as a stub. Past
+   that limit it is counted in the omission marker, which names some of them by
+   id. A file with no usable index (`structural_index_is_searchable`) is neither
+   shown nor counted. Earlier files:
+   [Evidence Context Assembly §2.3](./evidence-context-assembly.md).
 3. **A file named but not shown is never called missing.** This extends the
    `UNSEEN TEXT` rule, in one place. With tools the model fetches it. Without,
    the reply says it was received, and may ask for the part it needs. *Partly
@@ -131,33 +143,41 @@ Each rule is stated here only; other documents point here.
    pushes toward.** *Design, not built:* `_evidence_bounds` applies the cap
    whatever tools the step is given.
 
-**Audit of the prompt rules that read a section that can be cut** (at
-`370d33a82`). A rule **fails** when it treats absence from such a section as a
-fact about the user or the case.
+**Audit of the prompt rules** (at `370d33a82`). It was made by searching the
+strings in `prompts/templates/`, `prompts/context_builder/` and
+`milestone_engine/tool_messages.py` for instructions to ask, to check, or not to
+repeat or re-propose, and reading the ones that depend on a section that can lose
+content. A rule worded another way can have been missed. A rule **fails** when it
+treats absence from such a section as a fact about the user or the case.
 
 | Prompt rule | Reads | Verdict |
 |---|---|---|
-| "Already provided": "If no match exists, do not agree" (`INVESTIGATION_BASE`) | evidence | **Fails** |
-| "Prior files remain in `<evidence_collected>`" (`prior_files_note`) | evidence | **Fails:** untrue when one is left out |
+| "ALREADY PROVIDED": "If no match exists, do not agree" (`INVESTIGATION_BASE`) | evidence | **Fails** |
+| "Prior files remain in `<evidence_collected>`" (`prior_files_note`); summaries "persist after the structural index is evicted" (`INVESTIGATION_BASE`) | evidence | **Fails:** untrue when one is left out |
 | Next data point: "If it is in `<evidence_collected>`, use it", "Otherwise ask the user for it" (`evidence_grounding_block`) and "Ask the user for it" (`next_data_point_fetch`), both without search tools | evidence | **Fails** |
-| Missing data: "If evidence is missing" (`_EVIDENCE_EXAMPLES`), "data not available from any source" (`_GROUNDING_FORBIDDEN_REST`), "When no evidence is available or relevant" (`_DIAGNOSTIC_REASONING_BLOCK`) | evidence | **Fails** |
+| Missing data: "If evidence is missing" (`_EVIDENCE_EXAMPLES`), "data not available from any source" (`_GROUNDING_FORBIDDEN_REST`), "When no evidence is available or relevant" (`_DIAGNOSTIC_REASONING_BLOCK`), "missing data is neither a revision nor a false alarm — ask for the data" (`_get_diagnosis_focus_emphasis`), "incomplete, missing critical fields, or unusable" and "what specific data or input would unblock you" (`INVESTIGATION_BASE`) | evidence | **Fails** |
 | The omission marker: "ask for what you need" (`_omitted_marker`, without `search_file`) | evidence | **Fails:** it names no earlier file |
 | "No evidence: What data can you share?" and "Do NOT ask the user to re-upload data that is already in `<evidence_collected>`" (`INQUIRY_TEMPLATE`) | evidence | **Fails:** silent on a file left out |
-| Symptom signatures: "look in `<evidence_collected>` … (or ask the user for them)" (`_symptom_signature_step`, without `search_file`) | evidence | **Fails** |
+| Symptom and cause: "look in `<evidence_collected>` … (or ask the user for them)" (`_symptom_signature_step`, without `search_file`); "name the exact file, window and command you need" (`_search_strategy`, `_zone_searches`, without search tools) | evidence | **Fails** |
 | Changes: "look in `<evidence_collected>` for changes" (`_timeline_anchor`, without `search_file`), then "When no change on the failing path turns up — ask specifically" (`rca_diagnosis_block`) | evidence | **Fails** |
-| "When nothing on record excludes a competitor, leave it open and ask for the check" (`_EXCLUSION_GROUNDS_BLOCK`) | evidence | **Fails:** the row that excludes it may be one left out |
+| "When nothing on record excludes a competitor, leave it open and ask for the check" (`_EXCLUSION_GROUNDS_BLOCK`); "Scan `<evidence_collected>`", then "Identify data the new hypothesis requires that the pool doesn't yet cover" (`_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK`) | evidence | **Fails:** the row that answers it may be one left out |
+| After a fix: "No evidence yet: name the output of the post-fix checks", "ask for the re-check instead" (`treatment_instructions`) | evidence, `<fix_verification>` | **Fails** for output left out, unless `<fix_verification>` shows its row |
+| The raw lines: `<search_map>` "FIRST", then the raw lines "only when the search_map can't answer" (`evidence_grounding_block`); "If you need specific patterns" (`_specific_patterns`) | evidence, inside an item | With `search_file` holds: the model searches the file. Without it **fails:** an item shown without its map has the user asked for lines the case holds |
 | `UNSEEN TEXT` (`unseen_text_rule`) | evidence | Holds, too narrow: rule 3 |
-| "User implies new data … ask for the file" (`INVESTIGATION_BASE`); "they submitted no data showing it this turn" (`_CHAT_DATA_BLOCK`) | this turn's files | Holds: they come first, and one left out for room is counted as this turn's |
-| `<search_map>` "FIRST" (`evidence_grounding_block`) | evidence, inside an item | Holds: nothing is concluded from an absent map |
-| "do not repeat the request"; "Do not … repeat the ruled-out step" (`INVESTIGATION_BASE`) | conversation | **Fails after a cut,** unless a standing fact records it |
-| Ask once: "at most once in total per outside operator", "ask once what access they have" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "ask once how it was issued or set" (`_ROOT_CAUSE_TEST_BLOCK`) | conversation | **Fails after a cut,** unless a need or a standing fact records it |
-| "for an offer awaiting an answer read the conversation, `<standing_facts>`, the journal and the milestones" (`_URGENCY_RECOGNITION_BLOCK`) | conversation, journal | **Fails after a cut,** when `<pending_action>` shows another action and no standing fact records the offer |
-| A dismissed problem: "do not re-propose it" (`INQUIRY_TEMPLATE`) | conversation | **Fails after a cut:** `<inquiry_state>` records no dismissal |
-| "If you proposed a diagnostic command or query in a prior turn" (`INVESTIGATION_BASE`) | conversation | Holds: it acts only on a proposal it can see |
+| "User implies new data … ask for the file" (`INVESTIGATION_BASE`); "they submitted no data showing it this turn" (`_CHAT_DATA_BLOCK`) | this turn's files | Holds for a file shown, or counted as this turn's. **Fails** for one with no usable index (rule 2) |
+| "do not repeat the request", "repeat the ruled-out step" (`INVESTIGATION_BASE`); "Asking again for something the user has already declined" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "Do NOT repeat a previous approach without new input" (`treatment_instructions`) | conversation | **Fails after a cut,** unless a standing fact still shown, or for a fix `<fix_verification>`, records it |
+| Ask once: "at most once in total per outside operator", "ask once what access they have" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "ask once how it was issued or set" (`_ROOT_CAUSE_TEST_BLOCK`); "Ask once what drives that mechanism" (`HOLD_ASK_ONCE_EXIT`, in the graph's notes) | conversation | **Fails after a cut,** unless a need or a standing fact still shown records it |
+| "for an offer awaiting an answer read the conversation, `<standing_facts>`, the journal and the milestones" (`_URGENCY_RECOGNITION_BLOCK`) | conversation, journal | **Fails after a cut,** when `<pending_action>` shows another action and no standing fact still shown records the offer |
+| A dismissed problem: "do not re-propose it"; a declined investigation: "Do NOT re-propose investigation in subsequent turns" (`INQUIRY_TEMPLATE`) | conversation | **Fails after a cut:** `<inquiry_state>` records neither |
 | The once-per-case change question (`rca_diagnosis_block`) | conversation, standing facts | Holds: a cut marker is never grounds to ask |
-| How often a need was asked (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`) | evidence needs | Holds: reserved, and it says not to use the conversation |
+| "Never request a check a journal blocker names" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`) | standing facts | **Fails past the journal cap,** which leaves out the oldest entries |
+| How often a need was asked, and "list every outstanding need" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`) | evidence needs | **Fails** for a need the block leaves out: it keeps at most its id, without its text or its count. For a need asked too often the engine itself drops the repeated EVIDENCE suggestion (`is_ask_exhausted`), but not an ask written in the reply |
+| "reference these ids, do not re-emit" (`_graph_lines`); "Never re-state a node already in the graph" (`_CHAIN_EMISSION_BLOCK`); "Every active hypothesis refuted … ask whether the evidence is accurate and complete" (`rca_diagnosis_block`) | causal graph | **Fails past its cap:** lines left out are counted, not shown |
+| "Any other alternative is not excluded: name the check that would settle it" (`exclusions_reminder_parts`) | named exclusions | Holds: the ones past the cap are counted as ruled out |
+| "Re-check the data behind each one" (`_EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM`) | evidence needs, its checklist | Holds: findings past the cap are counted, and nothing is concluded from them |
 | "do not re-discover what is recorded" (`INVESTIGATION_BASE`) | journal | Holds: audited in [Investigation Journal](./investigation-journal.md) |
-| No relevant runbook: "proceed silently" (`_kb_none`), "proceed without mentioning the knowledge base" (`INQUIRY_TEMPLATE`) | runbooks | Holds: nothing is claimed from the absence |
+| No relevant runbook: "proceed silently" (`_kb_none`), "proceed without mentioning the knowledge base" (`INQUIRY_TEMPLATE`), "No Cause's Indicators match" (`rca_diagnosis_block`) | runbooks | Holds: the user is told nothing about the absence |
+| "If you proposed a diagnostic command or query in a prior turn" (`INVESTIGATION_BASE`); "If they ask again after you have answered" (`_EXCLUSION_GROUNDS_BLOCK`); "Check: prior evidence in the case" (`_READING_DISCIPLINE_BLOCK`); "Ask on Inconsistencies" (`rca_diagnosis_block`); "say when a count or a specific line would need the raw file" (`inquiry_reading_uploaded_files`, without `search_file`); "You MUST read the evidence in `<evidence_collected>`" (`_build_da_system_instruction`, without a file reader) | conversation, evidence | Holds: each acts only on what it can see |
 
 What the rules leave open is in §15.
 
@@ -387,7 +407,7 @@ Per-section policies:
   by default, less when the fallback shrinks to fit its budget).
 - **Evidence** — this turn's files, then the existing Tier A/B/C/D sliding
   window, drawing from its allotment. Each current-turn file renders **once**,
-  in full or as a stub, or past the head limit is named in the omitted marker
+  in full or as a stub, or past the head limit is counted in the omitted marker
   (evidence-context-assembly.md §2.1); the section's floor is that part of the
   block (bounded as §7 states).
 - **KB results** — ranked; keep top matches that fit, per-item capped by
@@ -409,7 +429,7 @@ exceeding the hard limit).
   tokens …]` marker.
 - **Current-turn evidence** is bounded by the evidence block's bounds, sized
   from what the reserved sections leave: a fresh upload that does not fit
-  renders as a summary stub, and past the head limit is named in the omitted
+  renders as a summary stub, and past the head limit is counted in the omitted
   marker, so a huge one cannot blow the budget while INV-1 still holds
   ([Evidence Context Assembly §2.1](./evidence-context-assembly.md)).
 - **Continuity** is guaranteed but **bounded**. *As built*, this is realized via
@@ -790,11 +810,12 @@ evidence renderer and the backstop already hold; nothing is rendered to measure.
 INV-1 to INV-5 are properties of the allocator's structure, asserted by tests
 (§14). INV-6 is design, not built:
 
-- **INV-1 (current-turn floor / INV-EC-1):** ≥1 current-turn upload is always
-  present, at minimum as its `search_file`-addressable stub, regardless of how
-  tight the budget is, and every other one is present or named by id in the
-  omitted marker. *As built*: in the normal path via evidence being
-  priority #1 with a floor that covers the current-turn files' renders up to
+- **INV-1 (current-turn floor / INV-EC-1):** ≥1 current-turn upload with a
+  usable structural index is always present, at minimum as its
+  `search_file`-addressable stub, regardless of how tight the budget is, and
+  every other such upload is present or counted in the omitted marker. One
+  without a usable index: §2.1, rule 2. *As built*: in the normal path via
+  evidence being priority #1 with a floor that covers the current-turn files' renders up to
   the continuity room (§7), the renderer fitting to that same bound;
   in the tightest-budget path via the **`FALLBACK_*` current-turn stub slot**, so
   INV-1 holds even on the starvation/overflow fallback (verified by

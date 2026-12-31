@@ -51,7 +51,10 @@ index → summary) instead of dropping at a cliff.
 Current-turn items are the `UploadedFile` rows this turn carried
 (`UploadedFile.arrived_on(current_turn)`): the rows minted this turn, and an
 earlier row the per-case dedup handed back for a byte-identical re-submission
-(#3431). A re-submitted row carries `identical_to_prior_upload_at_turn="N"`,
+(#3431). Only a row with a usable structural index
+(`structural_index_is_searchable`) counts as one: a file whose index is empty or a
+few characters long is neither rendered nor counted in the omitted marker. A
+re-submitted row carries `identical_to_prior_upload_at_turn="N"`,
 N being its minted turn; the rows minted this turn come first and have the
 first claim on full renders. A re-submitted row that `Evidence` rows already
 cite is rendered here all the same, because those rows can give way to Tier B
@@ -166,21 +169,27 @@ Tier C's `[-5:]` kept the five oldest chat rows.
 
 ### 2.3 No cliff — graceful degradation
 
-When the budget is exhausted mid-fill, the builder **skips** (does not `break`)
-the over-budget item and continues — so a single large item never drops every
+Once the case has an `Evidence` row, when the budget is exhausted mid-fill the
+builder **skips** (does not `break`) the over-budget item and continues — so a single large item never drops every
 lower-ranked item behind it. A Tier-A item that doesn't fit downgrades to a
 Tier-B summary — Tier A is walked in score order, so the item that gives way is
 the least relevant one that does not fit, and as a Tier-B summary it still
 ranks above every item that never made Tier A. A Tier-B summary or a historical
 orphan that doesn't fit is skipped: the omission marker counts it and does not
-name it, with or without tools. That falls short of the design, which gives every
-file a stub ([Prompt Token Budget Allocation §2.1](./prompt-token-budget-allocation.md),
-rule 2). Historical
+name it, with or without tools. Historical
 orphans are filled **greedily, newest-first** — newer orphans are *attempted*
 before older ones, but this is a greedy fit, not a strict newest-wins policy: a
 large newer orphan may be skipped while a smaller older one fits. Current-turn
 items are unaffected by this — they are handled by the floor (§2.1)
 before the historical fill runs, so nothing here can evict them.
+
+Before the case has an `Evidence` row (§2.1), an earlier file is rendered in full
+or as a stub with its id. The stubs are kept in upload order; from the first that
+does not fit, that file and every later one are counted and not named.
+
+In both cases an earlier file with no usable index and no row is neither rendered
+nor counted. What the design asks for instead:
+[Prompt Token Budget Allocation §2.1](./prompt-token-budget-allocation.md), rule 2.
 
 ## 3. Token budget (model-aware)
 
@@ -270,8 +279,9 @@ same turn or a later one.
 
 ## 6. Invariants (for regression tests)
 
-- **INV-EC-1 (current-turn presence):** when one or more files are uploaded on
-  turn `T`, the rendered block at turn `T` accounts for **every** such file:
+- **INV-EC-1 (current-turn presence):** when one or more files with a usable
+  index (§2.1) are uploaded on turn `T`, the rendered block at turn `T` accounts
+  for **every** such file:
   rendered (full or as a summary stub), or, past the head limit, counted in the
   omitted marker's `current_turn_count` and named by `file_id` in its
   `current_turn_file_ids`, as many of the first 20 as the room set aside for
@@ -286,9 +296,10 @@ same turn or a later one.
   head limit; the block stays within the head limit, above the floor in §2.1,
   and the section allocator does not cut it. No share of the cap is held back for historical
   evidence.
-- **INV-EC-2 (no cliff):** an oversized item is skipped and the fill continues;
-  it does not `break` and drop every lower-ranked item behind it. Today a skipped
-  older file is counted, not named (§2.3).
+- **INV-EC-2 (no cliff):** once the case has an `Evidence` row, an oversized item
+  is skipped and the fill continues; it does not `break` and drop every
+  lower-ranked item behind it. What becomes of an earlier file that does not fit,
+  with a row or without: §2.3.
 - **INV-EC-3 (graceful degrade):** a Tier-A evidence item that cannot be rendered
   in full downgrades to a Tier-B summary, and a current-turn orphan that cannot
   fit the allotment degrades to a summary stub — rather than vanishing. Historical
