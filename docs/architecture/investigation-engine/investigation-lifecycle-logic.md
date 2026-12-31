@@ -690,8 +690,9 @@ match wins:
   gate's verdict, so on that turn every open-case prompt says it above the
   message (`offer_set_aside_line`, #3651): the message did not accept the offer,
   the case is still open, never say it was accepted, and, when the message also
-  reads as agreement, how to accept if the offer is shown again (its button,
-  or the phrase alone; until then no reply accepts it). The offer returns on a later
+  reads as agreement, that the user can ask for the same action in their next
+  message and will be asked to confirm. It names no button or phrase: nothing is
+  open under that reply to accept (#3669). The offer returns on a later
   turn while it is still earned (fm#1122). The model's own proposal on that
   turn is not held back yet (#2471).
 

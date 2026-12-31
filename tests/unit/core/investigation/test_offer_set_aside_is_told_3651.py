@@ -71,13 +71,32 @@ async def test_the_model_is_told_the_message_did_not_accept(kind, line, message)
     assert not case.state.is_terminal
 
 
-def test_the_line_says_what_a_reply_must_and_must_not_say():
-    line = offer_set_aside_line(OfferKind.CLOSE)
+@pytest.mark.parametrize(
+    "kind, action",
+    [
+        (OfferKind.CLOSE, "close this case"),
+        (OfferKind.RESOLVE, "mark this case resolved"),
+    ],
+)
+def test_the_line_says_what_a_reply_must_and_must_not_say(kind, action):
+    line = offer_set_aside_line(kind)
     assert "The case is still open" in line
     assert "do not say that the user accepted or confirmed the offer" in line
-    assert "its button or the phrase alone will accept it" in line
-    # No offer is open under the reply: a bare "go ahead" would answer nothing.
-    assert "until then no reply does" in line
+    # The one way that works, for the action that was offered.
+    assert f"if they want to {action} they can ask for that" in line
+
+
+@pytest.mark.parametrize("kind", [OfferKind.CLOSE, OfferKind.RESOLVE])
+def test_the_line_names_no_way_to_accept_an_offer_that_is_not_open(kind):
+    """#3669: told how a later offer is accepted, the model told the user to
+    press the button or send the phrase, with nothing open under the reply."""
+    line = offer_set_aside_line(kind)
+    assert "no offer is waiting for an answer" in line
+    for word in ("button", "phrase", "acceptance alone", "shown again"):
+        assert word not in line
+
+
+def test_no_offer_set_aside_no_line():
     assert offer_set_aside_line(None) == ""
 
 

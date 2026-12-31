@@ -1096,21 +1096,24 @@ def offer_set_aside_line(kind: Optional[OfferKind]) -> str:
     message set an open resolve or close offer aside
     (``offers.offer_set_aside_by_message``), else "" (#3651). Without it a
     model reading "... Go ahead." under its own offer told the user they had
-    accepted it. An offer is accepted by its button or a bare phrase only
-    (#1783), and the model is told so here because it cannot see the gate's
-    verdict. The last rule is conditional: most such messages are questions,
-    which need no word about the offer."""
+    accepted it. The model is told so here because it cannot see the gate's
+    verdict. It says only what holds now: nothing is open under the reply, so
+    it names no way of accepting an offer (told how a later one is accepted,
+    the model passed that on as what to do now, #3669) but the one that works,
+    asking again. The last rule is conditional: most such messages are
+    questions, which need no word about the offer."""
     if kind is None:
         return ""
+    action = _OFFER_SET_ASIDE[kind]
     return (
         f"**THE USER'S MESSAGE BELOW DID NOT ACCEPT THE OFFER TO "
-        f"{_OFFER_SET_ASIDE[kind].upper()}.** An offer is accepted only by its "
-        "button or by a reply that is the acceptance alone; this message holds "
-        "more, or came with a file, so the system set the offer aside. The case "
-        "is still open. Answer the message, and do not say that the user "
-        "accepted or confirmed the offer, whatever words they used. If the "
-        'message also reads as agreement ("go ahead", "yes"), tell them the case '
-        "is still open. If the offer is shown again, its button or the phrase "
-        "alone will accept it; until then no reply does, so do not ask for one."
+        f"{action.upper()}.** It holds more than an acceptance, or came with a "
+        "file, so the system set the offer aside. The case is still open, and "
+        "no offer is waiting for an answer. Answer the message, and do not say "
+        "that the user accepted or confirmed the offer, whatever words they "
+        'used. If the message also reads as agreement ("go ahead", "yes"), tell '
+        "them the case is still open, and that if they want to "
+        f"{action} they can ask for that in their next message and will be "
+        "asked to confirm. Give no other way to do it."
         "\n\n"
     )
