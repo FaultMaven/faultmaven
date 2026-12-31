@@ -65,11 +65,11 @@ a coherence warning at startup.
 `FileStorageService` generates keys as:
 
 ```text
-{organization_id}/{case_id}/{YYYY-MM-DD}/{uuid12}_{sanitized_filename}
+{enterprise_id}/{case_id}/{YYYY-MM-DD}/{uuid12}_{sanitized_filename}
 ```
 
 The key is stored on `UploadedFile.storage_ref` and is opaque to everything
-above the service — it is a backend key, not a path. Organization and case
+above the service — it is a backend key, not a path. Enterprise and case
 components are sanitized so a hostile identifier cannot escape its prefix, and
 `retrieve_file` rejects traversal sequences and absolute keys before the
 backend sees them.
@@ -83,7 +83,7 @@ a companion **sidecar object** at key `{key}.meta.json`:
 ```json
 {
   "case_id": "case_abc",
-  "organization_id": "org_xyz",
+  "enterprise_id": "ent_xyz",
   "uploaded_at": "2026-04-18T10:00:00+00:00",
   "linked": false,
   "schema_version": 1
@@ -100,7 +100,8 @@ timed out after the commit; the database reference keeps that blob.) The `storag
 `linked=false`, older than `ORPHAN_FILE_TTL_HOURS`, **and not named by any
 `uploaded_files.storage_ref` row**. A file with no sidecar is *never* deleted,
 and neither is one whose sidecar cannot be read — unknown state is not a
-licence to delete.
+licence to delete. The objects of a case's archive are written without one
+([Case Archiving](case-archiving.md)).
 
 The sidecar is a **cache** of the database's linkage state, and the database
 is the authority (#1232). `mark_linked` is best-effort, so a transient failure
