@@ -275,9 +275,12 @@ pytestmark = [
 #: published KB upload or conversion.
 #: ``deletion_records`` joins it with revision 027 (#3566): what a delete of a
 #: case or knowledge item reached, with the ids it covered.
+#: ``case_archives`` joins it with revision 030 (#3576): a case's finished
+#: archives.
 ENTERPRISE_SCOPED_TABLES = frozenset(
     {
         "case_actions",
+        "case_archives",
         "case_entities",
         "case_messages",
         "case_tags",

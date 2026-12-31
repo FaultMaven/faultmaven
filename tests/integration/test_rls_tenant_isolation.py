@@ -490,6 +490,8 @@ async def test_rls_enabled_and_policy_present(superuser_engine):
             "kb_request_receipts",
             # what a delete reached, revision 027 (#3566)
             "deletion_records",
+            # a case's finished archives, revision 030 (#3576)
+            "case_archives",
             # no enterprise_id of its own: one hop through teams
             "team_members",
         ):

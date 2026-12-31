@@ -47,8 +47,8 @@ TEST_DB = os.path.join(os.environ[TEST_DATA_ROOT_ENV], "test_migration.db")
 # the 001-053 chain) plus additive revisions on top of it, so the seed
 # assertions below reverse the whole schema with "downgrade base" and each
 # additive revision is stepped over on its own.
-#: 029_enterprise_deletion_mark
-HEAD_REVISION = "c7d41e9a52b8"  # pragma: allowlist secret
+#: 030_case_archives
+HEAD_REVISION = "b2c832d96f73"  # pragma: allowlist secret
 #: The baseline, which every additive revision parents onto.
 BASELINE_REVISION = "a1e0c17bd001"  # 001_enterprise_baseline
 #: The first additive revision.
@@ -317,10 +317,12 @@ def get_current_revision(database_url: str) -> str:
 # the knowledge-suggestion subsystem (#1897). ``investigation_sessions`` is
 # gone: 017 retired the investigation-sessions subsystem (#1935).
 # ``kb_request_receipts`` is 024's: one row per published keyed KB upload or
-# conversion (#2433).
+# conversion (#2433). ``case_archives`` is 030's: one row per finished archive
+# of a case (#3576).
 EXPECTED_TABLES = [
     "alembic_version",
     "case_actions",
+    "case_archives",
     "case_entities",
     "case_messages",
     "case_tags",
@@ -898,14 +900,15 @@ class TestLlmUsageLedgerRevision:
         result = run_alembic(f"downgrade {BASELINE_REVISION}", database_url)
         assert result.returncode == 0, result.stderr
         assert get_current_revision(database_url) == BASELINE_REVISION
-        # Less the ledger, 010's and 024's receipts and 027's records; plus the
-        # tables the baseline creates and 009, 011 and 017 drop, which stepping
-        # down over them restores.
+        # Less the ledger, 010's and 024's receipts, 027's records and 030's
+        # archives; plus the tables the baseline creates and 009, 011 and 017
+        # drop, which stepping down over them restores.
         assert get_tables(TEST_DB) == sorted(
             (
                 set(before)
                 - set(LLM_USAGE_TABLES)
                 - {"turn_receipts", "kb_request_receipts", "deletion_records"}
+                - {"case_archives"}
             )
             | {"case_checkpoints", "knowledge_suggestions", "investigation_sessions"}
         )

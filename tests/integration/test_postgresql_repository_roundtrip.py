@@ -70,6 +70,11 @@ from tests.integration.modules.case.case_roundtrip_guard import (
     assert_every_field_round_trips,
     roundtrip_fixtures,
 )
+from tests.integration.security.conftest import (
+    _execute,
+    alembic_on,
+    database_of_its_own,
+)
 from tests.utils import pg_tenant, seed_users
 
 pytestmark = [
@@ -1281,3 +1286,33 @@ async def test_every_case_field_round_trips_on_postgres(tenant):
         tenant.enterprise_id, organization_id, tenant.owner, driver_id
     )
     await assert_every_field_round_trips(save, get_fresh, fixtures)
+
+
+async def test_a_column_added_to_cases_fails_no_read_on_a_running_server():
+    """The migration of a rolling update, beside a server that already serves
+    (#3576): ``get`` is prepared on a pooled connection, and its result keeps its
+    shape. In a database of its own, because the column stays."""
+    async with database_of_its_own(os.environ["DATABASE_URL"], "fm_added") as url:
+        result = alembic_on(url, "upgrade head")
+        assert result.returncode == 0, result.stderr[-2000:]
+        async with pg_tenant(url, "added") as tenant:
+            engine = create_async_engine(url, pool_size=1, max_overflow=0)
+            sessions = async_sessionmaker(engine, expire_on_commit=False)
+            case = _make_case(tenant.enterprise_id, tenant.owner)
+
+            async def read() -> tuple[int, Case]:
+                async with sessions() as session:
+                    backend = await session.scalar(text("SELECT pg_backend_pid()"))
+                    repository = PostgreSQLHybridCaseRepository(session)
+                    return backend, await repository.get(case.case_id)
+
+            try:
+                async with sessions() as session:
+                    await PostgreSQLHybridCaseRepository(session).save(case)
+                before = [await read() for _ in range(3)]
+                await _execute(url, "ALTER TABLE cases ADD COLUMN added_later TEXT")
+                after = await read()
+            finally:
+                await engine.dispose()
+            assert before == [after] * 3
+            assert after[1].title == case.title

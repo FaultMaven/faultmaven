@@ -50,8 +50,8 @@ ROLE_UNCONFIRMED = (
 )
 FINISH = (
     "Do not repeat this request. To finish, revoke the user's tokens with POST "
-    "/api/v1/auth/users/5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11/revoke-tokens. This is an API call; the "
-    "dashboard has no control for it. Reload the list to see the saved change."
+    "/api/v1/auth/users/5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11/revoke-tokens. This is an API call. "
+    "Reload the list to see the saved change."
 )
 AGAIN = (
     "This answer does not confirm that the id names an account. Send this "
