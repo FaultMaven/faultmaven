@@ -534,8 +534,7 @@ class CaseDeleteGate:
     async def begin_archiving(self, case: CaseKey) -> "CaseTombstone":
         """``begin`` for archiving, which raises as it does. What meets the gate
         is then told of archiving, and ``deleting`` stays ``False``. ``end`` it
-        with ``deleted=False``. Nothing calls this yet: the archiving job will
-        (#3576)."""
+        with ``deleted=False``. ``fm-archive-cases`` calls it (#3576)."""
         return await self._take(case, ARCHIVING + secrets.token_hex(16))
 
     async def _take(self, case: CaseKey, token: str) -> "CaseTombstone":
@@ -618,6 +617,14 @@ class CaseTombstone:
 
     def __init__(self, claim: OwnedClaim) -> None:
         self._claim = claim
+
+    async def held(self) -> bool:
+        """Whether the gate is still this holder's, as it can lapse unnoticed.
+        :class:`CaseDeleteUnavailable` when that cannot be read."""
+        try:
+            return await self._claim.held()
+        except Exception as exc:
+            raise CaseDeleteUnavailable() from exc
 
     async def end(self, *, deleted: bool) -> None:
         """Delete the tombstone, unless the row is gone: then it lapses alone."""

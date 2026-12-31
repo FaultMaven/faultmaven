@@ -494,12 +494,14 @@ def _build_registry() -> Dict[str, RegistryEntry]:
     )
     from faultmaven.modules.case.contracts import (
         ICaseAccountReader,
+        ICaseArchiver,
         ICaseCreatorCount,
         ICaseDriverRelease,
         ICaseMetadataReader,
         ICaseRepository,
         ICaseStoreEraser,
     )
+    from faultmaven.modules.case.domain.services.case_archiving import CaseArchiver
     from faultmaven.modules.case.domain.services.case_erasure import (
         SessionPointerEraser,
         UnavailableStoreEraser,
@@ -578,6 +580,7 @@ def _build_registry() -> Dict[str, RegistryEntry]:
                 SessionlessUserRepository,
             ),
         ),
+        RegistryEntry(interface=ICaseArchiver, reals=(CaseArchiver,)),
         RegistryEntry(
             interface=ICaseStoreEraser,
             reals=(

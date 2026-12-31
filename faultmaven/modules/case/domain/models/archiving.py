@@ -3,13 +3,32 @@ case-archiving.md``, "The mark"). The notice a reader sees and the job that
 archives both take the date from :func:`archive_due_at`."""
 
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Iterable, Literal, NamedTuple, Optional
 
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.utils.datetime import parse_utc_timestamp
 
 ARCHIVE_AFTER = timedelta(days=90)
 NOTICE_BEFORE = timedelta(days=14)
+
+
+class ArchivingEnd(NamedTuple):
+    """What became of a due case. ``left``: a limit of the run left it. ``later``:
+    something else came first. ``refused``: it cannot be archived as it is.
+    ``failed``: an error, and ``storage_failed`` when the file storage raised it.
+    ``reason`` says why for the last two, with ids alone."""
+
+    kind: Literal["archived", "left", "later", "refused", "failed"]
+    reason: str = ""
+    storage_failed: bool = False
+
+
+class ArchivingStopped(Exception):
+    """A store that every case needs has failed: no case can be archived now."""
+
+    def __init__(self, store: str) -> None:
+        self.store = store
+        super().__init__(f"{store} failed")
 
 
 def archive_due_at(
@@ -28,6 +47,19 @@ def archive_due_at(
     return max(quiet_since + ARCHIVE_AFTER, opens)
 
 
+def archive_due_from_rows(
+    ended_at: Any, undone_at: Any, user_turns: Iterable[Any], *, start: date
+) -> datetime:
+    """``archive_due_at`` of times as they are stored: ``user_turns`` has the
+    ``created_at`` of every user message."""
+    return archive_due_at(
+        ended_at=_utc(ended_at),
+        last_user_turn_at=max(map(_utc, user_turns), default=None),
+        undone_at=_utc(undone_at) if undone_at else None,
+        start=start,
+    )
+
+
 def archive_notice(
     case: Case, *, start: Optional[date], now: datetime
 ) -> Optional[datetime]:
@@ -36,12 +68,9 @@ def archive_notice(
     archived or is marked as being deleted."""
     if start is None or not case.is_terminal or case.archived_at or case.deleting_since:
         return None
-    turns = [_utc(m["created_at"]) for m in case.messages if m["role"] == "user"]
-    due = archive_due_at(
-        ended_at=_utc(case.closed_at),
-        last_user_turn_at=max(turns, default=None),
-        undone_at=_utc(case.archive_undone_at) if case.archive_undone_at else None,
-        start=start,
+    turns = [m["created_at"] for m in case.messages if m["role"] == "user"]
+    due = archive_due_from_rows(
+        case.closed_at, case.archive_undone_at, turns, start=start
     )
     return due if now >= due - NOTICE_BEFORE else None
 

@@ -1,0 +1,202 @@
+"""Archives one finished case (#3576): ``docs/architecture/data-and-storage/
+case-archiving.md``, "The mark".
+
+Under the case's gate the archive is written first, and one transaction then marks
+the case and records the archive. Stopped anywhere, the case is as it was, or it is
+archived. At most, objects that no row names are left in storage.
+"""
+
+import logging
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from typing import Any, AsyncIterator, Awaitable, Callable, List, Optional, Tuple
+from uuid import uuid4
+
+from faultmaven.exceptions import CaseBeingDeletedError, CaseStorageError
+from faultmaven.infrastructure.concurrency.inflight import (
+    CaseDeleteGate,
+    CaseDeleteUnavailable,
+    CaseKey,
+    CaseTombstone,
+    CaseWorkInProgress,
+)
+from faultmaven.infrastructure.persistence.database import get_db_session, get_engine
+from faultmaven.modules.case.domain.models.archiving import (
+    ARCHIVE_AFTER,
+    ArchivingEnd,
+    ArchivingStopped,
+    archive_due_from_rows,
+)
+from faultmaven.modules.case.infrastructure.archiving import marking
+from faultmaven.modules.case.infrastructure.archiving.archive import (
+    Archive,
+    ArchiveStorage,
+    UploadsMissingError,
+    remove_archive,
+    write_archive,
+)
+from faultmaven.modules.case.infrastructure.archiving.content import ArchiveContentError
+
+logger = logging.getLogger(__name__)
+
+#: How many finished cases are read at a time.
+PAGE = 200
+
+
+class _Later(Exception):
+    """Something else came first, and nothing is wrong."""
+
+
+class _ObjectsLeft(CaseStorageError):
+    """What was written of an archive could not be removed again."""
+
+
+@dataclass
+class CaseArchiver:
+    """Implements ``ICaseArchiver``."""
+
+    storage: Optional[ArchiveStorage]
+    gate: CaseDeleteGate
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
+
+    async def without_an_end(self, enterprise_id: str) -> List[str]:
+        async with get_db_session() as session:
+            return await marking.cases_without_an_end(session, enterprise_id)
+
+    async def due_cases(
+        self, enterprise_id: str, *, now: datetime, start: Optional[date]
+    ) -> AsyncIterator[Tuple[str, datetime]]:
+        last = None
+        while True:
+            async with get_db_session() as session:
+                page = await marking.finished_cases(
+                    session, enterprise_id, now - ARCHIVE_AFTER, last, PAGE
+                )
+            for case in page:
+                due_at = _due_at(case, start or date.min)
+                if due_at <= now:
+                    yield case.case_id, due_at
+            if len(page) < PAGE:
+                return
+            last = page[-1]
+
+    async def archive(
+        self, case_id: str, enterprise_id: str, start: date, *, accept_missing: bool
+    ) -> ArchivingEnd:
+        if self.storage is None:
+            raise ArchivingStopped("the file storage")
+        case = (enterprise_id, case_id)
+        try:
+            gate = await self.gate.begin_archiving(case)
+            try:
+                await self._mark(case, gate, start, accept_missing)
+            finally:
+                await gate.end(deleted=False)
+        except (_Later, CaseWorkInProgress, CaseBeingDeletedError):
+            return ArchivingEnd("later")
+        except CaseDeleteUnavailable as error:
+            raise ArchivingStopped("Redis") from error
+        except ArchivingStopped:
+            raise
+        except Exception as error:
+            end = _end_of(error)
+            # The frames say which check refused it, or where it failed.
+            what = "Case %s was not archived: %s"
+            logger.error(what, case_id, end.kind, exc_info=error)
+            return end
+        return ArchivingEnd("archived")
+
+    async def _mark(
+        self, case: CaseKey, gate: CaseTombstone, start: date, accept_missing: bool
+    ) -> None:
+        """Archive the case and mark it, or raise what kept it from that."""
+        now = self.clock()
+
+        async def look(session: Any) -> marking.FinishedCase:
+            found = await marking.finished_case(session, *case)
+            if found is None or _due_at(found, start) > now:
+                raise _Later()
+            return found
+
+        async def record(session: Any, archive: Archive, seen: Any) -> None:
+            await marking.mark_archived(session, seen, now)
+            await marking.record_archive(session, archive, now)
+
+        await self._write_and_record(case, gate, look, record, accept_missing)
+
+    async def _write_and_record(
+        self,
+        case: CaseKey,
+        gate: CaseTombstone,
+        look: Callable[[Any], Awaitable[marking.FinishedCase]],
+        record: Callable[[Any, Archive, Any], Awaitable[None]],
+        accept_missing: bool,
+    ) -> None:
+        """Write a new archive of the case, and record it in one transaction.
+
+        ``look`` reads the case, or raises when it is not to be archived. It is asked
+        before, and again in that transaction, which holds the case's row locked: the
+        version has to be the same. ``record`` then writes the archive's row and what
+        belongs to it. When this raises, no row names the archive and it is removed.
+        Only ``ArchivingStopped`` leaves that open, and nothing is removed.
+        """
+        (enterprise_id, case_id), archive_id = case, str(uuid4())
+        try:
+            async with get_db_session() as session:
+                before = await look(session)
+            archive = await write_archive(
+                get_engine(),
+                self.storage,
+                case_id,
+                enterprise_id,
+                archive_id=archive_id,
+                accept_missing=accept_missing,
+            )
+            if not await gate.held():
+                raise _Later()
+            async with get_db_session() as session:
+                await marking.lock_case(session, case_id)
+                if (await look(session)).version != before.version:
+                    raise _Later()
+                await record(session, archive, before)
+        except Exception as error:
+            if await self._is_recorded(case_id, archive_id):
+                return  # it was committed, and only the answer was lost
+            try:
+                await remove_archive(self.storage, case_id, enterprise_id, archive_id)
+            except CaseStorageError as not_removed:
+                raise _ObjectsLeft(str(not_removed)) from error
+            if isinstance(error, ArchiveContentError) and not await gate.held():
+                raise _Later() from error  # a delete can have taken the rows
+            raise
+
+    async def _is_recorded(self, case_id: str, archive_id: str) -> bool:
+        """Whether the last transaction was committed. A commit that was not answered
+        can still land: it holds the case's row until then, and this waits for it.
+        A database that answers here has not failed: the error was that case's."""
+        try:
+            async with get_db_session() as session:
+                await marking.lock_case(session, case_id)
+                return await marking.is_recorded(session, archive_id)
+        except Exception as error:
+            logger.error("Whether case %s was archived could not be read", case_id)
+            raise ArchivingStopped("the database") from error
+
+
+def _due_at(case: marking.FinishedCase, start: date) -> datetime:
+    times = (case.ended_at, case.undone_at, case.user_turns)
+    return archive_due_from_rows(*times, start=start)
+
+
+def _end_of(error: Exception) -> ArchivingEnd:
+    """How an error of one case ends it, in words that hold nothing of the case."""
+    if isinstance(error, UploadsMissingError):
+        lost = f"uploads that are not in storage: {' '.join(error.file_ids)}"
+        return ArchivingEnd("refused", lost)
+    if isinstance(error, ArchiveContentError):
+        return ArchivingEnd("refused", "its content cannot be archived")
+    if isinstance(error, CaseStorageError):
+        left = isinstance(error, _ObjectsLeft)
+        what = "a storage error" + left * "; objects of its archive may be left there"
+        return ArchivingEnd("failed", what, storage_failed=True)
+    return ArchivingEnd("failed", "an error, which the log has")

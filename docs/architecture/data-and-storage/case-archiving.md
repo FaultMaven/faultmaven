@@ -1,10 +1,10 @@
 # Case Archiving
 
-**Status:** being built. Nothing archives a case yet, so nothing takes the gate for archiving. The API
-already treats a case that carries the mark as *The mark* and *Reading the record* say, shows the date
-once one is set, and answers as listed below while archiving holds the gate. The work is
-[#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
-stays so: the hosted service switches it on after the last stage.
+**Status:** being built. *The mark*, *The job*, *The archive* and *Reading the record* describe what
+the code does, but for the repair and the removal of an archive that no row names. The trim and the
+undo are not built. No case is archived yet: no start date is set, and nothing schedules the job. The
+work is [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by
+default, and stays so: the hosted service switches it on after the last stage.
 
 A resolved or closed case becomes a read-only record after 90 days without a user turn. It is meant
 for the hosted service. A self-hosted server keeps export and delete, and archives nothing.
@@ -67,6 +67,52 @@ the mark on, after the access is recorded: after the trim they would show an emp
 The mark is written only if the case's version is the one that was checked, and it raises that
 version, so a save that began before it fails, and a save of a case loaded with the mark is refused.
 The database does not refuse other late writes; the trim's check catches them.
+
+## The job
+
+`fm-archive-cases` is one run. It goes through the enterprises one at a time, as the application's
+database role, and begins with another one each day. One that is closed or being erased is passed
+over. In each it takes the cases that are due, the one that ended first in front. For a case it:
+
+1. takes the gate;
+2. reads the case, and its version;
+3. writes the archive, all three objects;
+4. looks whether it still holds the gate;
+5. in one transaction, locks the case's row and looks at the case again: that it is due by its times
+   now, has the same version, and neither it nor its enterprise is being deleted or closed. Then it
+   sets the mark and inserts the archive's row;
+6. lets the gate go.
+
+So a case is marked only together with the row of an archive that was written under the same gate.
+Stopped anywhere, it is as it was, or it is archived. When step 5 did not commit, the job removes
+the three objects of its archive by their keys. When the answer to the commit was lost, it first
+reads whether a row names the archive, under the case's lock, for which a commit under way has to
+finish. When that cannot be read either, it removes nothing. A run that is ended from outside in
+steps 3 to 5 leaves objects that no row names.
+
+How a case ends:
+
+| | What it means | The run |
+|---|---|---|
+| archived | It is marked | goes on |
+| later | It is in use, or changed since step 2 | goes on |
+| refused | An upload is not in storage, or the content or its text cannot be archived | goes on, exit 1 |
+| failed | An error at this case, also a statement that the database refused for it | goes on, exit 1 |
+| failed, a storage error | Storage failed at an object of it | goes on, exit 1; ends at the third in a row |
+
+Redis, or a database that does not answer, ends the run at once with exit 1. An operator can archive
+a case whose upload is lost, by its id (`--case`, `--accept-missing-uploads`); its archive names the
+upload as missing.
+
+A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case that
+was not archived does not count towards the 300. Nothing bounds the time of one case but the limits
+of its statements and storage calls.
+
+It reports by counts and ids alone: enterprises, cases due, how they ended, those a limit left, and
+how long ago the oldest that waits was due. It also exits 1 when a finished case has no end time,
+when it saw no enterprise, and when a case that waits was due more than 14 days ago. Before the start
+date, or without one, it takes no gate and writes nothing. It says how many cases are past their 90
+days, and exits 1 only for a store that failed or a case without an end time.
 
 ## The archive
 

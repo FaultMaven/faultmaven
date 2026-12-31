@@ -24,7 +24,11 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
-from faultmaven.exceptions import ServiceError, ValidationException
+from faultmaven.exceptions import (
+    CaseStorageError,
+    ServiceError,
+    ValidationException,
+)
 from faultmaven.services.base import BaseService
 from faultmaven.utils.exception_name import (
     exception_class_chain,
@@ -617,6 +621,15 @@ class FileStorageService(BaseService):
         call = partial(self.backend.store_file, key, data, content_type)
         await self._on_case_key(enterprise_id, case_id, key, call)
 
+    async def delete_archive_object(
+        self, enterprise_id: str, case_id: str, key: str
+    ) -> None:
+        """Delete an object of an archive, if it is there. Never an upload."""
+        if self.is_case_key(enterprise_id, case_id, key, upload=True):
+            raise ServiceError("Not a key of an archive's object")
+        call = partial(self.backend.delete_file, key)
+        await self._on_case_key(enterprise_id, case_id, key, call)
+
     async def read_case_object(
         self, enterprise_id: str, case_id: str, key: str
     ) -> Optional[bytes]:
@@ -647,7 +660,7 @@ class FileStorageService(BaseService):
         try:
             return await call()
         except Exception as e:
-            raise ServiceError(
+            raise CaseStorageError(
                 f"Storage failed for case {case_id}: {exception_class_chain(e)}"
             ) from None
 

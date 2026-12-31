@@ -484,7 +484,7 @@ as `case_archiving_start_date`.
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `CASE_ARCHIVING_START_DATE` | date (`YYYY-MM-DD`) | empty | The day, from 00:00 UTC, on which cases can first be archived. Empty: no case is archived and none shows a date. Anything but a date fails startup, and so does a value without `DEPLOYMENT_MODE=cloud`, in the server, the jobs and every `fm-*` command that reads the settings |
+| `CASE_ARCHIVING_START_DATE` | date (`YYYY-MM-DD`) | empty | The day, from 00:00 UTC, on which cases can first be archived. Empty: no case is archived and none shows a date. `fm-archive-cases` does the archiving; before this day it only counts the cases that are due. Anything but a date fails startup, and so does a value without `DEPLOYMENT_MODE=cloud`, in the server, the jobs and every `fm-*` command that reads the settings |
 
 ## Knowledge Base Indexing
 
