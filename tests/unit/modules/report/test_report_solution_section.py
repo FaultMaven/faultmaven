@@ -30,6 +30,7 @@ from faultmaven.core.investigation.terminal_transitions import (
     _execute_closed_transition,
 )
 from faultmaven.modules.case.contracts import (
+    NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     AttemptOutcome,
     ClosureReason,
     FixWindowRecord,
@@ -625,7 +626,6 @@ _UNRESOLVED = [
     ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE,
     ClosureReason.CLOSED_RCA_INFEASIBLE,
     ClosureReason.CLOSED_RESTATEMENT_HELD,
-    ClosureReason.MITIGATION_SUFFICIENT,
 ]
 
 
@@ -653,6 +653,97 @@ async def test_3653_the_record_decides_not_the_reason(reason):
 async def test_3653_a_close_whose_case_holds_no_fix_has_no_fix_section(reason):
     report = await _closed(_deferring(), reason)
     assert "## Solution" not in report and "## Proposed Solution" not in report
+
+
+@pytest.mark.parametrize("reason", _UNRESOLVED)
+async def test_3653_a_fix_only_proposed_is_stated_as_not_executed(reason):
+    report = await _closed(_deferring((_DEFERRED, "pending", _SOLUTION, 4)), reason)
+    section = _section(report, "## Proposed Solution")
+    assert _entries(section) == [f"**1. Fix: {_DEFERRED}**"]
+    assert "No fix was recorded as executed" in section
+
+
+@pytest.mark.parametrize("reason", _UNRESOLVED)
+async def test_3653_a_close_with_no_action_lists_its_solutions(reason):
+    case = _deferring()
+    case.solutions = [_solution(_DEFERRED, title=f"Fix: {_DEFERRED}")]
+    report = await _closed(case, reason)
+    assert _NO_ACTION in _section(report, "## Solutions Proposed")
+    assert report.count(f"Fix: {_DEFERRED}**") == 1
+
+
+async def test_3653_a_solution_no_action_matches_is_not_beside_an_executed_fix():
+    """It may be the executed fix in other words (fm#1091): never stated as a
+    permanent fix still to do."""
+    case = _deferring(("Restart the pool", "accepted", _SOLUTION, 3))
+    case.solutions.append(_solution("Restart the connection pool", title="Fix: again"))
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+    assert "## Solution Applied" in report
+    assert "## Proposed Solution" not in report and "Fix: again" not in report
+
+
+def _refused(*, reported=None, reason="its root cause was not established"):
+    """A fix M5 refused: the usual one where no cause was identified."""
+    case = _deferring((_DEFERRED, "pending", _DIAGNOSTIC, 4))
+    (action,) = case.proposed_actions
+    action.downgrade_reason, action.reported_done_in_turn = reason, reported
+    return case
+
+
+@pytest.mark.parametrize("reason", [*_UNRESOLVED, ClosureReason.CLOSED_FALSE_ALARM])
+async def test_3653_a_reported_change_is_named_as_what_the_user_reported(reason):
+    """It registered as no fix, so it is neither applied nor proposed."""
+    report = await _closed(_refused(reported=6), reason)
+    section = _section(report, "## Changes Reported")
+    assert _entries(section) == [f"**1. Fix: {_DEFERRED}**"]
+    assert "Reported at turn 6." in section
+    assert "not registered as a fix" in section.replace("\n", " ")
+    for heading in ("## Solution Applied", "## Proposed Solution", "## Fixes Sugg"):
+        assert heading not in report
+
+
+@pytest.mark.parametrize("reason", _UNRESOLVED)
+async def test_3653_a_refused_fix_is_named_as_one_whose_cause_was_not_established(
+    reason,
+):
+    report = await _closed(_refused(), reason)
+    section = _section(report, "## Fixes Suggested, Cause Not Established")
+    assert _entries(section) == [f"**1. Fix: {_DEFERRED}**"]
+    assert "not recorded as executed" in section
+    assert "## Changes Reported" not in report
+
+
+async def test_3653_a_false_alarm_names_no_refused_fix():
+    report = await _closed(_refused(), ClosureReason.CLOSED_FALSE_ALARM)
+    assert _DEFERRED not in report
+
+
+async def test_3653_a_diagnostic_or_refused_workaround_is_no_suggested_fix():
+    diagnostic = _refused(reason=None)
+    workaround = _refused(reason=NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON)
+    for case in (diagnostic, workaround):
+        report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+        assert _DEFERRED not in report
+
+
+async def test_3653_a_refused_fix_since_offered_is_listed_once():
+    case = _refused()
+    case.proposed_actions.append(
+        _action(case.case_id, _DEFERRED, "pending", 7, _SOLUTION)
+    )
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+    assert "## Proposed Solution" in report and "## Fixes Suggested" not in report
+    assert report.count(f"Fix: {_DEFERRED}**") == 1
+
+
+async def test_3653_a_false_alarm_with_a_mitigation_proposes_nothing():
+    """The section that renders does not change what a false alarm says."""
+    case = _deferring(
+        (_REPLICA, "pending", _MITIGATION, 3), (_DEFERRED, "pending", _SOLUTION, 5)
+    )
+    report = await _closed(case, ClosureReason.CLOSED_FALSE_ALARM)
+    assert _DEFERRED not in report and _REPLICA not in report
+    assert "No mitigation was recorded" not in report
 
 
 async def test_3653_a_false_alarm_states_what_ran_and_proposes_nothing():
