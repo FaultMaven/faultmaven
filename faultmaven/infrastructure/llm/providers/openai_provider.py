@@ -362,6 +362,11 @@ class OpenAIProvider(BaseLLMProvider):
         """
         return bool(cls._DEFAULT_REASONING_MODEL_RE.search(model_name.lower()))
 
+    def tools_disable_reasoning(self, model: Optional[str] = None) -> bool:
+        """True on the families ``_generate`` pins to ``reasoning_effort:
+        "none"`` beside function tools (``_defaults_reasoning``)."""
+        return self._defaults_reasoning(self.get_effective_model(model))
+
     @classmethod
     def _capability_for_model_name(cls, model_name: str) -> StructuredOutputCapability:
         """Classify an OpenAI model *name* (no config lookup).
@@ -1118,6 +1123,11 @@ class OpenAIProvider(BaseLLMProvider):
                         prompt_tokens - cache_read_tokens - cache_write_tokens, 0
                     )
 
+                    # Part of completion_tokens; absent = no figure reported.
+                    reasoning_tokens = (
+                        usage.get("completion_tokens_details") or {}
+                    ).get("reasoning_tokens")
+
                     response_time = self._get_response_time_ms()
 
                     return LLMResponse(
@@ -1125,6 +1135,11 @@ class OpenAIProvider(BaseLLMProvider):
                         confidence=self.config.confidence_score,
                         provider=self.provider_name,
                         model=effective_model,
+                        thinking_tokens=(
+                            reasoning_tokens
+                            if isinstance(reasoning_tokens, int)
+                            else None
+                        ),
                         tokens_used=tokens_used,
                         response_time_ms=response_time,
                         tool_calls=tool_calls,

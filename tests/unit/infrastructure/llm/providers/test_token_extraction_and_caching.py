@@ -217,6 +217,29 @@ class TestGeminiExtractionAndCaching:
 @pytest.mark.unit
 @pytest.mark.asyncio
 class TestOpenAIExtractionAndCaching:
+    @pytest.mark.parametrize(
+        "details, expected",
+        [({"reasoning_tokens": 64}, 64), ({"reasoning_tokens": 0}, 0), (None, None)],
+    )
+    async def test_reasoning_tokens_are_reported_as_part_of_the_output(
+        self, openai_provider, details, expected
+    ):
+        """No figure is ``None``, never 0 (#3625)."""
+        usage = {"prompt_tokens": 10, "completion_tokens": 90, "total_tokens": 100}
+        if details is not None:
+            usage["completion_tokens_details"] = details
+        session = _mock_aiohttp_session(
+            {
+                "choices": [{"message": {"content": "hi", "role": "assistant"}}],
+                "usage": usage,
+            }
+        )
+        with patch("aiohttp.ClientSession", return_value=session):
+            result = await send_to_model(openai_provider, prompt=vetted("hi"))
+
+        assert result.thinking_tokens == expected
+        assert result.output_tokens == 90
+
     async def test_cached_tokens_subtracted_from_input(self, openai_provider):
         response_data = {
             "choices": [{"message": {"content": "hi", "role": "assistant"}}],

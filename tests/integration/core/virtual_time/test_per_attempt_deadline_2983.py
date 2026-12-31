@@ -16,13 +16,17 @@ Each pin names the mutant it fails on.
 
 import asyncio
 import logging
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
 
 from faultmaven.config import retry_budget
 from faultmaven.core.investigation.llm_error_handler import LLMErrorHandler, RetryConfig
-from faultmaven.core.investigation.turn_budget import bind_turn_deadline
+from faultmaven.core.investigation.turn_budget import (
+    bind_turn_deadline,
+    hold_back_turn_budget,
+)
 from faultmaven.exceptions import (
     TURN_BUDGET_EXHAUSTED,
     LLMAttemptTimeout,
@@ -203,6 +207,52 @@ class TestTheTurnBudget:
         assert elapsed == pytest.approx(15.5)
         assert sends(fallback) == []
         assert health(router, "gemini") == 0 and health(router, "fireworks") == 0
+
+    @pytest.mark.parametrize(
+        ("turn", "held", "after", "counted"),
+        [
+            (44.5, 20.0, 20.0, 0),  # the hold cut it
+            (24.5, None, 20.0, 1),  # the turn ran out
+            (84.5, 20.0, 30.0, 1),  # its own 30 s, inside a hold
+        ],
+        ids=["held-back", "turn-spent", "own-timeout"],
+    )
+    async def test_a_cut_made_for_a_later_step_is_not_a_breaker_failure(
+        self, monkeypatch, turn, held, after, counted
+    ):
+        """The later step asks the same service, so the breaker must not refuse
+        it for time the turn chose to keep (#3625). A cut by the turn's own end
+        still counts: a provider hung past every turn has to open the breaker."""
+        primary = adapter("gemini")
+        router = rig(monkeypatch, [primary], {})
+
+        with bind_turn_deadline(turn):
+            with hold_back_turn_budget(held) if held else nullcontext():
+                _, error, elapsed = await timed(
+                    route_model_call(router, prompt=vetted("p"))
+                )
+
+        assert isinstance(error, LLMAttemptTimeout)
+        assert elapsed == pytest.approx(after)
+        assert router.circuit_breaker.failure_count == counted
+
+    @pytest.mark.parametrize("primary_fails", ["503", "own-timeout"])
+    async def test_a_held_back_cut_does_not_hide_a_real_failure(
+        self, monkeypatch, primary_fails
+    ):
+        """The last failure is the one raised; the primary's own is still the
+        service's, so the walk counts."""
+        script = {"single": [answers_503]} if primary_fails == "503" else {}
+        primary, fallback = adapter("gemini", **script), adapter("fireworks")
+        router = rig(monkeypatch, [primary, fallback], {})
+
+        with bind_turn_deadline(74.5 if primary_fails == "own-timeout" else 44.5):
+            with hold_back_turn_budget(20.0):
+                _, error, _ = await timed(route_model_call(router, prompt=vetted("p")))
+
+        assert isinstance(error, LLMAttemptTimeout) and error.provider == "fireworks"
+        assert error.timeout < BASE  # the fallback was cut by the hold
+        assert router.circuit_breaker.failure_count == 1
 
     @pytest.mark.parametrize("left", [4.0, 3.0], ids=["under-4.5s", "under-3.75s"])
     @pytest.mark.parametrize("path", ["router", "walk"])

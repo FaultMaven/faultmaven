@@ -56,6 +56,43 @@ def _build_schema_tool(schema_model: Any, provider: Any) -> list[dict]:
     return pydantic_to_strict_openai_tools(schema_model)
 
 
+#: The gathering step's own tool (#3625): it carries no answer, because the
+#: answer is written by the call after it.
+FINISH_GATHERING_TOOL = "finish_gathering"
+
+
+def _build_finish_gathering_tool() -> list[dict]:
+    """The argument-less tool that ends a gathering step (#3625)."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": FINISH_GATHERING_TOOL,
+                "description": (
+                    "Call this, with no arguments, once you have gathered what "
+                    "you need. Your answer is written in the next step."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                    "additionalProperties": False,
+                },
+            },
+        }
+    ]
+
+
+def _gathering_nudge(tool_names: list[str]) -> str:
+    """The user turn after a forced gathering call came back as text."""
+    offered = ", ".join(f"`{name}`" for name in tool_names)
+    return (
+        "Do not reply with plain text — only a tool call is acceptable. Call "
+        f"one of the offered tools ({offered}) to gather what you need, or "
+        f"`{FINISH_GATHERING_TOOL}` once you have it."
+    )
+
+
 def _schema_tool_nudge(schema_tool_name: str, echoed: bool = True) -> str:
     """The user turn after a reply without a tool call; *echoed*: that reply
     is echoed just above it (a blank one is not, #1755)."""
@@ -157,6 +194,7 @@ def _build_da_system_instruction(
     schema_tool_name: str,
     *,
     terminal: bool = False,
+    gathering: bool = False,
 ) -> str:
     """Build the system instruction that tells the LLM how to use DA tools.
 
@@ -170,6 +208,10 @@ def _build_da_system_instruction(
 
     ``terminal``: the turn is a terminal case's Q&A, and the message is the
     read-only one (``_build_terminal_da_instruction``, #1964).
+
+    ``gathering``: the call only gathers, and ``schema_tool_name`` is
+    ``FINISH_GATHERING_TOOL`` (#3625): the message leaves out how to write the
+    answer, which a later call does.
     """
     given = frozenset(tool_names)
     if terminal:
@@ -178,6 +220,7 @@ def _build_da_system_instruction(
     has_da = "deep_analysis" in tool_names
     has_web = "web_search" in tool_names
     has_kb = "kb_qa" in tool_names
+    to_answer = "" if gathering else " to produce your structured response"
 
     # Build tool guidance based on what's actually available
     search_mode_guidance = (
@@ -298,11 +341,10 @@ def _build_da_system_instruction(
         f"→ You MUST search the evidence ({', '.join(evidence_readers)}) before "
         "responding. The structural indexes are summaries — they lack the "
         "specific values needed for grounded analysis. After searching, call "
-        f"{schema_tool_name} to produce your structured response.\n\n"
+        f"{schema_tool_name}{to_answer}.\n\n"
         if evidence_readers
         else "→ You MUST read the evidence in <evidence_collected> before "
-        f"responding, then call {schema_tool_name} to produce your structured "
-        "response.\n\n"
+        f"responding, then call {schema_tool_name}{to_answer}.\n\n"
     )
     search_rules = (
         "IMPORTANT — Search for the specific entity, not the event type:\n"
@@ -326,7 +368,15 @@ def _build_da_system_instruction(
         else ""
     )
 
-    return (
+    if gathering:
+        opener = (
+            "THIS STEP ONLY GATHERS. Use the tools to find what the answer "
+            f"needs, then call {schema_tool_name}. Write no answer here: the "
+            "next step writes it, from this prompt and what your tools return.\n\n"
+            + opener
+        )
+
+    routing = (
         opener + f"{tool_guidance}\n\n"
         "QUESTION ROUTING — Decide which type of question the user is asking:\n\n"
         "TYPE A — CASE QUESTION (about THIS case's evidence):\n"
@@ -364,8 +414,12 @@ def _build_da_system_instruction(
         "DEFAULT: When uncertain between Types A–C, treat it as Type A "
         "(case question) — evidence search is always safe. Only skip "
         "evidence search when the question clearly cannot be answered from "
-        "log files, configs, or other submitted data.\n\n"
-        + search_rules
+        "log files, configs, or other submitted data.\n\n" + search_rules
+    )
+    if gathering:
+        return routing.rstrip()
+    return (
+        routing
         + "EVIDENCE vs KNOWLEDGE — These are fundamentally different data types:\n"
         "- EVIDENCE is case-specific data submitted by the user: log files, "
         "metrics, configs, pasted text, screenshots. What the user writes in "

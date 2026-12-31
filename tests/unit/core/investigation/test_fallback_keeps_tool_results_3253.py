@@ -309,6 +309,29 @@ async def test_an_empty_case_evidence_search_is_not_carried(search_file_offered)
     assert carried == (FOUND,)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("worked", [True, False])
+async def test_a_reclassification_is_carried_whichever_way_it_went(worked):
+    """It changed the turn's case, or the user asked for it and it did not
+    happen: a reply not told could say the opposite (#3625)."""
+    result = (
+        {"evidence_id": "ev-1", "data_type": "logs", "note": "call it next turn"}
+        if worked
+        else ToolResult(success=False, data=None, error="no stored copy")
+    )
+
+    found, text = await _carried(
+        ["reclassify_evidence", "search_file"], [result, FOUND]
+    )
+
+    assert found == FOUND
+    assert text == (
+        '{"evidence_id": "ev-1", "data_type": "logs"}'
+        if worked
+        else "The file was not reclassified: the attempt failed."
+    )
+
+
 class _FailingOnTheCarry(_MarkingRedaction):
     """Redacts the loop's texts; fails on the carry's, the second time a
     result's text is handed to it."""

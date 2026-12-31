@@ -371,15 +371,20 @@ _UNSEEN_TEXT_TOOL_NOTICE = (
 )
 
 
-def unseen_text_rule(given: GivenTools) -> str:
+def unseen_text_rule(given: GivenTools, carried: bool = False) -> str:
     """``{unseen_text}``: the unseen-text rule, ending with how to reach
-    the rest on this turn."""
-    rule = _UNSEEN_TEXT_RULE + (_UNSEEN_TEXT_TOOL_NOTICE if given else "")
+    the rest on this turn; ``carried`` as in ``evidence_grounding_block``."""
+    rule = _UNSEEN_TEXT_RULE + (_UNSEEN_TEXT_TOOL_NOTICE if given or carried else "")
     if has(given, "search_file"):
         return rule + (
             ' To read the rest of an item marked file_backed="true", call'
             " search_file with its id; an item without it cannot be read"
             " further, so say which part you could not see."
+        )
+    if carried:
+        return rule + (
+            " If you need the rest, look in <tool_results>; if it is not there"
+            " either, say which part you could not see."
         )
     return rule + " If you need the rest, say which part you could not see."
 
@@ -921,6 +926,19 @@ RECLASSIFICATION:
   silently ignore it.
 """
 
+#: The same rule where tools ran before this reply (#3625). A result can be
+#: missing because it was cut, so its absence is not read as "not changed".
+_RECLASSIFICATION_AFTER_TOOLS = """\
+RECLASSIFICATION:
+- When the user corrects a file's type ("that's actually a log file",
+  "treat server.log as config", "it's metrics, not a report"), <tool_results>
+  says whether the file was reclassified this turn. If it was, say so briefly
+  ("I'll treat server.log as a log file now"). If it failed, say the file's
+  classification has not changed. If no result mentions it, acknowledge the
+  correction without saying whether the classification changed. Weigh what the
+  user said when you read the file's <file_extract>.
+"""
+
 _EVIDENCE_EXAMPLES = """\
 EXAMPLES:
 ❌ BAD: "The user-profile service seems to be taking an unusually long time" (confabulated observation)
@@ -932,19 +950,27 @@ If evidence is missing: Use missing_critical_data to report the gap.
 """
 
 
-def evidence_grounding_block(given: GivenTools) -> str:
-    """The ``{evidence_grounding}`` block for a case-investigating turn."""
+def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
+    """The ``{evidence_grounding}`` block for a case-investigating turn.
+    ``carried``: the prompt gives no tool and carries this turn's results."""
     sf = has(given, "search_file")
     readers = " / ".join(present(given, "search_file", "deep_analysis"))
     # "call search_file" where this turn gives it, else the user is the source.
     read_raw = "call `search_file`" if sf else "ask the user for the raw lines"
+    if carried:
+        read_raw = "take them from <tool_results> if they are there, else " + read_raw
     searchers = present(given, *EVIDENCE_SEARCH_TOOLS)
 
     block = _GROUNDING_SOURCES
     if has(given, "kb_qa"):
         block += ", and kb_qa results"
+    if carried:
+        block += "\n4. Tool results: what this turn's tools returned, in <tool_results>"
     block += _GROUNDING_FORBIDDEN
-    block += " or retrieve via a tool call." if given else "."
+    if carried:
+        block += " or in <tool_results>."
+    else:
+        block += " or retrieve via a tool call." if given else "."
     block += _GROUNDING_FORBIDDEN_REST
     block += (
         "via a tool call or asking the user.\n"
@@ -958,7 +984,7 @@ def evidence_grounding_block(given: GivenTools) -> str:
     block += (
         f"  (b) call {readers} to read the raw content directly,\n"
         if readers
-        else "  (b) ask the user for the raw lines,\n"
+        else f"  (b) {read_raw},\n"
     )
     block += "  rather than trusting the summary.\n"
     block += (
@@ -967,7 +993,9 @@ def evidence_grounding_block(given: GivenTools) -> str:
     block += (
         _RECLASSIFICATION_WITH_TOOL
         if has(given, "reclassify_evidence")
-        else _RECLASSIFICATION_WITHOUT_TOOL
+        else (
+            _RECLASSIFICATION_AFTER_TOOLS if carried else _RECLASSIFICATION_WITHOUT_TOOL
+        )
     )
     block += (
         "\nUSING EVIDENCE DATA (file extracts):\n"
@@ -1020,7 +1048,9 @@ def evidence_grounding_block(given: GivenTools) -> str:
         )
     else:
         block += (
-            "1. If it is in <evidence_collected>, use it.\n"
+            "1. If it is in <evidence_collected>"
+            + (" or <tool_results>" if carried else "")
+            + ", use it.\n"
             "2. Otherwise ask the user for it, with the file, window and command.\n"
         )
     block += "\n" + _OBSERVATION_TIME_BLOCK + file_selection_default(given) + "\n\n"
@@ -1058,8 +1088,18 @@ The user is asking a general knowledge question, not a case-specific question.
 """
 
 
-def knowledge_query_instructions(given: GivenTools) -> str:
-    """The stage instructions for a ``knowledge_query`` turn."""
+def knowledge_query_instructions(given: GivenTools, carried: bool = False) -> str:
+    """The stage instructions for a ``knowledge_query`` turn; ``carried`` as in
+    ``evidence_grounding_block``."""
+    if carried:
+        return _KNOWLEDGE_QUERY_HEAD + (
+            "If a result in <tool_results>, or a runbook in <knowledge_context> below, is\n"
+            "relevant, ground your answer in it and cite the source. Otherwise answer from your\n"
+            "built-in knowledge without mentioning a search. (A KNOWLEDGE BASE LOOKUP section, when present,\n"
+            "overrides this: the user asked about the knowledge base itself.)\n"
+            "The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply.\n"
+            "Connect to the case context when relevant — but this is optional."
+        )
     if not has(given, "kb_qa"):
         return _KNOWLEDGE_QUERY_HEAD + (
             "Answer from your built-in knowledge, and from any runbook in\n"

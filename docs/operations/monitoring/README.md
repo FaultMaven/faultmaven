@@ -23,6 +23,10 @@ collector is created through the metrics shim and records only with
   [LLM Cost & Token Observability](./llm-cost-observability.md) for the price
   table, the `LLM_PRICING_OVERRIDES` env override, the structured `llm_call` /
   `turn_token_spend` logs, and a cost-spike diagnosis playbook.
+- `faultmaven_answer_after_gathering_total{outcome}` — answers written after a
+  tool-gathering step, by whether the model reasoned (`reasoned`, `unreasoned`,
+  `unreported`; #3625). `unreasoned` should stay near zero: the separate call
+  exists for that reasoning.
 - `llm_model_content_violations_total{target,argument,kind}` — model calls
   REFUSED before any network I/O because their model-bound content was not
   minted by the redaction module, or they passed a keyword outside the

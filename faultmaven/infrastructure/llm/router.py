@@ -1133,6 +1133,13 @@ class LLMRouter(BaseExternalClient, ILLMProvider):
 
         return primary_provider.supports_tool_calling(model)
 
+    def tools_disable_reasoning(self, model: Optional[str] = None) -> bool:
+        """``BaseLLMProvider.tools_disable_reasoning`` of the primary provider."""
+        self.registry._ensure_initialized()
+        chain = self.registry.get_fallback_chain()
+        primary = self.registry._providers.get(chain[0]) if chain else None
+        return primary is not None and primary.tools_disable_reasoning(model)
+
     def get_structured_output_capability(self, model: Optional[str] = None):
         """
         Get the structured output capability for the primary provider/model.

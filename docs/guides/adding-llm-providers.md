@@ -85,6 +85,8 @@ The plain-chat cap is scoped to `_DEFAULT_REASONING_MODEL_FAMILIES` (currently `
 
 Adding a new default-reasoning family is a deliberate act. Extend `_DEFAULT_REASONING_MODEL_FAMILIES` only after probing the model, because the constraints that define the family — rejecting non-default `temperature`, rejecting tools without `reasoning_effort: "none"` — are verified per family rather than inferred from the version number.
 
+A provider whose adapter switches a model's reasoning off beside tools overrides `tools_disable_reasoning(model)` (default False). The investigation engine then lets the tool loop gather only, and asks for the answer in a call without tools, which does reason (#3625).
+
 > Note for grounded-generation paths (KB synthesis, document conversion, intent classification): these supply their own context and ask the model to answer strictly from it, so hidden reasoning buys little and competes directly with the answer for the token budget. That is why the plain-chat default is `"none"` rather than `"low"`.
 
 #### Caller-declared reasoning intent (#1118)

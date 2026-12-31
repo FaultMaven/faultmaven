@@ -66,6 +66,8 @@ from typing import Dict, Iterator, List, Optional, Sequence
 # no turn-wide ceiling is in force. Monotonic (not wall clock) because the value
 # is only ever used as a duration difference and must not move under an NTP step.
 _turn_deadline: ContextVar[Optional[float]] = ContextVar("turn_deadline", default=None)
+# Whether the deadline above is moved earlier by ``hold_back_turn_budget``.
+_turn_held_back: ContextVar[bool] = ContextVar("turn_held_back", default=False)
 
 # The failures of the judged model call in progress, by send key, or None
 # outside one (#2319). One dict per binding: a routed attempt's send runs under
@@ -229,6 +231,36 @@ def bind_turn_deadline(seconds: Optional[float]) -> Iterator[None]:
         yield
     finally:
         _turn_deadline.reset(token)
+
+
+@contextmanager
+def hold_back_turn_budget(seconds: float) -> Iterator[None]:
+    """Keep ``seconds`` of the bound turn for a step that runs after the block.
+
+    Everything inside reads a deadline that much earlier, so each attempt's
+    clamp and every affordability check leaves the later step its time. At
+    most half of what is spendable is held back, so a short turn still runs
+    the block. Inert outside a bound turn.
+    """
+    spendable = spendable_turn_budget()
+    deadline = _turn_deadline.get()
+    if spendable is None or deadline is None:
+        yield
+        return
+    held = min(seconds, max(spendable, 0.0) / 2)
+    token = _turn_deadline.set(deadline - held)
+    held_token = _turn_held_back.set(True)
+    try:
+        yield
+    finally:
+        _turn_held_back.reset(held_token)
+        _turn_deadline.reset(token)
+
+
+def turn_budget_held_back() -> bool:
+    """Whether part of the turn is held back for a later step, so a cut here
+    can come from the hold and not from a turn that ran out."""
+    return _turn_held_back.get()
 
 
 def remaining_turn_budget() -> Optional[float]:

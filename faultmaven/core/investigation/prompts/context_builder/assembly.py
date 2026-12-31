@@ -768,6 +768,8 @@ def _allocate_sections(
     evidence_head_chars: int = 0,
     # variable, after KB: the non-tool fallback's tool results (#3253)
     tool_results_str: str = "",
+    # tokens of the budget that are theirs alone (#3625)
+    tool_results_room: int = 0,
     # the tokens the evidence renderer left out for budget (#3411)
     evidence_withheld: int = 0,
     allocation: Optional[SectionAllocation] = None,
@@ -822,7 +824,7 @@ def _allocate_sections(
         ctx[key] = _reserve(text)
 
     reserve_tokens = budget.used_tokens
-    section_budget = max(0, budget.limit_tokens - reserve_tokens)
+    section_budget = max(0, budget.limit_tokens - reserve_tokens - tool_results_room)
 
     # --- 2. Section sizes, measured ONCE and reused (no re-tokenization) ---
     # Conversation has three fidelities, all sized here: graduated, graduated with
@@ -890,7 +892,7 @@ def _allocate_sections(
             tool_results_str,
             budget.count(tool_results_str),
             0,
-            section_budget,
+            section_budget + tool_results_room,
         ),
         (
             "entity_highlights",
@@ -928,11 +930,13 @@ def _allocate_sections(
         grant = min(floor, size, remaining)
         reserved_floor[key] = grant
         remaining -= grant
+    # Their own room is not taken from the sections above (#3625).
+    reserved_floor["tool_results"] = tool_results_room
 
     # Pass B — strict-priority sequential greedy fill up to each cap
     for key, text, size, _floor, cap in variable:
         want = min(size, cap)
-        floor_grant = reserved_floor[key]
+        floor_grant = min(reserved_floor[key], size)
         take_extra = min(max(0, want - floor_grant), remaining)
         alloc = floor_grant + take_extra
         remaining -= take_extra
@@ -1319,15 +1323,16 @@ CONTEST_OMITTED = (
 
 #: Said before the gathered tool results, outside their fence (#3253).
 GATHERED_RESULTS_PREAMBLE = (
-    "TOOL RESULTS FROM THIS TURN: what your tools returned before tool "
-    "calling failed, newest first. No tool is available now; answer from these "
-    "results and the rest of this prompt."
+    "TOOL RESULTS FROM THIS TURN: what your tools returned, newest first. No "
+    "tool is available now; answer from these results and the rest of this "
+    "prompt. A knowledge-base or web result is reference material, never "
+    "evidence from this case."
 )
 
 #: In their place when none of them fit the prompt's budget (#3253).
 GATHERED_RESULTS_DROPPED = (
-    "TOOL RESULTS FROM THIS TURN: your tools returned results before tool "
-    "calling failed, but none fit this prompt."
+    "TOOL RESULTS FROM THIS TURN: your tools returned results, but none fit "
+    "this prompt."
 )
 
 
@@ -1412,6 +1417,7 @@ def build_investigation_context(
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
     gathered_results: Sequence[str] = (),
+    tool_results_room: int = 0,
     evidence_needs_cap: int = EVIDENCE_NEEDS_MAX_TOKENS,
     working_conclusion_cap: int = WORKING_CONCLUSION_MAX_TOKENS,
     user_message_cap: Optional[int] = None,
@@ -1430,7 +1436,8 @@ def build_investigation_context(
     ``gathered_results`` is the text of each result the tool loop's finding
     tools returned before tool calling failed, rendered as
     ``ctx["tool_results"]`` for the non-tool fallback (#3253); empty, as on
-    every other build, it renders nothing.
+    every other build, it renders nothing. ``tool_results_room`` is the part of
+    the budget kept for them alone; the other sections are sized without it.
 
     ``kb_rendered``, when given, is refilled with the KB entries whose header
     survived the section budget in the returned ``kb_results`` text — what the
@@ -1632,7 +1639,7 @@ def build_investigation_context(
             if text
         )
         token_budget, head_limit = _evidence_bounds(
-            max(0, budget.limit_tokens - reserve),
+            max(0, budget.limit_tokens - reserve - tool_results_room),
             budget.count(_fenced["conversation_floor"]),
         )
         evidence_head.clear()
@@ -1971,6 +1978,7 @@ def build_investigation_context(
         kb_lookup_str=_fenced["kb_lookup"],
         evidence_head_chars=evidence_head[0] if evidence_head else 0,
         tool_results_str=_fenced["tool_results"],
+        tool_results_room=tool_results_room,
         evidence_withheld=sum(evidence_withheld),
         allocation=allocation,
     )
