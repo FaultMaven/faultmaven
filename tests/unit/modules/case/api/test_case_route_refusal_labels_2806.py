@@ -71,6 +71,7 @@ MISSING = "case_00000000dead"
 #: Every route that reads a case: (method, path template, request body).
 READ_ROUTES = [
     ("GET", "/cases/{id}", None),
+    ("GET", "/cases/{id}/record", None),
     ("GET", "/cases/{id}/ui", None),
     ("GET", "/cases/{id}/analytics", None),
     ("GET", "/cases/{id}/messages", None),

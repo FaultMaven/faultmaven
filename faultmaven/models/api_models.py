@@ -487,6 +487,20 @@ class CaseArchive(BaseModel):
     archived_at: datetime
 
 
+class CaseRecord(BaseModel):
+    """The record of an archived case."""
+
+    archived_at: datetime
+    text: str = Field(
+        description=(
+            "The case as a person reads it: title, description, state, "
+            "conversation, file names, evidence summaries, hypotheses, proposed "
+            "solutions and reports. Plain text: never render it as Markdown or "
+            "HTML. It can hold control characters."
+        )
+    )
+
+
 class CaseDetail(BaseModel):
     """Detailed case information for single case view."""
 
@@ -611,8 +625,9 @@ class CaseDetail(BaseModel):
             "Set when the case is archived: it is read-only and in no list or "
             "search. On `GET /cases/{case_id}` its `description` is then a fixed "
             "text and its counts are 0, which says nothing about what the case "
-            "held; every other read of its content answers 409 "
-            f"`{CASE_ARCHIVED}`. Null for a case that is not archived."
+            "held. `GET /cases/{case_id}/record` holds that; every other read "
+            f"of its content answers 409 `{CASE_ARCHIVED}`. Null for a case that "
+            "is not archived."
         ),
     )
 

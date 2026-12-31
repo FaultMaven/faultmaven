@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.10.0
+**Version:** 19.11.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -141,6 +141,9 @@ widen all of those at once. Keeping the elevated path separate is also what
 makes the Standalone All Cases view openable (#846) without touching the
 user-facing route.
 
+An archived case answers 409 ``CASE_ARCHIVED``, and so does its transcript:
+once its live data is cleared, it would show as a case that held nothing.
+
 **Tags:** `Admin - Cases`
 
 **Auth:** `HTTPBearer`
@@ -152,6 +155,7 @@ user-facing route.
 **Responses:**
 
 - `200` — Successful Response ([`AdminCaseContentResponse`](#admincasecontentresponse))
+- `409` — `x-error-code: CASE_ARCHIVED`: the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `503` — `x-error-code: DATABASE_UNAVAILABLE`: the database could not be reached or did not answer in time, the case read included; a retry after `Retry-After` seconds is safe (the access may already be recorded). A 503 without that code is another dependency's.
 
@@ -183,6 +187,7 @@ across different rules would let one of them drift.
 
 - `200` — Successful Response ([`AdminCaseMessagesResponse`](#admincasemessagesresponse))
 - `404` — The case does not exist or the operator's read scope cannot see it. Carries `x-error-code: CASE_NOT_FOUND` when the case was deleted after the existence check, and no `x-error-code` otherwise.
+- `409` — `x-error-code: CASE_ARCHIVED`: the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `503` — `x-error-code: DATABASE_UNAVAILABLE`: the database could not be reached or did not answer in time, the case read included; a retry after `Retry-After` seconds is safe (the access may already be recorded). A 503 without that code is another dependency's.
 
@@ -1743,9 +1748,10 @@ read-only and read it again until it is gone (404) or `deleting` clears
 
 For an archived case `archive` is set, `description` is a fixed text and the
 counts are 0: its title, state, how it ended, creator, driver and shares
-stay. Every other route that returns its content, and every write but a
-delete and an unshare, answers 409 `CASE_ARCHIVED`. From 14 days before a
-finished case can be archived, `archives_at` says when.
+stay. What it held is in `GET /cases/{case_id}/record`. Every other route
+that returns its content, and every write but a delete and an unshare,
+answers 409 `CASE_ARCHIVED`. From 14 days before a finished case can be
+archived, `archives_at` says when.
 
 **Tags:** `cases`
 
@@ -2140,6 +2146,34 @@ Supports pagination and includes metadata about message retrieval status.
 - `409` — `x-error-code: CASE_ARCHIVED`: the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `503` — Unavailable; the conversation could not be read, and a retry after `Retry-After` seconds is safe. Told apart by `x-error-code`: `DATABASE_UNAVAILABLE` (the database could not be reached or did not answer in time); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store). A 503 with neither header is an unlabelled one: a service the route depends on is not available.
+
+---
+
+### `/api/v1/cases/{case_id}/record`
+
+#### GET
+
+**Get Case Record**
+
+Read the record of an archived case
+
+Whoever may read the case may read its record; that is checked at every read.
+The text is given only when it is exactly what was archived.
+
+**Tags:** `cases`
+
+**Auth:** `HTTPBearer`
+
+**Parameters:**
+
+- `case_id` (path, required)
+
+**Responses:**
+
+- `200` — Successful Response ([`CaseRecord`](#caserecord))
+- `404` — `CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart; `CASE_RECORD_NOT_FOUND`: the caller can read the case, and it is not archived.
+- `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `503` — `CASE_RECORD_UNAVAILABLE`: the record is missing or damaged, or its storage failed, which says nothing about what the case held; `DATABASE_UNAVAILABLE`: the database could not be reached or did not answer in time; `REVOCATION_STATE_UNKNOWN`: the authentication every route requires could not read the token revocation store. A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
 
 ---
 
@@ -5142,7 +5176,7 @@ Detailed case information for single case view.
 
 **Properties:**
 
-- `archive` (object, optional) — Set when the case is archived: it is read-only and in no list or search. On `GET /cases/{case_id}` its `description` is then a fixed text and its counts are 0, which says nothing about what the case held; every other read of its content answers 409 `CASE_ARCHIVED`. Null for a case that is not archived.
+- `archive` (object, optional) — Set when the case is archived: it is read-only and in no list or search. On `GET /cases/{case_id}` its `description` is then a fixed text and its counts are 0, which says nothing about what the case held. `GET /cases/{case_id}/record` holds that; every other read of its content answers 409 `CASE_ARCHIVED`. Null for a case that is not archived.
 - `archives_at` (object, optional) — The earliest time this finished case can be archived, in UTC: 90 days after the latest of its end, its last user turn and an undo of its archiving, and never before the server's start date. A daily job archives the case at its next run after that, so the time can be in the past: the case is then due to be archived. A new turn moves it. Null until 14 days before it, for a case that is not finished, is archived or is being deleted, and on a server that archives nothing. Set on `GET /cases/{case_id}`; null on every other surface that embeds `CaseDetail`.
 - `case_id` (string, required)
 - `closed_at` (object, required)
@@ -5260,6 +5294,17 @@ A case's outcome, read from its outcome record alone (#2615 S4c-1).
 
 - `closure` (object, optional) — Null unless the case is CLOSED and its terminal outcome record is stored: null on a RESOLVED or open case. A client then renders a bare closed state for a CLOSED case, never a label of its own.
 - `solution_label` (object, optional) — The solution row's label, read from the outcome record alone: "Verified" when the record shows `solution_verified`, "Confirmed to work" when the outcome record folded under CLOSED with `resolution_declined`, else "Not verified". Set for every case with an outcome record. Display copy, not contract: its text may change in any release.
+
+---
+
+### CaseRecord
+
+The record of an archived case.
+
+**Properties:**
+
+- `archived_at` (string, required)
+- `text` (string, required) — The case as a person reads it: title, description, state, conversation, file names, evidence summaries, hypotheses, proposed solutions and reports. Plain text: never render it as Markdown or HTML. It can hold control characters.
 
 ---
 

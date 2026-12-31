@@ -1,7 +1,7 @@
 # Case Archiving
 
 **Status:** being built. Nothing archives a case yet. The API already treats a case that carries the
-mark as *The mark* says, except for the record, and shows the date once one is set. The work is
+mark as *The mark* and *Reading the record* say, and shows the date once one is set. The work is
 [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
 stays so: the hosted service switches it on after the last stage.
 
@@ -40,13 +40,14 @@ it. A runbook conversion that ends after the mark leaves no notice in the case.
 Its link still works. Whoever may read the case may read the record, checked at every read. From the
 mark on, `GET /cases/{id}` keeps its shape and adds `archive`. Its description is a fixed text and its
 counts are zero; the title, state, how the case ended, its milestones and turn number, creator, driver
-and shares stay. The record is read through its own endpoints. Every other read of what the case
-holds answers 409 `CASE_ARCHIVED`: messages, evidence, files, analytics and reports, and the stored
-answer of a turn sent again under its key. The names of the people the case can be handed to can
+and shares stay. The record has its own endpoint (*Reading the record*). Every other read of what the
+case holds answers 409 `CASE_ARCHIVED`: messages, evidence, files, analytics and reports, and the
+stored answer of a turn sent again under its key. The names of the people the case can be handed to can
 still be read, and so can the runbook drafts made from it, which are not part of the case.
 
 The operator's list of cases keeps marked cases, because an operator must find a case to undo its
-archiving, and the operator's audited read of a case still shows its content.
+archiving. The operator's audited reads of a case and of its messages answer 409 `CASE_ARCHIVED` from
+the mark on, after the access is recorded: after the trim they would show an emptied case as the case.
 
 The mark is written only if the case's version is the one that was checked, and it raises that
 version, so a save that began before it fails, and a save of a case loaded with the mark is refused.
@@ -107,8 +108,8 @@ time just before the snapshot, the layout number of the readable text, and:
 
 The manifest's own hash is not in storage: it goes into the archive's database row. A check starts
 from that hash. It reads each object by its key, compares the size first, and downloads the object
-only when the size is right. A manifest that is too large, has another hash or an unknown format, or
-names a key outside the case is not used.
+only when the size is right. A manifest that is too large, has another hash, an unknown format or
+another form, or names a key outside the case is not used.
 
 ### The readable text
 
@@ -119,7 +120,8 @@ whether it is the current one or was replaced. It says "User", "Assistant" or "S
 spoke, not which account. Only the archive's headings and labels start a line. Every line of text
 from the case is indented by four spaces, whatever kind of line break came before it, so that it
 cannot pass for a heading or a speaker. A stored text is never made again: a new layout is for new
-archives only.
+archives only. A case whose text would be over 32 MiB is not archived, because its record could not
+be read.
 
 ### What an archive does not protect against
 
@@ -144,6 +146,43 @@ when an old archive is compared, so a table or column added later changes nothin
   is UTC.
 - **Text** is not changed. Only `"`, `\` and the control characters below U+0020 are escaped.
 - **No form.** NaN, infinity and text that UTF-8 cannot encode stop the archive from being written.
+
+## Reading the record
+
+`GET /cases/{id}/record` answers `{archived_at, text}`. The text is the archive's readable text. A
+client shows it as plain text, never as Markdown or HTML. The caller's access to the case is checked
+at every read, as for `GET /cases/{id}`, before the archive's row or storage is looked at.
+
+One function finds the archive that counts: the newest by `written_at`, then by `archive_id`. The
+storage keys are built from the case's own enterprise and id, and a row that names another enterprise
+is refused. Only the manifest and the text are read, each checked against its hash before anything is
+answered. A text over 32 MiB is refused without being loaded; no such archive is written.
+
+The table and the sentence below it begin after the caller is authenticated:
+
+| What is found | Answer |
+|---|---|
+| The caller may not read the case | 404 `CASE_NOT_FOUND` |
+| The case is not archived | 404 `CASE_RECORD_NOT_FOUND` |
+| The case is archived, and its archive is missing or cannot be read, or its storage fails | 503 `CASE_RECORD_UNAVAILABLE`, `Retry-After` |
+| The database could not be reached, or did not answer in time | 503 `DATABASE_UNAVAILABLE`, `Retry-After` |
+
+Any other failure of the database is a 500 on this route: a connection lost in the middle of a query
+is one.
+
+A missing or changed record is therefore an error, never an empty record. A delete, an undo or a
+repair can take the archive away during a read, so on an error the case and the newest row are read
+once more, and the answer follows from them. An error is logged, with the ids of the case and the
+archive, only when the second look finds the same archive, or none again, and no delete of the case
+runs.
+
+Three things are not offered:
+
+- **The content JSON.** It holds excerpts of the runbooks that answers were based on. Those are shown
+  to each reader by that reader's own access, and one stored file cannot do that.
+- **An uploaded file's bytes.** No endpoint gives them for a live case either. The text names the
+  files.
+- **An operator's read of the record.**
 
 ## The trim
 
@@ -201,5 +240,5 @@ backup was taken is lost with it, and the operator repeats it. A deleted case st
 ## Not in the first version
 
 A restore from the archive, archiving on request, deletion at the end of a retention period, notice
-by email, a period per enterprise, a download as one file, an operator's read of the record, and a
-filter for archived cases in the lists.
+by email, a period per enterprise, a download as one file, what *Reading the record* lists as not
+offered, and a filter for archived cases in the lists.

@@ -769,6 +769,8 @@ def _layers(app):
 REFUSED = {
     "PUT /api/v1/admin/llm/config": "a standalone deployment's configuration is"
     " read-only; only the cloud's is written",
+    "GET /api/v1/cases/{case_id}/record": "nothing archives a case yet; the lines"
+    " of a read that fails are in test_case_record_3576",
 }
 
 

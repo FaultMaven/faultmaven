@@ -19,6 +19,7 @@ from .api_models import (
     CaseListFilter,
     CaseMessage,
     CaseParticipant,
+    CaseRecord,
     CaseSearchRequest,
     CaseSummary,
 )
@@ -319,6 +320,16 @@ class ICaseService(ABC):
             AuthorizationError: ``creator_only`` and the caller reads the
                 case but did not create it.
             Anything the repository raises, untouched (a 5xx, never a 404).
+        """
+        pass
+
+    @abstractmethod
+    async def read_record(self, case_id: str, user_id: str) -> CaseRecord:
+        """The record of an archived case, for a caller who may read the case.
+
+        Raises:
+            NotFoundError: as :meth:`require_case`, before anything else is read.
+            CaseRecordError: there is none to give; ``error_code`` says why.
         """
         pass
 
