@@ -2355,9 +2355,9 @@ class StructuredOutputGenerator:
                         base_prompt_builder=base_prompt_builder,
                         refusal=refusal,
                     )
-                    # This reply saw the loop's tool results, so what kb_qa
-                    # answered from is cited; a reply from any fallback below
-                    # or above never confirms them (kb_tool_citations.py).
+                    # This reply saw the loop's tool results, so it can cite
+                    # the sections kb_qa showed it; a reply from any fallback
+                    # below or above never confirms them (kb_tool_citations.py).
                     citations = getattr(tool_context, "kb_citations", None)
                     if citations is not None:
                         citations.confirm()
