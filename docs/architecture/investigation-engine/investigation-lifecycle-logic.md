@@ -686,7 +686,12 @@ match wins:
   /health response from node-3 again" was swallowed. So "*Yes*, …", a "Yes"
   behind an invisible character, "Yes, go ahead and close it. We verified …",
   "We're out of time on this one — please close the case." and "we'll do it in
-  Friday's window" are all processed and withdrawn. The offer returns on a later
+  Friday's window" are all processed and withdrawn. The model cannot see the
+  gate's verdict, so on that turn every open-case prompt says it above the
+  message (`offer_set_aside_line`, #3651): the message did not accept the offer,
+  the case is still open, never say it was accepted, and, when the message also
+  reads as agreement, how to accept if the offer is shown again (its button,
+  or the phrase alone; until then no reply accepts it). The offer returns on a later
   turn while it is still earned (fm#1122). The model's own proposal on that
   turn is not held back yet (#2471).
 
