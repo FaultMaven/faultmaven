@@ -1120,10 +1120,10 @@ class HypothesisUpdate(BaseModel):
 
                 logger = logging.getLogger(__name__)
                 logger.warning(
-                    f"LLM returned unrecognized hypothesis state '{v}', "
-                    f"ignoring status update",
+                    f"LLM returned unrecognized hypothesis state "
+                    f"({len(v)} characters), ignoring status update",
                     extra={
-                        "status_attempted": v,
+                        "status_attempted_len": len(v),
                         "alert_team": "llm_integration",
                         "severity": "warning",
                         "metric": "hypothesis.status_fallback",

@@ -77,8 +77,9 @@ def is_minted_id(value: str) -> bool:
 
 
 def loggable_id(value: object) -> str:
-    """What a client sent where one of our ids belongs: an id of a shape we mint
-    as it is, any other text by its length, any other value by its type."""
+    """What a client or the model gave where one of our ids belongs: an id of a
+    shape we mint as it is, any other text by its length, any other value by its
+    type."""
     if not isinstance(value, str):
         return f"<{type(value).__name__} in place of an id>"
     if is_minted_id(value):

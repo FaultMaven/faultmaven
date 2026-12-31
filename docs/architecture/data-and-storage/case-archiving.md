@@ -53,12 +53,14 @@ working. The operator's command that backfills the case outcome passes over a ma
 it. A runbook conversion that ends after the mark leaves no notice in the case.
 
 Its link still works. Whoever may read the case may read the record, checked at every read. From the
-mark on, `GET /cases/{id}` keeps its shape and adds `archive`. Its description is a fixed text and its
-counts are zero; the title, state, how the case ended, its milestones and turn number, creator, driver
-and shares stay. The record has its own endpoint (*Reading the record*). Every other read of what the
-case holds answers 409 `CASE_ARCHIVED`: messages, evidence, files, analytics and reports, and the
-stored answer of a turn sent again under its key. The names of the people the case can be handed to can
-still be read, and so can the runbook drafts made from it, which are not part of the case.
+mark on, `GET /cases/{id}` keeps its shape and adds `archive`. Its description is a fixed text, its
+counts are zero and `escalated` is false. `current_turn` is the investigation's turn number, which
+leaves out asides. The title, state, how the case ended, its milestones, creator, driver and shares
+stay. The trim changes nothing in this answer. The record has its own endpoint (*Reading the
+record*). Every other read of what the case holds answers 409 `CASE_ARCHIVED`: messages, evidence,
+files, analytics and reports, and the stored answer of a turn sent again under its key. The names of
+the people the case can be handed to can still be read, and so can the runbook drafts made from it,
+which are not part of the case.
 
 The operator's list of cases keeps marked cases, because an operator must find a case to undo its
 archiving. The operator's audited reads of a case and of its messages answer 409 `CASE_ARCHIVED` from
@@ -271,10 +273,21 @@ with it and repaired. A new column that is not listed does not count as a differ
 that does not exist does, and so do a listed column that the snapshot does not show and a migration
 that rewrites content.
 
-**What stays:** the case's row with its title, state, how it ended, creator, driver and enterprise,
-and a fixed text as its description; the case's shares, so that links still lead to the record; the
+**What stays:** the case's row; the case's shares, so that links still lead to the record; the
 uploads and the archive. The orphan clean-up never removes an object under the prefix of a marked
-case.
+case. The row holds what `GET /cases/{id}` shows of an archived case:
+
+- **Kept:** the title, state and source, how and when the case ended, its other times, creator,
+  driver, enterprise and organization, the number of turns without progress, the marks and the time
+  of an undo.
+- **Set:** the description to the fixed text, the turn number to the investigation's. Of the progress
+  only what the milestones are read from stays, and the outcome's record without its texts: the
+  milestones and the closing line are made from its codes, ids and turn numbers.
+- **Emptied:** every other column that holds something of the case.
+
+One function (`archiving/emptied_row.py`) decides this for every column; nothing calls it yet. Tests
+fail for a new column, and for a new string field of the record, until it is classed. The operator's
+list and the usage figures read the row too, so they then count the case's turns without its asides.
 
 **After the trim the archive is the only copy.** A trimmed case never gets a new one, because its
 rows no longer hold the case. If its archive is missing or does not match, an alert fires and

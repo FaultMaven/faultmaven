@@ -105,6 +105,9 @@ ignore_imports =
     # The cross-enterprise metadata reader builds CaseMetadata, whose derived
     # fields come from the domain rules a loaded case applies (ADR-012 D9).
     faultmaven.modules.case.infrastructure.case_metadata_reader -> faultmaven.modules.case.domain.models.*
+    # The emptied row must load as the same case, so its values are read and
+    # written through the models a loaded case is made of (#3576).
+    faultmaven.modules.case.infrastructure.archiving.emptied_row -> faultmaven.modules.case.domain.models.*
     faultmaven.modules.case.infrastructure.sqlite_case_repository.* -> faultmaven.modules.case.contracts
     # sqlite_case_repository -> owned_models.* ignore removed in storage redesign
     # 2026-04 phase 2: the standalone evidence path was deleted and those imports

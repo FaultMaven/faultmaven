@@ -128,7 +128,7 @@ async def _refuse_modes_whose_id_is_taken(
             continue
         logger.warning(
             "conversion_draft_id_taken",
-            extra={"failure_mode_id": fm.id, "runbook_id": minted[fm.id]},
+            extra={"failure_mode_id_len": len(fm.id), "draft_id": row[1]},
         )
         errors.append(
             ConversionError(
@@ -241,7 +241,7 @@ async def claim_case_draft_slot(
         raise _duplicate_draft_conflict(retaken)
     logger.info(
         "case_draft_id_disambiguated",
-        extra={"case_id": case_id, "minted": minted_id, "runbook_id": disambiguated},
+        extra={"case_id": case_id},
     )
     return disambiguated
 

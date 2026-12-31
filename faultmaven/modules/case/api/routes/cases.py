@@ -868,8 +868,9 @@ async def get_case(
     read-only and read it again until it is gone (404) or `deleting` clears
     (#2510).
 
-    For an archived case `archive` is set, `description` is a fixed text and the
-    counts are 0: its title, state, how it ended, creator, driver and shares
+    For an archived case `archive` is set, `description` is a fixed text, the
+    counts are 0, `escalated` is false and `current_turn` is `investigation_turn`:
+    its title, state, how it ended, milestones, creator, driver and shares
     stay. What it held is in `GET /cases/{case_id}/record`. Every other route
     that returns its content, and every write but a delete and an unshare,
     answers 409 `CASE_ARCHIVED`. From 14 days before a finished case can be
