@@ -167,23 +167,16 @@ class TestTheAnswerIsGivenItsTime:
         assert outcome.elapsed == pytest.approx(2 * BASE)
 
     @pytest.mark.parametrize(
-        "agent_timeout, gather, primary_cut", [(120.0, 0.0, 50.0), (90.0, 20.0, 35.5)]
+        "overrides", [{}, {"fireworks": 180}], ids=["base", "180s"]
     )
-    async def test_a_hung_primary_leaves_the_fallback_its_time(
-        self, monkeypatch, agent_timeout, gather, primary_cut
+    async def test_a_slow_answer_is_kept_when_a_fallback_waits(
+        self, monkeypatch, overrides
     ):
-        """On a fallback chain the primary's longer time never comes out of the
-        fallback's own 30 s, so one that needs 25 s answers in a short turn too.
-        Mutant: ``spendable - kept`` read as ``spendable``."""
-        primary = gathers_then_answers(HANG, gather_after=gather)
+        """On a fallback chain, after gathering spent all it may: the answer
+        still has its time and the fallback is not asked. Mutant: time kept
+        back for the next provider in the walk."""
+        primary = gathers_then_answers(45.0, gather_after=HANG)
         fallback = adapter("fireworks")
-
-        async def _generate(**kwargs):
-            fallback.sends.append(("single", virtual_now()))
-            await asyncio.sleep(25.0)
-            return _reply(json.dumps({"agent_response": "Allow the frontend."}))
-
-        fallback._generate = _generate
         router = build_router(monkeypatch, [primary, fallback], request_timeout=BASE)
         monkeypatch.setattr(
             type(router.registry),
@@ -191,11 +184,10 @@ class TestTheAnswerIsGivenItsTime:
             lambda self: list(self._fallback_chain),
         )
 
-        outcome = await turn(monkeypatch, router=router, agent_timeout=agent_timeout)
+        outcome = await turn(monkeypatch, router=router, overrides=overrides)
 
         assert outcome.code == "answered"
-        (asked,) = sends(primary, "single")
-        assert sends(fallback) == [pytest.approx(asked + primary_cut)]
+        assert sends(fallback, "single") == []
 
     async def test_a_hang_past_the_providers_own_timeout_is_recorded(self, monkeypatch):
         """Cut by the turn at under ``ANSWER_SECONDS`` but past the provider's
