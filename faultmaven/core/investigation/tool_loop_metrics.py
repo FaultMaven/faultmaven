@@ -52,8 +52,8 @@ applies here too):
   it; one comfortably below is not, and raising the cap buys it nothing.
 
 Both matter per tool, because the cap is a single global constant and the tools
-under it are not alike. ``kb_qa`` relays curated prose written to a prompt that
-asks for full procedure; ``search_file`` already shapes itself defensively
+under it are not alike. ``kb_qa`` returns whole runbook sections up to its own
+allowance; ``search_file`` already shapes itself defensively
 around the cap (see its ``DEFAULT_CONTEXT_LINES`` note) and so reports a clip
 rate that reflects a workaround, not a need. Neither knew its own rate.
 

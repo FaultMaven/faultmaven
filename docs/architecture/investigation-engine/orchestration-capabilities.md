@@ -295,8 +295,7 @@ Evidence is user-submitted case data (logs, metrics, configs) — only user-subm
 
 **Key characteristics:**
 
-- Zero additional LLM calls for mechanical tools (search_file, web_search are $0)
-- KB synthesis costs ~$0.01 per call (vector search + LLM synthesis, max_tokens=2000)
+- Zero additional LLM calls for mechanical tools (search_file and web_search are $0) or for `kb_qa`, a vector search
 - `tool_choice="auto"` for non-DA turns adds zero overhead when LLM doesn't need tools
 - Falls back gracefully to single-shot on loop exhaustion or provider incompatibility
 - `kb_qa` returns runbook sections; those the reply declares it used (`kb_sections_used`) and was shown enter the turn's `sources` (`trigger` `kb_qa`) (`kb_tool_citations.py`, `knowledge-base-architecture.md` §"Searches run for the turn itself")

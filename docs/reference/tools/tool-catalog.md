@@ -4,41 +4,6 @@ Complete catalog of available tools for troubleshooting sessions.
 
 ## Implemented Tools ✅
 
-### Knowledge Base Search Tool
-**Status**: ✅ Production
-**File**: `faultmaven/tools/knowledge_base.py`
-**Type**: Direct Implementation
-
-**Purpose**: Search team's internal runbooks, documentation, and historical incident resolutions.
-
-**When Used**:
-- All investigation phases when internal knowledge needed
-- Preferred first before external web search
-- Context-aware with phase-specific filtering
-
-**Capabilities**:
-- Semantic search using BGE-M3 embeddings
-- Metadata filtering (service, environment, technology, tags)
-- Query expansion based on context (error codes, symptoms, phase)
-- Relevance scoring with confidence indicators
-- Document type filtering (troubleshooting guides, runbooks, error catalogs)
-
-**Example Invocations**:
-```
-Phase 1: "Search KB for Redis connection timeout impacts"
-Phase 3: "Find runbooks related to database deadlocks"
-Phase 5: "Show documented solutions for OOM kills"
-```
-
-**Configuration**:
-```env
-CHROMADB_URL=http://chromadb.faultmaven.local:30080
-```
-
-**See**: [Knowledge Base Tool Documentation](./implemented/knowledge-base-tool.md)
-
----
-
 ### Web Search Tool
 **Status**: ✅ Production
 **File**: `faultmaven/modules/agent/tools/web_search.py`
@@ -95,45 +60,17 @@ WEB_SEARCH_API_ENDPOINT=https://www.googleapis.com/customsearch/v1
 
 ---
 
-### Global KB QA Tool
+### Knowledge Base Tool (`kb_qa`)
 **Status**: ✅ Production
-**File**: `faultmaven/modules/agent/tools/kb_tool_adapter.py`
-**Type**: Adapter (wraps `AnswerFromGlobalKB` → AgentTool interface)
+**File**: `faultmaven/modules/agent/tools/kb_tool_adapter.py` (sections: `kb_sections.py`)
 
-**Purpose**: Query the system-wide knowledge base for documented solutions, best practices, and historical incident resolutions. Available as an investigation tool in the DA Tool Loop.
+**Purpose**: Find runbook sections in every knowledge scope the user can read (personal, team, global). One tool, scoped by filters.
 
-**When Used**:
-- Within the DA Tool Loop during Directed Analysis turns
-- After case evidence tools (`search_file`, `deep_analysis`) when evidence alone doesn't explain the issue
-- Before `web_search` — prefer internal knowledge over external search
+**What it returns**: The sections themselves, with an id each, for the investigating model to judge. No second model writes an answer.
 
-**Capabilities**:
-- Semantic search using BGE-M3 embeddings over global knowledge base (ChromaDB)
-- LLM synthesis of retrieved chunks into a focused answer with source citations
-- No user scoping — searches the entire global knowledge base
+**Cost**: A vector search, no LLM call
 
-**Cost**: ~$0.01 per call (vector search + LLM synthesis)
-
----
-
-### User KB QA Tool
-**Status**: ✅ Production
-**File**: `faultmaven/modules/agent/tools/kb_tool_adapter.py`
-**Type**: Adapter (wraps `AnswerFromUserKB` → AgentTool interface)
-
-**Purpose**: Query the user's personal knowledge base for their runbooks, procedures, and custom documentation. Available as an investigation tool in the DA Tool Loop.
-
-**When Used**:
-- Within the DA Tool Loop during Directed Analysis turns
-- When the user's personal runbooks or procedures may contain relevant troubleshooting steps
-- User-scoped: passes `context.user_id` to restrict search to the requesting user's documents
-
-**Capabilities**:
-- Semantic search scoped to a specific user's uploaded knowledge documents
-- LLM synthesis with source citations
-- User isolation enforced via `user_id` parameter
-
-**Cost**: ~$0.01 per call (vector search + LLM synthesis)
+**See**: [Knowledge Base Architecture](../../architecture/knowledge-and-ai/knowledge-base-architecture.md)
 
 ---
 
@@ -423,10 +360,7 @@ class CustomAPITool(BaseTool):
 
 | Tool | Avg Latency | Success Rate | Cache Hit Rate |
 |------|-------------|--------------|----------------|
-| Knowledge Base Search | 200-500ms | 98% | 60% |
 | Web Search | 1-2s | 95% | 40% |
-| Global KB QA | 1-3s | 95% | N/A |
-| User KB QA | 1-3s | 95% | N/A |
 | Data Classifier | 50-200ms | 99.5% | N/A |
 | Search File (Tier 2) | 0.5-2s | 99% | N/A |
 | Interpreted Search (deep_analysis) | 3-15s | 95% | N/A |
