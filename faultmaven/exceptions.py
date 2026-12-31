@@ -1457,6 +1457,11 @@ class CaseRecordError(ServiceError):
         super().__init__(f"No record: {error_code}")
 
 
+class CaseStorageError(ServiceError):
+    """Storage failed at an object of a case. ``FileStorageService`` alone raises
+    it, for a call to its backend that failed."""
+
+
 class RepositoryError(ServiceError):
     """Repository operation failed.
 

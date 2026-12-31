@@ -421,11 +421,12 @@ async def get_db_session(
             if any(refused_as(c, name) for c in walk_cause_chain(failure)):
                 raise refusal() from failure
         # A timeout out of a session is the database's (#2280): a session body
-        # awaits nothing else, but for the record of a case delete, whose own
-        # timeout arrives as DeletionRecordsError. Named here, at the one door
-        # every repository goes through, so the callers above can tell it from
-        # their own timeouts by type, however a repository wrapped it on the
-        # way out.
+        # awaits nothing else, with two exceptions. The record of a case delete:
+        # its own timeout arrives as DeletionRecordsError. And the archiving job's
+        # question to Redis, whose client raises a timeout class of its own, which
+        # is no builtin TimeoutError. Named here, at the one door every repository
+        # goes through, so the callers above can tell it from their own timeouts by
+        # type, however a repository wrapped it on the way out.
         if _is_database_timeout(failure):
             raise DatabaseTimeout(
                 f"The database did not answer in time: {failure}"

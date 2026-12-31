@@ -105,6 +105,7 @@ from faultmaven.modules.case.contracts import (
 )
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
+from faultmaven.modules.case.domain.services.case_archiving import CaseArchiver
 from faultmaven.modules.case.domain.services.case_driver import CaseDriverMixin
 from faultmaven.modules.case.domain.services.case_erasure import session_pointer_key
 from faultmaven.modules.case.infrastructure.archiving.archive import (
@@ -240,7 +241,7 @@ class CaseService(CaseDriverMixin, ICaseService):
             record_ids: The ids a ``requested`` holds. The composition always
                 wires it; ``None`` (a service a test builds) records none.
             archive_storage: Where the archives of cases are. Without it no
-                record can be read.
+                record can be read, and no case archived.
         """
         self.repository = case_repository
         self.session_store = session_store
@@ -1490,6 +1491,11 @@ class CaseService(CaseDriverMixin, ICaseService):
         if self.delete_gate is None:
             return False
         return await self.delete_gate.deleting((enterprise_id, case_id))
+
+    @property
+    def archiver(self) -> CaseArchiver:
+        """What ``fm-archive-cases`` archives with (``ICaseArchiver``)."""
+        return CaseArchiver(self.archive_storage, self.delete_gate)
 
     @trace("case_service_close_case")
     async def close_case(self, case_id: str, user_id: str) -> Case:

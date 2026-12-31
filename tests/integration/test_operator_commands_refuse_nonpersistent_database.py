@@ -101,6 +101,7 @@ ARGV: dict[str, list[list[str]]] = {
         [*_SSO, "--workos-org-id", "org_01H", "--enterprise-id", _E],
     ],
     "fm-migrate": [[]],
+    "fm-archive-cases": [[], ["--case", "case_1", "--accept-missing-uploads"]],
     "fm-finish-deletes": [[]],
     "fm-erase-tenant": [
         ["--subject", "user_01H"],

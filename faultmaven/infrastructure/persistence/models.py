@@ -1487,7 +1487,7 @@ class CaseModel(Base):
     # the row and to the case's rows, and only the delete itself follows.
     deleting_since = Column(DateTime(timezone=True), nullable=True)
     # When the case was archived, and when an operator last undid that (ADR-014).
-    # Nothing writes them yet (#3576), and no save of a case may.
+    # ``fm-archive-cases`` sets the first (#3576), and no save of a case may.
     archived_at = Column(DateTime(timezone=True), nullable=True)
     archive_undone_at = Column(DateTime(timezone=True), nullable=True)
 
@@ -2817,7 +2817,7 @@ class CaseArchiveModel(Base):
     """One finished archive of a case (ADR-014): its files are all in storage.
 
     A case can have several, because each attempt writes under a new
-    ``archive_id``. The row goes with the case. Nothing writes one yet (#3576).
+    ``archive_id``. The row goes with the case. ``fm-archive-cases`` writes it.
     """
 
     __tablename__ = "case_archives"

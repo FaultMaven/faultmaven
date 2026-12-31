@@ -14,12 +14,13 @@ Per module-organization-design.md (lines 592-605, 757-770):
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import (
     TYPE_CHECKING,
     Any,
+    AsyncIterator,
     Dict,
     List,
     Optional,
@@ -538,6 +539,10 @@ class CaseDTO:
 # Re-export domain models so other modules can import them from
 # ``case.contracts`` instead of reaching into ``case.domain.models``
 # directly (per the layer-boundary import-linter contract).
+from faultmaven.modules.case.domain.models.archiving import (
+    ArchivingEnd,
+    ArchivingStopped,
+)
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.causal import (
     CausalEdge,
@@ -871,6 +876,30 @@ class CaseAccount(Protocol):
     account_kind: str
 
 
+class ICaseArchiver(Protocol):
+    """Archives the finished cases of the enterprise that the caller has bound
+    (#3576), for ``infrastructure/tasks/archive_cases.py``."""
+
+    async def without_an_end(self, enterprise_id: str) -> List[str]:
+        """The finished cases that have no end time, by id. None is ever due."""
+        ...
+
+    def due_cases(
+        self, enterprise_id: str, *, now: datetime, start: Optional[date]
+    ) -> AsyncIterator[Tuple[str, datetime]]:
+        """Each case that is due at ``now``, and since when, the one that ended
+        first in front. Without a ``start``, those whose 90 days have passed."""
+        ...
+
+    async def archive(
+        self, case_id: str, enterprise_id: str, start: date, *, accept_missing: bool
+    ) -> ArchivingEnd:
+        """Archive the case if it is due. ``accept_missing``: also when uploads of
+        it are not in storage. Whatever happens, the case is as it was, or it is
+        archived. ``ArchivingStopped`` when Redis or the database failed."""
+        ...
+
+
 class ICaseAccountReader(Protocol):
     """The accounts among ``user_ids`` anchored to ``enterprise_id``, in one
     read; an id anchored elsewhere, or naming nobody, is absent. The user
@@ -903,6 +932,7 @@ __all__ = [
     "ICaseDriverRelease",
     "ICaseCreatorCount",
     "ICaseAccountReader",
+    "ICaseArchiver",
     "ICaseStoreEraser",
     "CaseAccount",
     "CaseMetadataUnavailableError",
@@ -936,6 +966,8 @@ __all__ = [
     "TurnReceiptExistsError",
     "TurnReceiptKey",
     # Case domain models
+    "ArchivingEnd",
+    "ArchivingStopped",
     "BeforeCommit",
     "Case",
     "CaseAction",

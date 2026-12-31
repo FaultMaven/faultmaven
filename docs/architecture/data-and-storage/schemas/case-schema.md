@@ -426,7 +426,8 @@ CREATE TABLE cases (
     -- every write to the case and its rows.
     deleting_since TIMESTAMP WITH TIME ZONE,
     -- Archiving (ADR-014, migration 030): when the case was archived, and when an
-    -- operator last undid that. NULL on every row: nothing writes them yet.
+    -- operator last undid that. `fm-archive-cases` sets the first; nothing sets the
+    -- second yet.
     archived_at TIMESTAMP WITH TIME ZONE,
     archive_undone_at TIMESTAMP WITH TIME ZONE,
 
