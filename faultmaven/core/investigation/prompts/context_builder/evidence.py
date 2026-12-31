@@ -894,10 +894,11 @@ def _omitted_marker(
     model can reach them rather than read them as old evidence (#3252)."""
     if not n_history and not this_turn:
         return ""
-    reach = (
-        "use search_file to reach it"
+    note = (
+        "More evidence exists but did not fit this turn; use search_file to reach it."
         if has(given_tools, "search_file")
-        else "ask for what you need"
+        # Not "ask for what you need": the user already sent it (#3625).
+        else "More evidence was received but not shown this turn; do not call it missing."
     )
     attrs = f' count="{n_history + len(this_turn)}"'
     if this_turn:
@@ -908,8 +909,7 @@ def _omitted_marker(
         "  "
         + fence.empty(
             "evidence_omitted",
-            attrs + ' reason="prompt_budget" note="More evidence exists but did '
-            f'not fit this turn; {reach}."',
+            attrs + f' reason="prompt_budget" note="{note}"',
         )
         + "\n"
     )

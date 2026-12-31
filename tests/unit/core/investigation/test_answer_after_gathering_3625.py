@@ -575,6 +575,33 @@ def test_an_investigating_answer_asks_only_after_the_results(monkeypatch, stage,
         assert "take them from <tool_results> if they are there, else ask" in prompt
 
 
+@pytest.mark.parametrize("stage", list(InvestigationStage))
+@pytest.mark.parametrize("gathered", [(), ("a result",)], ids=["nothing", "result"])
+def test_the_answer_is_told_to_record_each_new_file(monkeypatch, stage, gathered):
+    """Last before the answering rule, where it was measured. Found nothing is
+    an answer after gathering too."""
+    monkeypatch.setattr(Case, "current_stage", property(lambda self: stage))
+    prompt = _answer_prompt_text(gathered, observation_tokens=16_000)
+    assert investigation.SAVE_BEFORE_ANSWERING + "Compose your answer under" in prompt
+
+
+@pytest.mark.parametrize("mode", ["knowledge_query", "agent_meta"])
+def test_a_turn_not_about_the_case_is_not_told_to_record(mode):
+    prompt = get_prompt_for_case(
+        _case(), "what is a pod?", processing_mode=mode, observation_tokens=16_000
+    )
+    assert "Compose your answer under" in prompt
+    assert "SAVE BEFORE YOU ANSWER" not in prompt
+
+
+@pytest.mark.parametrize("gathered", [(), ("a result",)], ids=["loop", "fallback"])
+def test_no_other_prompt_is_told_to_record(gathered):
+    """The tool loop's prompt and the non-tool fallback's pass no room."""
+    prompt = _answer_prompt_text(gathered)
+    assert "SAVE BEFORE YOU ANSWER" not in prompt
+    assert "\n\nCompose your answer under" in prompt
+
+
 def test_an_inquiry_answer_reads_the_results():
     prompt = _flat(
         get_prompt_for_case(

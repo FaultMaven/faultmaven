@@ -26,10 +26,12 @@ from faultmaven.core.investigation.prompts.context_builder.budget import (
 )
 from faultmaven.core.investigation.prompts.context_builder.evidence import (
     _build_evidence_context,
+    _omitted_marker,
 )
 from faultmaven.core.investigation.prompts.context_builder.text_shaping import (
     _rerank_page_capture_sections,
 )
+from faultmaven.core.investigation.prompts.fence import PromptFence
 from faultmaven.modules.case.contracts import (
     CaseState,
     Evidence,
@@ -2674,6 +2676,17 @@ def test_evidence_omitted_marker_when_budget_drops_items():
     out = _build_evidence_context(case, token_budget=150)
     assert "<evidence_omitted" in out, "omitted evidence must be marked (INV-4)"
     assert 'reason="prompt_budget"' in out
+
+
+def test_the_omitted_marker_does_not_have_the_user_send_a_file_again():
+    """What did not fit was received (#3625): only a step that can search is
+    told how to reach it, and no step is told to ask for it."""
+    toolless = _omitted_marker(PromptFence("t"), 3, [], frozenset())
+    searching = _omitted_marker(PromptFence("t"), 3, [], frozenset({"search_file"}))
+    assert "received but not shown this turn; do not call it missing" in toolless
+    assert "use search_file to reach it" in searching
+    for marker in (toolless, searching):
+        assert "ask for" not in marker
 
 
 def test_tier_c_chat_cap_marks_omitted():
