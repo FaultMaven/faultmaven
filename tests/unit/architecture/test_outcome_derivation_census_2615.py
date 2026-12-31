@@ -684,7 +684,13 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
         "faultmaven/modules/knowledge/domain/models/conversion.py",
         "CaseConversionRequest.from_case",
     ): {"executed_actions": 1, "solution_outcome": 1},
-    (_REPORT, "ReportGenerationService._fix_entries"): {"executed_actions": 1},
+    # ``unregistered_reported_changes`` (#3653): the report names each reported
+    # change by its description, content the record does not hold (it holds the
+    # turns): a declared source, as for the prompt's ``<user_changes>`` block.
+    (_REPORT, "ReportGenerationService._fix_entries"): {
+        "executed_actions": 1,
+        "unregistered_reported_changes": 1,
+    },
     # #3140 S4c-3 (amended ruling Q2): the UI adapter's solution description,
     # the last executed fix in the report's order (``in_acceptance_order``): a
     # declared source, since the record's attempts hold the action's id, not

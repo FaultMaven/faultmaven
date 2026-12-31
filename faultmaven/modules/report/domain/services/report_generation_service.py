@@ -13,7 +13,7 @@ Architecture Reference: docs/architecture/investigation-engine/investigation-lif
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Mapping, NamedTuple, Optional
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
 from faultmaven.exceptions import (
     QUOTA_EXHAUSTED,
@@ -56,10 +56,12 @@ from faultmaven.modules.case.contracts import (
     established_by_for_display,
     executed_actions,
     in_acceptance_order,
+    is_workaround_downgrade,
     mechanism_for_display,
     solution_content_key,
     solution_type_label,
     titled_by_type,
+    unregistered_reported_changes,
 )
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.serialization import to_json_compatible
@@ -75,6 +77,12 @@ class _FixEntries(NamedTuple):
     mitigations: list
     permanent: bool
     mitigated: bool
+    #: ``proposed``, less each ``Solution`` no action matches.
+    offered: Sequence = ()
+    #: What the user reported carrying out that registered as nothing.
+    reported: Sequence = ()
+    #: The fixes refused because their cause was not established, not reported.
+    held: Sequence = ()
 
 
 #: Why a summary lists the case's solutions under "Solutions Proposed": no
@@ -867,9 +875,15 @@ class ReportGenerationService:
         ``mitigations`` holds one ``(action, solution)`` per pending
         MITIGATION, in action order, with its matched ``Solution`` or None,
         de-duplicated by Mitigation Status, not here. A pending DIAGNOSTIC
-        was refused as a fix: it is in no list, and its content still counts
-        as matched (Q3). A superseded or rejected proposal never ran, and an
-        accepted DIAGNOSTIC was refused, so no list holds them.
+        was refused as a fix: it is in none of these lists, and its content
+        still counts as matched (Q3). A superseded or rejected proposal never
+        ran, and an accepted DIAGNOSTIC was refused, so none holds them.
+
+        Two lists hold what those leave out (#3653), each as what it is:
+        ``reported``, the changes the user reported carrying out that
+        registered as no fix (``unregistered_reported_changes``, INV-49), and
+        ``held``, the pending fixes refused because their cause was not
+        established (an M5 downgrade), of content no other list has.
 
         ``permanent``: an attempted SOLUTION ran, counted before the content
         de-duplication (it may restate an applied mitigation), so a pending
@@ -920,12 +934,27 @@ class ReportGenerationService:
             elif key not in acted and (key is None or key not in stated):
                 stated.add(key)
                 listed.append(sol)
+        reported = first(unregistered_reported_changes(case))
+        seen.update(
+            action_content_key(a)
+            for a in [*pending(InvestigationActionType.SOLUTION), *stop_gaps]
+        )
+        held = first(
+            [
+                a
+                for a in pending(InvestigationActionType.DIAGNOSTIC)
+                if a.downgrade_reason and not is_workaround_downgrade(a)
+            ]
+        )
         return _FixEntries(
             [(a, matched(a)) for a in applied],
             listed,
             [(a, matched(a)) for a in stop_gaps],
             any(a.action_type == InvestigationActionType.SOLUTION for a in ran),
             any(a.action_type == InvestigationActionType.MITIGATION for a in ran),
+            [sol for sol in listed if id(sol) in fixes],
+            [(a, matched(a)) for a in reported],
+            [(a, matched(a)) for a in held],
         )
 
     def _unattributed(self, case: Case, record: Optional[CaseOutcome]) -> List[str]:
@@ -1291,24 +1320,33 @@ class ReportGenerationService:
         record: Optional[CaseOutcome],
         ended: str,
         *,
-        deferred: bool = False,
+        outstanding: bool = False,
+        ran_only: bool = False,
     ) -> List[str]:
         """Solution Applied, the fixes the user executed (``_fix_entries``),
         and Proposed Solution, the standing proposal, rendered only while the
         permanent fix is outstanding: beside an executed SOLUTION it
-        restates it. ``deferred``: the close defers the standing proposal, so
-        an executed SOLUTION before it did not settle the case, and both are
-        stated (#3653)."""
+        restates it. ``outstanding``: the case closed unresolved, so an
+        executed SOLUTION did not settle it, and a fix on offer beside it is
+        stated too (#3653); a ``Solution`` no action matches may restate the
+        executed one in other words (fm#1091), and is not. ``ran_only``: no
+        proposal is stated."""
         entries = self._fix_entries(case, record)
         if entries is None:
-            return self._unattributed(case, record)
-        applied, proposed, _, permanent, _ = entries
+            return [] if ran_only else self._unattributed(case, record)
+        applied, proposed, permanent = (
+            entries.applied,
+            entries.proposed,
+            entries.permanent,
+        )
+        if permanent:
+            proposed = entries.offered if outstanding else []
         parts: List[str] = []
         if applied:
             parts.append("## Solution Applied\n")
             for i, (action, sol) in enumerate(applied, 1):
                 parts.extend(self._entry_block(action, sol, i))
-        if proposed and (deferred or not permanent):
+        if proposed and not ran_only:
             parts.append("## Proposed Solution\n")
             parts.append(
                 "_The permanent fix below was proposed but not recorded as "
@@ -1372,12 +1410,16 @@ class ReportGenerationService:
         parts: List[str] = []
         stop_gap = entries is not None and (entries.mitigated or entries.mitigations)
         if was_mitigated or stop_gap:
-            applied, proposed, mitigations, _, mitigated = entries or _FixEntries(
-                [], [], [], False, False
-            )
+            false_alarm = reason == ClosureReason.CLOSED_FALSE_ALARM
+            found = entries or _FixEntries([], [], [], False, False)
+            applied, mitigated = found.applied, found.mitigated
+            # A false alarm's problem was never present: nothing is left to
+            # propose, so it states what ran alone (#3653).
+            proposed = [] if false_alarm else found.proposed
+            mitigations = [] if false_alarm else found.mitigations
             line = (
                 mitigation_line(record.mitigation)
-                if was_mitigated and reason != ClosureReason.CLOSED_FALSE_ALARM
+                if was_mitigated and not false_alarm
                 else None
             )
             listed = {action_content_key(a) for a, _ in applied}
@@ -1393,7 +1435,7 @@ class ReportGenerationService:
                     pending.append((action, sol))
             if line or applied or pending:
                 parts.append("## Mitigation Status\n")
-            if not was_mitigated and not mitigated:
+            if parts and not was_mitigated and not mitigated:
                 parts.append("No mitigation was recorded as executed.\n")
             if line:
                 parts.append(f"{mitigation_sentence(line)}\n")
@@ -1403,8 +1445,43 @@ class ReportGenerationService:
                 parts.append("**Proposed, not recorded as executed:**\n")
             for i, (action, sol) in enumerate(pending, 1):
                 parts.extend(self._entry_block(action, sol, i))
-        if entries is None and (was_mitigated or record is None):
+        if (
+            entries is None
+            and (was_mitigated or record is None)
+            and reason != ClosureReason.CLOSED_FALSE_ALARM
+        ):
             parts.extend(self._unattributed(case, record))
+        return parts
+
+    def _unregistered_fixes(
+        self, case: Case, record: Optional[CaseOutcome], *, ran_only: bool
+    ) -> List[str]:
+        """What the fix sections leave out because it registered as no fix
+        (#3653): the changes the user reported carrying out, and, unless
+        ``ran_only``, the fixes suggested before their cause was established.
+        On an insufficient-evidence close they are usually the only fix the
+        case has."""
+        entries = self._fix_entries(case, record)
+        if entries is None:
+            return []
+        parts: List[str] = []
+        if entries.reported:
+            parts.append("## Changes Reported\n")
+            parts.append(
+                "_The user reported carrying these out. They were not registered "
+                "as a fix or a mitigation._\n"
+            )
+            for i, (action, sol) in enumerate(entries.reported, 1):
+                parts.extend(self._entry_block(action, sol, i))
+                parts.append(f"_Reported at turn {action.reported_done_in_turn}._\n")
+        if entries.held and not ran_only:
+            parts.append("## Fixes Suggested, Cause Not Established\n")
+            parts.append(
+                "_These were not recorded as executed. Their root cause was not "
+                "established when they were suggested._\n"
+            )
+            for i, (action, sol) in enumerate(entries.held, 1):
+                parts.extend(self._entry_block(action, sol, i))
         return parts
 
     def _fix_and_confirming_evidence(
@@ -1513,9 +1590,12 @@ class ReportGenerationService:
           none accepted, "No mitigation was recorded as executed."), then the
           fixes applied, and the pending mitigations and the fixes proposed
           (``_fix_entries``)
-        - Solution Applied and Proposed Solution (solution_deferred with no
-          Mitigation Status, #3653): the fix the close defers, marked as not
-          recorded as executed (``_fix_section``)
+        - Solution Applied and Proposed Solution (with no Mitigation Status,
+          whatever the reason, #3653): the fixes that ran and the one still
+          proposed, marked as not recorded as executed; for a false alarm only
+          those that ran (``_fix_section``)
+        - Changes Reported and Fixes Suggested, Cause Not Established (not for
+          a declined close): what registered as no fix (``_unregistered_fixes``)
         - Timeline
         - Recommendation (closed_insufficient_evidence: where to restart;
           closed_restatement_held: name the mechanism, do not gather more)
@@ -1655,13 +1735,21 @@ class ReportGenerationService:
                     )
             parts.append("")
 
-        # Mitigation Status lists the proposed fix too, so the fix section
-        # stands in for it, never beside it (#3653): a deferred close says the
-        # fix is documented, whether or not a mitigation was ever in play.
+        # What the record holds decides, not the reason the case closed on
+        # (#3653): a fix that ran or was proposed is stated on every close.
+        # Mitigation Status lists the fixes too, so the fix section stands in
+        # for it, never beside it; a declined close rendered its fixes above.
+        # The problem of a false alarm was never present, so nothing is left to
+        # fix: it states what ran alone.
+        ran_only = reason == ClosureReason.CLOSED_FALSE_ALARM
         fixes = self._mitigation_status(case, record, reason)
-        if not fixes and reason == ClosureReason.SOLUTION_DEFERRED:
-            fixes = self._fix_section(case, record, "closed", deferred=True)
+        if not fixes and not declined:
+            fixes = self._fix_section(
+                case, record, "closed", outstanding=True, ran_only=ran_only
+            )
         parts.extend(fixes)
+        if not declined:
+            parts.extend(self._unregistered_fixes(case, record, ran_only=ran_only))
 
         # Timeline
         parts.append("## Timeline\n")
