@@ -20,7 +20,7 @@ def inquiry_knowledge_help(given: GivenTools, carried: bool = False) -> str:
     if carried:
         return (
             "→ Answer or help: from a knowledge-base result in <tool_results> or a\n"
-            "    runbook in <knowledge_context> that covers the question (cite it),\n"
+            "    runbook in <knowledge_context> that covers the question,\n"
             "    otherwise from your own knowledge (no mention of the search;\n"
             "    a KNOWLEDGE BASE LOOKUP section, when present, overrides that:\n"
             "    the user asked about the knowledge base itself)."

@@ -1,8 +1,8 @@
 """The KB push: pre-fetching runbook matches into the turn's prompt ahead of generation, and the limits and relevance floor that bound it."""
 
 import logging
-import re
 
+from faultmaven.core.investigation.kb_question import section_heading
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
     case_retrieval_scope,
     retrieval_principal,
@@ -107,27 +107,6 @@ KB_CONTEXT_MAX_ENTRIES = 5
 KB_CONTEXT_MAX_PER_RUNBOOK = 2
 
 
-_CHUNK_HEADING_RE = re.compile(r"^\s*(#{2,4})[ \t]+(.+?)[ \t]*$", re.MULTILINE)
-
-
-def _chunk_label(snippet: str) -> str:
-    """The markdown heading a retrieved chunk opens with, if it has one.
-
-    Chunking is structure-aware, so a chunk IS a section — ``### Cause C: …``,
-    ``## Symptom Recognition``, ``### Step 7: …``. The pre-fetch entry carries
-    the runbook's TITLE, which is the same for every chunk of it, so once more
-    than one chunk of a runbook can be rendered the prompt shows repeated
-    identical ``MATCH n: <title>`` blocks distinguished only by their snippet.
-    A model can read that as several corroborating sources rather than several
-    parts of one document.
-
-    Returns "" when the chunk does not open with a heading; the caller then
-    renders the title alone, exactly as before.
-    """
-    match = _CHUNK_HEADING_RE.search(snippet or "")
-    return match.group(2).strip() if match else ""
-
-
 def _admit_diverse(
     ranked: list,
     *,
@@ -193,9 +172,9 @@ def _admit_diverse(
 
 # Cosine floor a pre-fetched runbook must clear to enter `case.kb_context`.
 # Same scale, corpus and calibration as
-# ``UnifiedKBConfig.relevance_threshold`` — this path reads the identical
-# ``KnowledgeVectorStore.search`` score, so the two must move together; see that
-# docstring for the measured distribution the number comes from.
+# ``kb_sections.KB_SECTION_MIN_SCORE`` (``kb_qa``) — this path reads the identical
+# ``KnowledgeVectorStore.search`` score, so the two must move together; see
+# there for the measured distribution the number comes from.
 #
 # This was 0.3 and shared the #1072 defect: the score it filters was not cosine
 # but ``2*cos - 1``, making it a cosine floor of 0.65 that silently dropped
@@ -326,7 +305,7 @@ class KbPrefetcher:
                         # Which SECTION of the runbook matched. Two chunks of one
                         # runbook are two entries with the same title, so without
                         # this the prompt cannot tell them apart (#1379 review).
-                        "section": _chunk_label(r.snippet),
+                        "section": section_heading(r.snippet),
                         "summary": r.snippet,
                         "score": r.score,
                         "type": getattr(r, "document_type", "runbook"),

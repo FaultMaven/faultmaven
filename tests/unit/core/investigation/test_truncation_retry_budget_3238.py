@@ -380,18 +380,18 @@ async def test_a_dedicated_da_providers_cost_does_not_refuse_the_routers_fallbac
     assert route.await_count == 1
 
 
-async def test_a_kb_answer_cut_with_no_time_left_returns_its_annotated_partial(
+async def test_an_evidence_answer_cut_with_no_time_left_returns_its_annotated_partial(
     monkeypatch,
 ):
-    """kb_qa runs inside the turn. A synthesis cut with less of the turn left
+    """case_evidence_search runs inside the turn. A synthesis cut with less of the turn left
     than it took is not retried: the cut answer is returned under the
     truncation notice. Before, the retry was sent, clamped to the budget, and
     timed out, which failed the tool with the turn's time spent."""
     from types import SimpleNamespace
 
     from faultmaven.modules.agent.tools.document_qa_tool import DocumentQATool
-    from faultmaven.modules.agent.tools.kb_configs.unified_kb_config import (
-        UnifiedKBConfig,
+    from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
+        CaseEvidenceConfig,
     )
 
     _clock(monkeypatch, 20.0)
@@ -399,18 +399,17 @@ async def test_a_kb_answer_cut_with_no_time_left_returns_its_annotated_partial(
         {"content": "chunk", "metadata": {"title": "Node NotReady"}, "score": 0.71}
     ]
     vector_store = MagicMock()
-    vector_store.hybrid_search = AsyncMock(return_value=chunks)
     vector_store.search = AsyncMock(return_value=chunks)
     router = MagicMock()
     router.route = AsyncMock(
         return_value=SimpleNamespace(content="the kubelet ran out", is_truncated=True)
     )
-    tool = DocumentQATool(vector_store, router, UnifiedKBConfig())
+    tool = DocumentQATool(vector_store, router, CaseEvidenceConfig())
 
     with turn_budget.bind_turn_deadline(RESERVES + 10.0):
         result = await tool.answer_question(
             question="Why is node-3 NotReady?",
-            scope_id=None,
+            scope_id="case_3238",
             k=5,
             redaction_ctx=disabled_redaction("case_3238"),
         )

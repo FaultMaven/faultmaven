@@ -9,6 +9,7 @@ attempt — hence integration, not unit.
 
 import pytest
 
+from faultmaven.container.providers.services import _create_investigation_tools
 from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     KnowledgeService,
@@ -120,5 +121,8 @@ async def test_the_composed_knowledge_service_writes_only_through_the_guarded_st
     assert knowledge_service._vector_store is fresh_container.get_service(
         "knowledge_vector_store"
     )
-    assert fresh_container.kb_qa_tool._vector_store is knowledge_service._vector_store
+    registry = _create_investigation_tools(
+        fresh_container, knowledge_service=knowledge_service
+    )
+    assert registry.get("kb_qa")._vector_store is knowledge_service._vector_store
     assert fresh_container.runbook_kb.vector_store.collection_name == KB_COLLECTION

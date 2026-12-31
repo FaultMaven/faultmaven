@@ -37,9 +37,9 @@ from faultmaven.infrastructure.security.secrets.engine import Reading
 from faultmaven.models.interfaces import ToolResult
 from faultmaven.modules.agent.domain.services import out_of_band
 from faultmaven.modules.agent.tools.base import ToolContext
+from faultmaven.modules.agent.tools.case_evidence_qa import AnswerFromCaseEvidence
 from faultmaven.modules.agent.tools.deep_analysis_tool import DeepAnalysisTool
-from faultmaven.modules.agent.tools.kb_qa import AnswerFromKB
-from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
+from faultmaven.modules.agent.tools.kb_tool_adapter import CaseEvidenceQAAdapter
 from faultmaven.modules.case.api import title_generation
 from faultmaven.modules.knowledge.domain.item_title import sanitize_item_title
 from tests.unit.architecture import test_model_refusal_propagates_1998 as turns
@@ -49,7 +49,7 @@ from tests.unit.core.investigation import (
 from tests.unit.modules.knowledge import (
     test_conversion_model_boundary_redaction_1901 as conversion,
 )
-from tests.utils import admit_every_parent, regex_only_sanitizer, sanitize_pii_pinned
+from tests.utils import regex_only_sanitizer, sanitize_pii_pinned
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
@@ -333,8 +333,8 @@ async def test_document_qa_fails_its_tool():
             return [{"content": TEXT, "metadata": {"title": "a.log"}, "score": 0.95}]
 
     router = _Router()
-    adapter = KBToolAdapter(
-        AnswerFromKB(vector_store=Store(), llm_router=router), admit=admit_every_parent
+    adapter = CaseEvidenceQAAdapter(
+        AnswerFromCaseEvidence(vector_store=Store(), llm_router=router)
     )
     result = await adapter.execute_with_context(
         {"question": "what fixes it?"}, _tool_context()

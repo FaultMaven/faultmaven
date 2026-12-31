@@ -1,12 +1,12 @@
-"""What ``kb_qa`` answered from is cited in the turn's ``sources``.
+"""The runbook sections a reply drew on are cited in the turn's ``sources``.
 
-The bar: a runbook section the model fetched with ``kb_qa`` and answered from
-reaches the turn's ``sources`` with its document id (``trigger`` ``kb_qa``),
-only when the reply the turn returns came from the tool loop that ran the
-search, and each section once whichever channels carried it. The end-to-end
-tests run the real ``KBToolAdapter`` inside the real tool loop, and the
-fallback test asserts the search ran, so "cited nothing" cannot pass because
-nothing was searched.
+The bar: a section the model read with ``kb_qa`` and says its reply used
+reaches ``sources`` with its document id (``trigger`` ``kb_qa``), only when the
+reply the turn returns had it in front of it, and each section once whichever
+channels carried it. A section found and not used is not cited (#3650). The
+end-to-end tests run the real ``KBToolAdapter`` inside the real tool loop, and
+assert the search ran, so "cited nothing" cannot pass because nothing was
+searched.
 """
 
 from __future__ import annotations
@@ -30,8 +30,10 @@ from faultmaven.core.investigation.kb_tool_citations import (
     KB_QA_MAX_ENTRIES,
     add_kb_qa_entries,
     kb_qa_entry,
+    settle_reply_sources,
 )
 from faultmaven.core.investigation.milestone_engine import turn_generation
+from faultmaven.core.investigation.schemas import InquiryResponse, TerminalResponse
 from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputCapability,
     StructuredOutputMode,
@@ -43,24 +45,21 @@ from faultmaven.modules.agent.domain.services.investigation_service.turn_bookkee
     _record_turn_kb_sources,
 )
 from faultmaven.modules.agent.tools.base import KbCitations, ToolContext
-from faultmaven.modules.agent.tools.document_qa_tool import DocumentQATool
-from faultmaven.modules.agent.tools.kb_configs.unified_kb_config import (
-    UnifiedKBConfig,
-)
 from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
 from faultmaven.modules.case.contracts import MESSAGE_METADATA_KB_SOURCES, CaseState
 from tests.case_builders import investigating_case
+from tests.kb_store import kb_store
 from tests.model_content import disabled_redaction
 from tests.unit.core.investigation.test_terminal_qa_tools_1964 import (
+    SCHEMA_TOOL,
     FakeRegistry,
     ScriptedProvider,
-    answer,
     calls,
     run_terminal_qa,
     terminal_case,
     terminal_engine,
 )
-from tests.unit.modules.agent.tools.test_document_qa_noise_floor import (
+from tests.unit.modules.agent.tools.test_document_qa_synthesis import (
     _llm_response,
 )
 from tests.utils import admit_every_parent
@@ -155,36 +154,49 @@ class TestTheMerge:
         assert rendered == []
 
 
+def _shown(citations: KbCitations, call_id: str, *chunks) -> list[str]:
+    """One search's sections, shown and attributed to its call."""
+    ids = [section_id for section_id, _ in citations.number(list(chunks))]
+    citations.show(ids)
+    citations.attribute(call_id)
+    return ids
+
+
 class TestTheCollector:
-    def test_entries_are_cited_only_once_confirmed(self):
+    def test_a_section_is_in_the_reply_only_once_confirmed(self):
         citations = KbCitations()
-        citations.add([_entry("rb_kafka", KB_QA_TRIGGER)])
-        citations.attribute("call_1")
+        _shown(citations, "call_1", _chunk("rb_kafka"))
         citations.sent(frozenset({"call_1"}))
-        assert citations.confirmed == []
+        assert citations.in_reply == frozenset()
         citations.confirm()
-        assert [e["parent_document_id"] for e in citations.confirmed] == ["rb_kafka"]
+        assert citations.in_reply == {"kb1"}
 
     def test_a_call_the_last_request_did_not_carry_is_not_confirmed(self):
         """Its exchange was elided to fit the loop's budget: the reply did not
         have it in front of it."""
         citations = KbCitations()
-        citations.add([_entry("rb_elided", KB_QA_TRIGGER)])
-        citations.attribute("call_1")
-        citations.add([_entry("rb_kept", KB_QA_TRIGGER)])
-        citations.attribute("call_2")
+        _shown(citations, "call_1", _chunk("rb_elided"))
+        _shown(citations, "call_2", _chunk("rb_kept"))
         citations.sent(frozenset({"call_2"}))
         citations.confirm()
-        assert [e["parent_document_id"] for e in citations.confirmed] == ["rb_kept"]
+        assert citations.in_reply == {"kb2"}
 
-    def test_a_new_loop_drops_what_an_earlier_attempt_fetched(self):
+    def test_a_new_loop_drops_what_an_earlier_attempt_showed(self):
         citations = KbCitations()
-        citations.add([_entry("rb_discarded", KB_QA_TRIGGER)])
-        citations.attribute("call_1")
+        _shown(citations, "call_1", _chunk("rb_discarded"))
         citations.start_loop()
         citations.sent(frozenset({"call_1"}))
         citations.confirm()
-        assert citations.confirmed == []
+        assert citations.in_reply == frozenset()
+
+    def test_a_section_the_cut_removed_is_not_citable(self):
+        """Nor is one whose label only appears inside another's text."""
+        citations = KbCitations()
+        _shown(citations, "call_1", _chunk("rb_a"), _chunk("rb_b", text="Other."))
+        citations.keep_shown("call_1", "how\n\n[kb1] A (x)\nsee [kb2] too\n[truncated]")
+        citations.sent(frozenset({"call_1"}))
+        citations.confirm()
+        assert citations.in_reply == {"kb1"}
 
     def test_every_copy_of_a_context_shares_the_turns_collector(self):
         context = ToolContext(
@@ -213,95 +225,82 @@ def _context() -> ToolContext:
     )
 
 
-def _held(citations: KbCitations) -> list[str]:
-    """What the collector holds for the next call, by runbook."""
-    citations.attribute("probe")
-    citations.sent(frozenset({"probe"}))
-    citations.confirm()
-    return [e["parent_document_id"] for e in citations.confirmed]
+class TestTheReply:
+    """``settle_reply_sources``: what a finished reply cites."""
 
-
-class TestTheAdapter:
-    async def test_what_the_answer_cites_is_held_for_the_turn(self):
-        wrapped = MagicMock()
-        wrapped.answer = AsyncMock(
-            return_value=("answer\n\nSources: Runbook rb_kafka", [_chunk("rb_kafka")])
+    def _settle(self, text="ok", used=None, rendered=None):
+        citations = KbCitations()
+        _shown(citations, "c", _chunk("rb_kafka"), _chunk("rb_redis", text="Flush."))
+        citations.number([_chunk("rb_listed", text="Weak.")])
+        citations.sent(frozenset({"c"}))
+        citations.confirm()
+        response = TerminalResponse(
+            agent_response=text, state_updates={}, kb_sections_used=used
         )
-        context = _context()
-        result = await KBToolAdapter(
-            wrapped, admit=admit_every_parent
-        ).execute_with_context({"question": "consumer lag?"}, context)
-        assert result.success
-        assert context.kb_citations.confirmed == []  # held, not cited
-        assert _held(context.kb_citations) == ["rb_kafka"]
+        rendered = [] if rendered is None else rendered
+        settle_reply_sources(response, rendered, citations)
+        return response.agent_response, [e["parent_document_id"] for e in rendered]
 
-    async def test_a_failed_search_holds_nothing(self):
-        wrapped = MagicMock()
-        wrapped.answer = AsyncMock(side_effect=RuntimeError("store down"))
-        context = _context()
-        result = await KBToolAdapter(
-            wrapped, admit=admit_every_parent
-        ).execute_with_context({"question": "consumer lag?"}, context)
-        assert not result.success
-        assert _held(context.kb_citations) == []
+    def test_only_the_sections_it_declares_are_cited(self):
+        assert self._settle(used=["kb2"])[1] == ["rb_redis"]
 
-    async def test_a_chunk_that_cannot_be_cited_does_not_fail_the_answer(self):
-        wrapped = MagicMock()
-        wrapped.answer = AsyncMock(
-            return_value=(
-                "answer",
-                [{"content": "x", "metadata": ["not", "a", "dict"]}, _chunk("rb_ok")],
-            )
-        )
-        context = _context()
-        result = await KBToolAdapter(
-            wrapped, admit=admit_every_parent
-        ).execute_with_context({"question": "consumer lag?"}, context)
-        assert result.success
-        assert result.data == "answer"
-        assert _held(context.kb_citations) == ["rb_ok"]
+    def test_none_declared_cites_none(self):
+        assert self._settle()[1] == []
 
+    def test_an_id_it_was_not_shown_is_refused(self):
+        """``kb3`` was found and listed by title only; ``kb9`` never existed."""
+        assert self._settle(used=["kb3", "kb9", "kb1"])[1] == ["rb_kafka"]
 
-class TestWhatTheAnswerCites:
-    async def test_only_chunks_at_or_above_the_floor_are_cited(self):
-        threshold = UnifiedKBConfig().relevance_threshold
-        chunks = [
-            _chunk("rb_used", threshold + 0.2),
-            _chunk("rb_weak", threshold - 0.1),
-        ]
-        store = MagicMock()
-        store.hybrid_search = AsyncMock(return_value=chunks)
-        store.search = AsyncMock(return_value=chunks)
-        router = MagicMock()
-        router.route = AsyncMock(return_value=_llm_response("scale the consumers"))
-        tool = DocumentQATool(store, router, UnifiedKBConfig())
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "*Sources: Kafka Lag, Redis Memory*",
+            "**Sources:** Kafka Lag",
+            "Sources: Kafka Lag",
+            "*sources: [Kafka Lag]*  \n",
+        ],
+    )
+    def test_a_source_line_is_removed(self, line):
+        assert self._settle(f"Scale them.\n\n{line}")[0] == "Scale them."
 
-        text, cited = await tool.answer_with_citations(
-            "consumer lag?",
-            filters={"scope": "global"},
-            redaction_ctx=disabled_redaction(),
-            admit=admit_every_parent,
+    def test_a_source_lines_web_links_stay(self):
+        text = "Scale them.\n\n*Sources: Kafka Lag, [docs](https://kafka.example/lag)*"
+        assert self._settle(text)[0] == (
+            "Scale them.\n\n*Sources: [docs](https://kafka.example/lag)*"
         )
 
-        assert "scale the consumers" in text
-        assert [c["metadata"]["parent_document_id"] for c in cited] == ["rb_used"]
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Data sources: two are down.",
+            "Sources: A, B\n\nare both down.",
+            "*Sources: only this*",
+        ],
+    )
+    def test_other_text_is_left_alone(self, text):
+        assert self._settle(text)[0] == text
 
-    async def test_a_refused_synthesis_cites_nothing(self):
-        threshold = UnifiedKBConfig().relevance_threshold
-        chunks = [_chunk("rb_weak", threshold - 0.1)]
-        store = MagicMock()
-        store.hybrid_search = AsyncMock(return_value=chunks)
-        store.search = AsyncMock(return_value=chunks)
-        tool = DocumentQATool(store, MagicMock(), UnifiedKBConfig())
 
-        _text, cited = await tool.answer_with_citations(
-            "consumer lag?",
-            filters={"scope": "global"},
-            redaction_ctx=disabled_redaction(),
-            admit=admit_every_parent,
-        )
+class TestTheDeclaredIds:
+    """``kb_sections_used`` never fails a reply."""
 
-        assert cited == []
+    @pytest.mark.parametrize(
+        "given, kept",
+        [
+            (None, None),
+            ([], None),
+            (["kb1", "kb1", "kb12"], ["kb1", "kb12"]),
+            (["[kb1]", "kb2 (Kafka)"], ["kb1", "kb2"]),
+            ("kb1, kb3", ["kb1", "kb3"]),
+            (["Kafka Lag", 7, None], None),
+            ({"kb1": True}, None),
+            ([f"kb{i}" for i in range(1, 40)], [f"kb{i}" for i in range(1, 21)]),
+        ],
+    )
+    @pytest.mark.parametrize("schema", [InquiryResponse, TerminalResponse])
+    def test_only_well_formed_ids_are_kept(self, schema, given, kept):
+        reply = schema(agent_response="ok", state_updates={}, kb_sections_used=given)
+        assert reply.kb_sections_used == kept
 
 
 # ---------------------------------------------------------------------------
@@ -314,11 +313,10 @@ class _KbRegistry(FakeRegistry):
 
     def __init__(self, *names: str):
         super().__init__(*names)
-        self.wrapped = MagicMock()
-        self.wrapped.answer = AsyncMock(
-            return_value=("Scale the consumers.", [_chunk("rb_kafka")])
+        self._kb_qa = KBToolAdapter(
+            kb_store(_chunk("rb_kafka"), _chunk("rb_other", text="Unrelated.")),
+            admit=admit_every_parent,
         )
-        self._kb_qa = KBToolAdapter(self.wrapped, admit=admit_every_parent)
 
     async def execute_tool(self, name: str, params: dict, context: Any) -> ToolResult:
         if name != "kb_qa":
@@ -350,8 +348,15 @@ class _FailingAfterTools(ScriptedProvider):
         )
 
 
-def _json_answer(text: str):
-    return _llm_response(json.dumps({"agent_response": text, "state_updates": {}}))
+def _json_answer(text: str, *used: str):
+    reply = {"agent_response": text, "state_updates": {}, "kb_sections_used": used}
+    return _llm_response(json.dumps(reply))
+
+
+def _answer(text: str, *used: str):
+    """The schema-tool call that ends the loop, declaring what it used."""
+    reply = {"agent_response": text, "state_updates": {}, "kb_sections_used": used}
+    return calls((SCHEMA_TOOL, reply))
 
 
 def _cited(result) -> list[tuple[str, str]]:
@@ -362,10 +367,13 @@ def _cited(result) -> list[tuple[str, str]]:
 
 
 class TestTheTerminalTurn:
-    async def test_a_section_kb_qa_answered_from_is_cited(self):
+    @pytest.mark.parametrize(
+        "used, cited", [(["kb1"], [("rb_kafka", KB_QA_TRIGGER)]), ([], [])]
+    )
+    async def test_only_what_the_reply_says_it_used_is_cited(self, used, cited):
         provider = ScriptedProvider(
             calls(("kb_qa", {"question": "consumer lag?"})),
-            answer("Scale the consumers, per the runbook."),
+            _answer("Scale the consumers, per the runbook.", *used),
         )
         registry = _KbRegistry("kb_qa")
         engine, _ = terminal_engine(provider, registry)
@@ -373,13 +381,15 @@ class TestTheTerminalTurn:
         result = await run_terminal_qa(engine, terminal_case(CaseState.RESOLVED))
 
         assert registry.executed == ["kb_qa"]
-        assert _cited(result) == [("rb_kafka", KB_QA_TRIGGER)]
+        assert _cited(result) == cited
+        read = str(provider.requests[1]["messages"])
+        assert "[kb1] Runbook rb_kafka" in read and "Scale the consumers." in read
 
     async def test_a_reply_from_the_no_tools_fallback_cites_nothing_it_fetched(self):
         provider = _FailingAfterTools(
             calls(("kb_qa", {"question": "consumer lag?"})),
             RuntimeError("provider failed mid-loop"),
-            _json_answer("Answered without the tools."),
+            _json_answer("Answered without the tools.", "kb1"),
         )
         registry = _KbRegistry("kb_qa")
         engine, _ = terminal_engine(provider, registry)
@@ -393,19 +403,21 @@ class TestTheTerminalTurn:
 
 class TestTheInvestigatingTurn:
     async def test_the_turn_reports_what_the_tool_loop_confirmed(self, monkeypatch):
-        """The INVESTIGATING tool route adds the confirmed entries to the
-        turn's report, and only those."""
+        """The INVESTIGATING tool route cites the declared sections that were
+        confirmed, and only those."""
         rendered: list = [_entry("rb_pushed", "symptom")]
 
         async def generate(prompt, schema, **kwargs):
             citations = kwargs["tool_context"].kb_citations
-            citations.add([kb_qa_entry(_chunk("rb_kafka"))])
-            citations.attribute("call_1")
+            _shown(
+                citations, "call_1", _chunk("rb_kafka"), _chunk("rb_unused", text="B")
+            )
             citations.sent(frozenset({"call_1"}))
             citations.confirm()
-            citations.add([kb_qa_entry(_chunk("rb_unconfirmed"))])
-            citations.attribute("call_2")
-            return SimpleNamespace(agent_response="ok")
+            _shown(citations, "call_2", _chunk("rb_unconfirmed", text="C"))
+            return TerminalResponse(
+                agent_response="ok", state_updates={}, kb_sections_used=["kb1", "kb3"]
+            )
 
         generator = MagicMock()
         generator.generate_structured_output = AsyncMock(side_effect=generate)
@@ -642,7 +654,7 @@ class TestAnElidedExchangeIsNotCited:
         provider = ScriptedProvider(
             calls(("kb_qa", {"question": "consumer lag?"})),
             calls(("search_file", {"evidence_id": "ev_196400000001"})),
-            answer("Answered from the log."),
+            _answer("Answered from the log.", "kb1"),
         )
         registry = _KbRegistry("kb_qa", "search_file")
         engine, _ = terminal_engine(provider, registry)

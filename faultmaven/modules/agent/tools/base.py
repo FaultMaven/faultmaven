@@ -54,44 +54,75 @@ class Tool:
 
 @dataclass
 class KbCitations:
-    """The runbook sections ``kb_qa`` answered from on one turn.
+    """The runbook sections ``kb_qa`` found on one turn, and which the reply saw.
 
-    The tool ``add``s each call's sections; the tool loop ``attribute``s them to
-    the call that ran it, notes which calls' results each request it sends
-    carries (``sent``), and ``confirm``s when the reply the turn returns came
-    from the loop. Only sections of calls the last request carried are
-    confirmed: an exchange the loop elided to fit its budget was not in front
-    of the reply. Only confirmed entries are cited
-    (``core/investigation/kb_tool_citations.py``); a reply from any fallback
-    confirms nothing.
+    Every section found gets one id for the turn (``number``), the same one
+    when a later search finds it again. The tool says which of them a call
+    returned whole (``show``); the tool loop ``attribute``s those to the call,
+    drops any its cut removed (``keep_shown``), notes which calls' results each
+    request carries (``sent``), and ``confirm``s when the reply the turn
+    returns came from that request. ``in_reply`` is then what the reply could
+    draw on: a section listed by title only, cut away, or in an exchange the
+    loop elided was not in front of it, and a reply from any fallback confirms
+    nothing. A reply cites the ids it declares among them
+    (``core/investigation/kb_tool_citations.py``).
     """
 
-    confirmed: list[dict[str, Any]] = field(default_factory=list)
-    _unattributed: list[dict[str, Any]] = field(default_factory=list)
-    _by_call: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    searches: int = 0
+    in_reply: frozenset[str] = frozenset()
+    _sections: dict[str, dict[str, Any]] = field(default_factory=dict)
+    _ids: dict[tuple[str, str], str] = field(default_factory=dict)
+    _unattributed: set[str] = field(default_factory=set)
+    _by_call: dict[str, set[str]] = field(default_factory=dict)
     _sent: frozenset[str] = frozenset()
 
-    def add(self, entries: list[dict[str, Any]]) -> None:
-        self._unattributed.extend(entries)
+    def number(self, chunks: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+        """``chunks`` with their ids, in the same order."""
+        found = []
+        for chunk in chunks:
+            metadata = chunk.get("metadata") or {}
+            key = (
+                str(metadata.get("parent_document_id") or ""),
+                str(chunk.get("content") or ""),
+            )
+            section_id = self._ids.setdefault(key, f"kb{len(self._ids) + 1}")
+            self._sections[section_id] = chunk
+            found.append((section_id, chunk))
+        return found
+
+    def section(self, section_id: str) -> Optional[dict[str, Any]]:
+        """A section this turn's searches found, or ``None``."""
+        return self._sections.get(section_id)
+
+    def show(self, section_ids: list[str]) -> None:
+        self._unattributed.update(section_ids)
 
     def start_loop(self) -> None:
-        """A loop starts: nothing an earlier attempt fetched can be confirmed."""
+        """A loop starts: nothing an earlier attempt showed can be confirmed."""
         self._unattributed.clear()
         self._by_call.clear()
         self._sent = frozenset()
 
     def attribute(self, call_id: str) -> None:
         if self._unattributed:
-            self._by_call.setdefault(call_id, []).extend(self._unattributed)
+            self._by_call.setdefault(call_id, set()).update(self._unattributed)
             self._unattributed.clear()
+
+    def keep_shown(self, call_id: str, text: str) -> None:
+        """Keep the call's sections that ``text``, its result as sent, holds."""
+        if call_id in self._by_call:
+            self._by_call[call_id] = {
+                section_id
+                for section_id in self._by_call[call_id]
+                if f"\n[{section_id}] " in text
+            }
 
     def sent(self, call_ids: frozenset[str]) -> None:
         self._sent = call_ids
 
     def confirm(self) -> None:
-        for call_id, entries in self._by_call.items():
-            if call_id in self._sent:
-                self.confirmed.extend(entries)
+        shown = [ids for call_id, ids in self._by_call.items() if call_id in self._sent]
+        self.in_reply = self.in_reply.union(*shown)
         self.start_loop()
 
 
@@ -135,9 +166,9 @@ class ToolContext:
             on an empty search points at ``search_file``) names it only when it
             is in this set. Empty (a tool-less turn, or a context built without
             a turn) means name none.
-        kb_citations: What ``kb_qa`` answered from on this turn, for the
-            turn's ``sources`` (``KbCitations``). One object per turn, shared
-            by every copy of the context.
+        kb_citations: What ``kb_qa`` found on this turn, for the turn's
+            ``sources`` (``KbCitations``). One object per turn, shared by
+            every copy of the context.
 
     No KB context metadata (#1880). The reranker's metadata signal reads a
     runbook's ``service``, which is the technology; the case records no

@@ -80,9 +80,8 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
     ),
     (_TEXT_BUDGET, "fixed_text_like"): (
         1,
-        "a closed set it checks itself: FIXED_TEXTS (the end markers and code "
-        "fences) or the elision notice with only its count in it; anything "
-        "else raises (test_fixed_text_like_1998.py)",
+        "a closed set it checks itself: FIXED_TEXTS (the truncation marker); "
+        "anything else raises (test_fixed_text_like_1998.py)",
     ),
     (_REGISTRY, "ProviderRegistry.send_connection_check"): (
         1,

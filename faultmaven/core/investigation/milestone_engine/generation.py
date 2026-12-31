@@ -128,15 +128,10 @@ from .response_synthesis import (
 )
 from .text_budget import (
     _TOOL_LOOP_ELISION_MARKER,
-    KB_QA_ANSWER_TRUNCATED_MARKER,
-    KB_QA_RELAY_PREFIX,
-    KB_QA_RELAY_SUFFIX,
-    KB_QA_RETURN_LINES,
     TOOL_RESULT_NOT_READ,
     TOOL_RESULT_TRUNCATED_MARKER,
     TOOL_RESULT_WAIT_SECONDS,
     TOOL_RESULT_WITHHELD,
-    _elide_answer_middle,
     _is_context_length_error,
     _tool_loop_message_tokens,
     _tool_payload_tokens,
@@ -175,8 +170,8 @@ FallbackPromptBuilder = Callable[..., str]
 
 
 #: The tools whose results the non-tool fallback carries (#3253): what they
-#: return is a finding about the case. Not kb_qa, whose answer brings runbook
-#: citations a fallback reply cannot confirm, nor vectorize_file, whose text
+#: return is a finding about the case. Not kb_qa, whose sections a
+#: fallback reply cannot confirm it read, nor vectorize_file, whose text
 #: directs the loop's next tool call. reclassify_evidence is carried, its
 #: failure included: it changed the turn's case, and a reply that does not know
 #: could deny it (#3625). A tool
@@ -196,7 +191,7 @@ _FALLBACK_CARRIED_TOOLS = frozenset(
 )
 
 #: What a gathering step hands to its answer (#3625): the fallback's set, and
-#: ``kb_qa``, whose runbooks the answer confirms (``KbCitations``).
+#: ``kb_qa``, whose sections the answer confirms (``KbCitations``).
 _GATHERED_TOOLS = _FALLBACK_CARRIED_TOOLS | {"kb_qa"}
 
 #: What a gathering step tells its answer about a call that found nothing to
@@ -236,6 +231,7 @@ _ADVISORY_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "list_top_entities": frozenset({"note"}),
         "search_file": frozenset({"truncation_note"}),
+        "kb_qa": frozenset({"more"}),
         "reclassify_evidence": frozenset({"note"}),
     }
 )
@@ -1669,8 +1665,7 @@ class StructuredOutputGenerator:
                 #
                 # Measured here rather than at the tool: after redaction and
                 # after per-tool formatting is the string that actually enters
-                # the context. The ONE exception is a kb_qa answer the
-                # formatter already trimmed -- see below.
+                # the context.
                 original_chars = len(result_text) + unread_chars
                 # ``metric_tool`` is the same bounded label computed once for
                 # this tool call, above — both counters must agree on which
@@ -1678,49 +1673,11 @@ class StructuredOutputGenerator:
                 # rule is how they stop agreeing.
                 tool_result_relayed_total.labels(tool=metric_tool).inc()
 
-                # #1086 gave kb_qa a SECOND, earlier cut: _format_tool_result
-                # trims the answer to fit the wrapper so the relay instructions
-                # survive, which means an oversized kb_qa answer usually lands
-                # at or under the cap by the time it reaches this line. Measured
-                # only here, kb_qa -- the tool this issue was opened about --
-                # would report a clip rate near zero while still being clipped,
-                # which is worse than not measuring it: the number looks honest
-                # and is wrong. The formatter therefore records its own trim
-                # into these same counters, against the TRUE pre-trim size, and
-                # this site steps aside for that result so the observation is
-                # made exactly once, at whichever site last saw the whole
-                # string.
-                # Anchored to the END rather than a substring search. The
-                # formatter emits `... + marker + suffix`, and both are static
-                # instruction text carrying no entity the redactor rewrites, so
-                # that tail survives sanitisation intact. A plain `in` test
-                # would also match an answer that merely QUOTES the marker --
-                # costing that result its histogram sample, and, if redaction
-                # then expanded it past the cap, its truncation count too. An
-                # answer would now have to END on the marker to be misread.
-                formatter_trimmed = func_name == "kb_qa" and result_text.endswith(
-                    KB_QA_ANSWER_TRUNCATED_MARKER + KB_QA_RELAY_SUFFIX
-                )
-                if not formatter_trimmed:
-                    tool_result_chars.labels(tool=metric_tool).observe(original_chars)
+                tool_result_chars.labels(tool=metric_tool).observe(original_chars)
 
                 if original_chars > self.TOOL_RESULT_MAX_CHARS:
-                    # A kb_qa result can reach here already trimmed and STILL be
-                    # oversized, because redaction runs in between and expands
-                    # text (an IPv4 becomes a 29-char placeholder). That is a
-                    # second cut on one result, worth a log line but not a
-                    # second increment -- the clip rate must stay a rate.
-                    if not formatter_trimmed:
-                        tool_result_truncated_total.labels(tool=metric_tool).inc()
-                    # Cut FIRST, then report, so the count is what the cut
-                    # actually destroyed rather than the overflow it started
-                    # from. Those diverged once kb_qa began eliding: the elide
-                    # spends markers and paragraph realignment on top of the
-                    # overflow. Both sites now report the same thing -- source
-                    # characters destroyed -- so the two can be summed.
-                    result_text, dropped_chars = self._truncate_tool_result(
-                        result_text, func_name
-                    )
+                    tool_result_truncated_total.labels(tool=metric_tool).inc()
+                    result_text, dropped_chars = self._truncate_tool_result(result_text)
                     # WARNING, not INFO: this discards content the model was
                     # meant to reason over, and the counters are no-ops unless
                     # ENABLE_METRICS -- which a standalone run does not set. The
@@ -1732,16 +1689,12 @@ class StructuredOutputGenerator:
                             "original_chars": original_chars,
                             "cap_chars": self.TOOL_RESULT_MAX_CHARS,
                             "dropped_chars": dropped_chars + unread_chars,
-                            "at": "tool_loop",
-                            # True means this result was ALREADY cut and counted
-                            # at the formatter, and redaction pushed it back
-                            # over the cap. One physical clip, two records: any
-                            # aggregation that counts clips must drop these or
-                            # it double-counts exactly the tool the ceiling
-                            # question is about (#1088).
-                            "after_formatter_trim": formatter_trimmed,
                         },
                     )
+
+                if kb_citations is not None:
+                    # A section the redaction or the cut removed was not read.
+                    kb_citations.keep_shown(tc.id, str.__str__(result_text))
 
                 # Append tool result message
                 messages.append(
@@ -1973,60 +1926,13 @@ class StructuredOutputGenerator:
         )
 
     @classmethod
-    def _truncate_tool_result(cls, text: str, tool_name: str) -> tuple[str, int]:
-        """Cut an oversized tool result to the cap, protecting a tail if it has one.
-
-        Returns the cut text and the number of *text* characters destroyed --
-        the same meaning the formatter's cut reports, so the two sites can be
-        aggregated into one number (#1088).
-
-        This runs AFTER PII redaction, and that ordering is why the protection
-        cannot live in the formatter alone. Redaction *expands* text: every
-        entity becomes a ``<TYPE_digest>`` placeholder, so an IPv4 address grows
-        from 8 characters to 29. A reservation computed while wrapping is
-        therefore no longer true by the time the cap is applied, and a kb_qa
-        answer sized exactly to the budget re-crosses it once its entities are
-        replaced.
-
-        For kb_qa the tail is instructions rather than prose, so cutting
-        head-first would delete how the model is told to answer while keeping
-        the answer it is meant to relay. The last ``len(KB_QA_RELAY_SUFFIX)``
-        characters are preserved verbatim: that block is static instruction text
-        containing no entity the redactor rewrites, so its length survives
-        sanitisation and the slice still lands on the suffix.
-
-        Preserving the suffix is necessary and not sufficient. Everything
-        between the head and that suffix is the ANSWER, and cutting it
-        head-first here would undo the whole point of eliding its middle in the
-        formatter: the remediation steps and the ``Sources:`` line would go,
-        leaving a suffix that instructs the model to cite "the primary source
-        title(s) from the content above" with the source line gone -- the exact
-        failure #1088 fixed one step earlier. This path is not hypothetical: the
-        formatter sizes the answer to a budget that redaction then invalidates by
-        expanding it. So the answer between the wrapper is elided in the middle
-        here too, by the same helper, and only genuinely tail-less results (every
-        other tool) take the plain head-first cut.
-        """
+    def _truncate_tool_result(cls, text: str) -> tuple[str, int]:
+        """Cut an oversized tool result to the cap, and count the *text*
+        characters that destroys. The marker goes on after the cap. Runs after
+        redaction, which lengthens text: a placeholder is longer than most of
+        the values it replaces."""
         cap = cls.TOOL_RESULT_MAX_CHARS
         marker = TOOL_RESULT_TRUNCATED_MARKER
-
-        protected = len(KB_QA_RELAY_SUFFIX) if tool_name == "kb_qa" else 0
-        if protected and len(text) > protected + len(marker):
-            body = text[:-protected]
-            suffix = text[-protected:]
-            elided, dropped = _elide_answer_middle(body, cap - protected)
-            return elided + suffix, dropped
-
-        # NOTE: this branch returns cap + len(marker) characters, i.e. 12 over
-        # the cap, while the kb_qa branch above fits inside it. That asymmetry
-        # is real and pre-dates this change -- ``test_milestone_engine_tool_loop``
-        # pins the looser bound explicitly, and #1090 pins this string
-        # byte-identical as its behaviour-unchanged guarantee. Tightening it
-        # would change what the model sees for every non-kb_qa tool, which is
-        # a behaviour change to paths this issue never measured; kb_qa is
-        # stricter because its formatter has to reserve the relay wrapper, not
-        # because the cap means something different here. Left alone
-        # deliberately (#1088).
         return text[:cap] + fixed_text_like(text, marker), max(0, len(text) - cap)
 
     @staticmethod
@@ -2095,10 +2001,8 @@ class StructuredOutputGenerator:
                 redacted, _ = await self._redact_tool_result(text, redaction_ctx)
                 text = str.__str__(redacted)
                 if len(text) > self.TOOL_RESULT_MAX_CHARS:
-                    text = self._truncate_tool_result(text, tool_name)[0]
-                # The answer that reads it has no schema tool to call.
-                text = text.removesuffix(KB_QA_RETURN_LINES).rstrip()
-                if text:
+                    text = self._truncate_tool_result(text)[0]
+                if text.strip():
                     carried.append((finding, text))
             return tuple(carried)
         except RawModelContentRefused:
@@ -2120,73 +2024,10 @@ class StructuredOutputGenerator:
         if result.data is None:
             return "Success (no data returned)"
 
-        # KB results: wrap with relay instruction and source citation guidance.
-        # Note: _arun returns a pre-formatted string (via KBConfig.format_response),
-        # not a dict. The string includes "Sources: ..." at the end.
-        if tool_name == "kb_qa" and result.data:
-            content = (
-                result.data if isinstance(result.data, str) else json.dumps(result.data)
-            )
-            logger.info(f"kb_qa result: {len(content)} chars")
-            prefix = KB_QA_RELAY_PREFIX
-            suffix = KB_QA_RELAY_SUFFIX
-            # Reserve the wrapper before the generic cap can reach it. That
-            # cap keeps the HEAD of whatever it is given, so an oversized
-            # result loses its TAIL — and the tail here is not prose, it is the
-            # citation format plus "return via the schema tool, do not reply
-            # with plain text". A long KB answer would therefore silently strip
-            # the instructions that tell the model how to answer at all, which
-            # is the opposite of the intended failure. Reserving the wrapper
-            # and trimming the ANSWER keeps both instructions intact. How the
-            # answer itself is trimmed is a separate question, answered by
-            # _elide_answer_middle below: not head-first either.
-            budget = (
-                StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS
-                - len(prefix)
-                - len(suffix)
-            )
-            if len(content) > budget:
-                # Elide FIRST, then report. ``len(content) - budget`` was the
-                # true drop while the cut was a plain slice to the budget; the
-                # middle-elide also spends its two markers and its paragraph
-                # realignment, so that expression under-reports. So does a
-                # before/after length difference, which nets the inserted
-                # markers off the loss. The helper returns the count instead:
-                # ANSWER characters destroyed, the same meaning the loop's cut
-                # site reports, because ``dropped_chars`` is what the ceiling
-                # gets sized from (#1090) and it has to mean one thing.
-                original_chars_answer = len(content)
-                content, dropped_chars = _elide_answer_middle(content, budget)
-                logger.info(
-                    "kb_qa answer trimmed to fit the tool-result budget",
-                    extra={
-                        "original_chars": original_chars_answer,
-                        "budget_chars": budget,
-                        "dropped_chars": dropped_chars,
-                    },
-                )
-                # Feed this cut into the SAME counters the tool loop uses
-                # (#1088). This trim is the one that actually clips kb_qa in
-                # practice -- the loop's cap rarely sees an oversized kb_qa
-                # result because this ran first -- so leaving it out would make
-                # kb_qa report the lowest clip rate in the system while being
-                # the tool the ceiling question is about. Sized on the WRAPPED
-                # string, so the number is comparable with every other tool's,
-                # which is also measured wrapped and pre-cut.
-                wrapped_chars = len(prefix) + original_chars_answer + len(suffix)
-                tool_result_chars.labels(tool="kb_qa").observe(wrapped_chars)
-                tool_result_truncated_total.labels(tool="kb_qa").inc()
-                logger.warning(
-                    "tool_result_truncated",
-                    extra={
-                        "tool": "kb_qa",
-                        "original_chars": wrapped_chars,
-                        "cap_chars": StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS,
-                        "dropped_chars": dropped_chars,
-                        "at": "formatter",
-                    },
-                )
-            return prefix + content + suffix
+        # Runbook sections are text to read, not JSON: how to use them, what
+        # else was found, then the sections (``kb_sections.py``).
+        if tool_name == "kb_qa" and isinstance(result.data, dict):
+            return "\n\n".join(result.data.values())
 
         # search_file results: append citation guidance so the LLM cites
         # the source and line numbers in its response.
@@ -2204,9 +2045,8 @@ class StructuredOutputGenerator:
             results_count = result.data.get("results_count", 0)
             content = json.dumps(result.data)
             if results_count > 0:
-                # HEAD, not tail. ``_truncate_tool_result`` protects a tail
-                # only for kb_qa (#1088); every other tool takes a plain
-                # ``text[:cap] + marker``, which is head-first. A search_file
+                # HEAD, not tail. ``_truncate_tool_result`` keeps the head of
+                # what it cuts. A search_file
                 # excerpts result over a large paste routinely exceeds the cap,
                 # so a tail-appended instruction is deleted exactly on the
                 # results big enough to need it — and this is the one line that

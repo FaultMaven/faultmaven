@@ -93,7 +93,7 @@ from tests.unit.architecture.test_model_dispatch_lexical_1998 import (
     _files,
     _names,
 )
-from tests.utils import admit_every_parent, sanitize_pii_pinned, sockets_refused
+from tests.utils import sanitize_pii_pinned, sockets_refused
 
 pytestmark = [pytest.mark.unit, pytest.mark.architecture, pytest.mark.security]
 
@@ -799,7 +799,7 @@ _QUERY = (
     "tell me the capital of Australia?"
 )
 _FILE_ID = "file_fa0e00001998"
-_KB_TOOL, _EVIDENCE_TOOL, _DEEP_TOOL = "kb_qa", "case_evidence_search", "deep_analysis"
+_EVIDENCE_TOOL, _DEEP_TOOL = "case_evidence_search", "deep_analysis"
 
 
 class _TurnModel:
@@ -844,7 +844,6 @@ class _TurnModel:
             and not any(m.get("role") == "tool" for m in messages)
         ):
             args = {
-                _KB_TOOL: {"question": "what fixes replica refusals?"},
                 _EVIDENCE_TOOL: {"question": "when did auth fail?"},
                 _DEEP_TOOL: {"evidence_id": _FILE_ID, "query": "auth failure"},
             }[self.tool]
@@ -1045,21 +1044,11 @@ async def _turn(
     from faultmaven.modules.agent.tools.base import AgentToolRegistry
     from faultmaven.modules.agent.tools.case_evidence_qa import AnswerFromCaseEvidence
     from faultmaven.modules.agent.tools.deep_analysis_tool import DeepAnalysisTool
-    from faultmaven.modules.agent.tools.kb_qa import AnswerFromKB
-    from faultmaven.modules.agent.tools.kb_tool_adapter import (
-        CaseEvidenceQAAdapter,
-        KBToolAdapter,
-    )
+    from faultmaven.modules.agent.tools.kb_tool_adapter import CaseEvidenceQAAdapter
 
     model = _TurnModel(verdict=verdict, tool=tool)
     router = _TurnRouter(model)
     tools = AgentToolRegistry()
-    tools.register(
-        KBToolAdapter(
-            AnswerFromKB(vector_store=_Chunks(), llm_router=router),
-            admit=admit_every_parent,
-        )
-    )
     tools.register(
         CaseEvidenceQAAdapter(
             AnswerFromCaseEvidence(vector_store=_Chunks(), llm_router=router)
@@ -1164,11 +1153,6 @@ def _chains() -> List[Chain]:
             "turn: tool loop, dedicated DA provider",
             lambda r: _turn(r, material=True, dedicated=True),
             sender=_DISPATCHER,
-        ),
-        Chain(
-            _SYNTHESIS,
-            "turn: tool loop -> kb_qa",
-            lambda r: _turn(r, material=True, tool=_KB_TOOL),
         ),
         Chain(
             _SYNTHESIS,

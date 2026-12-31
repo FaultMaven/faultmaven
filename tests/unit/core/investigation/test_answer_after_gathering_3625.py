@@ -52,6 +52,7 @@ from faultmaven.infrastructure.llm.structured_output_capability import (
 )
 from faultmaven.models.interfaces import ToolResult
 from faultmaven.modules.agent.tools.base import KbCitations
+from faultmaven.modules.agent.tools.kb_sections import render_sections
 from faultmaven.modules.case.contracts import Case, CaseState, InvestigationStage
 from faultmaven.utils import model_context
 from faultmaven.utils.token_estimation import estimate_tokens
@@ -323,52 +324,63 @@ async def test_the_answer_prompt_is_redacted():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("shown", [True, False])
-async def test_a_runbook_is_cited_only_when_the_answer_was_shown_it(shown):
-    entry = {"title": "NetworkPolicy", "parent_document_id": "rb_1"}
+SECTION = {
+    "content": "Allow the caller's label.",
+    "score": 0.7,
+    "metadata": {"title": "NetworkPolicy", "parent_document_id": "rb_1"},
+}
+WEAK_SECTION = {**SECTION, "content": "Restart it.", "score": 0.4}
+
+
+def _found_sections():
+    """A turn's citations and tool result, as one ``kb_qa`` search leaves them."""
     citations = KbCitations()
-    citations.start_loop = lambda: None  # keep the entry the tool would add
-    citations.add([entry])
+    data, shown = render_sections(citations.number([SECTION, WEAK_SECTION]))
+    citations.start_loop = lambda: None  # keep what the tool would show
+    citations.show(shown)
+    return citations, ToolResult(success=True, data=data)
+
+
+@pytest.mark.parametrize("shown", [True, False])
+async def test_a_section_is_citable_only_when_the_answer_was_shown_it(shown):
+    citations, result = _found_sections()
     provider = _Provider(
         _response(("kb_qa", {"question": "q"})), _response(FINISH), _answer()
     )
 
     await _run(
         provider,
-        "Allow the caller's label.",
+        result,
         tool="kb_qa",
         builder=lambda gathered, **kw: "\n".join(gathered) if shown else "DROPPED",
         citations=citations,
     )
 
-    assert citations.confirmed == ([entry] if shown else [])
+    assert citations.in_reply == (frozenset({"kb1"}) if shown else frozenset())
     if shown:
         prompt = provider.answers[0]["prompt"]
         assert "Allow the caller's label." in prompt
-        assert "SOURCE CITATION" in prompt
-        # The answer has no schema tool to call.
-        assert "schema tool" not in prompt
+        assert "kb_sections_used" in prompt
+        # The answer has no tool to call, so it is not told of one.
+        assert "call `kb_qa`" not in prompt
 
 
-async def test_no_runbook_is_cited_when_the_answer_prompt_was_not_rebuilt():
-    """The loop's own prompt holds no ``kb_qa`` answer, whatever the last
+async def test_no_section_is_citable_when_the_answer_prompt_was_not_rebuilt():
+    """The loop's own prompt holds no ``kb_qa`` result, whatever the last
     gathering request carried."""
 
     def broken(gathered, **kw):
         raise RuntimeError("no prompt")
 
-    entry = {"title": "NetworkPolicy", "parent_document_id": "rb_1"}
-    citations = KbCitations()
-    citations.start_loop = lambda: None
-    citations.add([entry])
+    citations, result = _found_sections()
     provider = _Provider(
         _response(("kb_qa", {"question": "q"})), _response(FINISH), _answer()
     )
 
-    await _run(provider, "Allow it.", tool="kb_qa", builder=broken, citations=citations)
+    await _run(provider, result, tool="kb_qa", builder=broken, citations=citations)
 
     assert "LOOP PROMPT" in provider.answers[0]["prompt"]
-    assert citations.confirmed == []
+    assert citations.in_reply == frozenset()
 
 
 async def test_the_answer_is_told_a_reclassification_failed():

@@ -1092,7 +1092,7 @@ def knowledge_query_instructions(given: GivenTools, carried: bool = False) -> st
     if carried:
         return _KNOWLEDGE_QUERY_HEAD + (
             "If a result in <tool_results>, or a runbook in <knowledge_context> below, is\n"
-            "relevant, ground your answer in it and cite the source. Otherwise answer from your\n"
+            "relevant, ground your answer in it (link a web page you use). Otherwise answer from your\n"
             "built-in knowledge without mentioning a search. (A KNOWLEDGE BASE LOOKUP section, when present,\n"
             "overrides this: the user asked about the knowledge base itself.)\n"
             "The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply.\n"
@@ -1101,7 +1101,7 @@ def knowledge_query_instructions(given: GivenTools, carried: bool = False) -> st
     if not has(given, "kb_qa"):
         return _KNOWLEDGE_QUERY_HEAD + (
             "Answer from your built-in knowledge, and from any runbook in\n"
-            "<knowledge_context> below that applies (cite it).\n"
+            "<knowledge_context> below that applies.\n"
             "The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply.\n"
             "Connect to the case context when relevant — but this is optional."
         )
@@ -1110,8 +1110,8 @@ def knowledge_query_instructions(given: GivenTools, carried: bool = False) -> st
         "The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply.\n"
         "Connect to the case context when relevant — but this is optional.\n"
         "\n"
-        "Search kb_qa first. If relevant results found, ground your answer in them and cite\n"
-        "the source. If no relevant results, answer from your own knowledge without mentioning\n"
+        "Search kb_qa first. If relevant results found, ground your answer in them. If no\n"
+        "relevant results, answer from your own knowledge without mentioning\n"
         "the search. (A KNOWLEDGE BASE LOOKUP section, when present, overrides this: the\n"
         "user asked about the knowledge base itself.)"
     )

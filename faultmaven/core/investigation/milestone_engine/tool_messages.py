@@ -304,7 +304,7 @@ def _build_da_system_instruction(
         type_b_route = (
             "→ You MUST search kb_qa first for documented solutions, runbooks, "
             "or best practices. If kb_qa returns relevant results, ground your "
-            "answer in them and cite the source. If no relevant results, answer "
+            "answer in them. If no relevant results, answer "
             "from your own knowledge (do not mention the failed search). "
         )
         if has_web:

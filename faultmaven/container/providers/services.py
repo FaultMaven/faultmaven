@@ -328,13 +328,13 @@ def _create_investigation_tools(
     - search_file: keyword/regex search on raw evidence files
     - deep_analysis: LLM-interpreted analysis of evidence files
     - web_search: trusted domain web search (Google CSE or Tavily)
-    - kb_qa: unified knowledge base Q&A (all accessible scopes)
+    - kb_qa: knowledge base search (all accessible scopes)
     - vectorize_file / case_evidence_search: case evidence indexing and its
       semantic search, given together or not at all
     - find_entity / list_top_entities: entity registry (FAULTMAVEN_ENTITY_REGISTRY)
     - reclassify_evidence: evidence reclassification (FAULTMAVEN_RECLASSIFY_ENABLED)
 
-    The ``kb_qa`` adapter is built here, around ``container.kb_qa_tool``, with
+    The ``kb_qa`` adapter is built here, around the KB vector store, with
     ``knowledge_service.admitted_generations`` bound as its admission check
     (#2397): the tool is built before the knowledge service exists, and this
     runs after it.
@@ -362,13 +362,14 @@ def _create_investigation_tools(
         registry.register(web_search_tool)
         tool_count += 1
 
-    kb_qa_tool = getattr(container, "kb_qa_tool", None)
-    if kb_qa_tool:
+    # The one KB vector store, which ``KnowledgeService`` reads too.
+    knowledge_vector_store = getattr(container, "knowledge_vector_store", None)
+    if knowledge_vector_store:
         from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
 
         registry.register(
             KBToolAdapter(
-                wrapped_tool=kb_qa_tool,
+                knowledge_vector_store,
                 admit=knowledge_service.admitted_generations,
             )
         )

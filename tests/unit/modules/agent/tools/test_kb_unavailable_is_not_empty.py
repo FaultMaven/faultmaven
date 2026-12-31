@@ -1,7 +1,7 @@
 """An unavailable knowledge base is not an empty one (#943, supersedes #868).
 
-The investigating model's KB tool is ``kb_qa``: ``KBToolAdapter`` wrapping
-``AnswerFromKB`` (a ``DocumentQATool``) over ``KnowledgeVectorStore``. When the
+The investigating model's KB tool is ``kb_qa``: ``KBToolAdapter`` over
+``KnowledgeVectorStore``. When the
 embedding model cannot be loaded there is nothing to search *with* — but every
 layer of that chain used to convert the failure into a substantive answer:
 
@@ -33,8 +33,7 @@ from faultmaven.infrastructure.query_embedder import (
 )
 from faultmaven.models.exceptions import KnowledgeBaseError
 from faultmaven.modules.agent.tools.base import ToolContext
-from faultmaven.modules.agent.tools.kb_configs.unified_kb_config import UnifiedKBConfig
-from faultmaven.modules.agent.tools.kb_qa import AnswerFromKB
+from faultmaven.modules.agent.tools.kb_sections import NO_SECTION_FOUND
 from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
 from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     build_kb_scope_filter,
@@ -78,12 +77,7 @@ def _empty_collection() -> MagicMock:
 
 
 def _adapter(store: KnowledgeVectorStore) -> KBToolAdapter:
-    tool = AnswerFromKB.__new__(AnswerFromKB)
-    tool._vector_store = store
-    tool._llm_router = MagicMock()
-    tool._kb_config = UnifiedKBConfig()
-    tool._settings = MagicMock()
-    return KBToolAdapter(tool, admit=admit_every_parent)
+    return KBToolAdapter(store, admit=admit_every_parent)
 
 
 def _context() -> ToolContext:
@@ -205,8 +199,7 @@ async def test_a_genuinely_empty_kb_still_reads_as_a_successful_empty_answer():
         )
 
     assert result.success is True
-    assert result.data, "an empty-but-working KB should still render an answer"
-    assert "no matching runbooks" in result.data.lower()
+    assert result.data == {"sections": NO_SECTION_FOUND}
 
 
 @pytest.mark.asyncio
@@ -221,29 +214,25 @@ async def test_empty_kb_answer_never_carries_case_evidence_causes():
         )
 
     for cause in FABRICATED_CAUSES:
-        assert cause not in result.data.lower(), f"leaked cause: {cause!r}"
+        assert cause not in str(result.data).lower(), f"leaked cause: {cause!r}"
 
 
 # ---------------------------------------------------------------------------
-# Every KB config must state its own truth
+# Each store states its own truth
 # ---------------------------------------------------------------------------
 
 
-def test_every_kb_config_defines_its_own_empty_result_message():
-    """``empty_result_message`` is abstract so a new KB cannot silently inherit
-    another store's claims — which is precisely how case-evidence text ended up
-    answering knowledge-base queries."""
+def test_the_two_stores_do_not_share_one_empty_claim():
+    """Case-evidence text once answered knowledge-base queries."""
     from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
         CaseEvidenceConfig,
     )
 
-    kb = UnifiedKBConfig().empty_result_message
     evidence = CaseEvidenceConfig().empty_result_message
 
-    assert kb and evidence
-    assert kb != evidence, "the two stores must not share one claim"
+    assert evidence and evidence != NO_SECTION_FOUND
     # The KB has no visibility into case uploads and must not mention them.
-    assert "upload" not in kb.lower()
+    assert "upload" not in NO_SECTION_FOUND.lower()
 
 
 # ---------------------------------------------------------------------------

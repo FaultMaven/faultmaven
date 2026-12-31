@@ -1,11 +1,9 @@
-"""KB Tool Adapters for Investigation DA Loop
+"""The knowledge-base and case-evidence search tools of the investigation loop.
 
-Wraps DocumentQATool-based KB tools into the AgentTool interface so they
-can participate in the investigation pipeline's directed analysis tool loop.
-
-Two adapters:
-- KBToolAdapter: unified KB search (every scope the case driver can access)
-- CaseEvidenceQAAdapter: case-specific evidence forensic search
+- KBToolAdapter (``kb_qa``): runbook sections, from every scope the case
+  driver can access
+- CaseEvidenceQAAdapter (``case_evidence_search``): answers written from the
+  case's own indexed evidence
 """
 
 from __future__ import annotations
@@ -13,11 +11,12 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
-from faultmaven.core.investigation.kb_tool_citations import kb_qa_entry
 from faultmaven.exceptions import RawModelContentRefused
+from faultmaven.infrastructure.knowledge.knowledge_vector_store import KB_COLLECTION
 from faultmaven.models.interfaces import (
     KB_QUERY_MAX_CHARS,
     AdmitParents,
+    IKnowledgeVectorStore,
     ToolResult,
     require_admit,
 )
@@ -25,6 +24,7 @@ from faultmaven.modules.agent.tools.base import AgentTool, ToolContext, tool_fai
 from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
     CaseEvidenceConfig,
 )
+from faultmaven.modules.agent.tools.kb_sections import render_one, render_sections
 from faultmaven.modules.agent.tools.search_file_tool import (
     format_searchable_alternatives,
 )
@@ -32,14 +32,19 @@ from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
 
+#: How many sections one ``kb_qa`` search asks for.
+KB_QA_SECTIONS = 5
+
 
 class KBToolAdapter(AgentTool):
-    """Adapter: AnswerFromKB -> AgentTool interface.
+    """``kb_qa``: the knowledge base's runbook sections, for the model to read.
 
-    Queries the knowledge base for runbooks, best practices, and documented
-    procedures, under the case's scope filter from ``ToolContext`` (the case
-    driver's knowledge, #1919). Never under anything the model supplies: the
-    only parameter is the question.
+    One hybrid search under the case's scope filter from ``ToolContext`` (the
+    case driver's knowledge, #1919), never under anything the model supplies.
+    It returns the sections themselves (``kb_sections.py``); no model writes an
+    answer from them. A section it lists without showing is read with
+    ``section``, from what this turn's searches found, which the scope filter
+    and the admission check already passed.
 
     ``admit`` is the knowledge module's admission check, bound when the
     adapter is built (``_create_investigation_tools``): every search the tool
@@ -48,9 +53,9 @@ class KBToolAdapter(AgentTool):
     could skip the check cannot be built.
     """
 
-    def __init__(self, wrapped_tool: Any, *, admit: AdmitParents):
+    def __init__(self, vector_store: IKnowledgeVectorStore, *, admit: AdmitParents):
         require_admit(admit, reader="KBToolAdapter")
-        self._wrapped = wrapped_tool
+        self._vector_store = vector_store
         self._admit = admit
 
     @property
@@ -61,9 +66,9 @@ class KBToolAdapter(AgentTool):
     def description(self) -> str:
         return (
             "Search the knowledge base for runbooks, best practices, and documented "
-            "procedures. Returns the most relevant results from all sources you have "
-            "access to: global documentation, your personal runbooks, and your team's "
-            "shared procedures."
+            "procedures. Returns the sections that match best, from all sources you "
+            "have access to: global documentation, your personal runbooks, and your "
+            "team's shared procedures."
         )
 
     @property
@@ -74,13 +79,20 @@ class KBToolAdapter(AgentTool):
                 "question": {
                     "type": "string",
                     "description": (
-                        "A focused question about troubleshooting, best practices, "
-                        "procedures, or known solutions. At most "
-                        f"{KB_QUERY_MAX_CHARS} characters."
+                        "What to search for: a focused question about "
+                        "troubleshooting, best practices, procedures, or known "
+                        f"solutions. At most {KB_QUERY_MAX_CHARS} characters."
+                    ),
+                },
+                "section": {
+                    "type": "string",
+                    "description": (
+                        "Instead of a question: the id of a section an earlier "
+                        "result of this turn listed without showing it."
                     ),
                 },
             },
-            "required": ["question"],
+            "required": [],
         }
 
     async def execute_with_context(
@@ -88,7 +100,23 @@ class KBToolAdapter(AgentTool):
         params: Dict[str, Any],
         context: ToolContext,
     ) -> ToolResult:
-        question = params.get("question", "").strip()
+        citations = context.kb_citations
+        section_id = str(params.get("section") or "").strip().strip("[]")
+        if section_id:
+            chunk = citations.section(section_id)
+            if chunk is None:
+                return ToolResult(
+                    success=False,
+                    data=None,
+                    error=(
+                        "No search of this turn found a section with that id. "
+                        "Search with `question`."
+                    ),
+                )
+            citations.show([section_id])
+            return ToolResult(success=True, data=render_one(section_id, chunk))
+
+        question = str(params.get("question") or "").strip()
         if not question:
             return ToolResult(success=False, data=None, error="No question provided")
 
@@ -124,30 +152,30 @@ class KBToolAdapter(AgentTool):
             )
 
         try:
-            result, cited = await self._wrapped.answer(
-                question=question,
-                scope_filter=context.kb_scope_filter,
-                k=5,
-                redaction_ctx=context.redaction_ctx,
+            chunks = await self._vector_store.hybrid_search(
+                collection_name=KB_COLLECTION,
+                query=question,
+                k=KB_QA_SECTIONS,
+                where=context.kb_scope_filter,
                 admit=self._admit,
             )
-            # Cited in the turn's ``sources`` once the reply that saw them is
-            # the turn's (``kb_tool_citations.py``).
-            context.kb_citations.add(
-                [entry for entry in map(kb_qa_entry, cited) if entry is not None]
+            citations.searches += 1
+            data, shown = render_sections(citations.number(chunks))
+            citations.show(shown)
+            logger.info(
+                "kb_qa search: question_len=%d found=%d shown=%d",
+                len(question),
+                len(chunks),
+                len(shown),
             )
-            return ToolResult(success=True, data=result, error=None)
+            return ToolResult(success=True, data=data, error=None)
         except RawModelContentRefused:
             # A refusal is a programming error, never a fallback (#1998).
             raise
         except Exception as e:
             logger.error(f"KB query failed: {exception_log_name(e)}")
-            # Report the failure, and ONLY the failure. The previous text
-            # ("The KB may not be populated yet") guessed at a cause the
-            # adapter cannot know, turning an infrastructure fault into a
-            # claim about the KB's contents — the model would then reason
-            # from "the KB is empty" (#943). A failed query establishes
-            # nothing about what the knowledge base holds.
+            # Report the failure, and ONLY the failure: a failed query
+            # establishes nothing about what the knowledge base holds (#943).
             return tool_failure(
                 "Knowledge base query failed",
                 e,

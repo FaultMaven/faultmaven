@@ -11,9 +11,9 @@ sentence-transformers L2-normalizes, so for unit vectors::
 Four retrieval paths computed ``1.0 - d`` instead, which is not cosine but
 ``2*cos - 1``: the same ordering, on a scale shifted by -1 and stretched by 2.
 Ordering being preserved is exactly why it survived — ranking looked right, and
-only an *absolute* comparison could expose it. One did. ``UnifiedKBConfig``
-refuses synthesis below a documented "cosine similarity" floor of 0.3, which on
-the real scale is a cosine floor of **0.65** — inside the on-topic population,
+only an *absolute* comparison could expose it. One did. ``kb_qa``
+refused synthesis below a documented "cosine similarity" floor of 0.3, which on
+the real scale was a cosine floor of **0.65** — inside the on-topic population,
 not below it. The KB was measured refusing on-topic queries whose top hit was
 the correct runbook, and telling the investigating model the KB did not cover
 the topic (#1072).

@@ -275,13 +275,6 @@ def _rerouted_for_state(
 # =============================================================================
 
 
-# The kb_qa relay wrapper, split so the truncation path can protect the tail.
-# The SUFFIX is instructions, not prose: the citation format and "return via the
-# schema tool, do not reply with plain text". Head-first truncation would delete
-# how the model is told to answer, so its length is needed at the truncation
-# site as well as at the formatting site.
-
-
 class MilestoneEngine:
     """
     Data-Driven and Opportunistic Investigation Engine.

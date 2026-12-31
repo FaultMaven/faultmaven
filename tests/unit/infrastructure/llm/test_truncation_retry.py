@@ -133,31 +133,15 @@ class TestAnnotation:
     def test_the_notice_survives_a_head_keeping_character_cap(self):
         """Placement is load-bearing, not stylistic.
 
-        Every consumer that annotates feeds a relay which trims to a character
-        cap by KEEPING THE HEAD. A truncated synthesis by definition filled its
-        token budget, so it lands well over that cap — meaning a notice
-        appended at the TAIL is dropped in exactly the case where the answer is
-        longest and its incompleteness matters most, leaving only the relay's
-        own generic marker, which cannot distinguish "the relay trimmed this"
-        from "the model was cut off".
-
-        Sized against the real budget rather than a made-up number, so a change
-        to the wrapper or the cap re-checks this rather than silently
-        invalidating it.
+        A truncated synthesis filled its token budget by definition, so its
+        answer is about as long as the tool loop's cap on a result, which keeps
+        the HEAD. A notice at the tail would be dropped in exactly the case
+        where the answer is longest and its incompleteness matters most.
         """
-        from faultmaven.core.investigation.milestone_engine.text_budget import (
-            KB_QA_RELAY_PREFIX,
-            KB_QA_RELAY_SUFFIX,
-        )
-
-        budget = (
-            StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS
-            - len(KB_QA_RELAY_PREFIX)
-            - len(KB_QA_RELAY_SUFFIX)
-        )
+        budget = StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS
         # A synthesis that actually filled a 2000-token cap, at the 3.9-4.1
         # chars/token measured on real KB answers.
-        oversized = "A" * 7900
+        oversized = "A" * 8100
         assert len(oversized) > budget, "the premise of this test stopped holding"
 
         annotated = annotate_if_truncated(
@@ -165,33 +149,3 @@ class TestAnnotation:
         )
 
         assert TRUNCATION_NOTICE in annotated[:budget]
-
-    def test_the_notice_survives_the_real_kb_qa_relay_formatter(self):
-        """The same property, asserted through the code that actually trims.
-
-        The test above computes the budget and slices it itself, which pins the
-        arithmetic but not the formatter. This drives
-        ``_format_tool_result`` — the thing that really wraps and cuts a kb_qa
-        answer on its way to the model — so a change to HOW it trims (not just
-        to the cap) is caught too. The failing case here is the DEFAULT case:
-        an answer flagged MAX_TOKENS filled its budget by definition, so it is
-        always over the relay allowance.
-        """
-        from faultmaven.models.interfaces import ToolResult
-
-        # ~8060 chars: a full 2000-token answer at the 4.03 chars/token
-        # measured on real KB answers.
-        answer = "The runbook says to check the connection pool. " * 172
-        annotated = annotate_if_truncated(
-            answer, _response(StopReason.MAX_TOKENS, answer)
-        )
-
-        relayed = StructuredOutputGenerator._format_tool_result(
-            ToolResult(success=True, data=annotated), tool_name="kb_qa"
-        )
-
-        assert len(annotated) > StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS - 590, (
-            "the premise stopped holding: this answer no longer overflows the "
-            "relay budget, so the test would pass even with a tail notice"
-        )
-        assert TRUNCATION_NOTICE in relayed

@@ -23,7 +23,6 @@ class KBConfig(ABC):
     - System prompt
     - Cache TTL
     - Response formatting
-    - Relevance threshold (opt-in noise-floor refuse)
 
     This enables DocumentQATool to remain KB-neutral.
     """
@@ -110,69 +109,6 @@ class KBConfig(ABC):
             False if no scoping (global KB)
         """
         pass
-
-    @property
-    def search_mode(self) -> str:
-        """Search strategy for this KB type.
-
-        Returns:
-            "vector" for pure vector similarity (default).
-            "hybrid" for two-stage retrieval + reranking (vector + keyword
-                recall, then multi-signal reranking).
-        """
-        return "vector"
-
-    @property
-    def relevance_threshold(self) -> Optional[float]:
-        """Minimum top-chunk score required to invoke synthesis.
-
-        Score scale is cosine similarity, produced by
-        :func:`~faultmaven.infrastructure.vector_similarity.cosine_from_chroma_distance`,
-        range [-1, 1]. It is NOT ``1 - chroma_distance``: collections here use
-        ChromaDB's default ``l2`` space, whose distance is squared-euclidean,
-        so that expression yields ``2*cos - 1`` and any absolute floor compared
-        against it means roughly double what it appears to (#1072).
-
-        BGE-M3 does not spread over the full range — on this corpus, genuinely
-        off-topic queries floor around 0.36-0.48 rather than near 0, so a
-        threshold must be derived from a measured distribution of on- and
-        off-topic queries, not reasoned from orthogonality. See
-        ``UnifiedKBConfig.relevance_threshold`` for a worked example.
-
-        Returns:
-            Float in [0, 1] — if no chunk's score reaches this, the tool
-                reports that the search returned nothing close enough to
-                answer from, without calling the synthesis LLM. It does NOT
-                report that the KB lacks coverage: a similarity score is not
-                evidence about what the KB contains, and saying otherwise
-                hands the model a false claim about its own knowledge base
-                (#1072). Prevents grounding answers in chunks that merely
-                share vocabulary with the query.
-            None — disable the check (always synthesize). Use for stores
-                where returning the closest available content is always
-                desirable (e.g. case evidence for forensic analysis).
-        """
-        return None
-
-    @property
-    def answer_char_allowance(self) -> Optional[int]:
-        """Characters this KB's answer is TOLD it has, or ``None`` to say nothing.
-
-        Not every KB sits behind the same downstream ceiling, so this is a
-        per-config fact rather than a property of the synthesis prompt. The
-        unified KB is relayed through ``MilestoneEngine._format_tool_result``'s
-        ``kb_qa`` branch, which wraps the answer in relay instructions and then
-        elides its middle to fit ``TOOL_RESULT_MAX_CHARS`` -- so an answer there
-        has a real allowance worth stating, and #1088 measured what happens
-        without it. Case evidence takes a different path: no wrapper, no elide,
-        a plain head-first cut at the full cap. Stating the unified KB's number
-        there would be telling that answer something untrue about its own
-        pipeline, so the default is to say nothing.
-
-        Returns:
-            Character allowance to state in the synthesis prompt, or None.
-        """
-        return None
 
     @property
     @abstractmethod

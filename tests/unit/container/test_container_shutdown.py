@@ -159,7 +159,7 @@ async def test_reset_drops_every_cache_and_attribute_composition_left(container)
     container._register_service("redis_client", client)
     container.redis_client = client
     job_service = container.get_job_service()
-    container.kb_qa_tool = object()
+    container.case_evidence_qa_tool = object()
     container.logs_extractor = object()
     assert job_service is not None and job_service.redis_client is client
 
@@ -367,7 +367,7 @@ def test_reset_keeps_exactly_what_construction_set(fresh_singleton):
     constructed = set(vars(fresh_singleton))
     fresh_singleton._initialized = True
     fresh_singleton._register_service("redis_client", _RealClient())
-    fresh_singleton.kb_qa_tool = object()
+    fresh_singleton.case_evidence_qa_tool = object()
     fresh_singleton.settings = object()
 
     fresh_singleton.reset()

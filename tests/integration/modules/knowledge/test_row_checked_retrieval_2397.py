@@ -58,7 +58,6 @@ from faultmaven.infrastructure.persistence.models import Base
 from faultmaven.models.api import KnowledgeBaseDocument
 from faultmaven.models.exceptions import KnowledgeBaseError
 from faultmaven.modules.agent.tools.base import ToolContext
-from faultmaven.modules.agent.tools.kb_qa import AnswerFromKB
 from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
 from faultmaven.modules.case.api.routes import reports
 from faultmaven.modules.case.contracts import CaseState
@@ -257,22 +256,6 @@ def _raw_top(kb, n: int) -> set[str]:
     return {md["parent_document_id"] for md in got["metadatas"][0]}
 
 
-class _CapturingRouter:
-    def __init__(self) -> None:
-        self.prompts: List[str] = []
-
-    async def route(self, *, model, messages, max_tokens, temperature, **kwargs):
-        self.prompts.append(messages[-1]["content"])
-        return LLMResponse(
-            content="stub answer",
-            confidence=1.0,
-            provider="stub",
-            model="stub",
-            tokens_used=1,
-            response_time_ms=1,
-        )
-
-
 def _context() -> ToolContext:
     return ToolContext(
         session_id="session-2397",
@@ -304,25 +287,22 @@ async def _documents(kb) -> List[str]:
     return [r["document_id"] for r in found["results"]]
 
 
-def _registered_kb_qa(kb, router):
+def _registered_kb_qa(kb):
     """``kb_qa`` exactly as the container registers it: the adapter is built by
     ``_create_investigation_tools``, bound to the knowledge service's check."""
     registry = _create_investigation_tools(
-        SimpleNamespace(
-            kb_qa_tool=AnswerFromKB(vector_store=kb.store, llm_router=router)
-        ),
+        SimpleNamespace(knowledge_vector_store=kb.store),
         knowledge_service=kb.service,
     )
     return registry.get("kb_qa")
 
 
 async def _pull(kb) -> str:
-    router = _CapturingRouter()
-    result = await _registered_kb_qa(kb, router).execute_with_context(
+    result = await _registered_kb_qa(kb).execute_with_context(
         {"question": QUERY}, _context()
     )
     assert result.success, result.error
-    return "\n".join([result.data, *router.prompts])
+    return "\n".join(result.data.values())
 
 
 def _dedup_kb(kb) -> RunbookKnowledgeBase:
@@ -350,10 +330,10 @@ async def test_search_documents_serves_no_stray(kb):
     assert sorted(await _documents(kb)) == sorted(REALS)
 
 
-async def test_kb_qa_hands_no_stray_to_synthesis_or_sources(kb):
+async def test_kb_qa_hands_the_model_no_stray(kb):
     seen = await _pull(kb)
     assert _markers(seen) == set()
-    assert "MARKER::real-0::" in seen  # control: it did synthesize
+    assert "MARKER::real-0::" in seen  # control: it did return sections
     assert not any(f"Runbook {m}" in seen for m in STRAYS.values())
 
 
@@ -414,14 +394,13 @@ async def test_search_documents_answers_the_unavailable_body_when_the_check_fail
 
 
 async def test_kb_qa_reports_a_tool_failure_when_the_check_fails(kb, check_down):
-    router = _CapturingRouter()
-    result = await _registered_kb_qa(kb, router).execute_with_context(
+    result = await _registered_kb_qa(kb).execute_with_context(
         {"question": QUERY}, _context()
     )
 
     assert result.success is False
     assert "Knowledge base query failed" in result.error
-    assert router.prompts == []
+    assert result.data is None
     check_down.assert_awaited()
 
 
