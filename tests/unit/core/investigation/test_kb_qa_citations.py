@@ -12,6 +12,7 @@ searched.
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -265,6 +266,12 @@ class TestTheReply:
             "- Sources: Runbook rb_kafka",
             "**Sources:**\n- Runbook rb_kafka\n- Runbook rb_redis",
             "Sources:\n\n1. Runbook rb_kafka",
+            "### Sources\n- Runbook rb_kafka",
+            "**Sources**\n- Runbook rb_kafka",
+            "Sources: Runbook rb_kafka [kb1, kb2]",
+            "*Sources: Runbook rb_kafka (runbook, global)*",
+            "*Sources: Runbook rb_kafka (global, verified), Runbook rb_redis*",
+            "Sources: [kb1] Runbook rb_kafka (scope: global, match: 0.70)",
         ],
     )
     def test_the_runbooks_in_a_source_line_are_removed(self, line):
@@ -288,6 +295,12 @@ class TestTheReply:
             (
                 "Sources: app.log (lines 40-52), Runbook rb_kafka",
                 "Sources: app.log (lines 40-52)",
+            ),
+            ("*Sources: Runbook rb_kafka, __init__.py*", "Sources: __init__.py"),
+            ("*Sources: Runbook rb_kafka, *.log*", "Sources: *.log"),
+            (
+                "**Sources:** Runbook rb_kafka, **app.log** (lines 3, 9)",
+                "Sources: **app.log** (lines 3, 9)",
             ),
             (
                 "Sources:\n- app.log, line 4\n- Runbook rb_kafka",
@@ -326,10 +339,13 @@ class TestTheReply:
         settle_reply_sources(response, [], citations)
         assert response.agent_response == "Go.\n\nSources: app.log"
 
-    def test_a_long_source_line_is_read_in_linear_time(self):
+    @pytest.mark.parametrize("filler", [" ", ", ", "(", "*", "- \n"])
+    def test_a_long_source_line_is_read_in_linear_time(self, filler):
         """It runs on the event loop, on text the model wrote."""
-        text = "Scale.\n\nSources:" + " " * 200_000 + "x\nmore"
+        text = "Scale.\n\nSources:" + filler * 100_000 + "x"
+        started = time.process_time()
         assert self._settle(text)[0] == text
+        assert time.process_time() - started < 5
 
     def test_a_text_the_engine_wrote_cites_nothing(self):
         citations = KbCitations()

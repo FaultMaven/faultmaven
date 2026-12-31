@@ -83,13 +83,34 @@ def add_kb_qa_entries(rendered: list, cited: Iterable[dict[str, Any]]) -> None:
         rendered[:] = take_over_pushed(rendered, added) + added
 
 
-#: The start of a source line, or of the heading over a list of sources.
-_SOURCES_RE = re.compile(r"[\s>*_#-]*sources?[*_]*\s*:", re.IGNORECASE)
-_BULLET_RE = re.compile(r"\s*(?:[-*+•]|\d+[.)])\s")
-#: What may stand beside a title in an entry that names only runbooks.
-_BESIDE_TITLE_RE = re.compile(
-    r"\b(?:and|runbooks?|personal|team|global|kb\d+)\b", re.IGNORECASE
+#: The start of a source line, and a heading over a list of sources.
+_SOURCES_RE = re.compile(
+    r"[\s>#-]*(?P<open>[*_]*)sources?(?P<closed>[*_]*\s*:[*_]*)", re.IGNORECASE
 )
+_HEADING_RE = re.compile(r"[\s>*_#-]*sources?[*_:\s]*", re.IGNORECASE)
+_BULLET_RE = re.compile(r"\s*(?:[-*+•]|\d+[.)])\s")
+#: What may stand beside a title in an entry that names only runbooks: the
+#: words of the label ``kb_qa`` shows it under.
+_BESIDE_TITLE_RE = re.compile(
+    r"\b(?:and|runbooks?|scope|personal|team|global|match|status|verified|draft"
+    r"|kb\d+|[01]\.\d+)\b",
+    re.IGNORECASE,
+)
+_BRACKET_OR_COMMA_RE = re.compile(r"[()\[\]]|[,;]\s+")
+
+
+def _entries(line: str) -> list[str]:
+    """``line`` split at its commas, but not at one inside brackets."""
+    entries, start, depth = [], 0, 0
+    for mark in _BRACKET_OR_COMMA_RE.finditer(line):
+        if mark.group() in ("(", "["):
+            depth += 1
+        elif mark.group() in (")", "]"):
+            depth = max(0, depth - 1)
+        elif not depth:
+            entries.append(line[start : mark.start()])
+            start = mark.end()
+    return [*entries, line[start:]]
 
 
 def _other_sources(entries: str, runbooks: re.Pattern[str]) -> Optional[list[str]]:
@@ -101,7 +122,7 @@ def _other_sources(entries: str, runbooks: re.Pattern[str]) -> Optional[list[str
         titles.append(title.group())
         return "\0"  # a title can hold a comma
 
-    parts = re.split(r"[,;]\s+", runbooks.sub(hold, entries.replace("\0", "")))
+    parts = _entries(runbooks.sub(hold, entries.replace("\0", "")))
     kept = []
     for part in parts:
         beside = _BESIDE_TITLE_RE.sub("", part.replace("\0", " "))
@@ -127,18 +148,20 @@ def without_runbook_sources(text: str, titles: Iterable[str]) -> str:
     lines = text.rstrip().split("\n")
     line = _SOURCES_RE.match(lines[-1])
     if line is not None:
-        others = _other_sources(lines[-1][line.end() :], runbooks)
+        entries, emphasis = lines[-1][line.end() :], line["open"]
+        if emphasis and line["closed"].strip() == ":":
+            entries = entries.removesuffix(emphasis)
+        others = _other_sources(entries, runbooks)
         if others is None:
             return text
         body = lines[:-1]
         if others:
-            body.append("Sources: " + ", ".join(others).strip("*_ "))
+            body.append("Sources: " + ", ".join(others).strip())
     else:
         first = len(lines)
         while first and (_BULLET_RE.match(lines[first - 1]) or not lines[first - 1]):
             first -= 1
-        heading = _SOURCES_RE.match(lines[first - 1]) if first else None
-        if heading is None or lines[first - 1][heading.end() :].strip("*_ "):
+        if not first or not _HEADING_RE.fullmatch(lines[first - 1]):
             return text
         others = [
             entry
