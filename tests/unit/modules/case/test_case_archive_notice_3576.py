@@ -1,5 +1,6 @@
 """The date a finished case can be archived, and when it is shown (#3576)."""
 
+import time
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -19,6 +20,16 @@ ENDED = datetime(2026, 1, 10, 8, 30, tzinfo=UTC)
 DUE = datetime(2026, 4, 10, 8, 30, tzinfo=UTC)  # 90 days later
 LONG_OPEN = date(2025, 1, 1)
 DAY = timedelta(days=1)
+
+
+@pytest.fixture(autouse=True)
+def _a_server_far_from_utc(monkeypatch):
+    """So that a time without a zone, read as the server's own, is another one."""
+    with monkeypatch.context() as patched:
+        patched.setenv("TZ", "Asia/Tokyo")
+        time.tzset()
+        yield
+    time.tzset()
 
 
 def _message(at, role="user"):

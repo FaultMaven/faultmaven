@@ -1177,6 +1177,12 @@ class SessionSettings(BaseSettings):
     model_config = {"env_prefix": "", "extra": "ignore"}
 
 
+class CaseArchivingOutsideCloudError(RuntimeError):
+    """``CASE_ARCHIVING_START_DATE`` is set outside the hosted service. Not a
+    ``ValueError``, which pydantic would wrap into an error that echoes the
+    settings."""
+
+
 class CaseSettings(BaseSettings):
     """Case management configuration"""
 
@@ -3433,14 +3439,10 @@ class FaultMavenSettings(BaseSettings):
         return str(val) == DeploymentMode.CLOUD.value
 
     @model_validator(mode="after")
-    def _no_case_archiving_start_date_outside_cloud(self) -> "FaultMavenSettings":
-        """Case archiving is for the hosted service. Refused here, so by every
-        process that reads the settings; not a ``ValueError``, which pydantic
-        would wrap into an error that echoes the settings."""
+    def _case_archiving_is_cloud_only(self) -> "FaultMavenSettings":
+        """Refused here, so by every process that reads the settings."""
         if self.case.archiving_start_date and not self.is_cloud:
-            from faultmaven.config.deployment_coherence import DeploymentCoherenceError
-
-            raise DeploymentCoherenceError(
+            raise CaseArchivingOutsideCloudError(
                 "CASE_ARCHIVING_START_DATE is set, but only a deployment with "
                 "DEPLOYMENT_MODE=cloud archives cases: unset it."
             )
