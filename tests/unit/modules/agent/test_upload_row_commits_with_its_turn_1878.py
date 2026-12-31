@@ -38,6 +38,7 @@ import faultmaven
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.schemas import Attachment, TurnPayload
 from faultmaven.exceptions import NotFoundError, ServiceException
+from faultmaven.infrastructure.persistence import database
 from faultmaven.infrastructure.persistence.models import Base
 from faultmaven.infrastructure.storage.filesystem import FilesystemStorageBackend
 from faultmaven.models.api_models import IntentType, QueryIntent
@@ -705,7 +706,7 @@ def _age_sidecar(storage_root: Path, key: str, hours: int = 48) -> None:
 
 class TestTheSweepReclaimsAFailedTurnsBytes:
     async def test_9_the_failed_turns_blob_is_deleted_and_the_committed_one_kept(
-        self, sessions, tmp_path
+        self, sessions, tmp_path, monkeypatch
     ):
         """End to end on the real ``FileStorageService``: one committed upload,
         one failed one, both past the TTL. The sweep reads its reference set
@@ -744,6 +745,7 @@ class TestTheSweepReclaimsAFailedTurnsBytes:
 
         async with sessions() as other:
             referenced = set(await SQLiteCaseRepository(other).list_all_storage_refs())
+        monkeypatch.setattr(database, "_session_factory", sessions)
         result = await cleanup_orphaned_files(
             storage=storage, ttl_hours=24, dry_run=False, referenced_refs=referenced
         )

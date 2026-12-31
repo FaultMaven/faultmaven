@@ -576,7 +576,9 @@ async def test_a_text_column_of_json_becoming_jsonb_gives_the_same_bytes(
     async with snapshot(world.owner.engine) as conn:
         as_text = await build_case_content(conn, *key)
         assert '"disposition_eligibility":{"a":"é","b":1.5}'.encode() in as_text.data
-        await conn.exec_driver_sql("DROP TRIGGER deleting_cases_update ON cases")
+        # Each names the column, which PostgreSQL then does not alter.
+        for trigger in ("deleting_cases_update", "trimmed_cases_update"):
+            await conn.exec_driver_sql(f"DROP TRIGGER {trigger} ON cases")
         await conn.exec_driver_sql(
             "ALTER TABLE cases ALTER disposition_eligibility TYPE jsonb "
             "USING disposition_eligibility::jsonb"

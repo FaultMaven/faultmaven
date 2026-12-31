@@ -74,6 +74,16 @@ def storage_service(storage_root):
     )
 
 
+@pytest.fixture(autouse=True)
+def archived_cases(monkeypatch):
+    """The database's answer to which cases are archived; none, unless a test adds
+    one. The query itself runs in ``tests/integration/test_trimmed_case_3576.py``."""
+    archived: set = set()
+    answer = AsyncMock(side_effect=lambda asked: asked & archived)
+    monkeypatch.setattr(storage_cleanup, "load_archived_case_ids", answer)
+    return SimpleNamespace(ids=archived, answer=answer)
+
+
 def _write_file_with_sidecar(
     storage_root: str,
     *,
@@ -1376,3 +1386,73 @@ class TestRescueSignalsArePinned:
             "count alone"
         )
         assert "drifted" not in drift[0].getMessage()
+
+
+class TestAnArchivedCasesFiles:
+    """A trimmed case's uploads have no ``uploaded_files`` row (#3576)."""
+
+    @pytest.fixture
+    def orphans(self, storage_root):
+        """Three files that both signals call orphans. Every sidecar here says
+        ``case_test``; the keys name three cases."""
+        return {
+            case_id: _write_file_with_sidecar(
+                storage_root,
+                relative_path=f"org/{case_id}/2026/01/01/app.log",
+                linked=False,
+                uploaded_at=datetime.now(UTC) - timedelta(hours=48),
+            )
+            for case_id in ("case_1", "case_2", "case_3")
+        }
+
+    async def _sweep(self, storage_service, **more):
+        return await cleanup_orphaned_files(
+            storage=storage_service,
+            ttl_hours=24,
+            dry_run=False,
+            **{
+                "referenced_refs": UNRELATED_REFS,
+                "allow_disjoint_reference_set": True,
+                **more,
+            },
+        )
+
+    async def test_the_key_or_the_sidecar_protects_a_file(
+        self, storage_service, orphans, archived_cases
+    ):
+        archived_cases.ids.add("case_2")
+        result = await self._sweep(storage_service)
+
+        archived_cases.answer.assert_awaited_once()
+        assert (result["skipped_archived_case"], result["deleted"]) == (1, 2)
+        assert [c for c, path in orphans.items() if path.exists()] == ["case_2"]
+
+        archived_cases.ids.clear()
+        archived_cases.ids.add("case_test")
+        result = await self._sweep(storage_service)
+        assert (result["skipped_archived_case"], result["found"]) == (1, 0)
+        assert orphans["case_2"].exists()
+
+    async def test_nothing_is_deleted_when_the_database_does_not_say(
+        self, storage_service, orphans, archived_cases
+    ):
+        archived_cases.answer.side_effect = RuntimeError("connection refused")
+        result = await self._sweep(storage_service)
+
+        assert result["status"] == "failed"
+        assert result["reason"] == storage_cleanup.REASON_AUTHORITY_UNAVAILABLE
+        assert (result["found"], result["deleted"]) == (0, 0)
+        assert all(path.exists() for path in orphans.values())
+
+    async def test_a_run_with_files_of_archived_cases_only_is_still_refused(
+        self, storage_service, orphans, archived_cases
+    ):
+        """The disjoint guard asks nothing about archiving."""
+        archived_cases.ids.update(orphans)
+        result = await self._sweep(storage_service, allow_disjoint_reference_set=False)
+        assert result["status"] == "failed"
+        assert result["reason"] == storage_cleanup.REASON_REFERENCE_SET_DISJOINT
+
+        result = await self._sweep(storage_service)
+        assert (result["status"], result["skipped_archived_case"]) == ("completed", 3)
+        assert all(path.exists() for path in orphans.values())

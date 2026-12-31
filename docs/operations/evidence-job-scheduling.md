@@ -39,9 +39,15 @@ revisited, and it goes stale in *both* directions:
   delete what it does not reference" — is a data-loss change wearing a
   data-safety label: it destroys all 160 on its first armed run.
 
+**An archived case's files are passed over**, and counted as
+`skipped_archived_case` (#3576): once such a case is trimmed, no
+`uploaded_files` row names its uploads, but its archive does. The run asks once
+which of the orphans it found belong to an archived case, before it deletes any.
+
 **Fail-closed refusals.** The run deletes nothing and reports
 `status="failed"` when it cannot ask the authority (no DI container, no case
-repository, or the query raised → `reason="reference_authority_unavailable"`),
+repository, or a query raised, for the references or for the archived cases →
+`reason="reference_authority_unavailable"`),
 and when the authority's answer shares NOTHING with the sweep candidates
 (`reason="reference_set_disjoint"`) — under which every candidate would be
 deleted.
@@ -60,7 +66,9 @@ the mandatory pre-arming canary impossible (seeding one orphan on an otherwise
 empty staging install *is* a disjoint reference set). A live run refuses
 unless `--allow-disjoint-reference-set` is passed, which exists so a
 deployment that genuinely references nothing is not deadlocked — it still
-needs its orphans reclaimed.
+needs its orphans reclaimed. An archived case's files count in this test like any
+other: where every stored file belongs to a trimmed case, no row names one, so a
+live run is refused, and with the flag it passes over them all.
 
 `"failed"` rather than `"skipped"` is deliberate, and the split is worth
 knowing:

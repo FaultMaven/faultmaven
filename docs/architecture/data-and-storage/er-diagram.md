@@ -1,6 +1,6 @@
 # FaultMaven Database ER Diagram
 
-> **Auto-generated** from SQLAlchemy models on 2026-12-31 00:47 UTC.
+> **Auto-generated** from SQLAlchemy models on 2026-12-31 14:44 UTC.
 > Do not edit manually — run `python scripts/generate_er_diagram.py --update` to regenerate.
 > Render with any Mermaid-compatible viewer (GitHub, VS Code, Mermaid Live Editor).
 
@@ -11,7 +11,7 @@
 | Table | Columns | Primary Key | Foreign Keys |
 |-------|---------|-------------|--------------|
 | `case_actions` | 10 | `transition_id` | cases, enterprises, organizations |
-| `case_archives` | 6 | `archive_id` | cases, enterprises |
+| `case_archives` | 8 | `archive_id` | cases, enterprises |
 | `case_entities` | 9 | `case_id, entity_type, entity_value, evidence_id` | cases, enterprises, evidence, organizations |
 | `case_messages` | 11 | `message_id` | cases, enterprises, organizations |
 | `case_tags` | 6 | `tag_id` | cases, enterprises, organizations |
@@ -79,6 +79,8 @@ erDiagram
         VARCHAR manifest_hash
         DATETIME written_at
         DATETIME trimmed_at
+        DATETIME cleared_at
+        DATETIME checked_at
     }
     case_entities {
         VARCHAR case_id PK

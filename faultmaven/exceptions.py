@@ -1428,7 +1428,8 @@ class CaseBeingDeletedError(CaseMarkedError):
 
 class CaseArchivedError(CaseMarkedError):
     """A write to an archived case (``cases.archived_at``), or a read of its
-    content. The database does not refuse one, so the code must."""
+    content. The database refuses only writes, and only once the case is trimmed
+    (``get_db_session`` raises this then), so the code must refuse before."""
 
     def __init__(self, case_id: Optional[str] = None):
         super().__init__(

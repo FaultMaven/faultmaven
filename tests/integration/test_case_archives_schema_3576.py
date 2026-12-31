@@ -52,7 +52,11 @@ _CATALOG = {
 }
 
 
-async def _steps_down_and_up(url: str, dialect: str) -> None:
+async def steps_down_and_up(
+    url: str, dialect: str, parent: str, revision: str
+) -> tuple[list, list]:
+    """Up, down and up again: the parent's entries that the revision replaced, and
+    its own, both without the tables SQLite spells out."""
     driver_url = url.replace("sqlite:", "sqlite+aiosqlite:")
 
     async def catalog() -> set:
@@ -65,10 +69,10 @@ async def _steps_down_and_up(url: str, dialect: str) -> None:
 
     snapshots = []
     for command in (
-        f"upgrade {PARENT}",
-        f"upgrade {REVISION}",
-        f"downgrade {PARENT}",
-        f"upgrade {REVISION}",
+        f"upgrade {parent}",
+        f"upgrade {revision}",
+        f"downgrade {parent}",
+        f"upgrade {revision}",
     ):
         result = alembic_on(url, command)
         assert result.returncode == 0, result.stderr[-2000:]
@@ -76,14 +80,20 @@ async def _steps_down_and_up(url: str, dialect: str) -> None:
     before, after, down, again = snapshots
     assert down == before
     assert again == after
+    return tuple(
+        [entry for entry in entries if "CREATE TABLE" not in entry]
+        for entries in (before - after, after - before)
+    )
 
-    # Every trigger, function and policy but the one trigger on ``cases``.
-    replaced = [entry for entry in before - after if "CREATE TABLE" not in entry]
+
+async def _replaces_one_trigger(url: str, dialect: str) -> None:
+    """Every trigger, function and policy stays but the one trigger on ``cases``."""
+    replaced, _ = await steps_down_and_up(url, dialect, PARENT, REVISION)
     assert len(replaced) == 1 and "deleting_cases_update" in replaced[0]
 
 
 async def test_the_revision_steps_down_to_what_it_found(tmp_path):
-    await _steps_down_and_up(f"sqlite:///{tmp_path / 'steps.db'}", "sqlite")
+    await _replaces_one_trigger(f"sqlite:///{tmp_path / 'steps.db'}", "sqlite")
 
 
 @pytest.mark.postgres
@@ -93,7 +103,7 @@ async def test_the_revision_steps_down_to_what_it_found(tmp_path):
 )
 async def test_the_revision_steps_down_to_what_it_found_on_postgresql():
     async with database_of_its_own(os.environ["DATABASE_URL"], "fm_030") as url:
-        await _steps_down_and_up(url, "postgresql")
+        await _replaces_one_trigger(url, "postgresql")
 
 
 async def test_no_save_of_a_case_writes_the_archive_columns(world):  # noqa: F811
