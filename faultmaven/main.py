@@ -96,6 +96,8 @@ from .bootstrap.middleware import setup_middleware
 
 # Import API routes from modules
 # All routes now in modules following vertical slice architecture
+from .exceptions import CaseArchivedError
+from .models.api_models import CASE_ARCHIVED_RESPONSE
 from .modules.auth.api.auth import router as auth_router
 from .modules.auth.api.invitations import router as invitations_router
 from .modules.auth.api.oauth import router as oauth_router
@@ -641,7 +643,7 @@ if _is_debug_enabled(settings=_debug_settings):
                 "timestamp": to_json_compatible(datetime.now(UTC)),
             }
 
-    @app.get("/debug/cases/{case_id}/causal-graph")
+    @app.get("/debug/cases/{case_id}/causal-graph", responses=CASE_ARCHIVED_RESPONSE)
     async def debug_causal_graph(
         case_id: str,
         request: Request,
@@ -653,7 +655,7 @@ if _is_debug_enabled(settings=_debug_settings):
         (chain emission is always active). Returns the persisted causal
         DAG (nodes/edges), each hypothesis's chain link (``root_node_id`` /
         ``path``), the engine-derived ``cause_state``, and the root-cause
-        conclusion — enough for the simulator probe to detect well-formed
+        conclusion — enough to tell, by hand or by script, well-formed
         chains, bridge-stub divergence, rung-level evidence, and M6 demotion.
 
         Authenticated, and gated by the same owner ∪ shared-to-my-teams check
@@ -670,7 +672,8 @@ if _is_debug_enabled(settings=_debug_settings):
         raises instead (#2996): a database timeout answers 503. So, as on every
         route gated by ``require_case``, while the caller's team or share lookup
         fails a non-creator gets a 5xx for an existing case and ``case not found``
-        for an absent one: the strict gate's one existence signal.
+        for an absent one: the strict gate's one existence signal. An archived
+        case answers 409 ``CASE_ARCHIVED``: its graph is content.
 
         Never raises on serialization; absent graph returns empty collections.
         Registered only where the debug router mounts — which is
@@ -687,6 +690,8 @@ if _is_debug_enabled(settings=_debug_settings):
         case = await case_service.get_case(case_id, user_id=current_user.user_id)
         if case is None:
             return {"error": "case not found", "case_id": case_id}
+        if case.archived_at:
+            raise CaseArchivedError(case_id)
 
         return {
             **build_causal_graph_debug_payload(case),
@@ -1281,8 +1286,10 @@ async def health_check_component(component_name: str):
         try:
             sla_details = sla_tracker.get_component_sla_details(component_name)
         except Exception as e:
+            # The name is the path's, whatever the client wrote (#3621).
             logger.warning(
-                f"Failed to get SLA details for {component_name}: {exception_log_name(e)}"
+                "Failed to get SLA details for the component of a request's path: "
+                f"{exception_log_name(e)}"
             )
             sla_details = {"error": "SLA details unavailable"}
 
@@ -1308,7 +1315,8 @@ async def health_check_component(component_name: str):
 
     except Exception as e:
         logger.error(
-            f"Component health check failed for {component_name}: {exception_log_name(e)}"
+            "Component health check failed for the component of a request's path: "
+            f"{exception_log_name(e)}"
         )
         return {
             "error": "Component health check failed",

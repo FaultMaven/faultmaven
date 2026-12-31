@@ -71,6 +71,7 @@ MISSING = "case_00000000dead"
 #: Every route that reads a case: (method, path template, request body).
 READ_ROUTES = [
     ("GET", "/cases/{id}", None),
+    ("GET", "/cases/{id}/record", None),
     ("GET", "/cases/{id}/ui", None),
     ("GET", "/cases/{id}/analytics", None),
     ("GET", "/cases/{id}/messages", None),
@@ -151,7 +152,9 @@ async def world():
     app.dependency_overrides[get_current_user_optional] = _user
     app.dependency_overrides[require_authentication] = _user
 
-    async def call(method, template, body=None, *, as_user, case_id=CASE_ID):
+    async def call(
+        method, template, body=None, *, as_user, case_id=CASE_ID, headers=None
+    ):
         caller.user_id = as_user
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
@@ -161,6 +164,7 @@ async def world():
                 method,
                 "/api/v1" + template.format(id=case_id),
                 json=body,
+                headers=headers,
             )
 
     return SimpleNamespace(call=call, repository=repository, service=service, app=app)
@@ -437,7 +441,10 @@ async def test_a_turn_by_a_reader_who_does_not_drive_is_case_not_driver(world):
 def test_reclassifying_needs_the_read_then_the_wheel():
     """A non-reader was told 403, which confirmed a case hidden from them."""
     case = SimpleNamespace(
-        case_id=CASE_ID, effective_driver_id=DRIVER, evidence=[], deleting_since=None
+        case_id=CASE_ID,
+        effective_driver_id=DRIVER,
+        evidence=[],
+        require_unmarked=lambda: None,
     )
     gate = EvidenceReclassifier._require_reclassifiable
 

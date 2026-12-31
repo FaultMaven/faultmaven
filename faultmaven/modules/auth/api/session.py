@@ -29,7 +29,7 @@ Core Design Principles:
 import logging
 import time
 from datetime import datetime, timezone
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, get_args
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -52,6 +52,7 @@ from faultmaven.models.api import (
     SessionErrorCode,
     SessionResponse,
 )
+from faultmaven.models.common import SessionContext
 from faultmaven.modules.auth.domain.models.auth import DevUser
 from faultmaven.modules.auth.domain.services.auth_session_service import (
     AuthSessionService,
@@ -59,6 +60,7 @@ from faultmaven.modules.auth.domain.services.auth_session_service import (
 )
 from faultmaven.modules.auth.infrastructure.metrics import session_metrics
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id, loggable_member
 from faultmaven.utils.serialization import to_json_compatible
 
 router = APIRouter(prefix="/sessions", tags=["session_management"])
@@ -66,6 +68,7 @@ router = APIRouter(prefix="/sessions", tags=["session_management"])
 # Use standard logger to avoid infrastructure imports
 logger = logging.getLogger(__name__)
 
+_STATUSES = get_args(SessionContext.model_fields["status"].annotation)
 _CONFLICT = "The session kept changing under this write; nothing was written."
 _WRITE_CONFLICT = {503: {"description": _CONFLICT + " Retry after `Retry-After`."}}
 _HEARTBEAT_503 = {
@@ -125,11 +128,13 @@ def _log_session_not_found_rate_limited(session_id: str) -> None:
         # Log with count if this is a repeated occurrence
         if last_logged > 0:
             logger.warning(
-                f"Session not found for heartbeat: {session_id} "
+                f"Session not found for heartbeat: {loggable_id(session_id)} "
                 f"(repeated attempts - last logged {int((current_time - last_logged))}s ago)"
             )
         else:
-            logger.warning(f"Session not found for heartbeat: {session_id}")
+            logger.warning(
+                f"Session not found for heartbeat: {loggable_id(session_id)}"
+            )
 
         _session_not_found_log_tracker[session_id] = current_time
 
@@ -382,6 +387,10 @@ async def create_session(
         else:
             session, was_resumed = session_result, False
 
+        client = "none"
+        if request and request.client_id:
+            client = loggable_id(request.client_id)
+
         if caller is not None:
             # After the store write: this counts anonymous sessions minted, and
             # the warning below is the same event, one line per count (#1460).
@@ -394,13 +403,13 @@ async def create_session(
                 user_id,
                 caller.bearer,
                 caller.origin,
-                request.client_id if request else "none",
+                client,
             )
 
         action_verb = "resumed" if was_resumed else "created"
 
         logger.info(
-            f"Session {action_verb} successfully: {session.session_id} (timeout: {timeout_minutes}min, client: {request.client_id if request else 'none'})"
+            f"Session {action_verb} successfully: {session.session_id} (timeout: {timeout_minutes}min, client: {client})"
         )
 
         # Set Location header for REST compliance
@@ -556,7 +565,7 @@ async def get_session(
         raise
     except Exception as e:
         logger.error(
-            f"Failed to get session {session_id}: {exception_log_name(e)}",
+            f"Failed to get session {loggable_id(session_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to get session")
@@ -701,7 +710,7 @@ async def delete_session(
         raise
     except Exception as e:
         logger.error(
-            f"Failed to delete session {session_id}: {exception_log_name(e)}",
+            f"Failed to delete session {loggable_id(session_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to delete session")
@@ -763,7 +772,7 @@ async def session_heartbeat(
         except SessionStoreException as e:
             # The store could not answer (#2985); a heartbeat is idempotent.
             logger.error(
-                f"Session store unavailable during heartbeat for {session_id}: {exception_log_name(e)}",
+                f"Session store unavailable during heartbeat for {loggable_id(session_id)}: {exception_log_name(e)}",
                 exc_info=e,
             )
             raise HTTPException(
@@ -772,13 +781,13 @@ async def session_heartbeat(
         except ServiceException as e:
             # "Session store not configured": no retry will change it.
             logger.error(
-                f"Session service unavailable during heartbeat for {session_id}: {exception_log_name(e)}",
+                f"Session service unavailable during heartbeat for {loggable_id(session_id)}: {exception_log_name(e)}",
                 exc_info=e,
             )
             raise HTTPException(503, "Session service unavailable") from None
         except Exception as e:
             logger.error(
-                f"Unexpected error during heartbeat for {session_id}: {exception_log_name(e)}",
+                f"Unexpected error during heartbeat for {loggable_id(session_id)}: {exception_log_name(e)}",
                 exc_info=e,
             )
             raise HTTPException(status_code=500, detail="Internal server error")
@@ -809,7 +818,7 @@ async def session_heartbeat(
     except Exception as e:
         # Catch-all for unexpected errors
         logger.error(
-            f"Unexpected error in heartbeat for session {session_id}: {exception_log_name(e)}",
+            f"Unexpected error in heartbeat for session {loggable_id(session_id)}: {exception_log_name(e)}",
             exc_info=e,
         )
         raise HTTPException(
@@ -894,7 +903,7 @@ async def update_session(
         raise HTTPException(503, _CONFLICT, {"Retry-After": "1"}) from None
     except Exception as e:
         logger.error(
-            f"Failed to update session {session_id}: {exception_log_name(e)}",
+            f"Failed to update session {loggable_id(session_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to update session")
@@ -959,9 +968,10 @@ async def search_sessions(
                 }
             )
 
+        wanted = loggable_member(status, _STATUSES) if status else None
         logger.info(
             f"Search returned {len(sessions)} sessions for user {current_user.user_id} "
-            f"(query_len={len(str(query or ''))}, status={status})"
+            f"(query_len={len(str(query or ''))}, status={wanted})"
         )
 
         return {"sessions": sessions_response, "total": len(sessions)}
@@ -1034,7 +1044,7 @@ async def archive_session(
         raise HTTPException(503, _CONFLICT, {"Retry-After": "1"}) from None
     except Exception as e:
         logger.error(
-            f"Failed to archive session {session_id}: {exception_log_name(e)}",
+            f"Failed to archive session {loggable_id(session_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to archive session")

@@ -431,6 +431,25 @@ def set_aside_this_turn(
     )
 
 
+def offer_set_aside_by_message(case: "Case") -> Optional[OfferKind]:
+    """The kind of the resolve or close offer the user's own message set aside
+    this turn: it was open when they wrote, and what they typed or sent was no
+    answer to it (the gate's withdrawal, #2222). None otherwise: a menu pick
+    names what it wants, and an engine withdrawal is no reading of the
+    message."""
+    return next(
+        (
+            answer.kind
+            for answer in reversed(case.offer_record.answers)
+            if answer.at_turn == case.current_turn
+            and answer.kind in TERMINAL_KINDS
+            and answer.answer == AnswerKind.WITHDRAWN
+            and answer.via == AnswerVia.TYPED
+        ),
+        None,
+    )
+
+
 class OfferRefusal(StrEnum):
     """Why ``open_offer`` writes nothing (``offer_refusal``)."""
 

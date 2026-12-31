@@ -20,6 +20,8 @@ from faultmaven.config.idempotency_key import (
     IDEMPOTENCY_REQUEST_IN_PROGRESS,
 )
 from faultmaven.exceptions import (
+    CASE_ARCHIVE_IN_PROGRESS,
+    CASE_ARCHIVED,
     CASE_DELETE_IN_PROGRESS,
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
@@ -33,7 +35,7 @@ from faultmaven.modules.case.contracts import (
     SOLUTION_LABELS,
     SolutionRow,
 )
-from faultmaven.modules.case.domain.models.case import Case
+from faultmaven.modules.case.domain.models.case import ARCHIVED_DESCRIPTION, Case
 from faultmaven.modules.case.domain.models.lifecycle import CaseState, ClosureReason
 from faultmaven.modules.case.domain.models.metadata import CaseMetadata
 from faultmaven.modules.case.domain.models.problem import InvestigationStage
@@ -417,6 +419,10 @@ _CONFLICTS = {
         "retry while it reads `deleting: true`; what this request had already "
         "saved goes with the case"
     ),
+    CASE_ARCHIVED: (
+        "the case is archived, so a write, or a read of its content, was refused: "
+        "do not retry; `GET /cases/{case_id}` still answers, with `archive` set"
+    ),
     DUPLICATE_REQUEST: (
         "this session sent the same request moments ago: wait, then reload; it "
         "may already have gone through"
@@ -454,14 +460,89 @@ def conflict_response(*codes: str, lead: str = "") -> dict:
     }
 
 
-#: A write to a case being deleted (ADR-022) whose route has no other 409 of
-#: its own: a PUT, PATCH or DELETE, and a POST, which can carry a key.
-CASE_BEING_DELETED_CODES = (CASE_DELETE_IN_PROGRESS, DUPLICATE_REQUEST)
+#: A write to a case being deleted (ADR-022) or archived (ADR-014) whose route
+#: has no other 409 of its own: a PUT, PATCH or DELETE, and a POST, which can
+#: carry a key.
+CASE_MARKED_CODES = (CASE_DELETE_IN_PROGRESS, CASE_ARCHIVED, DUPLICATE_REQUEST)
 KEYED_CODES = (IDEMPOTENCY_KEY_REUSE, IDEMPOTENCY_REQUEST_IN_PROGRESS)
-CASE_BEING_DELETED_RESPONSE = conflict_response(*CASE_BEING_DELETED_CODES)
-CASE_BEING_DELETED_POST_RESPONSE = conflict_response(
-    *CASE_BEING_DELETED_CODES, *KEYED_CODES
+CASE_MARKED_RESPONSE = conflict_response(*CASE_MARKED_CODES)
+CASE_MARKED_POST_RESPONSE = conflict_response(*CASE_MARKED_CODES, *KEYED_CODES)
+
+#: A read of an archived case's content.
+CASE_ARCHIVED_RESPONSE = {
+    409: {
+        "description": f"`x-error-code: {CASE_ARCHIVED}`: {_CONFLICTS[CASE_ARCHIVED]}.",
+        "headers": {
+            "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {"type": "string", "enum": [CASE_ARCHIVED]},
+            }
+        },
+    }
+}
+
+#: What the 503 of a request that archiving holds off means to a client.
+CASE_ARCHIVE_IN_PROGRESS_MEANING = (
+    f"`{CASE_ARCHIVE_IN_PROGRESS}` (the case is being archived: nothing ran and "
+    "nothing was saved; send the same request again after `Retry-After` seconds)"
 )
+#: What each 503 code of a write that holds the case's lease means to a client.
+_UNAVAILABLE = {
+    CASE_ARCHIVE_IN_PROGRESS: CASE_ARCHIVE_IN_PROGRESS_MEANING,
+    "REVOCATION_STATE_UNKNOWN": (
+        "`REVOCATION_STATE_UNKNOWN` (the authentication every route requires could "
+        "not read the token revocation store: nothing ran; retry after "
+        "`Retry-After` seconds)"
+    ),
+    "DATABASE_UNAVAILABLE": (
+        "`DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be "
+        "reached or did not answer in time: the request may have been saved, so "
+        "reload before retrying)"
+    ),
+}
+
+
+def leased_write_unavailable_response(*others: str) -> dict:
+    """The ``responses`` 503 of a write that holds the case's lease. ``others``
+    is every code that can arrive beside the two that each such route has."""
+    codes = [CASE_ARCHIVE_IN_PROGRESS, "REVOCATION_STATE_UNKNOWN", *others]
+    return {
+        503: {
+            "description": (
+                "Told apart by `x-error-code`: "
+                f"{'; '.join(_UNAVAILABLE[code] for code in codes)}. A 503 with "
+                "no `x-error-code` is an unlabelled one: a service the route depends "
+                "on is not available."
+            ),
+            "headers": {
+                "x-error-code": {"schema": {"type": "string", "enum": codes}},
+                "Retry-After": {
+                    "description": "Seconds; never with an unlabelled 503.",
+                    "schema": {"type": "integer"},
+                },
+            },
+        }
+    }
+
+
+class CaseArchive(BaseModel):
+    """That a case is archived, and since when."""
+
+    archived_at: datetime
+
+
+class CaseRecord(BaseModel):
+    """The record of an archived case."""
+
+    archived_at: datetime
+    text: str = Field(
+        description=(
+            "The case as a person reads it: title, description, state, "
+            "conversation, file names, evidence summaries, hypotheses, proposed "
+            "solutions and reports. Plain text: never render it as Markdown or "
+            "HTML. It can hold control characters."
+        )
+    )
 
 
 class CaseDetail(BaseModel):
@@ -582,6 +663,49 @@ class CaseDetail(BaseModel):
         ),
     )
 
+    archive: Optional[CaseArchive] = Field(
+        default=None,
+        description=(
+            "Set when the case is archived: it is read-only and in no list or "
+            "search. On `GET /cases/{case_id}` its `description` is then a fixed "
+            "text, its counts are 0 and `escalated` is false, which says nothing "
+            "about what the case held, and `current_turn` is `investigation_turn`. "
+            "`GET /cases/{case_id}/record` holds the content; every other read "
+            f"of it answers 409 `{CASE_ARCHIVED}`. Null for a case that is not "
+            "archived."
+        ),
+    )
+
+    archives_at: Optional[datetime] = Field(
+        default=None,
+        description=(
+            "The earliest time this finished case can be archived, in UTC: 90 "
+            "days after the latest of its end, its last user turn and an undo of "
+            "its archiving, and never before the server's start date. A daily "
+            "job archives the case at its next run after that, so the time can "
+            "be in the past: the case is then due to be archived. A new turn "
+            "moves it. Null until 14 days before it, for a case that is not "
+            "finished, is archived or is being deleted, and on a server that "
+            "archives nothing. Set on `GET /cases/{case_id}`; null on every "
+            "other surface that embeds `CaseDetail`."
+        ),
+    )
+
+    def without_content(self) -> "CaseDetail":
+        """This view with the case's content left out, as an archived case is
+        shown to its readers: only what its row still gives once it is emptied
+        (``archiving/emptied_row.py``)."""
+        return self.model_copy(
+            update={
+                "description": ARCHIVED_DESCRIPTION,
+                "current_turn": self.investigation_turn,
+                "evidence_count": 0,
+                "hypothesis_count": 0,
+                "solution_count": 0,
+                "escalated": False,
+            }
+        )
+
     @classmethod
     def from_case(cls, case: Case) -> "CaseDetail":
         """Convert Case domain model to API detail view."""
@@ -616,6 +740,11 @@ class CaseDetail(BaseModel):
                 case.escalation_state.is_active if case.escalation_state else False
             ),
             valid_next_states=CaseActionManager.selectable_next_states(case.state),
+            archive=(
+                CaseArchive(archived_at=bound_to_utc(case.archived_at))
+                if case.archived_at
+                else None
+            ),
         )
 
 

@@ -23,8 +23,9 @@ Design Reference: docs/architecture/document-generation-and-closure-design.md
 """
 
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import AsyncIterator, List, Optional
 
 from fastapi import (
     APIRouter,
@@ -39,6 +40,7 @@ from fastapi import (
 from pydantic import BaseModel, Field
 
 from faultmaven.api.exception_handlers import (
+    DATABASE_UNAVAILABLE,
     is_quota_exhausted_service_error,
     quota_exhausted_http_exception,
 )
@@ -48,15 +50,16 @@ from faultmaven.api.middleware.idempotency import (
 )
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.api.v1.dependencies import (
+    case_lease,
     get_case_repository,
     get_case_service,
     get_report_generation_service,
 )
 from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.exceptions import (
-    CASE_DELETE_IN_PROGRESS,
     CASE_NOT_DRIVER,
-    CaseBeingDeletedError,
+    CaseArchivedError,
+    CaseMarkedError,
     CaseNotDriverError,
     NotFoundError,
     ServiceException,
@@ -64,8 +67,10 @@ from faultmaven.exceptions import (
 )
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api_models import (
-    CASE_BEING_DELETED_POST_RESPONSE,
-    CASE_BEING_DELETED_RESPONSE,
+    CASE_ARCHIVED_RESPONSE,
+    CASE_MARKED_POST_RESPONSE,
+    CASE_MARKED_RESPONSE,
+    leased_write_unavailable_response,
 )
 from faultmaven.models.interfaces_case import ICaseService
 
@@ -83,6 +88,7 @@ from faultmaven.modules.case.contracts import (
     ReportType,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import to_json_compatible
 
 # Create router
@@ -252,9 +258,10 @@ def validate_enterprise_access(
         )
 
 
-#: The 403 every report write answers a reader of the case who does not drive
-#: it (ADR-020 D2, #2806).
+#: What every report write can answer: the 403 of a reader of the case who does
+#: not drive it (ADR-020 D2, #2806), and the 503s.
 _CASE_NOT_DRIVER_RESPONSE: dict = {
+    **leased_write_unavailable_response(),
     403: {
         "description": (
             f"`x-error-code: {CASE_NOT_DRIVER}`: the caller reads the case but "
@@ -267,7 +274,7 @@ _CASE_NOT_DRIVER_RESPONSE: dict = {
                 "schema": {"type": "string", "enum": [CASE_NOT_DRIVER]},
             }
         },
-    }
+    },
 }
 
 
@@ -328,8 +335,9 @@ async def authorize_case_access(
         HTTPException: 404 if the caller cannot read the case, 403
             ``CASE_NOT_DRIVER`` if ``driver_only`` and they read it but do not
             drive it, 409 ``CASE_DELETE_IN_PROGRESS`` if ``driver_only`` and it
-            is being deleted, 403 if it belongs to another enterprise, 503 if the case
-            service is unavailable
+            is being deleted, 409 ``CASE_ARCHIVED`` if it is archived (a report
+            is content, so for a read too), 403 if it belongs to another
+            enterprise, 503 if the case service is unavailable
     """
     case_service = check_case_service_available(case_service)
 
@@ -342,6 +350,8 @@ async def authorize_case_access(
         case = await case_service.require_case(
             case_id, current_user.user_id, driver_only=driver_only
         )
+        if case.archived_at:
+            raise CaseArchivedError(case_id)
     except NotFoundError:
         raise HTTPException(status_code=404, detail=not_found_detail)
     except CaseNotDriverError as refused:
@@ -350,16 +360,29 @@ async def authorize_case_access(
             detail=str(refused),
             headers={"x-error-code": CASE_NOT_DRIVER},
         )
-    except CaseBeingDeletedError as refused:
+    except CaseMarkedError as refused:
         raise HTTPException(
             status_code=409,
             detail=str(refused),
-            headers={"x-error-code": CASE_DELETE_IN_PROGRESS},
+            headers={"x-error-code": refused.error_code},
         )
 
     validate_enterprise_access(current_user, case.enterprise_id)
 
     return case
+
+
+@asynccontextmanager
+async def _report_write(
+    request: Request, case: Case, user: UserDTO, case_service: Optional[ICaseService]
+) -> AsyncIterator[Case]:
+    """Hold the authorized ``case``'s lease for a write to its reports, which
+    raises no version (#3576), and authorize again under it: the case can have
+    been marked or handed off meanwhile."""
+    async with case_lease(request, case):
+        yield await authorize_case_access(
+            case.case_id, user, case_service, "Case not found", driver_only=True
+        )
 
 
 # ============================================================
@@ -371,7 +394,11 @@ async def authorize_case_access(
     "/generate",
     response_model=ReportGenerationResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_BEING_DELETED_POST_RESPONSE},
+    responses={
+        **_CASE_NOT_DRIVER_RESPONSE,
+        **CASE_MARKED_POST_RESPONSE,
+        **leased_write_unavailable_response(DATABASE_UNAVAILABLE),
+    },
     dependencies=[
         Depends(require_authentication),
         Depends(declare_replay_case_from_query),
@@ -381,6 +408,7 @@ async def authorize_case_access(
 )
 @trace("api_generate_report")
 async def generate_report(
+    raw_request: Request,
     request: ReportGenerationRequest,
     case_id: str = Query(..., description="Case ID to generate reports for"),
     current_user: UserDTO = Depends(require_authentication),
@@ -419,7 +447,7 @@ async def generate_report(
     logger.info(
         f"Generating reports for case",
         extra={
-            "case_id": case_id,
+            "case_id": loggable_id(case_id),
             "user_id": current_user.user_id,
             "report_types": [t.value for t in request.report_types],
         },
@@ -446,9 +474,10 @@ async def generate_report(
             )
 
         # Generate reports
-        response = await generation_service.generate_reports(
-            case=case, report_types=request.report_types
-        )
+        async with _report_write(raw_request, case, current_user, case_service) as case:
+            response = await generation_service.generate_reports(
+                case=case, report_types=request.report_types
+            )
 
         logger.info(
             f"Reports generated successfully",
@@ -476,7 +505,7 @@ async def generate_report(
         # the failure is recorded here, by class and frames, rather than
         # discarded.
         logger.error(
-            f"Error generating reports for case {case_id}: {exception_log_name(e)}",
+            f"Error generating reports for case {loggable_id(case_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to generate reports")
@@ -485,6 +514,7 @@ async def generate_report(
 @router.get(
     "/{report_id}",
     response_model=ReportResponse,
+    responses=CASE_ARCHIVED_RESPONSE,
     summary="Get report by ID",
     description="Retrieve a specific report by its UUID",
 )
@@ -516,7 +546,7 @@ async def get_report(
 
     logger.info(
         f"Getting report",
-        extra={"report_id": report_id, "user_id": current_user.user_id},
+        extra={"report_id": loggable_id(report_id), "user_id": current_user.user_id},
     )
 
     try:
@@ -539,7 +569,8 @@ async def get_report(
         raise
     except Exception as e:
         logger.error(
-            f"Error getting report {report_id}: {exception_log_name(e)}", exc_info=True
+            f"Error getting report {loggable_id(report_id)}: {exception_log_name(e)}",
+            exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to retrieve report")
 
@@ -547,12 +578,13 @@ async def get_report(
 @router.put(
     "/{report_id}",
     response_model=ReportResponse,
-    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_BEING_DELETED_RESPONSE},
+    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_MARKED_RESPONSE},
     summary="Update report",
     description="Update report title or content",
 )
 @trace("api_update_report")
 async def update_report(
+    raw_request: Request,
     report_id: str = Path(..., description="Report UUID"),
     request: ReportUpdateRequest = Body(...),
     current_user: UserDTO = Depends(require_authentication),
@@ -587,7 +619,7 @@ async def update_report(
 
     logger.info(
         f"Updating report",
-        extra={"report_id": report_id, "user_id": current_user.user_id},
+        extra={"report_id": loggable_id(report_id), "user_id": current_user.user_id},
     )
 
     try:
@@ -597,7 +629,7 @@ async def update_report(
             raise HTTPException(status_code=404, detail=f"Report {report_id} not found")
 
         # Authorize against the parent case (its driver), then its organization
-        await authorize_case_access(
+        case = await authorize_case_access(
             existing_report.case_id,
             current_user,
             case_service,
@@ -636,7 +668,8 @@ async def update_report(
         )
 
         # Save updated report
-        updated_report = await case_repository.update_report(updated_report)
+        async with _report_write(raw_request, case, current_user, case_service):
+            updated_report = await case_repository.update_report(updated_report)
 
         logger.info(
             f"Report updated",
@@ -651,7 +684,8 @@ async def update_report(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(
-            f"Error updating report {report_id}: {exception_log_name(e)}", exc_info=True
+            f"Error updating report {loggable_id(report_id)}: {exception_log_name(e)}",
+            exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to update report")
 
@@ -659,12 +693,13 @@ async def update_report(
 @router.delete(
     "/{report_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_BEING_DELETED_RESPONSE},
+    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_MARKED_RESPONSE},
     summary="Delete report",
     description="Permanently delete a report (runbooks cannot be deleted)",
 )
 @trace("api_delete_report")
 async def delete_report(
+    raw_request: Request,
     report_id: str = Path(..., description="Report UUID"),
     current_user: UserDTO = Depends(require_authentication),
     case_repository: Optional[ICaseRepository] = Depends(get_case_repository),
@@ -692,7 +727,7 @@ async def delete_report(
 
     logger.info(
         f"Deleting report",
-        extra={"report_id": report_id, "user_id": current_user.user_id},
+        extra={"report_id": loggable_id(report_id), "user_id": current_user.user_id},
     )
 
     try:
@@ -704,7 +739,7 @@ async def delete_report(
         # Authorize against the parent case (its driver), then its organization.
         # Ordered ahead of the runbook rule so the 403 below cannot tell an
         # unauthorized caller what type someone else's report is.
-        await authorize_case_access(
+        case = await authorize_case_access(
             report.case_id,
             current_user,
             case_service,
@@ -722,7 +757,8 @@ async def delete_report(
             )
 
         # Actually delete the report
-        deleted = await case_repository.delete_report(report_id)
+        async with _report_write(raw_request, case, current_user, case_service):
+            deleted = await case_repository.delete_report(report_id)
         if not deleted:
             raise HTTPException(status_code=500, detail="Failed to delete report")
 
@@ -735,7 +771,8 @@ async def delete_report(
         raise
     except Exception as e:
         logger.error(
-            f"Error deleting report {report_id}: {exception_log_name(e)}", exc_info=True
+            f"Error deleting report {loggable_id(report_id)}: {exception_log_name(e)}",
+            exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to delete report")
 
@@ -743,6 +780,7 @@ async def delete_report(
 @router.get(
     "/case/{case_id}",
     response_model=ReportListResponse,
+    responses=CASE_ARCHIVED_RESPONSE,
     summary="List reports for case",
     description="Get all reports associated with a specific case",
 )
@@ -830,6 +868,7 @@ async def list_reports_for_case(
 @router.get(
     "/{report_id}/versions",
     response_model=ReportVersionListResponse,
+    responses=CASE_ARCHIVED_RESPONSE,
     summary="Get report version history",
     description="Retrieve all versions of a report",
 )
@@ -862,7 +901,7 @@ async def get_report_versions(
 
     logger.info(
         f"Getting report versions",
-        extra={"report_id": report_id, "user_id": current_user.user_id},
+        extra={"report_id": loggable_id(report_id), "user_id": current_user.user_id},
     )
 
     try:
@@ -906,7 +945,7 @@ async def get_report_versions(
         raise
     except Exception as e:
         logger.error(
-            f"Error getting versions for report {report_id}: {exception_log_name(e)}",
+            f"Error getting versions for report {loggable_id(report_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to get report versions")
@@ -915,7 +954,7 @@ async def get_report_versions(
 @router.post(
     "/{report_id}/link-case",
     response_model=LinkCaseResponse,
-    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_BEING_DELETED_POST_RESPONSE},
+    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_MARKED_POST_RESPONSE},
     summary="Link report to case closure",
     description="Mark case as closed and link final report",
 )
@@ -956,7 +995,7 @@ async def link_report_to_case_closure(
 
     logger.info(
         f"Linking report to case closure",
-        extra={"report_id": report_id, "user_id": current_user.user_id},
+        extra={"report_id": loggable_id(report_id), "user_id": current_user.user_id},
     )
 
     try:
@@ -966,7 +1005,7 @@ async def link_report_to_case_closure(
             raise HTTPException(status_code=404, detail=f"Report {report_id} not found")
 
         # Authorize against the parent case (its driver), then its organization
-        await authorize_case_access(
+        case = await authorize_case_access(
             report.case_id,
             current_user,
             case_service,
@@ -990,9 +1029,10 @@ async def link_report_to_case_closure(
         report_ids = [r.report_id for r in current_reports]
 
         # Mark reports as linked by updating each one
-        for r in current_reports:
-            r.linked_to_closure = True
-            await case_repository.update_report(r)
+        async with _report_write(raw_request, case, current_user, case_service):
+            for r in current_reports:
+                r.linked_to_closure = True
+                await case_repository.update_report(r)
 
         linked_at = to_json_compatible(datetime.now(timezone.utc))
 
@@ -1015,7 +1055,7 @@ async def link_report_to_case_closure(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(
-            f"Error linking report {report_id} to closure: {exception_log_name(e)}",
+            f"Error linking report {loggable_id(report_id)} to closure: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(

@@ -467,6 +467,8 @@ def _row_to_case(
         "user_id": row.user_id,
         "driver_id": row.driver_id,
         "deleting_since": row.deleting_since,
+        "archived_at": row.archived_at,
+        "archive_undone_at": row.archive_undone_at,
         "enterprise_id": row.enterprise_id,  # NOT NULL in DB
         "organization_id": row.organization_id,  # nullable billing
         "source": getattr(row, "source", "copilot"),

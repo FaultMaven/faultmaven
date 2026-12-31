@@ -12,8 +12,9 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
+from faultmaven.api.exception_handlers import DATABASE_UNAVAILABLE
 from faultmaven.api.v1.auth_dependencies import require_authentication
-from faultmaven.api.v1.dependencies import get_case_repository
+from faultmaven.api.v1.dependencies import case_lease, get_case_repository
 from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.exceptions import (
     CASE_TERMINAL,
@@ -23,10 +24,12 @@ from faultmaven.exceptions import (
 from faultmaven.infrastructure.knowledge.runbook_kb import RESULTS_UNREADABLE_CODE
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api_models import (
-    CASE_BEING_DELETED_CODES,
-    CASE_BEING_DELETED_POST_RESPONSE,
+    CASE_ARCHIVED_RESPONSE,
+    CASE_MARKED_CODES,
+    CASE_MARKED_POST_RESPONSE,
     KEYED_CODES,
     conflict_response,
+    leased_write_unavailable_response,
 )
 from faultmaven.models.exceptions import KnowledgeBaseError
 from faultmaven.models.interfaces_case import ICaseService
@@ -43,6 +46,7 @@ from faultmaven.modules.case.contracts import ReportGenerationRequest
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
 from faultmaven.modules.case.infrastructure.case_repository import CaseRepository
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id, loggable_member
 from faultmaven.utils.serialization import to_json_compatible
 
 router = APIRouter(prefix="/cases", tags=["cases"])
@@ -98,7 +102,7 @@ def _recommendation_unavailable_detail(unreadable: bool) -> str:
 
 @router.get(
     "/{case_id}/report-recommendations",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_report_recommendations")
@@ -220,8 +224,8 @@ async def get_report_recommendations(
         # — no text leaks — but the refusal is erased: the caller loses both the
         # 503 and the remediation this handler chooses below.)
         logger.warning(
-            f"Report recommendations unavailable for case {case_id}: {exception_log_name(e)}",
-            extra={"case_id": case_id},
+            f"Report recommendations unavailable for case {loggable_id(case_id)}: {exception_log_name(e)}",
+            extra={"case_id": loggable_id(case_id)},
             exc_info=True,
         )
         # The comparison, not the exception, is what crosses into the response.
@@ -234,7 +238,7 @@ async def get_report_recommendations(
         )
     except Exception as e:
         logger.error(
-            f"Failed to get report recommendations for case {case_id}: {exception_log_name(e)}",
+            f"Failed to get report recommendations for case {loggable_id(case_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(
@@ -247,7 +251,8 @@ async def get_report_recommendations(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        **CASE_BEING_DELETED_POST_RESPONSE,
+        **CASE_MARKED_POST_RESPONSE,
+        **leased_write_unavailable_response(),
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -294,7 +299,12 @@ async def generate_case_reports(
                 detail="Report generation service not available",
             )
 
-        response = await report_service.generate_reports(case, request.report_types)
+        # Read again under the lease: it can have been marked meanwhile (#3576).
+        async with case_lease(fastapi_request, case):
+            case = await resolve_case(
+                case_service, case_id, current_user.user_id, driver_only=True
+            )
+            response = await report_service.generate_reports(case, request.report_types)
         return response.model_dump()
 
     except HTTPException:
@@ -308,7 +318,7 @@ async def generate_case_reports(
 
 @router.get(
     "/{case_id}/reports",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_case_reports")
@@ -386,7 +396,7 @@ async def get_case_reports(
         raise
     except Exception as e:
         logger.error(
-            f"Failed to retrieve reports for case {case_id}: {exception_log_name(e)}",
+            f"Failed to retrieve reports for case {loggable_id(case_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to retrieve reports")
@@ -425,7 +435,7 @@ def _draft_to_runbook_report(case_id: str, draft: dict) -> dict:
 
 @router.get(
     "/{case_id}/reports/{report_id}/download",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_download_case_report")
@@ -492,7 +502,7 @@ async def download_case_report(
             extra={
                 "case_id": case_id,
                 "report_id": report_id,
-                "download_format": format,
+                "download_format": loggable_member(format, ("markdown",)),
             },
         )
 
@@ -506,7 +516,7 @@ async def download_case_report(
         raise
     except Exception as e:
         logger.error(
-            f"Failed to download report {report_id}: {exception_log_name(e)}",
+            f"Failed to download report {loggable_id(report_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to download report")
@@ -520,15 +530,17 @@ async def download_case_report(
         **conflict_response(
             CASE_TERMINAL,
             CASE_VERSION_CONFLICT,
-            *CASE_BEING_DELETED_CODES,
+            *CASE_MARKED_CODES,
             *KEYED_CODES,
         ),
+        **leased_write_unavailable_response(DATABASE_UNAVAILABLE),
     },
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_close_case")
 async def close_case(
     case_id: str,
+    request: Request,
     request_body: Optional[Dict[str, Any]] = Body(default=None),
     case_service: Optional[ICaseService] = Depends(_di_get_case_service_dependency),
     case_repository: Optional[CaseRepository] = Depends(get_case_repository),
@@ -552,11 +564,26 @@ async def close_case(
     Returns:
         CaseClosureResponse with list of archived reports
     """
+    case_service = check_case_service_available(case_service)
+    user_id = current_user.user_id
+
+    # The lease is held from before the close to its report update, which raises
+    # no version (#3576): refused, the request has changed nothing.
+    case = await case_service.require_case(case_id, user_id, driver_only=True)
+    async with case_lease(request, case):
+        return await _close_and_link(case_id, user_id, case_service, case_repository)
+
+
+async def _close_and_link(
+    case_id: str,
+    user_id: str,
+    case_service: ICaseService,
+    case_repository: Optional[CaseRepository],
+) -> Dict[str, Any]:
+    """``close_case`` under the lease its caller holds."""
     from faultmaven.modules.case.contracts import CaseClosureResponse
 
-    case_service = check_case_service_available(case_service)
-
-    closed_case = await case_service.close_case(case_id, current_user.user_id)
+    closed_case = await case_service.close_case(case_id, user_id)
 
     # Get current reports for closure (TD-001: via CaseRepository)
     archived_reports = []

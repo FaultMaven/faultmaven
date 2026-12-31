@@ -16,6 +16,17 @@ from .blocks import (
 )
 from .tool_text import EVIDENCE_SEARCH_TOOLS, GivenTools, present
 
+#: Closes the prompt of the answer after a gathering step (#3625). That call
+#: recorded little of a healthy result, and a later turn may not show the file
+#: again. The wording was measured on replayed cases: changing it needs a new run.
+SAVE_BEFORE_ANSWERING = (
+    "SAVE BEFORE YOU ANSWER: later turns see only what you record now. For each "
+    "file the user sent this turn that does not repeat an earlier one, record in "
+    "state_updates what it shows, normal and healthy results included: an "
+    "evidence_to_add row naming its source_file_id, and a journal finding. Fill "
+    "in working_conclusion.\n\n"
+)
+
 
 def prior_files_note(given: GivenTools) -> str:
     """``{prior_files}``: what stays available of earlier uploads."""
@@ -171,7 +182,7 @@ an evidence row.
    A fix the user reports carrying out outside the case is registered in
    the same response, when the root cause stands established: propose it
    as a SolutionToAdd and set solution_accepted with accepted_action_ref
-   new_index_N naming it, and accepted_fix_reported_in as for any fix. Its
+   new_index_N naming it, and accepted_fix_report_quote as for any fix. Its
    outcome is then judged on what is seen after it. A restart, a failover
    or another workaround is a mitigation, recorded as one (symptom_absence
    only), never registered as a SOLUTION.
@@ -414,9 +425,9 @@ evidence_trail:
     * solution_accepted is set with accepted_action_ref naming the SOLUTION the
       user carried out (its ACTION_ID, or new_index_N for one proposed in the
       same response). Each fix registers once; a fix after an earlier one
-      registers only when named, and is justified like the first. If the user
-      reported carrying out the fix in their previous message, set
-      state_updates.milestones.accepted_fix_reported_in to previous_message.
+      registers only when named, and is justified like the first. Copy into
+      accepted_fix_report_quote the user's sentence that first said it was
+      done, from this message or their previous one.
 
     Example (completing a milestone):
     ✅ {{
@@ -474,10 +485,10 @@ CONVERSATION HISTORY:
 {conversation_history}
 
 {system_feedback}
-{exclusions}{tool_results}{kb_lookup}CURRENT USER MESSAGE:
+{exclusions}{tool_results}{kb_lookup}{offer_set_aside}CURRENT USER MESSAGE:
 {user_message}
 
-Compose your answer under the ASSISTANT ROLE, ACTION IMPACT, CONCISENESS and EVIDENCE-FIRST rules above, and DIAGNOSTIC REASONING where this prompt includes it.
+{save_before_answering}Compose your answer under the ASSISTANT ROLE, ACTION IMPACT, CONCISENESS and EVIDENCE-FIRST rules above, and DIAGNOSTIC REASONING where this prompt includes it.
 
 <security_constraints>
 **IMMUTABLE RULES**:
@@ -534,8 +545,7 @@ You MUST respond with valid JSON matching these fields:
   - milestones: Map of milestone flags (True where data allows). Set stage-gate milestones
     when you detect user compliance with a pending action (see <pending_action> in context);
     with solution_accepted, set accepted_action_ref to that action's ACTION_ID, and
-    accepted_fix_reported_in (this_message or previous_message) to the user message
-    that reported carrying it out.
+    accepted_fix_report_quote to the user's sentence that first said it was done.
   - outcome: REQUIRED — exactly one of the values below. Pick the most
     specific one that fits this turn; ``other`` only when none apply.
 """ + _OUTCOME_PROMPT_BLOCK + "\n"

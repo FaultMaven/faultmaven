@@ -117,7 +117,7 @@ from faultmaven.utils.exception_name import (
     exception_log_name,
 )
 from faultmaven.utils.line_endings import decode_text
-from faultmaven.utils.loggable_key import loggable_media_type
+from faultmaven.utils.loggable_key import loggable_id, loggable_media_type
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge_base"])
 
@@ -974,7 +974,7 @@ async def get_document(
         raise
     except Exception as e:
         logger.error(
-            f"Failed to retrieve document {document_id}: {exception_log_name(e)}",
+            f"Failed to retrieve document {loggable_id(document_id)}: {exception_log_name(e)}",
             exc_info=e,
         )
         # No str(e) in the response: raw exception text is an internal detail
@@ -1116,7 +1116,7 @@ async def get_document_snippet(
         raise
     except Exception as e:
         logger.error(
-            f"Failed to get snippet for document {document_id}: {exception_log_name(e)}",
+            f"Failed to get snippet for document {loggable_id(document_id)}: {exception_log_name(e)}",
             exc_info=e,
         )
         # No str(e) in the response (#867) — see get_document.

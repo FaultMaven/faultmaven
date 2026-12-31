@@ -62,7 +62,7 @@ async def _submit(prepare_turn, commit_turn=None) -> TurnResponse:
     case = _case()
     case_service = AsyncMock()
     case_service.get_case = AsyncMock(return_value=case)
-    case_service.require_case.return_value.deleting_since = None
+    case_service.require_case = AsyncMock(return_value=case)
 
     investigation_service = MagicMock()
     investigation_service.prepare_turn = prepare_turn

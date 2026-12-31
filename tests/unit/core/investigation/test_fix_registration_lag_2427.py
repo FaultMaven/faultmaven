@@ -7,9 +7,10 @@ the registration turn, the fix's window opens there; a cause re-check in that
 turn observes it (``confirming_window``), and the report turn's problem-gone
 row falls before the anchor, so a case that read READY asks for it again.
 
-The model declares the report turn (``accepted_fix_reported_in``, ruled
-2026-11-03): ``previous_message`` dates the fix to the previous turn, within a
-bound that moves no observation out of the window that judged it. Unset,
+The model gives the words that report the fix (``accepted_fix_report_quote``,
+#3652): found in the previous message and not in this one, they date the fix
+to the previous turn, within a bound that moves no observation out of the
+window that judged it. Unset,
 nothing changes, and nothing is inferred from the evidence. Everything goes
 through ``_apply_investigation_updates`` and the real stage gate, and every
 registration names its fix (``accepted_action_ref``), so no negative passes
@@ -48,6 +49,7 @@ from faultmaven.modules.case.contracts import (
     SolutionType,
     UploadedFile,
 )
+from tests.case_builders import FIX_REPORT
 from tests.unit.core.investigation.fix_turns_2039 import (
     _CAUSE_GONE,
     _GONE,
@@ -73,10 +75,10 @@ _SECOND = "raise max_connections to 200 and cap the pool per worker"
 _PROBLEM_LEG = "Confirmation the original problem is gone"
 _PREVIOUS = "previous_message"
 _DECLARE = (
-    "If the user reported carrying out the fix in their previous message, set "
-    "state_updates.milestones.accepted_fix_reported_in to previous_message."
+    "Copy into accepted_fix_report_quote the user's sentence that first said it "
+    "was done, from this message or their previous one."
 )
-_IGNORED = "SYSTEM: accepted_fix_reported_in previous_message was ignored"
+_IGNORED = "SYSTEM: accepted_fix_report_quote was ignored"
 
 
 def _fix(description: str = _FIX) -> SolutionToAdd:
@@ -93,7 +95,7 @@ def _accepted(reported_in=None) -> MilestoneUpdates:
     return MilestoneUpdates(
         solution_accepted=True,
         accepted_action_ref="new_index_0",
-        accepted_fix_reported_in=reported_in,
+        accepted_fix_report_quote=FIX_REPORT if reported_in == _PREVIOUS else None,
     )
 
 
@@ -394,9 +396,7 @@ async def test_a_declaration_after_a_fix_not_seen_failing_is_ignored(caplog):
         "turn 10, so turn 10's observations stay with it; the fix is dated to "
         "turn 11." in "\n".join(meta["system_notices"])
     )
-    assert "accepted_fix_reported_in=previous_message ignored at turn 11" in (
-        caplog.text
-    )
+    assert "accepted_fix_report_quote ignored at turn 11" in (caplog.text)
 
 
 async def test_a_declaration_moving_the_rows_that_failed_the_last_fix_is_ignored():
@@ -527,17 +527,20 @@ async def test_a_declaration_on_the_first_turn_is_ignored_with_a_line(caplog):
         )
 
     assert _stamps(case) == [(1, None)]
-    reason = "there is no message before turn 1; the fix is dated to turn 1"
+    reason = (
+        "its words start no sentence of the user's message or of the one before "
+        "it; the report is dated to turn 1"
+    )
     assert f"{_IGNORED}: {reason}." in "\n".join(meta["system_notices"])
     # The log names the decider's code and turns; the line is the renderer's.
-    assert "ignored at turn 1: no_previous {'turn': 1}" in caplog.text
+    assert "ignored at turn 1: unquoted {'turn': 1}" in caplog.text
 
 
 async def test_a_declaration_without_an_acceptance_is_ignored_with_a_line():
     eng, case, _hyp = _identified()
 
     meta = await _turn(
-        eng, case, 6, milestones=MilestoneUpdates(accepted_fix_reported_in=_PREVIOUS)
+        eng, case, 6, milestones=MilestoneUpdates(accepted_fix_report_quote=FIX_REPORT)
     )
 
     assert _stamps(case) == []
@@ -558,7 +561,7 @@ async def test_a_refused_acceptance_takes_its_declaration_with_it():
 
     assert _stamps(case) == []
     assert "solution_accepted NOT ACCEPTED" in "\n".join(meta["system_notices"])
-    assert "accepted_fix_reported_in" not in "\n".join(meta["system_notices"])
+    assert "accepted_fix_report_quote" not in "\n".join(meta["system_notices"])
 
 
 async def test_a_declaration_on_a_revision_hold_turn_is_ignored_with_a_line():
@@ -577,57 +580,6 @@ async def test_a_declaration_on_a_revision_hold_turn_is_ignored_with_a_line():
         "turn, 6." in "\n".join(meta["system_notices"])
     )
     assert _stamps(case) == [(6, None)]
-
-
-@pytest.mark.parametrize("value", ["previous", "previous_turn", "PREVIOUS_MESSAGE"])
-async def test_an_unknown_report_value_costs_that_field_alone(value):
-    """Through the degradation ladder and the apply: an off-enum value is
-    dropped by its own validator and recorded as a repair, the model is told,
-    and the acceptance and the fix it names stand."""
-    eng, case, _hyp = _identified()
-    await _turn(eng, case, 6, solutions_to_add=[_fix()])
-    (fix,) = [
-        a
-        for a in case.proposed_actions
-        if a.action_type == InvestigationActionType.SOLUTION
-    ]
-    case.current_turn = 7
-    body = {
-        "agent_response": "Noted.",
-        "evidence_trail": {
-            "evidence_analyzed": [],
-            "milestone_justifications": {
-                "solution_accepted": "the user reports running the change"
-            },
-        },
-        "state_updates": {
-            "milestones": {
-                "solution_accepted": True,
-                "accepted_action_ref": fix.action_id,
-                "accepted_fix_reported_in": value,
-            }
-        },
-    }
-
-    parsed = _validate_with_degradation(body, InvestigationResponse_Diagnosis)
-    m = parsed.state_updates.milestones
-    assert (m.solution_accepted, m.accepted_action_ref) == (True, fix.action_id)
-    assert m.accepted_fix_reported_in is None
-    _case, meta = await eng.responses.process_response_structured(
-        case, "I ran it", parsed
-    )
-
-    assert _stamps(case) == [(7, None)]
-    assert (
-        f"MilestoneUpdates.accepted_fix_reported_in: {value!r} is not "
-        "this_message or previous_message; field dropped, the fix is dated to "
-        "this turn" in meta["validation_repairs"]
-    )
-    assert (
-        f"SYSTEM: accepted_fix_reported_in {value!r} was ignored: it is "
-        "this_message or previous_message; the fix is dated to this turn."
-        in "\n".join(meta["system_notices"])
-    )
 
 
 # ---------------------------------------------------------------------------

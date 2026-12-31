@@ -1,6 +1,36 @@
 {
-  "contractVersion": "19.8.1",
+  "contractVersion": "19.13.0",
   "entries": [
+    {
+      "body": "No case is archived yet, so no answer changes today. A case with `archive` null\nanswers as before.\n\nA later release empties the stored case 60 days after it was archived, and the answer\nis the same before and after that. What is left cannot give the message clock, which\ncounts asides, nor whether the case was escalated. So both fields change when the case\nis archived, with `description` and the counts. No message can be read by its turn\nthen: `GET /cases/{case_id}/messages` answers 409 `CASE_ARCHIVED`.\n\nMINOR: no field is added or removed, for a state that no case is in yet.",
+      "level": "MINOR",
+      "title": "For an archived case, `GET /cases/{case_id}` gives `investigation_turn` as `current_turn`, and `escalated` as false (#3576).",
+      "version": "19.13.0"
+    },
+    {
+      "body": "No case is archived yet, so no server sends the 503. Sent with `Retry-After`\nwhile a case is being archived: nothing ran and nothing was saved, and the same request\ncan be sent again, its `Idempotency-Key` too. `deleting` stays false, and a delete\nanswers its 409 `CASE_WORK_IN_PROGRESS`.\n\nFrom this version the case's `PUT`, `/close` and `/reports`, and generating, editing,\ndeleting and linking a report, count as work in flight. A delete sent while one runs\nanswers that 409, and one of them sent while a delete runs answers 409\n`CASE_DELETE_IN_PROGRESS`, which these routes already declared.\n\nThe 503 of the title call and of those writes also names the codes these routes sent\nbefore: `REVOCATION_STATE_UNKNOWN`, and on `/close` and `/reports/generate`\n`DATABASE_UNAVAILABLE`.\n\nMINOR: additive; an answer served before keeps its meaning.",
+      "level": "MINOR",
+      "title": "A turn, a title call and a write to a case's title, description or reports gain 503 `CASE_ARCHIVE_IN_PROGRESS`, and a case delete waits for those writes (#3576).",
+      "version": "19.12.0"
+    },
+    {
+      "body": "No case is archived yet, so the new route answers 404 for every case.\n\nWhoever may read the case gets `{archived_at, text}`. `text` is plain text: never\nrender it as Markdown or HTML. Two answers are 404: `CASE_NOT_FOUND`, as on every\ncase route, and `CASE_RECORD_NOT_FOUND` for a case that is not archived. 503\n`CASE_RECORD_UNAVAILABLE` with `Retry-After`: the record is missing or damaged, or its\nstorage failed. Show it as an error, never as an empty case.\n\n`GET /admin/cases/{case_id}` and `/messages` answer 409 `CASE_ARCHIVED` for an\narchived case. The access is recorded first, as for any other read.\n\nMINOR: one added route, and one added code on two routes, for a state that no case\nis in yet.",
+      "level": "MINOR",
+      "title": "`GET /cases/{case_id}/record` gives the text of an archived case, and an operator's read of an archived case answers 409 `CASE_ARCHIVED` (#3576).",
+      "version": "19.11.0"
+    },
+    {
+      "body": "No server archives cases yet: both are null.\n\n`archives_at` is the earliest time a finished case can be archived. It is set from 14\ndays before that time, and a new turn moves it. It can be in the past: the case is then\ndue, and a daily job archives it at its next run. Show the date while it is ahead, and\nafter it say that the case is due to be archived.\n\n`case_archiving_start_date` is the day before which no case is archived.\n\nMINOR: two added fields.",
+      "level": "MINOR",
+      "title": "`GET /cases/{case_id}` gains `archives_at`, and `GET /admin/config/status` gains `case_archiving_start_date` (#3576).",
+      "version": "19.10.0"
+    },
+    {
+      "body": "No case is archived yet: `archive` is null, and every other answer is as before.\n\nAn archived case is read-only and is in no list or search. `archive.archived_at` says\nsince when. Its `description` is then a fixed text and its evidence, hypothesis and\nsolution counts are 0. Unsharing and deleting keep working. Every other write, and\nevery other read of what the case or its reports hold, answers 409 `CASE_ARCHIVED`;\nno retry succeeds. `CASE_DELETE_IN_PROGRESS` is answered first to a write when the\ncase is being deleted too.\n\nMINOR: one added field and one added code, on 409s that clients already handle as a\nrefusal. A client that does not read `archive` would show an archived case as one\nwithout evidence, so clients learn it before archiving is switched on.",
+      "level": "MINOR",
+      "title": "`GET /cases/{case_id}` gains `archive`, and an archived case answers 409 `CASE_ARCHIVED` to writes and to reads of its content (#3576).",
+      "version": "19.9.0"
+    },
     {
       "body": "Worker slots there are shared between enterprises first, then between the people of\neach. Someone a Slack service account names takes turns like any colleague. The\nheader still grants nothing, and a single-tenant deployment is unchanged.\n\nPATCH because no route, field or status changes.",
       "level": "PATCH",

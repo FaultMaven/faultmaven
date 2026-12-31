@@ -275,9 +275,12 @@ pytestmark = [
 #: published KB upload or conversion.
 #: ``deletion_records`` joins it with revision 027 (#3566): what a delete of a
 #: case or knowledge item reached, with the ids it covered.
+#: ``case_archives`` joins it with revision 030 (#3576): a case's finished
+#: archives.
 ENTERPRISE_SCOPED_TABLES = frozenset(
     {
         "case_actions",
+        "case_archives",
         "case_entities",
         "case_messages",
         "case_tags",
@@ -1841,15 +1844,13 @@ async def _wall_world(probe_app, arm: str):
     reset_engine()
 
     superuser_engine = create_async_engine(probe_app.superuser_url, future=True)
-    enterprise_a = f"ent_a_{uuid.uuid4().hex[:8]}"
+    enterprise_a = str(uuid.uuid4())
     enterprise_b = (
-        enterprise_a
-        if arm == "same_enterprise_no_team"
-        else f"ent_b_{uuid.uuid4().hex[:8]}"
+        enterprise_a if arm == "same_enterprise_no_team" else str(uuid.uuid4())
     )
-    user_a = f"user_a_{uuid.uuid4().hex[:8]}"
-    user_b = f"user_b_{uuid.uuid4().hex[:8]}"
-    operator_a = f"user_op_{uuid.uuid4().hex[:8]}"
+    user_a = str(uuid.uuid4())
+    user_b = str(uuid.uuid4())
+    operator_a = str(uuid.uuid4())
 
     superuser_maker = async_sessionmaker(superuser_engine, expire_on_commit=False)
     async with superuser_maker() as session:
@@ -2136,11 +2137,11 @@ async def shared_world(probe_app):
     reset_engine()
 
     superuser_engine = create_async_engine(probe_app.superuser_url, future=True)
-    enterprise = f"ent_s_{uuid.uuid4().hex[:8]}"
-    org_x = f"org_x_{uuid.uuid4().hex[:8]}"
-    org_y = f"org_y_{uuid.uuid4().hex[:8]}"
-    user_a = f"user_sa_{uuid.uuid4().hex[:8]}"
-    user_b = f"user_sb_{uuid.uuid4().hex[:8]}"
+    enterprise = str(uuid.uuid4())
+    org_x = str(uuid.uuid4())
+    org_y = str(uuid.uuid4())
+    user_a = str(uuid.uuid4())
+    user_b = str(uuid.uuid4())
 
     superuser_maker = async_sessionmaker(superuser_engine, expire_on_commit=False)
     async with superuser_maker() as session:
@@ -2167,7 +2168,7 @@ async def shared_world(probe_app):
         )
         await session.commit()
 
-    team_shared = f"team_t_{uuid.uuid4().hex[:8]}"
+    team_shared = str(uuid.uuid4())
     team_a_own = str(uuid.uuid4())
     team_b_own = str(uuid.uuid4())
     kb_shared_id = f"kb_sh_{uuid.uuid4().hex[:12]}"
@@ -2495,6 +2496,53 @@ async def test_the_transcript_is_refused_to_the_other_party(world):
     assert control.status_code == 200
     assert SECRET_B_TRANSCRIPT in control.text, "control: B's transcript is missing"
     assert_refused(attack, "GET /api/v1/cases/{case_id}/messages")
+
+
+async def test_an_archived_cases_record_is_refused_to_the_other_party(
+    world, tmp_path, monkeypatch
+):
+    """The record holds the whole case in one text (#3576)."""
+    from faultmaven.infrastructure.persistence.database import (
+        get_engine,
+        get_session_factory,
+    )
+    from faultmaven.infrastructure.storage.filesystem import FilesystemStorageBackend
+    from faultmaven.modules.case.infrastructure.archiving.archive import write_archive
+    from faultmaven.modules.evidence.domain.services.file_storage_service import (
+        FileStorageService,
+    )
+
+    storage = FileStorageService(backend=FilesystemStorageBackend(str(tmp_path)))
+    monkeypatch.setattr(world.app.state.case_service, "archive_storage", storage)
+    case_id, enterprise_id = world.b.case.case_id, world.b.enterprise_id
+    async with _as_enterprise(enterprise_id):
+        archive = await write_archive(get_engine(), storage, case_id, enterprise_id)
+        async with get_session_factory()() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO case_archives (archive_id, enterprise_id, case_id,"
+                    " manifest_hash, written_at) VALUES (:archive_id,"
+                    " :enterprise_id, :case_id, :manifest_hash, :written_at)"
+                ),
+                vars(archive),
+            )
+            await session.execute(
+                text("UPDATE cases SET archived_at = now() WHERE case_id = :c"),
+                {"c": case_id},
+            )
+            await session.commit()
+
+    path = f"/api/v1/cases/{case_id}/record"
+    control = await as_b(world, "GET", path)
+    attack = await as_a(world, "GET", path)
+    absent = await as_a(world, "GET", "/api/v1/cases/case_000000000000/record")
+
+    assert control.status_code == 200, f"control: B cannot read it: {control.text}"
+    for marker in (SECRET_B_TITLE, SECRET_B_TRANSCRIPT, SECRET_B_EVIDENCE):
+        assert marker in control.json()["text"], f"control: no {marker}"
+    assert_refused(attack, "GET /api/v1/cases/{case_id}/record")
+    assert (attack.status_code, attack.json()) == (absent.status_code, absent.json())
+    assert attack.headers["x-error-code"] == "CASE_NOT_FOUND"
 
 
 async def test_case_search_does_not_match_the_other_partys_cases(world):
@@ -5690,6 +5738,10 @@ SURFACE_INVENTORY: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", "/api/v1/cases/{case_id}"): (_PROBED, "case detail"),
     ("GET", "/api/v1/cases/{case_id}/ui"): (_PROBED, "case UI projection"),
     ("GET", "/api/v1/cases/{case_id}/messages"): (_PROBED, "transcript"),
+    ("GET", "/api/v1/cases/{case_id}/record"): (
+        _PROBED,
+        "an archived case with its archive, written and read as the runtime role",
+    ),
     ("GET", "/api/v1/cases/{case_id}/analytics"): (_PROBED, "counts are inference"),
     ("GET", "/api/v1/cases/{case_id}/report-recommendations"): (
         _PROBED,

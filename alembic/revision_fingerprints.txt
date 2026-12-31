@@ -36,3 +36,4 @@ d6cfb801d9f5 55ac1f7ab30e8dff  # 20261101_1200_d6cfb801d9f5_024_kb_request_recei
 13ef220cadf4 a103d701cfd9c485  # 20261227_1200_13ef220cadf4_027_deletion_mark
 6f9e0008ac1d 2d0bd94c549cb7f4  # 20261227_1800_6f9e0008ac1d_028_deletion_marks_count
 c7d41e9a52b8 b4ef1e430474b4f7  # 20261229_1200_c7d41e9a52b8_029_enterprise_deletion_mark
+b2c832d96f73 3abd4fb898be732b  # 20261231_1200_b2c832d96f73_030_case_archives

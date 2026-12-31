@@ -25,6 +25,7 @@ from faultmaven.core.investigation.narration.prompt_state import (
     ResolveDeclined,
     focus_selection,
 )
+from faultmaven.core.investigation.offers import offer_set_aside_by_message
 from faultmaven.core.investigation.prompts.context_builder.allocation import (
     SectionAllocation,
     turn_band,
@@ -55,6 +56,7 @@ from .blocks import (
     AGENT_META_INSTRUCTIONS,
     evidence_grounding_block,
     knowledge_query_instructions,
+    offer_set_aside_line,
     tool_results_note,
     unseen_text_rule,
 )
@@ -67,6 +69,7 @@ from .inquiry import (
 )
 from .investigation import (
     INVESTIGATION_BASE,
+    SAVE_BEFORE_ANSWERING,
     next_data_point_fetch,
     prior_files_note,
 )
@@ -767,6 +770,10 @@ def get_prompt_for_case(
         # Both templates that render a cut, elided or omitted item (#2401).
         ctx["unseen_text"] = unseen_text_rule(given_tools, carried)
 
+        # What the gate decided about the message the model is about to read
+        # (#3651), in every state an offer can be open in and every mode.
+        ctx["offer_set_aside"] = offer_set_aside_line(offer_set_aside_by_message(case))
+
         # #1328: a question about the assistant itself. Rendered as a block
         # in INQUIRY (which has no stage slot) and as the stage instructions
         # in INVESTIGATING; empty everywhere else so the slot costs nothing.
@@ -854,7 +861,13 @@ def get_prompt_for_case(
                 "" if waive_grounding else _DIAGNOSTIC_REASONING_BLOCK
             )
 
+            # Only the answer after a gathering step passes its results' own
+            # room (#3625). A turn that records nothing about the case is not
+            # told to.
+            save = observation_tokens > 0 and not waive_grounding
+
             return INVESTIGATION_BASE.format(
+                save_before_answering=SAVE_BEFORE_ANSWERING if save else "",
                 fetch_next_data_point=next_data_point_fetch(given_tools, carried),
                 prior_files=prior_files_note(given_tools),
                 adaptive_instructions=adaptive_instr,

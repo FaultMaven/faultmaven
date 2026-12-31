@@ -44,6 +44,7 @@ from faultmaven.modules.auth.domain.display_name import (
 )
 from faultmaven.modules.auth.domain.models.auth import DevUser
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 
 if TYPE_CHECKING:
     from redis import Redis
@@ -124,7 +125,9 @@ class RedisUserStore:
             return DevUser.from_dict(user_dict)
 
         except Exception as e:
-            logger.error(f"Failed to get user {user_id}: {exception_log_name(e)}")
+            logger.error(
+                f"Failed to get user {loggable_id(user_id)}: {exception_log_name(e)}"
+            )
             raise UserLookupFailed(
                 f"Could not look up user id {user_id!r}: {e}. This is NOT "
                 "'no such user' — the lookup itself failed, so the account's "

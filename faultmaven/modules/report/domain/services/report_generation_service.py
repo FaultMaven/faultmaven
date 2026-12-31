@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Mapping, NamedTuple, Optional
 
 from faultmaven.exceptions import (
     QUOTA_EXHAUSTED,
-    CaseBeingDeletedError,
+    CaseMarkedError,
     ServiceException,
     ValidationException,
     is_billing_error,
@@ -357,11 +357,11 @@ class ReportGenerationService:
         it is not swallowed-and-continued (the next type would hit the same
         out-of-credits provider). It aborts as a ServiceException the route
         maps to 402 instead of a misleading "no reports generated". A refusal
-        because the case is being deleted holds for every type too, and is
-        raised as the 409 it is.
+        because the case is being deleted or archived holds for every type too,
+        and is raised as the 409 it is.
         """
         for cause in walk_cause_chain(error):
-            if isinstance(cause, CaseBeingDeletedError):
+            if isinstance(cause, CaseMarkedError):
                 raise cause
         if is_billing_error(error):
             raise ServiceException(
@@ -1286,12 +1286,19 @@ class ReportGenerationService:
             logger.exception("case_outcome_write_failures_total not counted")
 
     def _fix_section(
-        self, case: Case, record: Optional[CaseOutcome], ended: str
+        self,
+        case: Case,
+        record: Optional[CaseOutcome],
+        ended: str,
+        *,
+        deferred: bool = False,
     ) -> List[str]:
         """Solution Applied, the fixes the user executed (``_fix_entries``),
         and Proposed Solution, the standing proposal, rendered only while the
         permanent fix is outstanding: beside an executed SOLUTION it
-        restates it."""
+        restates it. ``deferred``: the close defers the standing proposal, so
+        an executed SOLUTION before it did not settle the case, and both are
+        stated (#3653)."""
         entries = self._fix_entries(case, record)
         if entries is None:
             return self._unattributed(case, record)
@@ -1301,7 +1308,7 @@ class ReportGenerationService:
             parts.append("## Solution Applied\n")
             for i, (action, sol) in enumerate(applied, 1):
                 parts.extend(self._entry_block(action, sol, i))
-        if proposed and not permanent:
+        if proposed and (deferred or not permanent):
             parts.append("## Proposed Solution\n")
             parts.append(
                 "_The permanent fix below was proposed but not recorded as "
@@ -1506,6 +1513,9 @@ class ReportGenerationService:
           none accepted, "No mitigation was recorded as executed."), then the
           fixes applied, and the pending mitigations and the fixes proposed
           (``_fix_entries``)
+        - Solution Applied and Proposed Solution (solution_deferred with no
+          Mitigation Status, #3653): the fix the close defers, marked as not
+          recorded as executed (``_fix_section``)
         - Timeline
         - Recommendation (closed_insufficient_evidence: where to restart;
           closed_restatement_held: name the mechanism, do not gather more)
@@ -1645,7 +1655,13 @@ class ReportGenerationService:
                     )
             parts.append("")
 
-        parts.extend(self._mitigation_status(case, record, reason))
+        # Mitigation Status lists the proposed fix too, so the fix section
+        # stands in for it, never beside it (#3653): a deferred close says the
+        # fix is documented, whether or not a mitigation was ever in play.
+        fixes = self._mitigation_status(case, record, reason)
+        if not fixes and reason == ClosureReason.SOLUTION_DEFERRED:
+            fixes = self._fix_section(case, record, "closed", deferred=True)
+        parts.extend(fixes)
 
         # Timeline
         parts.append("## Timeline\n")

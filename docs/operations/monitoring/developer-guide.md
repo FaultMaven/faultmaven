@@ -798,7 +798,7 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             operation_key=f"request_start:{correlation_id}",
             logger=logger,
             level=start_log_level,  # DEBUG for heartbeats, INFO for business
-            message=f"Request started: {request.method} {request.url.path}",
+            message=f"Request started: {request.method} {loggable_path(request)}",
             # ... other context
         )
 
@@ -815,7 +815,7 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             operation_key=f"request_complete:{correlation_id}",
             logger=logger,
             level=completion_log_level,
-            message=f"Request completed: {request.method} {request.url.path} -> {response.status_code}",
+            message=f"Request completed: {request.method} {loggable_path(request)} -> {response.status_code}",
             # ... other context
         )
 

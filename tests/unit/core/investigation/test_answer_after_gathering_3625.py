@@ -335,7 +335,8 @@ async def test_a_runbook_is_cited_only_when_the_answer_was_shown_it(shown):
 
     await _run(
         provider,
-        "Allow the caller's label.",
+        # A source line is asked for only when the answer lists one (#3650).
+        "Allow the caller's label.\n\nSources: NetworkPolicy",
         tool="kb_qa",
         builder=lambda gathered, **kw: "\n".join(gathered) if shown else "DROPPED",
         citations=citations,

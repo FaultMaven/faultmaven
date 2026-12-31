@@ -82,8 +82,9 @@ PRs #487–#507. What is built versus still design-intent:
   squarely at the obvious wrong family. Authentic symptom signatures encode their
   family (which is what F3 already leverages), so the "points squarely at the wrong
   family with no tell" premise is hard to construct without implausibility. F4 thus
-  stays a formation *guideline*, not an enforced rule. The scenarios are retained
-  as permanent tunnel-vision regression evals. Reintroduce only if a real case
+  stays a formation *guideline*, not an enforced rule. The two scenarios
+  are no longer run: they left `fm-sre-simulator` on 2026-11-14 with its first
+  collection (its tag `scenarios-archive-v1`). Reintroduce only if a real case
   exhibits formation tunnel vision on a STRICT model.
 
 The lifecycle/confidence *mechanics* (states, the `+0.15/−0.20` counter, decay)
@@ -866,8 +867,7 @@ counting):
   MONOTONE, so the grant is permanent and never re-examined. The engine
   therefore does not adjudicate the grouping; it makes the *sequence*
   observable. `causal_and_set_late_grouping_total` (plus a
-  `causal_and_set_late_grouping` log naming the group, the effect and the
-  joined members) fires only when a grouping arrives AFTER its members
+  `causal_and_set_late_grouping` log naming the effect and the joined members) fires only when a grouping arrives AFTER its members
   validated — a conjunction modeled up front never increments it, so the
   counter reads as the audit population rather than as conjunction volume. A
   genuine late recognition is indistinguishable from a hallucinated one at
@@ -1128,12 +1128,16 @@ records only what it can substantiate:
   and a problem-gone row alone (possibly a workaround's relief) does not
   look at the fix. When the latest fix shows only that relief, the gate asks
   for the cause re-check, the one leg still owed. The problem leg counts
-  from the confirming window's fix. When the model declares that the user
-  reported the fix in their previous message (`accepted_fix_reported_in`,
-  #2427), the fix is dated to that message, within a bound that moves no
-  observation out of the window that judged it: with a fix dated before, its
+  from the confirming window's fix. With `solution_accepted` the model
+  gives the user's sentence that first said the fix was carried out
+  (`accepted_fix_report_quote`), and the engine finds which message holds it,
+  this one first (#3652: asked to name the message, the model dated fixes to
+  messages that refused them). When it is the previous one (#2427), the fix is
+  dated there, within a bound that moves no observation out of the window that
+  judged it. With a fix
+  dated before, its
   window FAILED before the report message and its disconfirmation reads the
-  same either way, or the declaration is ignored. It is ignored too when the
+  same either way, or the quote is ignored. It is ignored too when the
   report message's turn started inside the hold of a revised statement the
   user confirms now (a turn after the one that opened the hold), because
   that turn's record lacks the cause work the confirmation replayed

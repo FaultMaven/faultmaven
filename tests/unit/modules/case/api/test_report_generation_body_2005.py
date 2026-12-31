@@ -65,7 +65,9 @@ def _case_service() -> MagicMock:
     async def get_case(case_id, user_id=None, *, driver_only=False, creator_only=False):
         if case_id != EXISTING or user_id != DRIVER:
             return None
-        return SimpleNamespace(case_id=EXISTING, is_terminal=True)
+        return SimpleNamespace(
+            case_id=EXISTING, enterprise_id="e", is_terminal=True, archived_at=None
+        )
 
     async def require_case(
         case_id, user_id=None, *, driver_only=False, creator_only=False

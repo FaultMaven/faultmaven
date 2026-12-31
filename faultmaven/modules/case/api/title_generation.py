@@ -28,6 +28,7 @@ from fastapi import HTTPException, status
 from faultmaven.core.investigation.turn_budget import AUTO_TITLE_TIMEOUT_SECONDS
 from faultmaven.exceptions import (
     AuthorizationError,
+    CaseMarkedError,
     DatabaseTimeout,
     NotFoundError,
     RawModelContentRefused,
@@ -1290,12 +1291,12 @@ async def _generate_and_persist_title(
     except HTTPException:
         # Re-raise HTTPException without modification to preserve original error
         raise
-    except (NotFoundError, AuthorizationError):
-        # ``update_case``'s verdicts when the case was deleted, or handed to
-        # another driver, while the title was generated: the global handlers
-        # answer them 404 ``CASE_NOT_FOUND`` / 403 ``CASE_NOT_DRIVER``, as
-        # ``PUT /cases/{case_id}`` answers the same race (#2806). Wrapped below
-        # they were a 500 a client reads as a server fault.
+    except (NotFoundError, AuthorizationError, CaseMarkedError):
+        # ``update_case``'s verdicts when the case was deleted, handed to
+        # another driver, or marked, while the title was generated: the global
+        # handlers answer them 404 ``CASE_NOT_FOUND``, 403 ``CASE_NOT_DRIVER`` or
+        # the mark's 409, as ``PUT /cases/{case_id}`` answers the same race
+        # (#2806). Wrapped below they were a 500 a client reads as a server fault.
         raise
     except ServiceException as e:
         # Handle service-level exceptions with proper error detail

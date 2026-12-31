@@ -11,7 +11,9 @@ import re
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
     EMPTY_CONTENT_RESPONSE,
+    UNPARSED_KIND_META_KEY,
     UNPARSED_META_KEY,
+    UnparsedKind,
     has_content,
 )
 
@@ -56,6 +58,7 @@ class TraceDataExtractor:
                         file_extract=self._fallback_extraction(content),
                         file_meta={
                             UNPARSED_META_KEY: _UNPARSED_TRACE,
+                            UNPARSED_KIND_META_KEY: UnparsedKind.NOT_JSON_TRACE,
                             "size_bytes": len(
                                 content.encode("utf-8", errors="replace")
                             ),
@@ -66,6 +69,7 @@ class TraceDataExtractor:
                     file_extract=self._fallback_extraction(content),
                     file_meta={
                         UNPARSED_META_KEY: _UNPARSED_TRACE,
+                        UNPARSED_KIND_META_KEY: UnparsedKind.NOT_JSON_TRACE,
                         "size_bytes": len(content.encode("utf-8", errors="replace")),
                     },
                 )
@@ -86,6 +90,7 @@ class TraceDataExtractor:
                         "JSON with no spans in a trace schema read here "
                         "(OpenTelemetry, Jaeger)"
                     ),
+                    UNPARSED_KIND_META_KEY: UnparsedKind.NO_TRACE_SPANS,
                     "size_bytes": len(content.encode("utf-8", errors="replace")),
                 },
             )

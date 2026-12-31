@@ -75,6 +75,8 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from faultmaven.api.loggable_path import loggable_path
+
 logger = logging.getLogger(__name__)
 
 #: Body content types whose size is the PARSER's business, not this
@@ -203,13 +205,11 @@ class RequestBodySizeLimitMiddleware:
         middleware stack, so nothing out here would catch one.
         """
         logger.warning(
-            "Request body refused: %d bytes exceeds the %d byte cap (%s %r)",
+            "Request body refused: %d bytes exceeds the %d byte cap (%s %s)",
             size,
             cap,
             scope.get("method"),
-            # Repr'd: a percent-decoded path can contain a newline, and an
-            # unescaped one forges a log line.
-            scope.get("path"),
+            loggable_path(scope),
         )
         response = JSONResponse(
             status_code=413,

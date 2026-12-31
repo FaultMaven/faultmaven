@@ -107,7 +107,7 @@ from faultmaven.modules.case.contracts import (
     fix_identity,
     solution_title,
 )
-from faultmaven.utils.loggable_key import loggable_ref
+from faultmaven.utils.loggable_key import loggable_id, loggable_ref
 
 from .affordances import (
     _restates_standing_evidence,
@@ -701,13 +701,13 @@ def _drop_journal_entries_on_absent_hypotheses(case: Case, start: int) -> None:
                 "Case %s: standing journal entry stored without its "
                 "hypothesis reference %s, not on the case",
                 case.case_id,
-                je.hypothesis_id,
+                loggable_id(je.hypothesis_id),
             )
         else:
             logger.info(
                 "Case %s: journal entry dropped, hypothesis %s not on the case",
                 case.case_id,
-                je.hypothesis_id,
+                loggable_id(je.hypothesis_id),
             )
     case.investigation_journal[start:] = kept
     if added:
@@ -869,14 +869,7 @@ class ResponseApplier:
         for repair in repairs:
             # The one dropped value the model is told about, as every ignored
             # declaration is (#2427).
-            if repair.field == "accepted_fix_reported_in":
-                _add_system_feedback(
-                    metadata,
-                    f"SYSTEM: accepted_fix_reported_in {short_repr(repair.raw)} "
-                    "was ignored: it is this_message or previous_message; the "
-                    "fix is dated to this turn.",
-                )
-            elif repair.field == "mitigation_disposition":
+            if repair.field == "mitigation_disposition":
                 _add_system_feedback(
                     metadata,
                     f"SYSTEM: mitigation_disposition {short_repr(repair.raw)} "
@@ -1542,8 +1535,8 @@ class ResponseApplier:
             for issue in updates.evidence_quality_issues:
                 logger.info(
                     f"Evidence quality issue detected: "
-                    f"{loggable_ref(issue.evidence_id)} - {issue.issue_type} "
-                    f"({issue.severity})"
+                    f"{loggable_ref(issue.evidence_id)}, {issue.severity} "
+                    f"(issue_type_len={len(issue.issue_type)})"
                 )
                 # Could store these in case metadata for future reference
                 metadata.setdefault("evidence_quality_issues", []).append(

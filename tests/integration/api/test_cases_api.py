@@ -73,6 +73,7 @@ def mock_case():
     mock.driver_id = None
     mock.effective_driver_id = "user_789"
     mock.deleting_since = None
+    mock.archived_at = None
     mock.source = "copilot"
     mock.title = "Test Case"
     mock.description = "Test Description"
@@ -421,14 +422,23 @@ class TestGetCase:
     async def test_a_case_nobody_deletes_reads_todays_keys_and_deleting_false(
         self, client, mock_case_service, mock_case, headers
     ):
-        """#2510 adds ``deleting`` and #3140 S4c-1 ``outcome`` to the detail
-        read, and nothing else. A case with no outcome record has none."""
+        """#2510 adds ``deleting``, #3140 S4c-1 ``outcome`` and #3576 ``archive``
+        and ``archives_at`` to the detail read, and nothing else. A case with no
+        outcome record has none, one that is not archived has no ``archive``, and
+        a server with no start date for archiving shows no ``archives_at``."""
         mock_case.progress.outcome = None
         mock_case_service.get_case.return_value = mock_case
 
         data = (await client.get("/api/v1/cases/case_123abc", headers=headers)).json()
 
-        assert set(data) == CASE_DETAIL_KEYS_BEFORE_2510 | {"deleting", "outcome"}
+        assert set(data) == CASE_DETAIL_KEYS_BEFORE_2510 | {
+            "deleting",
+            "outcome",
+            "archive",
+            "archives_at",
+        }
+        assert data["archive"] is None
+        assert data["archives_at"] is None
         assert data["deleting"] is False
         assert data["outcome"] is None
         mock_case_service.delete_in_progress.assert_awaited_once_with(

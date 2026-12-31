@@ -26,8 +26,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from faultmaven.exceptions import CommitOutcomeUnknown
+from faultmaven.exceptions import CaseMarkedError, CommitOutcomeUnknown
 from faultmaven.infrastructure.persistence.db_errors import sqlstate
+from faultmaven.infrastructure.persistence.models import CaseModel
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.deletion import BeforeCommit, CaseDeletion
 from faultmaven.modules.case.domain.models.driver import (
@@ -91,6 +92,12 @@ if TYPE_CHECKING:
     from faultmaven.modules.case.domain.models.outcome import CaseOutcome
 
 logger = logging.getLogger(__name__)
+
+#: The ``cases`` columns ``get`` reads, by the model this code ships with. A
+#: pooled connection keeps the statement prepared, and PostgreSQL refuses it once
+#: its result has another shape: with ``c.*``, a migration that adds a column
+#: would fail the next read on every server already running.
+_CASE_COLUMNS = ", ".join(f"c.{column.name}" for column in CaseModel.__table__.columns)
 
 
 def _pg_row_to_case_entity(row: Any) -> CaseEntity:
@@ -341,7 +348,7 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
             case.mark_persisted()
             return case
 
-        except (StaleCaseException, TurnReceiptExistsError):
+        except (StaleCaseException, TurnReceiptExistsError, CaseMarkedError):
             # OCC mismatch — propagate unwrapped so callers can retry or
             # surface 409 without unwrapping a generic RepositoryException.
             await self.db.rollback()
@@ -501,9 +508,10 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
         gone). The links are loaded after the parent fetch.
         """
         try:
-            query = text("""
+            query = text(f"""
                 SELECT
-                    c.*,
+                    -- Named, never ``c.*``: see _CASE_COLUMNS.
+                    {_CASE_COLUMNS},
 
                     -- Hypotheses (aggregated as JSON; evidence_links
                     -- column is gone — junction-table data is hydrated
@@ -684,6 +692,7 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
         created_after: Optional[datetime] = None,
         created_before: Optional[datetime] = None,
         driven_only: bool = False,
+        include_archived: bool = False,
     ) -> tuple[List[Case], int]:
         """
         List cases with optional filters and pagination.
@@ -715,6 +724,8 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
         try:
             # Build WHERE clause dynamically
             where_clauses = ["deleting_since IS NULL"]
+            if not include_archived:
+                where_clauses.append("archived_at IS NULL")
             params = {"limit": limit, "offset": offset}
 
             # owned ∪ shared-to-my-teams (ADR-013 §D4). None when user_id is
@@ -1110,6 +1121,7 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
             where_clauses = [
                 "(to_tsvector('english', c.title || ' ' || COALESCE(c.inquiry->>'proposed_problem_statement', '')) @@ plainto_tsquery('english', :query) OR c.case_id ILIKE :case_id_pattern)",
                 "c.deleting_since IS NULL",
+                "c.archived_at IS NULL",
             ]
             params = {"query": query, "case_id_pattern": f"%{query}%", "limit": limit}
 

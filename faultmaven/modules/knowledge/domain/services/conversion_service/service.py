@@ -162,7 +162,7 @@ from faultmaven.utils.frontmatter import (
     match_frontmatter,
 )
 from faultmaven.utils.line_endings import normalize_line_endings
-from faultmaven.utils.loggable_key import loggable_media_type
+from faultmaven.utils.loggable_key import loggable_id, loggable_media_type
 from faultmaven.utils.runbook_id import (
     knowledge_root,
     runbook_id_from_parts,
@@ -1130,7 +1130,7 @@ class ConversionService:
                 _convert,
                 max_tokens=RUNBOOK_MAX_TOKENS,
                 ceiling=RUNBOOK_MAX_TOKENS_CEILING,
-                label=f"runbook conversion ({failure_mode.id})",
+                label=f"runbook conversion ({prepared.conversion_id})",
             )
 
             # LF, decided here: this text is what the row stores and what the
@@ -1287,7 +1287,8 @@ class ConversionService:
             logger.warning(
                 "conversion_draft_id_taken",
                 extra={
-                    "failure_mode_id": failure_mode.id,
+                    "conversion_id": prepared.conversion_id,
+                    "failure_mode_id_len": len(failure_mode.id),
                     "reason": exception_log_name(exc),
                 },
             )
@@ -1312,7 +1313,8 @@ class ConversionService:
             # provider's. ``error`` is returned in ``/convert``'s warnings and
             # persisted with the job. The log line names the class.
             logger.error(
-                f"Conversion failed for {failure_mode.id}: {exception_log_name(e)}"
+                f"Conversion {prepared.conversion_id} failed for one failure mode "
+                f"(id_len={len(failure_mode.id)}): {exception_log_name(e)}"
             )
             return ConversionError(
                 failure_mode_id=failure_mode.id,
@@ -2080,7 +2082,7 @@ class ConversionService:
                 # and an ingestion failure carries the vector store's own
                 # message. The log line names the class.
                 logger.error(
-                    f"Batch verify failed for {draft_id}: {exception_log_name(e)}"
+                    f"Batch verify failed for {loggable_id(draft_id)}: {exception_log_name(e)}"
                 )
                 results.append(
                     {

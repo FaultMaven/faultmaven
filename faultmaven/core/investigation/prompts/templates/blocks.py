@@ -1,4 +1,6 @@
-from faultmaven.modules.case.contracts import TurnOutcome
+from typing import Optional
+
+from faultmaven.modules.case.contracts import OfferKind, TurnOutcome
 from faultmaven.modules.knowledge.contracts import (
     describe_troubleshooting_domains,
     describe_troubleshooting_scope,
@@ -1120,3 +1122,35 @@ def knowledge_query_instructions(given: GivenTools, carried: bool = False) -> st
 # =============================================================================
 # INQUIRY TEMPLATE
 # =============================================================================
+
+
+#: Each offer the user answers, as the line below names it.
+_OFFER_SET_ASIDE = {
+    OfferKind.CLOSE: "close this case",
+    OfferKind.RESOLVE: "mark this case resolved",
+}
+
+
+def offer_set_aside_line(kind: Optional[OfferKind]) -> str:
+    """What the prompt says, above the user's message, on the turn that
+    message set an open resolve or close offer aside
+    (``offers.offer_set_aside_by_message``), else "" (#3651). Without it a
+    model reading "... Go ahead." under its own offer told the user they had
+    accepted it. An offer is accepted by its button or a bare phrase only
+    (#1783), and the model is told so here because it cannot see the gate's
+    verdict. The last rule is conditional: most such messages are questions,
+    which need no word about the offer."""
+    if kind is None:
+        return ""
+    return (
+        f"**THE USER'S MESSAGE BELOW DID NOT ACCEPT THE OFFER TO "
+        f"{_OFFER_SET_ASIDE[kind].upper()}.** An offer is accepted only by its "
+        "button or by a reply that is the acceptance alone; this message holds "
+        "more, or came with a file, so the system set the offer aside. The case "
+        "is still open. Answer the message, and do not say that the user "
+        "accepted or confirmed the offer, whatever words they used. If the "
+        'message also reads as agreement ("go ahead", "yes"), tell them the case '
+        "is still open. If the offer is shown again, its button or the phrase "
+        "alone will accept it; until then no reply does, so do not ask for one."
+        "\n\n"
+    )

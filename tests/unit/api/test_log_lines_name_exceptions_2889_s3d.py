@@ -98,7 +98,11 @@ async def test_a_service_error_is_named_by_class(lines):
     exc = ServiceError(f"db said {MARKER}")
     response = await service_error_handler(_request(), exc)
     assert response.status_code == 500
-    _named(lines(), "Service error", "Service error: GET /api/v1/x - ServiceError")
+    _named(
+        lines(),
+        "Service error",
+        "Service error: GET /<unmatched, 3 segments, 8 characters> - ServiceError",
+    )
 
 
 # ── api/v1/auth_dependencies.py ───────────────────────────────────────────

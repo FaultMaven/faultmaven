@@ -748,12 +748,15 @@ LONGEST = "y" * 255
 
 
 def _logged(caplog, value):
-    """Whether any server record holds ``value``, in its message or any
+    """Whether any server record names ``value``, by its text or, as a line names
+    a value nothing has resolved (#3635), by its length: in its message or any
     attribute (``extra`` fields included). ``httpx`` is the test's own client
     logging the URL it sent."""
+    named = (value, f"{len(value)} characters")
     return any(
-        value in record.getMessage()
-        or any(value in str(attribute) for attribute in vars(record).values())
+        getattr(record, "client_id_length", None) == len(value)
+        or any(name in record.getMessage() for name in named)
+        or any(name in str(held) for held in vars(record).values() for name in named)
         for record in caplog.records
         if record.name != "httpx"
     )
@@ -823,8 +826,9 @@ async def test_an_overlong_client_id_is_refused_before_any_log(
 async def test_the_probe_finds_the_longest_admitted_client_id(
     env, caplog, request_kind
 ):
-    # Positive control: 255 characters pass validation and are logged, so the
-    # probe above would see an over-long value had it been admitted.
+    # Positive control: 255 characters pass validation and a line names them by
+    # their length, so the probe above would see an over-long value had it been
+    # admitted.
     caplog.set_level(logging.DEBUG)
 
     response = await _send(env, request_kind, LONGEST)
@@ -850,7 +854,7 @@ async def test_an_overlong_redirect_uri_is_refused_before_any_log(env, caplog):
             },
         )
         assert response.status_code == 400, response.text
-        # 2048 passes validation and is logged by the exchange (positive
-        # control); 2049 is refused at validation and logged nowhere.
+        # 2048 passes validation and the exchange names it by its length
+        # (positive control); 2049 is refused at validation and named nowhere.
         assert (response.json()["error"] == "invalid_request") is not admitted
         assert _logged(caplog, redirect) is admitted

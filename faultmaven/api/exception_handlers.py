@@ -6,7 +6,7 @@ This module provides exception handlers for:
 - NotFoundError → 404 Not Found
 - AuthorizationError → 403 Forbidden
 - ValidationException → 422 Unprocessable Entity
-- ConflictError → 409 Conflict; a ``CaseBeingDeletedError`` also behind a
+- ConflictError → 409 Conflict; a ``CaseMarkedError`` also behind a
   ``ServiceException`` or a route's own 5xx ``HTTPException`` (ADR-022)
 - ServiceError → 500 Internal Server Error
 - ServiceException / LLMException → 402 when billing is declared by type on
@@ -62,9 +62,10 @@ from typing import Any, Callable, Dict, Iterator, Optional, Type, get_args
 from fastapi import HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core.core_schema import ErrorType
 
+from faultmaven.api.loggable_path import loggable_path
 from faultmaven.exceptions import (
     CASE_NOT_FOUND,
     LLM_BREAKER_SERVICE,
@@ -77,7 +78,7 @@ from faultmaven.exceptions import (
     TOKEN_LIMIT,
     TURN_BUDGET_EXHAUSTED,
     AuthorizationError,
-    CaseBeingDeletedError,
+    CaseMarkedError,
     ConflictError,
     DatabaseTimeout,
     DatabaseUnavailable,
@@ -327,7 +328,7 @@ def _log_database_unavailable(request: Request, exc: BaseException) -> None:
     logger.error(
         "Database unavailable: %s %s - %s",
         request.method,
-        request.url.path,
+        loggable_path(request),
         exception_log_name(exc),
     )
 
@@ -675,7 +676,7 @@ async def index_admission_refused_handler(
         "Indexing refused (%s): %s %s",
         exc.error_code,
         request.method,
-        request.url.path,
+        loggable_path(request),
     )
     if exc.status_code == 413:
         answer = HTTPException(
@@ -733,7 +734,7 @@ async def embedder_unavailable_handler(
         exception_log_name(exc),
         exc.reason,
         request.method,
-        request.url.path,
+        loggable_path(request),
         exc_info=exc,
     )
     # Matched against the tables, so only their values reach the response; a
@@ -757,7 +758,7 @@ async def gate_refused_handler(request: Request, exc: GateRefused) -> JSONRespon
         "Runbook check refused (%s): %s %s",
         exc.reason,
         request.method,
-        request.url.path,
+        loggable_path(request),
     )
     return JSONResponse(
         status_code=422,
@@ -783,7 +784,7 @@ async def gate_unavailable_handler(
         "Runbook check unavailable (%s): %s %s",
         exc.error_code,
         request.method,
-        request.url.path,
+        loggable_path(request),
     )
     # The class's own sentence, never text the exception carries.
     refusal = GateBusy if isinstance(exc, GateBusy) else GateUnavailable
@@ -803,7 +804,7 @@ async def gate_failed_handler(request: Request, exc: GateFailed) -> JSONResponse
     retry changes. The static 500 ``SERVICE_ERROR`` with no ``Retry-After``;
     the worker's failure is logged where the gate read it, never answered.
     Nothing was saved."""
-    logger.error("Runbook check failed: %s %s", request.method, request.url.path)
+    logger.error("Runbook check failed: %s %s", request.method, loggable_path(request))
     return await http_exception_handler(
         request, _llm_http(500, "SERVICE_ERROR", SERVICE_ERROR_DETAIL, None)
     )
@@ -827,7 +828,7 @@ async def item_title_scrub_unavailable_handler(
     logger.warning(
         "Title scrub unavailable: %s %s - %s",
         request.method,
-        request.url.path,
+        loggable_path(request),
         type(cause).__name__ if cause is not None else type(exc).__name__,
         exc_info=exc,
     )
@@ -854,7 +855,7 @@ async def session_store_unavailable_handler(
     logger.error(
         "Session store unavailable: %s %s: %s",
         request.method,
-        request.url.path,
+        loggable_path(request),
         exception_log_name(exc),
         exc_info=exc,
     )
@@ -884,7 +885,7 @@ async def ingest_outcome_unknown_handler(
     logger.error(
         "Authored ingest outcome unknown: %s %s - knowledge item %s (%s)",
         request.method,
-        request.url.path,
+        loggable_path(request),
         exc.item_id,
         type(cause).__name__ if cause is not None else type(exc).__name__,
         exc_info=exc,
@@ -927,7 +928,7 @@ async def not_found_exception_handler(
     logger.warning(
         "Resource not found: %s %s - %s",
         request.method,
-        request.url.path,
+        loggable_path(request),
         exception_log_name(exc),
     )
 
@@ -972,7 +973,7 @@ async def authorization_exception_handler(
     logger.warning(
         "Authorization denied: %s %s - %s",
         request.method,
-        request.url.path,
+        loggable_path(request),
         exception_log_name(exc),
     )
 
@@ -1008,7 +1009,7 @@ async def validation_exception_handler(
     logger.warning(
         "Validation error: %s %s - %s",
         request.method,
-        request.url.path,
+        loggable_path(request),
         exception_log_name(exc),
     )
 
@@ -1022,16 +1023,16 @@ async def validation_exception_handler(
     )
 
 
-def _refused_as_being_deleted(exc: BaseException) -> Optional[CaseBeingDeletedError]:
-    """The ``CaseBeingDeletedError`` behind a failure a caller wrapped, or
-    ``None``: a delete marked the case after the write's own check, and the
-    database refused the write (ADR-022). Found here once, for every route that
-    answers an unexpected failure with its own 500; such an ``HTTPException``
-    names what it was handling only as its context."""
+def _refused_as_marked(exc: BaseException) -> Optional[CaseMarkedError]:
+    """The ``CaseMarkedError`` behind a failure a caller wrapped, or ``None``:
+    the case was marked after the write's own check, and the database (a
+    delete's mark, ADR-022) or the save refused the write. Found here once, for
+    every route that answers an unexpected failure with its own 500; such an
+    ``HTTPException`` names what it was handling only as its context."""
     if isinstance(exc, HTTPException) and exc.__cause__ is None:
         exc = exc.__context__ or exc
     return next(
-        (c for c in walk_cause_chain(exc) if isinstance(c, CaseBeingDeletedError)),
+        (c for c in walk_cause_chain(exc) if isinstance(c, CaseMarkedError)),
         None,
     )
 
@@ -1069,7 +1070,7 @@ async def conflict_exception_handler(
     logger.warning(
         "Conflict error: %s %s - %s",
         request.method,
-        request.url.path,
+        loggable_path(request),
         exception_log_name(exc),
     )
 
@@ -1129,7 +1130,7 @@ async def team_operation_refused_handler(
     logger.warning(
         "Team operation refused: %s %s - %s (%s)",
         request.method,
-        request.url.path,
+        loggable_path(request),
         exc.reason,
         exc.status_code,
     )
@@ -1176,7 +1177,7 @@ async def service_error_handler(
     logger.error(
         "Service error: %s %s - %s",
         request.method,
-        request.url.path,
+        loggable_path(request),
         exception_log_name(exc),
         exc_info=True,
     )
@@ -1253,7 +1254,7 @@ def _detail_text(value: Any) -> str:
 
 async def http_exception_handler(request: Request, exc: HTTPException):
     """Custom HTTPException handler to ensure consistent error response format"""
-    if exc.status_code >= 500 and (refused := _refused_as_being_deleted(exc)):
+    if exc.status_code >= 500 and (refused := _refused_as_marked(exc)):
         return await conflict_exception_handler(request, refused)
 
     detail = exc.detail
@@ -1420,13 +1421,13 @@ async def service_exception_handler(
     """
     if is_database_unavailable(exc):
         return await _database_unavailable_response(request, exc)
-    if refused := _refused_as_being_deleted(exc):
+    if refused := _refused_as_marked(exc):
         return await conflict_exception_handler(request, refused)
     logger.error(
         "Unhandled %s: %s %s",
         exception_log_name(exc),
         request.method,
-        request.url.path,
+        loggable_path(request),
         exc_info=exc,
     )
     return await http_exception_handler(
@@ -1448,7 +1449,7 @@ async def model_content_refused_handler(
     logger.error(
         "Model call refused: %s %s - %s",
         request.method,
-        request.url.path,
+        loggable_path(request),
         exception_log_name(exc),
         exc_info=exc,
     )
@@ -1501,7 +1502,7 @@ async def internal_server_error_handler(
       middleware registered before it. An exception raised outside it was
       served under no correlation id, and this names none.
     - ``request_id``, also set as ``X-Request-ID``: ``RequestIdMiddleware``'s
-      id, the caller's own ``X-Request-ID`` when one was sent. Kept when that
+      id, the caller's own ``X-Request-ID`` when it accepted one. Kept when that
       middleware ran, which is on every deployment and never in a pytest-built
       app: a caller that sent its own id gets it back. The middleware sets the
       header on every response it returns, and an exception leaves it without
@@ -1534,7 +1535,7 @@ async def internal_server_error_handler(
         logger.error(
             "Internal server error on %s %s: %s",
             request.method,
-            request.url.path,
+            loggable_path(request),
             exception_log_name(exc),
             exc_info=exc,
             extra={"request_id": request_id} if request_id else {},
@@ -1914,6 +1915,23 @@ def describe_request_body(body: Any) -> Optional[str]:
         return "<unrepresentable request body>"
 
 
+def _declared_names(request: Request) -> set[str]:
+    """What a validation error's ``loc`` can hold that is ours: the parts of a
+    request, and every field its route's body declares, at any depth."""
+    names, seen = {"body", "query", "path", "header", "cookie"}, []
+    body = getattr(request.scope.get("route"), "body_field", None)
+    todo = [body.field_info.annotation] if body else []
+    while todo:
+        kind = todo.pop()
+        todo += get_args(kind)
+        if isinstance(kind, type) and issubclass(kind, BaseModel) and kind not in seen:
+            seen.append(kind)
+            for name, field in kind.model_fields.items():
+                names.add(field.alias or name)
+                todo.append(field.annotation)
+    return names
+
+
 async def request_validation_exception_handler(
     request: Request,
     exc: RequestValidationError,
@@ -1953,15 +1971,15 @@ async def request_validation_exception_handler(
     shapes :func:`_withheld_input` names — which is where the boundary of the
     #1156 guard is written down, limits included.
 
-    The log line carries each error's ``loc`` (an undeclared body key by its
-    length), ``type``, pydantic's own ``msg`` and ``ctx`` (none for a
+    The log line carries each error's ``loc`` (a body key our schema does not
+    declare by its length), ``type``, pydantic's own ``msg`` and ``ctx`` (none for a
     validator's message, nor for those of pydantic's own that quote the input), and
     the raw input's length (its type when it is not
     text), never the input (case content, principles §7 rule 3), plus
     :func:`describe_request_body`'s content-free shape, and no other request
-    content: the path rather than ``request.url`` (which would put a
-    query-string credential on an ERROR record, and is what every sibling
-    handler in this file logs), and no ``exc.body``. Logging the body verbatim
+    content: ``loggable_path`` rather than ``request.url`` (which would put a
+    query-string credential on an ERROR record), as every sibling handler in
+    this file logs, and no ``exc.body``. Logging the body verbatim
     was the other half of fm#1156 — it put an auth endpoint's credentials in an
     ERROR record even on the requests where the response deliberately withheld
     them, and there is no redaction processor in the structlog chain to catch
@@ -1985,12 +2003,16 @@ async def request_validation_exception_handler(
             }
         )
 
+    declared = _declared_names(request)
     logged = []
     for e, raw in zip(errors, [*raw_errors[:MAX_VALIDATION_ERRORS], {}]):
         loc, kind = e.get("loc"), e.get("type")
         line: Dict[str, Any] = {"loc": loc, "type": kind}
-        if kind == "extra_forbidden" and loc:
-            line["loc"] = [*loc[:-1], f"<key_len={len(str(loc[-1]))}>"]
+        if loc and (loc[0] == "body" or kind == "extra_forbidden"):
+            line["loc"] = [
+                p if type(p) is int or p in declared else f"<key_len={len(str(p))}>"
+                for p in loc
+            ]
         if kind in _PYDANTIC_MESSAGES:
             line["msg"] = e.get("msg")
             if isinstance(e.get("ctx"), dict):
@@ -2005,7 +2027,7 @@ async def request_validation_exception_handler(
     logger.error(
         "Validation error on %s %s: %s",
         request.method,
-        request.url.path,
+        loggable_path(request),
         logged,
         extra={
             "validation_errors": logged,

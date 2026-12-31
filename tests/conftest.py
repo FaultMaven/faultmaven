@@ -128,6 +128,12 @@ from tests import undeclared_label_values  # noqa: E402
 
 undeclared_label_values.install()
 
+# A log line that holds a value the test sent in fails that test
+# (``tests/log_guard.py``, ``_logged_client_values_fail`` below).
+from tests import log_guard  # noqa: E402
+
+log_guard.install()
+
 # ChromaDB clients a test opened, closed at its end (``tests/chroma_clients.py``),
 # and what a preset wrote to ``os.environ``, undone after each test
 # (``tests/preset_environment.py``).
@@ -1953,6 +1959,7 @@ def pytest_runtest_protocol(item, nextitem):
     from faultmaven.infrastructure.logging import config as logging_config
 
     undeclared_label_values.current_test = item.nodeid
+    log_guard.start()
     root = logging.getLogger()
     level, handlers = root.level, list(root.handlers)
     structlog_config = structlog.get_config()
@@ -2434,6 +2441,14 @@ def _undeclared_label_values_fail(request):
     undeclared = undeclared_label_values.take(request.node.nodeid)
     if undeclared:
         pytest.fail("undeclared metric label values:\n" + "\n".join(undeclared))
+
+
+@pytest.fixture(autouse=True)
+def _logged_client_values_fail():
+    """A line holding a value the test sent in fails the test (#3635, #3626)."""
+    yield
+    if found := log_guard.take():
+        pytest.fail("a log line holds what the test sent:\n" + "\n".join(found))
 
 
 @pytest.fixture

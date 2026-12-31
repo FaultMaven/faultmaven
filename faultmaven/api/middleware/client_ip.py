@@ -32,7 +32,8 @@ The algorithm
    hop is what makes a forged prefix inert — a caller who sends
    ``X-Forwarded-For: 1.2.3.4`` still gets keyed on the address the ingress
    appended, not on the one they chose.
-3. If there is no chain, or every hop in it is trusted, use the socket peer.
+3. If there is no chain, or no untrusted address among its last
+   :data:`_ENTRIES_READ` hops, use the socket peer.
 
 The chain is assembled from **every** ``X-Forwarded-For`` field line, not just
 the first. RFC 7230 §3.2.2 makes repeated lines equivalent to one comma list,
@@ -54,6 +55,7 @@ an unbounded keyspace.
 from __future__ import annotations
 
 import ipaddress
+import itertools
 import logging
 import time
 from typing import Iterable, Optional, Tuple
@@ -70,6 +72,12 @@ TrustedProxies = Tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
 # not populate ``scope["client"]`` — notably in-process test transports).
 # Deliberately not an IP-shaped string, so it cannot collide with a real key.
 UNKNOWN_CLIENT_IP = "unknown"
+
+# How many entries of a forwarding header are parsed, whatever its length (#3635),
+# and the characters of one that may still be an address and a port.
+_ENTRIES_READ = 32
+_ENTRY_LENGTH = 100
+_LOGGED_ADDRESSES = 5
 
 # A deployment that sits behind a proxy but has not configured one is a real,
 # silent misconfiguration: every client collapses onto the proxy's address and
@@ -161,10 +169,11 @@ def _parse_address(
     forwarded client from occupying two keys under two spellings of the same
     address. (That second benefit is confined to the forwarded path: an
     untrusted peer is returned verbatim, because its spelling is chosen by our
-    own socket rather than by the caller.)
+    own socket rather than by the caller.) An IPv6 zone is dropped for the same
+    reason, and because it is free text: ``fe80::1%any-text`` is one address.
     """
     candidate = value.strip()
-    if not candidate:
+    if not candidate or len(candidate) > _ENTRY_LENGTH:
         return None
 
     if candidate.startswith("["):
@@ -182,7 +191,22 @@ def _parse_address(
         return None
 
     mapped = getattr(address, "ipv4_mapped", None)
-    return mapped if mapped is not None else address
+    return mapped if mapped is not None else ipaddress.ip_address(address.packed)
+
+
+def loggable_addresses(header: Optional[str]) -> str:
+    """What a log line shows of a forwarding header: the addresses, at most
+    :data:`_LOGGED_ADDRESSES`, among its first :data:`_ENTRIES_READ` entries, and
+    how many other entries it held. An entry that is no address is the client's
+    own text (#3635)."""
+    if not header or not header.strip():
+        return "none"
+    entries = header.split(",", _ENTRIES_READ)[:_ENTRIES_READ]
+    parsed = (address for entry in entries if (address := _parse_address(entry)))
+    shown = [str(address) for address in itertools.islice(parsed, _LOGGED_ADDRESSES)]
+    if others := header.count(",") + 1 - len(shown):
+        shown.append(f"{others} other entries")
+    return ", ".join(shown)
 
 
 def _is_trusted(
@@ -258,13 +282,10 @@ def resolve_client_ip(request: Request, trusted_proxies: TrustedProxies) -> str:
     # trusted proxy, i.e. #927 in full.
     #
     # The right-to-left walk is sound only if it sees what the proxy appended,
-    # so it has to consume the whole set.
-    hops = [
-        hop
-        for line in request.headers.getlist("x-forwarded-for")
-        for hop in (h.strip() for h in line.split(","))
-        if hop
-    ]
+    # so it starts at the end of the whole set. It reads no more hops than any
+    # real chain of proxies has: past them the peer is the answer.
+    chain = ",".join(request.headers.getlist("x-forwarded-for"))
+    hops = chain.rsplit(",", _ENTRIES_READ)[-_ENTRIES_READ:]
 
     # Right to left: the trailing hops were appended by infrastructure we
     # trust, the leading ones are whatever the caller supplied. The first hop
@@ -273,7 +294,7 @@ def resolve_client_ip(request: Request, trusted_proxies: TrustedProxies) -> str:
     for hop in reversed(hops):
         address = _parse_address(hop)
         if address is None:
-            # Attacker-controlled text. Skipping keeps it out of the key.
+            # Empty, or attacker-controlled text. Skipping keeps it out of the key.
             continue
         if not _is_trusted(address, trusted_proxies):
             return str(address)

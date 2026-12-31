@@ -179,6 +179,10 @@ OTHER_READERS: dict[tuple[str, str], tuple[int, str]] = {
         1,
         "the transcript API: a page of rows for a client to render",
     ),
+    ("faultmaven/modules/case/domain/models/archiving.py", "archive_notice"): (
+        1,
+        "the times of the user's rows (#3576); reads no message text",
+    ),
     (
         "faultmaven/modules/case/api/routes/conversation.py",
         "_gate_page_sources",
@@ -258,6 +262,16 @@ OTHER_READERS: dict[tuple[str, str], tuple[int, str]] = {
         1,
         "a metric screen: equality with the confirming turn's own message "
         "marks a resubmission, which is not counted; nothing reaches a model",
+    ),
+    # #3652: a fix is dated to the previous message only when it holds the
+    # words the model quotes as reporting it.
+    (
+        "faultmaven/core/investigation/milestone_engine/stage_gates.py",
+        "_turn_saying",
+    ): (
+        1,
+        "looks for the model's own quote in this turn's user message and the "
+        "previous one, skipping rows the server wrote; nothing reaches a model",
     ),
     # Contract 11.2.0: which KB excerpts are new this turn is decided against
     # the previous assistant row's stored sources.

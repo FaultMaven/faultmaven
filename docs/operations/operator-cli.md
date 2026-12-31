@@ -136,7 +136,8 @@ too.
   fresh load: tried up to three times in all. A case being deleted takes no
   write: it is passed over, as one deleted since the list was read is, and
   leaves the exit code alone: exit 0 of a writing run means every other case
-  that needs a record has one.
+  that needs a record has one. An archived case (#3576) is passed over in the
+  same way, and counted and listed under "Archived".
 - Each disagreement a written record carries is counted once, after its save,
   on the attempt that saved it, and printed per case under "Disagreements
   counted". The process's `faultmaven_case_outcome_conflicts_total` is never
@@ -145,8 +146,8 @@ too.
 - It marks no unbound re-check told (#2555): the next verified narrated turn
   names each still-unbound row once, five per line, then marks it.
 - It skips a case that needs a record while work on it is in flight: a turn,
-  a task one spawned, or a title call holds the case's lease on some replica (the lease a
-  case delete reads). A case whose lease cannot be read is skipped too. Both
+  a task one spawned, a title call, or a write to its title, description or reports holds
+  the case's lease on some replica (the lease a case delete reads). A case whose lease cannot be read is skipped too. Both
   are listed, the exit status is 3 when no case failed, and a re-run picks
   them up. A case that does not need a record is left alone, and its lease is
   not read. Under standalone the lease store lives in the API's own process,

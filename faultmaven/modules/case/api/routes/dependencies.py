@@ -23,11 +23,11 @@ from faultmaven.api.v1.auth_dependencies import (
 )
 from faultmaven.core.investigation.coverage_trust import RECORDED_CLOCK_ALLOWANCE
 from faultmaven.exceptions import (
-    CASE_DELETE_IN_PROGRESS,
     CASE_NOT_DRIVER,
     CASE_NOT_FOUND,
     CASE_TERMINAL,
-    CaseBeingDeletedError,
+    CaseArchivedError,
+    CaseMarkedError,
     CaseNotDriverError,
     NotFoundError,
 )
@@ -108,7 +108,7 @@ def _parse_observed_at(raw: Optional[str]) -> Optional[datetime]:
     try:
         parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
     except (ValueError, AttributeError):
-        logger.warning("Ignoring un-parseable observed_at %r", raw[:64])
+        logger.warning("Ignoring un-parseable observed_at, %d characters", len(raw))
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
@@ -248,14 +248,14 @@ def case_not_driver_http(
     )
 
 
-def case_being_deleted_http() -> HTTPException:
-    """The 409 ``CASE_DELETE_IN_PROGRESS`` of a write to a case being deleted,
-    as an ``HTTPException``, for the reason ``case_not_found_http`` gives."""
-    refused = CaseBeingDeletedError()
+def case_marked_http(refused: CaseMarkedError) -> HTTPException:
+    """The 409 of a case refused for its mark, ``CASE_DELETE_IN_PROGRESS`` or
+    ``CASE_ARCHIVED``, as an ``HTTPException``, for the reason
+    ``case_not_found_http`` gives."""
     return HTTPException(
         status_code=status.HTTP_409_CONFLICT,
         detail=str(refused),
-        headers={"x-error-code": CASE_DELETE_IN_PROGRESS},
+        headers={"x-error-code": refused.error_code},
     )
 
 
@@ -265,6 +265,7 @@ async def resolve_case(
     user_id: str,
     *,
     driver_only: bool = False,
+    content: bool = True,
 ) -> Case:
     """The case a route acts on, or the case route's labelled refusal (#2806).
 
@@ -272,21 +273,27 @@ async def resolve_case(
     route's refusals: 404 ``CASE_NOT_FOUND`` for a case the caller cannot read,
     403 ``CASE_NOT_DRIVER`` for a reader who does not drive it when the route's
     write is the driver's (``driver_only``), and 409 ``CASE_DELETE_IN_PROGRESS``
-    for such a write to a case being deleted. Raised as ``HTTPException`` so a
+    or ``CASE_ARCHIVED`` for such a write to a case being deleted or archived.
+    An archived case is refused to a read too: ``content=False`` is a route's
+    word that it answers none of the case's content, or refuses an archived
+    case itself. Raised as ``HTTPException`` so a
     route's ``except HTTPException: raise`` lets them through untouched. A
     repository failure propagates as itself, for the route to answer 5xx —
     never a 404 for a case that exists.
     """
     try:
-        return await case_service.require_case(
+        case = await case_service.require_case(
             case_id, user_id, driver_only=driver_only
         )
+        if content and case.archived_at:
+            raise CaseArchivedError(case_id)
+        return case
     except NotFoundError as absent:
         raise case_not_found_http() from absent
     except CaseNotDriverError as refused:
         raise case_not_driver_http(str(refused)) from refused
-    except CaseBeingDeletedError as refused:
-        raise case_being_deleted_http() from refused
+    except CaseMarkedError as refused:
+        raise case_marked_http(refused) from refused
 
 
 async def _di_get_creator_service_channel(

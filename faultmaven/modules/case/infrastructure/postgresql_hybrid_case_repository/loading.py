@@ -381,8 +381,7 @@ async def _row_to_case(
     Post-redesign: ``description``, ``investigation_strategy``,
     ``current_turn``, ``turns_without_progress``, ``closure_reason``,
     ``last_activity_at``, ``resolved_at``, ``closed_at`` all come
-    directly from first-class columns. ``is_archived`` /
-    ``archived_at`` are gone. Hypothesis evidence_links come from the
+    directly from first-class columns. Hypothesis evidence_links come from the
     ``hypothesis_evidence`` junction table (the JSON blob is gone),
     loaded by the caller and passed in via ``links_by_hyp``.
 
@@ -480,6 +479,8 @@ async def _row_to_case(
         "user_id": row.user_id,
         "driver_id": row.driver_id,
         "deleting_since": row.deleting_since,
+        "archived_at": row.archived_at,
+        "archive_undone_at": row.archive_undone_at,
         "enterprise_id": row.enterprise_id,
         "organization_id": row.organization_id,
         "source": getattr(row, "source", "copilot"),

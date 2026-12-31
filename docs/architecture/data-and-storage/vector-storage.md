@@ -358,7 +358,7 @@ await case_vector_store.add_documents(case_id, documents)
 **Why this design (not a TTL/grace-period model)**:
 
 - The database is the single source of truth for case liveness. The vector store does not duplicate state.
-- Terminal cases (RESOLVED / CLOSED) and archived cases keep their vectors — users may still query the evidence via `answer_from_case_evidence`. Cleanup happens only when the case row is **deleted** (or has been deleted and the sweep catches an orphan collection).
+- Terminal cases (RESOLVED / CLOSED) keep their vectors — users may still query the evidence via `answer_from_case_evidence`. Cleanup happens only when the case row is **deleted** (or has been deleted and the sweep catches an orphan collection).
 - The 6-hour sweep is a safety net for cases deleted directly at the database level (admin action, test cleanup) and for a collection a turn in flight wrote after the delete cleared it. A ChromaDB failure during `DELETE /cases/{id}` fails the delete and keeps the case for a retry (#1016), so it leaves no orphan.
 
 **Configuration**: the sweep interval is set in [bootstrap/lifespan.py](../../../faultmaven/bootstrap/lifespan.py), under `RUN_SCHEDULER`, via `start_case_cleanup_scheduler(..., interval_hours=6)`. See [case-evidence-store.md](../case-and-session/case-evidence-store.md) for the full design.

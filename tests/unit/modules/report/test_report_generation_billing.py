@@ -44,6 +44,7 @@ def _make_case():
     # directly, so a MagicMock attribute here reads as "another enterprise" and
     # the call is refused before it reaches the mapping under test.
     case.enterprise_id = STANDALONE_ENTERPRISE_ID
+    case.archived_at = None
     return case
 
 
@@ -111,6 +112,7 @@ class TestGenerateReportRouteMapsBillingTo402:
         current_user.user_id = "test-user-123"
 
         return await generate_report(
+            raw_request=MagicMock(),
             request=request,
             case_id="case_abc123def456",
             current_user=current_user,

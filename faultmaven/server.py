@@ -132,6 +132,9 @@ def run_server(app: str = CORE_APP) -> None:
         # the deprecated websockets.legacy API. A WebSocket route would need a
         # deliberate choice here ("websockets-sansio").
         ws="none",
+        # uvicorn's default writes a loopback peer's X-Forwarded-For over the
+        # peer; whose headers are believed is PROTECTION_TRUSTED_PROXIES' alone.
+        proxy_headers=False,
         # log_config=None so uvicorn installs no handlers of its own.
         # Its default config gives the `uvicorn` logger a handler and
         # propagate=False, so `uvicorn.error` records -- including the

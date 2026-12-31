@@ -39,7 +39,7 @@ from faultmaven.api.middleware.rate_limiting import (
 from faultmaven.config.protection import get_development_protection_settings
 from faultmaven.models.protection import RateLimitError
 
-CLAIMED_SESSION = "sess-the-caller-typed-this"
+CLAIMED_SESSION = "5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11"
 
 
 def _request(headers=None):

@@ -90,6 +90,7 @@ def _owner_or_shared_case_service(
             user_id=owner,
             driver_id=driver,
             effective_driver_id=effective_driver,
+            archived_at=None,
         )
 
     async def get_case(

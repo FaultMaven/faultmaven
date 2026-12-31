@@ -37,6 +37,7 @@ from faultmaven.providers.tenancy.factory import (
     BUILTIN_MULTI,
     requested_tenant_provider,
 )
+from faultmaven.utils.loggable_key import loggable_id
 
 logger = logging.getLogger(__name__)
 
@@ -181,7 +182,7 @@ async def authorize_content_read(
             "break_glass_denied",
             extra={
                 "operator_user_id": operator.user_id,
-                "target_case_id": case_id,
+                "target_case_id": loggable_id(case_id),
                 "reason": "no_live_grant",
             },
         )

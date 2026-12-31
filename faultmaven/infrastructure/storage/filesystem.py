@@ -48,7 +48,7 @@ class FilesystemStorageBackend(IFileStorageBackend):
         # which agent tools reach on a request path, and the storage root may
         # be a network mount where a synchronous mkdir blocks the event loop.
         # store_file creates directories asynchronously when it needs them;
-        # every read path already tolerates a root that does not exist yet.
+        # a listing tolerates a root that does not exist yet, a lookup does not.
         logger.info(f"Filesystem storage initialized at {self.storage_root}")
 
     def _get_full_path(self, key: str) -> Path:
@@ -199,18 +199,27 @@ class FilesystemStorageBackend(IFileStorageBackend):
             key: Storage key/path for the file
 
         Returns:
-            File content as bytes, or None if not found
+            File content as bytes, or None if not found.
+
+        Raises:
+            OSError: any other error, the storage root not being there included.
         """
         full_path = self._get_full_path(key)
 
-        if not await aiofiles.os.path.exists(str(full_path)):
-            return None
-
-        async with aiofiles.open(full_path, "rb") as f:
-            data = await f.read()
+        try:
+            async with aiofiles.open(full_path, "rb") as f:
+                data = await f.read()
+        except FileNotFoundError:
+            return await self._not_found()
 
         logger.debug(f"Retrieved file: {loggable_key(key)} ({len(data)} bytes)")
         return data
+
+    async def _not_found(self) -> None:
+        """None, unless it is the storage root that is not there: that says
+        nothing about the object, as a missing bucket does not."""
+        if not await aiofiles.os.path.isdir(str(self.storage_root)):
+            raise NotADirectoryError("The storage root is not a directory")
 
     async def delete_file(self, key: str) -> bool:
         """Delete a file from filesystem.
@@ -243,14 +252,17 @@ class FilesystemStorageBackend(IFileStorageBackend):
             key: Storage key/path for the file
 
         Returns:
-            StoredFile with metadata, or None if not found
+            StoredFile with metadata, or None if not found.
+
+        Raises:
+            OSError: as in :meth:`retrieve_file`.
         """
         full_path = self._get_full_path(key)
 
-        if not await aiofiles.os.path.exists(str(full_path)):
-            return None
-
-        stat = await aiofiles.os.stat(str(full_path))
+        try:
+            stat = await aiofiles.os.stat(str(full_path))
+        except FileNotFoundError:
+            return await self._not_found()
 
         # Try to load metadata from sidecar file
         content_type = "application/octet-stream"

@@ -16,6 +16,7 @@ from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.exceptions import NotFoundError, PermissionDeniedException
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api_models import (
+    CASE_ARCHIVED_RESPONSE,
     CaseEvidenceListResponse,
     DerivedEvidenceSummary,
     EvidenceDetailsResponse,
@@ -43,11 +44,6 @@ router = APIRouter(prefix="/cases", tags=["cases"])
 logger = logging.getLogger(__name__)
 
 
-# Case archive endpoints removed in storage redesign 2026-05.
-# Postpone path: the columns and feature are gone from the schema until
-# archive UX is wired up as a deliberate epic (with retention policy,
-# scheduled archival, list-view filter UI, etc.). Reintroduce the routes
-# at that point, not before.
 # ============================================================
 # Uploaded Files / Evidence Endpoints
 # ============================================================
@@ -55,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 @router.get(
     "/{case_id}/uploaded-files",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     response_model=UploadedFilesList,
     operation_id="list_uploaded_files",
     # The gate resolves before the case service, whatever it does (#1494).
@@ -151,7 +147,7 @@ async def list_uploaded_files(
 
 @router.get(
     "/{case_id}/uploaded-files/{file_id}",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     response_model=UploadedFileDetailsResponse,
     summary="Get uploaded file details with derived evidence",
     description="Retrieve detailed information about an uploaded file including all evidence derived from it and hypothesis linkage.",
@@ -323,7 +319,7 @@ def _build_evidence_response(
 
 @router.get(
     "/{case_id}/evidence",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     response_model=CaseEvidenceListResponse,
     summary="List all evidence for a case",
     description="Retrieve all evidence records for a case, each with source-file reference and hypothesis linkage.",
@@ -372,7 +368,7 @@ async def list_case_evidence(
 
 @router.get(
     "/{case_id}/evidence/{evidence_id}",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     response_model=EvidenceDetailsResponse,
     summary="Get evidence details with source file",
     description="Retrieve detailed evidence information including source file reference and hypothesis linkage.",

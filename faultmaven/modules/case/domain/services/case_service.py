@@ -40,11 +40,14 @@ from faultmaven.config.tenant_context import (
     get_current_tenant_id,
 )
 from faultmaven.exceptions import (
+    CASE_RECORD_NOT_FOUND,
+    CASE_RECORD_UNAVAILABLE,
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
     AuthorizationError,
     CaseBeingDeletedError,
     CaseNotDriverError,
+    CaseRecordError,
     ConflictError,
     NotFoundError,
     ServiceException,
@@ -68,6 +71,7 @@ from faultmaven.infrastructure.observability.trace_erasure import (
     STORE_NAME as LLM_TRACES,
 )
 from faultmaven.infrastructure.observability.tracing import trace
+from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.models.api import Source
 from faultmaven.models.api_models import (
     CaseAccess,
@@ -75,6 +79,7 @@ from faultmaven.models.api_models import (
     CaseListFilter,
     CaseMessage,
     CaseParticipant,
+    CaseRecord,
     CaseSearchRequest,
     CaseSummary,
     CaseUpdateRequest,
@@ -102,6 +107,12 @@ from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
 from faultmaven.modules.case.domain.services.case_driver import CaseDriverMixin
 from faultmaven.modules.case.domain.services.case_erasure import session_pointer_key
+from faultmaven.modules.case.infrastructure.archiving.archive import (
+    ArchiveReadError,
+    ArchiveStorage,
+    archive_that_counts,
+    read_text,
+)
 from faultmaven.modules.case.infrastructure.case_repository import CaseRepository
 from faultmaven.utils.datetime import parse_utc_timestamp
 from faultmaven.utils.exception_name import exception_log_name
@@ -197,6 +208,7 @@ class CaseService(CaseDriverMixin, ICaseService):
         delete_gate: Optional[CaseDeleteGate] = None,
         deletion_records: Optional[IDeletionRecords] = None,
         record_ids: Optional[CaseRecordIds] = None,
+        archive_storage: Optional[ArchiveStorage] = None,
     ):
         """
         Initialize the Case Service
@@ -227,6 +239,8 @@ class CaseService(CaseDriverMixin, ICaseService):
                 without it an unmarked case cannot be deleted.
             record_ids: The ids a ``requested`` holds. The composition always
                 wires it; ``None`` (a service a test builds) records none.
+            archive_storage: Where the archives of cases are. Without it no
+                record can be read.
         """
         self.repository = case_repository
         self.session_store = session_store
@@ -235,6 +249,7 @@ class CaseService(CaseDriverMixin, ICaseService):
         self.delete_gate = delete_gate
         self.deletion_records = deletion_records
         self.record_ids = record_ids
+        self.archive_storage = archive_storage
         self._settings = settings
         self.team_service = team_service
         self.share_repository = share_repository
@@ -587,9 +602,10 @@ class CaseService(CaseDriverMixin, ICaseService):
           from a deletion;
         - the caller reads it but the write is the creator's
           (``creator_only``): ``AuthorizationError``, 403;
-        - the caller may write it but it is being deleted:
-          ``CaseBeingDeletedError``, 409 ``CASE_DELETE_IN_PROGRESS``. Reading
-          it stays open.
+        - the caller may write it but it is being deleted or archived:
+          ``CaseMarkedError``, 409 ``CASE_DELETE_IN_PROGRESS`` or
+          ``CASE_ARCHIVED`` (``Case.require_unmarked``). Reading it stays open
+          here; the routes refuse a read of an archived case's content.
 
         A repository failure propagates and the caller answers 5xx, never 404
         for a case that exists (the half-success-as-absence shape #1390 was
@@ -615,9 +631,50 @@ class CaseService(CaseDriverMixin, ICaseService):
             if driver_only:
                 raise CaseNotDriverError()
             raise AuthorizationError("Only the case's creator may do this")
-        if (driver_only or creator_only) and case.deleting_since:
-            raise CaseBeingDeletedError(case_id)
+        if driver_only or creator_only:
+            case.require_unmarked()
         return case
+
+    @trace("case_service_read_record")
+    async def read_record(self, case_id: str, user_id: str) -> CaseRecord:
+        """The text of the archive that counts, or an error, never an empty
+        record (#3576). A failure of the database is raised untouched.
+
+        A delete, an undo or a repair can take the archive away between its row
+        and its objects. So when it cannot be read, the case and the row are read
+        once more, the caller's access included, and answer as they are then. It
+        is logged only if the second look finds the same and no delete runs.
+        """
+        failed: Optional[ArchiveReadError] = None
+        for _ in range(2):
+            case = await self.require_case(case_id, user_id)
+            if case.archived_at is None:
+                raise CaseRecordError(CASE_RECORD_NOT_FOUND)
+            try:
+                async with get_db_session() as session:
+                    archive = await archive_that_counts(
+                        session, case.enterprise_id, case.case_id
+                    )
+                if archive is None:
+                    raise ArchiveReadError(None, "no archive of an archived case")
+                if failed and failed.archive_id == archive.archive_id:
+                    raise failed
+                text = await read_text(self.archive_storage, archive)
+                return CaseRecord(archived_at=case.archived_at, text=text)
+            except ArchiveReadError as error:
+                again = failed is not None and failed.archive_id == error.archive_id
+                failed = error
+        if again and not (
+            case.deleting_since
+            or await self.delete_in_progress(case.case_id, case.enterprise_id)
+        ):
+            logger.error(
+                "The record of case %s cannot be read: archive %s",
+                case.case_id,
+                failed.archive_id or "missing",
+                exc_info=failed,
+            )
+        raise CaseRecordError(CASE_RECORD_UNAVAILABLE)
 
     @trace("case_service_update_case")
     async def update_case(
@@ -717,10 +774,12 @@ class CaseService(CaseDriverMixin, ICaseService):
         alone. Its disagreements are counted once, after the write.
 
         Each fresh load decides (#2825): a caller who no longer drives the
-        case is refused ``CASE_NOT_DRIVER``; a description on a terminal case
-        is refused ``CASE_TERMINAL``, and on an investigation it is the
-        problem statement, handed to ``_edit_statement``. A title alone is
-        written whatever the state, without a version predicate."""
+        case is refused ``CASE_NOT_DRIVER``; a case marked meanwhile is refused
+        for its mark (a title alone has no version predicate the mark would
+        fail); a description on a terminal case is refused ``CASE_TERMINAL``,
+        and on an investigation it is the problem statement, handed to
+        ``_edit_statement``. A title alone is written whatever the state,
+        without a version predicate."""
         from faultmaven.core.investigation.outcome import (
             disagreement_keys,
             record_case_outcome,
@@ -734,6 +793,7 @@ class CaseService(CaseDriverMixin, ICaseService):
                 raise NotFoundError("Case", case_id)
             if user_id and case.effective_driver_id != user_id:
                 raise CaseNotDriverError()
+            case.require_unmarked()
             if "description" in updates:
                 if case.state.is_terminal:
                     raise _terminal_refusal(case_id, case.state)
@@ -1858,6 +1918,8 @@ class CaseService(CaseDriverMixin, ICaseService):
             limit=limit,
             offset=offset,
             source=source_filter,
+            # An operator has to find an archived case to undo its archiving.
+            include_archived=True,
         )
 
         summaries: List[CaseSummary] = []
@@ -2375,8 +2437,7 @@ class CaseService(CaseDriverMixin, ICaseService):
             raise ValidationException(
                 "Only the case's creator can share it with a team"
             )
-        if case.deleting_since:
-            raise CaseBeingDeletedError(case_id)
+        case.require_unmarked()
         if not await is_team_member(self.team_service, actor_user_id, team_id):
             raise ValidationException(
                 "You can only share a case with a team you belong to"
@@ -2417,6 +2478,7 @@ class CaseService(CaseDriverMixin, ICaseService):
             raise ValidationException(
                 "Only the case's creator can unshare it from a team"
             )
+        # An archived case can still be unshared (ADR-014).
         if case.deleting_since:
             raise CaseBeingDeletedError(case_id)
         # Release FIRST (ADR-020 D3): the share row commits in its own store,

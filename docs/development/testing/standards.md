@@ -93,6 +93,10 @@ A run whose warnings summary is not empty fails, even when every test passes. `p
 
 An unclosed on-disk ChromaDB client raises no warning at all. chromadb holds the System of each client over a path (`PersistentClient`, `create_persistent_client`, a local `_create_chromadb_client`) in a process-wide cache until `close()` is called, so the garbage collector never reaches it. That System holds the SQLite pool, the HNSW segment files and a Rust runtime: about ten descriptors and fifty threads. Unclosed clients once held 1,130 descriptors in a serial run, which then failed with EMFILE under the common soft `ulimit -n` of 1024. A test, fixture or helper that opens one wraps it in `closed_at_teardown` (`tests/chroma_clients.py`), or opens it with `with`. An `EphemeralClient` is exempt: the whole process shares one in-memory System. Registration is for function scope only: a module- or session-scoped fixture closes its own client in its teardown, because a registered one would be closed under every test after the first.
 
+### **4. No Log Line Holds What a Test Sent**
+
+`tests/log_guard.py` fails a test whose request's text, or whose model reply's, reaches a log line of ours. Name the value by what our code resolved it to, or by its length (`utils/loggable_key.py`; the rule is "Who decides" in [What a log line may hold](../../architecture/core-architecture/architectural-design-principles.md)). An id a test double returns has the shape of one we mint, so that a line may hold it.
+
 ---
 
 ## **Testing Architecture Standards**

@@ -11,6 +11,7 @@ See ADR-015 (WorkOS AuthKit cloud identity).
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import jwt as jwt_lib
@@ -30,6 +31,18 @@ from faultmaven.modules.auth.exceptions import (
 logger = structlog.get_logger(__name__)
 
 PROVIDER_NAME = "workos"
+
+#: An organization's id as WorkOS mints it: the SDK documents ``org_<id>``
+#: (``workos/feature_flags/_resource.py``), the id a ULID.
+_ORGANIZATION_ID = re.compile("org_[0-9A-HJKMNP-TV-Z]{26}")
+
+
+def loggable_organization_id(value: str) -> str:
+    """An organization's id on a log line: as it is in WorkOS's grammar, any other
+    text, which may be a name, by its length."""
+    if _ORGANIZATION_ID.fullmatch(value):
+        return value
+    return f"<unrecognized organization id, {len(value)} characters>"
 
 
 def _conflict_errors() -> tuple[type[BaseException], ...]:

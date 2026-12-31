@@ -115,6 +115,7 @@ from faultmaven.modules.case.contracts import (
     NeedPurpose,
     NeedState,
 )
+from faultmaven.utils.loggable_key import loggable_id
 
 if TYPE_CHECKING:
     from faultmaven.modules.case.contracts import Case
@@ -464,9 +465,9 @@ def link_evidence_suggestions_to_needs(
             )
             if target is None:
                 logger.warning(
-                    "EVIDENCE suggestion declared evidence_need_id %r which "
+                    "EVIDENCE suggestion declared evidence_need_id %s which "
                     "resolves to no need on case %s; falling back to matching",
-                    declared,
+                    loggable_id(declared),
                     case.case_id,
                 )
             else:

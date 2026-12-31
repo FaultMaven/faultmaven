@@ -337,6 +337,14 @@ PostgreSQL 18 with OpenSSL in FIPS mode (#2463); both gate the merge.
     its own silently, and rebuilding `cases`, `knowledge_items`, `causal_nodes`,
     `evidence_needs` or `hypotheses` fails at the rename, because other tables'
     triggers read them.
+- **A new column must not reach a query that is already running.** A migration
+  is applied beside servers that still serve, and their pooled connections keep
+  statements prepared. When a table gains a column, PostgreSQL refuses a prepared
+  `SELECT *` on it (`InvalidCachedStatementError`), once on each server. A query
+  on a table that PostgreSQL runs names its columns. Two queries read a SQL
+  function with `SELECT *` (`admin_case_metadata_page`, `deletion_marks_older_than`):
+  a new table column does not reach them, but a revision that changes what the
+  function returns has that one failed read.
 - **A new tenant-scoped table follows the baseline's pattern**: an
   `enterprise_id` column, `NOT NULL`, with a foreign key to `enterprises`, and
   on PostgreSQL RLS enabled with a policy keyed on

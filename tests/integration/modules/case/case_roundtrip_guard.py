@@ -25,7 +25,9 @@ fixture gives it, but the guard does not set every column of a child row: the
 child tables have their own hand-enumerated writers, pinned by their own tests.
 
 Exempt fields (``EXEMPT``) are not skipped: a save-stamped one must load as
-what the save stamped, a normalized one as its normalized value.
+what the save stamped, a normalized one as its normalized value, and a mark, which
+no fixture sets, as unset (``test_archived_case_3576.py`` and
+``test_deletion_mark_triggers.py`` load one that is set).
 """
 
 from __future__ import annotations
@@ -81,6 +83,8 @@ from faultmaven.modules.case.contracts import (
 #: The fields a save itself writes (``CaseRepository.SAVE_STAMPED_FIELDS``).
 #: Each must load as the value the saved case was stamped with.
 SAVE_STAMPED = "save-stamped"
+#: A mark, set by its own statement: a save of a case that carries one is refused.
+MARK = "mark"
 #: Stored as a normalized value. Each must load as that value.
 NORMALIZED = "normalized"
 
@@ -95,7 +99,9 @@ EXEMPT: Dict[str, Tuple[str, str]] = {
         NORMALIZED,
         "stored as Case.effective_current_turn (_case_record_params)",
     ),
-    "deleting_since": (NORMALIZED, "no save writes a delete's mark (#3566)"),
+    "deleting_since": (MARK, "a delete's (#3566)"),
+    "archived_at": (MARK, "an archive's (#3576)"),
+    "archive_undone_at": (MARK, "an archive's undo (#3576), which refuses no save"),
 }
 
 #: Child rows whose ``updated_at`` column the save stamps with now (the needs
@@ -104,7 +110,6 @@ _ROW_STAMPED = ("evidence_needs", "causal_nodes")
 
 #: What a normalized field must load as, from the fixture before its save.
 _NORMALIZED: Dict[str, Callable[[Case], Any]] = {
-    "deleting_since": lambda case: None,
     "current_turn": lambda before: before.effective_current_turn,
 }
 
@@ -138,7 +143,6 @@ def _investigating(
         case_id=case_id,
         user_id=user_id,
         driver_id=driver_id,
-        deleting_since=datetime(2026, 1, 1, tzinfo=UTC),
         enterprise_id=enterprise_id,
         organization_id=organization_id,
         source="slack",
@@ -322,8 +326,8 @@ def roundtrip_fixtures(
 
 
 def assert_fixtures_cover_every_field(fixtures: List[Case]) -> None:
-    """Every field but a save-stamped one holds a non-default value in some
-    fixture, so a new field fails here until a fixture sets it or it is
+    """Every field but a save-stamped one or a mark holds a non-default value in
+    some fixture, so a new field fails here until a fixture sets it or it is
     exempted. A save-stamped field is set by the save itself."""
     stale = set(EXEMPT) - set(Case.model_fields)
     assert not stale, f"EXEMPT names fields Case no longer has: {stale}"
@@ -331,7 +335,7 @@ def assert_fixtures_cover_every_field(fixtures: List[Case]) -> None:
         name
         for name, info in Case.model_fields.items()
         if not info.is_required()
-        and EXEMPT.get(name, (None,))[0] != SAVE_STAMPED
+        and EXEMPT.get(name, (None,))[0] not in (SAVE_STAMPED, MARK)
         and all(
             _jsonable(getattr(f, name))
             == _jsonable(info.get_default(call_default_factory=True))

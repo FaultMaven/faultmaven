@@ -440,12 +440,9 @@ class RunbookCreator:
             if result.drafts:
                 draft = result.drafts[0]
                 logger.info(
-                    f"Runbook draft created: {draft.runbook_id} "
+                    f"Runbook draft created for case {request.case_id} "
                     f"(title_len={len(draft.title or '')}, quality={getattr(draft, 'quality_score', 'N/A')})",
-                    extra={
-                        "case_id": request.case_id,
-                        "runbook_id": draft.runbook_id,
-                    },
+                    extra={"case_id": request.case_id},
                 )
                 notification_content = (
                     f"The runbook draft **{draft.title}** is ready in "
@@ -486,6 +483,15 @@ class RunbookCreator:
                         f"Case {request.case_id} not found when writing "
                         f"runbook completion notification — case may have "
                         f"been deleted while the background task was running.",
+                        extra={"case_id": request.case_id},
+                    )
+                    return
+                if case.archived_at:
+                    # Nothing to do, and no failure to warn of, which the
+                    # refused save would be.
+                    logger.info(
+                        f"Case {request.case_id} is archived: no runbook "
+                        "completion notification is written",
                         extra={"case_id": request.case_id},
                     )
                     return

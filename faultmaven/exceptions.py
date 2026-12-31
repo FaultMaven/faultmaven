@@ -460,6 +460,26 @@ CASE_VERSION_CONFLICT = "CASE_VERSION_CONFLICT"
 # What the request had already saved goes with the case.
 CASE_DELETE_IN_PROGRESS = "CASE_DELETE_IN_PROGRESS"
 
+# Stable ``x-error-code`` of every 409 for a case that is archived (ADR-014): a
+# write, or a read of its content. No retry succeeds; ``GET /cases/{case_id}``
+# still answers, with ``archive`` set.
+CASE_ARCHIVED = "CASE_ARCHIVED"
+
+# Stable ``x-error-code`` of the 503 while archiving holds the case (#3576): sent
+# to a turn, a title call and the content writes that take the case's lease
+# (``api/v1/dependencies.py``). Nothing ran and nothing was saved. A client sends the
+# same request again, its ``Idempotency-Key`` too, after ``Retry-After``: it goes
+# on, or meets ``CASE_ARCHIVED``.
+CASE_ARCHIVE_IN_PROGRESS = "CASE_ARCHIVE_IN_PROGRESS"
+
+# Stable ``x-error-code`` values of ``GET /cases/{case_id}/record``, which alone
+# sends them, to a caller who may read the case. 404: the case is not archived;
+# read the case itself. 503 with ``Retry-After``: the archive is missing or
+# damaged, or its storage failed. A client says that the record cannot be shown
+# just now, never that it is empty.
+CASE_RECORD_NOT_FOUND = "CASE_RECORD_NOT_FOUND"
+CASE_RECORD_UNAVAILABLE = "CASE_RECORD_UNAVAILABLE"
+
 # Stable ``x-error-code`` of ``DeduplicationMiddleware``'s 409.
 DUPLICATE_REQUEST = "DUPLICATE_REQUEST"
 
@@ -1392,7 +1412,12 @@ class ConflictError(ServiceError):
         )
 
 
-class CaseBeingDeletedError(ConflictError):
+class CaseMarkedError(ConflictError):
+    """A case refused because of a mark it carries. Raised as one of the two
+    below; a caller that lets the refusal through catches this."""
+
+
+class CaseBeingDeletedError(CaseMarkedError):
     """A write to a case marked as being deleted (``cases.deleting_since``).
 
     Raised by the service's gate before the write, and by ``get_db_session``
@@ -1407,6 +1432,28 @@ class CaseBeingDeletedError(ConflictError):
             conflict_reason="being_deleted",
             error_code=CASE_DELETE_IN_PROGRESS,
         )
+
+
+class CaseArchivedError(CaseMarkedError):
+    """A write to an archived case (``cases.archived_at``), or a read of its
+    content. The database does not refuse one, so the code must."""
+
+    def __init__(self, case_id: Optional[str] = None):
+        super().__init__(
+            "This case is archived and read-only.",
+            resource_type="Case",
+            resource_id=case_id,
+            conflict_reason="archived",
+            error_code=CASE_ARCHIVED,
+        )
+
+
+class CaseRecordError(ServiceError):
+    """A readable case whose record is not given; ``error_code`` says why."""
+
+    def __init__(self, error_code: str):
+        self.error_code = error_code
+        super().__init__(f"No record: {error_code}")
 
 
 class RepositoryError(ServiceError):

@@ -24,6 +24,9 @@ from faultmaven.core.investigation.intent_resolver import IntentResolver
 from faultmaven.core.investigation.kb_question import KB_QUESTION_INTENT_KEY
 from faultmaven.core.investigation.milestone_engine.affordances import _gate1_is_pending
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
+from faultmaven.core.investigation.milestone_engine.hypothesis_updates import (
+    HYPOTHESIS_ACTIONS,
+)
 from faultmaven.core.investigation.milestone_engine.transition_consent import (
     gate1_bare_consent,
     pending_gate_verdict,
@@ -129,6 +132,7 @@ from faultmaven.modules.case.domain.services.case_action_manager import (
 )
 from faultmaven.modules.case.exceptions import StaleCaseException
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id, loggable_member
 
 logger = logging.getLogger(__name__)
 
@@ -838,6 +842,9 @@ class InvestigationService:
                 f"(driver: {case.effective_driver_id})"
             )
             raise CaseNotDriverError()
+        # The route has refused a marked case already; this holds for any other
+        # caller of ``process_turn``, and before the cap is charged.
+        case.require_unmarked()
 
         # ── The per-tenant daily turn cap (ADR-016 D5.3) ──
         # HERE, and the position is the decision. Everything that can refuse
@@ -1496,7 +1503,8 @@ class InvestigationService:
             Result dict with agent response and updated case
         """
         logger.info(
-            f"Processing hypothesis action: {action} on {hypothesis_id} for case {case.case_id}"
+            f"Processing hypothesis action: {loggable_member(action, HYPOTHESIS_ACTIONS)} "
+            f"on {loggable_id(hypothesis_id)} for case {case.case_id}"
         )
 
         if not hypothesis_id or not action:
