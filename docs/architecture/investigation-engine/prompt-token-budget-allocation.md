@@ -753,8 +753,8 @@ independent budgets. Floors are new and small.
   backstop (§7)**: the small `FALLBACK_*`
   template replaces the large one, and because it now carries a current-turn stub
   slot, the prompt still contains the reserve + last exchange + the
-  just-uploaded file's addressable stub (INV-1 holds) + a little content.
-  Coherent, no overflow, not near-empty, and the fresh upload is never dropped.
+  addressable stub of at least one of this turn's files + a little content.
+  Coherent, no overflow, not near-empty.
 - **Large target (e.g. 64K on an advanced model).** Greedy pass B fills more
   evidence, and cuts the journal, the KB results and the conversation less. A
   conversation the smaller target had cut to its compact form can come back in a
@@ -820,7 +820,7 @@ INV-1 to INV-5 are properties of the allocator's structure, asserted by tests
   priority #1 with a floor that covers the current-turn files' renders up to
   the continuity room (§7), the renderer fitting to that same bound;
   in the tightest-budget path via the **`FALLBACK_*` current-turn stub slot**, so
-  INV-1 holds even on the starvation/overflow fallback (verified by
+  at least one of this turn's files keeps its stub there (verified by
   `test_prompt_budget_allocator.py`). Not fully met today: §2.1, rule 2.
 - **INV-2 (reserve present & bounded):** every reserved item — system template,
   security constraints, `identity`/`core_context`/`milestones`/`inquiry_state`/
