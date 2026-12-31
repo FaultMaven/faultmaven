@@ -21,6 +21,7 @@ from faultmaven.core.investigation.milestone_engine.stage_gates import (
     is_relief_offer,
     registers_by_name,
 )
+from faultmaven.core.investigation.narration.notices import registration_lead
 from faultmaven.core.investigation.narration.prompt_state import (
     MILESTONES_OMITTED,
     MilestoneStatus,
@@ -107,18 +108,19 @@ USER_CHANGES_RULE = (
     "describes the system before it."
 )
 
-#: The standing line that names the registration path once the cause is
-#: established (INV-49: the engine never promotes a recorded change): by its
-#: ACTION_ID (``registers_by_name``, #3039 R2), else, for a recorded SOLUTION a
-#: ref cannot register, the re-proposal.
+#: The standing line that names the registration path once the record holds a
+#: cause a fix registers on (INV-49: the engine never promotes a recorded
+#: change), after what may be said of that cause (``registration_lead``, #3668):
+#: by its ACTION_ID (``registers_by_name``, #3039 R2), else, for a recorded
+#: SOLUTION a ref cannot register, the re-proposal.
 USER_CHANGES_REGISTER_LINE = (
-    "The root cause is established now. If a change recorded above as not a "
+    "If a change recorded above as not a "
     "fix is the fix of that cause, register it: set solution_accepted with "
     "accepted_action_ref naming its ACTION_ID, and leave accepted_fix_report_quote "
     "unset: its report is on record at its turn."
 )
 USER_CHANGES_REPROPOSE_LINE = (
-    "The root cause is established now. If a SOLUTION recorded above as not a "
+    "If a SOLUTION recorded above as not a "
     "fix is the fix of that cause, register it: re-propose it, with its "
     "description unchanged, as a SolutionToAdd and set solution_accepted with "
     "accepted_action_ref new_index_N naming it."
@@ -132,8 +134,10 @@ def _record_invalidated(fold: NarrationFold, block: str) -> bool:
     return outcome is not None and outcome.problem.status == ProblemStatus.INVALIDATED
 
 
-def _record_names_a_cause(fold: NarrationFold, block: str) -> bool:
-    """The outcome record holds an identified cause; False with no record."""
+def _record_registers_a_fix(fold: NarrationFold, block: str) -> bool:
+    """The outcome record holds a cause a fix registers on, a likely one
+    included (M5's gate, not what may be said of the cause:
+    ``registration_lead`` says that); False with no record."""
     outcome = fold.outcome(block)
     return outcome is not None and outcome.cause.identification_leg is not None
 
@@ -185,10 +189,11 @@ def withdrawn_fixes_block(case: Case, fold: NarrationFold) -> str:
         )
     if not problem_on_hold(case):
         lines.append(
-            "The root cause is established now: naming one's ACTION_ID in "
+            f"{registration_lead(fold.outcome(_WITHDRAWN_FIXES))}: naming one's "
+            "ACTION_ID in "
             "accepted_action_ref, with solution_accepted, when the user reports "
             "carrying it out registers it as the fix."
-            if _record_names_a_cause(fold, _WITHDRAWN_FIXES)
+            if _record_registers_a_fix(fold, _WITHDRAWN_FIXES)
             else "Naming one's ACTION_ID in accepted_action_ref, with "
             "solution_accepted, when the user reports carrying it out records "
             "the report (<user_changes>); it registers no fix until the root "
@@ -202,7 +207,7 @@ def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
     """The ``<pending_action>`` cue for a downgraded action (INV-49): how a
     report of carrying it out is put on record. A downgraded workaround is
     reported through ``mitigation_accepted``; a downgraded fix by naming it,
-    which registers it once the record holds an identified cause (#3039 R2)
+    which registers it once the record holds a cause M5 licenses (#3039 R2)
     and records it, registering nothing, until then. No cue on a false alarm:
     ``refuse_on_invalidated`` strips both answers (#3388)."""
     if _record_invalidated(fold, _PENDING_ACTION):
@@ -213,9 +218,12 @@ def _if_carried_out(case: Case, action: Any, fold: NarrationFold) -> str:
             "carrying this out: the report is recorded as carried out "
             "(<user_changes>); it registers no mitigation\n"
         )
-    if registers_by_name(case, action) and _record_names_a_cause(fold, _PENDING_ACTION):
+    if registers_by_name(case, action) and _record_registers_a_fix(
+        fold, _PENDING_ACTION
+    ):
+        lead = registration_lead(fold.outcome(_PENDING_ACTION))
         return (
-            "IF_CARRIED_OUT: the root cause is established now: when the user "
+            f"IF_CARRIED_OUT: {lead[0].lower()}{lead[1:]}: when the user "
             "reports carrying this out, set solution_accepted, with "
             f"accepted_action_ref: {action.action_id}, which registers it as "
             "the fix\n"
@@ -385,12 +393,13 @@ def user_changes_block(case: Case, fold: NarrationFold) -> str:
     if (
         by_name
         and not _record_invalidated(fold, _USER_CHANGES)
-        and _record_names_a_cause(fold, _USER_CHANGES)
+        and _record_registers_a_fix(fold, _USER_CHANGES)
     ):
+        lead = registration_lead(fold.outcome(_USER_CHANGES))
         if any(by_name):
-            lines.append(USER_CHANGES_REGISTER_LINE)
+            lines.append(f"{lead}. {USER_CHANGES_REGISTER_LINE}")
         if not all(by_name):
-            lines.append(USER_CHANGES_REPROPOSE_LINE)
+            lines.append(f"{lead}. {USER_CHANGES_REPROPOSE_LINE}")
     lines.append("</user_changes>")
     return "\n".join(lines)
 

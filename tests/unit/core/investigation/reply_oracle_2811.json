@@ -99,13 +99,13 @@
   }
  },
  "C:leg_working_conclusion": {
-  "confirmation": "Here's what I have on record:\n\n- **Root cause**: the checkout pool is capped at 20 connections\n- **Solution**: Point ExecStart at /usr/bin/billing-exporter (carried out turn 6)\n- **The cause** — max_connections is set to 20, below the worker pool size: the re-check after the fix (turn 7)\n- **The problem** — the reported problem, as first shown, re-checked: the re-check after the fix (turn 7)\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
+  "confirmation": "Here's what I have on record:\n\n- **Root cause**: the checkout pool is capped at 20 connections (likely, not established)\n- **Solution**: Point ExecStart at /usr/bin/billing-exporter (carried out turn 6)\n- **The cause** — max_connections is set to 20, below the worker pool size (likely, not established): the re-check after the fix (turn 7)\n- **The problem** — the reported problem, as first shown, re-checked: the re-check after the fix (turn 7)\n\nThis is enough to resolve. If you'd like to improve the documentation (and any runbook generated from it), you can also share:\n- specific commands or steps you used\n\nConfirm to resolve now, or share more details first.",
   "params": {
    "identification_leg": "working_conclusion",
    "no_commands": true,
    "no_evidence": false,
-   "record_lines": "- **The cause** — max_connections is set to 20, below the worker pool size: the re-check after the fix (turn 7)\n- **The problem** — the reported problem, as first shown, re-checked: the re-check after the fix (turn 7)",
-   "root": "the checkout pool is capped at 20 connections",
+   "record_lines": "- **The cause** — max_connections is set to 20, below the worker pool size (likely, not established): the re-check after the fix (turn 7)\n- **The problem** — the reported problem, as first shown, re-checked: the re-check after the fix (turn 7)",
+   "root": "the checkout pool is capped at 20 connections (likely, not established)",
    "solution": "Point ExecStart at /usr/bin/billing-exporter (carried out turn 6)"
   }
  },

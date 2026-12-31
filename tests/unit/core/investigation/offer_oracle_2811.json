@@ -2235,7 +2235,7 @@
   },
   "turn:cycle:licence_downgraded_once_it_holds": {
     "notices": [
-      "SYSTEM: 'solution_accepted' was not registered: <act:0> was downgraded to a DIAGNOSTIC when it was proposed, because its root cause was not established then. The cause is established now: if the user carried out the fix, set solution_accepted with accepted_action_ref <act:0>, which registers it as the fix. The user's report is recorded: <act:0> is on record as carried out at turn 5 (see <user_changes>); it counts as a fix only once it is registered as one."
+      "SYSTEM: 'solution_accepted' was not registered: <act:0> was downgraded to a DIAGNOSTIC when it was proposed, because its root cause was not established then. The root cause is established now: if the user carried out the fix, set solution_accepted with accepted_action_ref <act:0>, which registers it as the fix. The user's report is recorded: <act:0> is on record as carried out at turn 5 (see <user_changes>); it counts as a fix only once it is registered as one."
     ],
     "prose": {},
     "flags": {
@@ -2577,7 +2577,7 @@
   },
   "turn:offer:needs_info_off_cause": {
     "prose": {
-      "resolution_needs_info_message": "The last fix (turn 6) did not act on the root cause now identified, so no check after it can show that cause gone. To mark this **resolved** I need a **fix of the root cause** — tell me what you changed (or plan to change) there, and once it's applied, submit the output of checks showing the cause gone and the original problem gone with it, as data (pasted or attached, not typed into your message).\n\nIf the problem is only quiet for now, or the root's fix is **deferred**, you can **close** the case instead — that keeps the investigation on record without claiming the cause was fixed."
+      "resolution_needs_info_message": "The last fix (turn 6) did not act on the cause now on record, so no check after it can show that cause gone. To mark this **resolved** I need a **fix of the root cause** — tell me what you changed (or plan to change) there, and once it's applied, submit the output of checks showing the cause gone and the original problem gone with it, as data (pasted or attached, not typed into your message).\n\nIf the problem is only quiet for now, or the root's fix is **deferred**, you can **close** the case instead — that keeps the investigation on record without claiming the cause was fixed."
     },
     "summary": null,
     "basis": null

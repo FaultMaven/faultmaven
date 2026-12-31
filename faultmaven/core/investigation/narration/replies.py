@@ -19,6 +19,11 @@ read by its id (``content_by_id``). The case-level adapters stay in
 from dataclasses import dataclass
 from typing import Callable, Mapping, Optional, Sequence
 
+from faultmaven.core.investigation.cause_identification import (
+    CauseClaim,
+    cause_claim,
+    qualified_cause,
+)
 from faultmaven.modules.case.contracts import (
     AttemptOutcome,
     CaseOutcome,
@@ -47,7 +52,9 @@ class ResolutionContent:
     the confirming attempt instead when the record holds one), and whether
     the case holds evidence, and commands or implementation steps on a
     solution; and the root-cause conclusion's own text, unclipped, which the
-    model's closure proposal names (``offers.record_params``, #3053 S3d-3).
+    model's closure proposal names (``offers.record_params``, #3053 S3d-3);
+    and the likely cause's text, held only while the case's own leg is a
+    likelihood (``likely_cause_text``, #3668).
     """
 
     root_cause: str
@@ -55,6 +62,7 @@ class ResolutionContent:
     has_evidence: bool
     has_commands: bool
     conclusion: Optional[str] = None
+    likely: Optional[str] = None
 
 
 def confirmation_params(
@@ -127,10 +135,18 @@ def confirmation_params_of(
     leg: Optional[str], record_lines: str, content: ResolutionContent
 ) -> dict:
     """``confirmation_params`` from the two facts themselves: with no
-    cause-identification leg, no conclusion is named as the root cause. It
+    cause-identification leg, no conclusion is named as the root cause, and a
+    likely one is named as not established (``cause_claim``, #3668). It
     never asks how the fix was verified (#2428)."""
+    claim = cause_claim(leg)
+    if claim is CauseClaim.IDENTIFIED:
+        root = content.root_cause
+    elif claim is CauseClaim.LIKELY and content.likely:
+        root = qualified_cause(claim, content.likely)
+    else:
+        root = NO_ROOT_ON_RECORD
     return {
-        "root": content.root_cause if leg is not None else NO_ROOT_ON_RECORD,
+        "root": root,
         "solution": content.solution,
         "record_lines": record_lines,
         # Enrichment that improves the docs but does not block resolution.
@@ -184,6 +200,11 @@ _CLOSED_REPLIES: Mapping[ClosureReason, str] = closure_reason_table(
     }
 )
 
+#: ``solution_deferred``'s line on a record whose cause is a likelihood.
+_DEFERRED_ON_LIKELY = (
+    "Case closed — a likely cause, not established, and a fix for it are on record."
+)
+
 #: The reasons whose reply is followed by the mitigation's record when the
 #: case has one (#2100, C5). ``mitigation_sufficient`` states it in place of
 #: its own line; the others omit it: no record can exist before the
@@ -206,16 +227,32 @@ def _turn_clause(attempts: Sequence[AttemptOutcome]) -> str:
     return f" (turn {max(turns)})" if turns else ""
 
 
-def _reported_or(reported: Sequence[int], otherwise: str) -> str:
-    """What the user reported carrying out that registered as no fix
-    (INV-49), else ``otherwise``."""
+def _reported_or(
+    reported: Sequence[int], otherwise: str, cause: str = "the identified cause"
+) -> str:
+    """What the user reported carrying out that registered as no fix of
+    ``cause`` (INV-49), else ``otherwise``."""
     if not reported:
         return otherwise
     return (
         f"The user reported carrying out a proposed action (turn "
-        f"{max(reported)}); it was not registered as a fix of the identified "
-        "cause."
+        f"{max(reported)}); it was not registered as a fix of {cause}."
     )
+
+
+def _unconfirmed_claim(
+    reason: Optional[ClosureReason],
+    leg: Optional[str],
+    attempts: Sequence[AttemptOutcome],
+) -> CauseClaim:
+    """What a ``closed_insufficient_evidence`` close with no SUCCEEDED fix
+    window may say of its cause; NONE for every other close."""
+    if reason != ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE or any(
+        a.window is not None and a.window.state == FixWindowState.SUCCEEDED
+        for a in attempts
+    ):
+        return CauseClaim.NONE
+    return cause_claim(leg)
 
 
 def identified_unconfirmed(
@@ -224,16 +261,10 @@ def identified_unconfirmed(
     attempts: Sequence[AttemptOutcome],
 ) -> bool:
     """#2419's shape: a ``closed_insufficient_evidence`` close whose record
-    holds an identification leg and no SUCCEEDED fix window. The closed reply
-    and the closure summary say the cause was identified."""
-    return (
-        reason == ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
-        and leg is not None
-        and not any(
-            a.window is not None and a.window.state == FixWindowState.SUCCEEDED
-            for a in attempts
-        )
-    )
+    identifies a cause (``cause_claim``: never on a likelihood, #3668) and
+    holds no SUCCEEDED fix window. The closed reply and the closure summary
+    say the cause was identified."""
+    return _unconfirmed_claim(reason, leg, attempts) is CauseClaim.IDENTIFIED
 
 
 #: The record shape from which a record holds ``ProblemOutcome.gone_run_turns``
@@ -255,10 +286,10 @@ class ChangedThenGone:
 def changed_then_gone(
     reason: Optional[ClosureReason], record: CaseOutcome
 ) -> Optional[ChangedThenGone]:
-    """#3382's shape: a ``closed_insufficient_evidence`` close with no
-    identification leg, after a change the user reported carrying out, whose
-    problem's last observation since shows it gone and nothing at that turn
-    shows it present. The gone check is the first of the trailing run of
+    """#3382's shape: a ``closed_insufficient_evidence`` close with no cause
+    identified (a likely one is not, #3668), after a change the user reported
+    carrying out, whose problem's last observation since shows it gone and
+    nothing at that turn shows it present. The gone check is the first of the trailing run of
     gone observations (``gone_run_turns``), which any symptom reading ends;
     the shape does not hold when that run is empty. The report is the latest
     at or before that check, else the latest at or before the last
@@ -271,7 +302,7 @@ def changed_then_gone(
     reported = record.reported_change_turns
     if (
         reason != ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE
-        or record.cause.identification_leg is not None
+        or cause_claim(record.cause.identification_leg) is CauseClaim.IDENTIFIED
         or not reported
         or problem is None
         # "Checked gone" presumes a problem the record established.
@@ -334,11 +365,12 @@ def closed_line(
     ``action_id``; a carried-out fix is one whose kind is not an
     interception (an unkinded attempt reads as a remediation). A
     ``closed_insufficient_evidence`` close with an identification leg and no
-    SUCCEEDED window says the cause was identified and what was carried out;
-    ``solution_deferred`` says whether its fix was carried out, or only its
-    first sentence when a carried-out fix's window FAILED: the record holds
-    accepted attempts alone, so it cannot tell a failed fix from the deferred
-    one. Every other shape is the reason's line (``_CLOSED_REPLIES``).
+    SUCCEEDED window says the cause was identified, or on a likelihood that a
+    likely one was not established (``cause_claim``, #3668), and what was
+    carried out; ``solution_deferred`` says whether its fix was carried out,
+    or only its first sentence when a carried-out fix's window FAILED: the
+    record holds accepted attempts alone, so it cannot tell a failed fix from
+    the deferred one. Every other shape is the reason's line (``_CLOSED_REPLIES``).
 
     ``reported``: the turns of changes the user reported carrying out that
     registered as no fix (``ProposedAction.reported_done_in_turn``, INV-49).
@@ -353,33 +385,41 @@ def closed_line(
         return f"Case closed — not resolved. {changed_then_gone_text(gone)}"
     accepted = [a for a in attempts if a.action_id is not None]
     fixes = [a for a in accepted if a.kind != "interception"]
+    likely = cause_claim(leg) is CauseClaim.LIKELY
+    cause = "the likely cause" if likely else "the identified cause"
     if reason == ClosureReason.SOLUTION_DEFERRED:
+        # Derived on an identified cause alone (#3668): a likely one is on a
+        # record written before.
+        line = _DEFERRED_ON_LIKELY if likely else _CLOSED_REPLIES[reason]
         if any(
             f.window is not None and f.window.state == FixWindowState.FAILED
             for f in fixes
         ):
-            return _CLOSED_REPLIES[reason]
+            return line
         done = (
             f"It was carried out{_turn_clause(fixes)}."
             if fixes
             else _reported_or(
-                reported, "It was not recorded as carried out in the case."
+                reported, "It was not recorded as carried out in the case.", cause
             )
         )
-        return f"{_CLOSED_REPLIES[reason]} {done}"
-    if identified_unconfirmed(reason, leg, attempts):
+        return f"{line} {done}"
+    claim = _unconfirmed_claim(reason, leg, attempts)
+    if claim is not CauseClaim.NONE:
         if not accepted:
             done = _reported_or(
-                reported, "No fix was recorded as carried out in the case."
+                reported, "No fix was recorded as carried out in the case.", cause
             )
         elif not fixes:
             done = f"Only a workaround was carried out{_turn_clause(accepted)}."
         else:
             done = f"A fix was carried out{_turn_clause(fixes)}; it was not confirmed."
-        return (
-            "Case closed — a root cause was identified; no fix of it was "
-            f"confirmed. {done}"
+        found = (
+            "a root cause was identified"
+            if claim is CauseClaim.IDENTIFIED
+            else "a likely cause is on record but was not established"
         )
+        return f"Case closed — {found}; no fix of it was confirmed. {done}"
     return _CLOSED_REPLIES[reason]
 
 

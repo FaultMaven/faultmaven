@@ -236,6 +236,6 @@ async def test_the_block_lists_the_newest_and_counts_the_rest():
 
 
 def test_the_withdrawn_refusal_no_longer_says_the_name_never_registers():
-    line = _licence_refused_line({"variant": "withdrawn"}, "act_x")
+    line = _licence_refused_line({"variant": "withdrawn"}, "act_x", None)
     assert "does not register by its ACTION_ID" not in line
     assert "re-propose it, with its description unchanged" in line

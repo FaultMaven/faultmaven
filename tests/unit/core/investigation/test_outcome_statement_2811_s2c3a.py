@@ -866,10 +866,13 @@ _PROBLEM = "- **The problem** — the reported problem, re-checked: the re-check
 
 
 def test_a_deferred_resolve_naming_only_the_problem_leaves_the_cause_to_state():
-    stated = offer_stated(OfferCode.DEFERRED_RESOLVE, {"record_lines": _PROBLEM})
+    chain = {"identification_leg": "chain"}
+    stated = offer_stated(
+        OfferCode.DEFERRED_RESOLVE, {**chain, "record_lines": _PROBLEM}
+    )
     changes = [Change(OutcomeChange.CAUSE_IDENTIFIED)]
     assert outcome_statement(changes, stated) == HEAD + "a root cause is identified."
-    named = offer_stated(OfferCode.DEFERRED_RESOLVE, {"record_lines": _CAUSE})
+    named = offer_stated(OfferCode.DEFERRED_RESOLVE, {**chain, "record_lines": _CAUSE})
     assert outcome_statement(changes, named) is None
 
 
@@ -896,10 +899,29 @@ def test_what_each_offer_prose_states():
             {"identification_leg": None, "record_lines": "- x"},
             set(),
         ),
-        (OfferCode.DEFERRED_RESOLVE, {"record_lines": _CAUSE + _PROBLEM}, {(I, None)}),
-        (OfferCode.DEFERRED_RESOLVE, {"record_lines": _PROBLEM}, set()),
-        (OfferCode.DEFERRED_RESOLVE, {"record_lines": _NO_ROOT + _PROBLEM}, set()),
-        (OfferCode.DEFERRED_RESOLVE, {"record_lines": ""}, set()),
+        # A likely cause is named there, as not established: never stated as
+        # identified, so the line under the reply still says it when it is
+        # (#3668).
+        (
+            OfferCode.BACKSTOP_RESOLVE,
+            {"identification_leg": "working_conclusion", "record_lines": _CAUSE},
+            set(),
+        ),
+        *(
+            (
+                OfferCode.DEFERRED_RESOLVE,
+                {"identification_leg": leg, "record_lines": lines},
+                stated,
+            )
+            for leg, lines, stated in (
+                ("chain", _CAUSE + _PROBLEM, {(I, None)}),
+                ("rcc", _CAUSE + _PROBLEM, {(I, None)}),
+                ("working_conclusion", _CAUSE + _PROBLEM, set()),
+                ("chain", _PROBLEM, set()),
+                (None, _NO_ROOT + _PROBLEM, set()),
+                (None, "", set()),
+            )
+        ),
         (
             OfferCode.RESOLUTION_NEEDS_INFO,
             _readiness(gaps, ["root cause"], fallen),
@@ -973,11 +995,18 @@ def test_the_confirmation_states_what_its_lines_name():
         (OutcomeChange.FIX_SUCCEEDED, 6),
     }
     # No leg: the root line is "no root cause on record".
-    no_leg = {**params, "root": NO_ROOT_ON_RECORD}
-    assert offer_stated(OfferCode.REQUEST_READY, no_leg, record.attempts) == {
-        (X, fix.action_id),
-        (OutcomeChange.FIX_SUCCEEDED, 6),
+    no_leg = {**params, "root": NO_ROOT_ON_RECORD, "identification_leg": None}
+    # A likelihood: the root line names it as not established (#3668).
+    likely = {
+        **params,
+        "root": "x (likely, not established)",
+        "identification_leg": "working_conclusion",
     }
+    for unstated in (no_leg, likely):
+        assert offer_stated(OfferCode.REQUEST_READY, unstated, record.attempts) == {
+            (X, fix.action_id),
+            (OutcomeChange.FIX_SUCCEEDED, 6),
+        }
     # No description: the latest solution is named, not the attempt.
     bare = confirmation_params(record, _CONTENT, lambda _id: None)
     assert bare["solution"] == "the latest solution"

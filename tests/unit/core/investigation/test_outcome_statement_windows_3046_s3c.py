@@ -359,7 +359,7 @@ def _seen_gone_twice():
     [
         (OfferCode.BACKSTOP_RESOLVE, {"identification_leg": "chain"}),
         (OfferCode.BACKSTOP_RESOLVE, {"identification_leg": None}),
-        (OfferCode.DEFERRED_RESOLVE, {}),
+        (OfferCode.DEFERRED_RESOLVE, {"identification_leg": "chain"}),
     ],
     ids=["backstop", "backstop-no-leg", "deferred"],
 )

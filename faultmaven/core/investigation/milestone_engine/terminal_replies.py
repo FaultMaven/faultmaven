@@ -2,6 +2,7 @@ import logging
 from typing import Optional
 
 from faultmaven.core.investigation.cause_assurance import runbook_conversion_ready
+from faultmaven.core.investigation.cause_identification import likely_cause_text
 from faultmaven.core.investigation.lifecycle_metrics import (
     case_outcome_write_failures_total,
 )
@@ -42,6 +43,7 @@ def resolution_content(case) -> ResolutionContent:
             for s in case.solutions or ()
         ),
         conclusion=getattr(case.root_cause_conclusion, "root_cause", None),
+        likely=likely_cause_text(case),
     )
 
 

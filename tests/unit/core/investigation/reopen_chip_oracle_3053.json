@@ -155,7 +155,7 @@
     "suggested_follow_ups": []
   },
   "refused:fix_off_cause": {
-    "agent_response": "This case can't be marked resolved right now: the confirmation that earned the resolution no longer stands.\n\nThe last fix (turn 6) did not act on the root cause now identified, so no check after it can show that cause gone. To mark this **resolved** I need a **fix of the root cause** — tell me what you changed (or plan to change) there, and once it's applied, submit the output of checks showing the cause gone and the original problem gone with it, as data (pasted or attached, not typed into your message).\n\nIf the problem is only quiet for now, or the root's fix is **deferred**, you can **close** the case instead — that keeps the investigation on record without claiming the cause was fixed.",
+    "agent_response": "This case can't be marked resolved right now: the confirmation that earned the resolution no longer stands.\n\nThe last fix (turn 6) did not act on the cause now on record, so no check after it can show that cause gone. To mark this **resolved** I need a **fix of the root cause** — tell me what you changed (or plan to change) there, and once it's applied, submit the output of checks showing the cause gone and the original problem gone with it, as data (pasted or attached, not typed into your message).\n\nIf the problem is only quiet for now, or the root's fix is **deferred**, you can **close** the case instead — that keeps the investigation on record without claiming the cause was fixed.",
     "opened": false,
     "suggested_follow_ups": []
   },
