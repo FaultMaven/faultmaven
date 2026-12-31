@@ -1,0 +1,153 @@
+"""#3651: on the turn the user's own message sets an open offer aside, the
+model is told so.
+
+An open resolve or close offer is accepted by its button or by a reply that is
+the acceptance alone (#1783). A longer message, a question or an upload sets
+the offer aside and goes to the model (#656, #2222), which was told nothing:
+under "I can't get that: … Go ahead." it answered that the "Go ahead" accepted
+the offer, while the case stayed open and nothing was pending.
+
+Every prompt an open case can be sent now carries the line above the message,
+on that turn alone. Real ``process_turn`` turns with a stubbed generator: no
+live LLM.
+"""
+
+import pytest
+
+from faultmaven.core.investigation.offers import (
+    answer_offer,
+    offer_set_aside_by_message,
+)
+from faultmaven.core.investigation.prompts.templates.assembly import (
+    get_prompt_for_case,
+)
+from faultmaven.core.investigation.prompts.templates.blocks import offer_set_aside_line
+from faultmaven.core.investigation.prompts.templates.fallback import (
+    get_fallback_prompt_for_case,
+)
+from faultmaven.modules.case.contracts import AnswerKind, AnswerVia, OfferKind
+from tests.case_builders import inquiry_case, with_open_offer
+from tests.unit.core.investigation.test_declined_resolution_binds_the_model_1895 import (
+    _engine,
+    _turn,
+)
+from tests.unit.core.investigation.test_resolution_backstop_turn import (
+    _confirmed_case,
+)
+
+pytestmark = pytest.mark.unit
+
+_HEAD = "**THE USER'S MESSAGE BELOW DID NOT ACCEPT THE OFFER TO "
+_CLOSE = _HEAD + "CLOSE THIS CASE.**"
+_RESOLVE = _HEAD + "MARK THIS CASE RESOLVED.**"
+#: The reported message's shape: an answer to something else, then a consent
+#: phrase.
+_MIXED = 'I can\'t get that: "ask the owner which route they recommend". Go ahead.'
+
+
+def _offered(kind="close"):
+    case = _confirmed_case()
+    with_open_offer(case, kind=kind)
+    return _engine(), case
+
+
+def _prompt(engine) -> str:
+    return engine.generator.generate_structured_output.call_args.args[0]
+
+
+@pytest.mark.parametrize("kind, line", [("close", _CLOSE), ("resolve", _RESOLVE)])
+@pytest.mark.parametrize(
+    "message", [_MIXED, "How do we know it's fixed?"], ids=["mixed", "question"]
+)
+async def test_the_model_is_told_the_message_did_not_accept(kind, line, message):
+    engine, case = _offered(kind)
+    await _turn(engine, case, message)
+
+    prompt = _prompt(engine)
+    assert prompt.count(line) == 1 and prompt.count(_HEAD) == 1
+    # Beside the message it speaks of, above it.
+    assert prompt.index(line) < prompt.rindex("CURRENT USER MESSAGE:")
+    assert case.offer_record.open is None
+    assert not case.state.is_terminal
+
+
+def test_the_line_says_what_a_reply_must_and_must_not_say():
+    line = offer_set_aside_line(OfferKind.CLOSE)
+    assert "The case is still open" in line
+    assert "do not say that the user accepted or confirmed the offer" in line
+    assert "its button or the phrase alone will accept it" in line
+    # No offer is open under the reply: a bare "go ahead" would answer nothing.
+    assert "until then no reply does" in line
+    assert offer_set_aside_line(None) == ""
+
+
+async def test_an_upload_with_a_consent_shaped_caption_carries_it():
+    engine, case = _offered()
+    upload = case.uploaded_files[0]
+    await _turn(
+        engine,
+        case,
+        "ok here are the logs",
+        attachments=[{"file_id": upload.file_id, "filename": upload.filename}],
+    )
+    assert _CLOSE in _prompt(engine)
+
+
+@pytest.mark.parametrize("mode", ["knowledge_query", "agent_meta"])
+async def test_every_processing_mode_carries_it(mode):
+    engine, case = _offered()
+    await _turn(
+        engine,
+        case,
+        "Can you explain what a readiness probe is? Go ahead.",
+        intent_type="conversation",
+        intent_data={"query_mode": mode},
+    )
+    assert _CLOSE in _prompt(engine)
+
+
+async def test_the_next_turn_does_not_carry_it():
+    engine, case = _offered()
+    await _turn(engine, case, _MIXED)
+    await _turn(engine, case, "What else is in that log file from this morning?")
+    assert _HEAD not in _prompt(engine)
+
+
+async def test_a_decline_carries_its_own_line_not_this_one():
+    engine, case = _offered("resolve")
+    await _turn(engine, case, "no")
+    assert case.offer_record.answers[-1].answer == AnswerKind.DECLINED
+    assert _HEAD not in _prompt(engine)
+
+
+async def test_a_menu_pick_of_another_state_does_not_carry_it():
+    """A menu pick names what it wants; nothing was read from a message."""
+    engine, case = _offered("resolve")
+    offer = case.offer_record.open
+    case.offer_record = answer_offer(
+        case,
+        proposal_id=offer.proposal_id,
+        answer=AnswerKind.WITHDRAWN,
+        via=AnswerVia.MENU,
+    )
+    assert offer_set_aside_by_message(case) is None
+
+
+def _set_aside(case):
+    offer = with_open_offer(case, kind="close")
+    case.offer_record = answer_offer(
+        case,
+        proposal_id=offer.proposal_id,
+        answer=AnswerKind.WITHDRAWN,
+        via=AnswerVia.TYPED,
+    )
+    return case
+
+
+@pytest.mark.parametrize("build", [inquiry_case, _confirmed_case])
+@pytest.mark.parametrize("render", [get_prompt_for_case, get_fallback_prompt_for_case])
+def test_every_open_state_and_the_reduced_prompt_carry_it(build, render):
+    case = build()
+    prompt = render(_set_aside(case), _MIXED)
+    assert prompt.count(_CLOSE) == 1
+    assert prompt.index(_CLOSE) < prompt.rindex("Go ahead.")
