@@ -68,7 +68,6 @@ from tests.integration.modules.knowledge.test_row_checked_retrieval_2397 import 
     REAL_VECTORS,
     SCOPE,
     Q,
-    _CapturingRouter,
     _context,
     _fixed_query_embedding,  # noqa: F401 - autouse: every query embeds to Q
     _registered_kb_qa,
@@ -542,13 +541,12 @@ async def test_search_documents_serves_only_the_rows_generation(mixed):
     assert _markers(" ".join(r["content"] for r in found["results"])) == {"served"}
 
 
-async def test_kb_qa_hands_only_the_rows_generation_to_synthesis(mixed):
-    router = _CapturingRouter()
-    result = await _registered_kb_qa(mixed, router).execute_with_context(
+async def test_kb_qa_hands_the_model_only_the_rows_generation(mixed):
+    result = await _registered_kb_qa(mixed).execute_with_context(
         {"question": QUERY}, _context()
     )
     assert result.success, result.error
-    assert _markers("\n".join([result.data, *router.prompts])) == {"served"}
+    assert _markers("\n".join(result.data.values())) == {"served"}
 
 
 async def test_dedup_matches_on_the_rows_generation_only(mixed):
