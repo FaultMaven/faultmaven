@@ -1,0 +1,21 @@
+[
+ {
+  "fact": "the recommendation Service's selector",
+  "sent_on_turn": 12,
+  "asked_again": "turn 16: every repeat in the 'read' and 'summ' versions asks for the Service again, to see its selector",
+  "texts": [
+   "selector: io.kompose.service: recommendation",
+   "\"selector\":{\"io.kompose.service\":\"recommendation\"}",
+   "selector io.kompose.service=recommendation"
+  ]
+ },
+ {
+  "fact": "the EndpointSlice's readiness condition",
+  "sent_on_turn": 14,
+  "asked_again": "turn 17: the repeats in the 'read' and 'summ' versions ask for the endpoints or the EndpointSlice",
+  "texts": [
+   "conditions: ready: true serving: true",
+   "10.244.195.200 is ready and serving"
+  ]
+ }
+]

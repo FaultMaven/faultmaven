@@ -1,0 +1,14 @@
+{
+ "eneed_786378909d24": ["pod listing", "service listing", "recommendation endpoints"],
+ "eneed_88f804f8eb56": ["recommendation logs"],
+ "eneed_257d2ea237d7": ["frontend logs around a failed request"],
+ "eneed_9321f5011f5e": ["recommendation logs around a failed request"],
+ "eneed_8016038294c2": ["recommendation endpoints"],
+ "eneed_327b579cddce": ["frontend environment settings"],
+ "eneed_cf6ecfaea979": ["recommendation endpoints"],
+ "eneed_518475bee9da": ["recommendation endpoints"],
+ "eneed_942743702d35": ["recommendation endpoints"],
+ "eneed_b33a26277efd": ["recommendation logs"],
+ "eneed_326ea777c0ec": ["recommendation Service definition", "recommendation endpoints", "frontend Deployment definition"],
+ "eneed_333d42004fb1": ["frontend Deployment definition"]
+}
