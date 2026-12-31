@@ -44,6 +44,11 @@ HERE = pathlib.Path(__file__).resolve().parent
 #: The turns that can be rolled back to: after 15, no evidence row, hypothesis,
 #: solution or action was added, and no milestone was completed.
 TURNS = range(16, 28)
+#: A need the record shows open later than the turns it was put to the user on.
+#: On turn 17 the engine dropped an update to an unknown ``eneed_cf6fc6faea979``:
+#: this id miscopied by the model, which reads ids only from the prompt's list of
+#: open needs.
+LISTED_ON_TURN = {"eneed_cf6ecfaea979": 17}
 #: What the case was recorded on. Token counts depend on it.
 PROVIDER, MODEL = "azure", "gpt-6-luna-1"
 FENCE = "5ca1ab1e"
@@ -124,9 +129,11 @@ def case_at(turn: int, record: Optional[dict] = None) -> Moment:
     for holder in (*raw["hypotheses"].values(), *raw["causal_nodes"].values()):
         holder["evidence_links"] = keep(holder["evidence_links"], None, "analyzed_at")
     for need in raw["evidence_needs"]:
-        # Put to the user again from this turn on, so not closed yet. When any
-        # other need was closed was not recorded.
-        if max(need["surfaced_turns"], default=0) >= turn:
+        # An ask is recorded after the turn's closings, and only on an open need,
+        # so the next turn still finds the need open. When it was closed after
+        # that was not recorded.
+        asked = max(need["surfaced_turns"], default=-1)
+        if turn <= max(asked + 1, LISTED_ON_TURN.get(need["need_id"], 0)):
             if need["state"] in ("fulfilled", "superseded"):
                 need.update(state="pending", superseded_reason=None)
         need["surfaced_turns"] = [t for t in need["surfaced_turns"] if t < turn]

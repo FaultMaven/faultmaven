@@ -102,9 +102,11 @@ when
 - a row lacks a field, or states it with a value of the wrong type;
 - the versions did not all use the same shared search results;
 - the replies were not labelled in one shuffled set;
+- the baseline, or a version to set beside it, is missing;
 - a turn lacks a version, a version has more replies on one turn than on another,
   or a reply is there twice;
 - a label is not in the rules;
+- the target outcome was not labelled;
 - no target outcome and margin were given. Write both down before the run. The
   margin is the share of replies that any other outcome may lose, from 0 to
   below 1.
@@ -132,9 +134,11 @@ What was changed in it:
 
 **Not exact on those turns,** because only the final value was kept:
 
-- a need's state and closing reason, when it was not put to the user again: when
-  it was closed was not recorded. One that was, on the replayed turn or later, is
-  held as open. The turns it was put to the user on are exact;
+- a need's state and closing reason, from the second turn after it was last put to
+  the user: a closing that late cannot be dated. Until then the need is held as
+  open, because a turn records an ask after its closings, and only on an open
+  need. The record shows one need open a turn longer (`LISTED_ON_TURN` in
+  `replay.py`). The turns a need was put to the user on are exact;
 - the working conclusion's text;
 - any text edited in place: a title, a summary, a node's or a hypothesis' state;
 - when a row was last updated. A later stamp is set to the turn's own time.
@@ -145,8 +149,9 @@ which depends on the need's state.
 
 The step without tools is built without the search results a tool step before it
 had gathered, which the recorded prompt held. With the room given to them taken
-off the recorded uncut size, the rebuilt prompt is within about 1.1% of it on
-every turn, and so is its evidence of the recorded evidence.
+off the recorded uncut size, the rebuilt prompt is within about 0.8% of it on
+every turn, and its evidence within about 1.1% of the recorded evidence. The rest
+of the prompt falls short by most on turn 18 (337 tokens) and turn 19 (233).
 
 **Not covered**
 

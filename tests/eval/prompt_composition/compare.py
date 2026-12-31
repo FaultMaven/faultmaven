@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from fractions import Fraction
 from typing import Any, Iterable, Mapping, NamedTuple, Optional
 
 #: The README's table defines each. No other label is accepted.
@@ -83,6 +84,8 @@ def sign_p(lower: int, higher: int) -> float:
 
 def _unstated(rows: list[Mapping[str, Any]]) -> list[str]:
     """The fields that some row lacks, or states with a value of another type."""
+    if not all(isinstance(row, Mapping) for row in rows):
+        return list(FIELDS)
     fields = dict(FIELDS)
     if any("asked_for_cause" in row for row in rows):
         fields["asked_for_cause"] = bool
@@ -106,7 +109,7 @@ def _objections(rows: list[Mapping[str, Any]], baseline: str) -> list[str]:
     if len(sets) != 1:
         found.append(f"not labelled in one shuffled set: {sorted(sets)}")
     versions = {row["version"] for row in rows}
-    if baseline not in versions or len(versions) < 2:
+    if type(baseline) is not str or baseline not in versions or len(versions) < 2:
         found.append(f"no version beside the baseline {baseline!r}: {versions}")
     seen = {(row["turn"], row["version"]) for row in rows}
     lacking = {(t, v) for t, _ in seen for v in versions} - seen
@@ -178,11 +181,11 @@ def compare(
     ``NotLikeForLike``. ``target`` is the outcome the change is meant to
     improve; ``margin`` is the share of replies another may lose, from 0 to
     below 1."""
-    rows = list(rows)
+    rows = list(rows) if isinstance(rows, Iterable) else []
     objections = _objections(rows, baseline)
-    if target not in OUTCOMES or margin is None:
+    if type(target) is not str or target not in OUTCOMES or margin is None:
         objections.append("no target and margin were written down first")
-    elif any(OUTCOMES[target].hit(row) is None for row in rows):
+    elif not _unstated(rows) and any(OUTCOMES[target].hit(r) is None for r in rows):
         objections.append(f"the target was not labelled: {target}")
     # Not a number fails the range too.
     if margin is not None and (type(margin) not in (int, float) or not 0 <= margin < 1):
@@ -191,15 +194,16 @@ def compare(
         raise NotLikeForLike("; ".join(objections))
     counted = tally(rows, baseline)
 
-    def change(name: str, p: Paired) -> float:
-        rise = p.count / p.replies - p.base_count / p.base_replies
-        return rise * OUTCOMES[name].better
+    def loss(name: str, p: Paired) -> float:
+        # Exact until the end, so that a loss equal to the margin is not more.
+        rise = Fraction(p.count, p.replies) - Fraction(p.base_count, p.base_replies)
+        return float(-rise * OUTCOMES[name].better)
 
     worse = {
         version: [
             name
             for name, p in outcomes.items()
-            if name != target and p is not None and change(name, p) < -margin
+            if name != target and p is not None and loss(name, p) > margin
         ]
         for version, outcomes in counted.versions.items()
     }

@@ -3,8 +3,8 @@ README says, and refuses what it cannot measure.
 
 The scores are pinned on small built cases, whose state is exact: a sound input,
 and one damaged in one respect only. The recorded case is pinned against what
-its own turns recorded. But for one open need that the prompt lists, no test here
-pins what today's prompt scores on it: that is what later stages change.
+its own turns recorded. But for two open needs that the prompt lists, no test
+here pins what today's prompt scores on it: that is what later stages change.
 """
 
 from __future__ import annotations
@@ -376,22 +376,38 @@ def test_only_a_file_with_something_to_read_changes_the_mode(text, state, mode):
     assert replay.mode_of(moment._replace(message="Here is the output.")) == mode
 
 
-@ALL_TURNS
-def test_a_need_asked_for_again_later_is_still_open(turn, record):
-    last_asked = {
-        n["need_id"]: max(n["surfaced_turns"]) for n in record["evidence_needs"]
-    }
+def test_a_need_is_open_until_the_last_turn_the_record_shows_it_open(record):
     final = {n["need_id"]: n["state"] for n in record["evidence_needs"]}
-    moment = replay.case_at(turn, record)
-    for need in moment.case.evidence_needs:
-        asked_again = last_asked[need.need_id] >= turn
-        assert need.state.value == ("pending" if asked_again else final[need.need_id])
-        assert need.is_outstanding == (need.superseded_reason is None)
+    open_on = {need_id: [] for need_id in final}
+    for turn in TURNS:
+        for need in replay.case_at(turn, record).case.evidence_needs:
+            assert need.is_outstanding == (need.superseded_reason is None)
+            if need.is_outstanding:
+                open_on[need.need_id].append(turn)
+            else:
+                assert need.state.value == final[need.need_id]
+    assert {need_id: turns for need_id, turns in open_on.items() if turns} == {
+        "eneed_327b579cddce": [16, 17],  # asked for on turns 12 and 16
+        "eneed_cf6ecfaea979": [16, 17],  # on 13 and 15; still listed on 17
+        "eneed_518475bee9da": [18, 19],  # on 17 and 18
+        "eneed_942743702d35": [20, 21, 22],  # on 19 and 21
+        "eneed_b33a26277efd": [21, 22, 23],  # on 20 and 22
+        "eneed_326ea777c0ec": [25, 26, 27],  # on 24 and 25; never closed
+        "eneed_333d42004fb1": [27],  # on 26 and 27; never closed
+    }
 
 
-def test_the_prompt_lists_a_need_that_was_still_open(record):
-    prompt = replay.prompt_for(replay.case_at(20, record))
-    assert "- [eneed_942743702d35] This output will show whether" in prompt
+@pytest.mark.parametrize(
+    "turn, entry",
+    [
+        (17, "- [eneed_cf6ecfaea979] This read-only check can show whether"),
+        (20, "- [eneed_942743702d35] This output will show whether"),
+    ],
+)
+def test_the_prompt_lists_a_need_that_was_still_open(turn, entry, record):
+    prompt = replay.prompt_for(replay.case_at(turn, record))
+    listed = re.search(r"^<evidence_needs>$.*?^</evidence_needs>$", prompt, re.S | re.M)
+    assert entry in listed.group()
 
 
 def test_two_builds_of_a_step_are_the_same_bytes(record):
@@ -569,6 +585,33 @@ def test_replies_that_are_uneven_or_counted_twice_stop_the_comparison():
 def test_a_margin_that_is_not_a_share_is_refused(margin):
     with pytest.raises(compare.NotLikeForLike, match="margin is not a share"):
         compare.compare(_replies("C"), target="repeats", margin=margin)
+
+
+@pytest.mark.parametrize(
+    "margin, worse", [(0.099, ["moved to logs"]), (0.1, []), (0.101, [])]
+)
+def test_only_a_loss_of_more_than_the_margin_is_worse(margin, worse):
+    rows = [
+        _reply(version, 1, label, repeat=n)
+        for version, labels in (("base", "LLL" + "R" * 7), ("new", "LLLL" + "R" * 6))
+        for n, label in enumerate(labels)
+    ]
+    result = compare.compare(rows, target="repeats", margin=margin)
+    assert result.worse == {"new": worse}
+
+
+@pytest.mark.parametrize("bad", [None, 3, ["R", "P"], {}, float("nan")], ids=repr)
+def test_whatever_it_is_given_the_comparison_only_refuses(bad):
+    sound = {"rows": _replies("C"), "baseline": "base", **GATE}
+    given = [{**sound, name: bad} for name in sound]
+    given.append({**sound, "rows": [bad, *_replies("C")]})
+    for field in (*compare.FIELDS, "asked_for_cause"):
+        if (field, bad) not in (("turn", 3), ("repeat", 3)):
+            changed = {**_replies("C")[0], field: bad}
+            given.append({**sound, "rows": [changed, *_replies("C")[1:]]})
+    for arguments in given:
+        with pytest.raises(compare.NotLikeForLike):
+            compare.compare(arguments.pop("rows"), **arguments)
 
 
 def test_no_number_without_a_labelled_target_and_a_margin():
