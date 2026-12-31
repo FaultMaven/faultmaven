@@ -956,7 +956,7 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
     # "call search_file" where this turn gives it, else the user is the source.
     read_raw = "call `search_file`" if sf else "ask the user for the raw lines"
     if carried:
-        read_raw = "look in <tool_results>, then " + read_raw
+        read_raw = "take them from <tool_results> if they are there, else " + read_raw
     searchers = present(given, *EVIDENCE_SEARCH_TOOLS)
 
     block = _GROUNDING_SOURCES
@@ -1091,10 +1091,9 @@ def knowledge_query_instructions(given: GivenTools, carried: bool = False) -> st
     ``evidence_grounding_block``."""
     if carried:
         return _KNOWLEDGE_QUERY_HEAD + (
-            "This turn's searches have run; what they returned is in <tool_results>. If a\n"
-            "result there, or a runbook in <knowledge_context> below, is relevant, ground your\n"
-            "answer in it and cite the source. Otherwise answer from your built-in knowledge\n"
-            "without mentioning the search. (A KNOWLEDGE BASE LOOKUP section, when present,\n"
+            "If a result in <tool_results>, or a runbook in <knowledge_context> below, is\n"
+            "relevant, ground your answer in it and cite the source. Otherwise answer from your\n"
+            "built-in knowledge without mentioning a search. (A KNOWLEDGE BASE LOOKUP section, when present,\n"
             "overrides this: the user asked about the knowledge base itself.)\n"
             "The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply.\n"
             "Connect to the case context when relevant — but this is optional."

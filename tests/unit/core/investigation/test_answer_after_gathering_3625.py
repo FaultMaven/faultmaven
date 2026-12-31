@@ -382,7 +382,7 @@ async def test_the_answer_is_told_a_reclassification_failed():
     await _run(provider, failed, tool="reclassify_evidence")
 
     assert (
-        "The file was not reclassified: The file has no stored copy."
+        "The file was not reclassified: the attempt failed."
         in provider.answers[0]["prompt"]
     )
 
@@ -391,17 +391,18 @@ async def test_the_answer_is_told_a_search_failed():
     """It cannot search again: untold, it reads a search that failed as one
     never made, or as one that found nothing."""
     provider = _Provider(_response(SEARCH), _response(FINISH), _answer())
-    failed = ToolResult(success=False, data=None, error="Timed out after 20 s.")
+    failed = ToolResult(
+        success=False,
+        data=None,
+        error="Regex search is unavailable; retry search_file with a keyword.",
+    )
 
     await _run(provider, failed)
 
     prompt = provider.answers[0]["prompt"]
-    assert (
-        "A file search failed, so it shows nothing either way: Timed out after 20 s."
-        in prompt
-    )
-    # No tool is named: this prompt gives none (#1939).
-    assert "search_file" not in prompt
+    assert "A file search failed, so it shows nothing either way." in prompt
+    # The error tells the loop what to call next; this prompt gives no tool (#1939).
+    assert "search_file" not in prompt and "keyword" not in prompt
 
 
 async def test_the_answer_is_told_the_index_held_nothing():
@@ -456,7 +457,7 @@ async def test_a_reclassification_is_the_last_result_a_cut_reaches():
 
     (gathered,) = handed
     assert '"data_type": "logs"' in gathered[-2]
-    assert gathered[-1] == "The file was not reclassified: Already a log."
+    assert gathered[-1] == "The file was not reclassified: the attempt failed."
 
 
 @pytest.mark.parametrize("dedicated", [True, False])
@@ -565,8 +566,12 @@ def test_an_investigating_answer_asks_only_after_the_results(monkeypatch, stage,
         "advance only on data in <evidence_collected> or data",
         "advances only on data in <evidence_collected> or data",
         "Answer from your built-in knowledge, and from any runbook",
+        # Looking is not a step before asking: what is found is not asked for.
+        "<tool_results>, then ask",
     ):
         assert sends_to_user not in prompt
+    if mode == "directed_analysis":
+        assert "take them from <tool_results> if they are there, else ask" in prompt
 
 
 def test_an_inquiry_answer_reads_the_results():

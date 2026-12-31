@@ -201,8 +201,9 @@ _GATHERED_TOOLS = _FALLBACK_CARRIED_TOOLS | {"kb_qa"}
 
 #: What a gathering step tells its answer about a call that found nothing to
 #: report (#3625). The answer cannot search again, so it must not read a search
-#: that failed as one that found nothing, nor as one never tried. The tool is
-#: not named: the answer's prompt gives none (#1939).
+#: that failed as one that found nothing, nor as one never tried. Neither the
+#: tool nor its error is quoted: the prompt gives no tool (#1939), and an error
+#: tells the loop what to call next.
 _FAILED_CALL_LEADS: Mapping[str, str] = MappingProxyType(
     {
         "search_file": "A file search",
@@ -278,12 +279,12 @@ class StarveState:
 
 class ToolFinding(NamedTuple):
     """One tool result kept for a later call: the tool, its data, its call,
-    and its error when it failed."""
+    and whether it failed."""
 
     tool: str
     data: Any
     call_id: str = ""
-    error: Optional[str] = None
+    failed: bool = False
 
 
 @dataclass
@@ -1603,7 +1604,7 @@ class StructuredOutputGenerator:
                                     func_name,
                                     None,
                                     tc.id,
-                                    str(tool_result.error or "Unknown error"),
+                                    failed=True,
                                 )
                             )
 
@@ -2079,17 +2080,17 @@ class StructuredOutputGenerator:
                     if not attempts:
                         continue
                     data = _EMPTY_EVIDENCE_SEARCH
-                if finding.error is None:
+                if not finding.failed:
                     text = self._format_tool_result(
                         SimpleNamespace(success=True, data=data, error=None),
                         tool_name=tool_name,
                     )
                 elif tool_name == "reclassify_evidence":
-                    text = f"The file was not reclassified: {finding.error}"
+                    text = "The file was not reclassified: the attempt failed."
                 else:
                     text = (
                         f"{_FAILED_CALL_LEADS[tool_name]} failed, so it shows "
-                        f"nothing either way: {finding.error}"
+                        "nothing either way."
                     )
                 redacted, _ = await self._redact_tool_result(text, redaction_ctx)
                 text = str.__str__(redacted)

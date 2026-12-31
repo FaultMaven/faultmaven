@@ -55,10 +55,10 @@ def inquiry_reading_uploaded_files(given: GivenTools, carried: bool = False) -> 
     if carried:
         return (
             "This is the orientation response — use <file_extract> for this.\n\n"
-            "SEARCHING UPLOADED FILES — this turn's searches have run. Answer from "
-            "<tool_results> and <file_extract>: a count or a specific line comes "
-            "from <tool_results>. Say when one that is in neither would need the "
-            "raw file."
+            "SEARCHING UPLOADED FILES — no more searches can run on this turn. "
+            "Answer from <tool_results> and <file_extract>: a count or a specific "
+            "line comes from <tool_results>. Say when one that is in neither would "
+            "need the raw file."
         )
     if not has(given, "search_file"):
         return (

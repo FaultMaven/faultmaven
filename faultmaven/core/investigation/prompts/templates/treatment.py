@@ -35,8 +35,8 @@ def _specific_patterns(given: GivenTools, carried: bool = False) -> str:
         )
     if carried:
         return (
-            "If you need specific patterns (e.g., error rate after the fix), look in "
-            "<tool_results>, then ask the user with specifics."
+            "If you need specific patterns (e.g., error rate after the fix), take them "
+            "from <tool_results> if they are there, else ask the user with specifics."
         )
     return (
         "If you need specific patterns (e.g., error rate after the fix), ask the "

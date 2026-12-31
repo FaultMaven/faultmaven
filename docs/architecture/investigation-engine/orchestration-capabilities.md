@@ -192,8 +192,8 @@ fails after its tools ran (a send the provider refuses, or a forced schema call
 it will not make), `ToolCallingUnsupportedError.gathered` carries, in call
 order, each successful result of a finding tool (`search_file`,
 `deep_analysis`, `case_evidence_search`, `web_search` and the entity tools),
-and what a `reclassify_evidence` call did or why it failed, because it changed
-the turn's case (#3625). Each is formatted as the loop formats it but without the loop's advisories or the
+and what a `reclassify_evidence` call did, or that it failed, because it can
+change the turn's case (#3625). Each is formatted as the loop formats it but without the loop's advisories or the
 tool's advisory fields (`list_top_entities`' `note`, `search_file`'s
 `truncation_note`), then redacted, then cut to
 its per-result cap, so no cut splits a secret. Not carried: an empty

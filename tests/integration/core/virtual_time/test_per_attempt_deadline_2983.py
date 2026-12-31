@@ -236,6 +236,24 @@ class TestTheTurnBudget:
         assert elapsed == pytest.approx(after)
         assert router.circuit_breaker.failure_count == counted
 
+    @pytest.mark.parametrize("primary_fails", ["503", "own-timeout"])
+    async def test_a_held_back_cut_does_not_hide_a_real_failure(
+        self, monkeypatch, primary_fails
+    ):
+        """The last failure is the one raised; the primary's own is still the
+        service's, so the walk counts."""
+        script = {"single": [answers_503]} if primary_fails == "503" else {}
+        primary, fallback = adapter("gemini", **script), adapter("fireworks")
+        router = rig(monkeypatch, [primary, fallback], {})
+
+        with bind_turn_deadline(74.5 if primary_fails == "own-timeout" else 44.5):
+            with hold_back_turn_budget(20.0):
+                _, error, _ = await timed(route_model_call(router, prompt=vetted("p")))
+
+        assert isinstance(error, LLMAttemptTimeout) and error.provider == "fireworks"
+        assert error.timeout < BASE  # the fallback was cut by the hold
+        assert router.circuit_breaker.failure_count == 1
+
     @pytest.mark.parametrize("left", [4.0, 3.0], ids=["under-4.5s", "under-3.75s"])
     @pytest.mark.parametrize("path", ["router", "walk"])
     async def test_a_spent_turn_calls_no_provider_and_records_nothing(

@@ -328,7 +328,7 @@ async def test_a_reclassification_is_carried_whichever_way_it_went(worked):
     assert text == (
         '{"evidence_id": "ev-1", "data_type": "logs"}'
         if worked
-        else "The file was not reclassified: no stored copy"
+        else "The file was not reclassified: the attempt failed."
     )
 
 
