@@ -24,14 +24,15 @@ DELETE is never refused. The transaction that trims passes, because it sets
 **The order of the insert's two statements** is what makes it hold on PostgreSQL.
 The function takes the case's row ``FOR KEY SHARE`` first, the lock the foreign
 key's check takes later anyway, so it waits for a transaction that trims. Only
-then, in a statement of its own, which sees what committed meanwhile, does it ask
-whether the case is trimmed. In one statement, or without the lock, the insert
-would ask first and wait later. The transaction that trims must lock the row ``FOR
-UPDATE`` and then update it, neither inside a savepoint, not even one that is
-rolled back. A plain UPDATE does not make the insert wait. With both, an insert at
-``REPEATABLE READ`` or above fails (40001) instead of asking an old snapshot; after
-such a savepoint it can be taken. An UPDATE of ``cases`` has the row's lock before
-its trigger runs. On SQLite one transaction writes at a time.
+then, in a statement of its own, which at ``READ COMMITTED`` sees what committed
+meanwhile, does it ask whether the case is trimmed. In one statement, or without
+the lock, the insert would ask first and wait later. An UPDATE of ``cases`` has the
+row's lock before its trigger runs. On SQLite one transaction writes at a time.
+
+**The transaction that trims** uses no savepoint at all. Its ``SELECT ... FOR
+UPDATE`` of the case's row is its first statement that touches that row or inserts
+a row that names the case. Then it updates the row. Otherwise PostgreSQL can take
+an insert at ``REPEATABLE READ`` or above whose transaction began before the trim.
 
 **Refusal.** As revision 027's, under the name ``case_trimmed``. The functions run
 as the writing role, by 027's settings. A role that inserts such a row needs
