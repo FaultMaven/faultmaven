@@ -28,7 +28,8 @@ archived without its notice.
 Once marked, the case leaves the lists and search. It accepts no turn, upload, edit, new share,
 hand-off or conversion: these answer 409 with the error code `CASE_ARCHIVED`. Its link still works.
 Whoever may read the case may read the record, checked at every read. Unsharing, deleting, an
-account's deletion, and an operator's reassignment keep working.
+account's deletion, and an operator's reassignment keep working. The operator's command that
+backfills the case outcome passes over a marked case.
 
 From the mark on, `GET /cases/{id}` keeps its shape, returns its content fields empty and adds
 `archive`; the record is read through its own endpoints.
@@ -47,9 +48,24 @@ out inside each JSON column. An upload that is already missing is named as missi
 
 - **Content only.** The archive leaves out who owns, drives or can read the case, bookkeeping
   columns, the organization, and every account id except the authors of messages, inside JSON
-  columns too. One list in the code says what is left out, and a test classifies every column of
-  every table of a case. So nothing that stays allowed after the mark changes the content, and an
-  erased account leaves no other trace here.
+  columns too. One list in the code (`modules/case/infrastructure/archiving/content_list.py`) says
+  what is left out. Tests classify every column of every table of a case, and the keys inside its
+  JSON: the fields of each model, and the keys the code writes when a test runs it. So nothing
+  that stays allowed after the mark changes the content. A key written only on a path the test does
+  not run is not seen. No archive is written while a value or a key inside its JSON is an account id
+  known to the case.
+- **What nothing catches.** A name or an email address in a text, or in JSON whose keys are free,
+  stays in the archive. So does an account id that is in none of the places the list names, or that
+  stands inside a longer text.
+- **Read in one snapshot.** All of the content is read in one open transaction that sees one state of
+  the database, `REPEATABLE READ` on PostgreSQL. The builder refuses to read in any other. On
+  PostgreSQL it also fails, and the attempt is made again later, when a table it reads is not the
+  file the snapshot knows. A table that was truncated, rewritten or made again after the snapshot
+  can look empty in it. `VACUUM FULL` and `CLUSTER` hide no rows, but the builder cannot tell them
+  apart. A partitioned table has no file and is always refused.
+- **All of the case.** Every row is found by the case's key alone. A row that names another
+  enterprise makes the attempt fail. Row-level security hides such a row before the builder can see
+  it: a session bound to an enterprise leaves it out without an error.
 - **Never overwritten.** Each attempt writes under a new archive id. The database has one row per
   finished archive, with its manifest's hash, and the newest counts. An archive with no row is
   removed, unless the case is trimmed.
@@ -58,6 +74,22 @@ out inside each JSON column. An upload that is already missing is named as missi
   or does not match. A lost upload is not repaired this way: see the trim.
 
 Archiving never creates a runbook, and it leaves drafts and published runbooks alone.
+
+### The form of the content
+
+The same rows, read with the same list, always give the same bytes. The list is the manifest's own
+when an old archive is compared, so a table or column added later changes nothing. The form is
+`{"format":1,"tables":{…}}` in UTF-8 without white space, where each table is an array of its rows:
+
+- **Order.** Object keys, tables and columns are sorted by code point; rows by the primary key, text
+  by code point and numbers by value.
+- **Rows.** Every listed column is present, and SQL `NULL` is `null`.
+- **Numbers** have one spelling everywhere, inside JSON too: no exponent, no trailing zeros, no
+  negative zero, so `1.0` is `1`.
+- **Times** are UTC with microseconds: `2026-01-02T03:04:05.600000Z`. A stored time without a zone
+  is UTC.
+- **Text** is not changed. Only `"`, `\` and the control characters below U+0020 are escaped.
+- **No form.** NaN, infinity and text that UTF-8 cannot encode stop the archive from being written.
 
 ## The trim
 
@@ -79,8 +111,9 @@ backup can be restored.
 **If the content differs,** the transaction changes nothing. The job writes a new archive from the
 live case and the 60 days start again. Any such case raises an alert. The replaced archive and its
 row stay, and go only with the case or an undo, so that a damaged live case can still be compared
-with it and repaired. A new column does not count as a difference. A listed column that no longer
-exists does, and so does a migration that rewrites content.
+with it and repaired. A new column that is not listed does not count as a difference. A listed table
+that does not exist does, and so do a listed column that the snapshot does not show and a migration
+that rewrites content.
 
 **What stays:** the case's row with its title, state, how it ended, creator, driver and enterprise,
 and a fixed text as its description; the case's shares, so that links still lead to the record; the
