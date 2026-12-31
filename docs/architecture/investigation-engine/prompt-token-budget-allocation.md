@@ -169,7 +169,7 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │        pass B: distribute the remainder by priority, each up to its cap
 │        → underused/absent-section budget flows down to the next priority
 │
-├─ 4. COMPACT each section to its allotment (select level cheaply, render once, §5.2):
+├─ 4. COMPACT each section to its allotment (§5.2):
 │        history:  verbatim → graduated → state-summary → oldest-first elision
 │        journal:  the narrative entries, within what the standing facts leave of the
 │                  cap: whole entries in keep order (decision/finding/ruled_out, then
@@ -179,15 +179,20 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │                  what they leave of its allotment (evidence-context-assembly.md §2.1)
 │        KB: rank, keep what fits, drop lowest with a marker
 │
-├─ 5. ASSEMBLE once; MEASURE the real assembled total in tokens (§8).
+├─ 5. ASSEMBLE; MEASURE the real assembled total in tokens (§8). As built, steps
+│      1–4 run first with the template left out of the reserve, because its size
+│      is known only once rendered; when that total passes the target they run
+│      again with the template and the margin taken out.
 │
 └─ 6. BACKSTOP (§7): if total > model HARD limit → trim lowest-priority → if still
          over → minimal FALLBACK_* prompt. (Starvation case handled at step 2.)
 ```
 
 The **reserve** is non-negotiable; everything else competes for `section_budget`
-by priority. Underuse and absent sections are reclaimed automatically by the
-greedy second pass — no section's share is stranded.
+by priority. What a small or absent section does not use flows down to the next
+one in the greedy second pass. Room can still go unused: the evidence cap leaves
+it on purpose (§5.1), and the conversation renders one of a few sizes, not the
+exact allotment (§5.2).
 
 ---
 
@@ -219,7 +224,7 @@ remainder in pass B before entity highlights get anything. The caps:
 | Section | Cap |
 |---|---|
 | Evidence | `EVIDENCE_CONTEXT_BUDGET_FRACTION` (× `section_budget`) + `EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM` per item |
-| Older conversation | history-turn limits (`HISTORY_*`) |
+| Older conversation | `PROMPT_CONVERSATION_HISTORY_MAX_TOKENS` (8,000), over a render that the history-turn limits (`HISTORY_*`) already bound |
 | KB results | `KB_MAX_SOLUTION_CHARS` × top-N |
 | Journal | strict ~1.5K-token cap, shared with the reserved standing facts: the narrative journal has what they leave, cut by whole entries in keep order, or to a newest-end fragment (§5.2) — the cap can bind on long or identifier-dense journals |
 | Entity highlights | already bounded (per-type limit) |
@@ -270,16 +275,18 @@ budget redistributes automatically):
 
 ### 5.2 Compaction selects cheaply, renders once
 
-For each section, do **not** render every fidelity level and then measure (it
-multiplies per-turn cost). Instead: use a cheap analytic size estimate
-(char→token) to **choose** the highest fidelity level that fits the allotment,
-**render that level once**, and rely on the single final token-count of the
-assembled prompt (§4 step 5) for the authoritative check.
+The aim: do **not** render every fidelity level and then measure (it multiplies
+per-turn cost). Instead, use a cheap analytic size estimate (char→token) to
+**choose** the highest fidelity level that fits the allotment, **render that
+level once**, and rely on the token-count of the assembled prompt (§4 step 5) for
+the authoritative check. As built, the choice is made from the budget's own count
+(§8) of rendered text, and the conversation and this turn's uploads are rendered
+in each of their forms.
 
 Per-section policies:
 
 - **Conversation history** — the *older* turns beyond the reserved last exchange
-  (§4); levels chosen by estimate, highest-fidelity-that-fits: older turns
+  (§4); highest-fidelity-that-fits: older turns
   summarized → compact state-summary → state-summary with oldest turns elided.
   Turn count may survive only as a cheap pre-filter hint, never as the authority.
   In the graduated history's RECENT TURNS, older assistant replies keep their
@@ -424,12 +431,12 @@ exceeding the hard limit).
   would quote (judged on the cut itself), and logs `prompt_message_gave_way`. The fallback
   would drop the case's evidence, conversation and KB and cut the message to
   500 characters anyway.
-- **Template skeleton** is measured each turn, not cached: format the active
-  template with empty section placeholders and token-count it. Caching by
+- **Template skeleton** is measured each turn, not cached: it is the first
+  build's rendered total less the token count of its sections (§4 step 5).
+  Caching by
   (state, stage, knowledge_query) is unsafe — the DIAGNOSIS skeleton also varies
   by zone (`_get_diagnosis_focus_emphasis`), and any template edit would silently
-  invalidate the cache (a drift class this codebase has been bitten by). The
-  extra format+count per turn is negligible and always correct.
+  invalidate the cache (a drift class this codebase has been bitten by).
 - **`reserved > resolved_budget`:** degrade deterministically — apply the
   `user_message`/stub caps first; if the reserve still exceeds the budget,
   `section_budget` floors at 0 and the **starvation backstop (§7)** switches to
@@ -558,8 +565,8 @@ section set.)
 
 The fallback's size must fit the budget of the call that falls back to it,
 because the overflow arms return it without measuring it against the model
-ceiling. The arms pass the budget they hold: the hard ceiling when the window is
-known, the operator's target otherwise. The runtime recovery holds none, so it
+ceiling. The arms pass the budget they hold: the hard ceiling when there is one,
+the resolved target otherwise. The runtime recovery holds none, so it
 uses `_FALLBACK_MAX_TOKENS`: `MIN_PROMPT_BUDGET`, the floor of any ceiling, less
 room for the degraded-mode notice it appends.
 
@@ -577,7 +584,8 @@ never understates. It covers the prompt the engine assembles: the response
 schema some providers need in the prompt is appended later, outside every prompt
 budget, the main prompt's too.
 
-When the window is unknown (local/uncurated), there is no hard limit to check;
+When the window is unknown (local/uncurated) and the caller sets no cap (§3),
+there is no hard limit to check;
 the section budgeter still bounds to the resolved budget, and the starvation
 trigger still applies.
 
@@ -644,7 +652,7 @@ Two tiers, by design (principle 3):
 | `EVIDENCE_CONTEXT_BUDGET_FRACTION` | 0.6 | evidence **cap** (ceiling), as a fraction of `section_budget` |
 | `EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM` | 4000 | per-item upper cap |
 | per-KB-item upper cap | 800 | a constant, `KB_MAX_SOLUTION_CHARS`; no setting changes it |
-| per-section caps | reuse `HISTORY_*` etc. | ceilings for pass B (already exist as "upper bounds") |
+| `PROMPT_CONVERSATION_HISTORY_MAX_TOKENS` | 8000 | conversation **cap** for pass B, over a render of at most three recent turns and seven as one line each (constants, no setting) |
 | `PROMPT_JOURNAL_MAX_TOKENS` | ~1500 | strict cap on the standing facts and the narrative journal together (§5.1/§5.2) |
 | per-section floors | new, **default 0** | optional minimums for pass A; see §15.1 (continuity is already reserved, so likely unused initially) |
 | `PROMPT_USER_MESSAGE_MAX_TOKENS` | new | cap on the reserved `user_message` (§6) |
@@ -665,12 +673,16 @@ independent budgets. Floors are new and small.
   just-uploaded file's addressable stub (INV-1 holds) + a little content.
   Coherent, no overflow, not near-empty, and the fresh upload is never dropped.
 - **Large target (e.g. 64K on an advanced model).** Greedy pass B fills more
-  history verbatim, more evidence tiers, fuller journal — automatically, because
-  allocation is pressure-driven. No code change, just the number.
+  evidence, and cuts the journal, the KB results and the conversation less. A
+  conversation the smaller target had cut to its compact form can come back in a
+  fuller one (§5.2), when that fits its own cap
+  (`PROMPT_CONVERSATION_HISTORY_MAX_TOKENS`). No target lifts the turn limits
+  (§13).
 - **Huge pasted chat message.** `user_message` cap + intake file-ification keep
   the reserve bounded (§6); the pasted data becomes compactable evidence.
 - **Unknown model.** Window unknown (a model the registry does not list and no
-  override names) → trust the target; no hard-limit check; section budgeter +
+  override names) → trust the target; no hard-limit check unless the caller sets a
+  cap (§3); section budgeter +
   starvation trigger still apply. A known chat model reached through the router
   is not unknown (§3).
 
@@ -767,7 +779,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
 | Budget number + model context-window registry | Implemented |
 | Resolved budget as allocator input (§3) | Implemented |
 | Top-down priority-greedy allocator with floors + caps (§4–§5) | Implemented — `context_builder.assembly._allocate_sections` |
-| Pressure-driven compaction (§5.2) | Implemented (conversation fidelity by fit; caps replace turn-count triggers) |
+| Pressure-driven compaction (§5.2) | Implemented for fit. The conversation also has limits by turn count that apply whatever room is left, against §2 principle 4 (#3643): only the state summary after turn 15 (`STATE_SUMMARY_TURN_THRESHOLD`), and before that at most three recent turns and seven more as one line each |
 | Reserve bounding incl. current-turn floor (§6, INV-1/INV-2) | Implemented (continuity via compact-history floor; INV-1 via evidence floor + fallback slot) |
 | Overflow **and starvation** backstop (§7) | Implemented — `templates.assembly._assemble_allocated` |
 | `FALLBACK_*` templates: current-turn stub slot + compact journal slot (§7) | Implemented |

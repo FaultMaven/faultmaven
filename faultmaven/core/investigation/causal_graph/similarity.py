@@ -34,10 +34,8 @@ def _mutual_mirror(a_tokens: set, b_tokens: set, threshold: float) -> bool:
 # hypothesis at/above AMBIGUOUS, is an UNAMBIGUOUS double-representation and is
 # re-attached automatically (T1). A weaker or contested match is left for an
 # LLM nudge (T2a) — a wrong auto-attach is itself an incorrect conclusion, so
-# "when unsure, don't". The scoring + thresholds mirror the sim analyzer's
-# ``_restatement_score`` / ``_RESTATEMENT_THRESHOLD``
-# (fm-sre-simulator/scripts/analyze_chain_emission.py) so engine and harness
-# agree on what "restates" means — keep them reconciled when either moves.
+# "when unsure, don't". These thresholds are the only definition of "restates":
+# the simulator's analyzer they once mirrored was removed in November 2026.
 RESTATEMENT_STRONG = 0.6
 RESTATEMENT_AMBIGUOUS = 0.4
 

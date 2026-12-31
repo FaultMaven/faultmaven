@@ -2,7 +2,7 @@
 
 > **Authoritative source:** `faultmaven/core/investigation/prompts/context_builder/`
 > (`_build_evidence_context`, `_score_evidence_for_tier_a` in `evidence.py`;
-> `get_token_budget_for_provider` in `budget.py`).
+> `_evidence_bounds` in `assembly.py`).
 >
 > This document specifies how the `<evidence_collected>` block presented to the
 > LLM each turn is assembled from a case's `Evidence` rows and `UploadedFile`
@@ -181,13 +181,16 @@ before the historical fill runs, so nothing here can evict them.
 
 ## 3. Token budget (model-aware)
 
-The budget is derived from the active model, not a fixed character count.
+The budget is a share of the prompt's own target, not a fixed character count.
 
-- `build_investigation_context` already receives `provider_name` / `model_name`
-  and computes the whole-prompt budget via `get_token_budget_for_provider`.
-  `_build_evidence_context` receives the same values and sizes the evidence block
-  as a fraction (`evidence_budget_fraction`, default `0.6`) of that prompt
-  budget, and no less than twice `max_chars_per_item`, so one full item fits.
+- The assembly builds the sections for a budget
+  ([Prompt Assembly Architecture §6](./prompt-assembly-architecture.md)): first
+  the whole prompt target, then, only when that prompt passes the target, the
+  target less the template and the margin. `_evidence_bounds` caps the evidence
+  block at a fraction (`evidence_budget_fraction`, default `0.6`) of what the
+  reserved sections leave of that budget, no more than leaves the conversation
+  its compact floor, and no less than one item (`max_chars_per_item`), within
+  the section budget (§2.1).
 - Accounting is in **tokens** (via `faultmaven.utils.token_estimation`), with the
   char≈token/4 fallback when a tokenizer is unavailable. The per-item cap
   (`max_chars_per_item`) still bounds any one structural index. What it keeps
@@ -216,15 +219,15 @@ The budget is derived from the active model, not a fixed character count.
   in `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model describes only the
   part of an item it was shown and never states what the rest contains. The
   fallback prompt's upload stub carries only the cut marker.
-- Defaults (see `InvestigationContextSettings`): a Gemini-class 15K-token prompt
-  budget yields ~9K tokens (~36K chars) for evidence — more than double the old
-  flat 16K-char cap — while a 6K-token Cohere/Fireworks budget yields a
-  proportionally smaller, safe evidence block. The budget shrinks and grows with
-  the model instead of being a single magic constant tuned for none of them.
+- On a case long enough to need the second build, the share is far smaller than
+  0.6 of 32,000: the template alone is most of the target in DIAGNOSIS
+  ([Prompt Token Budget Allocation §7](./prompt-token-budget-allocation.md)).
 - Under the allocator the block is fitted in tokens with the prompt budget's
   counter (§2.1). When no token budget is supplied (tests, internal callers),
-  the cap is the model-aware budget above at 4 chars a token, and
-  `max_total_chars` (default 16000) only when no provider is named either.
+  the cap is the fraction of a per-provider figure
+  (`get_token_budget_for_provider`) at 4 chars a token, no less than twice
+  `max_chars_per_item`, and `max_total_chars` (default 16000) only when no
+  provider is named either. No engine turn is sized from that table.
   The current-turn floor may spend the whole cap (§2.1).
 
 ## 4. Tool addressability of fresh uploads
@@ -285,7 +288,10 @@ same turn or a later one.
   fit the allotment degrades to a summary stub — rather than vanishing. Historical
   orphans are filled greedily newest-first (a large newer orphan may be skipped
   while a smaller older one fits — a greedy fit, not a strict newest-wins rule).
-- **INV-EC-4 (model-aware):** the evidence token budget scales with
-  `get_token_budget_for_provider(provider, model)`.
+- **INV-EC-4 (model-aware):** the evidence token budget is a fraction of what
+  the reserved sections leave of the budget the build is given (§3), which comes
+  from the resolved prompt target: `min(PROMPT_TARGET_TOKENS, context_window −
+  response_reserve)` when the window is known, lowered further by a caller's
+  `target_tokens`.
 - **INV-EC-5 (addressable):** `deep_analysis` and `search_file` both resolve a
   bare `file_id` for a file that has no `Evidence` row.

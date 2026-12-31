@@ -40,10 +40,10 @@ Reviewers are independent agents: they never wrote or planned what they review.
   set*, with the item's `**Reach:**` line:
   - `P1`: a security, tenancy or data-loss exposure (latent included), or a defect a user or operator hits in normal
     use (a wrong result, a 5xx, lost work), or an issue filed as a `main red` (by 4.6 or step 2's alert sweep). A
-    wrong result covers an investigation conclusion or recommendation that is wrong or unsafe, when a simulator run or
-    a replayed case on `origin/main`, at the issue's cited commit (citing none, the `origin/main` commit at its
-    creation) or later, shows it at least once and the issue records the runs made, how many showed it, and the commit
-    (owner rulings, 2026-11-16); without that reproduction it is `P2` if reachable today and `P3` if latent, unless it
+    wrong result covers an investigation conclusion or recommendation that is wrong or unsafe, when a simulator or
+    benchmark run, or a replayed case, on `origin/main`, at the issue's cited commit (citing none, the `origin/main`
+    commit at its creation) or later, shows it at least once and the issue records the runs made, how many showed it,
+    and the commit (owner rulings, 2026-11-16); without that reproduction it is `P2` if reachable today and `P3` if latent, unless it
     is a security, tenancy or data-loss exposure. A deterministic engine defect, shown at `path:line` or by a unit
     test, needs no such run. This clause is not an exposure for *Pick*'s exposure lane. A run that calls a live model
     is made only on the owner's approval, asked per item under *Needs your call* with its expected cost. A `P0` label,
@@ -486,9 +486,9 @@ smaller sub-stages (4.1) recommended, never given more fix rounds.
      change. The plan states which claims held and which did not; a claim that did not hold is corrected on the issue
      under `## Evidence — triage`. A defect that does not reproduce is built as a verification item (below); an engine
      conclusion or recommendation that does not reproduce is re-set by *State*, stays open and moves to `pile:blocked`
-     with `**Blocked on:** condition — an ## Evidence comment on this issue records a simulator run or replayed case at
-     an origin/main commit after <the commit the triage ran on> that shows it` (owner rulings, 2026-11-16); it is not
-     built this round;
+     with `**Blocked on:** condition — an ## Evidence comment on this issue records a simulator run, benchmark run or
+     replayed case at an origin/main commit after <the commit the triage ran on> that shows it` (owner rulings,
+     2026-11-16); it is not built this round;
    - **the root,** with its code points. The root is where the defect starts, however deep. When investigating shows
      the cause sits in a deeper layer than the issue names, that deeper cause is this item's root and this PR fixes
      it. Never fix a symptom and file its root. A root that needs a ruling, or a budget past the bound below, pulls
@@ -728,8 +728,8 @@ To **pull** an item:
   declines as out of the stated domain, is not) and **not
   part of the item** (a different root). Its body carries `**Reach:**`: who hits it today and how, or, for a latent
   one, what would make it reachable, if known; for an engine conclusion or recommendation (never a deterministic
-  defect), it adds the reproduction (the simulator scenario or replayed case, the runs that showed it out of those
-  made, and the commit), or `not reproduced on origin/main`, naming nothing else from a private repo, and one not
+  defect), it adds the reproduction (the simulator scenario, benchmark problem or replayed case, the runs that showed it
+  out of those made, and the commit), or `not reproduced on origin/main`, naming nothing else from a private repo, and one not
   reproduced on `origin/main` is filed only when a recorded run at any commit or on a branch showed it, naming that
   run (for an engine conclusion, that run is what makes it true under this rule and under *Rules*); its priority
   follows from that line by *State* (a latent one is a ready `P3`, or `P1` if *State* makes it one). File it as you

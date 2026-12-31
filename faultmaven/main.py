@@ -655,7 +655,7 @@ if _is_debug_enabled(settings=_debug_settings):
         (chain emission is always active). Returns the persisted causal
         DAG (nodes/edges), each hypothesis's chain link (``root_node_id`` /
         ``path``), the engine-derived ``cause_state``, and the root-cause
-        conclusion — enough for the simulator probe to detect well-formed
+        conclusion — enough to tell, by hand or by script, well-formed
         chains, bridge-stub divergence, rung-level evidence, and M6 demotion.
 
         Authenticated, and gated by the same owner ∪ shared-to-my-teams check
