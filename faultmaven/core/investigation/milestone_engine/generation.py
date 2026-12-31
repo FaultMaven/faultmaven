@@ -124,7 +124,6 @@ from .text_budget import (
     _TOOL_LOOP_ELISION_MARKER,
     KB_QA_ANSWER_TRUNCATED_MARKER,
     KB_QA_RELAY_PREFIX,
-    KB_QA_RELAY_SUFFIX,
     TOOL_RESULT_NOT_READ,
     TOOL_RESULT_TRUNCATED_MARKER,
     TOOL_RESULT_WAIT_SECONDS,
@@ -135,6 +134,8 @@ from .text_budget import (
     _tool_payload_tokens,
     _ToolLoopBudget,
     fixed_text_like,
+    kb_qa_relay_suffix,
+    relay_suffix_of,
 )
 
 logger = logging.getLogger(__name__)
@@ -1552,7 +1553,7 @@ class StructuredOutputGenerator:
                 # then expanded it past the cap, its truncation count too. An
                 # answer would now have to END on the marker to be misread.
                 formatter_trimmed = func_name == "kb_qa" and result_text.endswith(
-                    KB_QA_ANSWER_TRUNCATED_MARKER + KB_QA_RELAY_SUFFIX
+                    KB_QA_ANSWER_TRUNCATED_MARKER + relay_suffix_of(result_text)
                 )
                 if not formatter_trimmed:
                     tool_result_chars.labels(tool=metric_tool).observe(original_chars)
@@ -1805,8 +1806,9 @@ class StructuredOutputGenerator:
 
         For kb_qa the tail is instructions rather than prose, so cutting
         head-first would delete how the model is told to answer while keeping
-        the answer it is meant to relay. The last ``len(KB_QA_RELAY_SUFFIX)``
-        characters are preserved verbatim: that block is static instruction text
+        the answer it is meant to relay. The suffix it ends with
+        (``relay_suffix_of``) is preserved verbatim: that block is static
+        instruction text
         containing no entity the redactor rewrites, so its length survives
         sanitisation and the slice still lands on the suffix.
 
@@ -1814,8 +1816,8 @@ class StructuredOutputGenerator:
         between the head and that suffix is the ANSWER, and cutting it
         head-first here would undo the whole point of eliding its middle in the
         formatter: the remediation steps and the ``Sources:`` line would go,
-        leaving a suffix that instructs the model to cite "the primary source
-        title(s) from the content above" with the source line gone -- the exact
+        leaving a suffix that instructs the model to cite "only title(s) from
+        the content above" with the source line gone -- the exact
         failure #1088 fixed one step earlier. This path is not hypothetical: the
         formatter sizes the answer to a budget that redaction then invalidates by
         expanding it. So the answer between the wrapper is elided in the middle
@@ -1825,7 +1827,7 @@ class StructuredOutputGenerator:
         cap = cls.TOOL_RESULT_MAX_CHARS
         marker = TOOL_RESULT_TRUNCATED_MARKER
 
-        protected = len(KB_QA_RELAY_SUFFIX) if tool_name == "kb_qa" else 0
+        protected = len(relay_suffix_of(text)) if tool_name == "kb_qa" else 0
         if protected and len(text) > protected + len(marker):
             body = text[:-protected]
             suffix = text[-protected:]
@@ -1907,14 +1909,15 @@ class StructuredOutputGenerator:
 
         # KB results: wrap with relay instruction and source citation guidance.
         # Note: _arun returns a pre-formatted string (via KBConfig.format_response),
-        # not a dict. The string includes "Sources: ..." at the end.
+        # not a dict. The string ends with "Sources: ..." when the answer drew
+        # on a runbook, and only then is a source line asked for (#3650).
         if tool_name == "kb_qa" and result.data:
             content = (
                 result.data if isinstance(result.data, str) else json.dumps(result.data)
             )
             logger.info(f"kb_qa result: {len(content)} chars")
             prefix = KB_QA_RELAY_PREFIX
-            suffix = KB_QA_RELAY_SUFFIX
+            suffix = kb_qa_relay_suffix(content)
             # Reserve the wrapper before the generic cap can reach it. That
             # cap keeps the HEAD of whatever it is given, so an oversized
             # result loses its TAIL — and the tail here is not prose, it is the

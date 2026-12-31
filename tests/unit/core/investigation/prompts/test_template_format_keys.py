@@ -77,6 +77,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
     },
     "FALLBACK_INQUIRY_TEMPLATE": {
         "kb_lookup",
+        "offer_set_aside",
         "current_turn_evidence",
         "fence_preamble",
         "problem_summary",
@@ -86,6 +87,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
     },
     "FALLBACK_INVESTIGATION_TEMPLATE": {
         "kb_lookup",
+        "offer_set_aside",
         "current_turn_evidence",
         "fence_preamble",
         "hypotheses_summary",
@@ -109,6 +111,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
     },
     "INQUIRY_TEMPLATE": {
         "kb_lookup",
+        "offer_set_aside",
         "tool_results",
         "agent_meta_instructions",
         "conversation_history",
@@ -142,6 +145,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
     },
     "INVESTIGATION_BASE": {
         "kb_lookup",
+        "offer_set_aside",
         "tool_results",
         "adaptive_instructions",
         "conversation_history",

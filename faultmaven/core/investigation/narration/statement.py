@@ -104,6 +104,10 @@ class OutcomeBaseline:
 
 
 _BACKSTOP_LEGS = frozenset({"rcc", "working_conclusion"})
+#: The legs a user is told identify a cause. ``working_conclusion`` is a
+#: likelihood over a threshold: it opens the engine's gates, but nobody has
+#: concluded a cause, so the reply above may well say none is (#3654).
+_STATED_LEGS = frozenset({"chain", "rcc"})
 _FALLEN_REASONS = frozenset(
     {
         PoolEmptyReason.FALLEN_WITH_OTHER_STANDING,
@@ -142,7 +146,9 @@ def _problem(base: OutcomeBaseline, prior: ProblemStatus, now: ProblemStatus) ->
 def _cause(prior: CaseOutcome, now: CaseOutcome) -> list:
     """The cause clause. Across a hold's start or end, a backstop leg
     appearing or going is the hold's verified gate, not the cause: stated
-    for a ``chain`` leg only (ruling of 2026-11-24 (a))."""
+    for a ``chain`` leg only (ruling of 2026-11-24 (a)). A
+    ``working_conclusion`` leg is never stated as identified (#3654): the leg
+    that follows it is, and one that goes unstated is not stated as cleared."""
     was, leg = prior.cause.identification_leg, now.cause.identification_leg
     if (
         {prior.problem.status, now.problem.status} & PROBLEM_ON_HOLD
@@ -151,21 +157,22 @@ def _cause(prior: CaseOutcome, now: CaseOutcome) -> list:
     ):
         return []
     fell, falls = pool_fallen(prior.cause), pool_fallen(now.cause)
-    if was is not None and leg is None:
-        return [Change(OutcomeChange.CAUSE_CLEARED)]
-    if leg is None:
-        return []
-    if falls and (was is None or not fell):
+    told, tells = was in _STATED_LEGS, leg in _STATED_LEGS
+    if leg is not None and falls and (was is None or not fell):
         return [Change(OutcomeChange.CAUSE_FALLEN)]
-    if was is None and not falls:
-        return [Change(OutcomeChange.CAUSE_IDENTIFIED)]
+    if told and not tells:
+        return [Change(OutcomeChange.CAUSE_CLEARED)]
     standing = {*now.cause.confirmation_root_ids, *now.cause.identified_root_ids}
     if (
-        fell
+        was is not None
+        and leg is not None
+        and fell
         and now.cause.pool_empty_reason is None
         and standing & set(prior.cause.fallen_root_ids)
     ):
         return [Change(OutcomeChange.CAUSE_STANDS_AGAIN)]
+    if tells and not told and not falls:
+        return [Change(OutcomeChange.CAUSE_IDENTIFIED)]
     return []
 
 

@@ -530,6 +530,105 @@ async def test_2410_mitigation_status_and_a_declined_close_list_one_entry():
 
 
 # ---------------------------------------------------------------------------
+# A deferred close states the fix it defers (#3653)
+# ---------------------------------------------------------------------------
+
+_DEFERRED = "Set the pool limit to 200 and reload"
+
+
+def _deferring(*rows: tuple[str, str, InvestigationActionType, int]) -> Case:
+    """``_mitigated_case`` without its mitigation."""
+    case = _investigating_case()
+    for text, state, kind, turn in rows:
+        case.proposed_actions.append(_action(case.case_id, text, state, turn, kind))
+        case.solutions.append(_solution(text, title=f"Fix: {text}"))
+    return case
+
+
+async def test_3653_a_deferred_close_with_no_mitigation_states_its_fix():
+    """The closure label says the fix is documented; the summary names it, as
+    a proposal not recorded as executed. A superseded one stays out."""
+    case = _deferring(
+        ("Restart the pool nightly", "superseded", _SOLUTION, 3),
+        (_DEFERRED, "pending", _SOLUTION, 4),
+    )
+
+    report = await _closed(case, ClosureReason.SOLUTION_DEFERRED)
+
+    section = _section(report, "## Proposed Solution")
+    assert _entries(section) == [f"**1. Fix: {_DEFERRED}**"]
+    assert "No fix was recorded as executed" in section
+    assert "when the case closed" in section
+    assert "## Mitigation Status" not in report
+    assert "Restart the pool nightly" not in report
+
+
+@pytest.mark.parametrize("accepted", [True, False], ids=["accepted", "pending"])
+async def test_3653_a_deferred_close_with_a_mitigation_lists_its_fix_once(accepted):
+    row = (_DEFERRED, "pending", _SOLUTION, 9)
+    case = (
+        _mitigated_case(row)
+        if accepted
+        else _deferring((_REPLICA, "pending", _MITIGATION, 6), row)
+    )
+
+    report = await _closed(case, ClosureReason.SOLUTION_DEFERRED)
+
+    status = _section(report, "## Mitigation Status")
+    assert report.count(f"Fix: {_DEFERRED}**") == 1
+    assert f"Fix: {_DEFERRED}**" in status.split("**Proposed, not recorded")[1]
+    assert "## Proposed Solution" not in report
+
+
+async def test_3653_a_deferred_close_lists_an_executed_fix_as_applied():
+    case = _deferring((_DEFERRED, "accepted", _SOLUTION, 4))
+
+    report = await _closed(case, ClosureReason.SOLUTION_DEFERRED)
+
+    assert _entries(_section(report, "## Solution Applied")) == [
+        f"**1. Fix: {_DEFERRED}**"
+    ]
+    assert "## Proposed Solution" not in report
+
+
+async def test_3653_a_deferred_close_after_an_executed_fix_states_both():
+    """The first fix ran and did not settle the case; the one proposed after
+    it is what the close defers."""
+    case = _deferring(
+        ("Restart the pool", "accepted", _SOLUTION, 3),
+        (_DEFERRED, "pending", _SOLUTION, 6),
+    )
+
+    report = await _closed(case, ClosureReason.SOLUTION_DEFERRED)
+
+    assert _entries(_section(report, "## Solution Applied")) == [
+        "**1. Fix: Restart the pool**"
+    ]
+    proposed = _section(report, "## Proposed Solution")
+    assert _entries(proposed) == [f"**1. Fix: {_DEFERRED}**"]
+    assert "proposed but not recorded as executed" in proposed.replace("\n", " ")
+
+
+async def test_3653_a_deferred_close_with_no_action_lists_its_solutions_once():
+    case = _deferring()
+    case.solutions = [_solution(_DEFERRED, title=f"Fix: {_DEFERRED}")]
+
+    report = await _closed(case, ClosureReason.SOLUTION_DEFERRED)
+
+    assert _NO_ACTION in _section(report, "## Solutions Proposed")
+    assert report.count(f"Fix: {_DEFERRED}**") == 1
+
+
+async def test_3653_another_close_with_no_mitigation_lists_no_proposal():
+    """Control: the reason decides, not the pending fix."""
+    case = _deferring((_DEFERRED, "pending", _SOLUTION, 4))
+
+    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
+
+    assert _DEFERRED not in report
+
+
+# ---------------------------------------------------------------------------
 # The three notes, each on its shape, in both summaries (G2, D1b, ruling R1)
 # ---------------------------------------------------------------------------
 
