@@ -175,6 +175,8 @@ async def kept(request, tmp_path, monkeypatch):
     on_pg = request.param == "postgresql"
     monkeypatch.setattr(database, "_engine", None)
     monkeypatch.setattr(database, "_engine_bounds", None)
+    # The orphan sweep opens one on this engine.
+    monkeypatch.setattr(database, "_session_factory", None)
     schema = f"archive_{uuid4().hex[:8]}"
     url = f"sqlite+aiosqlite:///{tmp_path / 'kept.db'}"
     owner = None

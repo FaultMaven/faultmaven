@@ -344,7 +344,9 @@ PostgreSQL 18 with OpenSSL in FIPS mode (#2463); both gate the merge.
   or disables the triggers within itself, one that adds a table of case rows or a
   column of `cases` that an archive holds gives it the trigger
   (`tests/integration/test_trimmed_case_3576.py` fails until it does), and a
-  SQLite rebuild of `case_archives` fails at the rename.
+  SQLite rebuild of `case_archives` fails at the rename. PostgreSQL does not
+  change the type of a column that a trigger names: drop its triggers first and
+  create them again.
 - **A new column must not reach a query that is already running.** A migration
   is applied beside servers that still serve, and their pooled connections keep
   statements prepared. When a table gains a column, PostgreSQL refuses a prepared
