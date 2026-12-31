@@ -830,7 +830,7 @@ async def test_no_text_of_the_case_can_pass_for_a_heading_or_a_speaker(kept):
         *("# File 1", "Name:", "# File 2", "Name:", "# File 3", "Name:"),
         *("# Evidence 1", "Summary:", "From the file:"),
         *("# Hypothesis 1", "Statement:", "State:"),
-        *("# Solution 1", "Title:", "Description:", "State:"),
+        *("# Proposed solution 1", "Title:", "Description:"),
         *("# Report 1", "Version:", "Title:", "Content:"),
     ]
 
@@ -856,6 +856,23 @@ async def test_the_text_tells_which_report_counts(kept):
         ["2", "Version:", "2,", "replaced", "Title:", "title"],
         ["3", "Version:", "3,", "current", "Title:", "title"],
     ]
+
+
+@pytest.mark.parametrize("state", ["proposed", "implemented", "verified"])
+async def test_the_text_does_not_say_what_became_of_a_solution(kept, state):
+    """The row does not know it: nothing sets what its state is made from."""
+    await kept.world.run(
+        text(
+            "UPDATE solutions SET state = :state, title = 'a title', "
+            "description = 'a description'"
+        ).bindparams(state=state)
+    )
+    content, page = await read_archive(kept.storage, await kept.write())
+    (row,) = json.loads(content)["tables"]["solutions"]
+    assert row["state"] == state
+    section = page.partition("# Proposed solution 1\n")[2].partition("\n# ")[0]
+    lines = [line.strip() for line in section.splitlines() if line]
+    assert lines == ["Title:", "a title", "Description:", "a description"]
 
 
 async def test_the_text_has_the_conversation_in_order_and_no_account(kept):

@@ -99,12 +99,13 @@ names a key outside the case is not used.
 ### The readable text
 
 The text is made from the bytes of the content and nothing else: title, description and state, the
-conversation in order, then files, evidence, hypotheses, solutions and reports. Every version of a
-report is there, with its number and whether it is the current one or was replaced. It says "User",
-"Assistant" or "System" for who spoke, not which account. Only the archive's headings and labels
-start a line. Every line of text from the case is indented by four spaces, whatever kind of line
-break came before it, so that it cannot pass for a heading or a speaker. A stored text is never made
-again: a new layout is for new archives only.
+conversation in order, then files, evidence, hypotheses, solutions as they were proposed, without
+whether they were carried out, and reports. Every version of a report is there, with its number and
+whether it is the current one or was replaced. It says "User", "Assistant" or "System" for who
+spoke, not which account. Only the archive's headings and labels start a line. Every line of text
+from the case is indented by four spaces, whatever kind of line break came before it, so that it
+cannot pass for a heading or a speaker. A stored text is never made again: a new layout is for new
+archives only.
 
 ### What an archive does not protect against
 

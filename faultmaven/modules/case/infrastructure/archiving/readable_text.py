@@ -30,11 +30,12 @@ _SECTIONS = (
         "proposed_at",
         {"Statement": "statement", "State": "state"},
     ),
+    # No state: nothing sets what it is made from, so it always says "proposed".
     (
-        "Solution",
+        "Proposed solution",
         "solutions",
         "proposed_at",
-        {"Title": "title", "Description": "description", "State": "state"},
+        {"Title": "title", "Description": "description"},
     ),
     (
         "Report",
