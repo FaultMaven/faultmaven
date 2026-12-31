@@ -2498,6 +2498,53 @@ async def test_the_transcript_is_refused_to_the_other_party(world):
     assert_refused(attack, "GET /api/v1/cases/{case_id}/messages")
 
 
+async def test_an_archived_cases_record_is_refused_to_the_other_party(
+    world, tmp_path, monkeypatch
+):
+    """The record holds the whole case in one text (#3576)."""
+    from faultmaven.infrastructure.persistence.database import (
+        get_engine,
+        get_session_factory,
+    )
+    from faultmaven.infrastructure.storage.filesystem import FilesystemStorageBackend
+    from faultmaven.modules.case.infrastructure.archiving.archive import write_archive
+    from faultmaven.modules.evidence.domain.services.file_storage_service import (
+        FileStorageService,
+    )
+
+    storage = FileStorageService(backend=FilesystemStorageBackend(str(tmp_path)))
+    monkeypatch.setattr(world.app.state.case_service, "archive_storage", storage)
+    case_id, enterprise_id = world.b.case.case_id, world.b.enterprise_id
+    async with _as_enterprise(enterprise_id):
+        archive = await write_archive(get_engine(), storage, case_id, enterprise_id)
+        async with get_session_factory()() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO case_archives (archive_id, enterprise_id, case_id,"
+                    " manifest_hash, written_at) VALUES (:archive_id,"
+                    " :enterprise_id, :case_id, :manifest_hash, :written_at)"
+                ),
+                vars(archive),
+            )
+            await session.execute(
+                text("UPDATE cases SET archived_at = now() WHERE case_id = :c"),
+                {"c": case_id},
+            )
+            await session.commit()
+
+    path = f"/api/v1/cases/{case_id}/record"
+    control = await as_b(world, "GET", path)
+    attack = await as_a(world, "GET", path)
+    absent = await as_a(world, "GET", "/api/v1/cases/case_000000000000/record")
+
+    assert control.status_code == 200, f"control: B cannot read it: {control.text}"
+    for marker in (SECRET_B_TITLE, SECRET_B_TRANSCRIPT, SECRET_B_EVIDENCE):
+        assert marker in control.json()["text"], f"control: no {marker}"
+    assert_refused(attack, "GET /api/v1/cases/{case_id}/record")
+    assert (attack.status_code, attack.json()) == (absent.status_code, absent.json())
+    assert attack.headers["x-error-code"] == "CASE_NOT_FOUND"
+
+
 async def test_case_search_does_not_match_the_other_partys_cases(world):
     """``POST /cases/search`` — a query aimed straight at B's marker string.
 
@@ -5691,6 +5738,10 @@ SURFACE_INVENTORY: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", "/api/v1/cases/{case_id}"): (_PROBED, "case detail"),
     ("GET", "/api/v1/cases/{case_id}/ui"): (_PROBED, "case UI projection"),
     ("GET", "/api/v1/cases/{case_id}/messages"): (_PROBED, "transcript"),
+    ("GET", "/api/v1/cases/{case_id}/record"): (
+        _PROBED,
+        "an archived case with its archive, written and read as the runtime role",
+    ),
     ("GET", "/api/v1/cases/{case_id}/analytics"): (_PROBED, "counts are inference"),
     ("GET", "/api/v1/cases/{case_id}/report-recommendations"): (
         _PROBED,

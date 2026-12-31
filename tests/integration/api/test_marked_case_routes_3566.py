@@ -86,6 +86,7 @@ _DELETE = ("DELETE", "/cases/{case_id}")
 _UNSHARE = ("DELETE", "/cases/{case_id}/team-shares/{team_id}")
 _DETAIL = ("GET", "/cases/{case_id}")
 _CANDIDATES = ("GET", "/cases/{case_id}/driver-candidates")
+_RECORD = ("GET", "/cases/{case_id}/record")
 #: What still answers an archived case. Each was decided: a route is added here
 #: only when it returns none of the case's content and writes nothing to it, or
 #: is one of the two writes the design keeps.
@@ -94,6 +95,7 @@ _OPEN_WHEN_ARCHIVED = {
     _UNSHARE,
     _DETAIL,  # without its content
     _CANDIDATES,  # names of accounts
+    _RECORD,  # what an archived case is read by: test_case_record_3576
     # A runbook draft made from the case: the design leaves drafts alone. Not
     # served by this file's application.
     ("GET", "/knowledge/conversions/by-case/{case_id}"),
@@ -244,6 +246,7 @@ async def test_an_archived_case_takes_no_write_and_shows_no_content(
         "/cases/{case_id}/analytics",  # numbers
         "/cases/{case_id}/report-recommendations",  # searches the runbooks
         _CANDIDATES[1],
+        _RECORD[1],  # there is none yet
         "/knowledge/conversions/by-case/{case_id}",
     }
 

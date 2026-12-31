@@ -228,7 +228,7 @@ from faultmaven.modules.case.contracts import (
     SolutionType,
     ValidationMethod,
 )
-from tests.case_builders import investigating_case, with_declined_offer
+from tests.case_builders import FIX_REPORT, investigating_case, with_declined_offer
 from tests.unit.core.investigation import fix_turns_2039 as fix_turns
 from tests.unit.core.investigation import (
     test_declined_resolution_binds_the_model_1895 as declined,
@@ -1145,7 +1145,7 @@ def fix_report_on_the_first_turn():
 
 def fix_report_without_an_acceptance():
     return _reported(
-        (6, dict(milestones=MilestoneUpdates(accepted_fix_reported_in=_PREVIOUS)))
+        (6, dict(milestones=MilestoneUpdates(accepted_fix_report_quote=FIX_REPORT)))
     )
 
 
@@ -1196,7 +1196,7 @@ def fix_report_after_a_held_turn():
                     milestones=MilestoneUpdates(
                         solution_accepted=True,
                         accepted_action_ref="new_index_0",
-                        accepted_fix_reported_in=_PREVIOUS,
+                        accepted_fix_report_quote=FIX_REPORT,
                     ),
                 ),
                 hold_turns=1,
@@ -1377,7 +1377,7 @@ def turn_stage_gates_fix_report_without_an_acceptance():
     _eng, case, _hyp = fix_report._identified()
     return _through_a_turn(
         case,
-        _DSU(milestones=MilestoneUpdates(accepted_fix_reported_in=_PREVIOUS)),
+        _DSU(milestones=MilestoneUpdates(accepted_fix_report_quote=FIX_REPORT)),
     )
 
 

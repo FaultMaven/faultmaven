@@ -488,7 +488,7 @@ Every file stored via `FileStorageService.store_file()` gets a companion `{filen
 ```json
 {
     "case_id": "case_abc123def456",
-    "organization_id": "org_xyz",
+    "enterprise_id": "ent_xyz",
     "uploaded_at": "2026-04-19T10:00:00+00:00",
     "linked": false,
     "schema_version": 1

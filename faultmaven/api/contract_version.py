@@ -151,7 +151,7 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
-        version="19.10.0",
+        version="19.12.0",
         level="MINOR",
         title=(
             "A turn, a title call and a write to a case's title, description or "
@@ -173,6 +173,46 @@ before: `REVOCATION_STATE_UNKNOWN`, and on `/close` and `/reports/generate`
 `DATABASE_UNAVAILABLE`.
 
 MINOR: additive; an answer served before keeps its meaning.""",
+    ),
+    ContractChange(
+        version="19.11.0",
+        level="MINOR",
+        title=(
+            "`GET /cases/{case_id}/record` gives the text of an archived case, and "
+            "an operator's read of an archived case answers 409 `CASE_ARCHIVED` "
+            "(#3576)."
+        ),
+        body=r"""No case is archived yet, so the new route answers 404 for every case.
+
+Whoever may read the case gets `{archived_at, text}`. `text` is plain text: never
+render it as Markdown or HTML. Two answers are 404: `CASE_NOT_FOUND`, as on every
+case route, and `CASE_RECORD_NOT_FOUND` for a case that is not archived. 503
+`CASE_RECORD_UNAVAILABLE` with `Retry-After`: the record is missing or damaged, or its
+storage failed. Show it as an error, never as an empty case.
+
+`GET /admin/cases/{case_id}` and `/messages` answer 409 `CASE_ARCHIVED` for an
+archived case. The access is recorded first, as for any other read.
+
+MINOR: one added route, and one added code on two routes, for a state that no case
+is in yet.""",
+    ),
+    ContractChange(
+        version="19.10.0",
+        level="MINOR",
+        title=(
+            "`GET /cases/{case_id}` gains `archives_at`, and "
+            "`GET /admin/config/status` gains `case_archiving_start_date` (#3576)."
+        ),
+        body=r"""No server archives cases yet: both are null.
+
+`archives_at` is the earliest time a finished case can be archived. It is set from 14
+days before that time, and a new turn moves it. It can be in the past: the case is then
+due, and a daily job archives it at its next run. Show the date while it is ahead, and
+after it say that the case is due to be archived.
+
+`case_archiving_start_date` is the day before which no case is archived.
+
+MINOR: two added fields.""",
     ),
     ContractChange(
         version="19.9.0",

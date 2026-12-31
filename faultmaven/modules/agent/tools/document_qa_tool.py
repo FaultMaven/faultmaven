@@ -26,15 +26,37 @@ from faultmaven.infrastructure.persistence.case_vector_store import CaseVectorSt
 from faultmaven.infrastructure.security.model_content import case_redacted_messages
 from faultmaven.models.interfaces import AdmitParents, IKnowledgeVectorStore
 from faultmaven.modules.agent.tools.kb_config import KBConfig
+from faultmaven.modules.agent.tools.used_chunks import (
+    USED_CHUNKS_INSTRUCTION,
+    split_used_chunks,
+)
 
 logger = logging.getLogger(__name__)
+
+# The answer when nothing retrieved could be answered from: the best score is
+# under the relevance floor, or the synthesiser says no chunk answers the
+# question and writes no more.
+#
+# Says only what that supports: these particular results were too weak to
+# answer from. It does NOT claim "the KB does not cover this topic" — that is
+# a fact about coverage, and a cosine floor is not evidence of it. The old
+# wording asserted it, so a mis-scaled threshold did not merely withhold an
+# answer, it handed the model a false statement about its own knowledge base
+# and told it to stop asking (#1072, same rule as #943).
+NOTHING_CLOSE_ENOUGH = (
+    "The knowledge base was searched, and nothing it returned was a close "
+    "enough match to answer from confidently. This does not establish whether "
+    "the knowledge base covers the topic — consider rephrasing the query with "
+    "different terms, or answer from other available context (file summaries, "
+    "evidence, entity profile)."
+)
 
 # Output budget for one synthesis answer.
 #
 # Sized to the ceiling that actually binds, which is DOWNSTREAM of this call.
 # The engine truncates any tool result to ``MilestoneEngine.TOOL_RESULT_MAX_CHARS``
 # (8000) before it re-enters the model's context, and the kb_qa result carries
-# ~590 characters of relay wrapper on top of this answer plus its own "Sources:"
+# ~640 characters of relay wrapper on top of this answer plus its own "Sources:"
 # line. That leaves roughly 7.2K characters for the answer itself -- about 1850
 # tokens at the 3.9-4.1 characters/token measured on real KB answers. 2000
 # therefore already covers everything the pipeline can accept: raising it only
@@ -104,7 +126,7 @@ SYNTHESIS_MAX_TOKENS_CEILING = SYNTHESIS_MAX_TOKENS * 2
 # half is that the cut, when it still fires, now removes the answer's MIDDLE
 # rather than its tail (``KB_QA_ANSWER_TAIL_SHARE``).
 #
-# 7,000 rather than the relay budget itself (7,410 = TOOL_RESULT_MAX_CHARS minus
+# 7,000 rather than the relay budget itself (about 7,360 = TOOL_RESULT_MAX_CHARS minus
 # the relay wrapper), because ``format_response`` appends the "Sources:" line to
 # this answer before it is wrapped, and that line is not free. The headroom
 # covers it plus ordinary overshoot. Deliberately NOT imported from the engine:
@@ -334,23 +356,7 @@ class DocumentQATool:
                     f"threshold {threshold:.3f} (below relevance floor)"
                 )
                 return {
-                    # Says only what a similarity score can support: these
-                    # particular results were too weak to answer from. It does
-                    # NOT claim "the KB does not cover this topic" — that is a
-                    # fact about coverage, and a cosine floor is not evidence
-                    # of it. The old wording asserted it, so a mis-scaled
-                    # threshold did not merely withhold an answer, it handed
-                    # the model a false statement about its own knowledge base
-                    # and told it to stop asking (#1072, same rule as #943).
-                    "answer": (
-                        "The knowledge base was searched, and nothing it "
-                        "returned was a close enough match to answer from "
-                        "confidently. This does not establish whether the "
-                        "knowledge base covers the topic — consider "
-                        "rephrasing the query with different terms, or "
-                        "answer from other available context (file "
-                        "summaries, evidence, entity profile)."
-                    ),
+                    "answer": NOTHING_CLOSE_ENOUGH,
                     "sources": [],
                     "cited_chunks": [],
                     "chunk_count": 0,
@@ -376,6 +382,8 @@ class DocumentQATool:
             if allowance
             else ""
         )
+        declares_used = self._kb_config.declares_used_chunks
+        used_instruction = USED_CHUNKS_INSTRUCTION if declares_used else ""
 
         synthesis_prompt = f"""Answer the following question using ONLY the provided context.
 
@@ -389,7 +397,7 @@ Instructions:
 - Preserve procedural detail — include full diagnostic steps, commands, and resolution procedures rather than summarizing them
 - Cite sources accurately with {self._kb_config.get_citation_format()}
 - If information is missing, state that clearly
-- Compress only background context, never actionable steps{length_instruction}
+- Compress only background context, never actionable steps{length_instruction}{used_instruction}
 
 Answer:"""
 
@@ -447,39 +455,43 @@ Answer:"""
             label=f"{self._kb_config.__class__.__name__} synthesis",
         )
 
-        answer = annotate_if_truncated(response.content.strip(), response)
+        # The declaration is read off before the truncation notice goes on the
+        # front of the answer.
+        answer, used = response.content.strip(), None
+        if declares_used:
+            answer, used = split_used_chunks(answer, len(chunks))
+            if used is None:
+                logger.warning(
+                    "Synthesis declared no chunks used; citing by relevance floor"
+                )
+            elif not answer:
+                answer, used = NOTHING_CLOSE_ENOUGH, frozenset()
+        answer = annotate_if_truncated(answer, response)
 
-        # Provenance is a USE set, not the retrieval set. The relevance floor
-        # above is a gate on the BATCH — it refuses synthesis when the best
-        # chunk is at the noise floor — so a batch that clears it on one strong
-        # chunk still carries the weak remainder, and citing every chunk
-        # published their titles as sources for an answer they had no part in.
-        # Measured: on-topic chunks land at 0.59-0.75 and unrelated ones at
-        # 0.36-0.41 (see UnifiedKBConfig.relevance_threshold), so one chunk at
-        # 0.51 was enough to attribute the answer to four at 0.36.
+        # Provenance is a USE set, not the retrieval set: the chunks the
+        # synthesiser says its answer drew on (``declares_used_chunks``),
+        # whatever their score. It can be empty: the answer drew on nothing
+        # retrieved, and the turn then names no source. Scores cannot decide
+        # this. A runbook on another subject whose vocabulary clears the
+        # relevance floor was cited for an answer it had no part in (#3650),
+        # and a chunk the reranker promoted on term overlap is used from below
+        # the floor.
         #
-        # Only the SOURCES list narrows, and that is the limit of this change.
-        # The synthesis context above is deliberately untouched, so the model
-        # reads exactly what it read before — which means it can still NAME a
-        # below-floor runbook in the answer prose, and the kb_qa relay suffix
-        # can then re-promote that name into the user-visible citation line. A
-        # true use-set needs the synthesiser to report which chunks it actually
-        # used; this is the conservative half, and it fixes the machine-built
-        # list only.
-        #
-        # Filtering on ``score`` (raw cosine) rather than ``rerank_score`` is
-        # deliberate and follows the vector store's rule that admission floors
-        # belong on the raw score. The consequence worth knowing: a chunk the
-        # reranker promoted on term overlap while sitting below the cosine
-        # floor is used but not cited.
-        #
-        # The cited set can never be empty where synthesis proceeded: the floor
-        # passed because some chunk was at or above it, and that chunk is here.
-        cited = (
-            [c for c in chunks if c.get("score", 0.0) >= threshold]
-            if threshold is not None
-            else chunks
-        )
+        # Without a readable declaration, the floor stands in for it: the
+        # floor above gates the BATCH, so a batch that clears it on one strong
+        # chunk still carries the weak remainder (on-topic chunks measured
+        # 0.59-0.75, unrelated ones 0.36-0.41; see
+        # UnifiedKBConfig.relevance_threshold), and only what clears it alone
+        # is cited. What such a reply drew on is unknown, and dropping its
+        # sources would hide the runbooks behind a real procedure. It filters
+        # on ``score`` (raw cosine), not ``rerank_score``: the vector store's
+        # rule is that admission floors belong on the raw score.
+        if used is not None:
+            cited = [c for i, c in enumerate(chunks, 1) if i in used]
+        elif threshold is not None:
+            cited = [c for c in chunks if c.get("score", 0.0) >= threshold]
+        else:
+            cited = chunks
         sources = list(
             set(self._kb_config.extract_source_name(c["metadata"]) for c in cited)
         )

@@ -1623,6 +1623,7 @@ async def get_env_config_status(
             prompt_budget=prompt_budget,
             turn_timing=turn_timing,
             personal_tenant_limits=personal_tenant_limits,
+            case_archiving_start_date=settings.case.archiving_start_date,
             database_timeouts=database_timeouts,
             knowledge_indexing=knowledge_indexing,
             container_memory=container_memory,

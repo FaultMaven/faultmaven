@@ -58,6 +58,10 @@ MAX_CHARS_PER_TOKEN = 4.107
 MAX_OVERSHOOT = 1.5
 
 
+#: What ``format_response`` ends an answer with when it lists a source.
+SOURCE_LINE = "\n\nSources: A Runbook"
+
+
 def _wrapper_overhead_chars() -> int:
     """Characters the kb_qa relay wrapper adds around the answer.
 
@@ -65,9 +69,10 @@ def _wrapper_overhead_chars() -> int:
     hardcoded, so editing the wrapper text keeps this test honest instead of
     stale. The sentinel is non-empty deliberately: the wrapper branch is guarded
     by ``result.data`` being truthy, so an empty payload would skip it and
-    silently measure the wrong thing.
+    silently measure the wrong thing. It lists a source, for the longer of the
+    two wrappers (#3650).
     """
-    sentinel = "X"
+    sentinel = f"X{SOURCE_LINE}"
     wrapped = StructuredOutputGenerator._format_tool_result(
         ToolResult(success=True, data=sentinel), tool_name="kb_qa"
     )
@@ -118,7 +123,8 @@ def test_relay_instructions_survive_the_largest_answer_the_budget_allows():
     """
     biggest_answer = "A" * int(SYNTHESIS_MAX_TOKENS * MAX_CHARS_PER_TOKEN)
     wrapped = StructuredOutputGenerator._format_tool_result(
-        ToolResult(success=True, data=biggest_answer), tool_name="kb_qa"
+        ToolResult(success=True, data=biggest_answer + SOURCE_LINE),
+        tool_name="kb_qa",
     )
 
     assert len(wrapped) <= StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS, (
@@ -144,7 +150,7 @@ def test_relay_tail_survives_redaction_growth_past_the_cap():
     enabled and entities in the answer.
     """
     wrapped = StructuredOutputGenerator._format_tool_result(
-        ToolResult(success=True, data="A" * 7400), tool_name="kb_qa"
+        ToolResult(success=True, data="A" * 7400 + SOURCE_LINE), tool_name="kb_qa"
     )
     # Stand in for sanitisation: entities replaced by longer placeholders.
     grown = wrapped.replace("A" * 50, "<IP_ADDRESS_0123456789abcdef>" * 30, 1)

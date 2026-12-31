@@ -576,6 +576,8 @@ class TestComposition:
             "uploads",
             "pii_redaction_registry",
         ]
+        # The archives of cases are read where their uploads are (#3576).
+        assert service.archive_storage is service.store_erasers[2]
         # The idempotency middleware is not mounted here (#2624).
         assert service.stores_not_configured == (
             "llm_traces",

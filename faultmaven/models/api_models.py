@@ -527,6 +527,20 @@ class CaseArchive(BaseModel):
     archived_at: datetime
 
 
+class CaseRecord(BaseModel):
+    """The record of an archived case."""
+
+    archived_at: datetime
+    text: str = Field(
+        description=(
+            "The case as a person reads it: title, description, state, "
+            "conversation, file names, evidence summaries, hypotheses, proposed "
+            "solutions and reports. Plain text: never render it as Markdown or "
+            "HTML. It can hold control characters."
+        )
+    )
+
+
 class CaseDetail(BaseModel):
     """Detailed case information for single case view."""
 
@@ -651,8 +665,24 @@ class CaseDetail(BaseModel):
             "Set when the case is archived: it is read-only and in no list or "
             "search. On `GET /cases/{case_id}` its `description` is then a fixed "
             "text and its counts are 0, which says nothing about what the case "
-            "held; every other read of its content answers 409 "
-            f"`{CASE_ARCHIVED}`. Null for a case that is not archived."
+            "held. `GET /cases/{case_id}/record` holds that; every other read "
+            f"of its content answers 409 `{CASE_ARCHIVED}`. Null for a case that "
+            "is not archived."
+        ),
+    )
+
+    archives_at: Optional[datetime] = Field(
+        default=None,
+        description=(
+            "The earliest time this finished case can be archived, in UTC: 90 "
+            "days after the latest of its end, its last user turn and an undo of "
+            "its archiving, and never before the server's start date. A daily "
+            "job archives the case at its next run after that, so the time can "
+            "be in the past: the case is then due to be archived. A new turn "
+            "moves it. Null until 14 days before it, for a case that is not "
+            "finished, is archived or is being deleted, and on a server that "
+            "archives nothing. Set on `GET /cases/{case_id}`; null on every "
+            "other surface that embeds `CaseDetail`."
         ),
     )
 

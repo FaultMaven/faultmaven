@@ -331,7 +331,8 @@ turn did.
 **Searches run for the turn itself** (API contracts 14.24.0 and 14.25.0). Two more
 channels add to a turn's `sources`, each entry always `new_this_turn`: the lookup for a
 user's question about the knowledge base (`metadata.trigger` `question`,
-`orchestration-capabilities.md` §5.6), and the sections a `kb_qa` call answered from
+`orchestration-capabilities.md` §5.6), and the sections a `kb_qa` call answered from, as
+its synthesizer declares them (`vector-retrieval-architecture.md` §6, #3650)
 (`trigger` `kb_qa`, `core/investigation/kb_tool_citations.py`). `kb_qa` used to reach the
 user only as runbook titles inside its tool result, so a reply grounded in a runbook the
 model fetched cited nothing. Its sections are cited only when the reply the turn returns

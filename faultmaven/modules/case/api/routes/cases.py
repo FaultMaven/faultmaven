@@ -24,15 +24,24 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 
+from faultmaven.api.exception_handlers import (
+    DATABASE_UNAVAILABLE,
+    REVOCATION_STATE_UNKNOWN,
+)
 from faultmaven.api.middleware.idempotency import declare_replay_case
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.api.v1.dependencies import case_lease, take_case_lease
+from faultmaven.config.settings import get_settings
 from faultmaven.exceptions import (
+    CASE_NOT_FOUND,
+    CASE_RECORD_NOT_FOUND,
+    CASE_RECORD_UNAVAILABLE,
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
     DUPLICATE_REQUEST,
     AuthorizationError,
     CaseNotDriverError,
+    CaseRecordError,
     CommitOutcomeUnknown,
     ConflictError,
     FaultMavenException,
@@ -61,6 +70,7 @@ from faultmaven.models.api_models import (
     CaseDetail,
     CaseListFilter,
     CaseListResponse,
+    CaseRecord,
     CaseSearchRequest,
     CaseSummary,
     CaseUpdateRequest,
@@ -89,6 +99,7 @@ from faultmaven.modules.case.api.title_generation import (
     _generate_and_persist_title,
     _TitleDisclosureGateUnavailable,
 )
+from faultmaven.modules.case.domain.models.archiving import archive_notice
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
 from faultmaven.modules.case.domain.services.case_ui_adapter import (
     transform_case_for_ui,
@@ -859,8 +870,10 @@ async def get_case(
 
     For an archived case `archive` is set, `description` is a fixed text and the
     counts are 0: its title, state, how it ended, creator, driver and shares
-    stay. Every other route that returns its content, and every write but a
-    delete and an unshare, answers 409 `CASE_ARCHIVED`.
+    stay. What it held is in `GET /cases/{case_id}/record`. Every other route
+    that returns its content, and every write but a delete and an unshare,
+    answers 409 `CASE_ARCHIVED`. From 14 days before a finished case can be
+    archived, `archives_at` says when.
     """
     case_service = check_case_service_available(case_service)
 
@@ -870,7 +883,7 @@ async def get_case(
     response.headers["Expires"] = "0"
 
     try:
-        # The one read of an archived case that answers: without its content.
+        # An archived case is answered too, without its content.
         case = await resolve_case(
             case_service, case_id, current_user.user_id, content=False
         )
@@ -888,6 +901,12 @@ async def get_case(
         detail.deleting = bool(
             case.deleting_since
         ) or await case_service.delete_in_progress(case_id, case.enterprise_id)
+        if not detail.deleting:
+            detail.archives_at = archive_notice(
+                case,
+                start=get_settings().case.archiving_start_date,
+                now=datetime.now(timezone.utc),
+            )
         return detail
 
     except HTTPException:
@@ -906,6 +925,76 @@ async def get_case(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=error_response.model_dump(),
         )
+
+
+def _told_apart(meanings: Dict[str, str], more: str = "", **headers: Any) -> dict:
+    """A published answer whose ``x-error-code`` is one of ``meanings``."""
+    schema = {"type": "string", "enum": [*meanings]}
+    told = "; ".join(f"`{code}`: {meaning}" for code, meaning in meanings.items())
+    return {
+        "description": f"{told}.{more}",
+        "headers": {"x-error-code": {"schema": schema}, **headers},
+    }
+
+
+@router.get(
+    "/{case_id}/record",
+    response_model=CaseRecord,
+    responses={
+        404: _told_apart(
+            {
+                CASE_NOT_FOUND: "the case does not exist, was deleted, or the "
+                "caller cannot read it; the three are not told apart",
+                CASE_RECORD_NOT_FOUND: "the caller can read the case, and it is "
+                "not archived",
+            }
+        ),
+        503: _told_apart(
+            {
+                CASE_RECORD_UNAVAILABLE: "the record is missing or damaged, or its "
+                "storage failed, which says nothing about what the case held",
+                DATABASE_UNAVAILABLE: "the database could not be reached or did "
+                "not answer in time",
+                REVOCATION_STATE_UNKNOWN: "the authentication every route requires "
+                "could not read the token revocation store",
+            },
+            " A 503 with no `x-error-code` is an unlabelled one: a service the "
+            "route depends on is not available.",
+            **{
+                "Retry-After": {
+                    "description": "Seconds; never with an unlabelled 503.",
+                    "schema": {"type": "integer"},
+                }
+            },
+        ),
+    },
+    dependencies=[Depends(require_authentication)],
+)
+@trace("api_get_case_record")
+async def get_case_record(
+    case_id: str,
+    response: Response,
+    case_service: Optional[ICaseService] = Depends(_di_get_case_service_dependency),
+    current_user: UserDTO = Depends(require_authentication),
+) -> CaseRecord:
+    """
+    Read the record of an archived case
+
+    Whoever may read the case may read its record; that is checked at every read.
+    The text is given only when it is exactly what was archived.
+    """
+    case_service = check_case_service_available(case_service)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await case_service.read_record(case_id, current_user.user_id)
+    except NotFoundError as absent:
+        raise case_not_found_http() from absent
+    except CaseRecordError as refused:
+        if refused.error_code == CASE_RECORD_NOT_FOUND:
+            headers = {"x-error-code": CASE_RECORD_NOT_FOUND}
+            raise HTTPException(404, "This case is not archived.", headers)
+        headers = {"x-error-code": CASE_RECORD_UNAVAILABLE, "Retry-After": "60"}
+        raise HTTPException(503, "This case's record cannot be read now.", headers)
 
 
 @router.get(

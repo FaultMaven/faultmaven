@@ -2481,9 +2481,9 @@ def confirming_window(
     has no verdict, so the window before it still answers: the execution
     stamp can lag the user's report ("the config reads 100", the acceptance,
     then "checkout works"), and a problem-gone row alone — a relief, possibly
-    a workaround's — does not look at the fix. When the model declares that the
-    user reported the fix in their previous message
-    (``accepted_fix_reported_in``, #2427), the fix is dated to that message
+    a workaround's — does not look at the fix. When the words that
+    report the fix (``accepted_fix_report_quote``) are in the user's previous
+    message and not in this one (#2427, #3652), the fix is dated to that message
     within its bound (``stage_gates._date_to_the_report``), so its window holds
     that message's rows and the registration turn's paste is post-fix. Read
     off ``carried_fix_windows`` alone, so the gate reads a failed fix the same whether

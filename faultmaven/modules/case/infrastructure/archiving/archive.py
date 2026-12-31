@@ -1,7 +1,7 @@
 """Write, check and read a case's archive in storage (#3576).
 
-Nothing calls this yet, and it writes no row: a later stage records what
-:func:`write_archive` returns. The form is in
+Only the record of a case is read yet. Nothing here writes a row: a later stage
+records what :func:`write_archive` returns. The form is in
 ``docs/architecture/data-and-storage/case-archiving.md``.
 
 No error of this module holds a file's name, a key or a text of the case.
@@ -16,9 +16,12 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 from uuid import uuid4
 
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
+from faultmaven.exceptions import ServiceError
 from faultmaven.infrastructure.persistence.database import transaction_settings
+from faultmaven.infrastructure.persistence.models import CaseArchiveModel
 from faultmaven.modules.case.infrastructure.archiving.content import (
     ArchiveContentError,
     _parse,
@@ -38,6 +41,10 @@ MANIFEST, CONTENT, TEXT = "manifest.json", "content.json", "case.txt"
 #: Room for more than ten thousand uploads.
 MANIFEST_LIMIT_BYTES = 8 * 1024 * 1024
 
+#: Of the stored text. No archive with a larger one is written, and none is read
+#: for a record: a request holds all of it in memory.
+TEXT_LIMIT_BYTES = 32 * 1024 * 1024
+
 #: How long the writer waits for its table locks, all of them together. It holds
 #: some while it waits for the next, so this is below PostgreSQL's
 #: ``deadlock_timeout`` (1 s by default): the writer gives up before the database
@@ -47,9 +54,21 @@ _LOCK_WAIT_MS = 800
 #: What is wrong with an object that a manifest names.
 MISSING, DIFFERS = "missing", "differs"
 
+#: What a reader uses of the manifest's entries, an upload's by its status.
+_OBJECT = {"key": str, "size": int, "sha256": str}
+_UPLOAD = {
+    "stored": {"file_id": str, **_OBJECT},
+    "missing": {"file_id": str, "key": str},
+    "no_key": {"file_id": str, "key": type(None)},
+}
+
 
 class ArchiveReadError(Exception):
     """The archive cannot be read or checked by this program, or is damaged."""
+
+    def __init__(self, archive_id: str | None, why: str):
+        self.archive_id = archive_id
+        super().__init__(f"archive {archive_id}: {why}")
 
 
 class ArchiveStorage(Protocol):
@@ -128,6 +147,8 @@ async def write_archive(
     uploads = [await _upload(storage, case, row) for row in rows]
 
     page = readable_text(content.data).encode()
+    if len(page) > TEXT_LIMIT_BYTES:
+        raise ArchiveContentError("the text is over its size limit")
     files = {
         CONTENT: (content.data, "application/json"),
         TEXT: (page, "text/plain; charset=utf-8"),
@@ -196,13 +217,71 @@ async def read_archive(storage: ArchiveStorage, archive: Archive) -> tuple[bytes
     """
     manifest, wrong = await _manifest(storage, archive)
     if wrong:
-        raise ArchiveReadError(f"archive {archive.archive_id}: {MANIFEST} {wrong}")
+        raise ArchiveReadError(archive.archive_id, f"{MANIFEST} {wrong}")
     read = {}
     for name in (CONTENT, TEXT):
         read[name], wrong = await _fetch(storage, archive, manifest["objects"][name])
         if wrong:
-            raise ArchiveReadError(f"archive {archive.archive_id}: {name} {wrong}")
-    return read[CONTENT], read[TEXT].decode()
+            raise ArchiveReadError(archive.archive_id, f"{name} {wrong}")
+    return read[CONTENT], _decoded(archive, read[TEXT])
+
+
+async def archive_that_counts(
+    session: AsyncSession, enterprise_id: str, case_id: str
+) -> Archive | None:
+    """The case's newest archive, or None. Everything that asks which archive of
+    a case counts asks here, with the ids of the case it has loaded.
+
+    Raises:
+        ArchiveReadError: its row names another enterprise, whose storage is not
+            to be read for this case.
+    """
+    model = CaseArchiveModel
+    newest = (
+        select(model)
+        .where(model.case_id == case_id)
+        .order_by(model.written_at.desc(), model.archive_id.desc())
+        .limit(1)
+    )
+    row = (await session.execute(newest)).scalar_one_or_none()
+    if row is None:
+        return None
+    if row.enterprise_id != enterprise_id:
+        raise ArchiveReadError(row.archive_id, "a row of another enterprise")
+    return Archive(
+        row.archive_id, enterprise_id, case_id, row.manifest_hash, row.written_at
+    )
+
+
+async def read_text(storage: ArchiveStorage | None, archive: Archive) -> str:
+    """The archive's readable text, by its manifest. Nothing else is read.
+
+    Raises:
+        ArchiveReadError: storage failed, the manifest is not one this program can
+            use, or the text is missing, differs or is too large.
+    """
+    try:
+        if storage is None:
+            raise ServiceError("no file storage")
+        manifest, wrong = await _manifest(storage, archive)
+        name = MANIFEST
+        if not wrong:
+            name, entry = TEXT, manifest["objects"][TEXT]
+            if entry["size"] > TEXT_LIMIT_BYTES:
+                raise ArchiveReadError(archive.archive_id, "the text is too large")
+            data, wrong = await _fetch(storage, archive, entry)
+        if wrong:
+            raise ArchiveReadError(archive.archive_id, f"{name} {wrong}")
+        return _decoded(archive, data)
+    except ServiceError as error:
+        raise ArchiveReadError(archive.archive_id, "storage failed") from error
+
+
+def _decoded(archive: Archive, text: bytes) -> str:
+    try:
+        return text.decode()
+    except UnicodeDecodeError:  # it holds the text
+        raise ArchiveReadError(archive.archive_id, f"{TEXT} is not UTF-8") from None
 
 
 @asynccontextmanager
@@ -268,19 +347,27 @@ def _measured(data: bytes) -> dict[str, Any]:
 
 async def _manifest(storage: ArchiveStorage, archive: Archive) -> tuple[dict, str]:
     """The manifest, or what is wrong with it. Its size and then its hash are
-    compared before anything in it is used, and then its format and its keys."""
+    compared before anything in it is used, and then its format, its form and its
+    keys: what a reader uses of it is there and of its kind."""
     case = (archive.enterprise_id, archive.case_id)
     key = storage.archive_key(*case, archive.archive_id, MANIFEST)
     expected = {"key": key, "sha256": archive.manifest_hash}
     data, wrong = await _fetch(storage, archive, expected)
     if wrong:
         return {}, wrong
-    manifest = json.loads(data)
-    if manifest.get("format") != ARCHIVE_FORMAT:
-        raise ArchiveReadError(f"archive {archive.archive_id}: an unknown format")
+    try:
+        manifest = json.loads(data)
+        known = manifest.get("format") == ARCHIVE_FORMAT
+        formed = known and _is_formed(manifest["objects"], manifest["uploads"])
+    except (LookupError, TypeError, ValueError, AttributeError, RecursionError):
+        # ``from None``: it can hold a text of the case.
+        raise ArchiveReadError(archive.archive_id, "of no known form") from None
+    if not formed:
+        why = "of no known form" if known else "an unknown format"
+        raise ArchiveReadError(archive.archive_id, why)
     ids = ("archive_id", "enterprise_id", "case_id")
     if not (
-        all(manifest[name] == getattr(archive, name) for name in ids)
+        all(manifest.get(name) == getattr(archive, name) for name in ids)
         and all(
             entry["key"] == storage.archive_key(*case, archive.archive_id, name)
             for name, entry in manifest["objects"].items()
@@ -288,11 +375,23 @@ async def _manifest(storage: ArchiveStorage, archive: Archive) -> tuple[dict, st
         and all(
             storage.is_case_key(*case, entry["key"], upload=True)
             for entry in manifest["uploads"]
-            if entry["key"]
+            if entry["key"] is not None
         )
     ):
-        raise ArchiveReadError(f"archive {archive.archive_id}: not of this case")
+        raise ArchiveReadError(archive.archive_id, "not of this case")
     return manifest, ""
+
+
+def _is_formed(objects: dict, uploads: list) -> bool:
+    entries = [(entry, _OBJECT) for entry in objects.values()]
+    entries += [(entry, _UPLOAD[entry["status"]]) for entry in uploads]
+    return (
+        objects.keys() == {CONTENT, TEXT}
+        and type(uploads) is list
+        and all(
+            type(e[name]) is kind for e, form in entries for name, kind in form.items()
+        )
+    )
 
 
 async def _fetch(

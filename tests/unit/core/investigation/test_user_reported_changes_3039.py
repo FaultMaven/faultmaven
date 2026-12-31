@@ -76,6 +76,7 @@ from faultmaven.modules.case.domain.models.solution import (
     Solution,
     SolutionType,
 )
+from tests.case_builders import FIX_REPORT, user_said
 from tests.unit.core.investigation.bound_rows import (
     bound_evidence,
     bound_to_add,
@@ -438,7 +439,7 @@ class TestTheRecordRenders:
         its report kept on record at its turn."""
         block = user_changes_block(_reported_case(), _Fold(leg="chain"))
         assert "accepted_action_ref naming its ACTION_ID" in block
-        assert "leave accepted_fix_reported_in unset" in block
+        assert "leave accepted_fix_report_quote unset" in block
         assert USER_CHANGES_REPROPOSE_LINE not in block
 
     def test_a_recorded_withdrawn_solution_registers_by_name(self):
@@ -549,13 +550,14 @@ class TestReviewCases:
         case = _downgraded_case()
         action = _diagnostic(case)
         case.current_turn = 6
+        user_said(case, 5)
 
         await _apply(
             case,
             milestones=MilestoneUpdates(
                 solution_accepted=True,
                 accepted_action_ref=action.action_id,
-                accepted_fix_reported_in="previous_message",
+                accepted_fix_report_quote=FIX_REPORT,
             ),
         )
 
@@ -635,13 +637,14 @@ class TestReviewCases:
         cue = build_investigation_context(case, "status pasted")["pending_action"]
         assert f"accepted_action_ref: {action.action_id}" in cue
         case.current_turn = 6
+        user_said(case, 5)
 
         await _apply(
             case,
             milestones=MilestoneUpdates(
                 solution_accepted=True,
                 accepted_action_ref=action.action_id,
-                accepted_fix_reported_in="previous_message",
+                accepted_fix_report_quote=FIX_REPORT,
             ),
         )
 
@@ -784,8 +787,8 @@ class TestReviewCases:
         assert f"DIAGNOSTIC {fix.action_id} is a downgraded fix" in text
         assert (
             f"set solution_accepted with accepted_action_ref {fix.action_id} "
-            "(accepted_fix_reported_in previous_message when they reported it "
-            "in the previous message): that registers it as the fix once its "
+            "and accepted_fix_report_quote, their words saying so: that "
+            "registers it as the fix once its "
             "root cause is established, and puts the report on record until "
             "then."
         ) in text
@@ -855,7 +858,7 @@ class TestTheCue:
         aid = _diagnostic(case).action_id
         assert f"set solution_accepted, with accepted_action_ref: {aid}, " in cue
         assert "registers it as the fix" in cue
-        assert "re-propose" not in cue and "accepted_fix_reported_in" not in cue
+        assert "re-propose" not in cue and "accepted_fix_report_quote" not in cue
 
     def test_a_downgraded_workaround_is_reported_by_mitigation_accepted(self):
         case = _downgraded_case()
