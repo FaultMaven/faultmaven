@@ -3,7 +3,9 @@
 The request sweep's counterpart: a scripted reply, with a marker in one place at
 a time, is answered to a turn of the booted app at ``DEBUG``. The places come
 from the response schemas and from the parameters of the tools the turn offers,
-so a new field is swept with no edit here.
+so a new field is swept with no edit here. Each place of each schema is marked
+in a turn that asks for that schema: which code handles a place depends on the
+case's stage too, so one that two schemas share is marked in both.
 """
 
 import json
@@ -154,19 +156,6 @@ def turn(send, monkeypatch):  # noqa: F811
     return run
 
 
-def _swept(schema):
-    """The places of ``schema``, but those a schema before it has too."""
-    places = {}
-    for each in CASES:
-        document = each.model_json_schema()
-        SCHEMAS.clear()
-        SCHEMAS.update(document.get("$defs", {}))
-        own = dict.fromkeys(_places("", document))
-        if each is schema:
-            return [at for at in own if at not in places]
-        places |= own
-
-
 def test_every_schema_a_turn_asks_for_is_swept():
     asked = {schemas.get_schema_for_stage(stage) for stage in InvestigationStage}
     assert asked <= set(CASES)
@@ -177,7 +166,7 @@ def test_no_line_holds_a_field_of_a_reply(turn, schema):
     declared = schema.model_json_schema()
     turn(schema, _document(declared))
     held = set()
-    for at in _swept(schema):
+    for at in dict.fromkeys(_places("", declared)):
         sent = [(MARKER, {})]
         if re.search("_(id|ids|ref)$", str(at[-1] or at[-2])):
             # A slot, too; and a journal entry that stands without its reference.

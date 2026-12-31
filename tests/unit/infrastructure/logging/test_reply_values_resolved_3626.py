@@ -1,6 +1,7 @@
-"""The lines about a model's reply that ``test_reply_sweep_turn_3626.py`` and
-``test_reply_sweep_conversion_3626.py`` do not drive, and what a line still shows
-of a value our code resolved (#3626, principles section 7 "Who decides")."""
+"""What the reply sweeps (``test_reply_sweep_turn_3626.py`` and
+``test_reply_sweep_conversion_3626.py``) do not show: two lines about a model's
+reply that they do not run, and what a line still shows of a value our code
+resolved (#3626, principles section 7 "Who decides")."""
 
 import logging
 from types import SimpleNamespace
