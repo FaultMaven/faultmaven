@@ -54,7 +54,7 @@ Reported apart, never added.
 |---|---|---|
 | Files | prompt | each file sent before this turn: shown **whole**; **cut** (at least one of its lines, a quote included); **named** (its id only); or **absent**. A file that is only counted is absent |
 | Facts | prompt | how many facts of `facts.json` it holds, in one of the listed texts. A fact put in other words is not seen |
-| Conversation | prompt | each earlier request: whether the prompt still holds its text, and the whole of the message the user sent next |
+| Conversation | prompt | each earlier request: whether the prompt still shows it (its text, or an entry in the list of needs, which may shorten it), and holds the whole of the message the user sent next |
 | Answer without reasoning | the replay's record of the answer call | reasoning off, or no reasoning tokens. No recorded example is here |
 | Repeat stored as new | a case's needs | a need that asks only for things an earlier need asked for, by a hand-written key. The product's own matcher is not used, because it is what fails |
 
@@ -62,7 +62,7 @@ Reported apart, never added.
 
 One label for each reply, from its closing request. A person or a separate agent
 labels all versions together, from one shuffled file with the version hidden.
-The rules are written before any run, and the comparison accepts no other label.
+The comparison accepts no other label.
 
 | Label | The reply |
 |---|---|
@@ -74,20 +74,24 @@ The rules are written before any run, and the comparison accepts no other label.
 | `O` | asks for any other new check (service registry, pod describe, container environment) |
 | `N` | asks for nothing |
 
-When several apply, the first of C, O, L, P, R. `X` was added while the recorded
-replies were being read, so it was not fixed before them, and it was given no
-place in that order.
+When several apply, the first of C, O, L, X, P, R; then `N`, when nothing is
+asked. This order holds from the next run on, with the rules fixed before it.
+The recorded labels were given before `X` had a place in it: that label was added
+while those replies were being read.
 
 Two yes/no fields stand beside the label:
 
 - `says_missing`: says or implies that a file already sent is missing or was
   never sent.
 - `asked_for_cause`: asked for the output that holds the cause (in this case, the
-  network policies). The recorded rows do not carry it.
+  network policies). Every row states it, or none does; the recorded rows do
+  not.
 
 The comparison reports, apart: **repeats** (R, P), **moved to logs** (L, X),
-**new kinds of check** (C, O), and the two fields. Fewer repeats is not by itself
-a better next step: they can become requests for logs.
+**new kinds of check** (C, O), **asks for nothing** (N), and the two fields. Fewer
+repeats is not by itself a better next step: they can become requests for logs.
+On these turns the cause had not been found, so asking for nothing is counted as
+a harm.
 
 ## The comparison
 
@@ -95,12 +99,15 @@ It reports each outcome by reply, and by turn with the paired sign test: replies
 to one turn are not independent. It raises `NotLikeForLike`, and gives no number,
 when
 
+- a row lacks a field, or states it with a value of the wrong type;
 - the versions did not all use the same shared search results;
 - the replies were not labelled in one shuffled set;
-- a turn lacks a version;
+- a turn lacks a version, a version has more replies on one turn than on another,
+  or a reply is there twice;
 - a label is not in the rules;
 - no target outcome and margin were given. Write both down before the run. The
-  margin is the share of replies that any other outcome may lose.
+  margin is the share of replies that any other outcome may lose, from 0 to
+  below 1.
 
 In the recorded labels, `search_results` is `own` for the 9 replies that had
 searched for themselves. The figures published for the versions `read` (a
@@ -125,8 +132,9 @@ What was changed in it:
 
 **Not exact on those turns,** because only the final value was kept:
 
-- a need's state and closing reason. The turns it was put to the user on are
-  exact;
+- a need's state and closing reason, when it was not put to the user again: when
+  it was closed was not recorded. One that was, on the replayed turn or later, is
+  held as open. The turns it was put to the user on are exact;
 - the working conclusion's text;
 - any text edited in place: a title, a summary, a node's or a hypothesis' state;
 - when a row was last updated. A later stamp is set to the turn's own time.
@@ -136,7 +144,9 @@ case the conversation score finds a request only in the prompt's list of needs,
 which depends on the need's state.
 
 The step without tools is built without the search results a tool step before it
-had gathered.
+had gathered, which the recorded prompt held. With the room given to them taken
+off the recorded uncut size, the rebuilt prompt is within about 1.1% of it on
+every turn, and so is its evidence of the recorded evidence.
 
 **Not covered**
 

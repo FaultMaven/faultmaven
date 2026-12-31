@@ -3,8 +3,8 @@ README says, and refuses what it cannot measure.
 
 The scores are pinned on small built cases, whose state is exact: a sound input,
 and one damaged in one respect only. The recorded case is pinned against what
-its own turns recorded. No test here pins what today's prompt scores on it: that
-is what later stages change.
+its own turns recorded. But for one open need that the prompt lists, no test here
+pins what today's prompt scores on it: that is what later stages change.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from faultmaven.core.investigation.kb_push import prompt_kb_entries
-from faultmaven.modules.case.contracts import Evidence, UploadedFile
+from faultmaven.modules.case.contracts import CaseState, Evidence, UploadedFile
 from faultmaven.modules.case.domain.models.evidence_needs import EvidenceNeed
 from tests.case_builders import investigating_case
 from tests.eval.prompt_composition import compare, replay, scores
@@ -134,6 +134,52 @@ def test_a_request_and_its_answer_are_lost_when_the_conversation_is_cut():
     # The same words under another turn's heading are another message.
     moved = full.replace("TURN 6:", "TURN 7:")
     assert scores.asks_held(moved, moment) == [(need, 5, True, False)]
+
+
+def test_a_request_the_list_of_needs_shortens_is_still_shown():
+    needs = [
+        _conversation()
+        .case.evidence_needs[0]
+        .model_copy(
+            update={
+                "need_id": f"eneed_{n:012x}",
+                "request_text": f"{n} " + "waiting client, " * 20,
+                "purpose": "symptom_verification",
+                "state": "pending",
+                "superseded_reason": None,
+                # Half are asks the engine has stopped putting: another list.
+                "surfaced_turns": [1, 2, 3] if n % 2 else [7],
+            }
+        )
+        for n in range(30)
+    ]
+    talk = [{"turn_number": n, "role": "user", "content": "Ok."} for n in range(1, 9)]
+
+    def built(pool: list, message: str = "What next?") -> tuple[str, list[str]]:
+        """The prompt, and the needs whose request it is found to hold."""
+        moment = _moment(20, evidence_needs=pool, messages=talk)
+        moment = moment._replace(message=message)
+        prompt = replay.prompt_for(moment)
+        assert not any(need.request_text in prompt for need in pool)
+        asks = scores.asks_held(prompt, moment)
+        return prompt, sorted({ask.need_id for ask in asks if ask.request_held})
+
+    one, held = built(needs[:1])
+    assert held == [needs[0].need_id]
+
+    # Too many to list: the last are named only, by an id and no text.
+    many, held = built(needs)
+    unlisted = re.findall(r"eneed_\w+", " ".join(re.findall("ids not shown:.*", many)))
+    assert unlisted and held
+    assert held == sorted({need.need_id for need in needs} - set(unlisted))
+
+    # The user quotes the list, and the need is closed.
+    quote = re.search(r"^<evidence_needs>$.*?^</evidence_needs>$", one, re.S | re.M)
+    closed = needs[0].model_copy(
+        update={"state": "superseded", "superseded_reason": "answered"}
+    )
+    quoted, held = built([closed], quote.group())
+    assert quote.group() in quoted and held == []
 
 
 def test_an_answer_without_reasoning_is_told_from_one_with():
@@ -269,7 +315,6 @@ def _plant_later(record: dict, turn: int, now: datetime) -> dict:
         else:
             rows.append(row)
 
-    record["evidence_needs"][0]["surfaced_turns"].append(turn)
     for field in ("hypotheses", "causal_nodes"):
         for holder in record[field].values():
             for link in holder["evidence_links"][:1]:
@@ -299,6 +344,54 @@ def test_a_recorded_turn_builds_both_steps_on_its_own_clock(turn, record):
         assert f"CURRENT_TIME: {moment.now.isoformat()}\n" in prompt
         assert f"CASE_ID: {moment.case.case_id}" in prompt
         assert len(scores.files_shown(prompt, moment)) == len(earlier)
+
+
+def test_a_recorded_turn_is_built_in_the_mode_the_service_gave_it(record):
+    moments = {turn: replay.case_at(turn, record) for turn in TURNS}
+    modes = {turn: replay.mode_of(moment) for turn, moment in moments.items()}
+    assert modes == {**dict.fromkeys(TURNS, "directed_analysis"), 27: "triage"}
+
+    own, same, triage = (
+        replay.prompt_for(moments[18], WITH_TOOLS, **options)
+        for options in (
+            {},
+            {"processing_mode": modes[18]},
+            {"processing_mode": "triage"},
+        )
+    )
+    assert own == same != triage
+
+
+@pytest.mark.parametrize(
+    "text, state, mode",
+    [
+        (_output(8, 400), "investigating", "directed_analysis"),
+        ("ok", "investigating", "triage"),
+        (_output(8, 400), "inquiry", "triage"),
+    ],
+)
+def test_only_a_file_with_something_to_read_changes_the_mode(text, state, mode):
+    moment = _moment(8, uploaded_files=[_file(8, text)])
+    moment.case.state = CaseState(state)
+    assert replay.mode_of(moment._replace(message="Here is the output.")) == mode
+
+
+@ALL_TURNS
+def test_a_need_asked_for_again_later_is_still_open(turn, record):
+    last_asked = {
+        n["need_id"]: max(n["surfaced_turns"]) for n in record["evidence_needs"]
+    }
+    final = {n["need_id"]: n["state"] for n in record["evidence_needs"]}
+    moment = replay.case_at(turn, record)
+    for need in moment.case.evidence_needs:
+        asked_again = last_asked[need.need_id] >= turn
+        assert need.state.value == ("pending" if asked_again else final[need.need_id])
+        assert need.is_outstanding == (need.superseded_reason is None)
+
+
+def test_the_prompt_lists_a_need_that_was_still_open(record):
+    prompt = replay.prompt_for(replay.case_at(20, record))
+    assert "- [eneed_942743702d35] This output will show whether" in prompt
 
 
 def test_two_builds_of_a_step_are_the_same_bytes(record):
@@ -350,6 +443,7 @@ def _reply(version: str, turn: int, label: str, **fields) -> dict:
         "label_set": "one",
         "version": version,
         "turn": turn,
+        "repeat": 0,
         "label": label,
         "says_missing": False,
         "search_results": "shared",
@@ -375,6 +469,11 @@ def test_the_readme_defines_every_label_the_comparison_accepts():
     assert set(defined) == compare.LABELS
 
 
+def test_no_label_leaves_the_result_unseen():
+    counted = [outcome.labels for outcome in compare.OUTCOMES.values()]
+    assert frozenset().union(*counted) == compare.LABELS
+
+
 def test_a_version_with_fewer_repeats_scores_better_by_turn_and_by_reply():
     sound = compare.compare(_replies("C"), **GATE)
     repeats = sound.versions["new"]["repeats"]
@@ -390,6 +489,7 @@ def test_a_version_with_fewer_repeats_scores_better_by_turn_and_by_reply():
     "bad, outcome",
     [
         ({"label": "L"}, "moved to logs"),
+        ({"label": "N"}, "asks for nothing"),
         ({"says_missing": True}, "says a sent file is missing"),
     ],
 )
@@ -409,8 +509,12 @@ def test_repeats_that_became_something_worse_are_reported(bad, outcome):
         ({"search_results": "own"}, "same search results"),
         ({"label_set": "two"}, "one shuffled set"),
         ({"label": "Z"}, "not in the rules"),
-        ({"label": None}, "not in the rules"),
         ({"turn": 99}, "lack a version"),
+        *(({field: None}, "states properly") for field in compare.FIELDS),
+        *(({field: 1.0}, "states properly") for field in compare.FIELDS),
+        ({"turn": True}, "states properly"),
+        ({"says_missing": 0}, "states properly"),
+        ({"asked_for_cause": True}, "states properly"),
     ],
 )
 def test_one_reply_that_is_not_like_for_like_stops_the_comparison(change, reason):
@@ -418,6 +522,53 @@ def test_one_reply_that_is_not_like_for_like_stops_the_comparison(change, reason
     rows[0].update(change)
     with pytest.raises(compare.NotLikeForLike, match=reason):
         compare.compare(rows, **GATE)
+
+
+@pytest.mark.parametrize("field", compare.FIELDS)
+def test_a_field_misspelt_in_every_reply_stops_the_comparison(field):
+    rows = _replies("C")
+    for row in rows:
+        row[f"{field}s"] = row.pop(field)
+    with pytest.raises(compare.NotLikeForLike, match=field):
+        compare.compare(rows, **GATE)
+
+
+def test_whether_the_cause_was_asked_for_is_labelled_for_all_replies_or_none():
+    name = "asked for the output that holds the cause"
+    rows = [{**r, "asked_for_cause": r["version"] == "new"} for r in _replies("C")]
+    assert compare.compare(rows, **GATE).versions["new"][name].turns_higher == 6
+    rows[0]["asked_for_cause"] = None
+    with pytest.raises(compare.NotLikeForLike, match="asked_for_cause"):
+        compare.compare(rows, **GATE)
+
+
+def test_replies_that_are_uneven_or_counted_twice_stop_the_comparison():
+    # Requests for logs rise on both turns, and fall from 3 of 5 to 2 of 5.
+    rows = [
+        _reply(version, turn, label, repeat=n)
+        for version, turn, labels in (
+            ("base", 1, "LLLR"),
+            ("base", 2, "R"),
+            ("new", 1, "L"),
+            ("new", 2, "LRRR"),
+        )
+        for n, label in enumerate(labels)
+    ]
+    logs = compare.tally(rows).versions["new"]["moved to logs"]
+    assert logs[:6] == (2, 5, 3, 5, 0, 2)
+    with pytest.raises(compare.NotLikeForLike, match=r"every turn: \['base', 'new'\]"):
+        compare.compare(rows, **GATE)
+
+    with pytest.raises(compare.NotLikeForLike, match="twice"):
+        compare.compare(_replies("C") * 2, **GATE)
+
+
+@pytest.mark.parametrize(
+    "margin", [-0.1, 1, 1.5, False, "0.1", float("nan"), float("inf")]
+)
+def test_a_margin_that_is_not_a_share_is_refused(margin):
+    with pytest.raises(compare.NotLikeForLike, match="margin is not a share"):
+        compare.compare(_replies("C"), target="repeats", margin=margin)
 
 
 def test_no_number_without_a_labelled_target_and_a_margin():

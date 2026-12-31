@@ -1,13 +1,14 @@
 """Compare prompt versions by labelled replies: the gate (README.md).
 
-``compare`` gives numbers only for replies that are like for like, against a
-target and a margin written down first. ``tally`` counts any rows, and says what
-is not like for like about them.
+``compare`` gives numbers only for replies that are fully labelled and like for
+like, against a target and a margin written down first. ``tally`` counts other
+rows too, and says what is not like for like about them.
 """
 
 from __future__ import annotations
 
 import math
+from collections import Counter
 from typing import Any, Iterable, Mapping, NamedTuple, Optional
 
 #: The README's table defines each. No other label is accepted.
@@ -31,10 +32,23 @@ OUTCOMES = {
     "repeats": Outcome(frozenset("RP"), None, -1),
     "moved to logs": Outcome(frozenset("LX"), None, -1),
     "new kinds of check": Outcome(frozenset("CO"), None, +1),
+    "asks for nothing": Outcome(frozenset("N"), None, -1),
     "says a sent file is missing": Outcome(frozenset(), "says_missing", -1),
     "asked for the output that holds the cause": Outcome(
         frozenset(), "asked_for_cause", +1
     ),
+}
+
+
+#: What every row states. ``asked_for_cause`` is stated by all rows or by none.
+FIELDS = {
+    "version": str,
+    "turn": int,
+    "repeat": int,
+    "label": str,
+    "label_set": str,
+    "search_results": str,
+    "says_missing": bool,
 }
 
 
@@ -67,16 +81,28 @@ def sign_p(lower: int, higher: int) -> float:
     return min(1.0, 2 * tail / 2**n)
 
 
+def _unstated(rows: list[Mapping[str, Any]]) -> list[str]:
+    """The fields that some row lacks, or states with a value of another type."""
+    fields = dict(FIELDS)
+    if any("asked_for_cause" in row for row in rows):
+        fields["asked_for_cause"] = bool
+    # By exact type, because a bool is an int.
+    return [k for k, t in fields.items() if any(type(r.get(k)) is not t for r in rows)]
+
+
 def _objections(rows: list[Mapping[str, Any]], baseline: str) -> list[str]:
     """Why ``rows`` are not like for like; empty when they are."""
+    unstated = _unstated(rows)
+    if unstated:
+        return [f"fields that not every reply states properly: {unstated}"]
     found = []
-    unknown = {str(row.get("label")) for row in rows} - LABELS
+    unknown = {row["label"] for row in rows} - LABELS
     if unknown:
         found.append(f"labels that are not in the rules: {sorted(unknown)}")
-    results = {str(row.get("search_results")) for row in rows}
+    results = {row["search_results"] for row in rows}
     if results != {"shared"}:
         found.append(f"replies did not share the same search results: {results}")
-    sets = {str(row.get("label_set")) for row in rows}
+    sets = {row["label_set"] for row in rows}
     if len(sets) != 1:
         found.append(f"not labelled in one shuffled set: {sorted(sets)}")
     versions = {row["version"] for row in rows}
@@ -86,6 +112,13 @@ def _objections(rows: list[Mapping[str, Any]], baseline: str) -> list[str]:
     lacking = {(t, v) for t, _ in seen for v in versions} - seen
     if lacking:
         found.append(f"turns that lack a version: {sorted(lacking)}")
+    if len({(r["version"], r["turn"], r["repeat"]) for r in rows}) != len(rows):
+        found.append("a reply is there twice")
+    # Else a version's share of all replies is not the mean of its turns'.
+    counts = Counter((row["version"], row["turn"]) for row in rows)
+    uneven = {v for v in versions if len({counts[v, t] for t, _ in seen}) != 1}
+    if uneven:
+        found.append(f"not as many replies on every turn: {sorted(uneven)}")
     return found
 
 
@@ -143,15 +176,20 @@ def compare(
 ) -> Result:
     """Every outcome of each version beside the baseline's, or
     ``NotLikeForLike``. ``target`` is the outcome the change is meant to
-    improve; ``margin`` is how much of the replies another may lose."""
-    counted = tally(rows, baseline)
-    objections = list(counted.not_like_for_like)
+    improve; ``margin`` is the share of replies another may lose, from 0 to
+    below 1."""
+    rows = list(rows)
+    objections = _objections(rows, baseline)
     if target not in OUTCOMES or margin is None:
         objections.append("no target and margin were written down first")
-    elif None in [outcomes[target] for outcomes in counted.versions.values()]:
+    elif any(OUTCOMES[target].hit(row) is None for row in rows):
         objections.append(f"the target was not labelled: {target}")
+    # Not a number fails the range too.
+    if margin is not None and (type(margin) not in (int, float) or not 0 <= margin < 1):
+        objections.append(f"the margin is not a share from 0 to below 1: {margin}")
     if objections:
         raise NotLikeForLike("; ".join(objections))
+    counted = tally(rows, baseline)
 
     def change(name: str, p: Paired) -> float:
         rise = p.count / p.replies - p.base_count / p.base_replies

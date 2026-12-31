@@ -36,6 +36,23 @@ def _elements(prompt: str, name: str, attribute: str = "") -> str:
     return "\n".join(_TAG.sub("\n", body) for _, body in found)
 
 
+def _needs_listed(prompt: str) -> dict[str, str]:
+    """The request text the prompt's own list of needs shows, by need id: whole,
+    or its start. The list's tag has no fence value, so what the fenced elements
+    quote is taken out first."""
+    own = re.sub(
+        rf'<(\w+)\b[^<>]*fence="{FENCE}">.*?</\1 fence="{FENCE}">',
+        "",
+        prompt,
+        flags=re.DOTALL,
+    )
+    blocks = re.findall(
+        r"^<evidence_needs>$(.*?)^</evidence_needs>$", own, re.DOTALL | re.MULTILINE
+    )
+    entry = r"^ *- \[(eneed_\w+)\] (.*?)…? \((?:SYMPTOM|CAUSAL), "
+    return dict(re.findall(entry, "\n".join(blocks), re.DOTALL | re.MULTILINE))
+
+
 def files_shown(prompt: str, moment: Moment) -> dict[str, str]:
     """How the prompt shows each file sent before this turn: ``whole``, ``cut``
     (at least one of its lines), ``named`` (its id only) or ``absent``. A file
@@ -78,10 +95,16 @@ class Ask(NamedTuple):
 
 
 def asks_held(prompt: str, moment: Moment) -> list[Ask]:
-    """Whether the prompt still holds each earlier request, and the whole of the
+    """Whether the prompt still shows each earlier request, by its text or by an
+    entry in the list of needs that may shorten it, and holds the whole of the
     message the user sent next. A message is looked for on its own turn: many
     say only "Here is the output."."""
-    flat = _flat(prompt)
+    flat, listed = _flat(prompt), _needs_listed(prompt)
+
+    def shown(need: EvidenceNeed) -> bool:
+        request, start = _flat(need.request_text), _flat(listed.get(need.need_id, ""))
+        return request in flat or bool(start and request.startswith(start))
+
     messages = {
         m["turn_number"]: m["content"]
         for m in moment.case.messages
@@ -100,7 +123,7 @@ def asks_held(prompt: str, moment: Moment) -> list[Ask]:
         Ask(
             need.need_id,
             turn,
-            _flat(need.request_text) in flat,
+            shown(need),
             _flat(messages[turn + 1]) in quoted.get(turn + 1, ""),
         )
         for need in moment.case.evidence_needs

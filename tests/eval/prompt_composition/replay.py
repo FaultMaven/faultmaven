@@ -30,7 +30,13 @@ from faultmaven.core.investigation.prompts.templates.tool_text import (
     NO_TOOLS,
     GivenTools,
 )
-from faultmaven.modules.agent.domain.services.query_classifier import classify_query
+from faultmaven.modules.agent.domain.services.investigation_service.attachments import (
+    _delivers_evidence,
+)
+from faultmaven.modules.agent.domain.services.query_classifier import (
+    attachment_reroute,
+    classify_query,
+)
 from faultmaven.modules.case.domain.models.case import Case
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 
@@ -118,6 +124,11 @@ def case_at(turn: int, record: Optional[dict] = None) -> Moment:
     for holder in (*raw["hypotheses"].values(), *raw["causal_nodes"].values()):
         holder["evidence_links"] = keep(holder["evidence_links"], None, "analyzed_at")
     for need in raw["evidence_needs"]:
+        # Put to the user again from this turn on, so not closed yet. When any
+        # other need was closed was not recorded.
+        if max(need["surfaced_turns"], default=0) >= turn:
+            if need["state"] in ("fulfilled", "superseded"):
+                need.update(state="pending", superseded_reason=None)
         need["surfaced_turns"] = [t for t in need["surfaced_turns"] if t < turn]
 
     # When a row was last touched says nothing about what changed in it, so a
@@ -148,16 +159,31 @@ def case_at(turn: int, record: Optional[dict] = None) -> Moment:
     return Moment(case, message["content"], now)
 
 
+def mode_of(moment: Moment) -> str:
+    """The processing mode the service gives the turn: the message's own, unless
+    a file the turn carried is evidence to read."""
+    case = moment.case
+    arrived = [f for f in case.uploaded_files if f.arrived_on(case.current_turn)]
+    mode = classify_query(moment.message, has_attachments=bool(arrived)).mode
+    # A file whose type could not be decided holds a placeholder in place of its
+    # text. The recorded case has none.
+    if any(
+        _delivers_evidence(
+            SimpleNamespace(uploaded_file=f, classification_failed=False)
+        )
+        for f in arrived
+    ):
+        mode = attachment_reroute(case.state, mode) or mode
+    return mode.value
+
+
 def prompt_for(moment: Moment, tools: GivenTools = NO_TOOLS, **options: Any) -> str:
     """The prompt for one step of the turn: with ``tools``, or without any.
 
-    ``options`` go to ``get_prompt_for_case`` as given."""
+    ``options`` go to ``get_prompt_for_case`` as given; without a
+    ``processing_mode`` among them, the turn's own is used."""
     case = moment.case
-    arrived = any(f.arrived_on(case.current_turn) for f in case.uploaded_files)
-    options.setdefault(
-        "processing_mode",
-        classify_query(moment.message, has_attachments=arrived).mode.value,
-    )
+    options.setdefault("processing_mode", mode_of(moment))
 
     async def read_pastes() -> None:
         # The product reads each long paste once, before the first prompt that
