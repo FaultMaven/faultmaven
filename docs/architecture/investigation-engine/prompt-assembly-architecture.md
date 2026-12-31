@@ -22,7 +22,7 @@ FaultMaven uses three top-level prompt templates, dispatched by case state:
 | `INVESTIGATION_BASE` | `case.state == INVESTIGATING` | Adaptive — see §3 |
 | `TERMINAL_TEMPLATE` | `case.state in {RESOLVED, CLOSED}` | Self-contained (read-only Q&A, report regeneration acknowledgment) |
 
-Fallback variants (`FALLBACK_INQUIRY_TEMPLATE`, `FALLBACK_INVESTIGATION_TEMPLATE`, `FALLBACK_TERMINAL_TEMPLATE`) are used only when the primary assembly fails (token limit overflow or provider error). They are fenced as one assembly of their own (#1242).
+Fallback variants (`FALLBACK_INQUIRY_TEMPLATE`, `FALLBACK_INVESTIGATION_TEMPLATE`, `FALLBACK_TERMINAL_TEMPLATE`) are used only when the primary assembly fails (token limit overflow, too little room left beside the template, or provider error). They are fenced as one assembly of their own (#1242).
 
 ---
 
@@ -337,7 +337,8 @@ fixed template text combine into the final string, so it owns the
 4. **If over the model's hard ceiling → re-assemble** at
    `ceiling − measured_template_overhead − margin`, when that leaves a usable
    prompt. The ceiling is `ResolvedBudget.prompt_budget = window −
-   response_reserve`; an unknown window has none.
+   response_reserve`; an unknown window has none. A caller's `target_tokens`
+   lowers it, or sets one (`prompt-token-budget-allocation.md` §3).
 5. **If still over → fall back** to a minimal safe prompt via
    `get_fallback_prompt_for_case(case, user_message, given_tools=...)`, for the
    same given set as the prompt it replaces.
@@ -359,7 +360,7 @@ confabulation, hypothesis-evidence ordering for INVESTIGATING, closed-case
 boundary for TERMINAL, and for INQUIRY and INVESTIGATING the compact
 working-vocabulary property, #2494). They produce shorter prompts at the cost of richer
 behavioral guidance — a degraded but safe mode, reserved for genuine last
-resort after steps 2 to 4. The INQUIRY fallback is not a fixed template:
+resort: step 2 when giving way is not enough, or step 5. The INQUIRY fallback is not a fixed template:
 while no problem statement is proposed, `FALLBACK_CHANGE_QUESTION` is appended
 to it at runtime, the one question what changed since it last worked (#3322).
 The INQUIRY and INVESTIGATING fallbacks also render the previous turn's notices, read through the same
@@ -368,9 +369,10 @@ to 100 tokens by the same rule (#1688, #2568): whole notices from the head of
 the record, then one line saying how many were omitted, a notice cut only when
 no whole one fits; the TERMINAL fallback does not, matching `TERMINAL_TEMPLATE`.
 
-> The backstop only fires when a `provider_name` is supplied (so the budget can
-> be resolved). All engine call sites — the main turn path and the terminal-Q&A
-> path — pass provider/model.
+> The hard-ceiling check (steps 4 and 5) needs a ceiling: the model's known
+> window, which needs a `provider_name`, or a caller's `target_tokens`. Steps 1 to
+> 3 run without one. All engine call sites — the main turn path and the
+> terminal-Q&A path — pass provider/model.
 
 ### 6.1 Operator-owned flat budget + optional safety net (GAP-1)
 
