@@ -267,11 +267,11 @@ OTHER_READERS: dict[tuple[str, str], tuple[int, str]] = {
     # words the model quotes as reporting it.
     (
         "faultmaven/core/investigation/milestone_engine/stage_gates.py",
-        "_previous_message_reports",
+        "_turn_saying",
     ): (
         1,
-        "looks for the model's own quote in the previous user message, "
-        "skipping rows the server wrote; nothing reaches a model",
+        "looks for the model's own quote in this turn's user message and the "
+        "previous one, skipping rows the server wrote; nothing reaches a model",
     ),
     # Contract 11.2.0: which KB excerpts are new this turn is decided against
     # the previous assistant row's stored sources.
