@@ -1,10 +1,11 @@
-"""Every key inside the JSON of an archived case is classified (#3576).
+"""The keys inside the JSON of an archived case are classified (#3576).
 
 ``archived_json_keys.txt`` pins them: the fields of each model stored there, and
 for a dict with no model the keys its writers put in it, taken from rows that
-those writers wrote. A failure asks one question of an added key: can it hold an
-account id, a name or an address? If it can, leave its path out in
-``content_list.py``. Then add the key to the file, or take a removed one out.
+those writers wrote here. A key written only on a path not run here is not seen.
+A failure asks one question of an added key: can it hold an account id, a name or
+an address? If it can, leave its path out in ``content_list.py``. Then add the key
+to the file, or take a removed one out.
 
 ``_FREE`` holds the dicts whose keys no code of ours fixes. In them, and in
 every text, an account id is found only if the case knows it, and a name or an
@@ -15,15 +16,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
+from datetime import datetime
+from enum import Enum
 from itertools import product
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, get_args, get_origin
+from types import NoneType, SimpleNamespace, UnionType
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from typing_extensions import get_type_hints, is_typeddict
 
 from faultmaven.container.providers.infrastructure import create_extractors
 from faultmaven.core.investigation.causal_graph.pruning import attach_root
@@ -119,10 +124,15 @@ _DUMPS = {
     "reports.metadata": RunbookMetadata,
 }
 
+#: The types that hold no key, and those whose arguments are looked into.
+_SCALARS = (str, int, float, datetime, NoneType, Enum)
+_CONTAINERS = (Union, UnionType, list, tuple, set, frozenset)
+
 
 class _Keys:
-    """The keys found: ``by_place``, a model's name or a path in a column; and
-    ``free``, each place with a dict that no model describes."""
+    """The keys found: ``by_place``, a type's name or a path in a column; and
+    ``free``, each place with a dict whose keys nothing enforces. A TypedDict is
+    one: its keys are recorded by its name, and as written."""
 
     def __init__(self) -> None:
         self.by_place: dict[str, set[str]] = {}
@@ -130,16 +140,32 @@ class _Keys:
 
     def of_model(self, annotation: Any, place: str) -> None:
         """The fields of each model in ``annotation`` and below it."""
-        if annotation in (Any, dict) or get_origin(annotation) is dict:
+        origin, inner = get_origin(annotation), get_args(annotation)
+        name = getattr(annotation, "__name__", "")
+        fields: dict[str, Any] = {}
+        if annotation is Any or dict in (annotation, origin):
             self.free.add(place)
-        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        elif is_typeddict(annotation):
+            self.free.add(place)
+            fields = get_type_hints(annotation)
+            self.by_place[name] = {*fields}
+        elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
             assert annotation.model_config.get("extra") != "allow", annotation
-            name, fields = annotation.__name__, annotation.model_fields
+            fields = {k: f.annotation for k, f in annotation.model_fields.items()}
             self.by_place[name] = {*fields, *annotation.model_computed_fields}
-            for field in fields:
-                self.of_model(fields[field].annotation, f"{name}.{field}")
-        for argument in get_args(annotation):
+        elif origin in (Annotated, Literal):
+            inner = inner[:1] if origin is Annotated else ()
+        elif origin not in _CONTAINERS and annotation is not ...:
+            known = isinstance(annotation, type) and issubclass(annotation, _SCALARS)
+            assert known, f"{place}: this test does not know {annotation}"
+        for field, its_type in fields.items():
+            self.of_model(its_type, f"{name}.{field}")
+        for argument in inner:
             self.of_model(argument, place)
+
+    def not_walked(self) -> set[str]:
+        """The free places of which no row's keys were read."""
+        return {p for p in self.free if not {p, f"{p}[]"} & self.by_place.keys()}
 
     def of_value(self, value: Any, place: str) -> None:
         """The keys of ``value``, as its model has them or, in a dict without
@@ -150,7 +176,6 @@ class _Keys:
             self.of_model(_DUMPS.get(place) or fields[field].annotation, place)
             if place not in self.free:
                 return
-            self.free.remove(place)
         if isinstance(value, list):
             for item in value:
                 self.of_value(item, f"{place}[]")
@@ -309,7 +334,13 @@ async def _written(session: AsyncSession) -> None:
     await turn(closed, "what was it?")
 
 
-async def test_every_key_in_the_json_of_a_case_is_classified(tmp_path):
+def test_a_container_that_the_test_does_not_know_is_an_error():
+    for unknown in (Mapping[str, str], list[Mapping[str, str]], list):
+        with pytest.raises(AssertionError, match="^cases.x: this test does not know"):
+            _Keys().of_model(unknown, "cases.x")
+
+
+async def test_the_keys_in_the_json_of_a_case_are_classified(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'cases.db'}")
     keys, json_columns, json_texts = _Keys(), set(), set()
     try:
@@ -323,9 +354,11 @@ async def test_every_key_in_the_json_of_a_case_is_classified(tmp_path):
                 for row, (column, kind) in product(
                     rows.mappings().all(), entry["columns"].items()
                 ):
-                    if kind == "json" and row[column] is not None:
-                        json_columns.add(f"{name}.{column}")
-                        keys.of_value(json.loads(row[column]), f"{name}.{column}")
+                    if kind == "json":
+                        value = json.loads(row[column] or "null")
+                        if value is not None:
+                            json_columns.add(f"{name}.{column}")
+                            keys.of_value(value, f"{name}.{column}")
                     elif kind == "text" and _is_json(row[column]):
                         json_texts.add(f"{name}.{column}")
     finally:
@@ -349,7 +382,7 @@ async def test_every_key_in_the_json_of_a_case_is_classified(tmp_path):
     on_postgresql = _case_record_params(case, case.created_at)["metadata"]
     assert json.loads(on_postgresql).keys() == keys.by_place["cases.metadata"]
 
-    assert keys.free == _FREE.keys()
+    assert keys.not_walked() == _FREE.keys()
     found = {
         f"{place}: {' '.join(sorted(names))}".strip()
         for place, names in keys.by_place.items()

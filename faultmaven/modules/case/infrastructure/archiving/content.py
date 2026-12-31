@@ -30,11 +30,14 @@ _COLUMNS = {
     "sqlite": "SELECT name FROM pragma_table_info(:name)",
 }
 
-#: Whether the table's file is the one the snapshot knows. ``pg_class`` is read
-#: as of the snapshot, the function as of now.
-_SAME_FILE = text(
-    "SELECT relfilenode = pg_relation_filenode(oid) FROM pg_class "
-    "WHERE oid = to_regclass(CAST(:name AS text))"
+#: The first of the names that has a table now, but not the one with that name and
+#: that file in the snapshot. ``pg_class`` is read as of the snapshot, the two
+#: functions as of now.
+_OTHER_FILE = text(
+    "SELECT name FROM unnest(CAST(:names AS text[])) name "
+    "LEFT JOIN pg_class ON oid = to_regclass(name) "
+    "WHERE to_regclass(name) IS NOT NULL AND (relname = name "
+    "AND relfilenode = pg_relation_filenode(oid)) IS NOT TRUE ORDER BY name LIMIT 1"
 )
 
 
@@ -45,7 +48,7 @@ class ArchiveContentError(Exception):
 @dataclass(frozen=True)
 class CaseContent:
     """The canonical bytes and their SHA-256, or no bytes and what is ``missing``:
-    each listed table and ``table.column`` that no longer exists."""
+    each listed table and ``table.column`` that does not exist."""
 
     data: bytes = field(default=b"", repr=False)
     sha256: str = ""
@@ -77,13 +80,14 @@ async def build_case_content(
         gone = [f"{name}.{c}" for c in sorted(needed - present)]
         missing += gone if present else [name]
     if missing:
+        await _refuse_other_files(conn, [*tables])
         return CaseContent(missing=tuple(missing))
 
     written = {}
     for name in dict.fromkeys(["cases", *tables]):  # first: is the case there?
         entry = tables[name]
         kinds = entry["columns"] | {"enterprise_id": "text"}
-        found = await _read(conn, name, _of_case(tables, name, case_id, kinds))
+        found = await _read(conn, tables, name, _of_case(tables, name, case_id, kinds))
         same = all(row["enterprise_id"] == enterprise_id for row in found)
         if name == "cases" and not (found and same):
             raise ArchiveContentError("the enterprise has no such case")
@@ -135,18 +139,34 @@ async def _require_one_state(conn: AsyncConnection) -> None:
         raise ArchiveContentError("the content must be read in one snapshot")
 
 
-async def _read(conn: AsyncConnection, name: str, query: Select) -> list[Any]:
-    """The rows of ``query``, which reads the table ``name``.
+async def _read(
+    conn: AsyncConnection, tables: dict, name: str, query: Select
+) -> list[Any]:
+    """The rows of ``query``, which reads ``name`` and, to reach it, its parents.
 
-    PostgreSQL shows a snapshot no rows of a table that a later ``TRUNCATE`` or
-    rewriting ``ALTER TABLE`` has given a new file. So its file is compared after
-    the read, whose lock keeps it until the transaction ends.
-    """
+    The files are compared after the read, whose locks keep them until the
+    transaction ends."""
     rows = list((await conn.execute(query)).mappings())
-    if conn.dialect.name == "postgresql":
-        if not await conn.scalar(_SAME_FILE, {"name": name}):
-            raise ArchiveContentError(f"{name} was rewritten since the snapshot")
+    names = [name]
+    while parent := tables[names[-1]].get("parent"):
+        names.append(parent)
+    await _refuse_other_files(conn, names)
     return rows
+
+
+async def _refuse_other_files(conn: AsyncConnection, names: list[str]) -> None:
+    """Refuse a table that is not the file the snapshot knows.
+
+    On PostgreSQL a snapshot sees no rows in a table that was truncated, rewritten
+    by ``ALTER TABLE`` or made again after it was taken. ``VACUUM FULL`` and
+    ``CLUSTER`` give a new file too and keep the rows; they are refused as well,
+    because the file does not tell which it was. So are another table that a
+    rename put in its place, and a partitioned table, which has no file.
+    """
+    if conn.dialect.name != "postgresql":
+        return
+    if other := await conn.scalar(_OTHER_FILE, {"names": names}):
+        raise ArchiveContentError(f"{other}: not the file the snapshot knows")
 
 
 def _of_case(tables: dict, name: str, case_id: str, kinds: dict[str, str]) -> Select:
@@ -274,7 +294,7 @@ async def _account_ids(
             continue
         query = _of_case(tables, name, case_id, kinds)
         query = query.where(column("enterprise_id") == enterprise_id)
-        for row in await _read(conn, name, query):
+        for row in await _read(conn, tables, name, query):
             found += [row[c] for c in columns]
             for c, steps in paths:
                 found += _take(_parse(row[c] or "null"), steps)

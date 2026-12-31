@@ -7,6 +7,7 @@ ChatDataOffer: block_keys blocks decided_at_turn file_ids offer_id request state
 ClosureOutcome: eligibility reason statement
 Demotion: action_id cause_row_id fix_turn hypothesis_id problem_row_id root_id turn
 DisconfirmationPair: cause_row_id cause_turn problem_row_id problem_turn
+DispositionEligibility: closed resolved
 DocumentationData: documents_generated generated_at generated_by lessons_learned monitoring_recommendations preventive_measures runbook_entry what_could_improve what_went_well
 EscalationState: context_summary escalated_at escalated_to escalation_type key_findings reason resolution resolved_at
 FinalAt: at turn
@@ -48,6 +49,7 @@ case_messages.metadata.file_reclassified: file_id from_type to_type
 case_messages.metadata.kb_sources[].metadata: also_pushed document_id title trigger
 case_messages.metadata.kb_sources[]: confidence content metadata new_this_turn type verification_reason verification_status
 case_messages.metadata: agent_response_synthesized attachment_count chat_data_offer_id evidence_added evidence_needs_updated evidence_slots file_reclassified files_uploaded has_attachments hypotheses_generated hypotheses_validated intent_metadata intent_type kb_sources milestones_completed momentum next_steps novel_files_uploaded orientation out_of_band outcome progress_made server_note solutions_proposed source status_transitioned timestamp turn_number user_message_empty verification_status
+cases.disposition_eligibility: closed resolved
 cases.metadata.kb_context[]: parent_document_id score section summary title trigger type
 cases.metadata.kb_context_origin: driver_id query trigger
 cases.metadata.last_suggestions[].intent: confirmation_value data_type file_id proposal_id to_state type

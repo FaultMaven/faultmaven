@@ -49,18 +49,23 @@ out inside each JSON column. An upload that is already missing is named as missi
 - **Content only.** The archive leaves out who owns, drives or can read the case, bookkeeping
   columns, the organization, and every account id except the authors of messages, inside JSON
   columns too. One list in the code (`modules/case/infrastructure/archiving/content_list.py`) says
-  what is left out. Tests classify every column of every table of a case, and every key that the
-  code writes inside its JSON. So nothing that stays allowed after the mark changes the content. No
-  archive is written while a value or a key inside its JSON is an account id known to the case.
+  what is left out. Tests classify every column of every table of a case, and the keys inside its
+  JSON: the fields of each model, and the keys the code writes when a test runs it. So nothing
+  that stays allowed after the mark changes the content. A key written only on a path the test does
+  not run is not seen. No archive is written while a value or a key inside its JSON is an account id
+  known to the case.
 - **What nothing catches.** A name or an email address in a text, or in JSON whose keys are free,
   stays in the archive. So does an account id that is in none of the places the list names, or that
   stands inside a longer text.
 - **Read in one snapshot.** All of the content is read in one open transaction that sees one state of
-  the database, `REPEATABLE READ` on PostgreSQL. The builder refuses to read in any other. It also
-  fails, and the attempt is made again later, when a table was rewritten after the snapshot was
-  taken, because PostgreSQL then shows it empty.
+  the database, `REPEATABLE READ` on PostgreSQL. The builder refuses to read in any other. On
+  PostgreSQL it also fails, and the attempt is made again later, when a table it reads is not the
+  file the snapshot knows. A table that was truncated, rewritten or made again after the snapshot
+  can look empty in it. `VACUUM FULL` and `CLUSTER` hide no rows, but the builder cannot tell them
+  apart. A partitioned table has no file and is always refused.
 - **All of the case.** Every row is found by the case's key alone. A row that names another
-  enterprise makes the attempt fail and is never left out in silence.
+  enterprise makes the attempt fail. Row-level security hides such a row before the builder can see
+  it: a session bound to an enterprise leaves it out without an error.
 - **Never overwritten.** Each attempt writes under a new archive id. The database has one row per
   finished archive, with its manifest's hash, and the newest counts. An archive with no row is
   removed, unless the case is trimmed.

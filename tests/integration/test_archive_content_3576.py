@@ -345,42 +345,61 @@ async def test_a_connection_with_no_open_transaction_is_refused(committed):
             await refuse_account_ids(conn, "c1", "e1", LIST, b"")
 
 
+_LINKS = _tables(True)[2]
+
+
 @pytest.mark.postgres
 @_NEEDS_POSTGRES
 @pytest.mark.parametrize(
-    ("table", "statement"),
+    ("table", "seen", "change"),
     [
-        ("entities", "ALTER TABLE entities ALTER value TYPE varchar(9)"),
-        ("links", "ALTER TABLE links ALTER n TYPE bigint"),
-        ("links", "TRUNCATE links"),
+        ("entities", 0, ["ALTER TABLE entities ALTER value TYPE varchar(9)"]),
+        ("links", 0, ["TRUNCATE links"]),
+        ("links", 1, ["VACUUM FULL links"]),
+        ("links", 0, ["DROP TABLE links", f"CREATE TABLE {_LINKS}"]),
+        (
+            "links",
+            0,
+            ["ALTER TABLE links RENAME TO old", "ALTER TABLE spare RENAME TO links"],
+        ),
     ],
 )
-async def test_a_table_rewritten_after_the_snapshot_is_refused(
-    committed, table, statement
+async def test_a_table_that_is_not_the_file_the_snapshot_knows_is_refused(
+    committed, table, seen, change
 ):
-    """PostgreSQL shows an older snapshot such a table with no rows."""
+    """``seen``: the rows that a read without the check gives."""
+    async with committed.begin() as conn:
+        await conn.exec_driver_sql("CREATE TABLE spare (LIKE links)")
     async with snapshot(committed) as conn:
-        it = _Stored(conn)
-        built = await it.build()
+        built = await _Stored(conn).build()
         assert json.loads(built.data)["tables"][table]
     async with snapshot(committed) as conn:
         await conn.exec_driver_sql("SELECT 1")  # takes the snapshot
-        async with committed.begin() as other:
-            await other.exec_driver_sql(statement)
-        seen = await conn.exec_driver_sql(f"SELECT 1 FROM {table}")  # noqa: S608
-        assert seen.all() == []  # what is read without the check
-        assert (
-            await _refusal(_Stored(conn)) == f"{table} was rewritten since the snapshot"
-        )
+        async with committed.connect() as other:
+            await other.execution_options(isolation_level="AUTOCOMMIT")
+            for statement in change:
+                await other.exec_driver_sql(statement)
+        rows = await conn.exec_driver_sql(f"SELECT 1 FROM {table}")  # noqa: S608
+        assert len(rows.all()) == seen
+        refusal = f"{table}: not the file the snapshot knows"
+        assert await _refusal(_Stored(conn)) == refusal
 
-        # The account check reads such a table too.
-        accounts = {"reached_by": "case_id", "accounts": ["value"]}
-        if table == "entities":
-            listed = {"tables": {}, "left_out_tables": {table: accounts}}
-            with pytest.raises(ArchiveContentError, match="entities was rewritten"):
-                await refuse_account_ids(
-                    conn, "c1", "e1", listed | {"not_accounts": []}, b'{"tables":{}}'
-                )
+        # So does the account check, which reads ``entities`` only to reach the
+        # rows of ``links``.
+        tables = {n: LIST["tables"][n] for n in ("entities", "links")}
+        tables["links"] = tables["links"] | {"accounts": ["n"]}
+        listed = {"tables": {}, "left_out_tables": tables, "not_accounts": []}
+        with pytest.raises(ArchiveContentError, match=refusal):
+            await refuse_account_ids(conn, "c1", "e1", listed, b'{"tables":{}}')
+
+
+@on_postgresql
+async def test_a_partitioned_table_is_refused(stored):
+    """It has no file to compare."""
+    await stored.add("cases", **CASE)
+    await stored.run("DROP TABLE links")
+    await stored.run(f"CREATE TABLE {_LINKS} PARTITION BY LIST (n)")
+    assert await _refusal(stored) == "links: not the file the snapshot knows"
 
 
 # ------------------------------------------------------------ the real tables
