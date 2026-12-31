@@ -588,6 +588,24 @@ class TestTheCaseReadFailingIsNotAnAbsence:
         assert resp.json()["detail"] == "Case not found"
 
     @pytest.mark.parametrize("path", CONTENT_PATHS)
+    def test_an_archived_case_is_refused_after_the_record(
+        self, audit_repo, grant_repo, path
+    ):
+        """#3576: later its rows are cleared, and it would show as empty."""
+        case = _case()
+        case.archived_at = datetime.now(timezone.utc)
+        client = TestTranscriptReadFailuresAreErrors._client(
+            audit_repo, grant_repo, case
+        )
+
+        resp = client.get(path)
+
+        assert resp.status_code == 409
+        assert resp.headers["x-error-code"] == "CASE_ARCHIVED"
+        assert case.title not in resp.text and case.description not in resp.text
+        audit_repo.record_access.assert_awaited_once()
+
+    @pytest.mark.parametrize("path", CONTENT_PATHS)
     def test_the_503_is_declared(self, path):
         app = FastAPI()
         app.include_router(router)

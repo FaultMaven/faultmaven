@@ -53,8 +53,9 @@ from faultmaven.api.operator_grants import (
     validate_identifier,
 )
 from faultmaven.config.settings import get_settings
-from faultmaven.exceptions import CASE_NOT_FOUND
+from faultmaven.exceptions import CASE_NOT_FOUND, CaseArchivedError
 from faultmaven.models.api_models import (
+    CASE_ARCHIVED_RESPONSE,
     AdminCaseContentResponse,
     AdminCaseListResponse,
     AdminCaseListResult,
@@ -365,7 +366,7 @@ _CONTENT_UNAVAILABLE_RESPONSE: dict = {
 @router.get(
     "/cases/{case_id}",
     response_model=AdminCaseContentResponse,
-    responses=_CONTENT_UNAVAILABLE_RESPONSE,
+    responses={**CASE_ARCHIVED_RESPONSE, **_CONTENT_UNAVAILABLE_RESPONSE},
 )
 async def open_case_content(
     case_id: str,
@@ -386,6 +387,9 @@ async def open_case_content(
     widen all of those at once. Keeping the elevated path separate is also what
     makes the Standalone All Cases view openable (#846) without touching the
     user-facing route.
+
+    An archived case answers 409 ``CASE_ARCHIVED``, and so does its transcript:
+    once its live data is cleared, it would show as a case that held nothing.
     """
     access = await _authorize_and_record_content_read(
         case_id=case_id,
@@ -407,6 +411,8 @@ async def open_case_content(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Case not found"
         )
+    if case.archived_at:
+        raise CaseArchivedError(case_id)
 
     detail = CaseDetail.from_case(case)
     detail.shared_team_ids = await case_service.get_case_team_ids(case_id)
@@ -441,7 +447,11 @@ _TRANSCRIPT_NOT_FOUND_RESPONSE: dict = {
 @router.get(
     "/cases/{case_id}/messages",
     response_model=AdminCaseMessagesResponse,
-    responses={**_TRANSCRIPT_NOT_FOUND_RESPONSE, **_CONTENT_UNAVAILABLE_RESPONSE},
+    responses={
+        **_TRANSCRIPT_NOT_FOUND_RESPONSE,
+        **CASE_ARCHIVED_RESPONSE,
+        **_CONTENT_UNAVAILABLE_RESPONSE,
+    },
 )
 async def open_case_transcript(
     case_id: str,
@@ -474,6 +484,8 @@ async def open_case_transcript(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Case not found"
         )
+    if case.archived_at:
+        raise CaseArchivedError(case_id)
 
     messages = await case_service.get_case_messages_enhanced(
         case_id=case_id, limit=limit, offset=offset, include_debug=False

@@ -1,7 +1,7 @@
 """Write, check and read a case's archive in storage (#3576).
 
-Nothing calls this yet, and it writes no row: a later stage records what
-:func:`write_archive` returns. The form is in
+Only the record of a case is read yet. Nothing here writes a row: a later stage
+records what :func:`write_archive` returns. The form is in
 ``docs/architecture/data-and-storage/case-archiving.md``.
 
 No error of this module holds a file's name, a key or a text of the case.
@@ -16,9 +16,12 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 from uuid import uuid4
 
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
+from faultmaven.exceptions import ServiceError
 from faultmaven.infrastructure.persistence.database import transaction_settings
+from faultmaven.infrastructure.persistence.models import CaseArchiveModel
 from faultmaven.modules.case.infrastructure.archiving.content import (
     ArchiveContentError,
     _parse,
@@ -38,6 +41,9 @@ MANIFEST, CONTENT, TEXT = "manifest.json", "content.json", "case.txt"
 #: Room for more than ten thousand uploads.
 MANIFEST_LIMIT_BYTES = 8 * 1024 * 1024
 
+#: The largest text a record is served with: a request holds all of it in memory.
+TEXT_LIMIT_BYTES = 32 * 1024 * 1024
+
 #: How long the writer waits for its table locks, all of them together. It holds
 #: some while it waits for the next, so this is below PostgreSQL's
 #: ``deadlock_timeout`` (1 s by default): the writer gives up before the database
@@ -50,6 +56,10 @@ MISSING, DIFFERS = "missing", "differs"
 
 class ArchiveReadError(Exception):
     """The archive cannot be read or checked by this program, or is damaged."""
+
+    def __init__(self, archive_id: str | None, why: str):
+        self.archive_id = archive_id
+        super().__init__(f"archive {archive_id}: {why}")
 
 
 class ArchiveStorage(Protocol):
@@ -196,13 +206,68 @@ async def read_archive(storage: ArchiveStorage, archive: Archive) -> tuple[bytes
     """
     manifest, wrong = await _manifest(storage, archive)
     if wrong:
-        raise ArchiveReadError(f"archive {archive.archive_id}: {MANIFEST} {wrong}")
+        raise ArchiveReadError(archive.archive_id, f"{MANIFEST} {wrong}")
     read = {}
     for name in (CONTENT, TEXT):
         read[name], wrong = await _fetch(storage, archive, manifest["objects"][name])
         if wrong:
-            raise ArchiveReadError(f"archive {archive.archive_id}: {name} {wrong}")
+            raise ArchiveReadError(archive.archive_id, f"{name} {wrong}")
     return read[CONTENT], read[TEXT].decode()
+
+
+async def archive_that_counts(
+    session: AsyncSession, enterprise_id: str, case_id: str
+) -> Archive | None:
+    """The case's newest archive, or None. Everything that asks which archive of
+    a case counts asks here, with the ids of the case it has loaded.
+
+    Raises:
+        ArchiveReadError: its row names another enterprise, whose storage is not
+            to be read for this case.
+    """
+    model = CaseArchiveModel
+    newest = (
+        select(model)
+        .where(model.case_id == case_id)
+        .order_by(model.written_at.desc(), model.archive_id.desc())
+        .limit(1)
+    )
+    row = (await session.execute(newest)).scalar_one_or_none()
+    if row is None:
+        return None
+    if row.enterprise_id != enterprise_id:
+        raise ArchiveReadError(row.archive_id, "a row of another enterprise")
+    return Archive(
+        row.archive_id, enterprise_id, case_id, row.manifest_hash, row.written_at
+    )
+
+
+async def read_text(storage: ArchiveStorage | None, archive: Archive) -> str:
+    """The archive's readable text, by its manifest. Nothing else is read.
+
+    Raises:
+        ArchiveReadError: storage failed, the manifest is not one this program can
+            use, whatever its hash says, or the text is missing, differs or is
+            too large.
+    """
+    try:
+        if storage is None:
+            raise ServiceError("no file storage")
+        manifest, wrong = await _manifest(storage, archive)
+        name = MANIFEST
+        if not wrong:
+            name, entry = TEXT, manifest["objects"][TEXT]
+            if entry["size"] > TEXT_LIMIT_BYTES:
+                raise ArchiveReadError(archive.archive_id, "the text is too large")
+            data, wrong = await _fetch(storage, archive, entry)
+        if wrong:
+            raise ArchiveReadError(archive.archive_id, f"{name} {wrong}")
+        return data.decode()
+    except ServiceError as error:
+        raise ArchiveReadError(archive.archive_id, "storage failed") from error
+    except (LookupError, TypeError, ValueError, AttributeError, RecursionError):
+        # ``from None``: the cause can hold a text of the case.
+        raise ArchiveReadError(archive.archive_id, "of no known form") from None
 
 
 @asynccontextmanager
@@ -277,7 +342,7 @@ async def _manifest(storage: ArchiveStorage, archive: Archive) -> tuple[dict, st
         return {}, wrong
     manifest = json.loads(data)
     if manifest.get("format") != ARCHIVE_FORMAT:
-        raise ArchiveReadError(f"archive {archive.archive_id}: an unknown format")
+        raise ArchiveReadError(archive.archive_id, "an unknown format")
     ids = ("archive_id", "enterprise_id", "case_id")
     if not (
         all(manifest[name] == getattr(archive, name) for name in ids)
@@ -291,7 +356,7 @@ async def _manifest(storage: ArchiveStorage, archive: Archive) -> tuple[dict, st
             if entry["key"]
         )
     ):
-        raise ArchiveReadError(f"archive {archive.archive_id}: not of this case")
+        raise ArchiveReadError(archive.archive_id, "not of this case")
     return manifest, ""
 
 

@@ -151,6 +151,28 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.10.0",
+        level="MINOR",
+        title=(
+            "`GET /cases/{case_id}/record` gives the text of an archived case, and "
+            "an operator's read of an archived case answers 409 `CASE_ARCHIVED` "
+            "(#3576)."
+        ),
+        body=r"""No case is archived yet, so the new route answers 404 for every case.
+
+Whoever may read the case gets `{archived_at, text}`. `text` is plain text: never
+render it as Markdown or HTML. Two answers are 404: `CASE_NOT_FOUND`, as on every
+case route, and `CASE_RECORD_NOT_FOUND` for a case that is not archived. 503
+`CASE_RECORD_UNAVAILABLE` with `Retry-After`: the record is missing or damaged, or its
+storage failed. Show it as an error, never as an empty case.
+
+`GET /admin/cases/{case_id}` and `/messages` answer 409 `CASE_ARCHIVED` for an
+archived case. The access is recorded first, as for any other read.
+
+MINOR: one added route, and one added code on two routes, for a state that no case
+is in yet.""",
+    ),
+    ContractChange(
         version="19.9.0",
         level="MINOR",
         title=(
