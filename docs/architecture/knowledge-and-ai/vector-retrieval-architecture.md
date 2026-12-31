@@ -289,7 +289,7 @@ Both levers matter: widening alone reaches only 19/23 (the extra slots go to mor
 
 Applied to the pool already fetched: no extra query, embedding or round trip. The prompt cost is two extra entries of title + snippet (`KB_MAX_SOLUTION_CHARS` does not apply — a pre-fetch entry carries no `solution` key, so that truncation is dead code for this channel). What it does *not* settle is whether breadth beats depth for diagnosis — coverage counts correct runbooks reaching the model, not answer quality; that needs an end-to-end investigation eval.
 
-**The synthesis answer ceiling.** `DocumentQATool.SYNTHESIS_MAX_TOKENS` (2000) is not the limit that actually binds a KB answer. Whatever the synthesizer writes is wrapped by `StructuredOutputGenerator._format_tool_result()` (`milestone_engine/generation.py`) — about 590 characters of relay instruction and citation guidance — and the combined string is then truncated to `StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS` (8000) before it re-enters the model's context. That leaves roughly 7,410 characters for the answer itself, about 1,850 tokens at the 3.9–4.1 characters per token measured on real KB answers. The token budget therefore already exceeds what the pipeline will accept, and raising it on its own is inert: the surplus is generated, billed, and then discarded. Because the two constants live in different modules with nothing structural holding them together, `tests/unit/modules/agent/tools/test_kb_synthesis_budget.py` pins their agreement in both directions — the budget must be able to fill the character cap, and must not reach far past it. Change them together or not at all.
+**The synthesis answer ceiling.** `DocumentQATool.SYNTHESIS_MAX_TOKENS` (2000) is not the limit that actually binds a KB answer. Whatever the synthesizer writes is wrapped by `StructuredOutputGenerator._format_tool_result()` (`milestone_engine/generation.py`) — about 640 characters of relay instruction and citation guidance — and the combined string is then truncated to `StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS` (8000) before it re-enters the model's context. That leaves roughly 7,360 characters for the answer itself, about 1,850 tokens at the 3.9–4.1 characters per token measured on real KB answers. The token budget therefore already exceeds what the pipeline will accept, and raising it on its own is inert: the surplus is generated, billed, and then discarded. Because the two constants live in different modules with nothing structural holding them together, `tests/unit/modules/agent/tools/test_kb_synthesis_budget.py` pins their agreement in both directions — the budget must be able to fill the character cap, and must not reach far past it. Change them together or not at all.
 
 **The answer is told its allowance.** Sizing the two constants against each
 other keeps them consistent; it does not make the *model* aware of either. The
@@ -300,7 +300,7 @@ material wanted and the surplus removed downstream. Measured over one
 simulation run, 3 KB answers in 5 overflowed the relay allowance, by 540–1249
 characters. `DocumentQATool.KB_ANSWER_RELAY_CHARS` (7,000) is that missing
 target, stated in the prompt so the model spends the budget deliberately. It
-sits below the 7,410-character relay budget because `format_response` appends
+sits below the 7,360-character relay budget because `format_response` appends
 the `Sources:` line to the answer before it is wrapped. It is deliberately
 **not** imported from `milestone_engine` — the engine imports this package's
 tools, so the dependency runs one way only — and is pinned against the engine's
@@ -437,6 +437,8 @@ The `file_backed="true"` attribute on evidence XML in the context builder marks 
 The design intent is relay — full procedure detail should reach the engine. The `_format_tool_result()` wrapper directs the LLM to "Preserve key details, diagnostic steps, and resolution procedures — do NOT collapse it into a single sentence," and the inner `DocumentQATool` synthesis prompt is aligned with it ("preserve procedural detail … compress only background context, never actionable steps"). See §4 "Relay vs synthesis" for the full chain.
 
 Source citations use document titles: `Sources: Kubernetes CrashLoopBackOff, PostgreSQL Connection Pool Exhaustion`.
+
+A runbook is cited only when the answer drew on it (#3650). The synthesizer declares the chunks it used on the first line of its reply (`CHUNKS USED: 1, 3`, or `none`; `modules/agent/tools/used_chunks.py`, asked for when `KBConfig.declares_used_chunks`). The tool removes the line and cites the declared chunks, whatever their score, in the source line and in the turn's `sources` alike. The relevance floor decided this before, and cited runbooks on other subjects whose vocabulary cleared it. A reply with no readable declaration is cited by the floor alone, with a warning logged. The relay wrapper asks the reply for a source line only when the answer lists sources; otherwise it says to add none (`kb_qa_relay_suffix`).
 
 ### Evidence Tool (`answer_from_case_evidence`)
 

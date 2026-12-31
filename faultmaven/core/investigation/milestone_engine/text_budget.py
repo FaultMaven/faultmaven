@@ -183,16 +183,43 @@ KB_QA_RELAY_PREFIX = (
 # and must not be measured a second time at the cut site (#1088).
 KB_QA_ANSWER_TRUNCATED_MARKER = "\n[answer truncated]"
 
+_RELAY_CLOSING = (
+    "Then return the structured response by calling the response "
+    "schema tool. Do not reply with plain text."
+)
 KB_QA_RELAY_SUFFIX = (
     "\n\n"
     "SOURCE CITATION: At the end of `agent_response`, append a "
     "compact source line in italic markdown using this exact format:\n"
     "*Sources: [title1], [title2]*\n"
-    "Use only the primary source title(s) from the content above. "
+    "Use only title(s) from the content above that your reply draws on; if "
+    "it draws on none, leave the line out. "
     "One short line — no verbose attribution paragraph.\n\n"
-    "Then return the structured response by calling the response "
-    "schema tool. Do not reply with plain text."
-)
+) + _RELAY_CLOSING
+#: The same for an answer that lists no source: nothing retrieved, nothing
+#: close enough, or nothing the answer drew on (#3650).
+KB_QA_RELAY_SUFFIX_NO_SOURCES = (
+    "\n\n"
+    "NO SOURCES: This answer draws on no runbook. Do not append a source line "
+    "or present a runbook as supporting it.\n\n"
+) + _RELAY_CLOSING
+
+
+def kb_qa_relay_suffix(content: str) -> str:
+    """The instructions that follow a kb_qa answer: a source line is asked for
+    only when the answer lists sources, which ``UnifiedKBConfig.format_response``
+    makes its last paragraph."""
+    if content.rpartition("\n\n")[2].startswith("Sources: "):
+        return KB_QA_RELAY_SUFFIX
+    return KB_QA_RELAY_SUFFIX_NO_SOURCES
+
+
+def relay_suffix_of(text: str) -> str:
+    """The relay instructions ``text`` ends with, or ``""``."""
+    for suffix in (KB_QA_RELAY_SUFFIX, KB_QA_RELAY_SUFFIX_NO_SOURCES):
+        if text.endswith(suffix):
+            return suffix
+    return ""
 
 
 # Fraction of the answer allowance reserved for the answer's TAIL when a kb_qa
@@ -209,7 +236,7 @@ KB_QA_RELAY_SUFFIX = (
 #    and keeps the background it was told to compress.
 # 2. ``UnifiedKBConfig.format_response`` appends the source list to the very
 #    end of the answer, and ``KB_QA_RELAY_SUFFIX`` then instructs the model to
-#    cite "the primary source title(s) from the content above". A head-keeping
+#    cite "only title(s) from the content above". A head-keeping
 #    cut removes that line before the model reads the instruction depending on
 #    it, so on a trimmed answer the citation requirement is unsatisfiable from
 #    the content it names.
