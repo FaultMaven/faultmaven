@@ -148,8 +148,8 @@ class CaseArchiver:
         gate is still held: the version has to be the same. ``record`` then writes the
         archive's row and what belongs to it. When this raises, no row names the
         archive. What was written of it is removed, or the log says that it may be
-        left. Two leave that open and remove nothing: ``_OutcomeUnknown``, and a
-        cancel, which can come after the commit or leave objects that no row names.
+        left. A cancel leaves all of that open, and so does ``_OutcomeUnknown``,
+        which removes nothing.
         """
         (enterprise_id, case_id), archive_id = case, str(uuid4())
         committing = False
