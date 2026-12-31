@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.12.0
+**Version:** 19.13.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -1746,8 +1746,9 @@ While a delete of the case runs, `deleting` is true: show the case
 read-only and read it again until it is gone (404) or `deleting` clears
 (#2510).
 
-For an archived case `archive` is set, `description` is a fixed text and the
-counts are 0: its title, state, how it ended, creator, driver and shares
+For an archived case `archive` is set, `description` is a fixed text, the
+counts are 0, `escalated` is false and `current_turn` is `investigation_turn`:
+its title, state, how it ended, milestones, creator, driver and shares
 stay. What it held is in `GET /cases/{case_id}/record`. Every other route
 that returns its content, and every write but a delete and an unshare,
 answers 409 `CASE_ARCHIVED`. From 14 days before a finished case can be
@@ -5189,7 +5190,7 @@ Detailed case information for single case view.
 
 **Properties:**
 
-- `archive` (object, optional) — Set when the case is archived: it is read-only and in no list or search. On `GET /cases/{case_id}` its `description` is then a fixed text and its counts are 0, which says nothing about what the case held. `GET /cases/{case_id}/record` holds that; every other read of its content answers 409 `CASE_ARCHIVED`. Null for a case that is not archived.
+- `archive` (object, optional) — Set when the case is archived: it is read-only and in no list or search. On `GET /cases/{case_id}` its `description` is then a fixed text, its counts are 0 and `escalated` is false, which says nothing about what the case held, and `current_turn` is `investigation_turn`. `GET /cases/{case_id}/record` holds the content; every other read of it answers 409 `CASE_ARCHIVED`. Null for a case that is not archived.
 - `archives_at` (object, optional) — The earliest time this finished case can be archived, in UTC: 90 days after the latest of its end, its last user turn and an undo of its archiving, and never before the server's start date. A daily job archives the case at its next run after that, so the time can be in the past: the case is then due to be archived. A new turn moves it. Null until 14 days before it, for a case that is not finished, is archived or is being deleted, and on a server that archives nothing. Set on `GET /cases/{case_id}`; null on every other surface that embeds `CaseDetail`.
 - `case_id` (string, required)
 - `closed_at` (object, required)

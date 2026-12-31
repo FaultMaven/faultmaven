@@ -668,10 +668,11 @@ class CaseDetail(BaseModel):
         description=(
             "Set when the case is archived: it is read-only and in no list or "
             "search. On `GET /cases/{case_id}` its `description` is then a fixed "
-            "text and its counts are 0, which says nothing about what the case "
-            "held. `GET /cases/{case_id}/record` holds that; every other read "
-            f"of its content answers 409 `{CASE_ARCHIVED}`. Null for a case that "
-            "is not archived."
+            "text, its counts are 0 and `escalated` is false, which says nothing "
+            "about what the case held, and `current_turn` is `investigation_turn`. "
+            "`GET /cases/{case_id}/record` holds the content; every other read "
+            f"of it answers 409 `{CASE_ARCHIVED}`. Null for a case that is not "
+            "archived."
         ),
     )
 
@@ -692,9 +693,18 @@ class CaseDetail(BaseModel):
 
     def without_content(self) -> "CaseDetail":
         """This view with the case's content left out, as an archived case is
-        shown to its readers."""
-        blank = {"evidence_count": 0, "hypothesis_count": 0, "solution_count": 0}
-        return self.model_copy(update={"description": ARCHIVED_DESCRIPTION, **blank})
+        shown to its readers: only what its row still gives once it is emptied
+        (``archiving/emptied_row.py``)."""
+        return self.model_copy(
+            update={
+                "description": ARCHIVED_DESCRIPTION,
+                "current_turn": self.investigation_turn,
+                "evidence_count": 0,
+                "hypothesis_count": 0,
+                "solution_count": 0,
+                "escalated": False,
+            }
+        )
 
     @classmethod
     def from_case(cls, case: Case) -> "CaseDetail":

@@ -273,9 +273,11 @@ async def test_an_archived_case_takes_no_write_and_shows_no_content(
         "evidence_count": 0,
         "hypothesis_count": 0,
         "solution_count": 0,
+        "escalated": False,
         "archive": {"archived_at": "2026-04-01T00:00:00Z"},
     }
     assert before[_DETAIL].json()["archive"] is None
+    assert before[_DETAIL].json()["escalated"] is True
     assert _MARKER not in detail.text
     assert (await full.ask(*_CANDIDATES)).json() == before[_CANDIDATES].json()
     assert (await full.ask(*_UNSHARE)).status_code == 204
