@@ -377,10 +377,13 @@ async def test_a_write_that_waited_for_the_trim_is_refused_on_sqlite(
     late = _late_writes(world, case)[write]
     async with world.engine.connect() as conn, world.engine.connect() as other:
         await _trim(conn, case["case_id"])
-        await other.exec_driver_sql("PRAGMA busy_timeout = 0")
-        with pytest.raises(DBAPIError, match="database is locked"):
-            await other.execute(late)
-        await other.rollback()
+        # On a connection of its own: the refused attempt leaves a cursor, and freeing
+        # it while the same connection waits would stop the loop.
+        async with world.engine.connect() as first:
+            await first.exec_driver_sql("PRAGMA busy_timeout = 0")
+            with pytest.raises(DBAPIError, match="database is locked"):
+                await first.execute(late)
+            await first.invalidate()
         await other.exec_driver_sql("PRAGMA busy_timeout = 60000")
         waiting = asyncio.create_task(other.execute(late))
         await asyncio.sleep(0.1)
