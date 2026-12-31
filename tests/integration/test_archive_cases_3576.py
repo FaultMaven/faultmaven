@@ -715,7 +715,7 @@ async def test_a_storage_error_is_that_cases_and_three_in_a_row_end_the_run(here
     assert run.wrong == {cases[0]: "failed, a storage error"}
 
 
-async def test_a_write_that_failed_half_way_is_removed(here):
+async def test_a_write_that_failed_half_way_is_removed(here, caplog):
     case = await here.case()
     here.backend.broken = {MANIFEST}
 
@@ -726,6 +726,7 @@ async def test_a_write_that_failed_half_way_is_removed(here):
     run = await here.run()
     assert run.wrong == {case: "failed, a storage error"}
     assert await here.state(case) == UNTOUCHED
+    assert "may be left" not in caplog.text
 
 
 async def test_an_upload_is_never_removed_as_an_archives_object(here):
@@ -811,8 +812,9 @@ async def test_storage_down_too_is_logged_and_not_told_instead(here, caplog, sto
     here.steps.clear()
     assert (dict(run.ends), run.stopped, run.due, run.failed) == ({}, store, 1, True)
     assert run.wrong == {case: "the run ended at this case"}
-    said = [r.getMessage() for r in caplog.records if r.name == case_archiving.__name__]
-    assert said == [f"Objects of an archive of case {case} may be left"]
+    lines = [r for r in caplog.records if r.name == case_archiving.__name__]
+    said = [(line.getMessage(), line.exc_info) for line in lines]
+    assert said == [(f"Objects of an archive of case {case} may be left", None)]
     assert await here.state(case) == (False, 0, ARCHIVED[2])
     assert await here.state(other) == UNTOUCHED
 
