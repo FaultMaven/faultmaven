@@ -151,6 +151,11 @@ def investigating_case(
 FIX_REPORT = "I've applied the fix you suggested, output below"
 
 
+#: A user message that reports no fix: the one after ``FIX_REPORT``, when the
+#: fix is dated back to that report (#2427).
+AFTER_THE_REPORT = "Here is the check you asked for."
+
+
 def user_said(case: Case, turn: int, text: str = FIX_REPORT) -> None:
     """Write the user's message of ``turn``, unless the case holds one."""
     if turn >= 1 and not any(

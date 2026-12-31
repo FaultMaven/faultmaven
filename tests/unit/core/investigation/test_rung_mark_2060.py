@@ -966,7 +966,6 @@ def _backdated(action_id: str) -> MilestoneUpdates:
     return MilestoneUpdates(
         solution_accepted=True,
         accepted_action_ref=action_id,
-        accepted_fix_reported_in="previous_message",
         accepted_fix_report_quote=FIX_REPORT,
     )
 

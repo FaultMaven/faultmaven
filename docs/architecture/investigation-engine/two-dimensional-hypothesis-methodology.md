@@ -1129,17 +1129,16 @@ records only what it can substantiate:
   and a problem-gone row alone (possibly a workaround's relief) does not
   look at the fix. When the latest fix shows only that relief, the gate asks
   for the cause re-check, the one leg still owed. The problem leg counts
-  from the confirming window's fix. When the model declares that the user
-  reported the fix in their previous message (`accepted_fix_reported_in`,
-  #2427), the fix is dated to that message, within a bound that moves no
-  observation out of the window that judged it and only when that message
-  reported it: the declaration quotes the words (`accepted_fix_report_quote`,
-  from the start of their sentence), which the engine finds in the stored
-  message, unless the record already holds a report at that turn (#3652: the
-  declaration alone dated fixes to messages that refused them). With a fix
+  from the confirming window's fix. With `solution_accepted` the model
+  gives the user's sentence that first said the fix was carried out
+  (`accepted_fix_report_quote`), and the engine finds which message holds it,
+  this one first (#3652: asked to name the message, the model dated fixes to
+  messages that refused them). When it is the previous one (#2427), the fix is
+  dated there, within a bound that moves no observation out of the window that
+  judged it. With a fix
   dated before, its
   window FAILED before the report message and its disconfirmation reads the
-  same either way, or the declaration is ignored. It is ignored too when the
+  same either way, or the quote is ignored. It is ignored too when the
   report message's turn started inside the hold of a revised statement the
   user confirms now (a turn after the one that opened the hold), because
   that turn's record lacks the cause work the confirmation replayed

@@ -132,7 +132,7 @@ pytestmark = pytest.mark.unit
 _READY = ResolutionReadiness.READY
 _NEEDS_INFO = ResolutionReadiness.NEEDS_INFO
 _HELD = "was held for the revised statement confirmed now"
-_IGNORED = "accepted_fix_reported_in previous_message was ignored"
+_IGNORED = "accepted_fix_report_quote was ignored"
 
 
 def _backdated(action_id) -> MilestoneUpdates:
@@ -140,7 +140,6 @@ def _backdated(action_id) -> MilestoneUpdates:
     return MilestoneUpdates(
         solution_accepted=True,
         accepted_action_ref=action_id,
-        accepted_fix_reported_in=_PREVIOUS,
         accepted_fix_report_quote=FIX_REPORT,
     )
 
@@ -801,7 +800,6 @@ async def test_a_backdate_onto_a_hold_turn_after_the_opening_one_is_dated_now(
             milestones=MilestoneUpdates(
                 solution_accepted=True,
                 accepted_action_ref="new_index_0",
-                accepted_fix_reported_in=_PREVIOUS,
                 accepted_fix_report_quote=FIX_REPORT,
             ),
         ),

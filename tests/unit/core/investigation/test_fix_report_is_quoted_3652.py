@@ -1,18 +1,21 @@
-"""#3652: a fix is dated to the user's previous message only when the model
-quotes that message reporting it.
+"""#3652: the engine, not the model, says which user message reported a fix.
 
 ``accepted_fix_reported_in: previous_message`` (#2427) was applied on the
 model's word. Of nine stored fixes dated back by it, six went to a message
 that refused the fix, put it off or did not mention it, so the case record
 stated it carried out in a turn the user had said it was not, and that turn's
-rows were read as post-fix. The declaration now needs
-``accepted_fix_report_quote``, words the engine finds in that message.
+rows were read as post-fix. The model now gives only the words that report the
+fix, ``accepted_fix_report_quote``; the engine finds the message that holds
+them, this turn's first.
 """
 
 import pytest
 
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
-    _previous_message_reports,
+    _turn_saying,
+)
+from faultmaven.core.investigation.prompts.templates.investigation import (
+    INVESTIGATION_BASE,
 )
 from faultmaven.core.investigation.quoted_words import holds_quote
 from faultmaven.core.investigation.schemas import MilestoneUpdates
@@ -47,7 +50,7 @@ _DONE = 'Done: "raise max_connections to 100, then restart the service".'
 
 async def _pair(before: str, now: str, quote):
     """``before`` at turn 10, ``now`` at 11, whose response accepts the fix
-    and declares it reported in the previous message, quoting ``quote``."""
+    and gives ``quote`` as the words that report it."""
     eng, case, _hyp = _identified()
     user_said(case, 10, before)
     user_said(case, 11, now)
@@ -70,8 +73,7 @@ async def test_not_done_then_done_is_dated_to_the_second(quote):
     """The reported pair: the words that report the fix are this message's."""
     case, notices = await _pair(_NOT_DONE, _DONE, quote)
     assert _stamps(case) == [(11, None)]
-    assert f"{_IGNORED}: accepted_fix_report_quote does not give words" in notices
-    assert "the fix is dated to turn 11" in notices
+    assert _IGNORED not in notices
 
 
 @pytest.mark.parametrize(
@@ -83,9 +85,8 @@ async def test_not_done_then_done_is_dated_to_the_second(quote):
     ],
 )
 async def test_a_message_that_reports_nothing_dates_nothing(before):
-    case, notices = await _pair(before, _DONE, "Done: raise max_connections")
+    case, _notices = await _pair(before, _DONE, "Done: raise max_connections")
     assert _stamps(case) == [(11, None)]
-    assert _IGNORED in notices
 
 
 async def test_a_report_quoted_from_the_previous_message_dates_there():
@@ -95,13 +96,33 @@ async def test_a_report_quoted_from_the_previous_message_dates_there():
     assert _IGNORED not in notices
 
 
-def test_with_no_previous_message_on_record_nothing_is_dated_back():
+async def test_words_in_both_messages_date_the_fix_to_this_one():
+    """The later date claims less: nothing before it is read as post-fix."""
+    case, _notices = await _pair(_DONE, _DONE, "Done:")
+    assert _stamps(case) == [(11, None)]
+
+
+async def test_words_in_neither_message_date_nothing_back_and_say_so():
+    case, notices = await _pair(_DONE, "Here is the check.", "I restarted it")
+    assert _stamps(case) == [(11, None)]
+    assert (
+        f"{_IGNORED}: its words start no sentence of the user's message or of the "
+        "one before it; the report is dated to turn 11."
+    ) in notices
+
+
+def test_the_turn_is_read_off_the_users_last_two_messages():
     _eng, case, _hyp = _identified()
     case.current_turn = 11
-    assert not _previous_message_reports(case, "Done")
-    # An older message is not the previous one.
     user_said(case, 9, _DONE)
-    assert not _previous_message_reports(case, "Done")
+    assert _turn_saying(case, "Done", "") is None, "an older message is not read"
+    user_said(case, 10, _DONE)
+    assert _turn_saying(case, "Done", "") == 10
+    # This turn's message counts whether or not its row is written yet.
+    assert _turn_saying(case, "Done", _DONE) == 11
+    user_said(case, 11, _DONE)
+    assert _turn_saying(case, "Done", "") == 11
+    assert _turn_saying(case, None, _DONE) is None
 
 
 @pytest.mark.parametrize(
@@ -185,10 +206,10 @@ def test_the_search_is_linear_in_the_message(opening, unit, quote):
     )
 
 
-@pytest.mark.parametrize("quote, at, told", [(None, 6, True), (_DONE, 5, False)])
-async def test_a_refused_fixs_report_is_recorded_where_it_was_made(quote, at, told):
-    """A downgraded fix is not registered; its report goes on record once, so
-    the model is told when its declaration did not date it."""
+@pytest.mark.parametrize("quote, at", [(None, 6), (_DONE, 5)])
+async def test_a_refused_fixs_report_is_recorded_where_it_was_made(quote, at):
+    """A downgraded fix is not registered; its report goes on record once, at
+    the turn whose message holds its words."""
     case = _downgraded_case()
     action = _diagnostic(case)
     case.current_turn = 6
@@ -199,31 +220,15 @@ async def test_a_refused_fixs_report_is_recorded_where_it_was_made(quote, at, to
         milestones=MilestoneUpdates(
             solution_accepted=True,
             accepted_action_ref=action.action_id,
-            accepted_fix_reported_in=_PREVIOUS,
             accepted_fix_report_quote=quote,
         ),
     )
 
     assert action.reported_done_in_turn == at
-    notices = "\n".join(narrated(case, metadata))
-    assert (f"{_IGNORED}: accepted_fix_report_quote" in notices) is told
-    assert ("the report is recorded at turn 6." in notices) is told
+    assert _IGNORED not in "\n".join(narrated(case, metadata))
 
 
-async def test_an_unknown_ref_beside_another_report_says_nothing_of_it():
-    """The line speaks of the report this acceptance put on record."""
-    case = _downgraded_case()
-    case.current_turn = 6
-    _diagnostic(case).reported_done_in_turn = 6
-    user_said(case, 5, _DONE)
-
-    metadata = await _apply(
-        case,
-        milestones=MilestoneUpdates(
-            solution_accepted=True,
-            accepted_action_ref="act_000000000000",
-            accepted_fix_reported_in=_PREVIOUS,
-        ),
-    )
-
-    assert "the report is recorded" not in "\n".join(narrated(case, metadata))
+def test_the_model_is_not_asked_which_message_it_was():
+    """A choice the schema offers is one the model makes."""
+    assert "accepted_fix_reported_in" not in MilestoneUpdates.model_fields
+    assert "accepted_fix_reported_in" not in INVESTIGATION_BASE

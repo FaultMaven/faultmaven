@@ -539,10 +539,10 @@ async def test_row6_licence_down_mid_apply_and_up_at_turn_end_registers_the_new_
 
 def _dated(reported_in) -> dict:
     quote = FIX_REPORT if reported_in == "previous_message" else None
-    return dict(accepted_fix_reported_in=reported_in, accepted_fix_report_quote=quote)
+    return dict(accepted_fix_report_quote=quote)
 
 
-@pytest.mark.parametrize("reported_in", [None, "this_message", "previous_message"])
+@pytest.mark.parametrize("reported_in", [None, "previous_message"])
 def test_row7_same_response_acceptance_through_the_whole_turn(reported_in):
     case, root, hyp = _held()
     user_said(case, case.current_turn - 1)
@@ -847,7 +847,7 @@ def test_rowc_the_clause_names_an_older_downgraded_fix_once_this_one_is_upgraded
     case, d0, metadata = _older_copy_and_mitigation(_held, identify=True)
     notices = "\n".join(narrated(case, metadata))
     assert f"DIAGNOSTIC {d0.action_id} is a downgraded fix" in notices
-    assert f"accepted_action_ref {d0.action_id} (accepted_fix" in notices
+    assert f"accepted_action_ref {d0.action_id} and accepted_fix" in notices
     control, _d0, control_md = _older_copy_and_mitigation(_identified, identify=False)
     assert _record(case, metadata) == _record(control, control_md)
 

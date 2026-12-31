@@ -47,7 +47,6 @@ from faultmaven.modules.case.contracts import (
     RecheckReason,
     WritePoint,
 )
-from tests.case_builders import FIX_REPORT, user_said
 from tests.unit.core.investigation import test_cause_leg_cited_basis_2557 as cited
 from tests.unit.core.investigation.narrated import narrated
 from tests.unit.core.investigation.test_case_outcome_fold_2636 import _deepen
@@ -419,10 +418,9 @@ def test_the_report_dating_guard_reads_a_kinded_windows_own_pair():
     _accept(case, InvestigationActionType.SOLUTION, 15)
     target = case.proposed_actions[-1]
     assert fix_windows(case)[-2].disconfirmation == (14, 14), "premise"
-    user_said(case, 14)
     metadata: dict = {}
 
-    stage_gates._date_to_the_report(case, target, metadata, FIX_REPORT)
+    stage_gates._date_to_the_report(case, target, metadata)
 
     assert target.accepted_in_turn == 15
     (entry,) = metadata[DECISIONS_KEY]

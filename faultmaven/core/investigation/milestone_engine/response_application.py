@@ -869,14 +869,7 @@ class ResponseApplier:
         for repair in repairs:
             # The one dropped value the model is told about, as every ignored
             # declaration is (#2427).
-            if repair.field == "accepted_fix_reported_in":
-                _add_system_feedback(
-                    metadata,
-                    f"SYSTEM: accepted_fix_reported_in {short_repr(repair.raw)} "
-                    "was ignored: it is this_message or previous_message; the "
-                    "fix is dated to this turn.",
-                )
-            elif repair.field == "mitigation_disposition":
+            if repair.field == "mitigation_disposition":
                 _add_system_feedback(
                     metadata,
                     f"SYSTEM: mitigation_disposition {short_repr(repair.raw)} "

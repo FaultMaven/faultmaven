@@ -1145,7 +1145,7 @@ def fix_report_on_the_first_turn():
 
 def fix_report_without_an_acceptance():
     return _reported(
-        (6, dict(milestones=MilestoneUpdates(accepted_fix_reported_in=_PREVIOUS)))
+        (6, dict(milestones=MilestoneUpdates(accepted_fix_report_quote=FIX_REPORT)))
     )
 
 
@@ -1196,7 +1196,6 @@ def fix_report_after_a_held_turn():
                     milestones=MilestoneUpdates(
                         solution_accepted=True,
                         accepted_action_ref="new_index_0",
-                        accepted_fix_reported_in=_PREVIOUS,
                         accepted_fix_report_quote=FIX_REPORT,
                     ),
                 ),
@@ -1378,7 +1377,7 @@ def turn_stage_gates_fix_report_without_an_acceptance():
     _eng, case, _hyp = fix_report._identified()
     return _through_a_turn(
         case,
-        _DSU(milestones=MilestoneUpdates(accepted_fix_reported_in=_PREVIOUS)),
+        _DSU(milestones=MilestoneUpdates(accepted_fix_report_quote=FIX_REPORT)),
     )
 
 

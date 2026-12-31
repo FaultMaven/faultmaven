@@ -101,7 +101,6 @@ async def test_run_a_the_withdrawn_fix_is_listed_and_its_name_registers_it():
         milestones=MilestoneUpdates(
             solution_accepted=True,
             accepted_action_ref=x.action_id,
-            accepted_fix_reported_in="previous_message",
             accepted_fix_report_quote=FIX_REPORT,
         ),
     )

@@ -674,27 +674,19 @@ class MilestoneUpdates(NullTolerantModel):
             "with solution_accepted."
         ),
     )
-    # The message that reported the fix dates it (#2427). Read only with
-    # solution_accepted. An enum, not a boolean: not a milestone.
-    accepted_fix_reported_in: Optional[Literal["this_message", "previous_message"]] = (
-        Field(
-            None,
-            description=(
-                "Which user message reported carrying out the fix: this one, the "
-                "one you are answering (default), or previous_message, the one "
-                "before it, which you have already answered."
-            ),
-        )
-    )
-    # What previous_message rests on (#3652): the engine applies it only when
-    # that message holds these words.
+    # The words that report the fix date it (#2427): to the user's previous
+    # message when they are there and not in this one. Code finds them; the
+    # model is not asked which message it was (#3652). Read only with
+    # solution_accepted.
     accepted_fix_report_quote: Optional[str] = Field(
         None,
         description=(
-            "With previous_message only: the words of that message that report "
-            "carrying out the fix, copied exactly from the start of their "
-            "sentence. A message that says it was not done, or plans it, "
-            "reports nothing."
+            "With solution_accepted: the user's sentence that first said they "
+            "carried out the fix, copied exactly and from its start. If their "
+            "previous message already said so, quote that message; otherwise "
+            "this one. Quote the words that say it was done, not a check's "
+            "output or results. A sentence that says it was not done, or plans "
+            "it, is not such a sentence."
         ),
     )
 
@@ -704,29 +696,6 @@ class MilestoneUpdates(NullTolerantModel):
     @classmethod
     def _drop_root_cause_likelihood(cls, v: Any, info: ValidationInfo) -> Any:
         return _drop_update_confidence(cls, v, info)
-
-    # An off-enum value costs this field alone (#2427): unset dates the fix to
-    # this turn, and ``solution_accepted`` with ``accepted_action_ref`` stand.
-    # Reported as a confidence drop is (fm#1502); the apply step tells the model.
-    @field_validator("accepted_fix_reported_in", mode="before")
-    @classmethod
-    def _drop_unknown_fix_report(cls, v: Any, info: ValidationInfo) -> Any:
-        if v is None or v in ("this_message", "previous_message"):
-            return v
-        report(
-            info.context,
-            ConfidenceRepair(
-                schema=cls.__name__,
-                field=info.field_name or "?",
-                action=ConfidenceAction.DROPPED,
-                raw=v,
-                detail=(
-                    "is not this_message or previous_message; field dropped, "
-                    "the fix is dated to this turn"
-                ),
-            ),
-        )
-        return None
 
     # An off-enum value costs this field alone (#2100), reported as above.
     @field_validator("mitigation_disposition", mode="before")

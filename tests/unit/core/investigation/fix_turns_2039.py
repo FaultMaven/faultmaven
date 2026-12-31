@@ -23,7 +23,7 @@ from faultmaven.modules.case.contracts import (
     SolutionType,
     UploadedFile,
 )
-from tests.case_builders import user_said
+from tests.case_builders import AFTER_THE_REPORT, FIX_REPORT, user_said
 from tests.unit.core.investigation.bound_rows import bound_to_add
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
     _FILE_ID,
@@ -59,7 +59,9 @@ _POST_FIX = (_CAUSE_GONE, _GONE, _PRESENT)
 async def _turn(eng, case, turn, *rows, **updates) -> dict:
     case.current_turn = turn
     user_said(case, turn - 1)
-    user_said(case, turn)
+    # A quote reports the message before: this one must not hold it too.
+    quote = getattr(updates.get("milestones"), "accepted_fix_report_quote", None)
+    user_said(case, turn, AFTER_THE_REPORT if quote else FIX_REPORT)
     rows = [
         (
             bound_to_add(case, row.category, row.summary, turn=turn)
