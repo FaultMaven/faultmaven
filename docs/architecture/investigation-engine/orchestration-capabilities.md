@@ -266,7 +266,7 @@ Tools are registered conditionally — only available tools appear in the LLM's 
 **Tool priority guidance** in the DA system instruction:
 
 1. Start with case evidence (`search_file`, `deep_analysis`) — ground analysis in THIS case's data first
-2. Check knowledge base (`kb_qa`) for documented solutions when evidence alone doesn't explain the issue
+2. Search the knowledge base (`kb_qa`) when a runbook could change the next step, and again when the leading cause changes
 3. Use `web_search` as a last resort when evidence and KB have no answers
 
 **Additional DA system instruction elements:**

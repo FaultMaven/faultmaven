@@ -282,7 +282,9 @@ both channels is deliberately not offered — it would remove the model's abilit
 even where asking helps. The measurement behind the split (fm#1360) is recorded on the
 setting itself in `config/settings.py`: across 86 consumed turns the model elected the
 tool on roughly two thirds of the turns where it was on the table, and in every case of
-the sample. "Push off" is therefore not "no knowledge", and it is not "no RAG".
+the sample. (The prompt then ordered one search per investigation. It now leaves the
+search to the model, and how often a model searches under that wording has not been
+measured.) "Push off" is therefore not "no knowledge", and it is not "no RAG".
 
 Two properties of the gate are worth knowing:
 

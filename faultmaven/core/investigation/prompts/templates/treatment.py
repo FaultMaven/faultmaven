@@ -12,12 +12,11 @@ from .tool_text import GivenTools, has
 def _mitigation_runbook_step(given: GivenTools, carried: bool = False) -> str:
     if has(given, "kb_qa"):
         return (
-            "   - Before suggesting steps, call `kb_qa` for the symptom to find known "
-            "workarounds\n"
-            "     or mitigation procedures. If a match is found, follow those steps as "
-            "the\n"
-            "     default. If no match, proceed with general knowledge for the "
-            "technology stack.\n"
+            "   - When a known workaround could change the steps you suggest, search "
+            "`kb_qa` for\n"
+            "     the symptom first. If one fits what this case shows, start from its "
+            "steps;\n"
+            "     otherwise proceed from general knowledge of the stack.\n"
         )
     return (
         "   - Before suggesting steps, use any runbook in <knowledge_context> below "
@@ -25,6 +24,13 @@ def _mitigation_runbook_step(given: GivenTools, carried: bool = False) -> str:
         + "for known\n"
         "     workarounds; otherwise proceed from general knowledge of the stack.\n"
     )
+
+
+def _failed_fix_runbook_step(given: GivenTools) -> str:
+    """The search a disproved cause asks for; nothing on a turn without it."""
+    if not has(given, "kb_qa"):
+        return ""
+    return "   - A new leading cause: search `kb_qa` again if a runbook could help.\n"
 
 
 def _specific_patterns(given: GivenTools, carried: bool = False) -> str:
@@ -251,7 +257,9 @@ The process:
 2. **Gap Identification** — What don't we know that we need to know?
    - What would distinguish between remaining possible causes?
    - What evidence would confirm or rule out the next most likely hypothesis?
-
+"""
+        + _failed_fix_runbook_step(given)
+        + """
 3. **Targeted Evidence Request** — Ask for specific new data:
    "The fix didn't resolve it, which tells us [what's eliminated]. To determine
    whether the cause is [A] or [B], can you share [specific data]?"
