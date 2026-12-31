@@ -56,6 +56,7 @@ from faultmaven.modules.case.contracts import (
     TurnOutcome,
     WritePoint,
 )
+from faultmaven.utils.loggable_key import loggable_member
 
 from .affordances import (
     _GATE_VERIFICATION_STATUS,
@@ -783,7 +784,8 @@ async def _compose_turn_reply(
             "proposed_transition_emitted": bool(
                 terminal_offer_opened_this_turn(case_updated)
             ),
-            "llm_proposed_to_status": _llm_proposed_to_status,
+            "llm_proposed_to_status": _llm_proposed_to_status
+            and loggable_member(_llm_proposed_to_status, list(CaseState)),
             "engine_effective_to_status": _engine_to_status,
             "transition_pivoted": _transition_pivoted,
             "transition_superseded_by_engine": _transition_superseded,

@@ -420,7 +420,7 @@ async def test_a_file_name_in_a_response_as_a_reference(lines):
         f"without its evidence reference '{UNKNOWN}'",
         f"Evidence source_file_id {UNKNOWN} does not resolve",
         "Invalid turn reference format: <unrecognized reference",
-        f"Evidence quality issue detected: {UNKNOWN} - corrupted",
+        f"Evidence quality issue detected: {UNKNOWN}, minor (issue_type_len=9)",
     )
 
 

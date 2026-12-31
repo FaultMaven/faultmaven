@@ -867,8 +867,7 @@ counting):
   MONOTONE, so the grant is permanent and never re-examined. The engine
   therefore does not adjudicate the grouping; it makes the *sequence*
   observable. `causal_and_set_late_grouping_total` (plus a
-  `causal_and_set_late_grouping` log naming the group, the effect and the
-  joined members) fires only when a grouping arrives AFTER its members
+  `causal_and_set_late_grouping` log naming the effect and the joined members) fires only when a grouping arrives AFTER its members
   validated — a conjunction modeled up front never increments it, so the
   counter reads as the audit population rather than as conjunction volume. A
   genuine late recognition is indistinguishable from a hallucinated one at

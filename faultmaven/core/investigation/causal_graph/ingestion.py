@@ -284,14 +284,14 @@ def ingest_emitted_chain(
                 logger.info(
                     f"Refused an and_group {attempt} on edge "
                     f"{cause_id}->{effect_id} for case {case.case_id}: "
-                    f"{existing.and_group!r} stands (the merge is monotone)",
+                    "the standing group stays (the merge is monotone)",
                     extra={
                         "event": "causal_and_group_regroup_refused",
                         "case_id": case.case_id,
                         "turn": current_turn,
                         "attempt": attempt,
-                        "standing_group": existing.and_group,
-                        "emitted_group": and_group,
+                        "standing_group_len": len(existing.and_group),
+                        "emitted_group_len": len(and_group or ""),
                     },
                 )
             return
