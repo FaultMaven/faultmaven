@@ -640,7 +640,7 @@ def _headers_read(names):
 
 def _drop_stores():
     """Every store this process keeps once built, so that the next app builds its
-    own from its settings. The pseudonym key is the process's (see ``booted``)."""
+    own from its settings."""
     with start_blocking_portal() as portal:
         portal.call(container.release_every_hold)
         portal.call(close_database)
@@ -654,9 +654,6 @@ def booted(tmp_path_factory):
     """The app over stores of its own: the seeded rows reach no other file."""
     boot = _RealAppBoot(lambda: app)
     stores = data_paths_under(str(tmp_path_factory.mktemp("sweep")))
-    # The process's own: the store another file's boot left behind knows it, and
-    # an app under a second key refuses to start.
-    del stores["REDACTION_PSEUDONYM_KEY_PATH"]
     # What the row of an uploaded file names.
     evidence = Path(stores["EVIDENCE_STORAGE_ROOT"])
     evidence.mkdir()
