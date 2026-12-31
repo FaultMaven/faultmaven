@@ -213,9 +213,9 @@ backup can be restored.
    archiving, and the next archive names it as missing. The check also gives the uploads that the
    manifest names as missing, and the job has to look at them before it removes anything: storage
    that was not there when the archive was written can look the same.
-2. **One transaction,** at `READ COMMITTED` and without a savepoint. Its first statement locks the
-   case's row `FOR UPDATE`; it then locks the case's other rows. Only after that does it read or
-   delete anything of the case. It checks that the case is marked and not trimmed. It builds the
+2. **One transaction,** at `READ COMMITTED` and without a savepoint. The first statement that touches
+   the case locks its row `FOR UPDATE`; then it locks the case's other rows. Only after that does it
+   read or delete anything of the case. It checks that the case is marked and not trimmed. It builds the
    content again from the live rows, with the tables, columns and left-out paths that the manifest
    lists, and compares its hash. If they are equal, it deletes the case's child rows, empties the
    case's own row, raises its version and last records the trim. All of it commits, or none.
