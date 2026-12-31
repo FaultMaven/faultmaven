@@ -8,7 +8,7 @@ Tests:
 """
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -167,6 +167,7 @@ def mock_settings():
     settings.llm.openrouter_api_key = None
     settings.auth.auth_mode = "local"
     settings.deletion_replay = DeletionReplaySettings()
+    settings.case.archiving_start_date = None
     # Set explicitly: on a MagicMock this attribute would auto-create as a
     # truthy object, so the consent-skip feature would report *enabled* on a
     # deployment that had pinned nothing — the one answer this endpoint exists
@@ -1013,6 +1014,7 @@ class TestGetEnvConfigStatus:
         assert result.llm_provider == "fireworks"
         assert result.pii_redaction_enabled is False
         assert result.rate_limit_enabled is True
+        assert result.case_archiving_start_date is None
         assert result.timestamp is not None
 
     @pytest.mark.asyncio
@@ -1039,6 +1041,7 @@ class TestGetEnvConfigStatus:
         mock_settings.is_cloud = True
         mock_settings.server.environment = MagicMock(value="production")
         mock_settings.protection.sanitize_pii = True
+        mock_settings.case.archiving_start_date = date(2027, 1, 15)
         (tmp_path / "alembic.ini").write_text(
             "[alembic]\nsqlalchemy.url = sqlite:///data/faultmaven.db\n"
         )
@@ -1062,6 +1065,7 @@ class TestGetEnvConfigStatus:
         assert result.session_storage == "redis"
         assert result.vector_storage == "chromadb (server)"
         assert result.pii_redaction_enabled is True
+        assert result.case_archiving_start_date == date(2027, 1, 15)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("protection_enabled", [False, True])
