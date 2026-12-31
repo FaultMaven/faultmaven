@@ -1537,7 +1537,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the case is archived: it is read-only and in no list or search. On `GET /cases/{case_id}` its `description` is then a fixed text and its counts are 0, which says nothing about what the case held. `GET /cases/{case_id}/record` holds that; every other read of its content answers 409 `CASE_ARCHIVED`. Null for a case that is not archived."
+            "description": "Set when the case is archived: it is read-only and in no list or search. On `GET /cases/{case_id}` its `description` is then a fixed text, its counts are 0 and `escalated` is false, which says nothing about what the case held, and `current_turn` is `investigation_turn`. `GET /cases/{case_id}/record` holds the content; every other read of it answers 409 `CASE_ARCHIVED`. Null for a case that is not archived."
           },
           "archives_at": {
             "anyOf": [
@@ -8519,7 +8519,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "19.12.0"
+    "version": "19.13.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -11788,7 +11788,7 @@
         ]
       },
       "get": {
-        "description": "Get a specific case by ID (v2.0 milestone-based)\n\nReturns full case details with milestone progress, investigation stage,\nand completion percentage.\n\nWhile a delete of the case runs, `deleting` is true: show the case\nread-only and read it again until it is gone (404) or `deleting` clears\n(#2510).\n\nFor an archived case `archive` is set, `description` is a fixed text and the\ncounts are 0: its title, state, how it ended, creator, driver and shares\nstay. What it held is in `GET /cases/{case_id}/record`. Every other route\nthat returns its content, and every write but a delete and an unshare,\nanswers 409 `CASE_ARCHIVED`. From 14 days before a finished case can be\narchived, `archives_at` says when.",
+        "description": "Get a specific case by ID (v2.0 milestone-based)\n\nReturns full case details with milestone progress, investigation stage,\nand completion percentage.\n\nWhile a delete of the case runs, `deleting` is true: show the case\nread-only and read it again until it is gone (404) or `deleting` clears\n(#2510).\n\nFor an archived case `archive` is set, `description` is a fixed text, the\ncounts are 0, `escalated` is false and `current_turn` is `investigation_turn`:\nits title, state, how it ended, milestones, creator, driver and shares\nstay. What it held is in `GET /cases/{case_id}/record`. Every other route\nthat returns its content, and every write but a delete and an unshare,\nanswers 409 `CASE_ARCHIVED`. From 14 days before a finished case can be\narchived, `archives_at` says when.",
         "operationId": "get_case_api_v1_cases__case_id__get",
         "parameters": [
           {

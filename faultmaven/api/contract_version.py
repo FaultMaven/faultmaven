@@ -151,6 +151,24 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.13.0",
+        level="MINOR",
+        title=(
+            "For an archived case, `GET /cases/{case_id}` gives `investigation_turn` "
+            "as `current_turn`, and `escalated` as false (#3576)."
+        ),
+        body=r"""No case is archived yet, so no answer changes today. A case with `archive` null
+answers as before.
+
+A later release empties the stored case 60 days after it was archived, and the answer
+is the same before and after that. What is left cannot give the message clock, which
+counts asides, nor whether the case was escalated. So both fields change when the case
+is archived, with `description` and the counts. No message can be read by its turn
+then: `GET /cases/{case_id}/messages` answers 409 `CASE_ARCHIVED`.
+
+MINOR: no field is added or removed, for a state that no case is in yet.""",
+    ),
+    ContractChange(
         version="19.12.0",
         level="MINOR",
         title=(
