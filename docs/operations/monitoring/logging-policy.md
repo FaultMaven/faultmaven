@@ -148,7 +148,7 @@ and a `__main__` run followed by uvicorn importing the string mounts them twice.
 | `correlation_id` | all | Ties the pair together, and to every line logged while handling the request |
 | `client_ip` | started | The **resolved** client — the same address the rate limiters enforce on, not the socket peer |
 | `query_param_count` | started | How many query parameters the request had. The client writes their names as well as their values (#3635) |
-| `x_forwarded_for`, `x_real_ip` | started | The addresses the request **claimed**: the header's first five entries that parse as an IP address, then how many others it held, or `none` |
+| `x_forwarded_for`, `x_real_ip` | started | The addresses the request **claimed**: up to five IP addresses among the header's first 32 entries, without an IPv6 zone, then how many other entries it held, or `none` |
 | `content_length` | started | The number the header holds, `none` without one, `invalid` when it is not a number |
 | `claimed_session_id` | all | The session id the **caller** sent, off the header / query / JSON body: its text when it has the shape of an id we mint, else its length (#3621). Recorded for correlation, never resolved to an account, and named so no reader takes it as established fact (fm#1461) |
 | `claimed_case_id` | all | The case id the request names, off the header / query / JSON body, by the same rule. Caller-asserted, and a WHAT rather than a WHO, so it need not be verified; named apart from `case_id` because, stamped on every record of the request, it used to displace the case a line was actually about (#2268). A record's own `case_id` is the case the code logging it knows it is about |

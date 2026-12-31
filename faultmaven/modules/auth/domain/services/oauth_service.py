@@ -151,11 +151,10 @@ class OAuthServiceImpl(IOAuthService):
         # Validate client_id
         if request.client_id not in self.settings.oauth_allowed_clients:
             logger.warning(
-                "OAuth authorization failed: invalid client",
+                "OAuth authorization failed: client not in OAUTH_ALLOWED_CLIENTS",
                 extra={
                     "user_id": user_id,
                     **client,
-                    "configured_clients": self.settings.oauth_allowed_clients,
                     "error": "INVALID_CLIENT",
                 },
             )

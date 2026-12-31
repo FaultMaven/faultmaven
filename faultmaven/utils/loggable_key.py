@@ -26,7 +26,28 @@ _MINTED_ID = re.compile(
 # engine's value for a refused row's slot (``REFUSED_EVIDENCE_SLOT``). Narrower
 # than ``_MINTED_ID``: no other kind of id belongs in a reference.
 _REF = re.compile(f"(?:ev|file)_{_HEX12}|new_index_[0-9]{{1,3}}|ev_refused")
-_MEDIA_TYPE = re.compile("[A-Za-z0-9.+-]+/[A-Za-z0-9.+*-]+")
+#: The media types a line names: what the upload and conversion routes accept,
+#: and what clients declare for the files users attach. The list decides what is
+#: readable on a line, never what is accepted.
+MEDIA_TYPES = frozenset(
+    f"{family}/{name}"
+    for family, names in {
+        "text": "plain markdown html csv tab-separated-values xml yaml x-yaml css"
+        " javascript x-log x-python x-sh",
+        "image": "png jpeg gif webp bmp tiff svg+xml x-icon heic",
+        "audio": "mpeg wav x-wav flac ogg mp4 webm",
+        "video": "mp4 mpeg webm quicktime x-msvideo",
+        "application": "octet-stream pdf msword rtf json x-ndjson xml yaml x-yaml"
+        " toml sql javascript x-javascript x-sh zip gzip x-gzip x-bzip2 x-xz x-tar"
+        " x-7z-compressed x-rar-compressed x-zip-compressed x-msdownload"
+        " x-msdos-program x-executable x-sharedlib vnd.ms-excel vnd.ms-powerpoint"
+        " vnd.tcpdump.pcap x-faultmaven-case"
+        " vnd.openxmlformats-officedocument.wordprocessingml.document"
+        " vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        " vnd.openxmlformats-officedocument.presentationml.presentation",
+    }.items()
+    for name in names.split()
+)
 
 
 def loggable_key(key: Optional[str]) -> str:
@@ -73,9 +94,10 @@ def loggable_member(value: object, known: Collection[str]) -> str:
 
 
 def loggable_media_type(content_type: Optional[str]) -> str:
-    """The media type of a client's ``Content-Type``, never its parameters."""
+    """The media type of a client's ``Content-Type`` where it is one of
+    :data:`MEDIA_TYPES`, never its parameters, any other by its length."""
     text = content_type or ""
-    media_type = text.partition(";")[0].strip()
-    if _MEDIA_TYPE.fullmatch(media_type):
+    media_type = text.partition(";")[0].strip().lower()
+    if media_type in MEDIA_TYPES:
         return media_type
     return f"<unrecognized content type, {len(text)} characters>"

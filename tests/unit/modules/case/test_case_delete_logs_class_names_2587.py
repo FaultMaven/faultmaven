@@ -181,7 +181,7 @@ async def test_the_503_logs_the_causes_class_and_the_release_its_own(caplog_all)
     (release,) = [
         record.getMessage()
         for record in caplog_all.records
-        if record.getMessage().startswith("Could not release claim")
+        if record.getMessage().startswith("Could not release the claim of case deletes")
     ]
     assert release.endswith(": ApiError")
     repository.delete.assert_not_awaited()
@@ -261,7 +261,7 @@ async def test_a_failed_renewal_logs_the_class_not_the_text(caplog_all):
             parked.set()
             await asyncio.Event().wait()
 
-    claim = OwnedClaim(redis, "case-deleting:e:c", "token")
+    claim = OwnedClaim(redis, "case-deleting:e:c", "token", purpose="case deletes")
     claim._keep(interval, 30_000)
     try:
         await asyncio.wait_for(parked.wait(), 5)
@@ -270,4 +270,4 @@ async def test_a_failed_renewal_logs_the_class_not_the_text(caplog_all):
 
     redis.eval.assert_awaited_once()
     rendered = _assert_no_text_logged(caplog_all)
-    assert "Could not renew claim case-deleting:e:c: ApiError" in rendered
+    assert "Could not renew the claim of case deletes: ApiError" in rendered

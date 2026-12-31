@@ -102,6 +102,9 @@ logger = structlog.get_logger(__name__)
 #: same way, by re-reading the untenanted subject row.
 _CONFLICT_SIGNALS = (IntegrityError, RemapRefused, OrgAlreadyClaimed)
 
+#: The one key that can collide whose value the identity provider minted.
+_MAPPING_KEY = "sso_org_mappings.provider_org_id"
+
 
 class PersonalTenantCollision(Exception):
     """A constraint fired that a lost race does not explain.
@@ -241,11 +244,14 @@ class SessionlessSSOPersonalEnterpriseRepository(ISSOPersonalEnterpriseRepositor
             collision = await self._diagnose_collision(
                 provider=provider, provider_org_id=provider_org_id, slug=slug
             )
+            value = collision.colliding_value  # ours when it is the slug, a digest
+            if collision.colliding_key == _MAPPING_KEY:
+                value = loggable_organization_id(value)
             logger.error(
                 "sso_personal_tenant_collision",
                 provider=provider,
                 colliding_key=collision.colliding_key,
-                colliding_value=loggable_organization_id(collision.colliding_value),
+                colliding_value=value,
             )
             raise collision from None
 
@@ -271,9 +277,7 @@ class SessionlessSSOPersonalEnterpriseRepository(ISSOPersonalEnterpriseRepositor
         async with get_db_session() as session:
             mapping = await session.get(SSOOrgMappingModel, (provider, provider_org_id))
             if mapping is not None:
-                return PersonalTenantCollision(
-                    "sso_org_mappings.provider_org_id", provider_org_id
-                )
+                return PersonalTenantCollision(_MAPPING_KEY, provider_org_id)
             # LIVE rows only, through the shared lookup: a retired tenant keeps
             # its slug, so naming it as the collision would point an operator at
             # a row that is not in anybody's way — the "log names the wrong

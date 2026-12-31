@@ -376,7 +376,8 @@ tenant](#retiring-a-personal-tenant).
 
 A collision is logged as its own **event** rather than a `reason=`:
 `sso_personal_tenant_collision`, carrying `colliding_key` and `colliding_value`
-(a WorkOS organization id, or the length of any other value).
+(the slug this subject derives, or the identity provider's organization id, by
+its length where it has not the form of a WorkOS one).
 It fires when a key this subject derives is already held by something that is
 not a concurrent attempt by the same subject — start at the named key. Its
 sibling `sso_personal_tenant_race_adopted` is the benign case (a concurrent
