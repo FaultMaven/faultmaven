@@ -41,6 +41,7 @@ from faultmaven.api.v1.auth_dependencies import (
 from faultmaven.api.v1.dependencies import (
     get_evidence_reclassifier,
     get_investigation_service,
+    take_case_lease,
 )
 from faultmaven.config.idempotency_key import (
     IDEMPOTENCY_KEY_MAX_LENGTH,
@@ -66,7 +67,6 @@ from faultmaven.exceptions import (
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
     AuthorizationError,
-    CaseBeingDeletedError,
     CaseMarkedError,
     CaseNotDriverError,
     CommitOutcomeUnknown,
@@ -92,6 +92,7 @@ from faultmaven.infrastructure.protection.tenant_turn_cap import (
 )
 from faultmaven.models.api import CaseMessagesResponse, DataType, Source
 from faultmaven.models.api_models import (
+    CASE_ARCHIVE_IN_PROGRESS_MEANING,
     CASE_ARCHIVED_RESPONSE,
     CASE_MARKED_CODES,
     CASE_MARKED_POST_RESPONSE,
@@ -596,7 +597,7 @@ _TURN_RESPONSES: Dict[int | str, Dict[str, Any]] = {
             "`Retry-After` seconds is safe. Told apart by `x-error-code`: "
             f"`{DATABASE_UNAVAILABLE}` (the database could not be reached or "
             "did not answer while the turn was being prepared or before its "
-            "commit); "
+            f"commit); {CASE_ARCHIVE_IN_PROGRESS_MEANING}; "
             "`TENANT_TURN_CAP_UNAVAILABLE` (the usage "
             "allowance could not be checked); `LLM_OVER_CAPACITY`, "
             "`LLM_PROVIDER_UNAVAILABLE` and `LLM_INVALID_RESPONSE` (the AI "
@@ -807,7 +808,9 @@ async def submit_turn(
     the case read-only and read it again until it is gone (404) or `deleting`
     clears (#2510). The other 409s, `CASE_VERSION_CONFLICT`, `CASE_TERMINAL` and
     `IDEMPOTENCY_REPLAY_UNAVAILABLE`, are described with the 409 response. An
-    archived case answers 409 `CASE_ARCHIVED`, a used key included.
+    archived case answers 409 `CASE_ARCHIVED`, a used key included. While a
+    case is being archived a turn answers 503 `CASE_ARCHIVE_IN_PROGRESS` with
+    `Retry-After`, and `deleting` stays false (#3576).
 
     **Timing.** `limits.turnResponseBoundSeconds` on
     `GET /api/v1/meta/capabilities` is the NOMINAL bound on this route's answer
@@ -961,13 +964,13 @@ async def submit_turn(
         # runs, after a replay (which writes nothing), then the delete's
         # tombstone is read. A delete of the case refuses while it stands, and
         # the tasks this turn spawns hold it on after the turn ends.
-        try:
-            case_hold = await inflight.hold_case(
-                getattr(request.app.state, "redis_client", None),
-                (case.enterprise_id, case.case_id),
-            )
-        except inflight.CaseDeleteInProgress:
-            raise case_marked_http(CaseBeingDeletedError()) from None
+        case_hold = await take_case_lease(request, case)
+        # Read again under the lease: it can have been marked or closed
+        # meanwhile (#3576), and what follows refuses by its state.
+        case = await resolve_case(
+            case_service, case_id, current_user.user_id, content=False
+        )
+        case.require_unmarked()
 
         # Terminal cases: allow text-only Q&A, block evidence and state
         # transitions. Each refusal is labelled `CASE_TERMINAL` (#1907).

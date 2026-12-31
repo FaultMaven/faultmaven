@@ -58,7 +58,7 @@ from faultmaven.modules.case.contracts import (
     ProposedAction,
     ValidationMethod,
 )
-from tests.case_builders import inquiry_case, with_declined_offer
+from tests.case_builders import inquiry_case, user_said, with_declined_offer
 from tests.unit.core.investigation.bound_rows import (
     VERIFYING_ID,
     bound_row,
@@ -637,6 +637,7 @@ async def test_6_a_re_fix_dated_to_its_report_keeps_window_0s_failure():
     confirms."""
     eng, case = await _relapsed()
     await _record(eng, case, 8, _cause_gone("max_connections reads 200"), _gone())
+    user_said(case, 8)
 
     await _record(
         eng,

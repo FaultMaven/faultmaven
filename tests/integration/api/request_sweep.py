@@ -55,6 +55,7 @@ from faultmaven.container import container
 from faultmaven.container.providers import services
 from faultmaven.infrastructure import embedding_guard, index_slot, query_embedder
 from faultmaven.infrastructure.llm.providers.base import LLMResponse
+from faultmaven.infrastructure.llm.providers.registry import reset_registry
 from faultmaven.infrastructure.llm.router import LLMRouter
 from faultmaven.infrastructure.logging.config import build_log_formatter
 from faultmaven.infrastructure.persistence.database import (
@@ -118,7 +119,14 @@ OPERATORS = {
     get_current_user: lambda: CLAIMED,
     get_current_user_optional: _optional,
 }
+#: What the app is built under, whatever the job sets. It names a model provider, so
+#: that a turn asks for the same with a preset and with none; nothing listens there,
+#: and no call reaches it, since ``send`` answers for the model.
 ENVIRONMENT = {
+    "CHAT_PROVIDER": "local",
+    "CHAT_MODEL": "none",
+    "LOCAL_LLM_URL": "http://127.0.0.1:9",
+    "LOCAL_LLM_TOOL_CALLING": "true",
     "SKIP_SERVICE_CHECKS": "false",
     "OAUTH_ENABLED": "true",
     "FAULTMAVEN_RECLASSIFY_ENABLED": "true",
@@ -639,13 +647,14 @@ def _headers_read(names):
 
 
 def _drop_stores():
-    """Every store this process keeps once built, so that the next app builds its
-    own from its settings."""
+    """Every store this process keeps once built, and its registry of the models'
+    providers, so that the next app builds its own from its settings."""
     with start_blocking_portal() as portal:
         portal.call(container.release_every_hold)
         portal.call(close_database)
     reset_storage_backend()
     reset_fakeredis_client()
+    reset_registry()
     reset_settings()
 
 
@@ -769,6 +778,8 @@ def _layers(app):
 REFUSED = {
     "PUT /api/v1/admin/llm/config": "a standalone deployment's configuration is"
     " read-only; only the cloud's is written",
+    "GET /api/v1/cases/{case_id}/record": "nothing archives a case yet; the lines"
+    " of a read that fails are in test_case_record_3576",
 }
 
 

@@ -823,12 +823,12 @@ async def test_the_drop_notice_heads_a_busy_turn():
     result, case, outcomes, _ = await _turn(
         _diag_body(
             {
-                "milestones": {"accepted_fix_reported_in": "yesterday"},
+                "milestones": {"mitigation_disposition": "yesterday"},
                 "evidence_need_updates": [PRUNABLE_NEED],
             }
         )
     )
     notices = case.turn_history[-1].system_notices
     # Positive control: another notice was written before this one.
-    assert any("accepted_fix_reported_in 'yesterday'" in n for n in notices)
+    assert any("mitigation_disposition 'yesterday'" in n for n in notices)
     assert notices[0] == PARTIAL_NOTICE

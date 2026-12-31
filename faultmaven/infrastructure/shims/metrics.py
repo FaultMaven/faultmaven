@@ -910,7 +910,8 @@ llm_usage_unpersisted_calls = Counter(
 # (``infrastructure/concurrency/inflight.py``).
 case_unleased_turns = Counter(
     "case_unleased_turns_total",
-    "Turns and case title calls that ran without a per-case in-flight lease, "
+    "Turns, case title calls and writes to a case's title, description or "
+    "reports that ran without a per-case in-flight lease, "
     "so a case delete could not see them, by reason. no_store: no Redis "
     "client; store_error: the lease or tombstone command failed.",
     labelnames=["reason"],

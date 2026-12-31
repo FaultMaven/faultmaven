@@ -18,7 +18,7 @@ from faultmaven.modules.case.contracts import (
     NeedPurpose,
     NeedState,
 )
-from faultmaven.utils.loggable_key import loggable_ref
+from faultmaven.utils.loggable_key import loggable_id, loggable_ref
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +114,7 @@ def _apply_evidence_need_updates(
             logger.warning(
                 f"Dropped {len(dangling_hyp_ids)} dangling hypothesis "
                 f"ID(s) on evidence_need_update for case {case.case_id}: "
-                f"{dangling_hyp_ids}"
+                f"{sorted(map(loggable_id, dangling_hyp_ids))}"
             )
             metadata.setdefault("validation_repairs", []).append(
                 f"Dropped {len(dangling_hyp_ids)} dangling hypothesis "
@@ -239,7 +239,7 @@ def _apply_evidence_need_updates(
         if target is None:
             logger.warning(
                 f"evidence_need_update references unknown need_id "
-                f"{resolved_need_id!r} on case {case.case_id}; "
+                f"{loggable_id(resolved_need_id)} on case {case.case_id}; "
                 f"dropping update"
             )
             metadata.setdefault("validation_repairs", []).append(

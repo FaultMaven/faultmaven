@@ -20,7 +20,7 @@ Documentation for FaultMaven's persistence layer, database design, and storage a
   - What each holds, its owners and tenant, its writer, its place relative to the turn's commit
   - Each owner's end of life, tenant retirement, the deployment wipe, and the retention bound
 
-- **[case-archiving.md](./case-archiving.md)** - How a finished case becomes a read-only record (designed, not built: #3576)
+- **[case-archiving.md](./case-archiving.md)** - How a finished case becomes a read-only record (being built: #3576)
   - The mark, the archive, the trim and the undo, and what each guarantees
 
 - **[evidence-file-storage.md](./evidence-file-storage.md)** - Where raw evidence blobs live

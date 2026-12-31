@@ -387,8 +387,8 @@ class ProposedAction(BaseModel):
             "``accepted_in_turn`` remain the only record of a registered fix. "
             "Read by ``<pending_action>`` (which skips it), ``<user_changes>``, "
             "the closure line, the deferral refusal, an attempt's "
-            "``reported_in_turn`` and one decision: an "
-            "``accepted_fix_reported_in`` previous_message is not applied "
+            "``reported_in_turn`` and one decision: a report quoted from the "
+            "previous message (``accepted_fix_report_quote``) dates no fix "
             "over a report older than the previous turn (INV-49)."
         ),
     )

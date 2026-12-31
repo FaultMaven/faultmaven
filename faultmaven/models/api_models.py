@@ -20,6 +20,7 @@ from faultmaven.config.idempotency_key import (
     IDEMPOTENCY_REQUEST_IN_PROGRESS,
 )
 from faultmaven.exceptions import (
+    CASE_ARCHIVE_IN_PROGRESS,
     CASE_ARCHIVED,
     CASE_DELETE_IN_PROGRESS,
     CASE_TERMINAL,
@@ -480,11 +481,68 @@ CASE_ARCHIVED_RESPONSE = {
     }
 }
 
+#: What the 503 of a request that archiving holds off means to a client.
+CASE_ARCHIVE_IN_PROGRESS_MEANING = (
+    f"`{CASE_ARCHIVE_IN_PROGRESS}` (the case is being archived: nothing ran and "
+    "nothing was saved; send the same request again after `Retry-After` seconds)"
+)
+#: What each 503 code of a write that holds the case's lease means to a client.
+_UNAVAILABLE = {
+    CASE_ARCHIVE_IN_PROGRESS: CASE_ARCHIVE_IN_PROGRESS_MEANING,
+    "REVOCATION_STATE_UNKNOWN": (
+        "`REVOCATION_STATE_UNKNOWN` (the authentication every route requires could "
+        "not read the token revocation store: nothing ran; retry after "
+        "`Retry-After` seconds)"
+    ),
+    "DATABASE_UNAVAILABLE": (
+        "`DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be "
+        "reached or did not answer in time: the request may have been saved, so "
+        "reload before retrying)"
+    ),
+}
+
+
+def leased_write_unavailable_response(*others: str) -> dict:
+    """The ``responses`` 503 of a write that holds the case's lease. ``others``
+    is every code that can arrive beside the two that each such route has."""
+    codes = [CASE_ARCHIVE_IN_PROGRESS, "REVOCATION_STATE_UNKNOWN", *others]
+    return {
+        503: {
+            "description": (
+                "Told apart by `x-error-code`: "
+                f"{'; '.join(_UNAVAILABLE[code] for code in codes)}. A 503 with "
+                "no `x-error-code` is an unlabelled one: a service the route depends "
+                "on is not available."
+            ),
+            "headers": {
+                "x-error-code": {"schema": {"type": "string", "enum": codes}},
+                "Retry-After": {
+                    "description": "Seconds; never with an unlabelled 503.",
+                    "schema": {"type": "integer"},
+                },
+            },
+        }
+    }
+
 
 class CaseArchive(BaseModel):
     """That a case is archived, and since when."""
 
     archived_at: datetime
+
+
+class CaseRecord(BaseModel):
+    """The record of an archived case."""
+
+    archived_at: datetime
+    text: str = Field(
+        description=(
+            "The case as a person reads it: title, description, state, "
+            "conversation, file names, evidence summaries, hypotheses, proposed "
+            "solutions and reports. Plain text: never render it as Markdown or "
+            "HTML. It can hold control characters."
+        )
+    )
 
 
 class CaseDetail(BaseModel):
@@ -610,9 +668,11 @@ class CaseDetail(BaseModel):
         description=(
             "Set when the case is archived: it is read-only and in no list or "
             "search. On `GET /cases/{case_id}` its `description` is then a fixed "
-            "text and its counts are 0, which says nothing about what the case "
-            "held; every other read of its content answers 409 "
-            f"`{CASE_ARCHIVED}`. Null for a case that is not archived."
+            "text, its counts are 0 and `escalated` is false, which says nothing "
+            "about what the case held, and `current_turn` is `investigation_turn`. "
+            "`GET /cases/{case_id}/record` holds the content; every other read "
+            f"of it answers 409 `{CASE_ARCHIVED}`. Null for a case that is not "
+            "archived."
         ),
     )
 
@@ -633,9 +693,18 @@ class CaseDetail(BaseModel):
 
     def without_content(self) -> "CaseDetail":
         """This view with the case's content left out, as an archived case is
-        shown to its readers."""
-        blank = {"evidence_count": 0, "hypothesis_count": 0, "solution_count": 0}
-        return self.model_copy(update={"description": ARCHIVED_DESCRIPTION, **blank})
+        shown to its readers: only what its row still gives once it is emptied
+        (``archiving/emptied_row.py``)."""
+        return self.model_copy(
+            update={
+                "description": ARCHIVED_DESCRIPTION,
+                "current_turn": self.investigation_turn,
+                "evidence_count": 0,
+                "hypothesis_count": 0,
+                "solution_count": 0,
+                "escalated": False,
+            }
+        )
 
     @classmethod
     def from_case(cls, case: Case) -> "CaseDetail":

@@ -112,6 +112,7 @@ class TestGenerateReportRouteMapsBillingTo402:
         current_user.user_id = "test-user-123"
 
         return await generate_report(
+            raw_request=MagicMock(),
             request=request,
             case_id="case_abc123def456",
             current_user=current_user,

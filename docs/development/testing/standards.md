@@ -95,7 +95,7 @@ An unclosed on-disk ChromaDB client raises no warning at all. chromadb holds the
 
 ### **4. No Log Line Holds What a Test Sent**
 
-`tests/log_guard.py` fails a test whose request's text reaches a log line of ours. Name the value by what our code resolved it to, or by its length (`utils/loggable_key.py`; the rule is "Who decides" in [What a log line may hold](../../architecture/core-architecture/architectural-design-principles.md)). An id a test double returns has the shape of one we mint, so that a line may hold it.
+`tests/log_guard.py` fails a test whose request's text, or whose model reply's, reaches a log line of ours. Name the value by what our code resolved it to, or by its length (`utils/loggable_key.py`; the rule is "Who decides" in [What a log line may hold](../../architecture/core-architecture/architectural-design-principles.md)). An id a test double returns has the shape of one we mint, so that a line may hold it.
 
 ---
 

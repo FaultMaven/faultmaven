@@ -935,7 +935,7 @@ def _licence_refused_line(params: dict, subject: str) -> str:
 
 
 def fix_report_reason(params: dict) -> str:
-    """Why ``accepted_fix_reported_in`` was ignored, by its decider's code."""
+    """Why ``accepted_fix_report_quote`` was ignored, by its decider's code."""
     turn, previous = params.get("turn"), params.get("previous")
     dated_here = f"the fix is dated to turn {turn}"
     return {
@@ -944,10 +944,13 @@ def fix_report_reason(params: dict) -> str:
             "a fix carried through a revision hold is dated to its hold "
             f"turn, {turn}"
         ),
-        "no_previous": lambda: f"there is no message before turn {turn}; {dated_here}",
         "reported_earlier": lambda: (
             "the record holds the user's report of carrying it out at turn "
             f"{params['reported']}, before their previous message; {dated_here}"
+        ),
+        "unquoted": lambda: (
+            "its words start no sentence of the user's message or of the one "
+            f"before it; the report is dated to turn {turn}"
         ),
         "window_not_failed": lambda: (
             f"the fix executed at turn {params['fix_turn']} was not seen failing "
@@ -969,7 +972,7 @@ def fix_report_reason(params: dict) -> str:
 @_renders(NoticeCode.FIX_REPORT_IGNORED)
 def _fix_report_ignored(params: dict, outcome, log) -> list:
     return [
-        "SYSTEM: accepted_fix_reported_in previous_message was ignored: "
+        "SYSTEM: accepted_fix_report_quote was ignored: "
         f"{fix_report_reason(params)}."
     ]
 

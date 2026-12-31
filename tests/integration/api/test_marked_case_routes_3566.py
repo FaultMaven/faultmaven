@@ -86,6 +86,7 @@ _DELETE = ("DELETE", "/cases/{case_id}")
 _UNSHARE = ("DELETE", "/cases/{case_id}/team-shares/{team_id}")
 _DETAIL = ("GET", "/cases/{case_id}")
 _CANDIDATES = ("GET", "/cases/{case_id}/driver-candidates")
+_RECORD = ("GET", "/cases/{case_id}/record")
 #: What still answers an archived case. Each was decided: a route is added here
 #: only when it returns none of the case's content and writes nothing to it, or
 #: is one of the two writes the design keeps.
@@ -94,6 +95,7 @@ _OPEN_WHEN_ARCHIVED = {
     _UNSHARE,
     _DETAIL,  # without its content
     _CANDIDATES,  # names of accounts
+    _RECORD,  # what an archived case is read by: test_case_record_3576
     # A runbook draft made from the case: the design leaves drafts alone. Not
     # served by this file's application.
     ("GET", "/knowledge/conversions/by-case/{case_id}"),
@@ -185,13 +187,13 @@ async def marked(world, monkeypatch):  # noqa: F811
         repository, None, None
     )
 
-    async def ask(method, path):
+    async def ask(method, path, headers=None):
         url = path + "?case_id={case_id}" if path == "/reports/generate" else path
         for name in ("case_id", "session_id", "evidence_id", "report_id", "file_id"):
             url = url.replace(f"{{{name}}}", world.ids.get(name, "x1"))
         url = url.replace("{team_id}", "t1")
         body = _BODIES.get(f"{method} {path}")
-        return await world.call(method, url, body, as_user=CREATOR)
+        return await world.call(method, url, body, as_user=CREATOR, headers=headers)
 
     def mark():
         case.deleting_since = datetime.now(timezone.utc)
@@ -244,6 +246,7 @@ async def test_an_archived_case_takes_no_write_and_shows_no_content(
         "/cases/{case_id}/analytics",  # numbers
         "/cases/{case_id}/report-recommendations",  # searches the runbooks
         _CANDIDATES[1],
+        _RECORD[1],  # there is none yet
         "/knowledge/conversions/by-case/{case_id}",
     }
 
@@ -270,9 +273,11 @@ async def test_an_archived_case_takes_no_write_and_shows_no_content(
         "evidence_count": 0,
         "hypothesis_count": 0,
         "solution_count": 0,
+        "escalated": False,
         "archive": {"archived_at": "2026-04-01T00:00:00Z"},
     }
     assert before[_DETAIL].json()["archive"] is None
+    assert before[_DETAIL].json()["escalated"] is True
     assert _MARKER not in detail.text
     assert (await full.ask(*_CANDIDATES)).json() == before[_CANDIDATES].json()
     assert (await full.ask(*_UNSHARE)).status_code == 204

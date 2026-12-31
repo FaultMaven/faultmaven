@@ -562,70 +562,8 @@ Accept settings beyond LLM:
 
 ## Case Archival Lifecycle
 
-> ⚠️ **NONE OF THIS SHIPS TODAY.** Archiving was **dropped in the schema
-> redesign** (commit `7b5a1b93`). There is no storage representation of an
-> archived case: the `cases` table has no `is_archived` or `archived_at` column,
-> `alembic/` contains no archive migration, and
-> `postgresql_hybrid_case_repository.loading._row_to_case` says outright that both are
-> gone. The last surviving trace was the `include_archived` query parameter on
-> `GET /api/v1/cases`, which was accepted, published, and applied to nothing —
-> removed in API contract 4.0.0 (#1413), where the full record of this intent now
-> lives alongside the removal.
->
-> The section below is kept as the DESIGN, not as a description of the system.
-> `closed_at` and the terminal states are the nearest thing that exists today and
-> they are not the same concept — a case you have finished with is not a case you
-> have put away. Archiving returns as a deliberate epic, with a retention policy,
-> scheduled archival and a list-view filter UI; the "Done" column below describes
-> the Phase-1 implementation that was reverted, and should be read as such.
-
-### Design (Phase 1, reverted)
-
-Cases have an `is_archived: bool` field (default `false`) and `archived_at` timestamp.
-Only terminal cases (RESOLVED or CLOSED) can be archived. Archiving is a user action
-from the dashboard, independent of case state.
-
-| Component | Status when written (all since reverted) |
-|-----------|------------------------------------------|
-| `is_archived` flag on domain model | Done |
-| `is_archived` column in DB schema (indexed) | Done |
-| `POST /cases/{id}/archive` and `/unarchive` endpoints | Done |
-| Dashboard archive UI (list + detail pages) | Done |
-| Service-layer filtering (`include_archived` query param) | Done |
-
-### Future: Full Data Lifecycle (Phase 2+)
-
-**PostgreSQL partitioning (cloud deployment):**
-- List-partition `cases` table by `is_archived`: `cases_active` (FALSE) and `cases_archive` (TRUE)
-- Queries with `WHERE is_archived = FALSE` automatically hit only the active partition
-- SQLite (local deployment) uses the indexed boolean — partitioning not needed
-
-**Auto-archive sweeper job:**
-- Background task that archives terminal cases after a grace period (e.g., 30 days)
-- Condition: `status IN ('closed', 'resolved') AND closed_at < NOW() - INTERVAL '30 days'`
-- Sets `is_archived = TRUE` and `archived_at` timestamp
-- Runs as nightly cron or scheduled task
-
-**Knowledge base exclusion:**
-- Archived cases excluded from "similar past cases" suggestions
-- Archived cases excluded from RAG/vector search results
-- Explicit opt-in to search archived knowledge
-
-**Cold storage offload (future):**
-- Export archived case data (messages, evidence, reports) to object storage (S3/GCS)
-- Delete from PostgreSQL archive partition
-- Retention policy configuration (e.g., 1 year in archive, then cold storage)
-
-### Archive vs Close — Design Distinction
-
-| Concept | What it means | Who does it | Reversible? |
-|---------|--------------|-------------|-------------|
-| **CLOSED** (status) | Investigation ended without solution | Agent or user via copilot | No (terminal) |
-| **RESOLVED** (status) | Investigation ended with solution | Agent or user via copilot | No (terminal) |
-| **Archived** (flag) | Case hidden from active views, excluded from search | User via dashboard | Yes (unarchive) |
-
-Archiving is about **data lifecycle management** — reducing clutter, improving DB performance,
-and eventually moving data to cheaper storage. It is not a case state.
+[Case Archiving](../data-and-storage/case-archiving.md) is the design in force. The archive flag and
+endpoints that the changes log below names were taken out before it.
 
 ## Risks and Mitigations
 
