@@ -9,7 +9,9 @@ creator and its effective driver only; refusals come from the service:
   route (#2806);
 - a reader who is neither creator nor driver: 403;
 - a target who is not a candidate: 422;
-- a lost version race, or a case being deleted: 409, told apart by its code.
+- a lost version race, or a case being deleted or archived: 409, told apart by
+  its code. The candidates of an archived case, names and not content, stay
+  readable.
 
 A terminal case is not refused: it still has driver-only writes (text
 questions, report regeneration and edits), and its driver can be changed.
@@ -26,7 +28,7 @@ from fastapi import APIRouter, Depends, Path
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.exceptions import CASE_VERSION_CONFLICT
 from faultmaven.models.api_models import (
-    CASE_BEING_DELETED_CODES,
+    CASE_MARKED_CODES,
     CaseDriverCandidate,
     CaseDriverCandidateList,
     CaseDriverUpdateRequest,
@@ -99,7 +101,7 @@ async def list_driver_candidates(
         **_REFUSALS,
         **conflict_response(
             CASE_VERSION_CONFLICT,
-            *CASE_BEING_DELETED_CODES,
+            *CASE_MARKED_CODES,
             lead="Conflict; this request did not change the driver. A resolved or "
             "closed case is NOT refused: its driver can still be changed. ",
         ),

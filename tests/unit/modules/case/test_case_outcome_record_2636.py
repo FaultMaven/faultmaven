@@ -349,6 +349,7 @@ def _pg_row(progress) -> SimpleNamespace:
         user_id="user_a",
         driver_id=None,
         deleting_since=None,
+        archived_at=None,
         enterprise_id="ent_a",
         organization_id=None,
         source="copilot",

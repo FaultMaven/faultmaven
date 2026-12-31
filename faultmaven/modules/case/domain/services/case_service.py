@@ -587,9 +587,10 @@ class CaseService(CaseDriverMixin, ICaseService):
           from a deletion;
         - the caller reads it but the write is the creator's
           (``creator_only``): ``AuthorizationError``, 403;
-        - the caller may write it but it is being deleted:
-          ``CaseBeingDeletedError``, 409 ``CASE_DELETE_IN_PROGRESS``. Reading
-          it stays open.
+        - the caller may write it but it is being deleted or archived:
+          ``CaseMarkedError``, 409 ``CASE_DELETE_IN_PROGRESS`` or
+          ``CASE_ARCHIVED`` (``Case.require_unmarked``). Reading it stays open
+          here; the routes refuse a read of an archived case's content.
 
         A repository failure propagates and the caller answers 5xx, never 404
         for a case that exists (the half-success-as-absence shape #1390 was
@@ -615,8 +616,8 @@ class CaseService(CaseDriverMixin, ICaseService):
             if driver_only:
                 raise CaseNotDriverError()
             raise AuthorizationError("Only the case's creator may do this")
-        if (driver_only or creator_only) and case.deleting_since:
-            raise CaseBeingDeletedError(case_id)
+        if driver_only or creator_only:
+            case.require_unmarked()
         return case
 
     @trace("case_service_update_case")
@@ -717,10 +718,12 @@ class CaseService(CaseDriverMixin, ICaseService):
         alone. Its disagreements are counted once, after the write.
 
         Each fresh load decides (#2825): a caller who no longer drives the
-        case is refused ``CASE_NOT_DRIVER``; a description on a terminal case
-        is refused ``CASE_TERMINAL``, and on an investigation it is the
-        problem statement, handed to ``_edit_statement``. A title alone is
-        written whatever the state, without a version predicate."""
+        case is refused ``CASE_NOT_DRIVER``; a case marked meanwhile is refused
+        for its mark (a title alone has no version predicate the mark would
+        fail); a description on a terminal case is refused ``CASE_TERMINAL``,
+        and on an investigation it is the problem statement, handed to
+        ``_edit_statement``. A title alone is written whatever the state,
+        without a version predicate."""
         from faultmaven.core.investigation.outcome import (
             disagreement_keys,
             record_case_outcome,
@@ -734,6 +737,7 @@ class CaseService(CaseDriverMixin, ICaseService):
                 raise NotFoundError("Case", case_id)
             if user_id and case.effective_driver_id != user_id:
                 raise CaseNotDriverError()
+            case.require_unmarked()
             if "description" in updates:
                 if case.state.is_terminal:
                     raise _terminal_refusal(case_id, case.state)
@@ -1858,6 +1862,8 @@ class CaseService(CaseDriverMixin, ICaseService):
             limit=limit,
             offset=offset,
             source=source_filter,
+            # An operator has to find an archived case to undo its archiving.
+            include_archived=True,
         )
 
         summaries: List[CaseSummary] = []
@@ -2375,8 +2381,7 @@ class CaseService(CaseDriverMixin, ICaseService):
             raise ValidationException(
                 "Only the case's creator can share it with a team"
             )
-        if case.deleting_since:
-            raise CaseBeingDeletedError(case_id)
+        case.require_unmarked()
         if not await is_team_member(self.team_service, actor_user_id, team_id):
             raise ValidationException(
                 "You can only share a case with a team you belong to"
@@ -2417,6 +2422,7 @@ class CaseService(CaseDriverMixin, ICaseService):
             raise ValidationException(
                 "Only the case's creator can unshare it from a team"
             )
+        # An archived case can still be unshared (ADR-014).
         if case.deleting_since:
             raise CaseBeingDeletedError(case_id)
         # Release FIRST (ADR-020 D3): the share row commits in its own store,

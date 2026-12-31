@@ -61,10 +61,13 @@ from faultmaven.core.investigation.turn_budget import (
     bind_turn_deadline,
 )
 from faultmaven.exceptions import (
+    CASE_ARCHIVED,
     CASE_DELETE_IN_PROGRESS,
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
     AuthorizationError,
+    CaseBeingDeletedError,
+    CaseMarkedError,
     CaseNotDriverError,
     CommitOutcomeUnknown,
     NotFoundError,
@@ -89,8 +92,9 @@ from faultmaven.infrastructure.protection.tenant_turn_cap import (
 )
 from faultmaven.models.api import CaseMessagesResponse, DataType, Source
 from faultmaven.models.api_models import (
-    CASE_BEING_DELETED_CODES,
-    CASE_BEING_DELETED_POST_RESPONSE,
+    CASE_ARCHIVED_RESPONSE,
+    CASE_MARKED_CODES,
+    CASE_MARKED_POST_RESPONSE,
     IntentType,
     QueryIntent,
     TurnResponse,
@@ -104,7 +108,7 @@ from faultmaven.modules.case.api.routes.dependencies import (
     _di_get_case_service_dependency,
     _di_get_session_service_dependency,
     _parse_observed_at,
-    case_being_deleted_http,
+    case_marked_http,
     case_not_driver_http,
     case_not_found_http,
     check_case_service_available,
@@ -215,7 +219,11 @@ _MESSAGES_UNAVAILABLE_RESPONSE: dict = {
 @router.get(
     "/{case_id}/messages",
     response_model=CaseMessagesResponse,
-    responses={**CASE_NOT_FOUND_RESPONSE, **_MESSAGES_UNAVAILABLE_RESPONSE},
+    responses={
+        **CASE_NOT_FOUND_RESPONSE,
+        **CASE_ARCHIVED_RESPONSE,
+        **_MESSAGES_UNAVAILABLE_RESPONSE,
+    },
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_case_messages_enhanced")
@@ -319,7 +327,7 @@ async def get_case_messages_enhanced(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        **CASE_BEING_DELETED_POST_RESPONSE,
+        **CASE_MARKED_POST_RESPONSE,
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -552,7 +560,9 @@ _TURN_RESPONSES: Dict[int | str, Dict[str, Any]] = {
             f"`{CASE_DELETE_IN_PROGRESS}` (the case is being deleted; "
             "nothing of the turn committed: reload the case, and while it "
             "reads `deleting: true` show it read-only and read it again until "
-            "it is gone (404) or `deleting` clears)."
+            "it is gone (404) or `deleting` clears); "
+            f"`{CASE_ARCHIVED}` (the case is archived: nothing ran, and a key "
+            "used before is not replayed; do not retry)."
         ),
         "headers": {
             "x-error-code": {
@@ -566,6 +576,7 @@ _TURN_RESPONSES: Dict[int | str, Dict[str, Any]] = {
                         CASE_VERSION_CONFLICT,
                         CASE_TERMINAL,
                         CASE_DELETE_IN_PROGRESS,
+                        CASE_ARCHIVED,
                     ],
                 },
             },
@@ -795,7 +806,8 @@ async def submit_turn(
     case (#2096). While `GET /cases/{case_id}` reads `deleting: true`, show
     the case read-only and read it again until it is gone (404) or `deleting`
     clears (#2510). The other 409s, `CASE_VERSION_CONFLICT`, `CASE_TERMINAL` and
-    `IDEMPOTENCY_REPLAY_UNAVAILABLE`, are described with the 409 response.
+    `IDEMPOTENCY_REPLAY_UNAVAILABLE`, are described with the 409 response. An
+    archived case answers 409 `CASE_ARCHIVED`, a used key included.
 
     **Timing.** `limits.turnResponseBoundSeconds` on
     `GET /api/v1/meta/capabilities` is the NOMINAL bound on this route's answer
@@ -882,7 +894,14 @@ async def submit_turn(
         # drive is therefore admitted here and refused with 403
         # ``CASE_NOT_DRIVER`` in the service, before the turn cap is charged or
         # anything is written.
-        case = await resolve_case(case_service, case_id, current_user.user_id)
+        case = await resolve_case(
+            case_service, case_id, current_user.user_id, content=False
+        )
+        # An archived case is refused ahead of the replay: a receipt holds an
+        # answer, which is content. The mark needs 90 idle days, so no client is
+        # still retrying a turn. One being deleted is refused after it, below.
+        if case.archived_at:
+            case.require_unmarked()
 
         # Each file's bytes, read ONCE: the idempotency step fingerprints them
         # and the attachment build below reuses them (#1888). A fingerprint of
@@ -936,8 +955,7 @@ async def submit_turn(
 
         # Marked as being deleted (ADR-022): refused before anything runs, and
         # after a replay, which writes nothing.
-        if case.deleting_since:
-            raise case_being_deleted_http()
+        case.require_unmarked()
 
         # The case's in-flight lease (#2096): taken before anything of the turn
         # runs, after a replay (which writes nothing), then the delete's
@@ -949,7 +967,7 @@ async def submit_turn(
                 (case.enterprise_id, case.case_id),
             )
         except inflight.CaseDeleteInProgress:
-            raise case_being_deleted_http() from None
+            raise case_marked_http(CaseBeingDeletedError()) from None
 
         # Terminal cases: allow text-only Q&A, block evidence and state
         # transitions. Each refusal is labelled `CASE_TERMINAL` (#1907).
@@ -1320,6 +1338,8 @@ async def submit_turn(
         )
     except CaseNotDriverError as e:
         raise case_not_driver_http(str(e)) from e
+    except CaseMarkedError as e:
+        raise case_marked_http(e) from e
     except PermissionDeniedException as e:
         raise HTTPException(
             status_code=403,
@@ -1382,7 +1402,7 @@ async def submit_turn(
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
         **conflict_response(
-            *CASE_BEING_DELETED_CODES,
+            *CASE_MARKED_CODES,
             lead="Without an `x-error-code`: the evidence has no stored file to "
             "read again (`conflict_reason: no_backing_file`); nothing was "
             "written. ",
@@ -1427,8 +1447,8 @@ async def reclassify_evidence(
       own carries ``CASE_NOT_FOUND`` (#2806).
     - ``409`` — evidence has no backing file (``ConflictError`` with
       ``conflict_reason="no_backing_file"``, no code), the case is being deleted
-      (``CASE_DELETE_IN_PROGRESS``), or this session sent the same request
-      moments ago (``DUPLICATE_REQUEST``).
+      (``CASE_DELETE_IN_PROGRESS``) or archived (``CASE_ARCHIVED``), or this
+      session sent the same request moments ago (``DUPLICATE_REQUEST``).
     - ``403`` ``CASE_NOT_DRIVER`` — the caller reads the case but does not
       drive it (``CaseNotDriverError``, ADR-020 D2). A driver who can no
       longer read it gets the case's 404.

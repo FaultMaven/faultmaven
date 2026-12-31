@@ -31,6 +31,7 @@ from faultmaven.exceptions import (
     CASE_VERSION_CONFLICT,
     DUPLICATE_REQUEST,
     AuthorizationError,
+    CaseBeingDeletedError,
     CaseNotDriverError,
     CommitOutcomeUnknown,
     ConflictError,
@@ -54,7 +55,8 @@ from faultmaven.infrastructure.concurrency.inflight import (
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api import ErrorDetail, ErrorResponse, TitleResponse
 from faultmaven.models.api_models import (
-    CASE_BEING_DELETED_CODES,
+    CASE_ARCHIVED_RESPONSE,
+    CASE_MARKED_CODES,
     KEYED_CODES,
     CaseAccess,
     CaseCreateRequest,
@@ -77,7 +79,7 @@ from faultmaven.modules.case.api.routes.dependencies import (
     _di_get_creator_service_channel,
     _di_get_session_service_dependency,
     _is_default_case_title,
-    case_being_deleted_http,
+    case_marked_http,
     case_not_driver_http,
     case_not_found_http,
     check_case_service_available,
@@ -854,6 +856,11 @@ async def get_case(
     While a delete of the case runs, `deleting` is true: show the case
     read-only and read it again until it is gone (404) or `deleting` clears
     (#2510).
+
+    For an archived case `archive` is set, `description` is a fixed text and the
+    counts are 0: its title, state, how it ended, creator, driver and shares
+    stay. Every other route that returns its content, and every write but a
+    delete and an unshare, answers 409 `CASE_ARCHIVED`.
     """
     case_service = check_case_service_available(case_service)
 
@@ -863,10 +870,15 @@ async def get_case(
     response.headers["Expires"] = "0"
 
     try:
-        case = await resolve_case(case_service, case_id, current_user.user_id)
+        # The one read of an archived case that answers: without its content.
+        case = await resolve_case(
+            case_service, case_id, current_user.user_id, content=False
+        )
 
         # Convert to CaseDetail (v2.0 API model with milestones)
         detail = CaseDetail.from_case(case)
+        if detail.archive:
+            detail = detail.without_content()
         # Enrich with team shares (ADR-013 §D4); empty in standalone.
         detail.shared_team_ids = await case_service.get_case_team_ids(case_id)
         # Creator and driver names (ADR-020 D5).
@@ -899,7 +911,7 @@ async def get_case(
 @router.get(
     "/{case_id}/ui",
     response_model=CaseUIResponse,
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_case_ui")
@@ -988,7 +1000,7 @@ async def get_case_ui(
         **conflict_response(
             CASE_TERMINAL,
             CASE_VERSION_CONFLICT,
-            *CASE_BEING_DELETED_CODES,
+            *CASE_MARKED_CODES,
             lead="Conflict; this request wrote nothing. A description edit that "
             "finds the case terminal, or a lost race, after the case was read "
             "answers the shared conflict body (`error`, `detail`, `status_code`, "
@@ -1117,7 +1129,7 @@ async def update_case(
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
         **conflict_response(
-            *CASE_BEING_DELETED_CODES,
+            *CASE_MARKED_CODES,
             *KEYED_CODES,
             lead="Conflict; this request wrote no title. ",
         ),
@@ -1157,6 +1169,7 @@ async def generate_case_title(
       was written. The call holds the case's in-flight lease while it
       generates and writes the title, as a turn does, so a delete of the case
       meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).
+    - 409 ``CASE_ARCHIVED``: the case is archived; no title was written.
     - 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a
       different request body; nothing was generated or written.
     - 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request
@@ -1255,7 +1268,7 @@ async def generate_case_title(
                 (case.enterprise_id, case.case_id),
             )
         except CaseDeleteInProgress:
-            raise case_being_deleted_http() from None
+            raise case_marked_http(CaseBeingDeletedError()) from None
         try:
             generated_title, title_source, substance_length = (
                 await _generate_and_persist_title(
@@ -1359,7 +1372,7 @@ async def search_cases(
 @router.get(
     "/{case_id}/analytics",
     response_model=Dict[str, Any],
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_case_analytics")

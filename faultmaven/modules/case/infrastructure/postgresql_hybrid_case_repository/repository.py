@@ -26,7 +26,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from faultmaven.exceptions import CommitOutcomeUnknown
+from faultmaven.exceptions import CaseMarkedError, CommitOutcomeUnknown
 from faultmaven.infrastructure.persistence.db_errors import sqlstate
 from faultmaven.infrastructure.persistence.models import CaseModel
 from faultmaven.modules.case.domain.models.case import Case
@@ -348,7 +348,7 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
             case.mark_persisted()
             return case
 
-        except (StaleCaseException, TurnReceiptExistsError):
+        except (StaleCaseException, TurnReceiptExistsError, CaseMarkedError):
             # OCC mismatch — propagate unwrapped so callers can retry or
             # surface 409 without unwrapping a generic RepositoryException.
             await self.db.rollback()
@@ -692,6 +692,7 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
         created_after: Optional[datetime] = None,
         created_before: Optional[datetime] = None,
         driven_only: bool = False,
+        include_archived: bool = False,
     ) -> tuple[List[Case], int]:
         """
         List cases with optional filters and pagination.
@@ -723,6 +724,8 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
         try:
             # Build WHERE clause dynamically
             where_clauses = ["deleting_since IS NULL"]
+            if not include_archived:
+                where_clauses.append("archived_at IS NULL")
             params = {"limit": limit, "offset": offset}
 
             # owned ∪ shared-to-my-teams (ADR-013 §D4). None when user_id is
@@ -1118,6 +1121,7 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
             where_clauses = [
                 "(to_tsvector('english', c.title || ' ' || COALESCE(c.inquiry->>'proposed_problem_statement', '')) @@ plainto_tsquery('english', :query) OR c.case_id ILIKE :case_id_pattern)",
                 "c.deleting_since IS NULL",
+                "c.archived_at IS NULL",
             ]
             params = {"query": query, "case_id_pattern": f"%{query}%", "limit": limit}
 

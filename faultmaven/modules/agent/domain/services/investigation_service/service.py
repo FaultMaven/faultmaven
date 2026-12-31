@@ -838,6 +838,9 @@ class InvestigationService:
                 f"(driver: {case.effective_driver_id})"
             )
             raise CaseNotDriverError()
+        # The route has refused a marked case already; this holds for any other
+        # caller of ``process_turn``, and before the cap is charged.
+        case.require_unmarked()
 
         # ── The per-tenant daily turn cap (ADR-016 D5.3) ──
         # HERE, and the position is the decision. Everything that can refuse

@@ -44,6 +44,7 @@ def _make_case():
     # directly, so a MagicMock attribute here reads as "another enterprise" and
     # the call is refused before it reaches the mapping under test.
     case.enterprise_id = STANDALONE_ENTERPRISE_ID
+    case.archived_at = None
     return case
 
 

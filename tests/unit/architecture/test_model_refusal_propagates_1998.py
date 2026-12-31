@@ -495,6 +495,7 @@ def _titled_case() -> SimpleNamespace:
         title="Case-261016-1",
         description="",
         is_terminal=False,
+        archived_at=None,
         inquiry=SimpleNamespace(
             proposed_problem_statement="Login failures on the auth service",
             problem_statement_confirmed=True,
@@ -743,7 +744,11 @@ async def _case_conversion_job(refuse: bool) -> Optional[BaseException]:
     )
 
     case = SimpleNamespace(
-        case_id=_case_request().case_id, messages=[], current_turn=4, message_count=0
+        case_id=_case_request().case_id,
+        messages=[],
+        current_turn=4,
+        message_count=0,
+        archived_at=None,
     )
     repo = MagicMock()
     repo.get = AsyncMock(return_value=case)

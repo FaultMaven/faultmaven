@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.8.1",
+  "contractVersion": "19.9.0",
   "entries": [
+    {
+      "body": "No case is archived yet: `archive` is null, and every other answer is as before.\n\nAn archived case is read-only and is in no list or search. `archive.archived_at` says\nsince when. Its `description` is then a fixed text and its evidence, hypothesis and\nsolution counts are 0. Unsharing and deleting keep working. Every other write, and\nevery other read of what the case or its reports hold, answers 409 `CASE_ARCHIVED`;\nno retry succeeds. `CASE_DELETE_IN_PROGRESS` is answered first to a write when the\ncase is being deleted too.\n\nMINOR: one added field and one added code, on 409s that clients already handle as a\nrefusal. A client that does not read `archive` would show an archived case as one\nwithout evidence, so clients learn it before archiving is switched on.",
+      "level": "MINOR",
+      "title": "`GET /cases/{case_id}` gains `archive`, and an archived case answers 409 `CASE_ARCHIVED` to writes and to reads of its content (#3576).",
+      "version": "19.9.0"
+    },
     {
       "body": "Worker slots there are shared between enterprises first, then between the people of\neach. Someone a Slack service account names takes turns like any colleague. The\nheader still grants nothing, and a single-tenant deployment is unchanged.\n\nPATCH because no route, field or status changes.",
       "level": "PATCH",

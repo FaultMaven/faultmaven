@@ -96,6 +96,8 @@ from .bootstrap.middleware import setup_middleware
 
 # Import API routes from modules
 # All routes now in modules following vertical slice architecture
+from .exceptions import CaseArchivedError
+from .models.api_models import CASE_ARCHIVED_RESPONSE
 from .modules.auth.api.auth import router as auth_router
 from .modules.auth.api.invitations import router as invitations_router
 from .modules.auth.api.oauth import router as oauth_router
@@ -641,7 +643,7 @@ if _is_debug_enabled(settings=_debug_settings):
                 "timestamp": to_json_compatible(datetime.now(UTC)),
             }
 
-    @app.get("/debug/cases/{case_id}/causal-graph")
+    @app.get("/debug/cases/{case_id}/causal-graph", responses=CASE_ARCHIVED_RESPONSE)
     async def debug_causal_graph(
         case_id: str,
         request: Request,
@@ -670,7 +672,8 @@ if _is_debug_enabled(settings=_debug_settings):
         raises instead (#2996): a database timeout answers 503. So, as on every
         route gated by ``require_case``, while the caller's team or share lookup
         fails a non-creator gets a 5xx for an existing case and ``case not found``
-        for an absent one: the strict gate's one existence signal.
+        for an absent one: the strict gate's one existence signal. An archived
+        case answers 409 ``CASE_ARCHIVED``: its graph is content.
 
         Never raises on serialization; absent graph returns empty collections.
         Registered only where the debug router mounts — which is
@@ -687,6 +690,8 @@ if _is_debug_enabled(settings=_debug_settings):
         case = await case_service.get_case(case_id, user_id=current_user.user_id)
         if case is None:
             return {"error": "case not found", "case_id": case_id}
+        if case.archived_at:
+            raise CaseArchivedError(case_id)
 
         return {
             **build_causal_graph_debug_payload(case),
