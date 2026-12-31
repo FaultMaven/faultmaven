@@ -55,6 +55,7 @@ from faultmaven.container import container
 from faultmaven.container.providers import services
 from faultmaven.infrastructure import embedding_guard, index_slot, query_embedder
 from faultmaven.infrastructure.llm.providers.base import LLMResponse
+from faultmaven.infrastructure.llm.providers.registry import reset_registry
 from faultmaven.infrastructure.llm.router import LLMRouter
 from faultmaven.infrastructure.logging.config import build_log_formatter
 from faultmaven.infrastructure.persistence.database import (
@@ -639,13 +640,14 @@ def _headers_read(names):
 
 
 def _drop_stores():
-    """Every store this process keeps once built, so that the next app builds its
-    own from its settings."""
+    """Every store this process keeps once built, and its registry of the models'
+    providers, so that the next app builds its own from its settings."""
     with start_blocking_portal() as portal:
         portal.call(container.release_every_hold)
         portal.call(close_database)
     reset_storage_backend()
     reset_fakeredis_client()
+    reset_registry()
     reset_settings()
 
 
