@@ -43,6 +43,14 @@ sidecar outlives the row it described), so on a measured production corpus of
 `linked: true`. Deleting on "no row" alone would have destroyed all 160 on the
 first armed run. Both signals must agree before anything is deleted.
 
+## An archived case's files
+
+A case's archive names its uploads where they are, and once the case is trimmed
+(#3576) their ``uploaded_files`` rows are gone. So before it deletes anything the
+sweep asks the database once which of the remaining orphans belong to a case with
+``archived_at`` set, by the case id in the key and the one in the sidecar, and
+passes over those (``skipped_archived_case``).
+
 ## Sidecar pairing
 
 Every file stored via `FileStorageService.store_file()` gets a companion
@@ -76,7 +84,8 @@ decision. They differ in how loudly they say so, and the status is stated on
 each one rather than summarised separately, because a summary is what drifts:
 
 1. **No authority reachable** — no DI container, no case repository, or the
-   query raised. ``status="failed"`` (exit 1). A dry run is refused too: its
+   query raised, for the references or for the archived cases.
+   ``status="failed"`` (exit 1). A dry run is refused too: its
    classification would be a fiction someone might act on.
 2. **Reference set disjoint from the candidates** — the authority answered,
    but not one candidate is in its answer, so every one of them would be
@@ -92,6 +101,10 @@ each one rather than summarised separately, because a summary is what drifts:
    exactly that shape. RLS is the second route: `uploaded_files` is tenanted
    and fail-closed (migration 018), so a session with no org bound sees ZERO
    rows.
+
+   An archived case's files count here like any other. When every candidate
+   belongs to trimmed cases, no row names one, so a live run is refused too;
+   with the flag it runs, and passes over them all.
 3. The pre-existing `orphan_cleanup_enabled` gate (below).
    ``status="skipped"`` (exit 0), unchanged.
 
@@ -146,6 +159,8 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Set
 
+from sqlalchemy import bindparam, text
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     # Declared rather than duck-typed. The call below reaches the repository
     # off the DI container, which is invisible to import-linter — so without
@@ -160,6 +175,7 @@ from faultmaven.infrastructure.observability.evidence_metrics import (
     EVIDENCE_ORPHAN_FILES_FOUND_TOTAL,
     EVIDENCE_ORPHAN_FILES_RESCUED_TOTAL,
 )
+from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.jobs.reference_set import (
     REASON_REFERENCE_SET_DISJOINT,
     assess_reference_set,
@@ -188,7 +204,8 @@ def _inc(counter: Any) -> None:
 
 JOB_DESCRIPTION = (
     "Delete stored files that no uploaded_files row references, whose sidecar "
-    "shows linked=False, and whose uploaded_at is older than the TTL "
+    "shows linked=False, whose uploaded_at is older than the TTL, and whose "
+    "case is not archived "
     "(PLAN-evidence-failure-modes M1)."
 )
 # The sweep asks the DATABASE whether an object is still referenced before
@@ -288,6 +305,32 @@ async def load_referenced_storage_refs(container: Any) -> Set[str]:
     return set(refs or ())
 
 
+_ARCHIVED = text(
+    "SELECT case_id FROM cases WHERE case_id IN :ids AND archived_at IS NOT NULL"
+).bindparams(bindparam("ids", expanding=True))
+
+#: Below what either database takes as the parameters of one statement.
+_IDS_PER_STATEMENT = 10_000
+
+
+def _case_ids(storage_key: str, payload: dict[str, Any]) -> Set[str]:
+    """The case an upload belongs to, by its key (``{enterprise}/{case}/…``) and
+    by its sidecar: one of the two can be wrong, and either protects it."""
+    parts = storage_key.split("/")
+    named = [payload.get("case_id"), parts[1] if len(parts) > 2 else None]
+    return {case_id for case_id in named if case_id and isinstance(case_id, str)}
+
+
+async def load_archived_case_ids(case_ids: Set[str]) -> Set[str]:
+    """Which of ``case_ids`` are archived (``cases.archived_at``)."""
+    ids, archived = sorted(case_ids), set()
+    async with get_db_session() as session:
+        for start in range(0, len(ids), _IDS_PER_STATEMENT):
+            some = {"ids": ids[start : start + _IDS_PER_STATEMENT]}
+            archived.update((await session.execute(_ARCHIVED, some)).scalars())
+    return archived
+
+
 async def cleanup_orphaned_files(
     storage: FileStorageService,
     ttl_hours: int,
@@ -329,6 +372,7 @@ async def cleanup_orphaned_files(
         Dict with keys: ``status``, ``storage_backend``, ``ttl_hours``,
         ``dry_run``, ``scanned``, ``skipped_no_sidecar``,
         ``skipped_linked``, ``skipped_within_ttl``, ``skipped_db_referenced``,
+        ``skipped_archived_case``,
         ``referenced_by_db``, ``unreferenced_by_db``, ``stray_sidecars``,
         ``found``, ``deleted``, ``errors``, plus the three set sizes
         ``referenced_refs_count`` / ``reference_overlap`` (both ints, not
@@ -348,6 +392,8 @@ async def cleanup_orphaned_files(
         # database said otherwise, and the database won. Non-zero means
         # #1232's failure is live and would have destroyed data.
         "skipped_db_referenced": 0,
+        # Orphans by both signals whose case is archived: its archive names them.
+        "skipped_archived_case": 0,
         # Standing classification of the whole candidate corpus against the
         # authority, independent of any deletion decision. This is the
         # referenced-fraction report: a one-off probe answers it once, these
@@ -409,6 +455,9 @@ async def cleanup_orphaned_files(
         # `scanned` is still 0 here — the guard sits before the loop — so it
         # is left alone rather than re-zeroed, which only implied otherwise.
         return result
+
+    # What both signals call an orphan: its key, upload time and case ids.
+    orphans: list[tuple[str, str, Set[str]]] = []
 
     for storage_key in candidates:
         result["scanned"] += 1
@@ -491,8 +540,29 @@ async def cleanup_orphaned_files(
             )
             continue
 
+        orphans.append((storage_key, uploaded_at_str, _case_ids(storage_key, payload)))
+
+    try:
+        named = set().union(*(case_ids for _, _, case_ids in orphans))
+        archived = await load_archived_case_ids(named) if named else set()
+    except Exception as e:
+        logger.error(
+            "Storage cleanup REFUSED: could not read which cases are archived "
+            "(%s). Nothing was deleted.",
+            exception_log_name(e),
+        )
+        result["status"] = "failed"
+        result["reason"] = REASON_AUTHORITY_UNAVAILABLE
+        return result
+
+    for storage_key, uploaded_at_str, case_ids in orphans:
+        log_name = loggable_key(storage_key)
+        if case_ids & archived:
+            result["skipped_archived_case"] += 1
+            continue
+
         # Candidate for deletion: unreferenced by the DB AND unlinked AND
-        # past TTL.
+        # past TTL AND of no archived case.
         result["found"] += 1
         _inc(EVIDENCE_ORPHAN_FILES_FOUND_TOTAL)
 
@@ -526,7 +596,8 @@ async def cleanup_orphaned_files(
 
     logger.info(
         "Storage cleanup %s — scanned=%d, found=%d, deleted=%d, "
-        "skipped_db_referenced=%d, skipped_linked=%d, skipped_within_ttl=%d, "
+        "skipped_db_referenced=%d, skipped_archived_case=%d, "
+        "skipped_linked=%d, skipped_within_ttl=%d, "
         "skipped_no_sidecar=%d, stray_sidecars=%d, errors=%d | authority: "
         "referenced_refs_count=%d, referenced_by_db=%d, unreferenced_by_db=%d",
         "DRY RUN" if dry_run else "live",
@@ -534,6 +605,7 @@ async def cleanup_orphaned_files(
         result["found"],
         result["deleted"],
         result["skipped_db_referenced"],
+        result["skipped_archived_case"],
         result["skipped_linked"],
         result["skipped_within_ttl"],
         result["skipped_no_sidecar"],
