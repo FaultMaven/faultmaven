@@ -20,6 +20,7 @@ from faultmaven.config.idempotency_key import (
     IDEMPOTENCY_REQUEST_IN_PROGRESS,
 )
 from faultmaven.exceptions import (
+    CASE_ARCHIVE_IN_PROGRESS,
     CASE_ARCHIVED,
     CASE_DELETE_IN_PROGRESS,
     CASE_TERMINAL,
@@ -479,6 +480,49 @@ CASE_ARCHIVED_RESPONSE = {
         },
     }
 }
+
+#: What the 503 of a request that archiving holds off means to a client.
+CASE_ARCHIVE_IN_PROGRESS_MEANING = (
+    f"`{CASE_ARCHIVE_IN_PROGRESS}` (the case is being archived: nothing ran and "
+    "nothing was saved; send the same request again after `Retry-After` seconds)"
+)
+#: What each 503 code of a write that holds the case's lease means to a client.
+_UNAVAILABLE = {
+    CASE_ARCHIVE_IN_PROGRESS: CASE_ARCHIVE_IN_PROGRESS_MEANING,
+    "REVOCATION_STATE_UNKNOWN": (
+        "`REVOCATION_STATE_UNKNOWN` (the authentication every route requires could "
+        "not read the token revocation store: nothing ran; retry after "
+        "`Retry-After` seconds)"
+    ),
+    "DATABASE_UNAVAILABLE": (
+        "`DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be "
+        "reached or did not answer in time: the request may have been saved, so "
+        "reload before retrying)"
+    ),
+}
+
+
+def leased_write_unavailable_response(*others: str) -> dict:
+    """The ``responses`` 503 of a write that holds the case's lease. ``others``
+    is every code that can arrive beside the two that each such route has."""
+    codes = [CASE_ARCHIVE_IN_PROGRESS, "REVOCATION_STATE_UNKNOWN", *others]
+    return {
+        503: {
+            "description": (
+                "Told apart by `x-error-code`: "
+                f"{'; '.join(_UNAVAILABLE[code] for code in codes)}. A 503 with "
+                "no `x-error-code` is an unlabelled one: a service the route depends "
+                "on is not available."
+            ),
+            "headers": {
+                "x-error-code": {"schema": {"type": "string", "enum": codes}},
+                "Retry-After": {
+                    "description": "Seconds; never with an unlabelled 503.",
+                    "schema": {"type": "integer"},
+                },
+            },
+        }
+    }
 
 
 class CaseArchive(BaseModel):

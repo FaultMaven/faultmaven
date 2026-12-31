@@ -1,7 +1,8 @@
 # Case Archiving
 
-**Status:** being built. Nothing archives a case yet. The API already treats a case that carries the
-mark as *The mark* and *Reading the record* say, and shows the date once one is set. The work is
+**Status:** being built. Nothing archives a case yet, so nothing takes the gate for archiving. The API
+already treats a case that carries the mark as *The mark* and *Reading the record* say, shows the date
+once one is set, and answers as listed below while archiving holds the gate. The work is
 [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
 stays so: the hosted service switches it on after the last stage.
 
@@ -12,9 +13,23 @@ Four operations make it up: the **mark**, the **archive**, the **trim** and the 
 the gate that a case delete uses, from its first check to its last write, so none of them runs
 beside another, a delete, or a turn, title call or runbook conversion in flight. A gate can lapse,
 so each also locks the case's row and checks again in the transaction that writes. A case whose gate
-cannot be had is left for the next run. While archiving holds the gate, the case does not read as
-being deleted, and a turn is not refused as if it were: the gate's record says which kind of work
-holds it.
+cannot be had is left for the next run.
+
+The gate's stored value says when archiving holds it. A value that does not say so is a delete's.
+While archiving holds the gate:
+
+- `GET /cases/{id}` does not say `deleting`, and so still shows `archives_at`, which it leaves out
+  while a delete holds the gate. Every other read answers as without the gate, the record's too.
+- A turn, a title call and the writes below answer 503 `CASE_ARCHIVE_IN_PROGRESS` with `Retry-After`.
+  Nothing ran and nothing was saved. The same request sent again goes on, or finds the case archived.
+- A delete answers 409 `CASE_WORK_IN_PROGRESS`, as it does for any work in flight.
+
+Most writes to a case raise its version, and the mark is refused if the version moved. These do not,
+so they hold the case's lease while they run, as a turn does, and archiving cannot start beside them:
+generating, editing, deleting and linking a report, a title or description typed by hand, and a
+close, for its report update. Each reads the case again under the lease, as a turn and a title call
+do, and checks the mark. A share and a resume hold no lease, because the archive holds nothing that
+they write. A request whose lease cannot be written or read, because Redis fails, runs without one.
 
 ## The mark
 

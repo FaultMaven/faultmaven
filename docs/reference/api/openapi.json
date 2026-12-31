@@ -8519,7 +8519,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "19.11.0"
+    "version": "19.12.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -11684,7 +11684,7 @@
     },
     "/api/v1/cases/{case_id}": {
       "delete": {
-        "description": "Permanently delete a case and all associated data. A delete that fails before\nthe case is marked as being deleted keeps it; after that, the server finishes a\ndelete that fails.\n\nEvery store that holds the case's data is cleared before the case itself:\nits LLM traces, its evidence search index, its uploaded files, its PII\nredaction registry, the sessions pointing at it, the answers cached for\nreplay of keyed requests (`Idempotency-Key`) that acted on it, its team\nshares and its runbook conversion jobs and drafts (a published runbook is\nkept).\nAn audit record names what was cleared and who deleted it, or no one when the\nserver finished the delete later.\n\nThe stores are cleared, then the case is marked as being deleted, then the\nstores are cleared again and the case goes. If a store cannot be cleared\nbefore the mark, the request answers 500\n`DELETE_CASE_ERROR` and the case stays, so the delete can be retried. A\nfailed delete can leave a case that reads normally while some of its\nfiles and its evidence search are already gone, until a retry completes\nthe delete. The case's LLM traces clear first, where a trace backend is\nconfigured: when that backend is unreachable at the start, the request\nanswers this 500 and the rest of the case is untouched.\n\nThe mark is never taken off. Once it is set, this request, or a retry that\ncan read the case, answers 202 Accepted with no body when it cannot confirm\nthat the delete ended: the case is gone already, or the server finishes the\ndelete later (#3566). While the case is there it takes no write (409\n`CASE_DELETE_IN_PROGRESS`), no list or search shows it, and\n`GET /cases/{case_id}` reads `deleting: true`.\nIf the database does not answer when the case is being marked, the request\nanswers 500 `CASE_DELETE_OUTCOME_UNKNOWN`: whether the case will be deleted\nis not known, and deleting it again is safe.\n\nThe operation is idempotent - a request naming a case that is gone, or one\nthe caller cannot see, returns 204 No Content.\n\nOnly the case's CREATOR may delete it: delete is governance (ADR-020 D2).\nAny other reader \u2014 the driver included \u2014 is refused with 403.\n\nWhile a turn on the case, or work one started (its upload links, evidence\nindexing, a runbook draft), or a title generation on the case is still\nrunning, on any server, the delete answers 409 `CASE_WORK_IN_PROGRESS`\nwith `Retry-After` and clears nothing. A turn or a title generation sent\nwhile the delete runs is refused with 409 `CASE_DELETE_IN_PROGRESS`, and\n`GET /cases/{case_id}` reads `deleting: true` while the delete's tombstone\nstands: until it is removed or lapses, or the case is gone (404) (#2510).\nIf whether work is in flight cannot be read (#2096), or the record that a\ndelete starts with cannot be stored (#3566), the delete answers 503\n`CASE_DELETE_UNAVAILABLE` with `Retry-After` and clears nothing. Before it\nanswers this 409 or this 503 it reads the case again: if the case is gone it\nanswers 204 instead, and if it is marked, 202.\n\nReturns 204 No Content when the delete ended or the case was gone.",
+        "description": "Permanently delete a case and all associated data. A delete that fails before\nthe case is marked as being deleted keeps it; after that, the server finishes a\ndelete that fails.\n\nEvery store that holds the case's data is cleared before the case itself:\nits LLM traces, its evidence search index, its uploaded files, its PII\nredaction registry, the sessions pointing at it, the answers cached for\nreplay of keyed requests (`Idempotency-Key`) that acted on it, its team\nshares and its runbook conversion jobs and drafts (a published runbook is\nkept).\nAn audit record names what was cleared and who deleted it, or no one when the\nserver finished the delete later.\n\nThe stores are cleared, then the case is marked as being deleted, then the\nstores are cleared again and the case goes. If a store cannot be cleared\nbefore the mark, the request answers 500\n`DELETE_CASE_ERROR` and the case stays, so the delete can be retried. A\nfailed delete can leave a case that reads normally while some of its\nfiles and its evidence search are already gone, until a retry completes\nthe delete. The case's LLM traces clear first, where a trace backend is\nconfigured: when that backend is unreachable at the start, the request\nanswers this 500 and the rest of the case is untouched.\n\nThe mark is never taken off. Once it is set, this request, or a retry that\ncan read the case, answers 202 Accepted with no body when it cannot confirm\nthat the delete ended: the case is gone already, or the server finishes the\ndelete later (#3566). While the case is there it takes no write (409\n`CASE_DELETE_IN_PROGRESS`), no list or search shows it, and\n`GET /cases/{case_id}` reads `deleting: true`.\nIf the database does not answer when the case is being marked, the request\nanswers 500 `CASE_DELETE_OUTCOME_UNKNOWN`: whether the case will be deleted\nis not known, and deleting it again is safe.\n\nThe operation is idempotent - a request naming a case that is gone, or one\nthe caller cannot see, returns 204 No Content.\n\nOnly the case's CREATOR may delete it: delete is governance (ADR-020 D2).\nAny other reader \u2014 the driver included \u2014 is refused with 403.\n\nWhile a turn on the case, or work one started (its upload links, evidence\nindexing, a runbook draft), a title generation, a report being generated or\nanother write to its title, description or reports, or its archiving, is\nstill running, on any server, the delete answers 409 `CASE_WORK_IN_PROGRESS`\nwith `Retry-After` and clears nothing. Any of them but the archiving, sent\nwhile the delete runs, is refused with 409 `CASE_DELETE_IN_PROGRESS`, and\n`GET /cases/{case_id}` reads `deleting: true` while the delete's tombstone\nstands: until it is removed or lapses, or the case is gone (404) (#2510).\nIf whether work is in flight cannot be read (#2096), or the record that a\ndelete starts with cannot be stored (#3566), the delete answers 503\n`CASE_DELETE_UNAVAILABLE` with `Retry-After` and clears nothing. Before it\nanswers this 409 or this 503 it reads the case again: if the case is gone it\nanswers 204 instead, and if it is marked, 202.\n\nReturns 204 No Content when the delete ended or the case was gone.",
         "operationId": "delete_case_api_v1_cases__case_id__delete",
         "parameters": [
           {
@@ -11716,7 +11716,7 @@
             "description": "The caller can read the case but did not create it."
           },
           "409": {
-            "description": "`CASE_WORK_IN_PROGRESS`: a turn on the case, or work one started, or a title generation on the case is still running, or another delete of it is. Nothing was cleared; retry after `Retry-After` seconds. `DUPLICATE_REQUEST`: this session sent the same request moments ago, and this one did nothing; the first may already have gone through.",
+            "description": "`CASE_WORK_IN_PROGRESS`: a turn on the case, or work one started, or a title generation or a write to its title, description or reports is still running, or another delete or the archiving of it is. Nothing was cleared; retry after `Retry-After` seconds. `DUPLICATE_REQUEST`: this session sent the same request moments ago, and this one did nothing; the first may already have gone through.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds. On `CASE_WORK_IN_PROGRESS`, until the work's current lease lapses unless renewed: the work may run longer, and a retry may be refused again.",
@@ -11941,6 +11941,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "schema": {
+                  "enum": [
+                    "CASE_ARCHIVE_IN_PROGRESS",
+                    "REVOCATION_STATE_UNKNOWN"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -12137,6 +12157,27 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds); `DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be reached or did not answer in time: the request may have been saved, so reload before retrying). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "schema": {
+                  "enum": [
+                    "CASE_ARCHIVE_IN_PROGRESS",
+                    "REVOCATION_STATE_UNKNOWN",
+                    "DATABASE_UNAVAILABLE"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -13095,6 +13136,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "schema": {
+                  "enum": [
+                    "CASE_ARCHIVE_IN_PROGRESS",
+                    "REVOCATION_STATE_UNKNOWN"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -13388,7 +13449,7 @@
     },
     "/api/v1/cases/{case_id}/title": {
       "post": {
-        "description": "Generate a concise, case-specific title from case messages and metadata.\n\n**Request body (optional):**\n- `max_words`: integer (3\u201312, default 8) - Maximum words in generated title\n- `hint`: string - Optional hint to guide title generation\n- `force`: boolean (default false) - Only overwrite non-default titles when true\n\n**Returns:**\n- 200: TitleResponse with X-Correlation-ID header\n- 403 ``CASE_NOT_DRIVER``: the caller reads the case but does not drive\n  it. Naming a case writes it, an investigation write that is the\n  driver's (ADR-020 D2), so any other reader is refused here before any\n  title is generated (#2806).\n- 404 ``CASE_NOT_FOUND``: the caller cannot read the case.\n- 409 ``CASE_DELETE_IN_PROGRESS``: the case is being deleted; no title\n  was written. The call holds the case's in-flight lease while it\n  generates and writes the title, as a turn does, so a delete of the case\n  meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).\n- 409 ``CASE_ARCHIVED``: the case is archived; no title was written.\n- 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a\n  different request body; nothing was generated or written.\n- 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request\n  with this ``Idempotency-Key`` has not answered within the wait; nothing\n  of this one ran, and the first may have (#2655).\n- 409 ``DUPLICATE_REQUEST`` + ``Retry-After``: a repeat within moments, not run.\n- 422: ValidationException body \u2014 see ``api/exception_handlers.py``\n  and ``docs/architecture/specifications/exception-contract.md``.\n  Raised when there is insufficient meaningful context to generate\n  a title (pre-LLM length gate, or LLM + fallback both fail).\n  Clients SHOULD keep the existing title unchanged and may retry\n  later.\n- 503: the check that keeps sensitive data out of titles could not run\n  (a server-side dependency is unavailable), so no title was written.\n  The detail is generic. Clients SHOULD keep the existing title and may\n  retry later.",
+        "description": "Generate a concise, case-specific title from case messages and metadata.\n\n**Request body (optional):**\n- `max_words`: integer (3\u201312, default 8) - Maximum words in generated title\n- `hint`: string - Optional hint to guide title generation\n- `force`: boolean (default false) - Only overwrite non-default titles when true\n\n**Returns:**\n- 200: TitleResponse with X-Correlation-ID header\n- 403 ``CASE_NOT_DRIVER``: the caller reads the case but does not drive\n  it. Naming a case writes it, an investigation write that is the\n  driver's (ADR-020 D2), so any other reader is refused here before any\n  title is generated (#2806).\n- 404 ``CASE_NOT_FOUND``: the caller cannot read the case.\n- 409 ``CASE_DELETE_IN_PROGRESS``: the case is being deleted; no title\n  was written. The call holds the case's in-flight lease while it\n  generates and writes the title, as a turn does, so a delete of the case\n  meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).\n- 409 ``CASE_ARCHIVED``: the case is archived; no title was written.\n- 503 ``CASE_ARCHIVE_IN_PROGRESS`` + ``Retry-After``: the case is being\n  archived; no title was written (#3576).\n- 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a\n  different request body; nothing was generated or written.\n- 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request\n  with this ``Idempotency-Key`` has not answered within the wait; nothing\n  of this one ran, and the first may have (#2655).\n- 409 ``DUPLICATE_REQUEST`` + ``Retry-After``: a repeat within moments, not run.\n- 422: ValidationException body \u2014 see ``api/exception_handlers.py``\n  and ``docs/architecture/specifications/exception-contract.md``.\n  Raised when there is insufficient meaningful context to generate\n  a title (pre-LLM length gate, or LLM + fallback both fail).\n  Clients SHOULD keep the existing title unchanged and may retry\n  later.\n- 503, unlabelled: the check that keeps sensitive data out of titles could not run\n  (a server-side dependency is unavailable), so no title was written.\n  The detail is generic. Clients SHOULD keep the existing title and may\n  retry later.",
         "operationId": "generate_case_title_api_v1_cases__case_id__title_post",
         "parameters": [
           {
@@ -13504,6 +13565,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "schema": {
+                  "enum": [
+                    "CASE_ARCHIVE_IN_PROGRESS",
+                    "REVOCATION_STATE_UNKNOWN"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -13519,7 +13600,7 @@
     },
     "/api/v1/cases/{case_id}/turns": {
       "post": {
-        "description": "Submit a turn to a case investigation.\n\nA turn consists of an optional query and/or optional attachments.\nAttachments are preprocessed through Tier 0+1 before the LLM sees them.\nIf no query is provided with attachments, an implicit query is generated.\n\n**One file per turn.** `files` accepts at most one item (`maxItems: 1`);\nmore than one is rejected with 422. Submit each additional file as its own\nturn. `pasted_content` is a separate field and does not count against this\nlimit, so a turn may legitimately carry one file *and* a paste.\n\n**Auto-titling:** a case still carrying its auto-generated `Case-YYMMDD-N`\nplaceholder is named from its own content as part of processing the turn, if\nit now has enough substance to name \u2014 so the name is already in place when\nthis responds. Clients do not need to call `POST /cases/{case_id}/title` for\nthis; that endpoint remains for user-initiated (re)naming. A case is\nauto-titled at most once \u2014 the moment a real title lands, later turns leave\nit alone. Naming is best-effort and time-bounded: it can never fail or\ndelay the turn itself.\n\n**Retries (`Idempotency-Key`).** A turn sent with an `Idempotency-Key`\ncommits a receipt with the turn, in the same transaction. A request with a\nkey this caller already used on this case:\n\n- for the same turn (same fields, same file content), once it committed \u2192\n  **200** with that turn's response, unchanged but for `sources`, gated\n  for this caller as a live answer's are, and\n  `X-Idempotency-Replayed: true`. Nothing runs and nothing is charged.\n- for a different turn \u2192 **409** `x-error-code: IDEMPOTENCY_KEY_REUSE`.\n- while the first is still running \u2192 **409** `x-error-code:\n  TURN_IN_PROGRESS` with `Retry-After`; retry with the same key after it.\n  `Retry-After` is the longest the first can still hold its claim, an upper\n  bound, not when it finishes.\n\nA response lost after the commit (a disconnect, a timeout on the client's\nside) is recovered by retrying with the same key, and so is a **500**\n`x-error-code: TURN_OUTCOME_UNKNOWN`: the turn may have committed (its\ncommit failed without the database saying it rolled back, or answering it\nfailed). A 500 with any other code means nothing of the turn committed; one\nwith no code failed outside the route and says nothing, so treat it as\n`TURN_OUTCOME_UNKNOWN`. Without a key, every request runs as a new turn.\n\n**A case being deleted.** A turn holds the case's in-flight lease from\nhere to its end, so a delete of the case refuses while it runs; one on a\ncase that is being deleted \u2192 **409** `x-error-code:\nCASE_DELETE_IN_PROGRESS`, with no `Retry-After`: nothing committed, reload the\ncase (#2096). While `GET /cases/{case_id}` reads `deleting: true`, show\nthe case read-only and read it again until it is gone (404) or `deleting`\nclears (#2510). The other 409s, `CASE_VERSION_CONFLICT`, `CASE_TERMINAL` and\n`IDEMPOTENCY_REPLAY_UNAVAILABLE`, are described with the 409 response. An\narchived case answers 409 `CASE_ARCHIVED`, a used key included.\n\n**Timing.** `limits.turnResponseBoundSeconds` on\n`GET /api/v1/meta/capabilities` is the NOMINAL bound on this route's answer\n(the turn ceiling plus the commit reserve and the auto-title bound after\nit). It leaves out short steps (the case and receipt lookups before the\ndeadline starts, the commit's actual duration), so size a client timeout as\nthat plus a network margin that covers them, and re-read it per session,\nbecause an operator can switch the chat provider and with it the ceiling. A **504** commits nothing:\n`REQUEST_TIMEOUT` means the turn used its whole ceiling on this input and is\nlikely to do so again, so retry at most once (it carries no `Retry-After`);\n`LLM_TIMEOUT` is a transient provider timeout, retried after `Retry-After`.",
+        "description": "Submit a turn to a case investigation.\n\nA turn consists of an optional query and/or optional attachments.\nAttachments are preprocessed through Tier 0+1 before the LLM sees them.\nIf no query is provided with attachments, an implicit query is generated.\n\n**One file per turn.** `files` accepts at most one item (`maxItems: 1`);\nmore than one is rejected with 422. Submit each additional file as its own\nturn. `pasted_content` is a separate field and does not count against this\nlimit, so a turn may legitimately carry one file *and* a paste.\n\n**Auto-titling:** a case still carrying its auto-generated `Case-YYMMDD-N`\nplaceholder is named from its own content as part of processing the turn, if\nit now has enough substance to name \u2014 so the name is already in place when\nthis responds. Clients do not need to call `POST /cases/{case_id}/title` for\nthis; that endpoint remains for user-initiated (re)naming. A case is\nauto-titled at most once \u2014 the moment a real title lands, later turns leave\nit alone. Naming is best-effort and time-bounded: it can never fail or\ndelay the turn itself.\n\n**Retries (`Idempotency-Key`).** A turn sent with an `Idempotency-Key`\ncommits a receipt with the turn, in the same transaction. A request with a\nkey this caller already used on this case:\n\n- for the same turn (same fields, same file content), once it committed \u2192\n  **200** with that turn's response, unchanged but for `sources`, gated\n  for this caller as a live answer's are, and\n  `X-Idempotency-Replayed: true`. Nothing runs and nothing is charged.\n- for a different turn \u2192 **409** `x-error-code: IDEMPOTENCY_KEY_REUSE`.\n- while the first is still running \u2192 **409** `x-error-code:\n  TURN_IN_PROGRESS` with `Retry-After`; retry with the same key after it.\n  `Retry-After` is the longest the first can still hold its claim, an upper\n  bound, not when it finishes.\n\nA response lost after the commit (a disconnect, a timeout on the client's\nside) is recovered by retrying with the same key, and so is a **500**\n`x-error-code: TURN_OUTCOME_UNKNOWN`: the turn may have committed (its\ncommit failed without the database saying it rolled back, or answering it\nfailed). A 500 with any other code means nothing of the turn committed; one\nwith no code failed outside the route and says nothing, so treat it as\n`TURN_OUTCOME_UNKNOWN`. Without a key, every request runs as a new turn.\n\n**A case being deleted.** A turn holds the case's in-flight lease from\nhere to its end, so a delete of the case refuses while it runs; one on a\ncase that is being deleted \u2192 **409** `x-error-code:\nCASE_DELETE_IN_PROGRESS`, with no `Retry-After`: nothing committed, reload the\ncase (#2096). While `GET /cases/{case_id}` reads `deleting: true`, show\nthe case read-only and read it again until it is gone (404) or `deleting`\nclears (#2510). The other 409s, `CASE_VERSION_CONFLICT`, `CASE_TERMINAL` and\n`IDEMPOTENCY_REPLAY_UNAVAILABLE`, are described with the 409 response. An\narchived case answers 409 `CASE_ARCHIVED`, a used key included. While a\ncase is being archived a turn answers 503 `CASE_ARCHIVE_IN_PROGRESS` with\n`Retry-After`, and `deleting` stays false (#3576).\n\n**Timing.** `limits.turnResponseBoundSeconds` on\n`GET /api/v1/meta/capabilities` is the NOMINAL bound on this route's answer\n(the turn ceiling plus the commit reserve and the auto-title bound after\nit). It leaves out short steps (the case and receipt lookups before the\ndeadline starts, the commit's actual duration), so size a client timeout as\nthat plus a network margin that covers them, and re-read it per session,\nbecause an operator can switch the chat provider and with it the ceiling. A **504** commits nothing:\n`REQUEST_TIMEOUT` means the turn used its whole ceiling on this input and is\nlikely to do so again, so retry at most once (it carries no `Retry-After`);\n`LLM_TIMEOUT` is a transient provider timeout, retried after `Retry-After`.",
         "operationId": "submit_turn_api_v1_cases__case_id__turns_post",
         "parameters": [
           {
@@ -13678,7 +13759,7 @@
             }
           },
           "503": {
-            "description": "Unavailable; nothing of the turn committed, and a retry after `Retry-After` seconds is safe. Told apart by `x-error-code`: `DATABASE_UNAVAILABLE` (the database could not be reached or did not answer while the turn was being prepared or before its commit); `TENANT_TURN_CAP_UNAVAILABLE` (the usage allowance could not be checked); `LLM_OVER_CAPACITY`, `LLM_PROVIDER_UNAVAILABLE` and `LLM_INVALID_RESPONSE` (the AI provider could not answer usably); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store). A 503 with neither header is an unlabelled one: a service the route depends on is not available.",
+            "description": "Unavailable; nothing of the turn committed, and a retry after `Retry-After` seconds is safe. Told apart by `x-error-code`: `DATABASE_UNAVAILABLE` (the database could not be reached or did not answer while the turn was being prepared or before its commit); `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `TENANT_TURN_CAP_UNAVAILABLE` (the usage allowance could not be checked); `LLM_OVER_CAPACITY`, `LLM_PROVIDER_UNAVAILABLE` and `LLM_INVALID_RESPONSE` (the AI provider could not answer usably); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store). A 503 with neither header is an unlabelled one: a service the route depends on is not available.",
             "headers": {
               "Retry-After": {
                 "description": "Seconds; sent with every labelled 503 above, never with an unlabelled one.",
@@ -16263,6 +16344,27 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds); `DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be reached or did not answer in time: the request may have been saved, so reload before retrying). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "schema": {
+                  "enum": [
+                    "CASE_ARCHIVE_IN_PROGRESS",
+                    "REVOCATION_STATE_UNKNOWN",
+                    "DATABASE_UNAVAILABLE"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -16342,6 +16444,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "schema": {
+                  "enum": [
+                    "CASE_ARCHIVE_IN_PROGRESS",
+                    "REVOCATION_STATE_UNKNOWN"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -16498,6 +16620,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "schema": {
+                  "enum": [
+                    "CASE_ARCHIVE_IN_PROGRESS",
+                    "REVOCATION_STATE_UNKNOWN"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -16596,6 +16738,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "schema": {
+                  "enum": [
+                    "CASE_ARCHIVE_IN_PROGRESS",
+                    "REVOCATION_STATE_UNKNOWN"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
