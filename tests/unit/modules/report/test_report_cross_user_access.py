@@ -177,6 +177,7 @@ async def test_update_report_denies_stranger(case_service, case_repository):
 
     with pytest.raises(HTTPException) as exc:
         await routes.update_report(
+            raw_request=MagicMock(),
             report_id=REPORT_ID,
             request=request,
             current_user=_attacker(),
@@ -193,6 +194,7 @@ async def test_update_report_denies_stranger(case_service, case_repository):
 async def test_delete_report_denies_stranger(case_service, case_repository):
     with pytest.raises(HTTPException) as exc:
         await routes.delete_report(
+            raw_request=MagicMock(),
             report_id=REPORT_ID,
             current_user=_attacker(),
             case_repository=case_repository,
@@ -219,6 +221,7 @@ async def test_delete_denies_before_disclosing_report_type(
 
     with pytest.raises(HTTPException) as exc:
         await routes.delete_report(
+            raw_request=MagicMock(),
             report_id=REPORT_ID,
             current_user=_attacker(),
             case_repository=case_repository,
@@ -256,6 +259,7 @@ async def test_generate_report_denies_stranger(case_service):
 
     with pytest.raises(HTTPException) as exc:
         await routes.generate_report(
+            raw_request=MagicMock(),
             request=request,
             case_id=CASE_ID,
             current_user=_attacker(),

@@ -1,7 +1,8 @@
 # Case Archiving
 
-**Status:** being built. Nothing archives a case yet. The API already treats a case that carries the
-mark as *The mark* and *Reading the record* say, and shows the date once one is set. The work is
+**Status:** being built. Nothing archives a case yet, so nothing takes the gate for archiving. The API
+already treats a case that carries the mark as *The mark* and *Reading the record* say, shows the date
+once one is set, and answers as listed below while archiving holds the gate. The work is
 [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
 stays so: the hosted service switches it on after the last stage.
 
@@ -12,9 +13,23 @@ Four operations make it up: the **mark**, the **archive**, the **trim** and the 
 the gate that a case delete uses, from its first check to its last write, so none of them runs
 beside another, a delete, or a turn, title call or runbook conversion in flight. A gate can lapse,
 so each also locks the case's row and checks again in the transaction that writes. A case whose gate
-cannot be had is left for the next run. While archiving holds the gate, the case does not read as
-being deleted, and a turn is not refused as if it were: the gate's record says which kind of work
-holds it.
+cannot be had is left for the next run.
+
+The gate's stored value says when archiving holds it. A value that does not say so is a delete's.
+While archiving holds the gate:
+
+- `GET /cases/{id}` does not say `deleting`, and so still shows `archives_at`, which it leaves out
+  while a delete holds the gate. Every other read answers as without the gate, the record's too.
+- A turn, a title call and the writes below answer 503 `CASE_ARCHIVE_IN_PROGRESS` with `Retry-After`.
+  Nothing ran and nothing was saved. The same request sent again goes on, or finds the case archived.
+- A delete answers 409 `CASE_WORK_IN_PROGRESS`, as it does for any work in flight.
+
+Most writes to a case raise its version, and the mark is refused if the version moved. These do not,
+so they hold the case's lease while they run, as a turn does, and archiving cannot start beside them:
+generating, editing, deleting and linking a report, a title or description typed by hand, and a
+close, for its report update. Each reads the case again under the lease, as a turn and a title call
+do, and checks the mark. A share and a resume hold no lease, because the archive holds nothing that
+they write. A request whose lease cannot be written or read, because Redis fails, runs without one.
 
 ## The mark
 
@@ -38,12 +53,14 @@ working. The operator's command that backfills the case outcome passes over a ma
 it. A runbook conversion that ends after the mark leaves no notice in the case.
 
 Its link still works. Whoever may read the case may read the record, checked at every read. From the
-mark on, `GET /cases/{id}` keeps its shape and adds `archive`. Its description is a fixed text and its
-counts are zero; the title, state, how the case ended, its milestones and turn number, creator, driver
-and shares stay. The record has its own endpoint (*Reading the record*). Every other read of what the
-case holds answers 409 `CASE_ARCHIVED`: messages, evidence, files, analytics and reports, and the
-stored answer of a turn sent again under its key. The names of the people the case can be handed to can
-still be read, and so can the runbook drafts made from it, which are not part of the case.
+mark on, `GET /cases/{id}` keeps its shape and adds `archive`. Its description is a fixed text, its
+counts are zero and `escalated` is false. `current_turn` is the investigation's turn number, which
+leaves out asides. The title, state, how the case ended, its milestones, creator, driver and shares
+stay. The trim changes nothing in this answer. The record has its own endpoint (*Reading the
+record*). Every other read of what the case holds answers 409 `CASE_ARCHIVED`: messages, evidence,
+files, analytics and reports, and the stored answer of a turn sent again under its key. The names of
+the people the case can be handed to can still be read, and so can the runbook drafts made from it,
+which are not part of the case.
 
 The operator's list of cases keeps marked cases, because an operator must find a case to undo its
 archiving. The operator's audited reads of a case and of its messages answer 409 `CASE_ARCHIVED` from
@@ -213,10 +230,23 @@ with it and repaired. A new column that is not listed does not count as a differ
 that does not exist does, and so do a listed column that the snapshot does not show and a migration
 that rewrites content.
 
-**What stays:** the case's row with its title, state, how it ended, creator, driver and enterprise,
-and a fixed text as its description; the case's shares, so that links still lead to the record; the
+**What stays:** the case's row; the case's shares, so that links still lead to the record; the
 uploads and the archive. The orphan clean-up passes over every upload of a marked case. It asks the
 database which cases are marked before it deletes anything, and deletes nothing if it cannot ask.
+
+The row holds what `GET /cases/{id}` shows of an archived case:
+
+- **Kept:** the title, state and source, how and when the case ended, its other times, creator,
+  driver, enterprise and organization, the number of turns without progress, the marks and the time
+  of an undo.
+- **Set:** the description to the fixed text, the turn number to the investigation's. Of the progress
+  only what the milestones are read from stays, and the outcome's record without its texts: the
+  milestones and the closing line are made from its codes, ids and turn numbers.
+- **Emptied:** every other column that holds something of the case.
+
+One function (`archiving/emptied_row.py`) decides this for every column; nothing calls it yet. Tests
+fail for a new column, and for a new string field of the record, until it is classed. The operator's
+list and the usage figures read the row too, so they then count the case's turns without its asides.
 
 **What the database refuses for a trimmed case.** Triggers refuse a new row in every table whose
 rows name the case and go with it, a new archive row included, and an update of the case's own row

@@ -18,7 +18,7 @@ FaultMaven's tests follow the Clean Architecture layering:
 tests/
 ├── conftest.py             # Global test configuration and fixtures (reset_container, booted_app_client)
 ├── case_builders.py        # Plain keyword-override Case builders
-├── log_guard.py            # Fails a test when a log line of ours holds text the test sent to an app
+├── log_guard.py            # Fails a test when a log line of ours holds text the test sent to an app or a model's reply held
 ├── network_guard.py        # Refuses non-loopback connects, foreign names and loopback ports the test did not bind; admits the job's PostgreSQL/Redis, never a model-server port
 ├── unit/                   # Unit tests, by layer
 │   ├── api/                # API Layer: routes, middleware, composition root

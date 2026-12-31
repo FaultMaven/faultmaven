@@ -273,8 +273,8 @@ def _apply_hypothesis_updates(
         hypothesis = case.hypotheses.get(h_id)
         if hypothesis is None:
             logger.warning(
-                f"Hypothesis update skipped: id '{h_id}' not found "
-                f"(resolved from '{raw_id}'). "
+                f"Hypothesis update skipped: id {loggable_id(h_id)} not found "
+                f"(resolved from {loggable_id(raw_id)}). "
                 f"Available: {list(case.hypotheses.keys())}"
             )
             continue
@@ -513,8 +513,8 @@ def _apply_hypothesis_evidence_links(
         if h_id not in case.hypotheses:
             # Hypothesis ID validation failed - log warning but don't add to system_feedback
             logger.warning(
-                f"Hypothesis-evidence link skipped: Hypothesis ID '{h_id}' not found "
-                f"(resolved from '{link.hypothesis_id_ref}'). "
+                f"Hypothesis-evidence link skipped: Hypothesis ID {loggable_id(h_id)} "
+                f"not found (resolved from {loggable_id(link.hypothesis_id_ref)}). "
                 f"Available hypotheses: {list(case.hypotheses.keys())}, "
                 f"Hypotheses added this turn: {metadata.get('hypotheses_generated', [])}"
             )

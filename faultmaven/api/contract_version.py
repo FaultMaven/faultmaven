@@ -151,6 +151,48 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.13.0",
+        level="MINOR",
+        title=(
+            "For an archived case, `GET /cases/{case_id}` gives `investigation_turn` "
+            "as `current_turn`, and `escalated` as false (#3576)."
+        ),
+        body=r"""No case is archived yet, so no answer changes today. A case with `archive` null
+answers as before.
+
+A later release empties the stored case 60 days after it was archived, and the answer
+is the same before and after that. What is left cannot give the message clock, which
+counts asides, nor whether the case was escalated. So both fields change when the case
+is archived, with `description` and the counts. No message can be read by its turn
+then: `GET /cases/{case_id}/messages` answers 409 `CASE_ARCHIVED`.
+
+MINOR: no field is added or removed, for a state that no case is in yet.""",
+    ),
+    ContractChange(
+        version="19.12.0",
+        level="MINOR",
+        title=(
+            "A turn, a title call and a write to a case's title, description or "
+            "reports gain 503 `CASE_ARCHIVE_IN_PROGRESS`, and a case delete waits "
+            "for those writes (#3576)."
+        ),
+        body=r"""No case is archived yet, so no server sends the 503. Sent with `Retry-After`
+while a case is being archived: nothing ran and nothing was saved, and the same request
+can be sent again, its `Idempotency-Key` too. `deleting` stays false, and a delete
+answers its 409 `CASE_WORK_IN_PROGRESS`.
+
+From this version the case's `PUT`, `/close` and `/reports`, and generating, editing,
+deleting and linking a report, count as work in flight. A delete sent while one runs
+answers that 409, and one of them sent while a delete runs answers 409
+`CASE_DELETE_IN_PROGRESS`, which these routes already declared.
+
+The 503 of the title call and of those writes also names the codes these routes sent
+before: `REVOCATION_STATE_UNKNOWN`, and on `/close` and `/reports/generate`
+`DATABASE_UNAVAILABLE`.
+
+MINOR: additive; an answer served before keeps its meaning.""",
+    ),
+    ContractChange(
         version="19.11.0",
         level="MINOR",
         title=(

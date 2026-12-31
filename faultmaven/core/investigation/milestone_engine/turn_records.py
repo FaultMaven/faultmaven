@@ -32,6 +32,7 @@ from faultmaven.modules.case.contracts import (
     TurnOutcome,
     TurnProgress,
 )
+from faultmaven.utils.loggable_key import loggable_id
 
 from .progress import (
     record_promptless_turn,
@@ -617,7 +618,7 @@ def _flatten_follow_ups(
                 )
                 logger.warning(
                     f"Dropped unresolvable evidence_need_id "
-                    f"{f.evidence_need_id!r} on a SuggestedFollowUp "
+                    f"{loggable_id(f.evidence_need_id)} on a SuggestedFollowUp "
                     f"(reason={drop_reason}; "
                     f"evidence_needs_updated len={len(created_ids)})"
                 )

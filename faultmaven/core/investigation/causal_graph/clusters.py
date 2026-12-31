@@ -165,7 +165,7 @@ def _observe_late_grouping(case: Case, effect_id: str, and_group: str) -> None:
         return
     causal_and_set_late_grouping_total.inc()
     logger.info(
-        f"Late and_group {and_group!r} joined {len(validated)} already-validated "
+        f"A late and_group joined {len(validated)} already-validated "
         f"causes of {effect_id} for case {case.case_id}: they are now ONE "
         f"conjunctive cause and no longer contest each other",
         extra={
@@ -173,7 +173,7 @@ def _observe_late_grouping(case: Case, effect_id: str, and_group: str) -> None:
             "case_id": case.case_id,
             "turn": case.current_turn,
             "effect_node_id": effect_id,
-            "and_group": and_group,
+            "and_group_len": len(and_group),
             "validated_members": validated,
         },
     )
