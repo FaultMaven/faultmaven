@@ -1,19 +1,23 @@
-"""A case marked as being deleted, through every route that names one (#3566).
+"""A case marked as being deleted (#3566) or archived (#3576), through every
+route that names one.
 
 The routes come from the served application, so a new write route that does not
-refuse a marked case fails here. They are driven in the world of
+refuse a marked case fails here, and so does a new read that answers an archived
+one, until it is listed in ``_OPEN_WHEN_ARCHIVED``. They are driven in the world of
 ``test_case_route_refusal_labels_2806`` (the real routers, handlers and
 ``CaseService`` over the in-memory repository), as the case's creator, who also
 drives it; ``test_deletion_mark_triggers.py`` holds the databases' refusals.
 """
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from enum import Enum
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 
 from faultmaven.api.exception_handlers import (
     get_exception_handlers,
@@ -22,9 +26,12 @@ from faultmaven.api.exception_handlers import (
 from faultmaven.api.middleware.route_policy import policy_for
 from faultmaven.api.route_enumeration import iter_served_routes
 from faultmaven.api.v1.dependencies import get_evidence_reclassifier
+from faultmaven.config.idempotency_key import IDEMPOTENCY_KEY_REUSE
 from faultmaven.config.settings import get_settings
 from faultmaven.exceptions import (
+    CASE_ARCHIVED,
     CASE_DELETE_IN_PROGRESS,
+    CaseArchivedError,
     CaseBeingDeletedError,
     ServiceException,
 )
@@ -36,17 +43,28 @@ from faultmaven.modules.case.contracts import (
     CaseState,
     ReportStatus,
     ReportType,
+    TurnReceipt,
 )
+from faultmaven.modules.case.domain.models.case import ARCHIVED_DESCRIPTION
 from faultmaven.modules.report.api import routes as report_routes
 from faultmaven.modules.report.domain.services.report_generation_service import (
     ReportGenerationService,
 )
 from tests.deletion_records import RecordsInMemory
+from tests.integration.api.test_debug_causal_graph_access import (  # noqa: F401
+    app as debug_app,
+)
+from tests.integration.modules.case.case_roundtrip_guard import roundtrip_fixtures
 from tests.unit.modules.case.api.test_case_route_refusal_labels_2806 import (  # noqa: F401
     _tenant,
     world,
 )
-from tests.unit.modules.case.test_case_driver_1898 import CASE_ID, CREATOR, _case
+from tests.unit.modules.case.test_case_driver_1898 import (
+    CASE_ID,
+    CREATOR,
+    ENTERPRISE,
+    _case,
+)
 
 pytestmark = [pytest.mark.integration]
 
@@ -64,8 +82,27 @@ _BODIES = {
 }
 _IDS = {"case_id": CASE_ID, "team_id": "t1", "report_id": "r1"}
 
+_DELETE = ("DELETE", "/cases/{case_id}")
+_UNSHARE = ("DELETE", "/cases/{case_id}/team-shares/{team_id}")
+_DETAIL = ("GET", "/cases/{case_id}")
+_CANDIDATES = ("GET", "/cases/{case_id}/driver-candidates")
+#: What still answers an archived case. Each was decided: a route is added here
+#: only when it returns none of the case's content and writes nothing to it, or
+#: is one of the two writes the design keeps.
+_OPEN_WHEN_ARCHIVED = {
+    _DELETE,
+    _UNSHARE,
+    _DETAIL,  # without its content
+    _CANDIDATES,  # names of accounts
+    # A runbook draft made from the case: the design leaves drafts alone. Not
+    # served by this file's application.
+    ("GET", "/knowledge/conversions/by-case/{case_id}"),
+}
+#: In every content field of ``_full_case``, and not in the case's title.
+_MARKER = "Zanzibar"
 
-def _routes_naming_a_case(app) -> list[tuple[str, str]]:
+
+def _routes_naming_a_case(app, *, debug: bool = False) -> list[tuple[str, str]]:
     return sorted(
         (method, route.path.removeprefix("/api/v1"))
         for route in iter_served_routes(app)
@@ -73,8 +110,50 @@ def _routes_naming_a_case(app) -> list[tuple[str, str]]:
         if "{case_id}" in route.path
         or "{report_id}" in route.path
         or any(p.name == "case_id" for p in route.dependant.query_params)
-        if "/admin/" not in route.path and "/debug/" not in route.path
+        if "/admin/" not in route.path and (debug or "/debug/" not in route.path)
     )
+
+
+def _with_marker(value, name=""):
+    """``value`` with the marker in each free text of it, at any depth. A key
+    (an id, a role, a time) is left as it is."""
+    key = name.endswith(("id", "_at", "_by", "_ref")) or name == "role"
+    if isinstance(value, BaseModel):
+        texts = (str, str | None)
+        fields = type(value).model_fields
+        for field, info in fields.items():
+            held = getattr(value, field)
+            if held is None and info.annotation in texts:
+                held = ""  # an unset text is filled too
+            if not isinstance(held, str) or info.annotation in texts:
+                object.__setattr__(value, field, _with_marker(held, field))
+        return value
+    if isinstance(value, dict):
+        return {k: _with_marker(v, str(k)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_with_marker(v, name) for v in value]
+    if isinstance(value, str) and not isinstance(value, Enum) and not key:
+        return f"{value} {_MARKER}"
+    return value
+
+
+def _full_case():
+    """A resolved case with a row of every kind and the marker in its content."""
+    case = roundtrip_fixtures(ENTERPRISE, "org_1", CREATOR, CREATOR)[0]
+    ended = case.created_at + timedelta(hours=1)
+    case = case.model_copy(
+        update={
+            "case_id": CASE_ID,
+            "driver_id": None,
+            "state": CaseState.RESOLVED,
+            "resolved_at": ended,
+            "closed_at": ended,
+        }
+    )
+    title = case.title
+    case = _with_marker(case)
+    case.title = title
+    return case
 
 
 @pytest.fixture
@@ -109,18 +188,137 @@ async def marked(world, monkeypatch):  # noqa: F811
     async def ask(method, path):
         url = path + "?case_id={case_id}" if path == "/reports/generate" else path
         for name in ("case_id", "session_id", "evidence_id", "report_id", "file_id"):
-            url = url.replace(f"{{{name}}}", _IDS.get(name, "x1"))
+            url = url.replace(f"{{{name}}}", world.ids.get(name, "x1"))
         url = url.replace("{team_id}", "t1")
-        return await world.call(
-            method, url, _BODIES.get(f"{method} {path}"), as_user=CREATOR
-        )
+        body = _BODIES.get(f"{method} {path}")
+        return await world.call(method, url, body, as_user=CREATOR)
 
     def mark():
         case.deleting_since = datetime.now(timezone.utc)
 
     world.service.deletion_records = RecordsInMemory()
-    world.ask, world.mark = ask, mark
+    world.ask, world.mark, world.ids = ask, mark, dict(_IDS)
     return world
+
+
+@pytest.fixture
+async def full(debug_app, marked):  # noqa: F811 - the rebuild resets settings, so first
+    """``marked``, holding ``_full_case`` and serving the debug causal graph.
+    ``archive()`` archives the case."""
+    repository = marked.repository
+    case = repository._cases[CASE_ID] = _full_case()
+    report = await repository.get_report("r1")
+    report.title, report.content = f"Report {_MARKER}", _MARKER * 30
+    marked.ids |= {
+        "evidence_id": case.evidence[0].evidence_id,
+        "file_id": case.uploaded_files[0].file_id,
+    }
+    graph = next(  # served by the application itself, not by a router of it
+        r.endpoint for r in debug_app.router.routes if r.name == "debug_causal_graph"
+    )
+    marked.app.add_api_route("/api/v1/debug/cases/{case_id}/causal-graph", graph)
+    marked.app.state.case_service = marked.service
+
+    def archive():
+        case.archived_at = datetime(2026, 4, 1, tzinfo=timezone.utc)
+
+    marked.case, marked.archive = case, archive
+    marked.routes = _routes_naming_a_case(debug_app, debug=True)
+    return marked
+
+
+def _refusal(answer):
+    return answer.status_code, answer.headers.get("x-error-code")
+
+
+async def test_an_archived_case_takes_no_write_and_shows_no_content(
+    full, debug_app  # noqa: F811
+):
+    routes = set(full.routes)
+    assert _OPEN_WHEN_ARCHIVED <= routes
+    assert ("GET", "/debug/cases/{case_id}/causal-graph") in routes
+    before = {r: await full.ask(*r) for r in routes if r[0] == "GET"}
+    # The control: these answers do hold the content that must not be shown.
+    silent = {r[1] for r, a in before.items() if _MARKER not in a.text}
+    assert silent == {
+        "/cases/{case_id}/analytics",  # numbers
+        "/cases/{case_id}/report-recommendations",  # searches the runbooks
+        _CANDIDATES[1],
+        "/knowledge/conversions/by-case/{case_id}",
+    }
+
+    full.archive()
+    stored = full.case.model_dump_json()
+
+    answers = {r: await full.ask(*r) for r in sorted(routes - _OPEN_WHEN_ARCHIVED)}
+    assert {r: _refusal(a) for r, a in answers.items()} == {
+        r: (409, CASE_ARCHIVED) for r in answers
+    }
+    assert [r for r, a in answers.items() if _MARKER in a.text] == []
+    assert full.case.model_dump_json() == stored
+    assert (await full.repository.get_report("r1")).title == f"Report {_MARKER}"
+    paths = debug_app.openapi()["paths"]
+    for method, path in answers:
+        path = path if "/debug/" in path else f"/api/v1{path}"
+        conflict = paths[path][method.lower()]["responses"]["409"]
+        codes = conflict["headers"]["x-error-code"]["schema"]["enum"]
+        assert CASE_ARCHIVED in codes, (method, path)
+
+    detail = await full.ask(*_DETAIL)
+    assert detail.json() == before[_DETAIL].json() | {
+        "description": ARCHIVED_DESCRIPTION,
+        "evidence_count": 0,
+        "hypothesis_count": 0,
+        "solution_count": 0,
+        "archive": {"archived_at": "2026-04-01T00:00:00Z"},
+    }
+    assert before[_DETAIL].json()["archive"] is None
+    assert _MARKER not in detail.text
+    assert (await full.ask(*_CANDIDATES)).json() == before[_CANDIDATES].json()
+    assert (await full.ask(*_UNSHARE)).status_code == 204
+    assert (await full.ask(*_DELETE)).status_code == 204
+
+
+async def test_a_write_to_a_case_with_both_marks_is_refused_for_the_delete(full):
+    full.archive()
+    full.case.deleting_since = datetime.now(timezone.utc)
+
+    for route in sorted(set(full.routes) - {_DELETE}):
+        if route[0] != "GET":
+            assert _refusal(await full.ask(*route)) == (409, CASE_DELETE_IN_PROGRESS)
+    ui = await full.ask("GET", "/cases/{case_id}/ui")
+    assert _refusal(ui) == (409, CASE_ARCHIVED)
+    detail = (await full.ask(*_DETAIL)).json()
+    assert detail["deleting"] and detail["archive"]
+
+
+async def test_a_used_key_is_not_replayed_on_an_archived_case(full):
+    """The receipt's step is reached before the mark (it refuses this turn as
+    another one), and is not after: a stored answer is content."""
+    receipt = TurnReceipt(
+        case_id=CASE_ID,
+        author_id=CREATOR,
+        idempotency_key="key-3576",
+        request_fingerprint="another turn's",
+        turn_number=1,
+        response={},
+        created_at=datetime.now(timezone.utc),
+    )
+    full.repository._receipts[ENTERPRISE, CASE_ID, CREATOR, "key-3576"] = receipt
+
+    async def turn():
+        transport = httpx.ASGITransport(app=full.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.post(
+                f"/api/v1/cases/{CASE_ID}/turns",
+                data={"query": "what was it?"},
+                headers={"Idempotency-Key": "key-3576"},
+            )
+
+    await full.ask(*_DETAIL)  # as the case's creator
+    assert _refusal(await turn()) == (409, IDEMPOTENCY_KEY_REUSE)
+    full.archive()
+    assert _refusal(await turn()) == (409, CASE_ARCHIVED)
 
 
 async def test_every_write_route_refuses_a_marked_case_and_every_read_answers(marked):
@@ -129,8 +327,7 @@ async def test_every_write_route_refuses_a_marked_case_and_every_read_answers(ma
     routes = _routes_naming_a_case(app)
     reads = [r for r in routes if r[0] == "GET"]
     writes = [r for r in routes if r[0] != "GET"]
-    delete = ("DELETE", "/cases/{case_id}")
-    writes.remove(delete)
+    writes.remove(_DELETE)
     assert len(writes) >= 14 and len(reads) >= 14, routes
     before = {route: await marked.ask(*route) for route in reads}
 
@@ -151,15 +348,16 @@ async def test_every_write_route_refuses_a_marked_case_and_every_read_answers(ma
             assert now.json() == before[route].json() | {"deleting": True}
         elif now.status_code == 200:
             assert now.content == before[route].content, route
-    assert (await marked.ask(*delete)).status_code == 204
+    assert (await marked.ask(*_DELETE)).status_code == 204
 
 
+@pytest.mark.parametrize("error", [CaseBeingDeletedError, CaseArchivedError])
 @pytest.mark.parametrize("refused_at", [1, 2])
 @pytest.mark.parametrize(
     "path", ["/reports/generate?case_id={id}", "/cases/{id}/reports"]
 )
 async def test_a_report_the_database_refuses_is_the_409_whichever_type_met_it(
-    marked, monkeypatch, path, refused_at
+    marked, monkeypatch, path, refused_at, error
 ):
     """The mark lands while the reports are generated: ``add_report`` of the
     first or of the second type is refused, behind the store's own error."""
@@ -175,7 +373,7 @@ async def test_a_report_the_database_refuses_is_the_409_whichever_type_met_it(
 
     async def refuse(report):
         if len(stored) + 1 == refused_at:
-            raise RuntimeError("the store failed") from CaseBeingDeletedError()
+            raise RuntimeError("the store failed") from error()
         stored.append(await add_report(report))
 
     monkeypatch.setattr(repository, "add_report", refuse)
@@ -183,10 +381,7 @@ async def test_a_report_the_database_refuses_is_the_409_whichever_type_met_it(
 
     answer = await marked.call("POST", path, body, as_user=CREATOR, case_id=case_id)
 
-    assert (answer.status_code, answer.headers.get("x-error-code")) == (
-        409,
-        CASE_DELETE_IN_PROGRESS,
-    ), answer.text
+    assert _refusal(answer) == (409, error().error_code), answer.text
     assert len(stored) == refused_at - 1
 
 
@@ -222,19 +417,21 @@ def test_a_declared_409_lists_the_codes_the_middleware_answers_with():
     assert "Without an `x-error-code`" in reclassify
 
 
+@pytest.mark.parametrize("error", [CaseBeingDeletedError, CaseArchivedError])
 @pytest.mark.parametrize("wrapped", [False, True])
 @pytest.mark.parametrize("answered", ["itself", "its own 500"])
-async def test_a_refusal_by_the_database_behind_any_route_is_the_409(
-    client_for, wrapped, answered
+async def test_a_refusal_behind_any_route_is_the_409(
+    client_for, wrapped, answered, error
 ):
-    """The mark can land after the write's own check; the database then refuses
-    the write under a service and a route that answer an unexpected failure."""
+    """The mark can land after the write's own check; the database, or the save
+    of an archived case, then refuses the write under a service and a route that
+    answer an unexpected failure."""
 
     async def write():
         try:
             try:
-                raise CaseBeingDeletedError()
-            except CaseBeingDeletedError as refused:
+                raise error()
+            except error as refused:
                 if wrapped:
                     raise ServiceException("Turn processing failed") from refused
                 raise
@@ -246,7 +443,7 @@ async def test_a_refusal_by_the_database_behind_any_route_is_the_409(
     answer = await client_for(write).post("/write")
 
     assert answer.status_code == 409, answer.text
-    assert answer.headers["x-error-code"] == CASE_DELETE_IN_PROGRESS
+    assert answer.headers["x-error-code"] == error().error_code
 
 
 @pytest.fixture

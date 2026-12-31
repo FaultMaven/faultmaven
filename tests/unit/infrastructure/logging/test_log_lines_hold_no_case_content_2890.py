@@ -21,8 +21,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel
 
 from faultmaven.api.exception_handlers import request_validation_exception_handler
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
@@ -83,6 +85,7 @@ from faultmaven.modules.knowledge.domain.services.document_preprocessor import (
 from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     KnowledgeService,
 )
+from faultmaven.modules.preprocessing.extractors import StructuredConfigExtractor
 from faultmaven.modules.preprocessing.preprocessing_service import PreprocessingService
 from tests.case_builders import investigating_case, make_case
 from tests.kb_store import kb_store
@@ -488,11 +491,22 @@ async def test_validation_error_is_named_by_loc_type_and_input_length(lines):
             },
         ]
     )
-    request = SimpleNamespace(method="POST", url=SimpleNamespace(path="/x"))
-    response = await request_validation_exception_handler(request, exc)
+
+    class Named(BaseModel):  # every key above but the client's own
+        query: str
+        title: str
+        note: str
+        name: str
+
+    def take(body: Named):
+        """The route the body did not bind to."""
+
+    route = APIRoute("/x", take, methods=["POST"])
+    scope = {"type": "http", "method": "POST", "path": "/x", "route": route}
+    response = await request_validation_exception_handler(Request(scope), exc)
     assert response.status_code == 422
     assert CONTENT in response.body.decode(), "the response still echoes it"
-    fields = _named(lines(), "Validation error on POST /x", "string_too_long")
+    fields = _named(lines(), "Validation error on POST /", "string_too_long")
     too_long = "String should have at most 3 characters"
     assert fields["validation_errors"] == [
         {
@@ -551,7 +565,7 @@ async def test_pydantic_messages_that_quote_the_input_are_not_logged(lines):
             json.dumps({"x": {"k": MARKER}, "u": "q-not-a-uuid", "b": "ab!cd"})
         )
     errors = [{**e, "loc": ("body", *e["loc"])} for e in raised.value.errors()]
-    request = SimpleNamespace(method="POST", url=SimpleNamespace(path="/x"))
+    request = Request({"type": "http", "method": "POST", "path": "/x"})
     await request_validation_exception_handler(request, RequestValidationError(errors))
     fields = _named(lines(), "Validation error on POST", "union_tag_invalid")
     entries = {e["type"]: e for e in fields["validation_errors"]}
@@ -802,6 +816,29 @@ async def test_invalid_page_capture_is_named_by_length(lines):
     )
     fields = _named(lines(), "page_capture shape invalid")
     assert fields["content_len"] == len(content)
+
+
+@pytest.mark.parametrize(
+    ("content", "kind"),
+    [
+        (f'{{"{MARKER}": 1, "{MARKER}": 2}}', "mapping_key_repeats"),
+        (f"a:\n  {MARKER}: 1\n  {MARKER}: 2\n", "mapping_key_repeats"),
+        (f"{MARKER}=1\nother=2\n{MARKER}=3\n", "key_value_repeats"),
+        (f"[{MARKER}]\nx=1\n[t]\ny=2\n[{MARKER}]\nz=3\n", "key_value_repeats"),
+        (f"{MARKER}=1\n[{MARKER}]\nx=1\n", "key_value_repeats"),
+    ],
+    ids=["json", "yaml", "key-value", "section", "section-named-as-key"],
+)
+async def test_a_repeated_key_is_named_by_kind_not_quoted(lines, content, kind):
+    """The reason is written for the model and quotes the key (#3624)."""
+    extractor = StructuredConfigExtractor()
+    service = PreprocessingService(classifier=MagicMock(), logs_extractor=extractor)
+    result = await service._extract_with_timeout(extractor, content, principal="u1")
+    assert MARKER in result.metadata["unparsed"], "premise: the reason quotes it"
+    _named(
+        lines(),
+        f"StructuredConfigExtractor could not parse {len(content)} chars ({kind})",
+    )
 
 
 # ── search_file_tool.py ───────────────────────────────────────────────────

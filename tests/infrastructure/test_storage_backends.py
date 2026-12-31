@@ -214,6 +214,39 @@ class TestFilesystemStorageBackend:
         assert info.size_bytes == len(content)
         assert info.content_type == "text/plain"
 
+    async def test_a_root_that_is_not_there_is_an_error(self, tmp_path):
+        """As a bucket that is not there. It says nothing about the file."""
+        from faultmaven.infrastructure.storage.filesystem import (
+            FilesystemStorageBackend,
+        )
+
+        root = tmp_path / "root"
+        backend = FilesystemStorageBackend(storage_root=str(root))
+        for look in (backend.retrieve_file, backend.get_file_info):
+            with pytest.raises(NotADirectoryError):
+                await look("test/none.txt")
+        root.mkdir()
+        for look in (backend.retrieve_file, backend.get_file_info):
+            assert await look("test/none.txt") is None
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads through any mode")
+    async def test_an_error_is_not_a_file_that_is_missing(self, filesystem_backend):
+        """``exists()`` answers False for a directory that cannot be searched."""
+        await filesystem_backend.store_file("test/kept.txt", b"kept")
+        directory = filesystem_backend.storage_root / "test"
+        directory.chmod(0)
+        try:
+            for look in (
+                filesystem_backend.retrieve_file,
+                filesystem_backend.get_file_info,
+            ):
+                with pytest.raises(PermissionError):
+                    await look("test/kept.txt")
+        finally:
+            directory.chmod(0o755)
+        assert await filesystem_backend.retrieve_file("test/none.txt") is None
+        assert await filesystem_backend.get_file_info("test/none.txt") is None
+
     @pytest.mark.asyncio
     async def test_path_traversal_prevention(self, filesystem_backend):
         """The two shapes the old denylist caught are still caught.

@@ -22,7 +22,7 @@ FaultMaven uses three top-level prompt templates, dispatched by case state:
 | `INVESTIGATION_BASE` | `case.state == INVESTIGATING` | Adaptive — see §3 |
 | `TERMINAL_TEMPLATE` | `case.state in {RESOLVED, CLOSED}` | Self-contained (read-only Q&A, report regeneration acknowledgment) |
 
-Fallback variants (`FALLBACK_INQUIRY_TEMPLATE`, `FALLBACK_INVESTIGATION_TEMPLATE`, `FALLBACK_TERMINAL_TEMPLATE`) are used only when the primary assembly fails (token limit overflow or provider error). They are fenced as one assembly of their own (#1242).
+Fallback variants (`FALLBACK_INQUIRY_TEMPLATE`, `FALLBACK_INVESTIGATION_TEMPLATE`, `FALLBACK_TERMINAL_TEMPLATE`) replace the assembled prompt only when it leaves too little room or does not fit (§6), or when the provider rejects it as too long (`prompt-token-budget-allocation.md` §7.1). They are fenced as one assembly of their own (#1242).
 
 ---
 
@@ -326,19 +326,26 @@ fixed template text combine into the final string, so it owns the
 `_budgeted_prompt()`:
 
 1. **Assemble** with sections sized to the flat prompt budget
-   (`ResolvedBudget.prompt_target` — see §6.1).
-2. **Measure** the assembled prompt's real token count
-   (`token_estimation.estimate_tokens`, GAP-4) against the model's *hard*
-   ceiling (`ResolvedBudget.prompt_budget = window − response_reserve`).
-3. **If over → re-assemble once** at a tighter section budget
-   (`ceiling − measured_template_overhead − margin`). This is where the fixed
-   template overhead — which the per-section budgeter cannot see — finally gets
-   subtracted from what the sections may occupy.
-4. **If still over → fall back** to a minimal safe prompt via
+   (`ResolvedBudget.prompt_target` — see §6.1), and **measure** the prompt's real
+   token count (`token_estimation.estimate_tokens`, GAP-4) and the fixed
+   template's share of it, which the per-section budgeter cannot see.
+2. **If the template and the reserve leave too little room → give way, then fall
+   back**: some reserved blocks shrink first, then the minimal prompt of step 5
+   (starvation, `prompt-token-budget-allocation.md` §7).
+3. **If over the target → re-assemble** with sections sized to
+   `target − measured_template_overhead − margin`. A prompt that fits the target
+   is sent as first built.
+4. **If over the model's hard ceiling → re-assemble** at
+   `ceiling − measured_template_overhead − margin`, when that leaves a usable
+   prompt. The ceiling is `ResolvedBudget.prompt_budget = window −
+   response_reserve`; an unknown window has none. A caller's `target_tokens`
+   lowers it, or sets one (`prompt-token-budget-allocation.md` §3).
+5. **If still over → fall back** to a minimal safe prompt via
    `get_fallback_prompt_for_case(case, user_message, given_tools=...)`, for the
    same given set as the prompt it replaces.
 
-Every overflow event is logged at WARNING (`prompt_overflow_trimmed` /
+Step 3 is the normal path of a long case and is not an overflow. Every overflow
+event is logged at WARNING (`prompt_overflow_trimmed` /
 `prompt_overflow_fallback`) with the token counts and the action taken —
 overflow should be rare and visible, never silent. The normal (in-budget) path
 logs `prompt_budget_ok` at DEBUG.
@@ -354,7 +361,7 @@ confabulation, hypothesis-evidence ordering for INVESTIGATING, closed-case
 boundary for TERMINAL, and for INQUIRY and INVESTIGATING the compact
 working-vocabulary property, #2494). They produce shorter prompts at the cost of richer
 behavioral guidance — a degraded but safe mode, reserved for genuine last
-resort after step 3's trimming. The INQUIRY fallback is not a fixed template:
+resort. The INQUIRY fallback is not a fixed template:
 while no problem statement is proposed, `FALLBACK_CHANGE_QUESTION` is appended
 to it at runtime, the one question what changed since it last worked (#3322).
 The INQUIRY and INVESTIGATING fallbacks also render the previous turn's notices, read through the same
@@ -363,9 +370,9 @@ to 100 tokens by the same rule (#1688, #2568): whole notices from the head of
 the record, then one line saying how many were omitted, a notice cut only when
 no whole one fits; the TERMINAL fallback does not, matching `TERMINAL_TEMPLATE`.
 
-> The backstop only fires when a `provider_name` is supplied (so the budget can
-> be resolved). All engine call sites — the main turn path and the terminal-Q&A
-> path — pass provider/model.
+> The hard-ceiling check (steps 4 and 5) is skipped when there is no ceiling;
+> steps 1 to 3 do not depend on one. All engine call sites — the main turn path
+> and the terminal-Q&A path — pass provider/model.
 
 ### 6.1 Operator-owned flat budget + optional safety net (GAP-1)
 
@@ -375,9 +382,12 @@ budget-allocated programmatically; this protects fleet cost on big-window models
 and forces the agent onto RAG tools (`search_file`/KB/`deep_analysis`) instead of
 lazy context-dumping.
 
-- **Budget** = `PROMPT_TARGET_TOKENS` (default 32K in `.env.example`). This is
-  `get_token_budget_for_provider()`'s return and what the section/evidence fills
-  are sized against.
+- **Budget** = `PROMPT_TARGET_TOKENS` (default 32K in `.env.example`). It
+  reaches the assembly as `resolve_model_budget(...).prompt_target`, which the
+  section and evidence fills are sized against, less the template once the
+  prompt passes it (step 3 above).
+  `get_token_budget_for_provider()` is a fallback for direct callers that pass no
+  budget; no engine turn is sized from it.
 - The **model window only clamps it down** when known:
   `prompt_target = min(PROMPT_TARGET_TOKENS, context_window − response_reserve)`.
   Flat across all curated big-window models; trims only for a model we know is
@@ -393,10 +403,12 @@ The window table (the model spec file's `context_windows`, matched in
 `faultmaven/utils/model_context.py`) is therefore an **optional
 safety net**, not an authority anyone must maintain: it lists only models we are
 confident exceed 32K, so its incompleteness is harmless. The GAP-3 overflow
-backstop (step 2 above) uses `prompt_budget` only when the window is known and
-skips the check otherwise. The resolved budget — target, window (if known), hard
+backstop (step 4 above) uses `prompt_budget` when there is one and skips the
+check otherwise. The resolved budget — target, window (if known), hard
 ceiling, and `window_known` — is surfaced at `/debug/llm-providers`
-(`prompt_budget` block) and logged per turn.
+(`prompt_budget` block). The per-turn `prompt_allocation` record carries the
+target and the hard ceiling, not the window or `window_known`
+(`prompt-token-budget-allocation.md` §11).
 
 ---
 

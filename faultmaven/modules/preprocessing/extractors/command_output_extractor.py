@@ -11,7 +11,9 @@ import re
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
     EMPTY_CONTENT_RESPONSE,
+    UNPARSED_KIND_META_KEY,
     UNPARSED_META_KEY,
+    UnparsedKind,
     has_content,
 )
 
@@ -1106,5 +1108,6 @@ class CommandOutputExtractor:
         lines = content.split("\n")[:20]
 
         return "Command Output (unknown format)\n\n" + "\n".join(lines), {
-            UNPARSED_META_KEY: "no parser here reads this command's output"
+            UNPARSED_META_KEY: "no parser here reads this command's output",
+            UNPARSED_KIND_META_KEY: UnparsedKind.UNKNOWN_COMMAND,
         }

@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Mapping, NamedTuple, Optional
 
 from faultmaven.exceptions import (
     QUOTA_EXHAUSTED,
-    CaseBeingDeletedError,
+    CaseMarkedError,
     ServiceException,
     ValidationException,
     is_billing_error,
@@ -357,11 +357,11 @@ class ReportGenerationService:
         it is not swallowed-and-continued (the next type would hit the same
         out-of-credits provider). It aborts as a ServiceException the route
         maps to 402 instead of a misleading "no reports generated". A refusal
-        because the case is being deleted holds for every type too, and is
-        raised as the 409 it is.
+        because the case is being deleted or archived holds for every type too,
+        and is raised as the 409 it is.
         """
         for cause in walk_cause_chain(error):
-            if isinstance(cause, CaseBeingDeletedError):
+            if isinstance(cause, CaseMarkedError):
                 raise cause
         if is_billing_error(error):
             raise ServiceException(

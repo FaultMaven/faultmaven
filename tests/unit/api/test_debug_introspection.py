@@ -1,7 +1,7 @@
 """Unit tests for the debug causal-graph payload builder.
 
-The fm-sre-simulator chain probe consumes this payload to validate the engine's
-causal graph from the outside: hypotheses (with their ``rationale`` and chain
+The payload shows the engine's causal graph from the outside, for diagnosing a
+case: hypotheses (with their ``rationale`` and chain
 link), nodes/edges, and the engine-derived ``cause_state``.
 """
 

@@ -5,13 +5,9 @@ directly to the equivalent endpoint without trailing slashes, preventing
 the 307 redirects that violate the API specification.
 """
 
-import logging
-
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import PlainTextResponse
-
-logger = logging.getLogger(__name__)
 
 
 class TrailingSlashMiddleware(BaseHTTPMiddleware):
@@ -40,13 +36,10 @@ class TrailingSlashMiddleware(BaseHTTPMiddleware):
         # ``a\b``).
         path = request.scope["path"]
         if path.endswith("/") and len(path) > 1:
-            new_path = path.rstrip("/")
-            request.scope["path"] = new_path
+            request.scope["path"] = path.rstrip("/")
             raw_path = request.scope.get("raw_path")
             if raw_path:
                 request.scope["raw_path"] = raw_path.rstrip(b"/")
-
-            logger.debug(f"Trailing slash middleware: {path} -> {new_path}")
 
         # An exception from the route passes through unlogged. LoggingMiddleware,
         # outside this one, logs it once under the request's correlation id; a

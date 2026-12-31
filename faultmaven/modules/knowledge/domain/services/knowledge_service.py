@@ -127,6 +127,7 @@ from faultmaven.utils.exception_name import (
     exception_log_name,
 )
 from faultmaven.utils.line_endings import normalize_line_endings
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import decode_json_blob, to_json_compatible
 from faultmaven.utils.text_fold import fold_text, folded_span_in
 
@@ -2683,8 +2684,8 @@ class KnowledgeService(DocumentDeletionMixin):
                     # Unknown type → no matching items (mirrors legacy empty
                     # result for an unrecognized document_type filter).
                     logger.info(
-                        f"Unknown document_type filter '{document_type}' — "
-                        "no matching items"
+                        f"Unknown document_type filter, {len(document_type)} "
+                        "characters: no matching items"
                     )
                     return {
                         "documents": [],
@@ -2872,7 +2873,7 @@ class KnowledgeService(DocumentDeletionMixin):
 
         except Exception as e:
             logger.error(
-                f"Failed to get document {document_id}: {exception_log_name(e)}"
+                f"Failed to get document {loggable_id(document_id)}: {exception_log_name(e)}"
             )
             raise
 
@@ -2926,7 +2927,7 @@ class KnowledgeService(DocumentDeletionMixin):
 
         except Exception as e:
             logger.error(
-                f"Failed to get visible document {document_id}: {exception_log_name(e)}"
+                f"Failed to get visible document {loggable_id(document_id)}: {exception_log_name(e)}"
             )
             raise
 
@@ -3483,8 +3484,8 @@ class KnowledgeService(DocumentDeletionMixin):
                 except ValueError:
                     # Unknown type → no matching items, as in list_documents.
                     logger.info(
-                        f"Unknown document_type filter '{document_type}' — "
-                        "no matching items"
+                        f"Unknown document_type filter, {len(document_type)} "
+                        "characters: no matching items"
                     )
                     return {"query": query, "total_results": 0, "results": []}
 
@@ -3682,7 +3683,9 @@ class KnowledgeService(DocumentDeletionMixin):
                 )
 
             if item is None or item.deleting_since:
-                logger.warning(f"Document {document_id} not found for update")
+                logger.warning(
+                    f"Document {loggable_id(document_id)} not found for update"
+                )
                 return None
             if not item.ingest_complete:
                 # ``ingest_complete`` is false (#2394): refused before anything
@@ -3742,8 +3745,8 @@ class KnowledgeService(DocumentDeletionMixin):
                     updates["item_type"] = KnowledgeItemType(kwargs["document_type"])
                 except ValueError:
                     logger.info(
-                        f"Ignoring unknown document_type "
-                        f"'{kwargs['document_type']}' on update"
+                        "Ignoring unknown document_type on update, "
+                        f"{len(str(kwargs['document_type']))} characters"
                     )
 
             def _apply(target) -> None:

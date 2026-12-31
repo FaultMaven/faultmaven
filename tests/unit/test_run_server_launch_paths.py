@@ -96,6 +96,7 @@ EXPECTED_UVICORN_KWARGS = {
     "access_log": False,
     "timeout_keep_alive": 33,
     "ws": "none",
+    "proxy_headers": False,
     "log_config": None,
     "workers": 1,
     "factory": True,

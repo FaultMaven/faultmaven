@@ -48,7 +48,7 @@ FAULT_PATH = "/fault-2294"
 SERVING_THE_FAULT = "Serving the fault route 2294"
 OK_PATH = "/ok-2294"
 SERVING_OK = "Serving the ok route 2294"
-CALLERS_REQUEST_ID = "chosen-by-the-caller-2294"
+CALLERS_REQUEST_ID = "3f1f7a52-6f0e-4d0c-9f0e-2b1f7c9d2294"
 #: A browser origin the app's CORS allows: a development box appends it.
 ALLOWED_ORIGIN = "http://localhost:3333"
 

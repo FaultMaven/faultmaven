@@ -460,6 +460,11 @@ CASE_VERSION_CONFLICT = "CASE_VERSION_CONFLICT"
 # What the request had already saved goes with the case.
 CASE_DELETE_IN_PROGRESS = "CASE_DELETE_IN_PROGRESS"
 
+# Stable ``x-error-code`` of every 409 for a case that is archived (ADR-014): a
+# write, or a read of its content. No retry succeeds; ``GET /cases/{case_id}``
+# still answers, with ``archive`` set.
+CASE_ARCHIVED = "CASE_ARCHIVED"
+
 # Stable ``x-error-code`` of ``DeduplicationMiddleware``'s 409.
 DUPLICATE_REQUEST = "DUPLICATE_REQUEST"
 
@@ -1392,7 +1397,12 @@ class ConflictError(ServiceError):
         )
 
 
-class CaseBeingDeletedError(ConflictError):
+class CaseMarkedError(ConflictError):
+    """A case refused because of a mark it carries. Raised as one of the two
+    below; a caller that lets the refusal through catches this."""
+
+
+class CaseBeingDeletedError(CaseMarkedError):
     """A write to a case marked as being deleted (``cases.deleting_since``).
 
     Raised by the service's gate before the write, and by ``get_db_session``
@@ -1406,6 +1416,20 @@ class CaseBeingDeletedError(ConflictError):
             resource_id=case_id,
             conflict_reason="being_deleted",
             error_code=CASE_DELETE_IN_PROGRESS,
+        )
+
+
+class CaseArchivedError(CaseMarkedError):
+    """A write to an archived case (``cases.archived_at``), or a read of its
+    content. The database does not refuse one, so the code must."""
+
+    def __init__(self, case_id: Optional[str] = None):
+        super().__init__(
+            "This case is archived and read-only.",
+            resource_type="Case",
+            resource_id=case_id,
+            conflict_reason="archived",
+            error_code=CASE_ARCHIVED,
         )
 
 

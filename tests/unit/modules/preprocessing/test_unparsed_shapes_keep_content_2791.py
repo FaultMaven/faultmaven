@@ -17,11 +17,14 @@ key, a long table from a command no parser reads, a whitespace metrics table
 from __future__ import annotations
 
 import json
+import logging
+from types import SimpleNamespace
 
 import pytest
 
 from faultmaven.container.providers.infrastructure import create_extractors
 from faultmaven.models.api import DataType
+from faultmaven.modules.preprocessing import preprocessing_service as ps
 from faultmaven.modules.preprocessing.classifier import DataClassifier
 from faultmaven.modules.preprocessing.extractors import (
     CommandOutputExtractor,
@@ -30,11 +33,14 @@ from faultmaven.modules.preprocessing.extractors import (
     SourceCodeExtractor,
     StructuredConfigExtractor,
     TraceDataExtractor,
+    config_extractor,
 )
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
 from faultmaven.modules.preprocessing.extractors.utils import (
     MAX_STORED_EXTRACT_CHARS,
+    UNPARSED_KIND_META_KEY,
     UNPARSED_META_KEY,
+    UnparsedKind,
     unparsed_preview,
 )
 from faultmaven.modules.preprocessing.preprocessing_service import (
@@ -272,6 +278,77 @@ class TestTheDispatchKeepsWhatWasNotParsed:
         kept = _extract_of(result.structural_index)
         assert "svc-payments-gateway" in kept.file_extract
         assert kept.file_meta[UNPARSED_META_KEY]
+
+
+PROSE = "latency went up after the deploy and stayed high for an hour\n" * 3
+
+#: One content for each kind an extractor reports.
+SHAPES = {
+    UnparsedKind.TOO_COSTLY: (StructuredConfigExtractor(), "port: 5432\n"),
+    UnparsedKind.MAPPING_KEY_REPEATS: (StructuredConfigExtractor(), REPEATED_YAML_KEY),
+    UnparsedKind.FEW_KEY_VALUE_LINES: (StructuredConfigExtractor(), DESCRIBE),
+    UnparsedKind.KEY_VALUE_REPEATS: (StructuredConfigExtractor(), "A=1\nB=2\nA=3\n"),
+    UnparsedKind.UNKNOWN_COMMAND: (CommandOutputExtractor(), _service_table(5)),
+    UnparsedKind.UNKNOWN_METRICS_FORMAT: (MetricsAndPerformanceExtractor(), PROSE),
+    UnparsedKind.UNIFIED_DIFF: (SourceCodeExtractor(), JAVA_DIFF),
+    UnparsedKind.NO_CODE_STRUCTURE: (SourceCodeExtractor(), PROSE),
+    UnparsedKind.NOT_JSON_TRACE: (TraceDataExtractor(), TRACE_TEXT),
+    UnparsedKind.NO_TRACE_SPANS: (
+        TraceDataExtractor(),
+        '[{"traceId": "4b", "id": "s"}]',
+    ),
+    UnparsedKind.UNKNOWN_PROFILE_FORMAT: (ProfilingDataExtractor(), PROFILE_TEXT),
+}
+
+
+class TestTheLogNamesTheKind:
+    """The log line holds the reason's kind, which the store never does (#3624)."""
+
+    def _kept(self, extractor, reported: ExtractResult, content: str):
+        answer = ps._read_answer(
+            extractor.strategy_name,
+            reported.to_json(),
+            reported.file_extract,
+            content,
+            None,
+        )
+        return ps._keep_unparsed_content(
+            answer, content, type(extractor).__name__, ps._redacts(extractor)
+        )
+
+    @pytest.mark.parametrize("kind", UnparsedKind)
+    def test_each_shape_logs_its_own_kind(self, kind, caplog, monkeypatch):
+        extractor, content = SHAPES[kind]
+        if kind is UnparsedKind.TOO_COSTLY:
+            monkeypatch.setattr(
+                config_extractor.reading,
+                "read",
+                lambda *a, **k: SimpleNamespace(limit="work", spans=[]),
+            )
+        reported = extractor.extract(content)
+        monkeypatch.undo()
+        caplog.set_level(logging.DEBUG)
+
+        kept = self._kept(extractor, reported, content)
+
+        assert [r.getMessage() for r in caplog.records if "Tier 1" in r.msg] == [
+            f"Tier 1 {type(extractor).__name__} could not parse {len(content)} chars "
+            f"({kind.value}): keeping the content"
+        ]
+        stored = kept.metadata["extract_result_json"]
+        assert UNPARSED_KIND_META_KEY not in stored
+        reason = reported.file_meta[UNPARSED_META_KEY]
+        assert _extract_of(stored).file_meta[UNPARSED_META_KEY] == reason
+
+    @pytest.mark.parametrize("extra", [{}, {UNPARSED_KIND_META_KEY: "key 'db_host'"}])
+    def test_a_kind_outside_the_set_logs_other(self, extra, caplog):
+        caplog.set_level(logging.DEBUG)
+        meta = {UNPARSED_META_KEY: "the key 'db_host' repeats", **extra}
+
+        kept = self._kept(CommandOutputExtractor(), ExtractResult("", None, meta), "x")
+
+        assert "(other)" in caplog.text and "db_host" not in caplog.text
+        assert UNPARSED_KIND_META_KEY not in kept.metadata["extract_result_json"]
 
 
 class TestUnparsedPreview:

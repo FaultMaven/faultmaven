@@ -82,8 +82,9 @@ PRs #487–#507. What is built versus still design-intent:
   squarely at the obvious wrong family. Authentic symptom signatures encode their
   family (which is what F3 already leverages), so the "points squarely at the wrong
   family with no tell" premise is hard to construct without implausibility. F4 thus
-  stays a formation *guideline*, not an enforced rule. The scenarios are retained
-  as permanent tunnel-vision regression evals. Reintroduce only if a real case
+  stays a formation *guideline*, not an enforced rule. The two scenarios
+  are no longer run: they left `fm-sre-simulator` on 2026-11-14 with its first
+  collection (its tag `scenarios-archive-v1`). Reintroduce only if a real case
   exhibits formation tunnel vision on a STRICT model.
 
 The lifecycle/confidence *mechanics* (states, the `+0.15/−0.20` counter, decay)

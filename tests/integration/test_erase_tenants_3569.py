@@ -156,8 +156,8 @@ class _World:
         await self.add("users", ids, **who, **sso)
 
     async def contents(self, enterprise):
-        """A case, a document, a conversion with its source, an organization, a team,
-        and an audit row."""
+        """A case with an archive's row, a document, a conversion with its source, an
+        organization, a team, and an audit row."""
         user = self.here.creators[enterprise]
         own = {"enterprise_id": enterprise, "user_id": user}
         case, item = [self.kept[f"{enterprise}-{k}"] for k in ("case", "item")]
@@ -165,6 +165,7 @@ class _World:
         ids = dict(own)
         await self.add("organizations", ids)
         await self.add("cases", ids, case_id=case)
+        await self.add("case_archives", ids, case_id=case)
         document = {"item_id": item, "scope": scope, "organization_id": None}
         await self.add("knowledge_items", ids, **document)
         await self.add("uploaded_files", ids, upload_source="conversion_source")

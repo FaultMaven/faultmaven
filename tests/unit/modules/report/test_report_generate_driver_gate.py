@@ -60,7 +60,11 @@ def _case_service(driver: str = OWNER) -> MagicMock:
         if driver_only and user_id != driver:
             raise CaseNotDriverError()
         return SimpleNamespace(
-            case_id=CASE_ID, user_id=OWNER, enterprise_id=ENTERPRISE, title="Outage"
+            case_id=CASE_ID,
+            user_id=OWNER,
+            enterprise_id=ENTERPRISE,
+            title="Outage",
+            archived_at=None,
         )
 
     service.require_case = AsyncMock(side_effect=require_case)

@@ -1,0 +1,205 @@
+# Case Archiving
+
+**Status:** being built. Nothing archives a case yet. The API already treats a case that carries the
+mark as *The mark* says, except for the record, and shows the date once one is set. The work is
+[#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
+stays so: the hosted service switches it on after the last stage.
+
+A resolved or closed case becomes a read-only record after 90 days without a user turn. It is meant
+for the hosted service. A self-hosted server keeps export and delete, and archives nothing.
+
+Four operations make it up: the **mark**, the **archive**, the **trim** and the **undo**. Each holds
+the gate that a case delete uses, from its first check to its last write, so none of them runs
+beside another, a delete, or a turn, title call or runbook conversion in flight. A gate can lapse,
+so each also locks the case's row and checks again in the transaction that writes. A case whose gate
+cannot be had is left for the next run. While archiving holds the gate, the case does not read as
+being deleted, and a turn is not refused as if it were: the gate's record says which kind of work
+holds it.
+
+## The mark
+
+A daily job marks a case as archived when 90 days have passed since the latest of its end, its last
+user turn and an undo. The last user turn is read from the case's messages. From 14 days before, the
+case shows the date (`archives_at` in `GET /cases/{id}`). The date is never shown later than it is:
+when the job is late, it lies in the past, and the case is archived at the job's next run.
+
+The job is switched on in a release after the one that carries it, with a start date 14 days ahead
+(`CASE_ARCHIVING_START_DATE`, a day that begins at 00:00 UTC). No case is archived before that date,
+and the notice shows from the day it is set. So no case is archived without its notice. Nothing
+checks that the date is 14 days ahead; whoever sets it does. Without a date there is no notice and
+no job, and outside the hosted service every process that reads the settings refuses to run with one.
+
+Once marked, the case leaves the lists and search. Every request that would write to it answers 409
+with the error code `CASE_ARCHIVED`: a turn, an upload, an edit, a title, a report, a new share, a
+hand-off, a resume and a conversion. Two stay allowed, unsharing and deleting. A case that is marked
+as being deleted too answers writes with the delete's code. A driver who leaves the team or is
+deactivated is still released, and an account's deletion and an operator's reassignment keep
+working. The operator's command that backfills the case outcome passes over a marked case and lists
+it. A runbook conversion that ends after the mark leaves no notice in the case.
+
+Its link still works. Whoever may read the case may read the record, checked at every read. From the
+mark on, `GET /cases/{id}` keeps its shape and adds `archive`. Its description is a fixed text and its
+counts are zero; the title, state, how the case ended, its milestones and turn number, creator, driver
+and shares stay. The record is read through its own endpoints. Every other read of what the case
+holds answers 409 `CASE_ARCHIVED`: messages, evidence, files, analytics and reports, and the stored
+answer of a turn sent again under its key. The names of the people the case can be handed to can
+still be read, and so can the runbook drafts made from it, which are not part of the case.
+
+The operator's list of cases keeps marked cases, because an operator must find a case to undo its
+archiving, and the operator's audited read of a case still shows its content.
+
+The mark is written only if the case's version is the one that was checked, and it raises that
+version, so a save that began before it fails, and a save of a case loaded with the mark is refused.
+The database does not refuse other late writes; the trim's check catches them.
+
+## The archive
+
+The archive is written under the case's own storage prefix,
+`{enterprise}/{case}/archive/{archive_id}/`, as three objects: the case's content (`content.json`),
+a readable text (`case.txt`) and, last, a manifest (`manifest.json`). The uploaded files stay where
+they are. None of the three has the sidecar that the orphan clean-up reads, so it never deletes them.
+
+- **Content only.** The archive leaves out who owns, drives or can read the case, bookkeeping
+  columns, the organization, and every account id except the authors of messages, inside JSON
+  columns too. One list in the code (`modules/case/infrastructure/archiving/content_list.py`) says
+  what is left out. Tests classify every column of every table of a case, and the keys inside its
+  JSON: the fields of each model, and the keys the code writes when a test runs it. So nothing
+  that stays allowed after the mark changes the content. A key written only on a path the test does
+  not run is not seen. No archive is written while a value or a key inside its JSON is an account id
+  known to the case.
+- **What nothing catches.** A name or an email address in a text, or in JSON whose keys are free,
+  stays in the archive. So does an account id that is in none of the places the list names, or that
+  stands inside a longer text.
+- **Read in one snapshot.** All of the content is read in one open transaction that sees one state of
+  the database, `REPEATABLE READ` on PostgreSQL. The builder refuses to read in any other. On
+  PostgreSQL the writer locks every table it reads (`ACCESS SHARE`) before its first query, because
+  that query takes the snapshot. A migration that changes one of them then waits until the content is
+  read. The writer waits for its locks for 0.8 seconds in all, less than PostgreSQL's default
+  `deadlock_timeout`, and then gives up, so that a migration is not ended for its sake.
+- **The tables of the snapshot.** On PostgreSQL the builder also fails, and the attempt is made again
+  later, when a table it reads is not the file the snapshot knows. A table that was truncated,
+  rewritten or made again after the snapshot can look empty in it. `VACUUM FULL` and `CLUSTER` hide
+  no rows, but the builder cannot tell them apart. A partitioned table has no file and is always
+  refused.
+- **All of the case.** Every row is found by the case's key alone. A row that names another
+  enterprise makes the attempt fail. Row-level security hides such a row before the builder can see
+  it: a session bound to an enterprise leaves it out without an error.
+- **Never overwritten.** Each attempt writes under a new archive id. The database has one row per
+  finished archive, with its manifest's hash, and the newest counts. An archive with no row is
+  removed, unless the case is trimmed.
+- **Repaired until the trim.** A marked case that is not trimmed gets a new archive, and its 60 days
+  start again, when it has none that counts, or when an object the archive itself wrote is missing
+  or does not match. A lost upload is not repaired this way: see the trim.
+
+Archiving never creates a runbook, and it leaves drafts and published runbooks alone.
+
+### The manifest
+
+The manifest is JSON of at most 8 MiB. It holds its format, the archive, enterprise and case ids, a
+time just before the snapshot, the layout number of the readable text, and:
+
+- **The archive's objects:** the key, size and SHA-256 hash of the content and of the text.
+- **The uploads:** every row of `uploaded_files`, with the key, size and hash of its stored bytes. A
+  row that has no key and an object that is not in storage are marked as two different things. A
+  storage error is neither: it stops the attempt. So does a key that is not under the case's own
+  prefix, or is under `archive/`.
+- **The content list:** the tables and columns the content holds, and what is left out.
+
+The manifest's own hash is not in storage: it goes into the archive's database row. A check starts
+from that hash. It reads each object by its key, compares the size first, and downloads the object
+only when the size is right. A manifest that is too large, has another hash or an unknown format, or
+names a key outside the case is not used.
+
+### The readable text
+
+The text is made from the bytes of the content and nothing else: title, description and state, the
+conversation in order, then files, evidence, hypotheses, solutions as they were proposed, without
+whether they were carried out, and reports. Every version of a report is there, with its number and
+whether it is the current one or was replaced. It says "User", "Assistant" or "System" for who
+spoke, not which account. Only the archive's headings and labels start a line. Every line of text
+from the case is indented by four spaces, whatever kind of line break came before it, so that it
+cannot pass for a heading or a speaker. A stored text is never made again: a new layout is for new
+archives only.
+
+### What an archive does not protect against
+
+- **A change before it was written.** The hash of an upload is of the bytes found in storage then.
+  Nothing compares them with what the user sent.
+- **Someone who can write both storage and the database.** They can replace an archive and its hash.
+- **Characters that move the cursor.** The text keeps control characters and marks that change the
+  writing direction, so a terminal can show a line elsewhere than it stands.
+
+### The form of the content
+
+The same rows, read with the same list, always give the same bytes. The list is the manifest's own
+when an old archive is compared, so a table or column added later changes nothing. The form is
+`{"format":1,"tables":{…}}` in UTF-8 without white space, where each table is an array of its rows:
+
+- **Order.** Object keys, tables and columns are sorted by code point; rows by the primary key, text
+  by code point and numbers by value.
+- **Rows.** Every listed column is present, and SQL `NULL` is `null`.
+- **Numbers** have one spelling everywhere, inside JSON too: no exponent, no trailing zeros, no
+  negative zero, so `1.0` is `1`.
+- **Times** are UTC with microseconds: `2026-01-02T03:04:05.600000Z`. A stored time without a zone
+  is UTC.
+- **Text** is not changed. Only `"`, `\` and the control characters below U+0020 are escaped.
+- **No form.** NaN, infinity and text that UTF-8 cannot encode stop the archive from being written.
+
+## The trim
+
+The live data stays for 60 days after the archive that counts was written, which is longer than any
+backup can be restored.
+
+1. **Check.** Every object the manifest names must be there and match its hash, uploads included,
+   except those it names as missing. If one is not, the job removes nothing and raises an alert. An
+   upload lost since the archive was written is put back from a backup, or the operator undoes the
+   archiving, and the next archive names it as missing. The check also gives the uploads that the
+   manifest names as missing, and the job has to look at them before it removes anything: storage
+   that was not there when the archive was written can look the same.
+2. **One transaction.** It locks the case's row and checks that the case is marked and not trimmed.
+   It builds the content again from the live rows, with the tables, columns and left-out paths that
+   the manifest lists, and compares its hash. If they are equal, it deletes the case's child rows,
+   empties the case's own row, raises its version and records the trim. All of it commits, or none.
+3. **Clear the stores.** After the commit, the job clears the stores that a case's delete clears,
+   except the uploads, the archive and the runbook drafts. Every run does this again for each case
+   trimmed in the last 60 days, which repairs a run that stopped here.
+
+**If the content differs,** the transaction changes nothing. The job writes a new archive from the
+live case and the 60 days start again. Any such case raises an alert. The replaced archive and its
+row stay, and go only with the case or an undo, so that a damaged live case can still be compared
+with it and repaired. A new column that is not listed does not count as a difference. A listed table
+that does not exist does, and so do a listed column that the snapshot does not show and a migration
+that rewrites content.
+
+**What stays:** the case's row with its title, state, how it ended, creator, driver and enterprise,
+and a fixed text as its description; the case's shares, so that links still lead to the record; the
+uploads and the archive. The orphan clean-up never removes an object under the prefix of a marked
+case.
+
+**After the trim the archive is the only copy.** A trimmed case never gets a new one, because its
+rows no longer hold the case. If its archive is missing or does not match, an alert fires and
+nothing of the case is removed. The operator puts the archive back from a backup. Where none holds
+it, the content is lost, and the alert ends when the case is deleted.
+
+## The undo
+
+Until the trim, an operator can undo the archiving. One transaction checks that the case is marked
+and not trimmed, clears the mark, deletes its archive rows and stores the time of the undo. The case
+returns to the lists as it was, the 90 days start again, and its archives are removed. After the
+trim there is no undo, because a restore from the archive is not built.
+
+## Delete, erasure and backups
+
+A case's delete and its enterprise's erasure remove the archive with the uploads, because both are
+under the case's prefix.
+
+After a restore from backup the job decides from what it finds. A marked case that is not trimmed
+and has no archive gets a new one; a trimmed case never does, as *The trim* says. A case that is no
+longer marked loses its archive, and is archived again when it is due. An undo made after that
+backup was taken is lost with it, and the operator repeats it. A deleted case stays deleted.
+
+## Not in the first version
+
+A restore from the archive, archiving on request, deletion at the end of a retention period, notice
+by email, a period per enterprise, a download as one file, an operator's read of the record, and a
+filter for archived cases in the lists.

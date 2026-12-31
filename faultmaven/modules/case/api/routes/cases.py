@@ -26,11 +26,13 @@ from fastapi.responses import JSONResponse
 
 from faultmaven.api.middleware.idempotency import declare_replay_case
 from faultmaven.api.v1.auth_dependencies import require_authentication
+from faultmaven.config.settings import get_settings
 from faultmaven.exceptions import (
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
     DUPLICATE_REQUEST,
     AuthorizationError,
+    CaseBeingDeletedError,
     CaseNotDriverError,
     CommitOutcomeUnknown,
     ConflictError,
@@ -54,7 +56,8 @@ from faultmaven.infrastructure.concurrency.inflight import (
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api import ErrorDetail, ErrorResponse, TitleResponse
 from faultmaven.models.api_models import (
-    CASE_BEING_DELETED_CODES,
+    CASE_ARCHIVED_RESPONSE,
+    CASE_MARKED_CODES,
     KEYED_CODES,
     CaseAccess,
     CaseCreateRequest,
@@ -77,7 +80,7 @@ from faultmaven.modules.case.api.routes.dependencies import (
     _di_get_creator_service_channel,
     _di_get_session_service_dependency,
     _is_default_case_title,
-    case_being_deleted_http,
+    case_marked_http,
     case_not_driver_http,
     case_not_found_http,
     check_case_service_available,
@@ -89,11 +92,13 @@ from faultmaven.modules.case.api.title_generation import (
     _generate_and_persist_title,
     _TitleDisclosureGateUnavailable,
 )
+from faultmaven.modules.case.domain.models.archiving import archive_notice
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
 from faultmaven.modules.case.domain.services.case_ui_adapter import (
     transform_case_for_ui,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import to_json_compatible
 
 router = APIRouter(prefix="/cases", tags=["cases"])
@@ -361,14 +366,14 @@ async def delete_case(
         # NotFoundError is treated as success for idempotent DELETE
         # REST principle: DELETE is idempotent, resource deletion succeeds whether or not resource exists
         logger.info(
-            f"Case not found in delete_case, treating as idempotent success: {case_id}",
+            f"Case not found in delete_case, treating as idempotent success: {loggable_id(case_id)}",
         )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     except Exception as e:
         # By class and frames only: a store's or repository's error
         # interpolates its client's text (#2587).
         logger.error(
-            f"Unexpected error in delete_case {case_id}: {exception_log_name(e)}",
+            f"Unexpected error in delete_case {loggable_id(case_id)}: {exception_log_name(e)}",
             exc_info=e,
         )
         error_response = ErrorResponse(
@@ -467,7 +472,7 @@ async def create_case(
                 # nothing below catches it, and no exception handler answered
                 # `SessionException` then.
                 logger.warning(
-                    f"Cannot evaluate session ownership for {request.session_id}: {exception_log_name(exc)}",
+                    f"Cannot evaluate session ownership for {loggable_id(request.session_id)}: {exception_log_name(exc)}",
                     exc_info=exc,
                 )
                 # A store that could not answer may answer a retry; an
@@ -498,7 +503,7 @@ async def create_case(
                 # an attempt and the log is not published to the caller.
                 logger.warning(
                     "Refusing case creation on session %s for %s: %s",
-                    request.session_id,
+                    loggable_id(request.session_id),
                     current_user.user_id,
                     (
                         "invalid or expired session"
@@ -853,6 +858,12 @@ async def get_case(
     While a delete of the case runs, `deleting` is true: show the case
     read-only and read it again until it is gone (404) or `deleting` clears
     (#2510).
+
+    For an archived case `archive` is set, `description` is a fixed text and the
+    counts are 0: its title, state, how it ended, creator, driver and shares
+    stay. Every other route that returns its content, and every write but a
+    delete and an unshare, answers 409 `CASE_ARCHIVED`. From 14 days before a
+    finished case can be archived, `archives_at` says when.
     """
     case_service = check_case_service_available(case_service)
 
@@ -862,10 +873,15 @@ async def get_case(
     response.headers["Expires"] = "0"
 
     try:
-        case = await resolve_case(case_service, case_id, current_user.user_id)
+        # The one read of an archived case that answers: without its content.
+        case = await resolve_case(
+            case_service, case_id, current_user.user_id, content=False
+        )
 
         # Convert to CaseDetail (v2.0 API model with milestones)
         detail = CaseDetail.from_case(case)
+        if detail.archive:
+            detail = detail.without_content()
         # Enrich with team shares (ADR-013 §D4); empty in standalone.
         detail.shared_team_ids = await case_service.get_case_team_ids(case_id)
         # Creator and driver names (ADR-020 D5).
@@ -875,6 +891,12 @@ async def get_case(
         detail.deleting = bool(
             case.deleting_since
         ) or await case_service.delete_in_progress(case_id, case.enterprise_id)
+        if not detail.deleting:
+            detail.archives_at = archive_notice(
+                case,
+                start=get_settings().case.archiving_start_date,
+                now=datetime.now(timezone.utc),
+            )
         return detail
 
     except HTTPException:
@@ -898,7 +920,7 @@ async def get_case(
 @router.get(
     "/{case_id}/ui",
     response_model=CaseUIResponse,
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_case_ui")
@@ -987,7 +1009,7 @@ async def get_case_ui(
         **conflict_response(
             CASE_TERMINAL,
             CASE_VERSION_CONFLICT,
-            *CASE_BEING_DELETED_CODES,
+            *CASE_MARKED_CODES,
             lead="Conflict; this request wrote nothing. A description edit that "
             "finds the case terminal, or a lost race, after the case was read "
             "answers the shared conflict body (`error`, `detail`, `status_code`, "
@@ -1116,7 +1138,7 @@ async def update_case(
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
         **conflict_response(
-            *CASE_BEING_DELETED_CODES,
+            *CASE_MARKED_CODES,
             *KEYED_CODES,
             lead="Conflict; this request wrote no title. ",
         ),
@@ -1156,6 +1178,7 @@ async def generate_case_title(
       was written. The call holds the case's in-flight lease while it
       generates and writes the title, as a turn does, so a delete of the case
       meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).
+    - 409 ``CASE_ARCHIVED``: the case is archived; no title was written.
     - 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a
       different request body; nothing was generated or written.
     - 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request
@@ -1178,8 +1201,8 @@ async def generate_case_title(
     try:
         logger = logging.getLogger(__name__)
         logger.info(
-            f"🔍 Title generation started for case {case_id}",
-            extra={"case_id": case_id, "force_query": force},
+            f"🔍 Title generation started for case {loggable_id(case_id)}",
+            extra={"case_id": loggable_id(case_id), "force_query": force},
         )
 
         # Parse request body parameters (optional) - force can be in body or query
@@ -1199,10 +1222,10 @@ async def generate_case_title(
             max_words = MAX_TITLE_WORDS_DEFAULT
 
         logger.info(
-            f"🔍 Effective parameters: case_id={case_id}, max_words={max_words}, "
+            f"🔍 Effective parameters: case_id={loggable_id(case_id)}, max_words={max_words}, "
             f"hint_len={len(str(hint or ''))}, force={effective_force}",
             extra={
-                "case_id": case_id,
+                "case_id": loggable_id(case_id),
                 "max_words": max_words,
                 "hint_len": len(str(hint or "")),
                 "effective_force": effective_force,
@@ -1254,7 +1277,7 @@ async def generate_case_title(
                 (case.enterprise_id, case.case_id),
             )
         except CaseDeleteInProgress:
-            raise case_being_deleted_http() from None
+            raise case_marked_http(CaseBeingDeletedError()) from None
         try:
             generated_title, title_source, substance_length = (
                 await _generate_and_persist_title(
@@ -1358,7 +1381,7 @@ async def search_cases(
 @router.get(
     "/{case_id}/analytics",
     response_model=Dict[str, Any],
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_case_analytics")

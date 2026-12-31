@@ -35,7 +35,7 @@ from tests.utils import InMemoryRevocationStore
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 
-TARGET = "target-1"
+TARGET = "5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11"
 IN_FORCE, NONE_KNOWN = "REVOCATION_UNCONFIRMED", "REVOCATION_NOT_IN_FORCE"
 MODES = {"first-write": NONE_KNOWN, "stamp": IN_FORCE, "late": IN_FORCE}
 
@@ -50,8 +50,8 @@ ROLE_UNCONFIRMED = (
 )
 FINISH = (
     "Do not repeat this request. To finish, revoke the user's tokens with POST "
-    "/api/v1/auth/users/target-1/revoke-tokens. This is an API call; the "
-    "dashboard has no control for it. Reload the list to see the saved change."
+    "/api/v1/auth/users/5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11/revoke-tokens. This is an API call. "
+    "Reload the list to see the saved change."
 )
 AGAIN = (
     "This answer does not confirm that the id names an account. Send this "
@@ -104,9 +104,9 @@ ROUTES = {
         f"/api/v1/auth/users/{TARGET}/revoke-tokens",
         None,
         {
-            IN_FORCE: f"Tokens issued earlier to 'target-1' {REFUSED} {AGAIN}",
+            IN_FORCE: f"Tokens issued earlier to '5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11' {REFUSED} {AGAIN}",
             NONE_KNOWN: (
-                "No revocation was confirmed for 'target-1': treat that account's "
+                "No revocation was confirmed for '5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11': treat that account's "
                 f"existing tokens as valid until they expire. {AGAIN}"
             ),
         },

@@ -136,7 +136,8 @@ too.
   fresh load: tried up to three times in all. A case being deleted takes no
   write: it is passed over, as one deleted since the list was read is, and
   leaves the exit code alone: exit 0 of a writing run means every other case
-  that needs a record has one.
+  that needs a record has one. An archived case (#3576) is passed over in the
+  same way, and counted and listed under "Archived".
 - Each disagreement a written record carries is counted once, after its save,
   on the attempt that saved it, and printed per case under "Disagreements
   counted". The process's `faultmaven_case_outcome_conflicts_total` is never

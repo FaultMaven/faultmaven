@@ -4,6 +4,11 @@ import asyncio
 
 import pytest
 
+# Bound here, before a test patches ``config.settings.get_settings``: the slot
+# wait imports this module lazily, and a first import under the patch keeps the
+# stub as its ``get_settings`` for every later test in the process.
+import faultmaven.providers.tenancy.factory  # noqa: F401
+
 
 @pytest.fixture
 def spawned(monkeypatch):

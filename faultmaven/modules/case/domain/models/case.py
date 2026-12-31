@@ -13,6 +13,8 @@ from pydantic import (
     model_validator,
 )
 
+from faultmaven.exceptions import CaseArchivedError, CaseBeingDeletedError
+
 from .causal import CausalEdge, CausalNode
 from .chat_data import ChatDataOffer
 from .conclusion import RootCauseConclusion, WorkingConclusion
@@ -34,6 +36,9 @@ from .solution import ActionAttempt, ProposedAction, Solution
 from .turn import InvestigationMomentum, TurnOutcome, TurnProgress
 
 logger = logging.getLogger(__name__)
+
+#: What an archived case's description reads as (ADR-014).
+ARCHIVED_DESCRIPTION = "This case is archived. Its content is not shown here."
 
 # Cap synthetic SKIPPED inserts per turn_history gap; a larger gap signals
 # corruption, not a normal one-turn interruption, so we renumber instead.
@@ -168,6 +173,23 @@ class Case(BaseModel):
         description=(
             "When a delete of the case marked it (ADR-022). Read-only here: no "
             "save writes it, and the database refuses every write once it is set."
+        ),
+    )
+
+    archived_at: Optional[datetime] = Field(
+        default=None,
+        description=(
+            "When the case was archived (ADR-014). Read-only here: no save "
+            "writes it, and ``require_unmarked`` refuses every write once it is "
+            "set."
+        ),
+    )
+
+    archive_undone_at: Optional[datetime] = Field(
+        default=None,
+        description=(
+            "When an operator last undid the case's archiving (#3576), which "
+            "starts its 90 days again. Read-only here: no save writes it."
         ),
     )
 
@@ -626,6 +648,16 @@ class Case(BaseModel):
         account is gone and nobody else drives.
         """
         return self.driver_id or self.user_id
+
+    def require_unmarked(self) -> None:
+        """Refuse a write to a marked case: the one answer to "may this case be
+        written". A delete's mark is answered first when both stand. What the
+        archive's mark leaves open (a delete, an unshare, a driver's release,
+        an operator's reassignment) does not ask."""
+        if self.deleting_since:
+            raise CaseBeingDeletedError(self.case_id)
+        if self.archived_at:
+            raise CaseArchivedError(self.case_id)
 
     @property
     def is_terminal(self) -> bool:

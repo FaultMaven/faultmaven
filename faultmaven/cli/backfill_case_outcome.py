@@ -75,7 +75,8 @@ case is written
 and every other case is left alone, so the command is idempotent: a run straight
 after a writing run (not ``--dry-run``) that exited 0 writes nothing. A run that
 skipped or failed cases leaves them for the next. A case being deleted takes
-no write and is passed over, as one deleted since the list was read is.
+no write and is passed over, as one deleted since the list was read is. An
+archived case is passed over too, counted and listed: no later run writes it.
 
 Under ``TENANT_PROVIDER=multi`` RLS scopes every case read to the enterprise
 bound in the tenant context, so ``--enterprise-id`` is required and the command
@@ -86,7 +87,7 @@ fails three times, is counted and listed, and the run goes on to the next case.
 
 Exit codes
 ----------
-| 0 | every case that needs a record has one, but for a case being deleted, or a dry run that found nothing else |
+| 0 | every case that needs a record has one, but for a case being deleted or archived, or a dry run that found nothing else |
 | 1 | refused (nothing written), or one or more cases failed (the rest written) |
 | 2 | argparse usage error (a bad flag), reserved by argparse |
 | 3 | one or more cases were skipped for work in flight and none failed (the rest written): re-run |
@@ -172,7 +173,7 @@ async def backfill_case_outcome(
     """
     from faultmaven.cli._tenant import EnterpriseRefused, bind_and_load_enterprise
     from faultmaven.core.investigation.outcome import compute_case_outcome
-    from faultmaven.exceptions import CaseBeingDeletedError
+    from faultmaven.exceptions import CaseArchivedError, CaseBeingDeletedError
     from faultmaven.modules.case.contracts import WritePoint
     from faultmaven.modules.case.exceptions import CaseNotFoundError
     from faultmaven.modules.case.utils.retry import update_case_with_retry
@@ -209,8 +210,7 @@ async def backfill_case_outcome(
         print(f"\nEnterprise:   {enterprise.name} ({enterprise_id})")
 
     async def _apply(case: Any) -> None:
-        if case.deleting_since:
-            raise CaseBeingDeletedError(case.case_id)
+        case.require_unmarked()
         if not needs_record(case):
             raise _Leave("it has a record")
         if gate is not None:
@@ -239,6 +239,7 @@ async def backfill_case_outcome(
 
     case_ids = await repository.list_all_case_ids()
     already = 0
+    archived: list[str] = []
     written: list[str] = []
     repairing: dict[str, bool] = {}
     counted: dict[str, list[str]] = {}
@@ -265,6 +266,8 @@ async def backfill_case_outcome(
                 already += 1
         except (CaseNotFoundError, CaseBeingDeletedError):
             continue  # deleted since the list was read, or being deleted
+        except CaseArchivedError:
+            archived.append(case_id)
         except Exception as exc:  # noqa: BLE001 — one case never stops the run
             failed.append((case_id, f"{type(exc).__name__}: {exc}"))
 
@@ -280,6 +283,10 @@ async def backfill_case_outcome(
     print(f"Disagreements counted: {sum(len(k) for k in found.values())}")
     for case_id, keys in found.items():
         print(f"  - {case_id}: {', '.join(keys)}")
+    if archived:
+        print(f"Archived:     {len(archived)} (read-only; passed over)")
+        for case_id in archived:
+            print(f"  - {case_id}")
     if skipped:
         print(f"Skipped:      {len(skipped)} (work in flight; re-run to write them)")
         for case_id, why in skipped:

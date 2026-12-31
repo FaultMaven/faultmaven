@@ -91,6 +91,7 @@ def test_every_uvicorn_option_is_passed(app, workers, reload):
         "access_log": False,
         "timeout_keep_alive": 90,
         "ws": "none",
+        "proxy_headers": False,
         "log_config": None,
         "workers": workers,
         # The core app is a factory (#2888); another app string is not.

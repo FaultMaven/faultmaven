@@ -32,6 +32,7 @@ from pydantic import ValidationError
 from faultmaven.exceptions import ServiceException, ValidationException
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models import SessionContext
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import depth_exceeds, to_json_compatible
 
 logger = logging.getLogger(__name__)
@@ -192,7 +193,7 @@ class AuthSessionService:
             if existing_session:
                 existing_session.session_resumed = True
                 logger.info(
-                    f"Session resumed for user {user_id}, client {client_id}: {existing_session.session_id}"
+                    f"Session resumed for user {user_id}, client {loggable_id(client_id)}: {existing_session.session_id}"
                 )
                 return existing_session, True
 

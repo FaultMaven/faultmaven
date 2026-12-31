@@ -1480,9 +1480,8 @@ class TestSelectedModelPriced:
     a deployment down the day a provider ships a model.
 
     But at configuration time, because the unpriced counter is per-CALL: it
-    cannot fire until traffic has already been billed, and an fm-sre-ab run is
-    only declared VOID after spending its budget. The resolved model is known
-    before a token is spent.
+    cannot fire until traffic has already been billed. The resolved model is
+    known before a token is spent.
 
     This covers the surface the picker invariants cannot reach: a model pinned
     via {PROVIDER}_MODEL is in no available_models list and is no

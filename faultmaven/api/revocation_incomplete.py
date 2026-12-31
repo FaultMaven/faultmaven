@@ -15,6 +15,7 @@ from faultmaven.modules.auth.exceptions import (
     revocation_outcome,
     revocation_watermark,
 )
+from faultmaven.utils.loggable_key import loggable_id
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ def revocation_incomplete(
     logger.error(
         "Token revocation did not finish: "
         + revocation_outcome(exc, "Their outstanding tokens may still be valid."),
-        extra={"target_user_id": user_id},
+        extra={"target_user_id": loggable_id(user_id)},
         exc_info=exc,
     )
     if saved:
@@ -75,9 +76,8 @@ def revocation_incomplete(
         none_known = f"{saved} {none_known}"
         remedy = (
             "Do not repeat this request. To finish, revoke the user's tokens with "
-            f"POST /api/v1/auth/users/{user_id}/revoke-tokens. This is an API call; "
-            "the dashboard has no control for it. Reload the list to see the saved "
-            "change."
+            f"POST /api/v1/auth/users/{user_id}/revoke-tokens. This is an API call. "
+            "Reload the list to see the saved change."
         )
     else:
         in_force = f"Tokens issued earlier to '{user_id}' {_REFUSED}"

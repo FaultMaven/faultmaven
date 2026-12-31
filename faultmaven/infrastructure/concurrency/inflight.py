@@ -514,7 +514,7 @@ class CaseDeleteGate:
             raise CaseDeleteUnavailable() from exc
         if not written:  # another delete runs
             raise CaseWorkInProgress(_seconds(left_ms))
-        claim = OwnedClaim(redis, name, token)
+        claim = OwnedClaim(redis, name, token, purpose=f"case deletes ({name})")
         claim._keep(renew_every(TOMBSTONE_RENEW_SECONDS), TOMBSTONE_TTL_SECONDS * 1000)
         tombstone = CaseTombstone(claim)
         try:

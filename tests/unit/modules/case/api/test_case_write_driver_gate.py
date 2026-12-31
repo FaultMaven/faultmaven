@@ -66,6 +66,7 @@ def _case_service_that_refuses_non_drivers(driver: str = OWNER) -> MagicMock:
             user_id=OWNER,
             enterprise_id="ent_one",
             is_terminal=True,
+            archived_at=None,
             title="Checkout latency spike",
         )
 

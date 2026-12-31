@@ -23,8 +23,9 @@ from faultmaven.exceptions import (
 from faultmaven.infrastructure.knowledge.runbook_kb import RESULTS_UNREADABLE_CODE
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api_models import (
-    CASE_BEING_DELETED_CODES,
-    CASE_BEING_DELETED_POST_RESPONSE,
+    CASE_ARCHIVED_RESPONSE,
+    CASE_MARKED_CODES,
+    CASE_MARKED_POST_RESPONSE,
     KEYED_CODES,
     conflict_response,
 )
@@ -43,6 +44,7 @@ from faultmaven.modules.case.contracts import ReportGenerationRequest
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
 from faultmaven.modules.case.infrastructure.case_repository import CaseRepository
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id, loggable_member
 from faultmaven.utils.serialization import to_json_compatible
 
 router = APIRouter(prefix="/cases", tags=["cases"])
@@ -98,7 +100,7 @@ def _recommendation_unavailable_detail(unreadable: bool) -> str:
 
 @router.get(
     "/{case_id}/report-recommendations",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_report_recommendations")
@@ -220,8 +222,8 @@ async def get_report_recommendations(
         # — no text leaks — but the refusal is erased: the caller loses both the
         # 503 and the remediation this handler chooses below.)
         logger.warning(
-            f"Report recommendations unavailable for case {case_id}: {exception_log_name(e)}",
-            extra={"case_id": case_id},
+            f"Report recommendations unavailable for case {loggable_id(case_id)}: {exception_log_name(e)}",
+            extra={"case_id": loggable_id(case_id)},
             exc_info=True,
         )
         # The comparison, not the exception, is what crosses into the response.
@@ -234,7 +236,7 @@ async def get_report_recommendations(
         )
     except Exception as e:
         logger.error(
-            f"Failed to get report recommendations for case {case_id}: {exception_log_name(e)}",
+            f"Failed to get report recommendations for case {loggable_id(case_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(
@@ -247,7 +249,7 @@ async def get_report_recommendations(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        **CASE_BEING_DELETED_POST_RESPONSE,
+        **CASE_MARKED_POST_RESPONSE,
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -308,7 +310,7 @@ async def generate_case_reports(
 
 @router.get(
     "/{case_id}/reports",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_case_reports")
@@ -386,7 +388,7 @@ async def get_case_reports(
         raise
     except Exception as e:
         logger.error(
-            f"Failed to retrieve reports for case {case_id}: {exception_log_name(e)}",
+            f"Failed to retrieve reports for case {loggable_id(case_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to retrieve reports")
@@ -425,7 +427,7 @@ def _draft_to_runbook_report(case_id: str, draft: dict) -> dict:
 
 @router.get(
     "/{case_id}/reports/{report_id}/download",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_download_case_report")
@@ -492,7 +494,7 @@ async def download_case_report(
             extra={
                 "case_id": case_id,
                 "report_id": report_id,
-                "download_format": format,
+                "download_format": loggable_member(format, ("markdown",)),
             },
         )
 
@@ -506,7 +508,7 @@ async def download_case_report(
         raise
     except Exception as e:
         logger.error(
-            f"Failed to download report {report_id}: {exception_log_name(e)}",
+            f"Failed to download report {loggable_id(report_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to download report")
@@ -520,7 +522,7 @@ async def download_case_report(
         **conflict_response(
             CASE_TERMINAL,
             CASE_VERSION_CONFLICT,
-            *CASE_BEING_DELETED_CODES,
+            *CASE_MARKED_CODES,
             *KEYED_CODES,
         ),
     },

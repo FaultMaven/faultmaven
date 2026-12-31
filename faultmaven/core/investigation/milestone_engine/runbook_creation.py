@@ -489,6 +489,15 @@ class RunbookCreator:
                         extra={"case_id": request.case_id},
                     )
                     return
+                if case.archived_at:
+                    # Nothing to do, and no failure to warn of, which the
+                    # refused save would be.
+                    logger.info(
+                        f"Case {request.case_id} is archived: no runbook "
+                        "completion notification is written",
+                        extra={"case_id": request.case_id},
+                    )
+                    return
                 # No human wrote this, so it carries no author: the role says
                 # "system", and a sentinel string would reach clients as a
                 # non-resolvable principal id now that author_id persists

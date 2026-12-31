@@ -14,6 +14,7 @@ from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from faultmaven.api.exception_handlers import internal_server_error_handler
+from faultmaven.api.loggable_path import route_template
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.serialization import to_json_compatible
 
@@ -135,7 +136,7 @@ class PerformanceTrackingMiddleware(BaseHTTPMiddleware):
             await self._record_performance_metrics(
                 request_ids=self._request_ids(request, response),
                 method=method,
-                path=path,
+                path=route_template(request),
                 endpoint_category=endpoint_category,
                 duration_ms=duration_ms,
                 status_code=status_code,
@@ -261,7 +262,7 @@ class PerformanceTrackingMiddleware(BaseHTTPMiddleware):
         Args:
             request_ids: The request's ids (``_request_ids``)
             method: HTTP method
-            path: Request path
+            path: The matched route's template, or ``unmatched``
             endpoint_category: Categorized endpoint type
             duration_ms: Request duration in milliseconds
             status_code: HTTP status code

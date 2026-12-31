@@ -13,7 +13,7 @@ Schema is organized into four domains:
   per payer and actor per UTC day, and per engine turn.
 - **Case domain** — `cases` and its children: evidence, hypotheses, solutions,
   messages, files, actions, tags, entities, hypothesis-evidence junction,
-  reports.
+  reports, archives.
 - **Knowledge domain** — `knowledge_items` (RAG corpus), `conversion_jobs` /
   `conversion_drafts` (document-to-runbook).
 - **Config domain** — `config_overrides` (dashboard hot-reloaded settings).
@@ -1486,6 +1486,10 @@ class CaseModel(Base):
     # erased. Once it is set, triggers (revision 027) refuse every write to
     # the row and to the case's rows, and only the delete itself follows.
     deleting_since = Column(DateTime(timezone=True), nullable=True)
+    # When the case was archived, and when an operator last undid that (ADR-014).
+    # Nothing writes them yet (#3576), and no save of a case may.
+    archived_at = Column(DateTime(timezone=True), nullable=True)
+    archive_undone_at = Column(DateTime(timezone=True), nullable=True)
 
     title = Column(String(200), nullable=False)
     description = Column(Text, nullable=False, server_default="")
@@ -2807,6 +2811,35 @@ class TurnReceiptModel(Base):
         CheckConstraint("turn_number >= 0", name="turn_receipts_turn_nonnegative"),
         Index("ix_turn_receipts_case", "case_id"),
     )
+
+
+class CaseArchiveModel(Base):
+    """One finished archive of a case (ADR-014): its files are all in storage.
+
+    A case can have several, because each attempt writes under a new
+    ``archive_id``. The row goes with the case. Nothing writes one yet (#3576).
+    """
+
+    __tablename__ = "case_archives"
+
+    archive_id = Column(String(36), primary_key=True)
+    enterprise_id = Column(
+        String(36),
+        ForeignKey("enterprises.enterprise_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    case_id = Column(
+        String(36),
+        ForeignKey("cases.case_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    manifest_hash = Column(String(64), nullable=False)  # sha256 hex
+    # The wait before the case's live data is cleared counts from here.
+    written_at = Column(DateTime(timezone=True), nullable=False)
+    # When that data was cleared; NULL until then.
+    trimmed_at = Column(DateTime(timezone=True), nullable=True)
 
 
 # ============================================================
