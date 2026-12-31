@@ -250,7 +250,7 @@ carries none of them ([Knowledge Base Architecture](../knowledge-and-ai/knowledg
 | `search_file` | Keyword/regex search on raw evidence files | $0 | offered |
 | `deep_analysis` | LLM-interpreted analysis of evidence sections (1/turn limit) | ~$0.01 | withheld (new investigation) |
 | `web_search` | Search trusted technical domains (Google CSE or Tavily provider) | $0 | withheld (outside the case record and the KB) |
-| `kb_qa` | Unified KB Q&A — searches all accessible scopes (global + personal + team) | ~$0.01 | offered |
+| `kb_qa` | Runbook sections from all accessible scopes (global + personal + team), one vector search | $0 | offered |
 | `case_evidence_search` | Case-scoped forensic Q&A via semantic search on vectorized evidence | ~$0.01 | offered |
 | `vectorize_file` | Index one evidence file into the case vector store for `case_evidence_search`; registered only beside it. The engine also runs it directly for proactive and reactive vectorization | $0 (local embedding) | withheld (writes) |
 

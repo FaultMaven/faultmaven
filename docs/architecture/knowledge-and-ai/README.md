@@ -28,8 +28,8 @@ Each cross-cutting topic has one canonical document. Other documents reference i
 | Embedding model (BGE-M3) + dimensions reference | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
 | Two-stage hybrid search + four-signal reranker mechanics | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
 | Chunking parameters (KB structure-aware; evidence target-vs-current) | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
-| Staleness-aware synthesis (`format_chunk_metadata`, freshness signal) | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
-| Federated-search tool implementation (`answer_from_kb` path) | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
+| Staleness on a section's label (`section_label`) and the freshness signal | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
+| Federated-search tool implementation (`kb_qa`) | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
 | Runbook template (per-Cause structure, sub-fields, frontmatter) | [runbook-content-architecture.md](./runbook-content-architecture.md) |
 | Taxonomy (domain / service / symptom_class vocabulary) | [runbook-content-architecture.md](./runbook-content-architecture.md) |
 | Quality gates + validation rules + lifecycle states | [runbook-content-architecture.md](./runbook-content-architecture.md) |

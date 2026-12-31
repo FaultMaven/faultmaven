@@ -400,7 +400,7 @@ class ReasoningIntent(str, Enum):
 
     Before this existed, providers inferred the reasoning decision from the
     call's *shape* (tools present / ``response_format`` / plain chat). Shape is
-    a proxy for purpose, and a coarse one: KB synthesis and hypothesis
+    a proxy for purpose, and a coarse one: a case-evidence answer and hypothesis
     generation are both structured calls, but one is grounded extraction and
     the other is inference over candidate causes — the provider cannot tell
     them apart from shape alone.
