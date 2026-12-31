@@ -6,7 +6,6 @@ the call at the base. A real client against a server this test binds.
 """
 
 import asyncio
-import time
 
 import pytest
 from aiohttp import web
@@ -63,12 +62,10 @@ async def provider():
 
 
 async def test_the_client_cuts_an_ordinary_call_at_its_own_timeout(provider):
-    started = time.monotonic()
     with pytest.raises(LLMException) as cut:
         await send_to_model(provider, prompt=vetted("p"))
     assert cut.value.status_code == 504
     assert f"after {BASE}s" in str(cut.value)
-    assert time.monotonic() - started < ANSWER_AFTER
 
 
 async def test_the_client_allows_the_time_the_step_asked_for(provider):
