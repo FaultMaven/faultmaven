@@ -151,6 +151,26 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.9.0",
+        level="MINOR",
+        title=(
+            "`GET /cases/{case_id}` gains `archive`, and an archived case answers "
+            "409 `CASE_ARCHIVED` to writes and to reads of its content (#3576)."
+        ),
+        body=r"""No case is archived yet: `archive` is null, and every other answer is as before.
+
+An archived case is read-only and is in no list or search. `archive.archived_at` says
+since when. Its `description` is then a fixed text and its evidence, hypothesis and
+solution counts are 0. Unsharing and deleting keep working. Every other write, and
+every other read of what the case or its reports hold, answers 409 `CASE_ARCHIVED`;
+no retry succeeds. `CASE_DELETE_IN_PROGRESS` is answered first to a write when the
+case is being deleted too.
+
+MINOR: one added field and one added code, on 409s that clients already handle as a
+refusal. A client that does not read `archive` would show an archived case as one
+without evidence, so clients learn it before archiving is switched on.""",
+    ),
+    ContractChange(
         version="19.8.1",
         level="PATCH",
         title=(

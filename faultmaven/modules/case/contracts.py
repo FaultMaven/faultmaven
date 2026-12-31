@@ -196,6 +196,7 @@ class ICaseRepository(Protocol):
         created_after: Optional[datetime] = None,
         created_before: Optional[datetime] = None,
         driven_only: bool = False,
+        include_archived: bool = False,
     ) -> tuple[List["Case"], int]:
         """List cases with optional filters.
 
@@ -242,6 +243,10 @@ class ICaseRepository(Protocol):
         cases whose EFFECTIVE driver is ``user_id``
         (``COALESCE(driver_id, user_id)``), ANDed with the read scope, in the
         same WHERE clause as the count.
+
+        An archived case is left out, of the count too, unless
+        ``include_archived``: the operator's list passes it, and no public
+        parameter sets it. ``search`` always leaves one out.
         """
         ...
 

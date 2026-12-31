@@ -25,7 +25,6 @@ from typing import Dict, Iterable, List, Optional, Set
 from faultmaven.exceptions import (
     CASE_VERSION_CONFLICT,
     AuthorizationError,
-    CaseBeingDeletedError,
     ConflictError,
     NotFoundError,
     ValidationException,
@@ -201,7 +200,8 @@ class CaseDriverMixin:
             AuthorizationError: the caller reads it but is neither its creator
                 nor its effective driver.
             ConflictError: the version race was lost repeatedly
-                (``CASE_VERSION_CONFLICT``). A terminal case is NOT refused.
+                (``CASE_VERSION_CONFLICT``), or the case is being deleted or
+                archived. A terminal case is NOT refused.
             ValidationException: the target is not a candidate (422).
         """
         for _ in range(_REASSIGN_ATTEMPTS):
@@ -209,8 +209,7 @@ class CaseDriverMixin:
             # driver-only writes — text questions, report regeneration and
             # edits — and refusing would freeze them on the last driver.
             case = await self._case_for_driver_governance(case_id, actor_user_id)
-            if case.deleting_since:
-                raise CaseBeingDeletedError(case_id)
+            case.require_unmarked()
             candidates = {c.user_id for c in await self._driver_candidates(case)}
             if target_user_id not in candidates:
                 raise ValidationException(

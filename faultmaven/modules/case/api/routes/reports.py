@@ -23,8 +23,9 @@ from faultmaven.exceptions import (
 from faultmaven.infrastructure.knowledge.runbook_kb import RESULTS_UNREADABLE_CODE
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api_models import (
-    CASE_BEING_DELETED_CODES,
-    CASE_BEING_DELETED_POST_RESPONSE,
+    CASE_ARCHIVED_RESPONSE,
+    CASE_MARKED_CODES,
+    CASE_MARKED_POST_RESPONSE,
     KEYED_CODES,
     conflict_response,
 )
@@ -99,7 +100,7 @@ def _recommendation_unavailable_detail(unreadable: bool) -> str:
 
 @router.get(
     "/{case_id}/report-recommendations",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_report_recommendations")
@@ -248,7 +249,7 @@ async def get_report_recommendations(
     responses={
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
-        **CASE_BEING_DELETED_POST_RESPONSE,
+        **CASE_MARKED_POST_RESPONSE,
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -309,7 +310,7 @@ async def generate_case_reports(
 
 @router.get(
     "/{case_id}/reports",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_get_case_reports")
@@ -426,7 +427,7 @@ def _draft_to_runbook_report(case_id: str, draft: dict) -> dict:
 
 @router.get(
     "/{case_id}/reports/{report_id}/download",
-    responses=CASE_NOT_FOUND_RESPONSE,
+    responses={**CASE_NOT_FOUND_RESPONSE, **CASE_ARCHIVED_RESPONSE},
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_download_case_report")
@@ -521,7 +522,7 @@ async def download_case_report(
         **conflict_response(
             CASE_TERMINAL,
             CASE_VERSION_CONFLICT,
-            *CASE_BEING_DELETED_CODES,
+            *CASE_MARKED_CODES,
             *KEYED_CODES,
         ),
     },

@@ -190,7 +190,7 @@ def _permissive_case_service() -> SimpleNamespace:
     reached: list[str] = []
 
     async def get_case(case_id, user_id=None, *, driver_only=False, creator_only=False):
-        return SimpleNamespace(case_id=CASE_ID, user_id=CALLER)
+        return SimpleNamespace(case_id=CASE_ID, user_id=CALLER, archived_at=None)
 
     require_case = get_case  # the case routes' gate (#2806); admits too
 

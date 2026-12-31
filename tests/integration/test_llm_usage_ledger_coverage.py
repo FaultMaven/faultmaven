@@ -653,6 +653,7 @@ class TestOutsideATurn:
                     title=state["title"],
                     description="",
                     is_terminal=False,
+                    archived_at=None,
                     inquiry=None,
                 )
 

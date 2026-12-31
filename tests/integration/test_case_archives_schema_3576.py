@@ -109,15 +109,16 @@ async def test_no_save_of_a_case_writes_the_archive_columns(world):  # noqa: F81
         repository = repository_class(db)
         await repository.save(case)
         assert (await db.execute(stored)).one() == (None, None)
+        loaded = await repository.get(case.case_id)
         await db.commit()
-        # As SQL: ``update(_CASES)`` would stamp ``updated_at`` too.
+        # Marked after the load, so that this save is not refused. As SQL:
+        # ``update(_CASES)`` would stamp ``updated_at`` too.
         await world.run(
             "UPDATE cases SET archived_at = :at, archive_undone_at = :at "
             "WHERE case_id = :c",
             {"at": _WHEN, "c": case.case_id},
         )
 
-        loaded = await repository.get(case.case_id)
         loaded.title = "Renamed"
         await repository.save(loaded)
         await db.commit()

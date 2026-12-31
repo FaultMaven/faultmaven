@@ -259,10 +259,16 @@ class CaseRepository(ABC):
         (``offer_projection.project_offers``), each assigned to the case. So a
         write outside the engine (a REST edit or close) lapses what it moved,
         and the published eligibility always describes the record being
-        stored."""
+        stored.
+
+        It first refuses the save of a case that is being deleted or archived
+        (``Case.require_unmarked``), once for every repository. That is the full
+        save only: ``save_progress`` and the unversioned writes (metadata,
+        activity, reports) are refused by their callers."""
         from faultmaven.core.investigation.offer_projection import project_offers
         from faultmaven.core.investigation.offers import lapse_offers
 
+        case.require_unmarked()
         case.offer_record = lapse_offers(case)
         case.disposition_eligibility = project_offers(case).disposition_eligibility
 
@@ -414,6 +420,7 @@ class CaseRepository(ABC):
         created_after: Optional[datetime] = None,
         created_before: Optional[datetime] = None,
         driven_only: bool = False,
+        include_archived: bool = False,
     ) -> tuple[List[Case], int]:
         """
         List cases with optional filters.
@@ -448,6 +455,8 @@ class CaseRepository(ABC):
                 for why the upper end is half-open.
             driven_only: ``access=write`` (ADR-020 D8) — only the cases whose
                 effective driver is ``user_id``, ANDed with the read scope.
+            include_archived: Keep archived cases, which are otherwise left out
+                (the operator's list).
 
         Returns:
             Tuple of (cases, total_count)
@@ -1049,10 +1058,6 @@ class InMemoryCaseRepository(CaseRepository):
         for _msg in case.messages:
             self.normalise_message_row(_msg)
 
-        # P3 chokepoint, the same one the SQL-backed repositories call, so
-        # every test on the in-memory repo exercises it too.
-        self.prepare_for_save(case)
-
         existing = self._cases.get(case.case_id)
         receipt_key = (
             None
@@ -1083,6 +1088,9 @@ class InMemoryCaseRepository(CaseRepository):
                 # The SQL repositories' unique-key violation, refused before
                 # anything is stored, as theirs rolls the whole save back.
                 raise TurnReceiptExistsError(case.case_id, receipt.idempotency_key)
+            # P3 chokepoint, the same one the SQL-backed repositories call, so
+            # every test on the in-memory repo exercises it too.
+            self.prepare_for_save(case)
         except Exception:
             self.restore_save_stamps(case, stamps)
             raise
@@ -1090,8 +1098,10 @@ class InMemoryCaseRepository(CaseRepository):
         if existing is not None:
             # The stored driver is authoritative, as the SQL repositories'
             # UPDATE never writes ``driver_id`` (ADR-020): its one writer is
-            # ``reassign_driver`` / ``release_driver``.
+            # ``reassign_driver`` / ``release_driver``. Likewise the archive's
+            # mark, which no save writes.
             case.driver_id = existing.driver_id
+            case.archived_at = existing.archived_at
 
         case.mark_persisted()
         self._cases[case.case_id] = case
@@ -1218,10 +1228,15 @@ class InMemoryCaseRepository(CaseRepository):
         created_after: Optional[datetime] = None,
         created_before: Optional[datetime] = None,
         driven_only: bool = False,
+        include_archived: bool = False,
     ) -> tuple[List[Case], int]:
         """List cases with filters."""
         # Filter cases
-        filtered = [c for c in self._cases.values() if not c.deleting_since]
+        filtered = [
+            c
+            for c in self._cases.values()
+            if not c.deleting_since and (include_archived or not c.archived_at)
+        ]
 
         if user_id:
             # owned ∪ shared-to-my-teams (ADR-013 §D4). Empty shared set leaves
@@ -1452,7 +1467,7 @@ class InMemoryCaseRepository(CaseRepository):
         # Filter cases
         filtered = []
         for case in self._cases.values():
-            if case.deleting_since:
+            if case.deleting_since or case.archived_at:
                 continue
             # Search in title and description
             if (
