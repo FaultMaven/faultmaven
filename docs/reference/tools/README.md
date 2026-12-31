@@ -54,12 +54,12 @@ graph TB
 Tools for retrieving information from internal and external sources.
 
 - **[Knowledge Base (`kb_qa`)](./tool-catalog.md#knowledge-base-tool-kb_qa)** ✅ - Matching runbook sections from every scope the user can read
-- **[Web Search](./implemented/web-search-tool.md)** ✅ - External technical documentation (Google CSE + Tavily providers)
+- **[Web Search](./tool-catalog.md#web-search-tool)** ✅ - External technical documentation (Google CSE + Tavily providers)
 
 ### 2. Data Analysis Tools
 Tools for processing and analyzing uploaded data.
 
-- **[Data Classifier](./implemented/data-classifier-tool.md)** ✅ - Identify data types
+- **[Data Classifier](./tool-catalog.md#data-classifier-tool)** ✅ - Identify data types
 - **[Metrics Analyzer](./planned/metrics-analyzer-tool.md)** 🔲 - Time-series metrics analysis
 - **[Trace Analyzer](./planned/trace-analyzer-tool.md)** 🔲 - Distributed trace analysis
 
