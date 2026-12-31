@@ -792,6 +792,31 @@ def test_a_named_error_of_the_database_is_no_service_error():
         assert not issubclass(error, ServiceError)
 
 
+@pytest.mark.parametrize("store", ["Redis", "the database"])
+async def test_storage_down_too_is_logged_and_not_told_instead(here, caplog, store):
+    """The run ends by the store that ended it, and its objects are not forgotten."""
+    case, other = await here.case(101 * DAY), await here.case()
+
+    async def down():
+        here.backend.broken = {CONTENT, TEXT, MANIFEST}
+        if store == "Redis":
+            here.redis.down = True
+            return
+        here.steps["read"] = here.steps["lock"] = here.steps["answer"] = down
+        raise _refused("the database is gone")
+
+    here.steps["gate" if store == "Redis" else "mark"] = down
+    with caplog.at_level(logging.ERROR):
+        run = await here.run()
+    here.steps.clear()
+    assert (dict(run.ends), run.stopped, run.due, run.failed) == ({}, store, 1, True)
+    assert run.wrong == {case: "the run ended at this case"}
+    said = [r.getMessage() for r in caplog.records if r.name == case_archiving.__name__]
+    assert said == [f"Objects of an archive of case {case} may be left"]
+    assert await here.state(case) == (False, 0, ARCHIVED[2])
+    assert await here.state(other) == UNTOUCHED
+
+
 @pytest.mark.parametrize("step", ["read", "content", "lock", "mark", CONTENT])
 async def test_a_database_that_is_down_ends_the_run_at_that_case(here, step):
     """Before the commit nothing was committed, so the objects are removed first."""

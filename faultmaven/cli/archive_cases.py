@@ -5,8 +5,9 @@ database role: one run of ``faultmaven/infrastructure/tasks/archive_cases.py``.
 Without ``CASE_ARCHIVING_START_DATE``, or before it, it archives nothing and counts
 the cases whose 90 days have passed.
 
-One case is bounded only by the time limits of its database statements and storage
-calls. SIGTERM ends the run at once: its case is then as it was, or archived.
+One case is bounded only by the time limits of its database statements and of its
+calls to storage and Redis. SIGTERM ends the run at once: its case is then as it was,
+or archived.
 
 Exit codes
 ----------

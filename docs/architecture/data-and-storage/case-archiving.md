@@ -86,18 +86,22 @@ over. In each it takes the cases that are due, the one that ended first in front
 5. lets the gate go.
 
 So a case is marked only together with the row of an archive that was written under the same gate.
-Whoever takes the gate after the job asked for it in step 4 waits for the row, and then reads
-whether the case is marked. Stopped anywhere, the case is as it was, or it is archived.
+Whoever takes the gate after the job asked for it in step 4 cannot write to the case's row before
+that transaction has ended. A second job then finds the case marked. A write that had read the mark
+before lands after it, and is left to the trim, which compares the content before it removes
+anything. Stopped anywhere, the case is as it was, or it is archived.
 
-After an error before the commit of step 4, nothing can have been committed. The job removes the
-three objects of its archive by their keys, and does not wait for the case's row again. After an
-error of the commit itself, it first reads whether a row names the archive, under the case's lock,
-for which a commit under way has to finish. When that cannot be read, it removes nothing, and it
-does not let the gate go but stops renewing it. The gate then lapses by itself within 30 seconds,
-and keeps writes out until then. A commit that lands later than that can be followed by a write that
-the archive lacks. That is left to the trim, which compares the content before it removes anything.
-A run that is ended from outside lets the gate go at once. In steps 3 and 4 it can leave objects
-that no row names.
+After an error before the commit of step 4, nothing can have been committed. The job tries to remove
+the three objects of its archive by their keys, and does not wait for the case's row again. What
+could not be removed is logged with the case's id. The report says it too where that storage error
+is the one told. An error that ends the run, of Redis or of the database, is told instead of it.
+After an error of the commit itself, it first reads whether a row names the archive, under the
+case's lock, for which a commit under way has to finish. When that cannot be read, it removes
+nothing, and it does not let the gate go but stops renewing it. The gate then lapses by itself
+within 30 seconds, and keeps writes out until then. A commit that lands later than that can come
+after a write that the archive lacks, which is left to the trim too, or after a delete, which clears
+the case's stores before it writes to the row. A run that is ended from outside lets the gate go at
+once. In steps 3 and 4 it can leave objects that no row names.
 
 How a case ends:
 
@@ -111,13 +115,15 @@ How a case ends:
 
 Redis, or a database that does not answer, ends the run at once with exit 1. After an error before
 the commit, the job asks the database something that needs no case's row, to tell whether it still
-answers. The case at which a run ended is named with "the run ended at this case". An operator can
-archive a case whose upload is lost, by its id (`--case`, `--accept-missing-uploads`); its archive
-names the upload as missing.
+answers. The case at which a run ended is named with "the run ended at this case", except at the
+third storage error in a row, where it is named with that error. An operator can archive a case
+whose upload is lost, by its id (`--case`, `--accept-missing-uploads`); its archive names the upload
+as missing.
 
-A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case that
-was not archived does not count towards the 300. Nothing bounds the time of one case but the limits
-of its statements and storage calls.
+A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case
+that was not archived does not count towards the 300. Nothing bounds the time of one case but the
+limits of its statements and of its calls to storage and to Redis. One of those to Redis is made
+while the case's row is locked.
 
 It reports by counts and ids alone: enterprises, cases due, how they ended, those a limit left, by
 id each case that needs someone, and how long ago the oldest that waits was due. It also exits 1

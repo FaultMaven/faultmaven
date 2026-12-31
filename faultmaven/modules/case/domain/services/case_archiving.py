@@ -147,8 +147,8 @@ class CaseArchiver:
         before, and again in that transaction, once the case's row is locked and the
         gate is still held: the version has to be the same. ``record`` then writes the
         archive's row and what belongs to it. When this raises, no row names the
-        archive and it is removed. Only ``_OutcomeUnknown`` leaves that open, and
-        nothing is removed.
+        archive. What was written of it is removed, or the log says that it may be
+        left. Only ``_OutcomeUnknown`` leaves that open, and nothing is removed.
         """
         (enterprise_id, case_id), archive_id = case, str(uuid4())
         committing = False
@@ -164,7 +164,8 @@ class CaseArchiver:
                 accept_missing=accept_missing,
             )
             async with get_db_session() as session:
-                # In this order: whoever takes the gate later waits for the row.
+                # In this order: whoever takes the gate after it was asked for cannot
+                # write to the row before this transaction has ended.
                 await marking.lock_case(session, case_id)
                 held = await gate.held()
                 if not held or (await look(session)).version != before.version:
@@ -178,11 +179,12 @@ class CaseArchiver:
             try:
                 await remove_archive(self.storage, case_id, enterprise_id, archive_id)
             except CaseStorageError as not_removed:
+                logger.error("Objects of an archive of case %s may be left", case_id)
                 left = _ObjectsLeft(str(not_removed))
             if not committing:
                 await self._ask_the_database()
-            if left:
-                raise left from error
+            if left and not isinstance(error, CaseDeleteUnavailable):
+                raise left from error  # an error that ends the run is told first
             if isinstance(error, ArchiveContentError) and not await gate.held():
                 raise _Later() from error  # a delete can have taken the rows
             raise
