@@ -6,8 +6,8 @@ requires an authenticated caller.
 
 Extracted from the ``/debug/cases/{id}/causal-graph`` route so the payload shape
 is unit-testable without booting the app (the route stays a thin wrapper that
-adds I/O + a timestamp). The fm-sre-simulator's chain probe consumes this exact
-shape per turn to validate 2D-hypothesis chains.
+adds I/O + a timestamp). No client in our repos reads it today: it is kept for
+looking at a case's hypothesis chains by hand while diagnosing the engine.
 """
 
 from __future__ import annotations

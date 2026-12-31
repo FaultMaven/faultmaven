@@ -1182,8 +1182,10 @@ class TestTurnHistoryAndProgress:
 #   test_milestone_engine.py::test_explicit_status_transition_*
 # - Alignment of UI/agent/NL trigger paths:
 #   tests/unit/core/investigation/test_transition_alignment.py
-# - End-to-end LLM compliance for typed NL (Tier-2 prompt eval):
-#   fm-sre-simulator/prompt-evals/transition-intent/
+#
+# Not covered: whether a live model turns a typed "close it" or "it's resolved"
+# into a proposed_transition. The prompt eval that measured it was removed from
+# the simulator in November 2026, and nothing has replaced it.
 
 
 # ============================================================
