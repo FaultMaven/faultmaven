@@ -169,7 +169,7 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │        pass B: distribute the remainder by priority, each up to its cap
 │        → underused/absent-section budget flows down to the next priority
 │
-├─ 4. COMPACT each section to its allotment (select level cheaply, render once, §5.2):
+├─ 4. COMPACT each section to its allotment (§5.2):
 │        history:  verbatim → graduated → state-summary → oldest-first elision
 │        journal:  the narrative entries, within what the standing facts leave of the
 │                  cap: whole entries in keep order (decision/finding/ruled_out, then
@@ -275,18 +275,18 @@ budget redistributes automatically):
 
 ### 5.2 Compaction selects cheaply, renders once
 
-For each section, do **not** render every fidelity level and then measure (it
-multiplies per-turn cost). Instead: use a cheap analytic size estimate
-(char→token) to **choose** the highest fidelity level that fits the allotment,
-**render that level once**, and rely on the token-count of the assembled prompt
-(§4 step 5) for the authoritative check. The conversation is the exception as
-built: its few forms are all rendered in each build and chosen by their real
-token counts.
+The aim: do **not** render every fidelity level and then measure (it multiplies
+per-turn cost). Instead, use a cheap analytic size estimate (char→token) to
+**choose** the highest fidelity level that fits the allotment, **render that
+level once**, and rely on the token-count of the assembled prompt (§4 step 5) for
+the authoritative check. As built, the choice is made from the budget's own count
+(§8) of rendered text, and the conversation and this turn's uploads are rendered
+in each of their forms.
 
 Per-section policies:
 
 - **Conversation history** — the *older* turns beyond the reserved last exchange
-  (§4); levels chosen by estimate, highest-fidelity-that-fits: older turns
+  (§4); highest-fidelity-that-fits: older turns
   summarized → compact state-summary → state-summary with oldest turns elided.
   Turn count may survive only as a cheap pre-filter hint, never as the authority.
   In the graduated history's RECENT TURNS, older assistant replies keep their
@@ -565,8 +565,8 @@ section set.)
 
 The fallback's size must fit the budget of the call that falls back to it,
 because the overflow arms return it without measuring it against the model
-ceiling. The arms pass the budget they hold: the hard ceiling when the window is
-known, the operator's target otherwise. The runtime recovery holds none, so it
+ceiling. The arms pass the budget they hold: the hard ceiling when there is one,
+the resolved target otherwise. The runtime recovery holds none, so it
 uses `_FALLBACK_MAX_TOKENS`: `MIN_PROMPT_BUDGET`, the floor of any ceiling, less
 room for the degraded-mode notice it appends.
 
@@ -584,7 +584,8 @@ never understates. It covers the prompt the engine assembles: the response
 schema some providers need in the prompt is appended later, outside every prompt
 budget, the main prompt's too.
 
-When the window is unknown (local/uncurated), there is no hard limit to check;
+When the window is unknown (local/uncurated) and the caller sets no cap (§3),
+there is no hard limit to check;
 the section budgeter still bounds to the resolved budget, and the starvation
 trigger still applies.
 
@@ -673,15 +674,15 @@ independent budgets. Floors are new and small.
   Coherent, no overflow, not near-empty, and the fresh upload is never dropped.
 - **Large target (e.g. 64K on an advanced model).** Greedy pass B fills more
   evidence, and cuts the journal, the KB results and the conversation less. A
-  conversation the smaller target had cut to its compact form can come back as
-  its last three turns, their older replies shortened, and seven more as one line
-  each, when that fits its own cap (`PROMPT_CONVERSATION_HISTORY_MAX_TOKENS`). No
-  target shows more than that, and none brings it back after turn 15, when the
-  state summary replaces it (§13).
+  conversation the smaller target had cut to its compact form can come back in a
+  fuller one (§5.2), when that fits its own cap
+  (`PROMPT_CONVERSATION_HISTORY_MAX_TOKENS`). No target lifts the turn limits
+  (§13).
 - **Huge pasted chat message.** `user_message` cap + intake file-ification keep
   the reserve bounded (§6); the pasted data becomes compactable evidence.
 - **Unknown model.** Window unknown (a model the registry does not list and no
-  override names) → trust the target; no hard-limit check; section budgeter +
+  override names) → trust the target; no hard-limit check unless the caller sets a
+  cap (§3); section budgeter +
   starvation trigger still apply. A known chat model reached through the router
   is not unknown (§3).
 
@@ -778,7 +779,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
 | Budget number + model context-window registry | Implemented |
 | Resolved budget as allocator input (§3) | Implemented |
 | Top-down priority-greedy allocator with floors + caps (§4–§5) | Implemented — `context_builder.assembly._allocate_sections` |
-| Pressure-driven compaction (§5.2) | Implemented for fit. The conversation also has fixed limits by turn count and by characters that apply whatever room is left, against §2 principle 4 (#3643), among them the state summary after turn 15 (`STATE_SUMMARY_TURN_THRESHOLD`), at most three recent turns and seven more as one line each, and replies cut past 600 characters, the newest past 4,000 (`HISTORY_AGENT_TRUNCATE_THRESHOLD`, `LATEST_REPLY_MAX_CHARS`). Its token cap (§5.1) is part of the design |
+| Pressure-driven compaction (§5.2) | Implemented for fit. The conversation also has limits by turn count that apply whatever room is left, against §2 principle 4 (#3643): only the state summary after turn 15 (`STATE_SUMMARY_TURN_THRESHOLD`), and before that at most three recent turns and seven more as one line each |
 | Reserve bounding incl. current-turn floor (§6, INV-1/INV-2) | Implemented (continuity via compact-history floor; INV-1 via evidence floor + fallback slot) |
 | Overflow **and starvation** backstop (§7) | Implemented — `templates.assembly._assemble_allocated` |
 | `FALLBACK_*` templates: current-turn stub slot + compact journal slot (§7) | Implemented |
