@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import insert, text
+from sqlalchemy import insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -36,6 +36,9 @@ from faultmaven.infrastructure.persistence.user_repository import (
 )
 from faultmaven.modules.agent.jobs import storage_cleanup
 from faultmaven.modules.case.infrastructure.archiving.content_list import CASE_CONTENT
+from faultmaven.modules.case.infrastructure.archiving.emptied_row import (
+    emptied_case_row,
+)
 from tests.integration.security.conftest import database_of_its_own
 from tests.integration.test_archived_case_3576 import _in_sql
 from tests.integration.test_case_archives_schema_3576 import steps_down_and_up
@@ -64,13 +67,6 @@ on_postgresql = pytest.mark.parametrize(
 )
 on_sqlite = pytest.mark.parametrize("world", ["sqlite"], indirect=True)
 
-#: The case's row as the trim leaves it: what it kept is not named here.
-_EMPTY = """
-    UPDATE cases SET description = 'Archived.', inquiry = '{}', documentation = '{}',
-    progress = '{}', metadata = '{}', problem_verification = NULL,
-    working_conclusion = NULL, root_cause_conclusion = NULL, escalation_state = NULL,
-    disposition_eligibility = NULL, version = version + 1 WHERE case_id = :c
-"""
 _SET_TRIMMED = "UPDATE case_archives SET trimmed_at = :now WHERE case_id = :c"
 _MESSAGES = "SELECT count(*) FROM case_messages WHERE case_id = :c"
 
@@ -97,7 +93,11 @@ async def _trim(conn, case_id: str) -> None:
         )
     for name in sorted(_BY_CASE_ID - {"case_archives"}):
         await conn.execute(text(f"DELETE FROM {name} WHERE case_id = :c"), of_case)
-    await conn.execute(text(_EMPTY), of_case)
+    cases = _TABLES["cases"]
+    of_row = cases.c.case_id == case_id
+    row = (await conn.execute(select(cases).where(of_row))).mappings().one()
+    values = emptied_case_row(row) | {"version": cases.c.version + 1}
+    await conn.execute(update(cases).where(of_row).values(values))
     await conn.execute(text(_SET_TRIMMED), of_case | {"now": NOW})
 
 
