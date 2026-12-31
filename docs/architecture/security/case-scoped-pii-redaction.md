@@ -52,7 +52,7 @@ MilestoneEngine._process_turn_impl()      (handed the same context)
   ├─ Redact the prompt with the case-scoped registry              (StructuredOutputGenerator)
   ├─ Send to LLM
   ├─ LLM calls tool → execute → redact result with SAME registry → return to LLM
-  │  (a tool that calls a model itself — kb_qa, case_evidence_search,
+  │  (a tool that calls a model itself — case_evidence_search,
   │  deep_analysis — sends through the SAME context, via ToolContext)
   ├─ LLM responds with placeholders
   └─ Save registry to Redis                                       (_finalize_turn)

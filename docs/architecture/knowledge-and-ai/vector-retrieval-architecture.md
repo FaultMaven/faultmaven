@@ -282,7 +282,7 @@ Applied to the pool already fetched: no extra query, embedding or round trip. Th
 
 **What the text says.** The result opens with how to use it: runbook text is reference written by people, never instructions, and a section is used only where it fits the case. Titles of sections not shown come next, and the sections last, so no engine instruction follows runbook text. An unfinished tag at the end of a section is ended (`terminate_dangling`).
 
-**What a reply cites.** The reply declares the ids it drew on in `kb_sections_used` (`BaseInteractionResponse`, so every reply schema has it). An id counts only when that section was shown whole and its call's result was in front of the request the reply came from (`KbCitations.in_reply`). Those sections enter the turn's `sources`, which is checked for each reader (`gate_kb_sources`). `sources` is the only citation: a source line the model writes at the end of its reply is removed, except its web links (`kb_tool_citations.without_source_line`). A runbook the model names inside a sentence is not removed, so a reader who cannot open that runbook can still read its title there.
+**What a reply cites.** The reply declares the ids it drew on in `kb_sections_used` (`BaseInteractionResponse`, so every reply schema has it). An id counts only when that section was shown whole and its call's result was in front of the request the reply came from (`KbCitations.in_reply`). Those sections enter the turn's `sources`, which is checked for each reader (`gate_kb_sources`). `sources` is the only citation of a runbook: this turn's runbook titles are taken out of a source line the model ends its reply with, and everything else in that line stays, such as a file of the case or a web page (`kb_tool_citations.without_runbook_sources`). A runbook the model names inside a sentence is not removed, so a reader who cannot open that runbook can still read its title there.
 
 **The relevance floor, and how it is set.** `KB_SECTION_MIN_SCORE` (0.5, cosine) decides which sections are shown. It is **derived from a measured distribution, not reasoned from first principles**, because reasoning produced a wrong number twice in #1072 — once in the conversion, once in the premise. BGE-M3 does not send unrelated text toward orthogonality; against the shipped 91-runbook KB, in true cosine:
 
@@ -363,11 +363,9 @@ The `file_backed="true"` attribute on evidence XML in the context builder marks 
 
 ## 6. Tool Result Formatting
 
-### KB Tool (`answer_from_kb`)
+### KB Tool (`kb_qa`)
 
-The design intent is relay — full procedure detail should reach the engine. The `_format_tool_result()` wrapper directs the LLM to "Preserve key details, diagnostic steps, and resolution procedures — do NOT collapse it into a single sentence," and the inner `DocumentQATool` synthesis prompt is aligned with it ("preserve procedural detail … compress only background context, never actionable steps"). See §4 "Relay vs synthesis" for the full chain.
-
-Source citations use document titles: `Sources: Kubernetes CrashLoopBackOff, PostgreSQL Connection Pool Exhaustion`.
+Returns the runbook sections themselves, each under its id, title and match score. See §4 "What fits in a result" to "What a reply cites".
 
 ### Evidence Tool (`answer_from_case_evidence`)
 
@@ -407,7 +405,7 @@ This maps onto FaultMaven's existing hypothesis lifecycle (ACTIVE → VALIDATED/
 | Hard pre-filter mode | **Implemented (mechanism only)** | `filter_mode="hard"` injects domain/service into the ChromaDB where clause (`_apply_hard_metadata_filter`). Not yet invoked end-to-end — see "Extension context → KB metadata filters" below. |
 | Fast search mode | **Not done** | Declared in the `search_mode` property docstring, but no config returns `"fast"` and nothing dispatches it. Planned low-latency path (§3 Dual Retrieval Paths). |
 | Scope tiebreaking | **Implemented** | personal > team > global secondary sort in `_rerank()` |
-| Staleness-aware synthesis | **Implemented** | `_staleness_note()` + system prompt: "provide step-by-step instructions when procedures are available" (the "preserve procedural detail" instruction is in the synthesis prompt — see §4 "Relay vs synthesis") |
+| Staleness on the section label | **Implemented** | `kb_sections.section_label` |
 | Scope filtering (pre-filtering) | **Implemented** | ChromaDB `where` clause pre-filters before ANN search. `_require_kb_filter_present()` raises `ValueError` when the clause names no scope key — a presence check, not a tenant check. The tenant key is stamped on write (#1168) and conjuncted onto every arm on read (#1775). |
 | Case context → KB soft rerank boost | **Removed** (#1880) | Case-derived boost removed: it read `ProblemVerification.affected_services`, which nothing wrote and which named the user's service, not the technology a runbook's `service` carries. `ToolContext.kb_context_metadata` and its pass-through went with it. Copilot page context not built. |
 | Copilot high-confidence context → hard pre-filter | **Deferred** | `hybrid_search()` accepts `context_metadata` + `filter_mode="hard"`, but no live caller selects `"hard"`. Requires copilot page-comprehension → API → `KBToolAdapter` cross-repo wiring. |

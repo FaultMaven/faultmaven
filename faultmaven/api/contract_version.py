@@ -158,8 +158,9 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
             "sections the reply says it used, not every section the search found (#3650)."
         ),
         body=r"""A reply no longer ends with a `*Sources: ...*` line naming runbooks. `sources` is
-the only citation, and it is checked for each reader. A client that showed runbooks from
-that line reads `sources` instead. Replies stored before this keep their line.
+the only citation of a runbook, and it is checked for each reader. A client that showed
+runbooks from that line reads `sources` instead. Replies stored before this keep their
+line. Every section the reply used is listed: the cap of five, two per runbook, is gone.
 
 PATCH: no field, type or status changes.""",
     ),

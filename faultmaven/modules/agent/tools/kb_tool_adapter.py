@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from faultmaven.exceptions import RawModelContentRefused
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import KB_COLLECTION
@@ -95,15 +95,22 @@ class KBToolAdapter(AgentTool):
             "required": [],
         }
 
+    def validate_params(self, params: Dict[str, Any]) -> Optional[str]:
+        """A null parameter is one not given: both are optional, and a model
+        fills the one it does not use with null."""
+        given = {name: value for name, value in params.items() if value is not None}
+        return super().validate_params(given)
+
     async def execute_with_context(
         self,
         params: Dict[str, Any],
         context: ToolContext,
     ) -> ToolResult:
         citations = context.kb_citations
+        question = str(params.get("question") or "").strip()
         section_id = str(params.get("section") or "").strip().strip("[]")
-        if section_id:
-            chunk = citations.section(section_id)
+        chunk = citations.section(section_id)
+        if section_id and (chunk is not None or not question):
             if chunk is None:
                 return ToolResult(
                     success=False,
@@ -116,7 +123,6 @@ class KBToolAdapter(AgentTool):
             citations.show([section_id])
             return ToolResult(success=True, data=render_one(section_id, chunk))
 
-        question = str(params.get("question") or "").strip()
         if not question:
             return ToolResult(success=False, data=None, error="No question provided")
 

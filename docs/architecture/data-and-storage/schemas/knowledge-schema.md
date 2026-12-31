@@ -38,7 +38,7 @@ For the full policy, see [deployment-schema-strategy.md](https://github.com/Faul
 **Collection**: `faultmaven_kb`
 **Scope Fields**: `scope` (`global` | `personal`), `owner_id` — the **immutable floor** stored in chunk metadata at ingestion. Team visibility is **not** a metadata field: it lives in the relational `resource_shares` table (ADR-013 §D4) and is resolved to an id allowlist (`parent_document_id ∈ {…}`) at query time. A team-shared item is tagged `scope=personal` in metadata (never `team`, which would orphan the chunk on unshare, nor `global`, which would leak it).
 **Implementation**: `faultmaven/infrastructure/knowledge/knowledge_vector_store.py` (`KnowledgeVectorStore`)
-**Search Tool**: `faultmaven/modules/agent/tools/kb_qa.py` — the unified `answer_from_kb` tool serves all scopes
+**Search Tool**: `faultmaven/modules/agent/tools/kb_tool_adapter.py` — the unified `kb_qa` tool serves all scopes
 
 **Scope-invariant enforcement**: `KnowledgeVectorStore` rejects any query to `faultmaven_kb` that lacks a scope filter. Cross-tenant isolation is enforced by the `KnowledgeVectorStore` wrapper class in `faultmaven/infrastructure/knowledge/knowledge_vector_store.py` — not by the base `ChromaDBVectorStore` (which passes filters through verbatim). Application-layer callers must always provide a scope filter; the wrapper enforces this invariant at the infrastructure layer.
 

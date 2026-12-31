@@ -5,9 +5,9 @@ problems, so what it found is not what the reply used (#3650). The reply
 declares the ids it drew on (``kb_sections_used``); each that was in front of
 it (``KbCitations.in_reply``) becomes an entry of the shape the push and the
 question lookup report (``TURN_METADATA_KB_PROMPTED``), with ``trigger``
-``kb_qa``. ``sources`` is the only citation: it is checked for each reader,
-which a title written into the stored reply is not, so a source line the model
-writes is removed.
+``kb_qa``. ``sources`` is the only citation of a runbook: it is checked for
+each reader, which a title written into the stored reply is not, so runbooks
+are taken out of a source line the model writes.
 """
 
 from __future__ import annotations
@@ -20,8 +20,12 @@ from faultmaven.core.investigation.kb_question import (
     KB_QA_TRIGGER,
     KB_QUESTION_TRIGGER,
     excerpt_of,
+    section_heading,
     section_key,
     take_over_pushed,
+)
+from faultmaven.core.investigation.milestone_engine.response_synthesis import (
+    is_agent_response_synthesized,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,36 +83,97 @@ def add_kb_qa_entries(rendered: list, cited: Iterable[dict[str, Any]]) -> None:
         rendered[:] = take_over_pushed(rendered, added) + added
 
 
-#: A source line as replies used to end with (``*Sources: Title A, Title B*``),
-#: with or without its emphasis, alone on the last line.
-_SOURCE_LINE_RE = re.compile(
-    r"(?:\A|\n)[ \t]*[*_]{0,3}Sources:[^\n]*\s*\Z", re.IGNORECASE
+#: The start of a source line, or of the heading over a list of sources.
+_SOURCES_RE = re.compile(r"[\s>*_#-]*sources?[*_]*\s*:", re.IGNORECASE)
+_BULLET_RE = re.compile(r"\s*(?:[-*+•]|\d+[.)])\s")
+#: What may stand beside a title in an entry that names only runbooks.
+_BESIDE_TITLE_RE = re.compile(
+    r"\b(?:and|runbooks?|personal|team|global|kb\d+)\b", re.IGNORECASE
 )
-_WEB_LINK_RE = re.compile(r"\[[^\]\n]*\]\(https?://[^)\s]+\)|https?://[^\s,*)\]]+")
 
 
-def without_source_line(text: str) -> str:
-    """``text`` without a source line the model ended it with. Replies kept in
-    the conversation carry one each, so a model copies the habit. Web links in
-    the line stay: ``sources`` does not hold them. A reply that is nothing else
-    is left as it is."""
-    line = _SOURCE_LINE_RE.search(text)
-    if line is None:
+def _other_sources(entries: str, runbooks: re.Pattern[str]) -> Optional[list[str]]:
+    """The comma-separated ``entries`` that are not only a runbook's title, or
+    ``None`` when every one of them is kept."""
+    titles: list[str] = []
+
+    def hold(title: re.Match[str]) -> str:
+        titles.append(title.group())
+        return "\0"  # a title can hold a comma
+
+    parts = re.split(r"[,;]\s+", runbooks.sub(hold, entries.replace("\0", "")))
+    kept = []
+    for part in parts:
+        beside = _BESIDE_TITLE_RE.sub("", part.replace("\0", " "))
+        names_only_runbooks = "\0" in part and not re.search(r"[^\W_]", beside)
+        whole = re.sub("\0", lambda _: titles.pop(0), part)
+        if not names_only_runbooks:
+            kept.append(whole)
+    return None if len(kept) == len(parts) else kept
+
+
+def without_runbook_sources(text: str, titles: Iterable[str]) -> str:
+    """``text`` with the runbooks ``titles`` names taken out of the source line,
+    or list of sources, it ends with. Replies kept in the conversation carry
+    such lines, so a model copies the habit.
+
+    Everything else in the line stays: a file of the case, a web page, a
+    sentence. ``sources`` holds none of them. A reply that is nothing but the
+    line is left as it is."""
+    names = sorted({t for t in titles if t and t.strip()}, key=len, reverse=True)
+    if not names:
         return text
-    kept = text[: line.start()].rstrip()
-    links = _WEB_LINK_RE.findall(line.group())
-    if links:
-        return "\n\n".join(filter(None, [kept, f"*Sources: {', '.join(links)}*"]))
-    return kept or text
+    runbooks = re.compile("|".join(map(re.escape, names)), re.IGNORECASE)
+    lines = text.rstrip().split("\n")
+    line = _SOURCES_RE.match(lines[-1])
+    if line is not None:
+        others = _other_sources(lines[-1][line.end() :], runbooks)
+        if others is None:
+            return text
+        body = lines[:-1]
+        if others:
+            body.append("Sources: " + ", ".join(others).strip("*_ "))
+    else:
+        first = len(lines)
+        while first and (_BULLET_RE.match(lines[first - 1]) or not lines[first - 1]):
+            first -= 1
+        heading = _SOURCES_RE.match(lines[first - 1]) if first else None
+        if heading is None or lines[first - 1][heading.end() :].strip("*_ "):
+            return text
+        others = [
+            entry
+            for entry in lines[first:]
+            if entry and _other_sources(_BULLET_RE.sub("", entry, 1), runbooks) != []
+        ]
+        body = lines[:first] + others if others else lines[: first - 1]
+    return "\n".join(body).rstrip() or text
+
+
+def _runbook_titles(rendered: Optional[list], citations: Optional[Any]) -> set[str]:
+    """The runbooks this turn put in front of the model, as it can name them."""
+    titles = {str(e.get("title") or "") for e in rendered or [] if isinstance(e, dict)}
+    for chunk in citations.found() if citations is not None else ():
+        entry = kb_qa_entry(chunk)
+        if entry is None or not entry["title"]:
+            continue
+        titles.add(str(entry["title"]))
+        heading = section_heading(chunk.get("content"))
+        if heading:
+            titles.add(f"{entry['title']} / {heading}")
+    return titles
 
 
 def settle_reply_sources(
     response: Any, rendered: Optional[list], citations: Optional[Any]
 ) -> None:
-    """Cite in ``rendered`` the sections ``response`` declares, and take a
-    source line out of its text. ``citations`` is the turn's ``KbCitations``,
-    ``None`` on a turn without tools."""
-    response.agent_response = without_source_line(response.agent_response)
+    """Cite in ``rendered`` the sections ``response`` declares, and take the
+    runbooks out of a source line in its text. ``citations`` is the turn's
+    ``KbCitations``, ``None`` on a turn without tools."""
+    if is_agent_response_synthesized(response):
+        return  # the engine's own text, which draws on nothing
+    response.agent_response = without_runbook_sources(
+        response.agent_response, _runbook_titles(rendered, citations)
+    )
     declared = response.kb_sections_used or []
     seen = citations.in_reply if citations is not None else frozenset()
     used = [section_id for section_id in declared if section_id in seen]

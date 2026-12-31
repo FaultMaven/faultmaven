@@ -94,6 +94,10 @@ class KbCitations:
         """A section this turn's searches found, or ``None``."""
         return self._sections.get(section_id)
 
+    def found(self) -> list[dict[str, Any]]:
+        """Every section this turn's searches found, shown or not."""
+        return list(self._sections.values())
+
     def show(self, section_ids: list[str]) -> None:
         self._unattributed.update(section_ids)
 

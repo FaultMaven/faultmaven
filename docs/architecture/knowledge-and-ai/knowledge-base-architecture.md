@@ -272,7 +272,7 @@ controls.
 
 | Channel | Mechanism | Who decides | Governed by |
 | ------- | --------- | ----------- | ----------- |
-| **Pull** | The `kb_qa` tool (`kb_qa.py`) | The model elects it, per turn | Always available |
+| **Pull** | The `kb_qa` tool (`kb_tool_adapter.py`) | The model elects it, per turn | Always available |
 | **Push** | `KbPrefetcher.prefetch_kb_context` (`milestone_engine/kb_prefetch.py`) — a deterministic hybrid search fired at case transitions, whose top hits are written to `case.kb_context` and rendered into every subsequent prompt as `<knowledge_context>` | Nobody; it fires on the trigger | `KB_PREFETCH_ENABLED` (default `true`) |
 
 **`KB_PREFETCH_ENABLED=false` turns off the push only.** The tool stays registered and

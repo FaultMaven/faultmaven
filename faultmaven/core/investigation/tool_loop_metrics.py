@@ -31,21 +31,10 @@ twice: at most ``MAX_TOOL_ITERATIONS`` (4) iterations, and
 ``_bound_tool_loop_messages`` elides the oldest tool-exchange groups once the
 accumulation exceeds the per-call budget.
 
-**The kb_qa content: a bounded, decaying tail across turns.** "One turn" is
-true of the tool *message* and false of the *content*, on the one tool this
-issue is about. The kb_qa wrapper instructs the model to place the answer into
-``agent_response`` and "preserve key details, diagnostic steps, and resolution
-procedures — do NOT collapse it into a single sentence". That ``agent_response``
-IS persisted as a case message, and ``_build_graduated_history`` replays the
-last ``HISTORY_VERBATIM_TURNS`` (3) turns verbatim before collapsing older ones
-to one-line summaries — itself smart-truncating every agent response over
-``HISTORY_AGENT_TRUNCATE_THRESHOLD`` (600 chars) but the newest, which is cut
-only past ``LATEST_REPLY_MAX_CHARS`` (4,000).
-
-So KB content does recur across turns, through the assistant message rather
-than the tool message, over a bounded window that decays as history graduates.
-Neither "every subsequent turn" (wrong channel, too strong) nor "one turn"
-(right about tool messages, too weak about kb_qa).
+**What the model copies into its reply: a bounded tail across turns.**
+``agent_response`` IS persisted as a case message, and the history replays it,
+whole for ``HISTORY_VERBATIM_TURNS`` (3) turns and shortened after. That cost
+follows what the model wrote, not the size of the result.
 
 **A measurement gap this module cannot close.** The recurring half of that cost
 lives in ``agent_response`` length and its share of persisted history, which

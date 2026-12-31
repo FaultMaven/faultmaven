@@ -32,8 +32,7 @@ _AGE_NOTED_AFTER_DAYS = 90
 
 NO_SECTION_FOUND = (
     "The knowledge base was searched and returned nothing close enough to use. "
-    "This does not show whether it covers the topic. Go on without it, or "
-    "search again in other terms."
+    "This does not show whether it covers the topic."
 )
 
 _HOW_TO_USE = (

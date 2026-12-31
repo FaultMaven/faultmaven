@@ -127,6 +127,27 @@ class TestKBToolAdapter:
         assert "No search of this turn" in result.error
         store.hybrid_search.assert_not_awaited()
 
+    @pytest.mark.parametrize("section", [None, "", "none", "kb7"])
+    async def test_a_question_is_searched_whatever_fills_section(
+        self, context, section
+    ):
+        """Both parameters are optional, and a model fills the one it does not
+        use with null or a word."""
+        store = kb_store(_chunk("Kafka"))
+        adapter = _adapter(store)
+        params = {"question": "lag?", "section": section}
+        assert adapter.validate_params(params) is None
+        result = await adapter.execute_with_context(params, context)
+        assert result.success is True and "[kb1]" in result.data["sections"]
+
+    async def test_a_null_question_beside_an_id_reads_the_section(self, context):
+        adapter = _adapter(kb_store(_chunk("Kafka")))
+        await adapter.execute_with_context({"question": "lag?"}, context)
+        params = {"question": None, "section": "kb1"}
+        assert adapter.validate_params(params) is None
+        result = await adapter.execute_with_context(params, context)
+        assert result.success is True and "[kb1]" in result.data["sections"]
+
     async def test_ids_are_the_turns_and_a_section_keeps_its_own(self, context):
         kafka, redis = _chunk("Kafka"), _chunk("Redis")
         store = kb_store()

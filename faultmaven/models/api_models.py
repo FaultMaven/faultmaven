@@ -1652,7 +1652,7 @@ class TurnResponse(BaseModel):
         "knowledge base on this turn — present whatever KB_PREFETCH_ENABLED "
         "says. `kb_qa`: sections the model's own kb_qa calls found on this turn "
         "and its reply says it drew on, among those it was shown; "
-        "capped (five, two per runbook, best-scored first), never one without "
+        "best-scored first, never one without "
         "a document id, and never one the lookup also found, which stays "
         "`question`. Both searches' entries are always `new_this_turn`, and "
         "one that took over a pushed section carries `metadata.also_pushed`. "

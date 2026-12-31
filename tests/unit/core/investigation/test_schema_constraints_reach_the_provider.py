@@ -205,28 +205,28 @@ def test_the_parametrised_guard_is_watching_something():
     """Declare where the rule above CAN be violated, and fail if it is looking
     nowhere.
 
-    Every schema bounds ``kb_sections_used``; the four investigation schemas
-    also carry the [0, 1] likelihood bounds. Pinning the
+    Four of the six schemas carry value constraints; ``TerminalResponse``
+    carries none (it is a closing summary, all free text), and
+    ``InquiryResponse`` none since its one bounded field, ``knowledge_match``,
+    was removed as never read, so their parametrisations assert vacuously and
+    are expected to. Pinning the
     split here means a schema silently losing its ``Field(ge=/le=/max_length=)``
     bounds fails a test instead of quietly emptying the guard.
     """
     declaring = {
-        m.__name__: _count_keywords(m.model_json_schema()) for m in ENGINE_SCHEMAS
+        m.__name__: _count_keywords(m.model_json_schema())
+        for m in ENGINE_SCHEMAS
+        if _count_keywords(m.model_json_schema())
     }
-    assert all(
-        "pattern" in counts and "maxItems" in counts for counts in declaring.values()
-    ), f"a schema lost the bounds of kb_sections_used: {declaring}"
-    likelihood = {
-        name
-        for name, counts in declaring.items()
-        if "minimum" in counts and "maximum" in counts
-    }
-    assert likelihood == {
+    assert set(declaring) == {
         "InvestigationResponse_Diagnosis",
         "InvestigationResponse_Mitigation",
         "InvestigationResponse_Treatment",
         "InvestigationResponse_General",
-    }, f"which schemas carry the [0, 1] bounds has changed: {declaring}"
+    }, f"which schemas carry value constraints has changed: {sorted(declaring)}"
+    assert all(
+        "minimum" in counts and "maximum" in counts for counts in declaring.values()
+    ), f"a schema lost its [0, 1] likelihood bounds: {declaring}"
 
 
 def test_the_engine_schemas_actually_carry_the_constraint_this_bug_was_about():

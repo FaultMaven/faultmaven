@@ -555,7 +555,7 @@ On Docker Compose this runs from the host (in the checkout's venv, against the b
 **Ingestion & Query**:
 
 - `faultmaven/modules/knowledge/domain/services/knowledge_service.py` - Document indexing (`ingest_runbook`, `_index_document_in_vector_store`)
-- `faultmaven/modules/agent/tools/kb_qa.py` - Unified `answer_from_kb` tool (all scopes)
+- `faultmaven/modules/agent/tools/kb_tool_adapter.py` - Unified `kb_qa` tool (all scopes)
 - `faultmaven/modules/agent/tools/case_evidence_qa.py` - `answer_from_case_evidence` tool
 - `faultmaven/modules/preprocessing/` - Case evidence preprocessing
 
