@@ -68,7 +68,8 @@ the mark on, after the access is recorded: after the trim they would show an emp
 
 The mark is written only if the case's version is the one that was checked, and it raises that
 version, so a save that began before it fails, and a save of a case loaded with the mark is refused.
-The database does not refuse other late writes; the trim's check catches them.
+Until the trim, the database does not refuse other late writes; the trim's check catches them. From
+the trim on it does (*The trim*).
 
 ## The job
 
@@ -267,10 +268,12 @@ backup can be restored.
    archiving, and the next archive names it as missing. The check also gives the uploads that the
    manifest names as missing, and the job has to look at them before it removes anything: storage
    that was not there when the archive was written can look the same.
-2. **One transaction.** It locks the case's row and checks that the case is marked and not trimmed.
-   It builds the content again from the live rows, with the tables, columns and left-out paths that
-   the manifest lists, and compares its hash. If they are equal, it deletes the case's child rows,
-   empties the case's own row, raises its version and records the trim. All of it commits, or none.
+2. **One transaction,** at `READ COMMITTED` and without a savepoint. The first statement that touches
+   the case locks its row `FOR UPDATE`; then it locks the case's other rows. Only after that does it
+   read or delete anything of the case. It checks that the case is marked and not trimmed. It builds the
+   content again from the live rows, with the tables, columns and left-out paths that the manifest
+   lists, and compares its hash. If they are equal, it deletes the case's child rows, empties the
+   case's own row, raises its version and last records the trim. All of it commits, or none.
 3. **Clear the stores.** After the commit, the job clears the stores that a case's delete clears,
    except the uploads, the archive and the runbook drafts. Every run does this again for each case
    trimmed in the last 60 days, which repairs a run that stopped here.
@@ -283,8 +286,10 @@ that does not exist does, and so do a listed column that the snapshot does not s
 that rewrites content.
 
 **What stays:** the case's row; the case's shares, so that links still lead to the record; the
-uploads and the archive. The orphan clean-up never removes an object under the prefix of a marked
-case. The row holds what `GET /cases/{id}` shows of an archived case:
+uploads and the archive. The orphan clean-up passes over every upload of a marked case. It asks the
+database which cases are marked before it deletes anything, and deletes nothing if it cannot ask.
+
+The row holds what `GET /cases/{id}` shows of an archived case:
 
 - **Kept:** the title, state and source, how and when the case ended, its other times, creator,
   driver, enterprise and organization, the number of turns without progress, the marks and the time
@@ -297,6 +302,14 @@ case. The row holds what `GET /cases/{id}` shows of an archived case:
 One function (`archiving/emptied_row.py`) decides this for every column; nothing calls it yet. Tests
 fail for a new column, and for a new string field of the record, until it is classed. The operator's
 list and the usage figures read the row too, so they then count the case's turns without its asides.
+
+**What the database refuses for a trimmed case.** Triggers refuse a new row in every table whose
+rows name the case and go with it, a new archive row included, and an update of the case's own row
+that names a column the archive holds or either of its two archiving times. So a write that waited
+for the trim, or came from an older server, adds nothing to an emptied case, and a trimmed case
+cannot be un-archived.
+The caller is answered as for any archived case, 409 `CASE_ARCHIVED`. Everything else stays possible:
+a driver's release, a reassignment, an account's deletion, unsharing, and the case's delete.
 
 **After the trim the archive is the only copy.** A trimmed case never gets a new one, because its
 rows no longer hold the case. If its archive is missing or does not match, an alert fires and

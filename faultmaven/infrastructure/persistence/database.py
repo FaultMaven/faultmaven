@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 
 from faultmaven.exceptions import (
+    CaseArchivedError,
     CaseBeingDeletedError,
     CommitOutcomeUnknown,
     DatabaseTimeout,
@@ -352,6 +353,14 @@ def get_session_factory(
 # ============================================================
 
 
+#: What a caller is told when a trigger refused a write to a case, by the name
+#: it refused under: a trimmed case is an archived one (#3576).
+_CASE_REFUSALS = {
+    "case_being_deleted": CaseBeingDeletedError,
+    "case_trimmed": CaseArchivedError,
+}
+
+
 @asynccontextmanager
 async def get_db_session(
     database_url: Optional[str] = None,
@@ -367,7 +376,8 @@ async def get_db_session(
     - A connect failure before the transaction began raised as
       ``DatabaseUnavailable`` (#2670)
     - A write the database refused because its case is being deleted raised as
-      ``CaseBeingDeletedError``
+      ``CaseBeingDeletedError``, or because it is trimmed as
+      ``CaseArchivedError``
     - Session cleanup
 
     Args:
@@ -407,8 +417,9 @@ async def get_db_session(
         await session.commit()
     except Exception as failure:
         await session.rollback()
-        if any(refused_as(c, "case_being_deleted") for c in walk_cause_chain(failure)):
-            raise CaseBeingDeletedError() from failure
+        for name, refusal in _CASE_REFUSALS.items():
+            if any(refused_as(c, name) for c in walk_cause_chain(failure)):
+                raise refusal() from failure
         # A timeout out of a session is the database's (#2280): a session body
         # awaits nothing else, but for the record of a case delete, whose own
         # timeout arrives as DeletionRecordsError. Named here, at the one door

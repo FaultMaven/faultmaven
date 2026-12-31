@@ -337,6 +337,16 @@ PostgreSQL 18 with OpenSSL in FIPS mode (#2463); both gate the merge.
     its own silently, and rebuilding `cases`, `knowledge_items`, `causal_nodes`,
     `evidence_needs` or `hypotheses` fails at the rename, because other tables'
     triggers read them.
+- **A trimmed case refuses them too.** Revision 031 (`031_trimmed_case`) puts
+  triggers named `trimmed_<table>_insert` on the tables whose `case_id` goes with
+  the case, and `trimmed_cases_update` on `cases` (#3576). The rules above hold
+  for them: a revision that writes such rows or columns leaves trimmed cases out
+  or disables the triggers within itself, one that adds a table of case rows or a
+  column of `cases` that an archive holds gives it the trigger
+  (`tests/integration/test_trimmed_case_3576.py` fails until it does), and a
+  SQLite rebuild of `case_archives` fails at the rename. PostgreSQL does not
+  change the type of a column that a trigger names: drop its triggers first and
+  create them again.
 - **A new column must not reach a query that is already running.** A migration
   is applied beside servers that still serve, and their pooled connections keep
   statements prepared. When a table gains a column, PostgreSQL refuses a prepared
