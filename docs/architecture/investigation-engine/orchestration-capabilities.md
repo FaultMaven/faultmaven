@@ -195,10 +195,10 @@ order, each successful result of a finding tool (`search_file`,
 and what a `reclassify_evidence` call did, or that it failed, because it can
 change the turn's case (#3625). Each is formatted as the loop formats it but without the loop's advisories or the
 tool's advisory fields (`list_top_entities`' `note`, `search_file`'s
-`truncation_note`), then redacted, then cut to
+`truncation_note`, `kb_qa`'s `more`), then redacted, then cut to
 its per-result cap, so no cut splits a secret. Not carried: an empty
-case-evidence search, which is no finding; a `kb_qa` answer, whose runbook
-citations a fallback reply cannot confirm; `vectorize_file`'s text, which
+case-evidence search, which is no finding; a `kb_qa` result, whose
+sections a fallback reply cannot confirm it read; `vectorize_file`'s text, which
 directs the next tool call; and a search that failed. (An answer after
 gathering, §5.5, carries `kb_qa`, and says which searches failed or had nothing
 to search.) A reclassification is listed first, so the cut reaches it last. If
@@ -285,7 +285,7 @@ Tools are registered conditionally — only available tools appear in the LLM's 
 
 The `Evidence.original_filename` field (set during `_preprocess_attachment()`) provides the display filename in search results instead of the opaque evidence ID.
 
-**Tool result formatting**: `search_file` results append citation guidance ("In filename, line 42: ..."). `kb_qa` results are wrapped with relay instruction and source citation guidance.
+**Tool result formatting**: `search_file` results append citation guidance ("In filename, line 42: ..."). `kb_qa` results are runbook sections, each with an id, led by how to use them (`kb_sections.py`).
 
 **Stage-aware context**: `_build_tool_context()` injects the current investigation stage and the in-memory `case` object into `ToolContext`, enabling stage-appropriate query enrichment and in-memory evidence access.
 
@@ -299,7 +299,7 @@ Evidence is user-submitted case data (logs, metrics, configs) — only user-subm
 - KB synthesis costs ~$0.01 per call (vector search + LLM synthesis, max_tokens=2000)
 - `tool_choice="auto"` for non-DA turns adds zero overhead when LLM doesn't need tools
 - Falls back gracefully to single-shot on loop exhaustion or provider incompatibility
-- `kb_qa` results are formatted with relay instructions and source citation guidance; the sections the answer cited also enter the turn's `sources` (`trigger` `kb_qa`) when the reply came from the tool loop that ran it (`kb_tool_citations.py`, `knowledge-base-architecture.md` §"Searches run for the turn itself")
+- `kb_qa` returns runbook sections; those the reply declares it used (`kb_sections_used`) and was shown enter the turn's `sources` (`trigger` `kb_qa`) (`kb_tool_citations.py`, `knowledge-base-architecture.md` §"Searches run for the turn itself")
 
 See [Data Preprocessing Design §5.0](../data-processing/data-preprocessing-design-specification.md) for the scenario-driven processing model that determines when DA mode is selected.
 
@@ -353,7 +353,7 @@ Open: whether a deeper push changes single-shot replies. The push takes at most 
 
 1. The provider declares it: `tools_disable_reasoning(model)`, False by default, True on `OpenAIProvider` for the families it pins. The engine asks the loop's receiver once per turn and names no model. Everywhere else the loop answers as before, with the same requests.
 2. The loop runs as in §5.4, with the schema tool replaced by `finish_gathering`, which takes no arguments. It ends when the model calls it, replies in text, or reaches the point where the loop would force the answer. No reply is read as an answer.
-3. The answer is the single-shot structured call, on the loop's model, with the prompt the non-tool fallback uses: built for no tools, every paste without an evidence row in full, and the tools' results in `<tool_results>` (§5.3). Beyond the fallback's set it carries `kb_qa` answers, whose runbooks are cited when the answer's prompt held them, and one line for each search that failed or had nothing to search, because the answer cannot search again. The results keep the loop's own allowance (`PROMPT_TOOL_OBSERVATION_MAX_TOKENS`) beside the prompt's target, and the prompt's size and the request's shape are those of the loop's receiver, not the chat provider's.
+3. The answer is the single-shot structured call, on the loop's model, with the prompt the non-tool fallback uses: built for no tools, every paste without an evidence row in full, and the tools' results in `<tool_results>` (§5.3). Beyond the fallback's set it carries `kb_qa` results, whose sections can be cited when the answer's prompt held them, and one line for each search that failed or had nothing to search, because the answer cannot search again. The results keep the loop's own allowance (`PROMPT_TOOL_OBSERVATION_MAX_TOKENS`) beside the prompt's target, and the prompt's size and the request's shape are those of the loop's receiver, not the chat provider's.
 4. It declares no reasoning intent, so it runs at the structured default (`"low"`). The single-shot route above keeps `INFERENCE`: its measurements are its own.
 5. `ANSWER_RESERVE_SECONDS` of the turn is held back from gathering (at most half of what is left), so a slow search cannot spend the answer's time. An attempt cut short by that hold is not a failure on the router's circuit breaker, which would refuse the answer; a cut at the provider's own timeout or at the turn's end still is. If gathering fails, the answer is asked from what was gathered. If the answer fails, `with_retry` asks again while the turn affords it, and then the turn fails with a 503 and commits nothing ([error handling §2.3](./error-handling-and-recovery.md)).
 

@@ -217,7 +217,7 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
   a separate, **metered** net. After each non-final call it compares the turn's
   `spend_weighted_tokens` — real provider tokens of every metered call in the
   turn: messages, tools payload, output, truncation retries, fallback attempts,
-  and LLM calls made by tools (`deep_analysis`, `kb_qa` synthesis) or earlier in
+  and LLM calls made by tools (`deep_analysis`, `case_evidence_search` synthesis) or earlier in
   the turn — and once over, every remaining iteration is schema-only. It can
   change the loop only when crossed within the first `MAX_TOOL_ITERATIONS - 1`
   calls (after that, the next iteration is final anyway), i.e. when those three

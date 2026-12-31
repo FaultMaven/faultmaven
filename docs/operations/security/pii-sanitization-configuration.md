@@ -17,7 +17,7 @@ When `SANITIZE_PII=true`:
 
 - All prompts are redacted before LLM calls
 - Tool results (search_file, deep_analysis) are redacted before returning to the LLM
-- Every other model call made on a turn's behalf (kb_qa and case_evidence_search synthesis, deep_analysis, the intent classifier, the out-of-band triage and answer, the case title) sends through the same case context; the case title is never reversed
+- Every other model call made on a turn's behalf (case_evidence_search synthesis, deep_analysis, the intent classifier, the out-of-band triage and answer, the case title) sends through the same case context; the case title is never reversed
 - User-facing responses have placeholders reversed back to original values
 - The same PII value gets the same placeholder across all files in a case
 

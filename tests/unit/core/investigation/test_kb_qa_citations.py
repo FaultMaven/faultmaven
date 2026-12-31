@@ -27,7 +27,6 @@ from faultmaven.core.investigation.kb_question import (
     take_over_pushed,
 )
 from faultmaven.core.investigation.kb_tool_citations import (
-    KB_QA_MAX_ENTRIES,
     add_kb_qa_entries,
     kb_qa_entry,
     settle_reply_sources,
@@ -578,32 +577,17 @@ class TestTheOverflowRetry:
 # ---------------------------------------------------------------------------
 
 
-class TestTheCap:
-    def test_the_best_sections_are_kept_within_the_caps(self):
-        cited = (
-            [
-                dict(_entry("rb_a", KB_QA_TRIGGER, f"a{i}"), score=0.9 - i / 100)
-                for i in range(4)
-            ]
-            + [
-                dict(_entry("rb_b", KB_QA_TRIGGER, f"b{i}"), score=0.7 - i / 100)
-                for i in range(3)
-            ]
-            + [
-                dict(_entry("rb_c", KB_QA_TRIGGER, f"c{i}"), score=0.5 - i / 100)
-                for i in range(3)
-            ]
-        )
-        rendered: list = []
-        add_kb_qa_entries(rendered, list(reversed(cited)))  # worst first
-        assert [(e["parent_document_id"], e["summary"]) for e in rendered] == [
-            ("rb_a", "a0"),
-            ("rb_a", "a1"),
-            ("rb_b", "b0"),
-            ("rb_b", "b1"),
-            ("rb_c", "c0"),
+class TestEverySectionUsedIsCited:
+    def test_all_of_them_best_scored_first(self):
+        """The reply said it used them, so none is held back, however many come
+        from one runbook."""
+        found = [
+            {**_entry("rb_a", KB_QA_TRIGGER, f"a{i}"), "score": 0.6 + i / 100}
+            for i in range(7)
         ]
-        assert len(rendered) == KB_QA_MAX_ENTRIES
+        rendered: list = []
+        add_kb_qa_entries(rendered, found)
+        assert [e["summary"] for e in rendered] == [f"a{i}" for i in range(6, -1, -1)]
 
 
 class TestATakeoverIsRecorded:

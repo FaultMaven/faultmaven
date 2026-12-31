@@ -293,7 +293,7 @@ the iteration, and its no-tools fallback, a redraw from the same receiver (no
 fit, #3238; an answer in the schema tool's arguments that does not parse hands
 over its iteration's first send's duration the same way, #3609); what happens if the
 retry is also cut is per-consumer — read paths
-(KB/evidence QA, tier-2) annotate and return the partial, write paths (runbook
+(evidence QA, tier-2) annotate and return the partial, write paths (runbook
 conversion) refuse to persist. The one exception is a call carrying an output
 floor (below): there a starved first attempt arrives as an exception rather
 than a response, the helper spends its one retry on it exactly as it would on
@@ -419,7 +419,7 @@ and the caller got an opaque 504 instead of the honest 503 + `Retry-After`
 `ProviderRegistry.route_request` then **clamps each attempt's own deadline**
 (its provider's `T`) to what is left (less both reserves), rebound as the
 call's deadline so a 429 wait spends the attempt's share — which bounds intent
-classification and KB/document synthesis too, not just the ladder. The
+classification and evidence-answer synthesis too, not just the ladder. The
 attempt's timeout (`LLMAttemptTimeout`, naming the provider and its `t`) is
 raised inside the walk: recorded on that provider's health only when its own
 `T` was the binding bound, never on a cut the turn clamped; the walk moves on,
@@ -485,7 +485,7 @@ them**, four `EXTRACTION` and one `INFERENCE`:
 | Call site | Declares |
 |-----------|----------|
 | `core/investigation/intent_resolver.py` (intent classifier) | `reasoning_intent=EXTRACTION`, `min_output_tokens=CLASSIFIER_MIN_OUTPUT_TOKENS` |
-| `modules/agent/tools/document_qa_tool.py` (KB/doc answer synthesis) | `reasoning_intent=EXTRACTION` |
+| `modules/agent/tools/document_qa_tool.py` (case-evidence answer synthesis) | `reasoning_intent=EXTRACTION` |
 | `modules/agent/domain/services/out_of_band.py` (out-of-band triage, #1329) | `reasoning_intent=EXTRACTION`, `min_output_tokens=TRIAGE_MIN_OUTPUT_TOKENS` |
 | `modules/agent/domain/services/out_of_band.py` (out-of-band answer, #1329) | `reasoning_intent=EXTRACTION` |
 | `core/investigation/milestone_engine/turn_generation.py` (tool-less single-shot diagnostic turn, fm#1116) | `reasoning_intent=INFERENCE`, `min_output_tokens=TOOLLESS_INFERENCE_OUTPUT_FLOOR` |

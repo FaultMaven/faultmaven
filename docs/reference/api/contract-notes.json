@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.10.0",
+  "contractVersion": "19.10.1",
   "entries": [
+    {
+      "body": "A reply no longer ends with a `*Sources: ...*` line naming runbooks. `sources` is\nthe only citation, and it is checked for each reader. A client that showed runbooks from\nthat line reads `sources` instead. Replies stored before this keep their line.\n\nPATCH: no field, type or status changes.",
+      "level": "PATCH",
+      "title": "A turn's `sources` with `metadata.trigger` `kb_qa` are now the runbook sections the reply says it used, not every section the search found (#3650).",
+      "version": "19.10.1"
+    },
     {
       "body": "No server archives cases yet: both are null.\n\n`archives_at` is the earliest time a finished case can be archived. It is set from 14\ndays before that time, and a new turn moves it. It can be in the past: the case is then\ndue, and a daily job archives it at its next run. Show the date while it is ahead, and\nafter it say that the case is due to be archived.\n\n`case_archiving_start_date` is the day before which no case is archived.\n\nMINOR: two added fields.",
       "level": "MINOR",

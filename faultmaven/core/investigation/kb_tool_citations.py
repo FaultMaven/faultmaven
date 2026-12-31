@@ -26,12 +26,6 @@ from faultmaven.core.investigation.kb_question import (
 
 logger = logging.getLogger(__name__)
 
-#: At most this many sections are cited from a turn's kb_qa calls, and this
-#: many per runbook: the question lookup's caps, so a turn that calls kb_qa
-#: several times on one topic does not flood the list with one runbook.
-KB_QA_MAX_ENTRIES = 5
-KB_QA_MAX_PER_RUNBOOK = 2
-
 
 def kb_qa_entry(chunk: Any) -> Optional[dict[str, Any]]:
     """One used section as a reported entry (the push's and lookup's shape), or
@@ -59,8 +53,7 @@ def _key(entry: dict[str, Any]) -> tuple[str, str]:
 
 def add_kb_qa_entries(rendered: list, cited: Iterable[dict[str, Any]]) -> None:
     """Add ``cited`` to the turn's report ``rendered``, each section once, the
-    best-scored first, within ``KB_QA_MAX_ENTRIES`` and
-    ``KB_QA_MAX_PER_RUNBOOK``.
+    best-scored first.
 
     A section the question lookup also carries stays the lookup's: it answers
     what the user asked. A section the push carried becomes ``kb_qa``'s: the
@@ -76,20 +69,12 @@ def add_kb_qa_entries(rendered: list, cited: Iterable[dict[str, Any]]) -> None:
     }
     added: list[dict[str, Any]] = []
     seen = set(lookup)
-    per_runbook: dict[str, int] = {}
-    best_first = sorted(cited, key=lambda e: -(e.get("score") or 0.0))
-    for entry in best_first:
+    for entry in sorted(cited, key=lambda e: -(e.get("score") or 0.0)):
         key = _key(entry)
-        runbook = entry.get("parent_document_id")
-        if not runbook or key in seen:
-            continue
-        if per_runbook.get(runbook, 0) >= KB_QA_MAX_PER_RUNBOOK:
+        if not entry.get("parent_document_id") or key in seen:
             continue
         seen.add(key)
-        per_runbook[runbook] = per_runbook.get(runbook, 0) + 1
         added.append(entry)
-        if len(added) == KB_QA_MAX_ENTRIES:
-            break
     if added:
         rendered[:] = take_over_pushed(rendered, added) + added
 
