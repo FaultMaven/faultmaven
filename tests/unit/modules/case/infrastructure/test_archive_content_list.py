@@ -102,8 +102,8 @@ def test_every_column_of_a_content_table_is_classified():
         accounts = {
             c.name
             for c in table.columns
-            for key in c.foreign_keys
-            if key.column.table.name == "users"
+            if c.name.endswith("_by")
+            or any(key.column.table.name == "users" for key in c.foreign_keys)
         }
         assert all(entry["left_out"].get(c) == "account" for c in accounts), name
 
