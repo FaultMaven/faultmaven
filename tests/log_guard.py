@@ -1,4 +1,5 @@
-"""No log line written while a test runs holds a value the test sent in (#3635).
+"""No log line written while a test runs holds a value the test sent in (#3635,
+#3626).
 
 Rule 1 of "What a log line may hold" (principles §7): a value from outside our
 code is on a line only as what our code resolved it to. Each earlier check drove
@@ -10,19 +11,24 @@ Installed once, at conftest import, like ``tests/network_guard.py``:
   the client sent: query names and values, header values, path segments that are
   no route's own text, and each name and leaf value of a JSON or form body, a
   file part's name and media type included;
+* every reply of a model (``LLMResponse``, whichever provider or double built it)
+  records, when its text or its tool calls are read, that text, each call's id,
+  name and arguments, and each name and leaf value of the JSON they hold;
 * every record a logger emits (``Logger.callHandlers``) is rendered by the
   formatter the root handler uses, and a rendered line holding one of those
   values is reported. The test it belongs to fails.
 
 What a line may hold of them is exempt: a value under :data:`SHORTEST`
 characters, an id of a shape we mint, a number, a date or an address, a member of
-a set our code declares (:func:`_is_member`), and a word of our own source
-(:func:`_is_our_word`).
+a set our code declares (:func:`_is_member`), a word of our own source
+(:func:`_is_our_word`), and the name of a class the logging code holds
+(:func:`_names_a_class`).
 
 Not covered: a sent word our source also holds; a line no test drives, or one
 below the level the test runs at; a value a line holds in part or transformed; a
 record emitted before the value was read or after the test ended; and what a test
-hands to our code without an app.
+hands to our code without an app or a reply: a response already parsed, a bare
+string in place of a reply.
 """
 
 import ast
@@ -204,8 +210,8 @@ def _formatter() -> logging.Formatter:
     return build_log_formatter("json", False, io.StringIO())
 
 
-def caller() -> str:
-    """The product line that logged, past the logging helpers of its own."""
+def _logger_frame() -> Any:
+    """The product's frame that logged, past the logging helpers of its own."""
     frame = sys._getframe(1)
     while frame:
         name = frame.f_code.co_filename
@@ -213,9 +219,24 @@ def caller() -> str:
             part in name
             for part in ("site-packages", "/infrastructure/logging/", "/tests/")
         ):
-            return f"{os.path.relpath(name)}:{frame.f_lineno}"
+            return frame
         frame = frame.f_back
-    return ""
+    return None
+
+
+def caller() -> str:
+    """The product line that logged, by file and number."""
+    frame = _logger_frame()
+    if frame is None:
+        return ""
+    return f"{os.path.relpath(frame.f_code.co_filename)}:{frame.f_lineno}"
+
+
+def _names_a_class(value: str) -> bool:
+    """Whether the code that logged holds a class of this name: a reply calls the
+    schema it answers in by its name, and a line may say which schema that was."""
+    held = _logger_frame().f_locals.values()
+    return any(isinstance(each, type) and each.__name__ == value for each in held)
 
 
 #: A frame of a rendered traceback: its place and the source lines under it.
@@ -269,10 +290,45 @@ def _check(record: logging.LogRecord) -> None:
         if value in line or json.dumps(value)[1:-1] in line:
             if not _holds(line, record, value):
                 continue
-            if _is_member(value) or _is_our_word(value):
+            if _is_member(value) or _is_our_word(value) or _names_a_class(value):
                 continue
             found = f"{where} logged the value sent as {value[:80]!r}"
             (_expected[-1] if _expected else _found).append(found)
+
+
+def _note_reply(name: str, value: Any) -> None:
+    """Record a field of a model's reply: its text, a tool call's name, id and
+    arguments, and each name and leaf of a JSON document either holds."""
+    if name == "tool_calls":
+        for call in value or ():
+            note(call.id)
+            for part in call.function.values():
+                _note_reply("content", part)
+    elif isinstance(value, str):
+        from faultmaven.infrastructure.llm.json_response import json_payload_text
+
+        note(value)
+        _note_field(json_payload_text(value))
+    else:
+        _note_document(value)
+
+
+class _ReplyField:
+    """A field of ``LLMResponse``, recorded each time it is read: a reply that one
+    test built may be read by the next."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __get__(self, reply: Any, owner: Any = None) -> Any:
+        if reply is None:
+            return self
+        value = reply.__dict__[self.name]
+        _note_reply(self.name, value)
+        return value
+
+    def __set__(self, reply: Any, value: Any) -> None:
+        reply.__dict__[self.name] = value
 
 
 def start() -> None:
@@ -303,6 +359,8 @@ def install() -> None:
     """Patch the process once; ``tests/conftest.py`` is imported twice in one."""
     from starlette.applications import Starlette
 
+    from faultmaven.infrastructure.llm.providers.base import LLMResponse
+
     if getattr(Starlette.__call__, "_log_guard", False):
         return
     serve, emit = Starlette.__call__, logging.Logger.callHandlers
@@ -327,6 +385,8 @@ def install() -> None:
         _check(record)
         return emit(self, record)
 
+    for name in ("content", "tool_calls"):
+        setattr(LLMResponse, name, _ReplyField(name))
     __call__._log_guard = True
     Starlette.__call__ = __call__
     logging.Logger.callHandlers = callHandlers

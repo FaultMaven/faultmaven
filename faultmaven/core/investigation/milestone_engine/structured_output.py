@@ -33,6 +33,7 @@ from faultmaven.infrastructure.llm.json_response import (
     loads_llm_json,
 )
 from faultmaven.infrastructure.llm.providers import StopReason
+from faultmaven.utils.loggable_key import loggable_member
 from faultmaven.utils.serialization import depth_exceeds
 
 from .response_synthesis import (
@@ -639,6 +640,11 @@ def _log_dropped_fields(
     """
     try:
         top_known = set(getattr(schema_model, "model_fields", {}).keys())
+        su_field = getattr(schema_model, "model_fields", {}).get("state_updates")
+        su_schema = getattr(su_field, "annotation", None) if su_field else None
+        su_known = set(getattr(su_schema, "model_fields", {}).keys())
+        # A field the schema has at the other level keeps its name.
+        known = top_known | su_known
         if isinstance(raw, dict):
             top_dropped = [k for k in raw.keys() if k not in top_known]
             for k in top_dropped:
@@ -647,22 +653,13 @@ def _log_dropped_fields(
                     extra={
                         "schema": schema_model.__name__,
                         "level": "top",
-                        "field": k,
+                        "field": loggable_member(k, known),
                     },
                 )
 
             # Walk one level into state_updates (the most common drop site).
             state_updates = raw.get("state_updates")
             if isinstance(state_updates, dict):
-                su_field = getattr(schema_model, "model_fields", {}).get(
-                    "state_updates"
-                )
-                su_schema = getattr(su_field, "annotation", None) if su_field else None
-                su_known = (
-                    set(getattr(su_schema, "model_fields", {}).keys())
-                    if su_schema
-                    else set()
-                )
                 if su_known:
                     for k in state_updates.keys():
                         if k not in su_known:
@@ -671,7 +668,7 @@ def _log_dropped_fields(
                                 extra={
                                     "schema": getattr(su_schema, "__name__", "?"),
                                     "level": "state_updates",
-                                    "field": k,
+                                    "field": loggable_member(k, known),
                                 },
                             )
     except Exception:

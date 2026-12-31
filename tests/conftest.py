@@ -2445,10 +2445,10 @@ def _undeclared_label_values_fail(request):
 
 @pytest.fixture(autouse=True)
 def _logged_client_values_fail():
-    """A line holding a value the test sent in fails the test (#3635)."""
+    """A line holding a value the test sent in fails the test (#3635, #3626)."""
     yield
     if found := log_guard.take():
-        pytest.fail("a log line holds what a client sent:\n" + "\n".join(found))
+        pytest.fail("a log line holds what the test sent:\n" + "\n".join(found))
 
 
 @pytest.fixture

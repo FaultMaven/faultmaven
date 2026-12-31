@@ -111,6 +111,7 @@ from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
     is_empty_result,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.model_context import prompt_sizing_identity
 from faultmaven.utils.schema_converter import omit_schema_properties
 
@@ -1366,11 +1367,17 @@ class StructuredOutputGenerator:
             for tc in response.tool_calls:
                 func_name = tc.function.get("name", "")
                 args_str = tc.function.get("arguments", "{}")
+                # The tool's name once resolved, for every metric's label and for
+                # the line: a hallucinated name folds into "unknown", so an
+                # inventive model can't mint a label per invention.
+                metric_tool = (
+                    func_name if func_name in offered_tool_names else "unknown"
+                )
                 logger.info(
                     "Tool loop iter %d: LLM called tool=%s (call %s) args_len=%d",
                     iteration,
-                    func_name,
-                    tc.id,
+                    metric_tool,
+                    loggable_id(tc.id),
                     len(args_str if isinstance(args_str, str) else str(args_str)),
                 )
 
@@ -1387,14 +1394,9 @@ class StructuredOutputGenerator:
                     args_well_formed = False
 
                 # Reliability metric (read-only): did the MODEL hold up the
-                # invocation contract? Same label bounding as the budget
-                # metrics below — a hallucinated name folds into "unknown"
-                # so an inventive model can't mint a label per invention.
+                # invocation contract?
                 # execution_error is applied by the dispatch below, which
                 # always records the attempt (see the try/finally).
-                metric_tool = (
-                    func_name if func_name in offered_tool_names else "unknown"
-                )
                 if func_name not in offered_tool_names:
                     _attempt_outcome = "unknown_tool"
                 elif not args_well_formed:

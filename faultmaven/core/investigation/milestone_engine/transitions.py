@@ -34,6 +34,7 @@ from faultmaven.modules.case.contracts import (
     TemporalState,
     UrgencyLevel,
 )
+from faultmaven.utils.loggable_key import loggable_member
 
 from .stage_gates import _add_system_feedback, record_decision
 from .statement_revision import revision_pending
@@ -449,8 +450,8 @@ class TransitionManager:
         if proposed.to_state not in valid_targets:
             logger.warning(
                 f"Rejected proposed_transition for case {case.case_id}: "
-                f"to_state={proposed.to_state!r} is not a valid edge "
-                f"from {case.state.value!r}. "
+                f"to_state={loggable_member(proposed.to_state, list(CaseState))} is not "
+                f"a valid edge from {case.state.value!r}. "
                 f"Valid targets: {sorted(valid_targets)}."
             )
             valid_list = (

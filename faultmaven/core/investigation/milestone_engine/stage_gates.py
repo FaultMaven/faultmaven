@@ -73,6 +73,7 @@ from faultmaven.modules.case.contracts import (
     fix_identity,
     is_workaround_downgrade,
 )
+from faultmaven.utils.loggable_key import loggable_id
 
 logger = logging.getLogger(__name__)
 
@@ -1479,7 +1480,7 @@ def _refuse_fix_ref(
     recorded anyway (``recorded_change_clause``, INV-49)."""
     logger.warning(
         f"Rejected stage-gate milestone 'solution_accepted' for case "
-        f"{case.case_id}: accepted_action_ref {ref!r} names {what}"
+        f"{case.case_id}: accepted_action_ref {loggable_id(ref)} names {what}"
     )
     _add_system_feedback(
         metadata,

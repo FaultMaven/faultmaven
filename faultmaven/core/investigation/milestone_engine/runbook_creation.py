@@ -440,12 +440,9 @@ class RunbookCreator:
             if result.drafts:
                 draft = result.drafts[0]
                 logger.info(
-                    f"Runbook draft created: {draft.runbook_id} "
+                    f"Runbook draft created for case {request.case_id} "
                     f"(title_len={len(draft.title or '')}, quality={getattr(draft, 'quality_score', 'N/A')})",
-                    extra={
-                        "case_id": request.case_id,
-                        "runbook_id": draft.runbook_id,
-                    },
+                    extra={"case_id": request.case_id},
                 )
                 notification_content = (
                     f"The runbook draft **{draft.title}** is ready in "
