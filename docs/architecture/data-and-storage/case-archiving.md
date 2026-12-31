@@ -158,6 +158,8 @@ storage keys are built from the case's own enterprise and id, and a row that nam
 is refused. Only the manifest and the text are read, each checked against its hash before anything is
 answered. A text over 32 MiB is refused without being loaded; no such archive is written.
 
+The table and the sentence below it begin after the caller is authenticated:
+
 | What is found | Answer |
 |---|---|
 | The caller may not read the case | 404 `CASE_NOT_FOUND` |
