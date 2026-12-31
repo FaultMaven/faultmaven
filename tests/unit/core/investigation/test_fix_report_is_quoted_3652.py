@@ -167,8 +167,11 @@ def test_a_quote_of_the_redacted_message_is_found_in_the_stored_one():
         ("x ", "ab ", f"x {_IP} {_IP} b {_IP} c {_IP} zz"),
         ("", "ab, cd. ", f"{_IP} ab {_IP} ab {_IP} zz"),
         ("", "ab. ", "ab ab ab ab zz"),
+        # One gap between two words: a run of marks, and of broken lines.
+        ("ab", "?!", "zz"),
+        ("ab", "\n ,", "zz"),
     ],
-    ids=["one-start", "leading-placeholder", "every-word-a-start"],
+    ids=["one-start", "leading-placeholder", "every-word-a-start", "marks", "lines"],
 )
 def test_the_search_is_linear_in_the_message(opening, unit, quote):
     """No match, so the whole message is read. Several placeholders in one

@@ -13,12 +13,21 @@ _STRAIGHT = str.maketrans({"\u2018": "'", "\u2019": "'"})
 #: The longest quote read.
 _QUOTE_MAX = 500
 _WORD_RE = re.compile(r"\w+(?:'\w+)*")
-#: Between two words, what ends a sentence: its punctuation, or a blank line
-#: with no colon before it. A plain line break does not: the items under "I
-#: haven't done these yet:" are that sentence's.
-_SENTENCE_END_RE = re.compile(
-    r"[^:]*?(?:[.!?][^\w\s]*\s|[\u3002\uff01\uff1f]|\n[ \t\r]*\n)"
-)
+_STOP_RE = re.compile(r"[.!?\u3002\uff01\uff1f]")
+_SPACE_RE = re.compile(r"\s")
+_BLANK_LINE_RE = re.compile(r"\n[ \t\r]*\n")
+
+
+def _ends_sentence(gap: str) -> bool:
+    """Whether ``gap``, the text between two words, ends a sentence: its
+    punctuation, or a blank line, with no colon before it. A plain line break
+    does not: the items under "I haven't done these yet:" are that sentence's.
+    Each search reads the gap once, however long a run of marks it is."""
+    head = gap.partition(":")[0]
+    stop = _STOP_RE.search(head)
+    if stop and (stop.group() not in ".!?" or _SPACE_RE.search(gap, stop.end())):
+        return True
+    return _BLANK_LINE_RE.search(head) is not None
 
 
 def _words(text: str) -> list[str]:
@@ -31,7 +40,7 @@ def _indexed(message: str) -> tuple[str, set[int]]:
     text = message.translate(_STRAIGHT).lower()
     parts, starts, offset, end = [" "], set(), 0, None
     for word in _WORD_RE.finditer(text):
-        if end is None or _SENTENCE_END_RE.match(text, end, word.start()):
+        if end is None or _ends_sentence(text[end : word.start()]):
             starts.add(offset)
         parts.append(f"{word.group()} ")
         offset += len(parts[-1])
