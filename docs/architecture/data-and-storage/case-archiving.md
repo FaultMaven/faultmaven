@@ -36,8 +36,8 @@ trim's check catches them.
 
 ## The archive
 
-The archive is written under the case's own storage prefix, `{enterprise}/{case}/archive/{archive
-id}/`: the case's content as JSON, a readable text, and a manifest written last. The uploaded files
+The archive is written under the case's own storage prefix,
+`{enterprise}/{case}/archive/{archive_id}/`: the case's content as JSON, a readable text, and a manifest written last. The uploaded files
 stay where they are. The manifest names every other object of the archive and every upload, each
 with its size and SHA-256 hash, and lists the tables and columns the JSON holds and the paths left
 out inside each JSON column. An upload that is already missing is named as missing.
