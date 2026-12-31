@@ -463,7 +463,7 @@ CASE_ARCHIVED = "CASE_ARCHIVED"
 
 # Stable ``x-error-code`` of the 503 while archiving holds the case (#3576): sent
 # to a turn, a title call and the content writes that take the case's lease
-# (``api/case_lease.py``). Nothing ran and nothing was saved. A client sends the
+# (``api/v1/dependencies.py``). Nothing ran and nothing was saved. A client sends the
 # same request again, its ``Idempotency-Key`` too, after ``Retry-After``: it goes
 # on, or meets ``CASE_ARCHIVED``.
 CASE_ARCHIVE_IN_PROGRESS = "CASE_ARCHIVE_IN_PROGRESS"

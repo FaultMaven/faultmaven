@@ -24,9 +24,9 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 
-from faultmaven.api.case_lease import case_lease, take_case_lease
 from faultmaven.api.middleware.idempotency import declare_replay_case
 from faultmaven.api.v1.auth_dependencies import require_authentication
+from faultmaven.api.v1.dependencies import case_lease, take_case_lease
 from faultmaven.exceptions import (
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,

@@ -29,7 +29,6 @@ from fastapi import (
 )
 from pydantic import ValidationError
 
-from faultmaven.api.case_lease import take_case_lease
 from faultmaven.api.exception_handlers import (
     DATABASE_UNAVAILABLE,
     database_unavailable_http_exception,
@@ -42,6 +41,7 @@ from faultmaven.api.v1.auth_dependencies import (
 from faultmaven.api.v1.dependencies import (
     get_evidence_reclassifier,
     get_investigation_service,
+    take_case_lease,
 )
 from faultmaven.config.idempotency_key import (
     IDEMPOTENCY_KEY_MAX_LENGTH,

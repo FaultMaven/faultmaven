@@ -39,7 +39,6 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 
-from faultmaven.api.case_lease import case_lease
 from faultmaven.api.exception_handlers import (
     is_quota_exhausted_service_error,
     quota_exhausted_http_exception,
@@ -50,6 +49,7 @@ from faultmaven.api.middleware.idempotency import (
 )
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.api.v1.dependencies import (
+    case_lease,
     get_case_repository,
     get_case_service,
     get_report_generation_service,

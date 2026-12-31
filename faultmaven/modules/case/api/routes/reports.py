@@ -12,9 +12,8 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
-from faultmaven.api.case_lease import case_lease
 from faultmaven.api.v1.auth_dependencies import require_authentication
-from faultmaven.api.v1.dependencies import get_case_repository
+from faultmaven.api.v1.dependencies import case_lease, get_case_repository
 from faultmaven.config.tenant_context import get_current_enterprise_id
 from faultmaven.exceptions import (
     CASE_TERMINAL,

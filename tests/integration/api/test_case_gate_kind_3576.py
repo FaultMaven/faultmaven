@@ -15,10 +15,10 @@ import fakeredis
 import fakeredis.aioredis as fakeredis_aio
 import pytest
 
-from faultmaven.api import case_lease
 from faultmaven.api.middleware.deduplication import DeduplicationMiddleware
 from faultmaven.api.middleware.idempotency import IdempotencyMiddleware
 from faultmaven.api.middleware.route_policy import declare_route_policy
+from faultmaven.api.v1 import dependencies
 from faultmaven.config.idempotency_key import IDEMPOTENCY_REPLAYED_HEADER
 from faultmaven.config.protection import get_production_protection_settings
 from faultmaven.exceptions import (
@@ -222,7 +222,7 @@ async def test_a_case_archived_before_the_lease_landed_is_not_written(
 ):
     """The mark lands, and archiving lets its gate go, between the request's
     first read of the case and its lease."""
-    real = case_lease.hold_case
+    real = dependencies.hold_case
 
     async def hold_case(redis, key):
         case = await gated.repository.get(CASE_ID)
@@ -230,7 +230,7 @@ async def test_a_case_archived_before_the_lease_landed_is_not_written(
         gated.before = await gated.stored()
         return await real(redis, key)
 
-    monkeypatch.setattr(case_lease, "hold_case", hold_case)
+    monkeypatch.setattr(dependencies, "hold_case", hold_case)
 
     assert _refusal(await gated.write(route)) == (409, CASE_ARCHIVED)
     assert await gated.stored() == gated.before

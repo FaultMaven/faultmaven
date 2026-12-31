@@ -478,7 +478,8 @@ class CaseHold:
 
 async def hold_case(redis: Any, case: CaseKey) -> CaseHold:
     """Write ``case``'s lease member for a turn, a title call or a content
-    write, then read its tombstone. A request asks through ``api/case_lease.py``.
+    write, then read its tombstone. A request asks through
+    ``take_case_lease`` (``api/v1/dependencies.py``).
 
     Raises :class:`CaseDeleteInProgress` or :class:`CaseArchiveInProgress`,
     having let the lease go, while a delete or archiving of the case runs. If
