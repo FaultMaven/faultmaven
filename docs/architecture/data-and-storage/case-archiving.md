@@ -27,8 +27,11 @@ archived without its notice.
 
 Once marked, the case leaves the lists and search. It accepts no turn, upload, edit, new share,
 hand-off or conversion: these answer 409 with the error code `CASE_ARCHIVED`. Its link still works.
-Whoever may read the case may read the record, checked at every read. Unsharing, deleting, and an
-operator's reassignment keep working.
+Whoever may read the case may read the record, checked at every read. Unsharing, deleting, an
+account's deletion, and an operator's reassignment keep working.
+
+From the mark on, `GET /cases/{id}` keeps its shape, returns its content fields empty and adds
+`archive`; the record is read through its own endpoints.
 
 The mark is written only if the case's version is the one that was checked, and it raises that
 version, so a save that began before it fails. The database does not refuse other late writes; the
@@ -87,7 +90,7 @@ case.
 **After the trim the archive is the only copy.** A trimmed case never gets a new one, because its
 rows no longer hold the case. If its archive is missing or does not match, an alert fires and
 nothing of the case is removed. The operator puts the archive back from a backup. Where none holds
-it, the content is lost.
+it, the content is lost, and the alert ends when the case is deleted.
 
 ## The undo
 
@@ -101,10 +104,10 @@ trim there is no undo, because a restore from the archive is not built.
 A case's delete and its enterprise's erasure remove the archive with the uploads, because both are
 under the case's prefix.
 
-After a restore from backup the job decides from what it finds. A marked case without its archive
-gets a new one. A case that is no longer marked loses its archive, and is archived again when it is
-due. An undo made after that backup was taken is lost with it, and the operator repeats it. A
-deleted case stays deleted.
+After a restore from backup the job decides from what it finds. A marked case that is not trimmed
+and has no archive gets a new one; a trimmed case never does, as *The trim* says. A case that is no
+longer marked loses its archive, and is archived again when it is due. An undo made after that
+backup was taken is lost with it, and the operator repeats it. A deleted case stays deleted.
 
 ## Not in the first version
 
