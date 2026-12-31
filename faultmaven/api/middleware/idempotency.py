@@ -60,6 +60,7 @@ from faultmaven.infrastructure.concurrency.owned_claim import (
 )
 from faultmaven.infrastructure.logging.coordinator import current_correlation_id
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 
 from .route_policy import (
     APP_STATE_POLICY_ATTR as APP_STATE_POLICY_ATTR_INTERNAL,
@@ -586,7 +587,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         if cached_response.get("body_fingerprint") != body_fingerprint:
             logger.warning(
                 f"Idempotency key reused with a different request body: "
-                f"{idempotency_key}"
+                f"{loggable_id(idempotency_key)}"
             )
             return JSONResponse(
                 status_code=409,
@@ -617,7 +618,9 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 },
             )
 
-        logger.info(f"Returning cached response for idempotency key: {idempotency_key}")
+        logger.info(
+            f"Returning cached response for idempotency key: {loggable_id(idempotency_key)}"
+        )
         return self._create_response_from_cache(cached_response)
 
     def _is_valid_idempotency_key(self, key: str) -> bool:
@@ -1043,7 +1046,9 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 transaction.expire(index, self.ttl_seconds)
             await transaction.execute()
 
-            logger.info(f"Cached response for idempotency key: {idempotency_key}")
+            logger.info(
+                f"Cached response for idempotency key: {loggable_id(idempotency_key)}"
+            )
 
         except Exception as e:
             logger.error(f"Error caching response: {exception_log_name(e)}")

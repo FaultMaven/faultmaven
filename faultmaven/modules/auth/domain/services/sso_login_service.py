@@ -116,6 +116,9 @@ from faultmaven.modules.auth.exceptions import (
     SSOAuthenticationError,
     SSOProvisioningError,
 )
+from faultmaven.modules.auth.infrastructure.sso.workos_provider import (
+    loggable_organization_id,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -603,7 +606,7 @@ class SSOLoginService:
                 "sso_org_resolution_failed",
                 reason="org_unmapped",
                 provider=identity.provider,
-                provider_org_id=provider_org_id,
+                provider_org_id=loggable_organization_id(provider_org_id),
             )
             return None, ERROR_ORG_UNMAPPED
 

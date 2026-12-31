@@ -2684,8 +2684,8 @@ class KnowledgeService(DocumentDeletionMixin):
                     # Unknown type → no matching items (mirrors legacy empty
                     # result for an unrecognized document_type filter).
                     logger.info(
-                        f"Unknown document_type filter '{document_type}' — "
-                        "no matching items"
+                        f"Unknown document_type filter, {len(document_type)} "
+                        "characters: no matching items"
                     )
                     return {
                         "documents": [],
@@ -3484,8 +3484,8 @@ class KnowledgeService(DocumentDeletionMixin):
                 except ValueError:
                     # Unknown type → no matching items, as in list_documents.
                     logger.info(
-                        f"Unknown document_type filter '{document_type}' — "
-                        "no matching items"
+                        f"Unknown document_type filter, {len(document_type)} "
+                        "characters: no matching items"
                     )
                     return {"query": query, "total_results": 0, "results": []}
 
@@ -3745,8 +3745,8 @@ class KnowledgeService(DocumentDeletionMixin):
                     updates["item_type"] = KnowledgeItemType(kwargs["document_type"])
                 except ValueError:
                     logger.info(
-                        f"Ignoring unknown document_type "
-                        f"'{kwargs['document_type']}' on update"
+                        "Ignoring unknown document_type on update, "
+                        f"{len(str(kwargs['document_type']))} characters"
                     )
 
             def _apply(target) -> None:

@@ -29,7 +29,7 @@ Core Design Principles:
 import logging
 import time
 from datetime import datetime, timezone
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, get_args
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -52,6 +52,7 @@ from faultmaven.models.api import (
     SessionErrorCode,
     SessionResponse,
 )
+from faultmaven.models.common import SessionContext
 from faultmaven.modules.auth.domain.models.auth import DevUser
 from faultmaven.modules.auth.domain.services.auth_session_service import (
     AuthSessionService,
@@ -59,7 +60,7 @@ from faultmaven.modules.auth.domain.services.auth_session_service import (
 )
 from faultmaven.modules.auth.infrastructure.metrics import session_metrics
 from faultmaven.utils.exception_name import exception_log_name
-from faultmaven.utils.loggable_key import loggable_id
+from faultmaven.utils.loggable_key import loggable_id, loggable_member
 from faultmaven.utils.serialization import to_json_compatible
 
 router = APIRouter(prefix="/sessions", tags=["session_management"])
@@ -67,6 +68,7 @@ router = APIRouter(prefix="/sessions", tags=["session_management"])
 # Use standard logger to avoid infrastructure imports
 logger = logging.getLogger(__name__)
 
+_STATUSES = get_args(SessionContext.model_fields["status"].annotation)
 _CONFLICT = "The session kept changing under this write; nothing was written."
 _WRITE_CONFLICT = {503: {"description": _CONFLICT + " Retry after `Retry-After`."}}
 _HEARTBEAT_503 = {
@@ -385,6 +387,10 @@ async def create_session(
         else:
             session, was_resumed = session_result, False
 
+        client = "none"
+        if request and request.client_id:
+            client = loggable_id(request.client_id)
+
         if caller is not None:
             # After the store write: this counts anonymous sessions minted, and
             # the warning below is the same event, one line per count (#1460).
@@ -397,13 +403,13 @@ async def create_session(
                 user_id,
                 caller.bearer,
                 caller.origin,
-                request.client_id if request else "none",
+                client,
             )
 
         action_verb = "resumed" if was_resumed else "created"
 
         logger.info(
-            f"Session {action_verb} successfully: {session.session_id} (timeout: {timeout_minutes}min, client: {request.client_id if request else 'none'})"
+            f"Session {action_verb} successfully: {session.session_id} (timeout: {timeout_minutes}min, client: {client})"
         )
 
         # Set Location header for REST compliance
@@ -962,9 +968,10 @@ async def search_sessions(
                 }
             )
 
+        wanted = loggable_member(status, _STATUSES) if status else None
         logger.info(
             f"Search returned {len(sessions)} sessions for user {current_user.user_id} "
-            f"(query_len={len(str(query or ''))}, status={status})"
+            f"(query_len={len(str(query or ''))}, status={wanted})"
         )
 
         return {"sessions": sessions_response, "total": len(sessions)}

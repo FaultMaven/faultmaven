@@ -1844,15 +1844,13 @@ async def _wall_world(probe_app, arm: str):
     reset_engine()
 
     superuser_engine = create_async_engine(probe_app.superuser_url, future=True)
-    enterprise_a = f"ent_a_{uuid.uuid4().hex[:8]}"
+    enterprise_a = str(uuid.uuid4())
     enterprise_b = (
-        enterprise_a
-        if arm == "same_enterprise_no_team"
-        else f"ent_b_{uuid.uuid4().hex[:8]}"
+        enterprise_a if arm == "same_enterprise_no_team" else str(uuid.uuid4())
     )
-    user_a = f"user_a_{uuid.uuid4().hex[:8]}"
-    user_b = f"user_b_{uuid.uuid4().hex[:8]}"
-    operator_a = f"user_op_{uuid.uuid4().hex[:8]}"
+    user_a = str(uuid.uuid4())
+    user_b = str(uuid.uuid4())
+    operator_a = str(uuid.uuid4())
 
     superuser_maker = async_sessionmaker(superuser_engine, expire_on_commit=False)
     async with superuser_maker() as session:
@@ -2139,11 +2137,11 @@ async def shared_world(probe_app):
     reset_engine()
 
     superuser_engine = create_async_engine(probe_app.superuser_url, future=True)
-    enterprise = f"ent_s_{uuid.uuid4().hex[:8]}"
-    org_x = f"org_x_{uuid.uuid4().hex[:8]}"
-    org_y = f"org_y_{uuid.uuid4().hex[:8]}"
-    user_a = f"user_sa_{uuid.uuid4().hex[:8]}"
-    user_b = f"user_sb_{uuid.uuid4().hex[:8]}"
+    enterprise = str(uuid.uuid4())
+    org_x = str(uuid.uuid4())
+    org_y = str(uuid.uuid4())
+    user_a = str(uuid.uuid4())
+    user_b = str(uuid.uuid4())
 
     superuser_maker = async_sessionmaker(superuser_engine, expire_on_commit=False)
     async with superuser_maker() as session:
@@ -2170,7 +2168,7 @@ async def shared_world(probe_app):
         )
         await session.commit()
 
-    team_shared = f"team_t_{uuid.uuid4().hex[:8]}"
+    team_shared = str(uuid.uuid4())
     team_a_own = str(uuid.uuid4())
     team_b_own = str(uuid.uuid4())
     kb_shared_id = f"kb_sh_{uuid.uuid4().hex[:12]}"

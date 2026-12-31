@@ -78,10 +78,12 @@ class ClaimHeld(Exception):
 
 
 class OwnedClaim:
-    """A claim this request holds. Released only by its own token."""
+    """A claim this request holds. Released only by its own token. ``purpose``
+    names it on a log line: ``name`` can hold a key its client wrote (#3635)."""
 
-    def __init__(self, redis: Any, name: str, token: str) -> None:
+    def __init__(self, redis: Any, name: str, token: str, *, purpose: str) -> None:
         self._redis, self.name, self._token = redis, name, token
+        self._purpose = purpose
         self._released = False
         self.renewal: "Optional[asyncio.Task[None]]" = None
 
@@ -100,8 +102,8 @@ class OwnedClaim:
                 except Exception as exc:  # noqa: BLE001 - retried next interval
                     # By class only: the client's text can carry its output (#2587).
                     logger.warning(
-                        "Could not renew claim %s: %s",
-                        self.name,
+                        "Could not renew the claim of %s: %s",
+                        self._purpose,
                         exception_class_name(exc),
                     )
                     continue
@@ -124,7 +126,9 @@ class OwnedClaim:
         except Exception as exc:  # noqa: BLE001 - the TTL is the backstop
             # By class only: the client's text can carry its output (#2587).
             logger.warning(
-                "Could not release claim %s: %s", self.name, exception_class_name(exc)
+                "Could not release the claim of %s: %s",
+                self._purpose,
+                exception_class_name(exc),
             )
 
 
@@ -140,8 +144,8 @@ async def take_claim(
     """Take the claim ``name`` for ``ttl_seconds``, or raise :class:`ClaimHeld`.
 
     ``None`` when there is no claim store (``redis`` is None, or it failed):
-    the caller runs without a claim. ``purpose`` names the callers in that
-    report (``"keyed turns"``) and ``backstop`` what still holds without it.
+    the caller runs without a claim. ``purpose`` names the callers on every line
+    about the claim (``"keyed turns"``) and ``backstop`` what still holds without it.
     ``renew`` makes the claim a lease, renewed after each wait it returns.
     """
     if redis is None:
@@ -165,7 +169,7 @@ async def take_claim(
         )
         return None
     if acquired:
-        claim = OwnedClaim(redis, name, token)
+        claim = OwnedClaim(redis, name, token, purpose=purpose)
         if renew is not None:
             claim._keep(renew, ttl_seconds * 1000)
         return claim

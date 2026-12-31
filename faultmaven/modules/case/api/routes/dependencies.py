@@ -108,7 +108,7 @@ def _parse_observed_at(raw: Optional[str]) -> Optional[datetime]:
     try:
         parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
     except (ValueError, AttributeError):
-        logger.warning("Ignoring un-parseable observed_at %r", raw[:64])
+        logger.warning("Ignoring un-parseable observed_at, %d characters", len(raw))
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)

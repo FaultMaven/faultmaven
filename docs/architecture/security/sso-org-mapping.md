@@ -450,9 +450,10 @@ same subject (adopt its tenant) or a key somebody else holds (refuse, loudly).
 Only the untenanted subject row distinguishes them, which is why the shared
 writer refuses unconditionally and the login path interprets. When the subject
 row does not explain the violation, the repository asks the database *which key
-collided* and logs `colliding_key` / `colliding_value` — the previous message
-named an enterprise id this attempt invented and never committed, which an
-operator could not look up anywhere.
+collided* and logs `colliding_key` / `colliding_value` (the slug we derived, or
+the IdP's organization id, by its length where it has not that form) — the
+previous message named an enterprise id this attempt invented and never
+committed, which an operator could not look up anywhere.
 
 ### A ceiling on provisioning
 

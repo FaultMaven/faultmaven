@@ -1724,6 +1724,15 @@ class SecuritySettings(BaseSettings):
     model_config = {"env_prefix": "", "extra": "ignore"}
 
 
+#: identity.launchWebAuthFlow redirect targets. The host is derived by the browser
+#: from the extension's own id and differs per engine: Chrome uses the 32-char a-p
+#: id, Firefox a 40-hex digest.
+EXTENSION_REDIRECT_URI_PATTERNS = (
+    r"^https://[a-p]{32}\.chromiumapp\.org/?$",
+    r"^https://[a-f0-9]{40}\.extensions\.allizom\.org/?$",
+)
+
+
 class AuthMode(str, Enum):
     """Authentication mode selector.
 
@@ -1800,13 +1809,7 @@ class AuthSettings(BaseSettings):
     #: latter pin the published id here. Nothing about consent may be inferred
     #: from a match — see ``oauth_first_party_redirect_patterns``.
     oauth_redirect_uri_patterns: List[str] = Field(
-        default=[
-            # identity.launchWebAuthFlow redirect targets. The host is derived
-            # by the browser from the extension's own id and differs per engine:
-            # Chrome uses the 32-char a-p id, Firefox a 40-hex digest.
-            r"^https://[a-p]{32}\.chromiumapp\.org/?$",
-            r"^https://[a-f0-9]{40}\.extensions\.allizom\.org/?$",
-        ],
+        default=list(EXTENSION_REDIRECT_URI_PATTERNS),
         description="Allowed redirect URI patterns (regex) for OAuth",
     )
 
