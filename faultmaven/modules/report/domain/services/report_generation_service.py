@@ -1291,24 +1291,25 @@ class ReportGenerationService:
         record: Optional[CaseOutcome],
         ended: str,
         *,
-        deferred: bool = False,
+        outstanding: bool = False,
+        ran_only: bool = False,
     ) -> List[str]:
         """Solution Applied, the fixes the user executed (``_fix_entries``),
         and Proposed Solution, the standing proposal, rendered only while the
         permanent fix is outstanding: beside an executed SOLUTION it
-        restates it. ``deferred``: the close defers the standing proposal, so
-        an executed SOLUTION before it did not settle the case, and both are
-        stated (#3653)."""
+        restates it. ``outstanding``: the case closed unresolved, so an
+        executed SOLUTION did not settle it, and a proposal standing beside it
+        is stated too (#3653). ``ran_only``: no proposal is stated."""
         entries = self._fix_entries(case, record)
         if entries is None:
-            return self._unattributed(case, record)
+            return [] if ran_only else self._unattributed(case, record)
         applied, proposed, _, permanent, _ = entries
         parts: List[str] = []
         if applied:
             parts.append("## Solution Applied\n")
             for i, (action, sol) in enumerate(applied, 1):
                 parts.extend(self._entry_block(action, sol, i))
-        if proposed and (deferred or not permanent):
+        if proposed and not ran_only and (outstanding or not permanent):
             parts.append("## Proposed Solution\n")
             parts.append(
                 "_The permanent fix below was proposed but not recorded as "
@@ -1513,9 +1514,10 @@ class ReportGenerationService:
           none accepted, "No mitigation was recorded as executed."), then the
           fixes applied, and the pending mitigations and the fixes proposed
           (``_fix_entries``)
-        - Solution Applied and Proposed Solution (solution_deferred with no
-          Mitigation Status, #3653): the fix the close defers, marked as not
-          recorded as executed (``_fix_section``)
+        - Solution Applied and Proposed Solution (with no Mitigation Status,
+          whatever the reason, #3653): the fixes that ran and the one still
+          proposed, marked as not recorded as executed; for a false alarm only
+          those that ran (``_fix_section``)
         - Timeline
         - Recommendation (closed_insufficient_evidence: where to restart;
           closed_restatement_held: name the mechanism, do not gather more)
@@ -1655,12 +1657,20 @@ class ReportGenerationService:
                     )
             parts.append("")
 
-        # Mitigation Status lists the proposed fix too, so the fix section
-        # stands in for it, never beside it (#3653): a deferred close says the
-        # fix is documented, whether or not a mitigation was ever in play.
+        # What the record holds decides, not the reason the case closed on
+        # (#3653): a fix that ran or was proposed is stated on every close.
+        # Mitigation Status lists the fixes too, so the fix section stands in
+        # for it, never beside it; a declined close rendered its fixes above.
         fixes = self._mitigation_status(case, record, reason)
-        if not fixes and reason == ClosureReason.SOLUTION_DEFERRED:
-            fixes = self._fix_section(case, record, "closed", deferred=True)
+        if not fixes and not declined:
+            fixes = self._fix_section(
+                case,
+                record,
+                "closed",
+                outstanding=True,
+                # The problem was never present, so nothing is left to fix.
+                ran_only=reason == ClosureReason.CLOSED_FALSE_ALARM,
+            )
         parts.extend(fixes)
 
         # Timeline

@@ -530,7 +530,7 @@ async def test_2410_mitigation_status_and_a_declined_close_list_one_entry():
 
 
 # ---------------------------------------------------------------------------
-# A deferred close states the fix it defers (#3653)
+# Every close states the fix its record holds (#3653)
 # ---------------------------------------------------------------------------
 
 _DEFERRED = "Set the pool limit to 200 and reload"
@@ -619,12 +619,62 @@ async def test_3653_a_deferred_close_with_no_action_lists_its_solutions_once():
     assert report.count(f"Fix: {_DEFERRED}**") == 1
 
 
-async def test_3653_another_close_with_no_mitigation_lists_no_proposal():
-    """Control: the reason decides, not the pending fix."""
-    case = _deferring((_DEFERRED, "pending", _SOLUTION, 4))
+#: The closes that leave the problem open and take no fix section of their own.
+_UNRESOLVED = [
+    ClosureReason.SOLUTION_DEFERRED,
+    ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE,
+    ClosureReason.CLOSED_RCA_INFEASIBLE,
+    ClosureReason.CLOSED_RESTATEMENT_HELD,
+    ClosureReason.MITIGATION_SUFFICIENT,
+]
 
-    report = await _closed(case, ClosureReason.CLOSED_INSUFFICIENT_EVIDENCE)
 
+@pytest.mark.parametrize("reason", _UNRESOLVED)
+async def test_3653_the_record_decides_not_the_reason(reason):
+    """A fix that ran and one still proposed are stated on every such close,
+    each once and each as what it is."""
+    case = _deferring(
+        ("Restart the pool", "accepted", _SOLUTION, 3),
+        (_DEFERRED, "pending", _SOLUTION, 6),
+    )
+
+    report = await _closed(case, reason)
+
+    assert _entries(_section(report, "## Solution Applied")) == [
+        "**1. Fix: Restart the pool**"
+    ]
+    assert _entries(_section(report, "## Proposed Solution")) == [
+        f"**1. Fix: {_DEFERRED}**"
+    ]
+    assert report.count(f"Fix: {_DEFERRED}**") == 1
+
+
+@pytest.mark.parametrize("reason", _UNRESOLVED)
+async def test_3653_a_close_whose_case_holds_no_fix_has_no_fix_section(reason):
+    report = await _closed(_deferring(), reason)
+    assert "## Solution" not in report and "## Proposed Solution" not in report
+
+
+async def test_3653_a_false_alarm_states_what_ran_and_proposes_nothing():
+    """The problem was never present: a change the user made stays on record,
+    and no fix is left to propose."""
+    case = _deferring(
+        ("Restart the pool", "accepted", _SOLUTION, 3),
+        (_DEFERRED, "pending", _SOLUTION, 6),
+    )
+
+    report = await _closed(case, ClosureReason.CLOSED_FALSE_ALARM)
+
+    assert _entries(_section(report, "## Solution Applied")) == [
+        "**1. Fix: Restart the pool**"
+    ]
+    assert _DEFERRED not in report
+
+
+async def test_3653_a_false_alarm_with_no_action_lists_no_solution():
+    case = _deferring()
+    case.solutions = [_solution(_DEFERRED, title=f"Fix: {_DEFERRED}")]
+    report = await _closed(case, ClosureReason.CLOSED_FALSE_ALARM)
     assert _DEFERRED not in report
 
 
