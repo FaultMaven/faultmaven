@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from faultmaven.exceptions import CommitOutcomeUnknown
 from faultmaven.infrastructure.persistence.db_errors import sqlstate
+from faultmaven.infrastructure.persistence.models import CaseModel
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.deletion import BeforeCommit, CaseDeletion
 from faultmaven.modules.case.domain.models.driver import (
@@ -91,6 +92,12 @@ if TYPE_CHECKING:
     from faultmaven.modules.case.domain.models.outcome import CaseOutcome
 
 logger = logging.getLogger(__name__)
+
+#: The ``cases`` columns ``get`` reads, by the model this code ships with. A
+#: pooled connection keeps the statement prepared, and PostgreSQL refuses it once
+#: its result has another shape: with ``c.*``, a migration that adds a column
+#: would fail the next read on every server already running.
+_CASE_COLUMNS = ", ".join(f"c.{column.name}" for column in CaseModel.__table__.columns)
 
 
 def _pg_row_to_case_entity(row: Any) -> CaseEntity:
@@ -501,9 +508,10 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
         gone). The links are loaded after the parent fetch.
         """
         try:
-            query = text("""
+            query = text(f"""
                 SELECT
-                    c.*,
+                    -- Named, never ``c.*``: see _CASE_COLUMNS.
+                    {_CASE_COLUMNS},
 
                     -- Hypotheses (aggregated as JSON; evidence_links
                     -- column is gone — junction-table data is hydrated

@@ -1348,7 +1348,7 @@ CREATE INDEX idx_evidence_enterprise ON evidence(enterprise_id, case_id);
 ```sql
 -- Load complete case (most common operation)
 -- Target: ~10ms (4 LEFT JOINs with indexed lookups)
-SELECT c.*,
+SELECT c.case_id, c.title, c.state,  -- and each other column, by name: never c.*
        array_agg(e.*) as evidence,
        array_agg(h.*) as hypotheses,
        array_agg(s.*) as solutions

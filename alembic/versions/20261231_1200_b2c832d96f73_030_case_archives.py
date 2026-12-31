@@ -3,8 +3,8 @@
 Where a finished case's archiving is recorded (#3576, ADR-014):
 ``cases.archived_at``, set while the case is archived; ``cases.archive_undone_at``,
 when an operator last undid it; and ``case_archives``, one row per finished
-archive. Both columns are NULL on every row, and nothing sets or reads them, or
-the table, yet.
+archive. Both columns are NULL on every row, and nothing uses them, or the table,
+yet.
 
 **A case being deleted takes none of it.** The new columns join the update
 trigger that revision 027 gave ``cases``, which is created again because it names
