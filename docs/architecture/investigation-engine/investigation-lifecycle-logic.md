@@ -1349,7 +1349,11 @@ the turn and the turn's own prose does not state it
   attempt a fix; window 0 has none). The cause has fallen when a root fell
   and the confirmation pool is empty (`pool_fallen`: `fallen_root_ids` also
   holds an identified root, and HELD_OPEN or IDENTIFICATION_CONTESTED can
-  mask the reason). Then one fact per fix window of the turn-final record,
+  mask the reason). A leg that is a `working_conclusion`'s likelihood alone
+  opens the gates but is never stated as identified (#3654): the reply above
+  it may rightly say no cause is established. The user is told when a
+  conclusion or a validated chain follows, and only a cause they were told of
+  is stated as no longer identified. Then one fact per fix window of the turn-final record,
   deduplicated on `fix_turn` (window 0 as none), in record order, after the
   attempts (#3046 S3c): a window that moved into SUCCEEDED ("after the fix
   carried out in turn t, the cause and the problem were both seen gone";
