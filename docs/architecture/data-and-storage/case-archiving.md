@@ -1,7 +1,8 @@
 # Case Archiving
 
-**Status:** being built. Nothing archives a case yet. The API already treats a case that carries the
-mark as *The mark* and *Reading the record* say, and shows the date once one is set. The work is
+**Status:** being built. Nothing archives a case yet, so nothing takes the gate for archiving. The API
+already treats a case that carries the mark as *The mark* and *Reading the record* say, shows the date
+once one is set, and answers as listed below while archiving holds the gate. The work is
 [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
 stays so: the hosted service switches it on after the last stage.
 
@@ -17,7 +18,8 @@ cannot be had is left for the next run.
 The gate's stored value says when archiving holds it. A value that does not say so is a delete's.
 While archiving holds the gate:
 
-- `GET /cases/{id}` does not say `deleting`.
+- `GET /cases/{id}` does not say `deleting`, and so still shows `archives_at`, which it leaves out
+  while a delete holds the gate. Every other read answers as without the gate, the record's too.
 - A turn, a title call and the writes below answer 503 `CASE_ARCHIVE_IN_PROGRESS` with `Retry-After`.
   Nothing ran and nothing was saved. The same request sent again goes on, or finds the case archived.
 - A delete answers 409 `CASE_WORK_IN_PROGRESS`, as it does for any work in flight.

@@ -11943,9 +11943,10 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no code is a service the route depends on that is not available.",
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
             "headers": {
               "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
                 "schema": {
                   "type": "integer"
                 }
@@ -12158,9 +12159,10 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds); `DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be reached, or did not answer in time: the request may have been saved, so reload before retrying). A 503 with no code is a service the route depends on that is not available.",
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds); `DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be reached or did not answer in time: the request may have been saved, so reload before retrying). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
             "headers": {
               "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
                 "schema": {
                   "type": "integer"
                 }
@@ -13136,9 +13138,10 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no code is a service the route depends on that is not available.",
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
             "headers": {
               "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
                 "schema": {
                   "type": "integer"
                 }
@@ -13564,9 +13567,10 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no code is a service the route depends on that is not available.",
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
             "headers": {
               "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
                 "schema": {
                   "type": "integer"
                 }
@@ -16342,9 +16346,10 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds); `DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be reached, or did not answer in time: the request may have been saved, so reload before retrying). A 503 with no code is a service the route depends on that is not available.",
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds); `DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be reached or did not answer in time: the request may have been saved, so reload before retrying). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
             "headers": {
               "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
                 "schema": {
                   "type": "integer"
                 }
@@ -16441,9 +16446,10 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no code is a service the route depends on that is not available.",
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
             "headers": {
               "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
                 "schema": {
                   "type": "integer"
                 }
@@ -16616,9 +16622,10 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no code is a service the route depends on that is not available.",
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
             "headers": {
               "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
                 "schema": {
                   "type": "integer"
                 }
@@ -16733,9 +16740,10 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no code is a service the route depends on that is not available.",
+            "description": "Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.",
             "headers": {
               "Retry-After": {
+                "description": "Seconds; never with an unlabelled 503.",
                 "schema": {
                   "type": "integer"
                 }

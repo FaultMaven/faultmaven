@@ -250,7 +250,7 @@ the case's turns, title calls and writes above off until then. Archiving will
 take the same key, with a value that names it, and is not a delete:
 [Case Archiving](../architecture/data-and-storage/case-archiving.md).
 
-While the tombstone stands, `GET /cases/{case_id}` reads `deleting: true`
+While a delete's tombstone stands, `GET /cases/{case_id}` reads `deleting: true`
 for every reader of the case (#2510). Unless the case is marked (below), it reads
 `false` once the tombstone is removed or lapses. The case answers 404 once a
 delete succeeds. No other

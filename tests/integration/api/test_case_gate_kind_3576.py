@@ -29,6 +29,7 @@ from faultmaven.api.v1.auth_dependencies import (
 )
 from faultmaven.config.idempotency_key import IDEMPOTENCY_REPLAYED_HEADER
 from faultmaven.config.protection import get_production_protection_settings
+from faultmaven.config.settings import get_settings
 from faultmaven.core.investigation.terminal_transitions import execute_user_closure
 from faultmaven.exceptions import (
     CASE_ARCHIVE_IN_PROGRESS,
@@ -194,6 +195,23 @@ async def test_every_write_that_holds_the_lease_is_told_what_holds_the_gate(
         assert (await gated.write(route)).status_code < 300, route
 
 
+@pytest.mark.parametrize("begin", ANSWERS)
+async def test_the_date_stays_while_archiving_holds_the_gate(gated, monkeypatch, begin):
+    """A finished case that is due: a delete's gate takes the date off."""
+    started = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(get_settings().case, "archiving_start_date", started.date())
+    await gated.seed(_GENERATE[0])
+
+    async def archives_at():
+        return (await gated.ask(*_DETAIL)).json()["archives_at"]
+
+    shown = await archives_at()
+    assert datetime.fromisoformat(shown) == started
+    held = await getattr(gated.gate, begin)(GATE)
+    assert await archives_at() == (None if begin == "begin" else shown)
+    await held.end(deleted=False)
+
+
 @pytest.mark.parametrize("fails", [False, True])
 @pytest.mark.parametrize("route", CONTENT_WRITES, ids=" ".join)
 async def test_neither_a_delete_nor_archiving_starts_beside_a_write(
@@ -354,7 +372,7 @@ async def test_a_write_publishes_the_503_codes_it_answers(gated, monkeypatch, ro
     for code, timed in answered:
         assert f"`{code}`" in said["description"]
         assert (f"`{code}`, with no `Retry-After`" in said["description"]) is not timed
-    assert "A 503 with no code" in said["description"]
+    assert "A 503 with no `x-error-code`" in said["description"]
 
 
 async def test_with_the_lease_store_down_each_write_goes_on_as_before(gated):

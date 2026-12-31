@@ -496,7 +496,7 @@ _UNAVAILABLE = {
     ),
     "DATABASE_UNAVAILABLE": (
         "`DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be "
-        "reached, or did not answer in time: the request may have been saved, so "
+        "reached or did not answer in time: the request may have been saved, so "
         "reload before retrying)"
     ),
 }
@@ -511,11 +511,15 @@ def leased_write_unavailable_response(*others: str) -> dict:
             "description": (
                 "Told apart by `x-error-code`: "
                 f"{'; '.join(_UNAVAILABLE[code] for code in codes)}. A 503 with "
-                "no code is a service the route depends on that is not available."
+                "no `x-error-code` is an unlabelled one: a service the route depends "
+                "on is not available."
             ),
             "headers": {
                 "x-error-code": {"schema": {"type": "string", "enum": codes}},
-                "Retry-After": {"schema": {"type": "integer"}},
+                "Retry-After": {
+                    "description": "Seconds; never with an unlabelled 503.",
+                    "schema": {"type": "integer"},
+                },
             },
         }
     }
