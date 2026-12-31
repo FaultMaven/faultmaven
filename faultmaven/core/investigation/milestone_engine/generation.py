@@ -117,6 +117,7 @@ from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
     is_empty_result,
 )
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.model_context import prompt_sizing_identity
 from faultmaven.utils.schema_converter import omit_schema_properties
 
@@ -217,7 +218,9 @@ _EMPTY_EVIDENCE_SEARCH = (
 
 #: The turn time a gathering step leaves for the answer (#3625). Measured
 #: 2026-12-30 on gpt-6-luna-1 at low effort: 67 answer calls, median 16 s, the
-#: slowest 37 s.
+#: slowest 37 s. With SAVE_BEFORE_ANSWERING, on a slower day (2026-12-31): 45
+#: calls, median 30 s, three over 40 s, the slowest 43 s. Only a turn whose
+#: gathering spent all its time leaves the answer no more than this.
 ANSWER_RESERVE_SECONDS = 40.0
 
 #: The fields a carried dict result loses, per tool: what the tool wrote to
@@ -1488,11 +1491,17 @@ class StructuredOutputGenerator:
             for tc in tool_calls:
                 func_name = tc.function.get("name", "")
                 args_str = tc.function.get("arguments", "{}")
+                # The tool's name once resolved, for every metric's label and for
+                # the line: a hallucinated name folds into "unknown", so an
+                # inventive model can't mint a label per invention.
+                metric_tool = (
+                    func_name if func_name in offered_tool_names else "unknown"
+                )
                 logger.info(
                     "Tool loop iter %d: LLM called tool=%s (call %s) args_len=%d",
                     iteration,
-                    func_name,
-                    tc.id,
+                    metric_tool,
+                    loggable_id(tc.id),
                     len(args_str if isinstance(args_str, str) else str(args_str)),
                 )
 
@@ -1509,14 +1518,9 @@ class StructuredOutputGenerator:
                     args_well_formed = False
 
                 # Reliability metric (read-only): did the MODEL hold up the
-                # invocation contract? Same label bounding as the budget
-                # metrics below — a hallucinated name folds into "unknown"
-                # so an inventive model can't mint a label per invention.
+                # invocation contract?
                 # execution_error is applied by the dispatch below, which
                 # always records the attempt (see the try/finally).
-                metric_tool = (
-                    func_name if func_name in offered_tool_names else "unknown"
-                )
                 if func_name not in offered_tool_names:
                     _attempt_outcome = "unknown_tool"
                 elif not args_well_formed:

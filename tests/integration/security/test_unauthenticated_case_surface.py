@@ -1,6 +1,6 @@
 """The case router, driven with no credential against services that all fail.
 
-The twenty-nine gated operations on this router that resolve the case service,
+The gated operations on this router that resolve the case service,
 among them the twenty-two #1527 fixed and ``GET /cases/{case_id}/uploaded-files``,
 fixed by #2356. Those carried #1494's shape: the gate was declared as a
 trailing handler parameter while the case service was declared above it, and
@@ -116,6 +116,7 @@ DRIVEN: dict[tuple[str, str], dict] = {
     ("GET", "/api/v1/cases/{case_id}/reports/{report_id}/download"): {
         "url": "/api/v1/cases/c1/reports/r1/download"
     },
+    ("GET", "/api/v1/cases/{case_id}/record"): {"url": "/api/v1/cases/c1/record"},
     ("GET", "/api/v1/cases/{case_id}/ui"): {"url": "/api/v1/cases/c1/ui"},
     ("GET", "/api/v1/cases/{case_id}/uploaded-files"): {
         "url": "/api/v1/cases/c1/uploaded-files"

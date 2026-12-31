@@ -92,7 +92,8 @@ in a file under ``cli/`` and in a checked refusal's construction in any file
 attribute in :data:`SAFE_ATTRS`, off any receiver (``e.status_code``,
 ``r.original_exception.status_code``,
 ``e.returncode``, ``e.item_id``, the knowledge item id our code sets on
-``IngestOutcomeUnknown``, ``e.limit_type``, ``e.current_count``, ``e.limit`` and
+``IngestOutcomeUnknown``, ``e.archive_id``, the id our code made for the archive
+an ``ArchiveReadError`` is about, ``e.limit_type``, ``e.current_count``, ``e.limit`` and
 ``e.retry_after``, the limit and counts our code sets on ``RateLimitError``,
 ``e.lookup``, the fixed label (``user_id``, ``username`` or ``email``) our code
 sets on ``UserLookupFailed``, whose ``identifier`` stays unsafe,
@@ -238,6 +239,7 @@ SAFE_ATTRS = frozenset(
         "__class__",
         "__name__",
         "item_id",
+        "archive_id",
         "limit_type",
         "current_count",
         "limit",

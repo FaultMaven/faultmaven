@@ -728,8 +728,8 @@ async def test_auto_title_is_named_by_length(lines, generated):
 # ── runbook_creation.py: _run_runbook_conversion ──────────────────────────
 
 
-async def test_runbook_draft_is_named_by_id_and_title_length(lines):
-    draft = MagicMock(runbook_id="rb_0123456789ab", title=TITLE, quality_score=0.9)
+async def test_runbook_draft_is_named_by_its_case_and_title_length(lines):
+    draft = MagicMock(runbook_id="redis-grumbelow", title=TITLE, quality_score=0.9)
     conversion = MagicMock()
     conversion.convert_from_case = AsyncMock(return_value=MagicMock(drafts=[draft]))
     repo = MagicMock()
@@ -745,10 +745,11 @@ async def test_runbook_draft_is_named_by_id_and_title_length(lines):
     await engine.runbooks._run_runbook_conversion(
         conversion, request, "u1", "o1", committed=committed
     )
-    fields = _named(
-        lines(), "Runbook draft created", "rb_0123456789ab", f"title_len={len(TITLE)}"
-    )
+    (line,) = [line for line in lines() if "Runbook draft created" in line]
+    fields = _named([line], "case_aabb11223344", f"title_len={len(TITLE)}")
     assert fields["case_id"] == "case_aabb11223344"
+    # The id is made from the title the model wrote (#3626).
+    assert "grumbelow" not in line
 
 
 # ── investigation_service/service.py: _dispatch_turn ──────────────────────
@@ -1139,7 +1140,7 @@ def test_an_rca_infeasible_close_is_named_by_proposal_and_length(lines):
 # ── milestone_engine/generation.py ────────────────────────────────────────
 
 
-async def test_a_tool_call_is_named_by_id_and_argument_length(lines):
+async def test_a_tool_call_is_named_by_tool_and_argument_length(lines):
     import json
     from unittest.mock import AsyncMock, MagicMock
 
@@ -1174,8 +1175,7 @@ async def test_a_tool_call_is_named_by_id_and_argument_length(lines):
     )
     _named(
         lines(),
-        "LLM called tool",
-        "call_2890",
+        "LLM called tool=search_file (call <unrecognized id, 9 characters>)",
         f"args_len={len(json.dumps(arguments))}",
     )
 

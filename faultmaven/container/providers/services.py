@@ -191,6 +191,7 @@ def create_case_service(
             delete_gate=CaseDeleteGate(redis_client),
             deletion_records=deletion_records,
             record_ids=RunbookConversionEraser(get_db_session).ids_of_case,
+            archive_storage=file_storage_service,
         )
     except Exception as e:
         raise RequiredServiceConstructionError(

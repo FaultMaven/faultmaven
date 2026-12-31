@@ -50,7 +50,7 @@ Every file stored via `FileStorageService.store_file()` gets a companion
 
     {
         "case_id": "case_abc",
-        "organization_id": "org_xyz",
+        "enterprise_id": "ent_xyz",
         "uploaded_at": "2026-04-18T10:00:00+00:00",
         "linked": false,
         "schema_version": 1

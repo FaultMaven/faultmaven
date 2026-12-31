@@ -24,16 +24,24 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 
+from faultmaven.api.exception_handlers import (
+    DATABASE_UNAVAILABLE,
+    REVOCATION_STATE_UNKNOWN,
+)
 from faultmaven.api.middleware.idempotency import declare_replay_case
 from faultmaven.api.v1.auth_dependencies import require_authentication
+from faultmaven.api.v1.dependencies import case_lease, take_case_lease
 from faultmaven.config.settings import get_settings
 from faultmaven.exceptions import (
+    CASE_NOT_FOUND,
+    CASE_RECORD_NOT_FOUND,
+    CASE_RECORD_UNAVAILABLE,
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
     DUPLICATE_REQUEST,
     AuthorizationError,
-    CaseBeingDeletedError,
     CaseNotDriverError,
+    CaseRecordError,
     CommitOutcomeUnknown,
     ConflictError,
     FaultMavenException,
@@ -48,10 +56,8 @@ from faultmaven.infrastructure.concurrency.inflight import (
     CASE_DELETE_UNAVAILABLE,
     CASE_WORK_IN_PROGRESS,
     DELETE_UNAVAILABLE_RETRY_AFTER_SECONDS,
-    CaseDeleteInProgress,
     CaseDeleteUnavailable,
     CaseWorkInProgress,
-    hold_case,
 )
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api import ErrorDetail, ErrorResponse, TitleResponse
@@ -64,11 +70,13 @@ from faultmaven.models.api_models import (
     CaseDetail,
     CaseListFilter,
     CaseListResponse,
+    CaseRecord,
     CaseSearchRequest,
     CaseSummary,
     CaseUpdateRequest,
     bound_to_utc,
     conflict_response,
+    leased_write_unavailable_response,
 )
 from faultmaven.models.case_ui import CaseUIResponse
 from faultmaven.models.interfaces_case import ICaseService
@@ -80,7 +88,6 @@ from faultmaven.modules.case.api.routes.dependencies import (
     _di_get_creator_service_channel,
     _di_get_session_service_dependency,
     _is_default_case_title,
-    case_marked_http,
     case_not_driver_http,
     case_not_found_http,
     check_case_service_available,
@@ -137,8 +144,9 @@ CASE_DELETE_OUTCOME_UNKNOWN = "CASE_DELETE_OUTCOME_UNKNOWN"
         409: {
             "description": (
                 f"`{CASE_WORK_IN_PROGRESS}`: a turn on the case, or work one "
-                "started, or a title generation on the case is still running, "
-                "or another delete of it is. Nothing was cleared; retry after "
+                "started, or a title generation or a write to its title, "
+                "description or reports is still running, or another delete or "
+                "the archiving of it is. Nothing was cleared; retry after "
                 f"`Retry-After` seconds. `{DUPLICATE_REQUEST}`: this session sent "
                 "the same request moments ago, and this one did nothing; the "
                 "first may already have gone through."
@@ -239,10 +247,11 @@ async def delete_case(
     Any other reader — the driver included — is refused with 403.
 
     While a turn on the case, or work one started (its upload links, evidence
-    indexing, a runbook draft), or a title generation on the case is still
-    running, on any server, the delete answers 409 `CASE_WORK_IN_PROGRESS`
-    with `Retry-After` and clears nothing. A turn or a title generation sent
-    while the delete runs is refused with 409 `CASE_DELETE_IN_PROGRESS`, and
+    indexing, a runbook draft), a title generation, a report being generated or
+    another write to its title, description or reports, or its archiving, is
+    still running, on any server, the delete answers 409 `CASE_WORK_IN_PROGRESS`
+    with `Retry-After` and clears nothing. Any of them but the archiving, sent
+    while the delete runs, is refused with 409 `CASE_DELETE_IN_PROGRESS`, and
     `GET /cases/{case_id}` reads `deleting: true` while the delete's tombstone
     stands: until it is removed or lapses, or the case is gone (404) (#2510).
     If whether work is in flight cannot be read (#2096), or the record that a
@@ -859,11 +868,13 @@ async def get_case(
     read-only and read it again until it is gone (404) or `deleting` clears
     (#2510).
 
-    For an archived case `archive` is set, `description` is a fixed text and the
-    counts are 0: its title, state, how it ended, creator, driver and shares
-    stay. Every other route that returns its content, and every write but a
-    delete and an unshare, answers 409 `CASE_ARCHIVED`. From 14 days before a
-    finished case can be archived, `archives_at` says when.
+    For an archived case `archive` is set, `description` is a fixed text, the
+    counts are 0, `escalated` is false and `current_turn` is `investigation_turn`:
+    its title, state, how it ended, milestones, creator, driver and shares
+    stay. What it held is in `GET /cases/{case_id}/record`. Every other route
+    that returns its content, and every write but a delete and an unshare,
+    answers 409 `CASE_ARCHIVED`. From 14 days before a finished case can be
+    archived, `archives_at` says when.
     """
     case_service = check_case_service_available(case_service)
 
@@ -873,7 +884,7 @@ async def get_case(
     response.headers["Expires"] = "0"
 
     try:
-        # The one read of an archived case that answers: without its content.
+        # An archived case is answered too, without its content.
         case = await resolve_case(
             case_service, case_id, current_user.user_id, content=False
         )
@@ -915,6 +926,76 @@ async def get_case(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=error_response.model_dump(),
         )
+
+
+def _told_apart(meanings: Dict[str, str], more: str = "", **headers: Any) -> dict:
+    """A published answer whose ``x-error-code`` is one of ``meanings``."""
+    schema = {"type": "string", "enum": [*meanings]}
+    told = "; ".join(f"`{code}`: {meaning}" for code, meaning in meanings.items())
+    return {
+        "description": f"{told}.{more}",
+        "headers": {"x-error-code": {"schema": schema}, **headers},
+    }
+
+
+@router.get(
+    "/{case_id}/record",
+    response_model=CaseRecord,
+    responses={
+        404: _told_apart(
+            {
+                CASE_NOT_FOUND: "the case does not exist, was deleted, or the "
+                "caller cannot read it; the three are not told apart",
+                CASE_RECORD_NOT_FOUND: "the caller can read the case, and it is "
+                "not archived",
+            }
+        ),
+        503: _told_apart(
+            {
+                CASE_RECORD_UNAVAILABLE: "the record is missing or damaged, or its "
+                "storage failed, which says nothing about what the case held",
+                DATABASE_UNAVAILABLE: "the database could not be reached or did "
+                "not answer in time",
+                REVOCATION_STATE_UNKNOWN: "the authentication every route requires "
+                "could not read the token revocation store",
+            },
+            " A 503 with no `x-error-code` is an unlabelled one: a service the "
+            "route depends on is not available.",
+            **{
+                "Retry-After": {
+                    "description": "Seconds; never with an unlabelled 503.",
+                    "schema": {"type": "integer"},
+                }
+            },
+        ),
+    },
+    dependencies=[Depends(require_authentication)],
+)
+@trace("api_get_case_record")
+async def get_case_record(
+    case_id: str,
+    response: Response,
+    case_service: Optional[ICaseService] = Depends(_di_get_case_service_dependency),
+    current_user: UserDTO = Depends(require_authentication),
+) -> CaseRecord:
+    """
+    Read the record of an archived case
+
+    Whoever may read the case may read its record; that is checked at every read.
+    The text is given only when it is exactly what was archived.
+    """
+    case_service = check_case_service_available(case_service)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await case_service.read_record(case_id, current_user.user_id)
+    except NotFoundError as absent:
+        raise case_not_found_http() from absent
+    except CaseRecordError as refused:
+        if refused.error_code == CASE_RECORD_NOT_FOUND:
+            headers = {"x-error-code": CASE_RECORD_NOT_FOUND}
+            raise HTTPException(404, "This case is not archived.", headers)
+        headers = {"x-error-code": CASE_RECORD_UNAVAILABLE, "Retry-After": "60"}
+        raise HTTPException(503, "This case's record cannot be read now.", headers)
 
 
 @router.get(
@@ -1017,12 +1098,14 @@ async def get_case_ui(
             "or `concurrent_update`); the turn route's `x-expected-version` and "
             "`x-actual-version` are not sent. ",
         ),
+        **leased_write_unavailable_response(),
     },
     dependencies=[Depends(require_authentication)],
 )
 @trace("api_update_case")
 async def update_case(
     case_id: str,
+    raw_request: Request,
     request: CaseUpdateRequest,
     case_service: Optional[ICaseService] = Depends(_di_get_case_service_dependency),
     current_user: UserDTO = Depends(require_authentication),
@@ -1070,7 +1153,9 @@ async def update_case(
 
         # Raises its access verdict rather than answering False: the case
         # deleted, or its driver changed, while the update ran (#2806).
-        await case_service.update_case(case_id, updates, current_user.user_id)
+        # Under the case's lease it reads the driver and the marks again.
+        async with case_lease(raw_request, case):
+            await case_service.update_case(case_id, updates, current_user.user_id)
 
         # Return successful update response as expected by tests
         return {
@@ -1142,6 +1227,7 @@ async def update_case(
             *KEYED_CODES,
             lead="Conflict; this request wrote no title. ",
         ),
+        **leased_write_unavailable_response(),
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -1179,6 +1265,8 @@ async def generate_case_title(
       generates and writes the title, as a turn does, so a delete of the case
       meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).
     - 409 ``CASE_ARCHIVED``: the case is archived; no title was written.
+    - 503 ``CASE_ARCHIVE_IN_PROGRESS`` + ``Retry-After``: the case is being
+      archived; no title was written (#3576).
     - 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a
       different request body; nothing was generated or written.
     - 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request
@@ -1191,7 +1279,7 @@ async def generate_case_title(
       a title (pre-LLM length gate, or LLM + fallback both fail).
       Clients SHOULD keep the existing title unchanged and may retry
       later.
-    - 503: the check that keeps sensitive data out of titles could not run
+    - 503, unlabelled: the check that keeps sensitive data out of titles could not run
       (a server-side dependency is unavailable), so no title was written.
       The detail is generic. Clients SHOULD keep the existing title and may
       retry later.
@@ -1271,14 +1359,15 @@ async def generate_case_title(
         # its row, which a delete erases. A delete refuses while this stands;
         # one already running refuses this call before the registry or the
         # conversation is read (#2580).
+        case_hold = await take_case_lease(request, case)
         try:
-            case_hold = await hold_case(
-                getattr(request.app.state, "redis_client", None),
-                (case.enterprise_id, case.case_id),
+            # Read again under the lease: it can have been marked or ended
+            # meanwhile (#3576).
+            case = await resolve_case(
+                case_service, case_id, current_user.user_id, driver_only=True
             )
-        except CaseDeleteInProgress:
-            raise case_marked_http(CaseBeingDeletedError()) from None
-        try:
+            if case.is_terminal and not _is_default_case_title(case.title):
+                return TitleResponse(title=case.title)
             generated_title, title_source, substance_length = (
                 await _generate_and_persist_title(
                     case=case,

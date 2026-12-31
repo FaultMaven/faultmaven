@@ -263,6 +263,16 @@ OTHER_READERS: dict[tuple[str, str], tuple[int, str]] = {
         "a metric screen: equality with the confirming turn's own message "
         "marks a resubmission, which is not counted; nothing reaches a model",
     ),
+    # #3652: a fix is dated to the previous message only when it holds the
+    # words the model quotes as reporting it.
+    (
+        "faultmaven/core/investigation/milestone_engine/stage_gates.py",
+        "_turn_saying",
+    ): (
+        1,
+        "looks for the model's own quote in this turn's user message and the "
+        "previous one, skipping rows the server wrote; nothing reaches a model",
+    ),
     # Contract 11.2.0: which KB excerpts are new this turn is decided against
     # the previous assistant row's stored sources.
     (

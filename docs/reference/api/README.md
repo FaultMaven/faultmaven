@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.10.1
+**Version:** 19.13.1
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -141,6 +141,9 @@ widen all of those at once. Keeping the elevated path separate is also what
 makes the Standalone All Cases view openable (#846) without touching the
 user-facing route.
 
+An archived case answers 409 ``CASE_ARCHIVED``, and so does its transcript:
+once its live data is cleared, it would show as a case that held nothing.
+
 **Tags:** `Admin - Cases`
 
 **Auth:** `HTTPBearer`
@@ -152,6 +155,7 @@ user-facing route.
 **Responses:**
 
 - `200` — Successful Response ([`AdminCaseContentResponse`](#admincasecontentresponse))
+- `409` — `x-error-code: CASE_ARCHIVED`: the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `503` — `x-error-code: DATABASE_UNAVAILABLE`: the database could not be reached or did not answer in time, the case read included; a retry after `Retry-After` seconds is safe (the access may already be recorded). A 503 without that code is another dependency's.
 
@@ -183,6 +187,7 @@ across different rules would let one of them drift.
 
 - `200` — Successful Response ([`AdminCaseMessagesResponse`](#admincasemessagesresponse))
 - `404` — The case does not exist or the operator's read scope cannot see it. Carries `x-error-code: CASE_NOT_FOUND` when the case was deleted after the existence check, and no `x-error-code` otherwise.
+- `409` — `x-error-code: CASE_ARCHIVED`: the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `503` — `x-error-code: DATABASE_UNAVAILABLE`: the database could not be reached or did not answer in time, the case read included; a retry after `Retry-After` seconds is safe (the access may already be recorded). A 503 without that code is another dependency's.
 
@@ -1741,11 +1746,13 @@ While a delete of the case runs, `deleting` is true: show the case
 read-only and read it again until it is gone (404) or `deleting` clears
 (#2510).
 
-For an archived case `archive` is set, `description` is a fixed text and the
-counts are 0: its title, state, how it ended, creator, driver and shares
-stay. Every other route that returns its content, and every write but a
-delete and an unshare, answers 409 `CASE_ARCHIVED`. From 14 days before a
-finished case can be archived, `archives_at` says when.
+For an archived case `archive` is set, `description` is a fixed text, the
+counts are 0, `escalated` is false and `current_turn` is `investigation_turn`:
+its title, state, how it ended, milestones, creator, driver and shares
+stay. What it held is in `GET /cases/{case_id}/record`. Every other route
+that returns its content, and every write but a delete and an unshare,
+answers 409 `CASE_ARCHIVED`. From 14 days before a finished case can be
+archived, `archives_at` says when.
 
 **Tags:** `cases`
 
@@ -1795,6 +1802,7 @@ may update it (ADR-020 D2): a reader who does not drive it gets 403
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
 - `409` — Conflict; this request wrote nothing. A description edit that finds the case terminal, or a lost race, after the case was read answers the shared conflict body (`error`, `detail`, `status_code`, `resource_type`, `resource_id`, `conflict_reason`: `already_closed` or `concurrent_update`); the turn route's `x-expected-version` and `x-actual-version` are not sent. Told apart by `x-error-code`: `CASE_TERMINAL` (the case is already resolved or closed, and read-only); `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`: the case changed meanwhile; reload and retry); `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `CASE_ARCHIVED` (the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `503` — Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
 
 ---
 
@@ -1842,10 +1850,11 @@ Only the case's CREATOR may delete it: delete is governance (ADR-020 D2).
 Any other reader — the driver included — is refused with 403.
 
 While a turn on the case, or work one started (its upload links, evidence
-indexing, a runbook draft), or a title generation on the case is still
-running, on any server, the delete answers 409 `CASE_WORK_IN_PROGRESS`
-with `Retry-After` and clears nothing. A turn or a title generation sent
-while the delete runs is refused with 409 `CASE_DELETE_IN_PROGRESS`, and
+indexing, a runbook draft), a title generation, a report being generated or
+another write to its title, description or reports, or its archiving, is
+still running, on any server, the delete answers 409 `CASE_WORK_IN_PROGRESS`
+with `Retry-After` and clears nothing. Any of them but the archiving, sent
+while the delete runs, is refused with 409 `CASE_DELETE_IN_PROGRESS`, and
 `GET /cases/{case_id}` reads `deleting: true` while the delete's tombstone
 stands: until it is removed or lapses, or the case is gone (404) (#2510).
 If whether work is in flight cannot be read (#2096), or the record that a
@@ -1869,7 +1878,7 @@ Returns 204 No Content when the delete ended or the case was gone.
 - `202` — The case is marked as being deleted, and this request could not confirm that the delete ended: the case is gone already, or the server finishes the delete later. No body. The case is in no list and takes no write.
 - `204` — Case deleted successfully
 - `403` — The caller can read the case but did not create it.
-- `409` — `CASE_WORK_IN_PROGRESS`: a turn on the case, or work one started, or a title generation on the case is still running, or another delete of it is. Nothing was cleared; retry after `Retry-After` seconds. `DUPLICATE_REQUEST`: this session sent the same request moments ago, and this one did nothing; the first may already have gone through.
+- `409` — `CASE_WORK_IN_PROGRESS`: a turn on the case, or work one started, or a title generation or a write to its title, description or reports is still running, or another delete or the archiving of it is. Nothing was cleared; retry after `Retry-After` seconds. `DUPLICATE_REQUEST`: this session sent the same request moments ago, and this one did nothing; the first may already have gone through.
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `500` — `CASE_DELETE_OUTCOME_UNKNOWN`: the database did not answer when the case was being marked as being deleted, so whether it will be deleted is not known. Its stores are cleared. Deleting it again is safe. No `Retry-After` is sent. Without an `x-error-code`, `DELETE_CASE_ERROR` in the body: the delete failed, and the case stays unless an earlier delete marked it.
 - `503` — `CASE_DELETE_UNAVAILABLE`: whether work on the case is in flight could not be read, or the record that a delete starts with could not be stored. Nothing was cleared; retry after `Retry-After` seconds.
@@ -1946,6 +1955,7 @@ Returns:
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
 - `409` — Told apart by `x-error-code`: `CASE_TERMINAL` (the case is already resolved or closed, and read-only); `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`: the case changed meanwhile; reload and retry); `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `CASE_ARCHIVED` (the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `503` — Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds); `DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be reached or did not answer in time: the request may have been saved, so reload before retrying). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
 
 ---
 
@@ -2143,6 +2153,34 @@ Supports pagination and includes metadata about message retrieval status.
 
 ---
 
+### `/api/v1/cases/{case_id}/record`
+
+#### GET
+
+**Get Case Record**
+
+Read the record of an archived case
+
+Whoever may read the case may read its record; that is checked at every read.
+The text is given only when it is exactly what was archived.
+
+**Tags:** `cases`
+
+**Auth:** `HTTPBearer`
+
+**Parameters:**
+
+- `case_id` (path, required)
+
+**Responses:**
+
+- `200` — Successful Response ([`CaseRecord`](#caserecord))
+- `404` — `CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart; `CASE_RECORD_NOT_FOUND`: the caller can read the case, and it is not archived.
+- `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `503` — `CASE_RECORD_UNAVAILABLE`: the record is missing or damaged, or its storage failed, which says nothing about what the case held; `DATABASE_UNAVAILABLE`: the database could not be reached or did not answer in time; `REVOCATION_STATE_UNKNOWN`: the authentication every route requires could not read the token revocation store. A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
+
+---
+
 ### `/api/v1/cases/{case_id}/report-recommendations`
 
 #### GET
@@ -2265,6 +2303,7 @@ This endpoint allows regeneration if the original was missing or needs refresh.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
 - `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `CASE_ARCHIVED` (the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `503` — Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
 
 ---
 
@@ -2383,6 +2422,8 @@ Generate a concise, case-specific title from case messages and metadata.
   generates and writes the title, as a turn does, so a delete of the case
   meanwhile answers 409 ``CASE_WORK_IN_PROGRESS`` (#2580).
 - 409 ``CASE_ARCHIVED``: the case is archived; no title was written.
+- 503 ``CASE_ARCHIVE_IN_PROGRESS`` + ``Retry-After``: the case is being
+  archived; no title was written (#3576).
 - 409 ``IDEMPOTENCY_KEY_REUSE``: the ``Idempotency-Key`` was used for a
   different request body; nothing was generated or written.
 - 409 ``IDEMPOTENCY_REQUEST_IN_PROGRESS`` + ``Retry-After``: a request
@@ -2395,7 +2436,7 @@ Generate a concise, case-specific title from case messages and metadata.
   a title (pre-LLM length gate, or LLM + fallback both fail).
   Clients SHOULD keep the existing title unchanged and may retry
   later.
-- 503: the check that keeps sensitive data out of titles could not run
+- 503, unlabelled: the check that keeps sensitive data out of titles could not run
   (a server-side dependency is unavailable), so no title was written.
   The detail is generic. Clients SHOULD keep the existing title and may
   retry later.
@@ -2420,6 +2461,7 @@ Generate a concise, case-specific title from case messages and metadata.
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
 - `409` — Conflict; this request wrote no title. Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `CASE_ARCHIVED` (the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `503` — Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
 
 ---
 
@@ -2479,7 +2521,9 @@ case (#2096). While `GET /cases/{case_id}` reads `deleting: true`, show
 the case read-only and read it again until it is gone (404) or `deleting`
 clears (#2510). The other 409s, `CASE_VERSION_CONFLICT`, `CASE_TERMINAL` and
 `IDEMPOTENCY_REPLAY_UNAVAILABLE`, are described with the 409 response. An
-archived case answers 409 `CASE_ARCHIVED`, a used key included.
+archived case answers 409 `CASE_ARCHIVED`, a used key included. While a
+case is being archived a turn answers 503 `CASE_ARCHIVE_IN_PROGRESS` with
+`Retry-After`, and `deleting` stays false (#3576).
 
 **Timing.** `limits.turnResponseBoundSeconds` on
 `GET /api/v1/meta/capabilities` is the NOMINAL bound on this route's answer
@@ -2514,7 +2558,7 @@ likely to do so again, so retry at most once (it carries no `Retry-After`);
 - `409` — Conflict. Told apart by `x-error-code`: `TURN_IN_PROGRESS` (a turn with this `Idempotency-Key` is still running: retry with the same key after `Retry-After` seconds, the longest the running turn can still hold its claim — an upper bound, not when it finishes; it may finish sooner); `IDEMPOTENCY_KEY_REUSE` (the key was used for a different turn); `IDEMPOTENCY_REPLAY_UNAVAILABLE` (the turn committed but its response can no longer be replayed: reload the case); `CASE_VERSION_CONFLICT` (another writer changed the case while this turn ran; nothing committed); `CASE_TERMINAL` (the case is resolved or closed and refuses new data, a status change or a file reclassification; a text-only question is still answered); `CASE_DELETE_IN_PROGRESS` (the case is being deleted; nothing of the turn committed: reload the case, and while it reads `deleting: true` show it read-only and read it again until it is gone (404) or `deleting` clears); `CASE_ARCHIVED` (the case is archived: nothing ran, and a key used before is not replayed; do not retry).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 - `500` — `TURN_OUTCOME_UNKNOWN`: the turn may have committed. Its commit failed without the database saying it rolled back (it stopped answering during it, or the connection was lost), or answering it failed after the commit. Retry with the same `Idempotency-Key`: a committed turn is answered from its receipt, one that did not commit runs. Without a key, reload the case before sending the turn again. No `Retry-After` is sent. Any other `x-error-code` on a 500 means nothing of the turn committed. A 500 with no `x-error-code` failed outside the route (after it answered, or before it ran) and says nothing about the turn: treat it as `TURN_OUTCOME_UNKNOWN`.
-- `503` — Unavailable; nothing of the turn committed, and a retry after `Retry-After` seconds is safe. Told apart by `x-error-code`: `DATABASE_UNAVAILABLE` (the database could not be reached or did not answer while the turn was being prepared or before its commit); `TENANT_TURN_CAP_UNAVAILABLE` (the usage allowance could not be checked); `LLM_OVER_CAPACITY`, `LLM_PROVIDER_UNAVAILABLE` and `LLM_INVALID_RESPONSE` (the AI provider could not answer usably); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store). A 503 with neither header is an unlabelled one: a service the route depends on is not available.
+- `503` — Unavailable; nothing of the turn committed, and a retry after `Retry-After` seconds is safe. Told apart by `x-error-code`: `DATABASE_UNAVAILABLE` (the database could not be reached or did not answer while the turn was being prepared or before its commit); `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `TENANT_TURN_CAP_UNAVAILABLE` (the usage allowance could not be checked); `LLM_OVER_CAPACITY`, `LLM_PROVIDER_UNAVAILABLE` and `LLM_INVALID_RESPONSE` (the AI provider could not answer usably); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store). A 503 with neither header is an unlabelled one: a service the route depends on is not available.
 - `504` — Timeout; nothing of the turn committed. Told apart by `x-error-code`: `REQUEST_TIMEOUT` (the turn used its whole ceiling, `limits.turnCeilingSeconds` on `GET /api/v1/meta/capabilities`, on this input; the same input is likely to exhaust it again, so a client retries at most once, and no `Retry-After` is sent); `LLM_TIMEOUT` (the AI provider timed out: transient, retry after `Retry-After` seconds).
 
 ---
@@ -3726,6 +3770,7 @@ Generate post-mortem, executive summary, or technical analysis reports using LLM
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
 - `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `CASE_ARCHIVED` (the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `503` — Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds); `DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be reached or did not answer in time: the request may have been saved, so reload before retrying). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
 
 ---
 
@@ -3777,6 +3822,7 @@ Update report title or content
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
 - `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `CASE_ARCHIVED` (the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `503` — Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
 
 ---
 
@@ -3800,6 +3846,7 @@ Permanently delete a report (runbooks cannot be deleted)
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
 - `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `CASE_ARCHIVED` (the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `503` — Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
 
 ---
 
@@ -3829,6 +3876,7 @@ Mark case as closed and link final report
 - `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written. Unlabelled: the case belongs to another enterprise.
 - `409` — Told apart by `x-error-code`: `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `CASE_ARCHIVED` (the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through); `IDEMPOTENCY_KEY_REUSE` (the `Idempotency-Key` was used for a different request body: use a new key); `IDEMPOTENCY_REQUEST_IN_PROGRESS` (a request with this key is still being processed: wait, then reload, or retry with the same key, which waits again for the first request's answer; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+- `503` — Told apart by `x-error-code`: `CASE_ARCHIVE_IN_PROGRESS` (the case is being archived: nothing ran and nothing was saved; send the same request again after `Retry-After` seconds); `REVOCATION_STATE_UNKNOWN` (the authentication every route requires could not read the token revocation store: nothing ran; retry after `Retry-After` seconds). A 503 with no `x-error-code` is an unlabelled one: a service the route depends on is not available.
 
 ---
 
@@ -5142,7 +5190,7 @@ Detailed case information for single case view.
 
 **Properties:**
 
-- `archive` (object, optional) — Set when the case is archived: it is read-only and in no list or search. On `GET /cases/{case_id}` its `description` is then a fixed text and its counts are 0, which says nothing about what the case held; every other read of its content answers 409 `CASE_ARCHIVED`. Null for a case that is not archived.
+- `archive` (object, optional) — Set when the case is archived: it is read-only and in no list or search. On `GET /cases/{case_id}` its `description` is then a fixed text, its counts are 0 and `escalated` is false, which says nothing about what the case held, and `current_turn` is `investigation_turn`. `GET /cases/{case_id}/record` holds the content; every other read of it answers 409 `CASE_ARCHIVED`. Null for a case that is not archived.
 - `archives_at` (object, optional) — The earliest time this finished case can be archived, in UTC: 90 days after the latest of its end, its last user turn and an undo of its archiving, and never before the server's start date. A daily job archives the case at its next run after that, so the time can be in the past: the case is then due to be archived. A new turn moves it. Null until 14 days before it, for a case that is not finished, is archived or is being deleted, and on a server that archives nothing. Set on `GET /cases/{case_id}`; null on every other surface that embeds `CaseDetail`.
 - `case_id` (string, required)
 - `closed_at` (object, required)
@@ -5260,6 +5308,17 @@ A case's outcome, read from its outcome record alone (#2615 S4c-1).
 
 - `closure` (object, optional) — Null unless the case is CLOSED and its terminal outcome record is stored: null on a RESOLVED or open case. A client then renders a bare closed state for a CLOSED case, never a label of its own.
 - `solution_label` (object, optional) — The solution row's label, read from the outcome record alone: "Verified" when the record shows `solution_verified`, "Confirmed to work" when the outcome record folded under CLOSED with `resolution_declined`, else "Not verified". Set for every case with an outcome record. Display copy, not contract: its text may change in any release.
+
+---
+
+### CaseRecord
+
+The record of an archived case.
+
+**Properties:**
+
+- `archived_at` (string, required)
+- `text` (string, required) — The case as a person reads it: title, description, state, conversation, file names, evidence summaries, hypotheses, proposed solutions and reports. Plain text: never render it as Markdown or HTML. It can hold control characters.
 
 ---
 

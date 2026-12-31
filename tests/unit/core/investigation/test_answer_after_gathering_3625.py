@@ -20,7 +20,10 @@ import pytest
 
 from faultmaven.api.exception_handlers import llm_service_error_http_exception
 from faultmaven.core.investigation import turn_budget
-from faultmaven.core.investigation.milestone_engine import generation
+from faultmaven.core.investigation.milestone_engine import (
+    generation,
+    turn_generation,
+)
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.tool_messages import (
@@ -584,6 +587,85 @@ def test_an_investigating_answer_asks_only_after_the_results(monkeypatch, stage,
         assert sends_to_user not in prompt
     if mode == "directed_analysis":
         assert "take them from <tool_results> if they are there, else ask" in prompt
+
+
+@pytest.mark.parametrize("stage", list(InvestigationStage))
+@pytest.mark.parametrize("gathered", [(), ("a result",)], ids=["nothing", "result"])
+def test_the_answer_is_told_to_record_each_new_file(monkeypatch, stage, gathered):
+    """Last before the answering rule, where it was measured. Found nothing is
+    an answer after gathering too."""
+    monkeypatch.setattr(Case, "current_stage", property(lambda self: stage))
+    prompt = _answer_prompt_text(gathered, observation_tokens=16_000)
+    assert investigation.SAVE_BEFORE_ANSWERING + "Compose your answer under" in prompt
+
+
+@pytest.mark.parametrize("splits", [True, False])
+async def test_the_turn_sends_the_answer_the_instruction(monkeypatch, splits):
+    """The whole path: only the room the generator passes to the turn's prompt
+    builder tells the prompt it is the answer's."""
+    provider = _Provider(
+        _response(("search_file", {"evidence_id": "file_1", "query": "app"})),
+        _response(FINISH) if splits else RuntimeError("tools failed"),
+        _answer(),
+        disables_reasoning=splits,
+    )
+    registry = MagicMock()
+    registry.get_all_tools.return_value = []
+    registry.execute_tool = AsyncMock(return_value=ToolResult(success=True, data=FOUND))
+    engine = MilestoneEngine(
+        llm_provider=provider, repository=MagicMock(), investigation_tools=registry
+    )
+    monkeypatch.setattr(
+        engine.generator, "build_da_tool_schemas", lambda: [_SEARCH_TOOL]
+    )
+    monkeypatch.setattr(
+        engine.generator, "given_tools", lambda: frozenset({"search_file"})
+    )
+    monkeypatch.setattr(
+        engine.generator,
+        "build_tool_context",
+        AsyncMock(return_value=SimpleNamespace(kb_citations=KbCitations())),
+    )
+    monkeypatch.setattr(
+        turn_generation, "_route_toolless_turn_single_shot", lambda *a, **k: False
+    )
+    monkeypatch.setattr(turn_generation, "_should_force_tools", lambda *a, **k: False)
+
+    await turn_generation._generate_turn_response(
+        registry,
+        provider,
+        MagicMock(),
+        engine.generator,
+        case=_case(),
+        redaction_ctx=disabled_redaction(),
+        intent_data={"query_mode": "directed_analysis"},
+        user_id="user_1",
+        user_message="here is the pod",
+        bare_resolve_decline=False,
+    )
+
+    answer = provider.answers[-1]["prompt"]
+    assert FOUND in answer
+    assert ("SAVE BEFORE YOU ANSWER" in answer) is splits
+    for request in provider.gathering:
+        assert "SAVE BEFORE YOU ANSWER" not in str(request)
+
+
+@pytest.mark.parametrize("mode", ["knowledge_query", "agent_meta"])
+def test_a_turn_not_about_the_case_is_not_told_to_record(mode):
+    prompt = get_prompt_for_case(
+        _case(), "what is a pod?", processing_mode=mode, observation_tokens=16_000
+    )
+    assert "Compose your answer under" in prompt
+    assert "SAVE BEFORE YOU ANSWER" not in prompt
+
+
+@pytest.mark.parametrize("gathered", [(), ("a result",)], ids=["loop", "fallback"])
+def test_no_other_prompt_is_told_to_record(gathered):
+    """The tool loop's prompt and the non-tool fallback's pass no room."""
+    prompt = _answer_prompt_text(gathered)
+    assert "SAVE BEFORE YOU ANSWER" not in prompt
+    assert "\n\nCompose your answer under" in prompt
 
 
 def test_an_inquiry_answer_reads_the_results():

@@ -1,4 +1,5 @@
-"""``tests/log_guard.py`` reports a line that holds what a test sent (#3635)."""
+"""``tests/log_guard.py`` reports a line that holds what a test sent (#3635), or
+what a model's reply held (#3626)."""
 
 import linecache
 import re
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 import faultmaven
+from faultmaven.infrastructure.llm.providers.base import LLMResponse, ToolCall
 from tests import log_guard
 
 pytestmark = [pytest.mark.unit]
@@ -30,6 +32,9 @@ class Named:
 
 def write(line, *values, **fields):
     logger.warning(line, *values, extra=fields)
+
+def in_a_schemas_name(schema):
+    logger.warning("asked in %s", getattr(schema, "__name__", schema))
 
 def in_an_f_string(sent):
     logger.warning(f"The platform operator signed in: {sent}")
@@ -214,3 +219,42 @@ def test_what_one_test_sent_is_not_held_against_the_next(client):
     log_guard.start()
     client.post("/named/x")
     assert log_guard.take() == []
+
+
+def _reply(text="", **call):
+    function = {"name": call.get("name", ""), "arguments": call.get("arguments", "{}")}
+    calls = [ToolCall(id=call.get("id", ""), type="function", function=function)]
+    given = {"confidence": 1.0, "provider": "local", "model": "none"}
+    given |= {"tokens_used": 1, "response_time_ms": 1}
+    return LLMResponse(content=text, tool_calls=calls, **given)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        _reply(SENT),
+        _reply(f'{{"deep": [{{"leaf": "{SENT}"}}]}}'),
+        _reply(f'```json\n{{"{SENT}": 1}}\n```'),
+        _reply(name=SENT),
+        _reply(id=SENT),
+        _reply(arguments=f'{{"query": "{SENT}"}}'),
+        _reply(arguments={"query": SENT}),
+        _reply(arguments=SENT),
+    ],
+)
+def test_a_line_that_holds_a_value_of_a_reply_is_found(ours, reply):
+    """In every test that reads the reply, not only the one that built it."""
+    for _ in range(2):
+        log_guard.start()
+        with log_guard.expecting() as found:
+            assert reply.content or reply.tool_calls
+            ours["write"]("the model said %s", SENT)
+        assert found != []
+
+
+def test_a_line_may_name_the_schema_a_reply_was_asked_in(ours):
+    for schema, reported in ((type(SENT, (BaseModel,), {}), False), (SENT, True)):
+        with log_guard.expecting() as found:
+            assert _reply(name=SENT).tool_calls
+            ours["in_a_schemas_name"](schema)
+        assert bool(found) is reported

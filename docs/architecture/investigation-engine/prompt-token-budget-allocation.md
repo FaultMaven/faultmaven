@@ -138,9 +138,11 @@ Each rule is stated here only; other documents point here.
 3. **A file named but not shown is never called missing.** This extends the
    `UNSEEN TEXT` rule, in one place. With tools the model fetches it. Without,
    the reply says it was received, and may ask for the part it needs. *Partly
-   built:* `unseen_text_rule` covers an item that carries a cut marker. It does
-   not cover a file that is only counted, or an evidence row rendered as its
-   summary alone, which carries no marker.
+   built:* `unseen_text_rule` covers an item that carries a cut marker, and the
+   omission marker of a step without `search_file` says what it counts was
+   received and is not missing. (It also counts the engine's own inferences,
+   which nobody sent.) Neither covers an evidence row rendered as its summary
+   alone, which carries no marker.
 4. **The 0.6 evidence cap's reason (§5.1) covers steps that have the tools it
    pushes toward.** *Design, not built:* `_evidence_bounds` applies the cap
    whatever tools the step is given.
@@ -158,7 +160,7 @@ treats absence from such a section as a fact about the user or the case.
 | "Prior files remain in `<evidence_collected>`" (`prior_files_note`); summaries "persist after the structural index is evicted" (`INVESTIGATION_BASE`) | evidence | **Fails:** untrue when one is left out |
 | Next data point: "If it is in `<evidence_collected>`, use it", "Otherwise ask the user for it" (`evidence_grounding_block`) and "Ask the user for it" (`next_data_point_fetch`), both without search tools | evidence | **Fails** |
 | Missing data: "If evidence is missing" (`_EVIDENCE_EXAMPLES`), "data not available from any source" (`_GROUNDING_FORBIDDEN_REST`), "When no evidence is available or relevant" (`_DIAGNOSTIC_REASONING_BLOCK`), "missing data is neither a revision nor a false alarm — ask for the data" (`_get_diagnosis_focus_emphasis`), "incomplete, missing critical fields, or unusable" and "what specific data or input would unblock you" (`INVESTIGATION_BASE`) | evidence | **Fails** |
-| The omission marker: "ask for what you need" (`_omitted_marker`, without `search_file`) | evidence | **Fails:** it names no earlier file |
+| The omission marker: "received but not shown this turn; do not call it missing" (`_omitted_marker`, without `search_file`; it said "ask for what you need" until #3625) | evidence | Holds, but it names no earlier file (rule 2) |
 | "No evidence: What data can you share?" and "Do NOT ask the user to re-upload data that is already in `<evidence_collected>`" (`INQUIRY_TEMPLATE`) | evidence | **Fails:** silent on a file left out |
 | Symptom and cause: "look in `<evidence_collected>` … (or ask the user for them)" (`_symptom_signature_step`, without `search_file`); "name the exact file, window and command you need" (`_search_strategy`, `_zone_searches`, without search tools) | evidence | **Fails** |
 | Changes: "look in `<evidence_collected>` for changes" (`_timeline_anchor`, without `search_file`), then "When no change on the failing path turns up — ask specifically" (`rca_diagnosis_block`) | evidence | **Fails** |

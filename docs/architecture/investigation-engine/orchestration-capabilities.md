@@ -353,9 +353,10 @@ Open: whether a deeper push changes single-shot replies. The push takes at most 
 
 1. The provider declares it: `tools_disable_reasoning(model)`, False by default, True on `OpenAIProvider` for the families it pins. The engine asks the loop's receiver once per turn and names no model. Everywhere else the loop answers as before, with the same requests.
 2. The loop runs as in §5.4, with the schema tool replaced by `finish_gathering`, which takes no arguments. It ends when the model calls it, replies in text, or reaches the point where the loop would force the answer. No reply is read as an answer.
-3. The answer is the single-shot structured call, on the loop's model, with the prompt the non-tool fallback uses: built for no tools, every paste without an evidence row in full, and the tools' results in `<tool_results>` (§5.3). Beyond the fallback's set it carries `kb_qa` results, whose sections can be cited when the answer's prompt held them, and one line for each search that failed or had nothing to search, because the answer cannot search again. The results keep the loop's own allowance (`PROMPT_TOOL_OBSERVATION_MAX_TOKENS`) beside the prompt's target, and the prompt's size and the request's shape are those of the loop's receiver, not the chat provider's.
-4. It declares no reasoning intent, so it runs at the structured default (`"low"`). The single-shot route above keeps `INFERENCE`: its measurements are its own.
-5. `ANSWER_RESERVE_SECONDS` of the turn is held back from gathering (at most half of what is left), so a slow search cannot spend the answer's time. An attempt cut short by that hold is not a failure on the router's circuit breaker, which would refuse the answer; a cut at the provider's own timeout or at the turn's end still is. If gathering fails, the answer is asked from what was gathered. If the answer fails, `with_retry` asks again while the turn affords it, and then the turn fails with a 503 and commits nothing ([error handling §2.3](./error-handling-and-recovery.md)).
+3. The answer is the single-shot structured call, on the loop's model, with the prompt the non-tool fallback uses: built for no tools, with the tools' results in `<tool_results>` (§5.3). What it shows of the case's files is what the budget leaves room for ([Prompt Token Budget §2.1](./prompt-token-budget-allocation.md#21-composition-rules)). Beyond the fallback's set it carries `kb_qa` results, whose sections can be cited when the answer's prompt held them, and one line for each search that failed or had nothing to search, because the answer cannot search again. The results keep the loop's own allowance (`PROMPT_TOOL_OBSERVATION_MAX_TOKENS`) beside the prompt's target, and the prompt's size and the request's shape are those of the loop's receiver, not the chat provider's.
+4. On an INVESTIGATING case that prompt also asks, just before the answering rule, for a record of each new file the user sent, healthy results included (`SAVE_BEFORE_ANSWERING`), because a later turn may not show the file again. Without it this call recorded next to nothing on a turn whose data showed no fault. A `knowledge_query` or `agent_meta` turn is not asked, nor is the minimal fallback prompt.
+5. It declares no reasoning intent, so it runs at the structured default (`"low"`). The single-shot route above keeps `INFERENCE`: its measurements are its own.
+6. `ANSWER_RESERVE_SECONDS` of the turn is held back from gathering (at most half of what is left), so a slow search cannot spend the answer's time. An attempt cut short by that hold is not a failure on the router's circuit breaker, which would refuse the answer; a cut at the provider's own timeout or at the turn's end still is. If gathering fails, the answer is asked from what was gathered. If the answer fails, `with_retry` asks again while the turn affords it, and then the turn fails with a 503 and commits nothing ([error handling §2.3](./error-handling-and-recovery.md)).
 
 `reclassify_evidence` is the one tool that changes the case while gathering. It changes the turn's in-memory case only, which the turn's single commit saves, so a failed turn discards it.
 
@@ -374,16 +375,17 @@ A terminal case's Q&A is not split: it concludes nothing, and it was not measure
 | Model time per turn | 8–16 s | 10–16 s |
 | Model cost per turn | $0.002 | $0.006 |
 
-The table is the prototype's: one of its incidents is #3625's, from a live test cluster, and the other is an authored scenario. The shipped code was replayed on 15 turns of four live-cluster cases with one reported fault, three runs each (2026-12-31):
+The table is the prototype's: one of its incidents is #3625's, from a live test cluster, and the other is an authored scenario. The final code, with `SAVE_BEFORE_ANSWERING`, was replayed on 15 turns of four live-cluster cases with one reported fault, three runs each (2026-12-31). "Before" is the loop answering; the middle column is the split without that instruction:
 
-| | Loop answers | Gather, then answer |
-|---|---|---|
-| Fix recorded, #3625's four stalled turns | 1 of 12 | 12 of 12 |
-| Evidence recorded, 11 early turns | 23 of 33 | 18 of 33 |
-| Answers that reasoned | 0 of 45 | 45 of 45 |
-| Median / slowest model time | 14.3 / 24.4 s | 16.7 / 28.1 s |
+| Runs that recorded at least one | Before | Split, no instruction | Final |
+|---|---|---|---|
+| Fix, #3625's four stalled turns | 1 of 12 | 12 of 12 | 12 of 12 |
+| Evidence, 6 early turns whose paste shows a failure | 17 of 18 | 18 of 18 | 18 of 18 |
+| Evidence, 5 other early turns | 4 of 15 | 0 of 15 | 6 of 15 |
+| Journal finding, those 5 turns | 8 of 15 | 1 of 15 | 14 of 15 |
+| Working conclusion, those 5 turns | 15 of 15 | 1 of 15 | 15 of 15 |
 
-Where the paste showed a failure, both recorded evidence in 17 of 18 runs. The difference is in pastes that show a healthy reading or a check that did not run, which the answer step reads in its reply but seldom records.
+The two answer-step columns reuse one set of search results per turn, so they measure the answer, not the search. An earlier run of the same instruction recorded evidence in 8 of 15 on the third row: read it as 6 to 8. What the instruction adds is not all new: in that run 3 of 29 rows repeated known data or supported no claim. It also lengthens the answer: about 300 to 450 output tokens and 3 to 6 s at the median. It does not lower how often a reply asks again for a file it was sent before the cause is known; that needs the prompt to show what was sent ([Prompt Token Budget §2.1](./prompt-token-budget-allocation.md#21-composition-rules)).
 
 **Considered**: OpenAI's Responses endpoint accepts tools with reasoning. At `"low"` the model still mostly skipped it when its answer was a function call (6 of 15 gave the fix); at `"medium"` it did not (9 of 9), at a median of 69 s and up to 99 s of a 120 s turn.
 

@@ -32,7 +32,7 @@ from faultmaven.modules.agent.tools import search_file_worker
 from faultmaven.modules.agent.tools.base import AgentTool, ToolContext, tool_failure
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.host_port import HOST_PORT_RE
-from faultmaven.utils.loggable_key import loggable_key, loggable_ref
+from faultmaven.utils.loggable_key import loggable_key, loggable_member, loggable_ref
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,7 @@ DEFAULT_CONTEXT_LINES = 3
 DEFAULT_MAX_RESULTS = 20
 # Ceiling for LLM-requested max_results (prevents unbounded memory use)
 MAX_RESULTS_CEILING = 200
+SEARCH_TYPES = ("keyword", "regex")
 
 #: A keyword query's limit, refused before any scan (Principle 14, #3116 B6).
 #: Keyword search runs in this process, at most two passes over the file
@@ -437,7 +438,7 @@ class SearchFileTool(AgentTool):
                 },
                 "search_type": {
                     "type": "string",
-                    "enum": ["keyword", "regex"],
+                    "enum": list(SEARCH_TYPES),
                     "description": (
                         "Search mode: 'keyword' splits query into keywords and finds matching lines, "
                         "'regex' treats query as a regex pattern"
@@ -585,7 +586,7 @@ class SearchFileTool(AgentTool):
                 "search_file: %s, mode=%s, format=excerpts, query_len=%d, "
                 "results=%d (total=%d, truncated=%s)",
                 evidence_id,
-                search_type,
+                loggable_member(search_type, SEARCH_TYPES),
                 len(query),
                 len(results),
                 total_matches,
@@ -678,7 +679,7 @@ class SearchFileTool(AgentTool):
             "search_file: %s, mode=%s, format=count, query_len=%d, "
             "match_count=%d (returned=%d, truncated=%s)",
             evidence_id,
-            search_type,
+            loggable_member(search_type, SEARCH_TYPES),
             len(query),
             match_count,
             len(returned),

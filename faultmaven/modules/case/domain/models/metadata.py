@@ -171,7 +171,7 @@ class CaseMetadata(BaseModel):
 
         investigation_turn: Optional[int] = None
         try:
-            clock, investigation_turn = _turn_fields(
+            clock, investigation_turn = turn_fields(
                 turn_numbers, turn_is_out_of_band, clock
             )
         except Exception as exc:  # noqa: BLE001 — one case never fails the page
@@ -236,7 +236,7 @@ class CaseMetadata(BaseModel):
         )
 
 
-def _turn_fields(
+def turn_fields(
     turn_numbers: Optional[Sequence[int]],
     turn_is_out_of_band: Optional[Sequence[bool]],
     current_turn: int,

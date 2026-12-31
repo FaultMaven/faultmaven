@@ -69,6 +69,7 @@ from .inquiry import (
 )
 from .investigation import (
     INVESTIGATION_BASE,
+    SAVE_BEFORE_ANSWERING,
     next_data_point_fetch,
     prior_files_note,
 )
@@ -860,7 +861,13 @@ def get_prompt_for_case(
                 "" if waive_grounding else _DIAGNOSTIC_REASONING_BLOCK
             )
 
+            # Only the answer after a gathering step passes its results' own
+            # room (#3625). A turn that records nothing about the case is not
+            # told to.
+            save = observation_tokens > 0 and not waive_grounding
+
             return INVESTIGATION_BASE.format(
+                save_before_answering=SAVE_BEFORE_ANSWERING if save else "",
                 fetch_next_data_point=next_data_point_fetch(given_tools, carried),
                 prior_files=prior_files_note(given_tools),
                 adaptive_instructions=adaptive_instr,

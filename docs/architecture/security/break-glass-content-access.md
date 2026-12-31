@@ -123,6 +123,9 @@ served, carrying the grant id, the reason and the expiry. A failure to record is
 a 503, not a warning — the same fail-closed rule as the list path, and for the
 same reason: "served but unaudited" silently removes the control.
 
+An archived case answers 409 `CASE_ARCHIVED` on both, after that record is written
+([Case Archiving](../data-and-storage/case-archiving.md)).
+
 ### Why this is a separate endpoint
 
 `GET /api/v1/cases/{case_id}` gates on owner ∪ shared-to-my-teams with no

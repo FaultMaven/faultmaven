@@ -19,7 +19,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, insert, text
+from sqlalchemy import event, insert, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.util import await_only
@@ -40,6 +40,7 @@ from faultmaven.modules.case.infrastructure.archiving.archive import (
     ArchiveCheck,
     ArchiveReadError,
     read_archive,
+    read_text,
     verify_archive,
     write_archive,
 )
@@ -389,13 +390,39 @@ async def test_what_the_case_holds_can_stop_it_before_anything_is_written(
         await kept.write()
     await kept.world.run("UPDATE evidence SET metadata = '{}'")
     monkeypatch.setattr(archiving, "MANIFEST_LIMIT_BYTES", 5000)
-    with pytest.raises(ArchiveContentError, match="over its size limit"):
+    with pytest.raises(ArchiveContentError, match="manifest is over its size limit"):
+        await kept.write()
+    monkeypatch.undo()
+    monkeypatch.setattr(archiving, "TEXT_LIMIT_BYTES", 500)
+    with pytest.raises(ArchiveContentError, match="text is over its size limit"):
         await kept.write()
     monkeypatch.undo()
     await kept.world.run("ALTER TABLE cases RENAME COLUMN title TO heading")
     with pytest.raises(ArchiveContentError, match=r"not there: cases\.title"):
         await kept.write()
     assert kept.backend.stored == []
+
+
+async def test_the_writer_and_the_record_have_one_limit(kept, monkeypatch):
+    """Of the stored bytes, which are more than the characters."""
+    await kept.world.run(
+        update(_TABLES["cases"]).values(title="\u00e9\u2028\U0001f4a5 is down")
+    )
+    archive = await kept.write()
+    size = kept.path(kept.key(archive, TEXT)).stat().st_size
+    page = await read_text(kept.storage, archive)
+    assert len(page) < len(page.encode()) == size
+
+    monkeypatch.setattr(archiving, "TEXT_LIMIT_BYTES", size)
+    assert await read_text(kept.storage, await kept.write()) == page
+
+    monkeypatch.setattr(archiving, "TEXT_LIMIT_BYTES", size - 1)
+    kept.backend.stored.clear()
+    with pytest.raises(ArchiveContentError, match="text is over its size limit"):
+        await kept.write()
+    assert kept.backend.stored == []
+    with pytest.raises(ArchiveReadError, match="the text is too large"):
+        await read_text(kept.storage, archive)
 
 
 # ------------------------------------------------------------ what is found
@@ -429,31 +456,92 @@ async def test_a_changed_byte_or_size_is_found_in_every_object(kept):
     assert found == ArchiveCheck({TEXT: MISSING}, {})
 
 
+def _changed(manifest: dict, **fields) -> dict:
+    """The manifest's objects with these fields of the text's entry changed."""
+    entry = manifest["objects"][TEXT] | fields
+    return {"objects": manifest["objects"] | {TEXT: entry}}
+
+
+def _without(manifest: dict, field: str) -> dict:
+    entry = {k: v for k, v in manifest["objects"][TEXT].items() if k != field}
+    return {"objects": manifest["objects"] | {TEXT: entry}}
+
+
 async def test_a_manifest_that_cannot_be_used_is_refused(kept, monkeypatch):
     archive = await kept.write()
     manifest = await kept.manifest(archive)
     other = f"{kept.case[0]}/case_other/a.log"
+    upload = next(e for e in manifest["uploads"] if e["status"] == "stored")
 
     async def refused(archive: Archive, why: str) -> None:
-        for use in (read_archive, verify_archive):
+        for use in (read_archive, verify_archive, read_text):
             kept.backend.read.clear()
-            with pytest.raises(ArchiveReadError, match=why):
+            with pytest.raises(ArchiveReadError, match=why) as refusal:
                 await use(kept.storage, archive)
             assert kept.backend.read == [kept.key(archive, MANIFEST)]
+            assert refusal.value.__cause__ is None
+            assert refusal.value.__suppress_context__ or not refusal.value.__context__
 
     for change, why in (
         ({"format": 2}, "an unknown format"),
         ({"case_id": "case_other"}, "not of this case"),
         ({"enterprise_id": "ent_other"}, "not of this case"),
         ({"archive_id": "another"}, "not of this case"),
-        ({"uploads": [manifest["uploads"][0] | {"key": other}]}, "not of this case"),
-        (
-            {"objects": {CONTENT: manifest["objects"][CONTENT] | {"key": other}}},
-            "not of this case",
-        ),
+        ({"uploads": [upload | {"key": other}]}, "not of this case"),
+        (_changed(manifest, key=other), "not of this case"),
+        # The record would hand out the content.
+        (_changed(manifest, **manifest["objects"][CONTENT]), "not of this case"),
+        ({"case_id": None}, "not of this case"),
     ):
         data = json.dumps(manifest | change).encode()
         await refused(await kept.replaced(archive, data), why)
+
+    # The row's hash is right and the form is not.
+    objects = manifest["objects"]
+    for data in (b"", b"{", b"\xff\xfe\xff", b"[]", b"null", b"[" * 100_000):
+        await refused(await kept.replaced(archive, data), "of no known form")
+    for change in (
+        {"objects": None},
+        {"objects": []},
+        {"objects": {}},
+        {"objects": {CONTENT: objects[CONTENT]}},
+        {"objects": objects | {"more": objects[TEXT]}},
+        {"objects": objects | {TEXT: "case.txt"}},
+        _changed(manifest, size="ten"),
+        _changed(manifest, size=True),
+        _changed(manifest, sha256=None),
+        _changed(manifest, key=7),
+        *(_without(manifest, field) for field in objects[TEXT]),
+        {"uploads": None},
+        {"uploads": {}},
+        {"uploads": [None]},
+        {"uploads": [{}]},
+        {"uploads": [upload | {"status": "lost"}]},
+        {"uploads": [upload | {"status": []}]},
+        {"uploads": [upload | {"key": None}]},
+        {"uploads": [upload | {"status": "no_key"}]},
+        *(
+            {"uploads": [{k: v for k, v in upload.items() if k != field}]}
+            for field in upload
+        ),
+    ):
+        data = json.dumps(manifest | change).encode()
+        await refused(await kept.replaced(archive, data), "of no known form")
+    for field in ("objects", "uploads"):
+        data = json.dumps({k: v for k, v in manifest.items() if k != field}).encode()
+        await refused(await kept.replaced(archive, data), "of no known form")
+
+    # The manifest is right and the text is no text.
+    kept.path(kept.key(archive, TEXT)).write_bytes(b"\xff" * 10)
+    change = _changed(manifest, **archiving._measured(b"\xff" * 10))
+    odd = await kept.replaced(archive, json.dumps(manifest | change).encode())
+    for use in (read_archive, read_text):
+        with pytest.raises(ArchiveReadError, match="not UTF-8") as refusal:
+            await use(kept.storage, odd)
+        assert refusal.value.__suppress_context__ and not refusal.value.__cause__
+    kept.path(kept.key(archive, TEXT)).write_text(
+        readable_text(kept.path(kept.key(archive, CONTENT)).read_bytes())
+    )
 
     whole = await kept.replaced(archive, json.dumps(manifest).encode())
     assert await verify_archive(kept.storage, whole) == INTACT

@@ -114,7 +114,7 @@ USER_CHANGES_RULE = (
 USER_CHANGES_REGISTER_LINE = (
     "The root cause is established now. If a change recorded above as not a "
     "fix is the fix of that cause, register it: set solution_accepted with "
-    "accepted_action_ref naming its ACTION_ID, and leave accepted_fix_reported_in "
+    "accepted_action_ref naming its ACTION_ID, and leave accepted_fix_report_quote "
     "unset: its report is on record at its turn."
 )
 USER_CHANGES_REPROPOSE_LINE = (

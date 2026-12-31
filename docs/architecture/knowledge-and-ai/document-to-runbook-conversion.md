@@ -1500,7 +1500,7 @@ async def _convert_failure_mode(
         )
         return self._process_llm_output(response, failure_mode, scope)
     except Exception as e:
-        logger.error(f"Conversion failed for {failure_mode.id}: {e}")
+        logger.error(f"Conversion {conversion_id} failed: {exception_log_name(e)}")
         return ConversionError(
             failure_mode_id=failure_mode.id,
             error=str(e),
