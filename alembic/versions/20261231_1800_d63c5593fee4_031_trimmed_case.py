@@ -29,10 +29,8 @@ meanwhile, does it ask whether the case is trimmed. In one statement, or without
 the lock, the insert would ask first and wait later. An UPDATE of ``cases`` has the
 row's lock before its trigger runs. On SQLite one transaction writes at a time.
 
-**The transaction that trims** uses no savepoint at all. Its ``SELECT ... FOR
-UPDATE`` of the case's row is its first statement that touches that row or inserts
-a row that names the case. Then it updates the row. Otherwise PostgreSQL can take
-an insert at ``REPEATABLE READ`` or above whose transaction began before the trim.
+What the transaction that trims has to do for this is stated in
+``case-archiving.md``, *The trim*.
 
 **Refusal.** As revision 027's, under the name ``case_trimmed``. The functions run
 as the writing role, by 027's settings. A role that inserts such a row needs

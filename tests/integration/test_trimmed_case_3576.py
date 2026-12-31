@@ -73,8 +73,9 @@ _MESSAGES = "SELECT count(*) FROM case_messages WHERE case_id = :c"
 
 async def _trim(conn, case_id: str) -> None:
     """The trim's one transaction, which the caller commits: lock the case's row,
-    delete its rows, empty its own, and last say that it is trimmed. No savepoint,
-    by the rule in the revision's docstring."""
+    delete its rows, empty its own, and last say that it is trimmed. As the design
+    page has it, *The trim*, but for the locks on the other rows, the check of the
+    case and the comparison."""
     of_case = {"c": case_id}
     if conn.dialect.name == "sqlite":
         await conn.exec_driver_sql("BEGIN IMMEDIATE")

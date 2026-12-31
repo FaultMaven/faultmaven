@@ -213,13 +213,12 @@ backup can be restored.
    archiving, and the next archive names it as missing. The check also gives the uploads that the
    manifest names as missing, and the job has to look at them before it removes anything: storage
    that was not there when the archive was written can look the same.
-2. **One transaction.** It locks the case's row and checks that the case is marked and not trimmed.
-   It builds the content again from the live rows, with the tables, columns and left-out paths that
-   the manifest lists, and compares its hash. If they are equal, it deletes the case's child rows,
-   empties the case's own row, raises its version and records the trim. All of it commits, or none.
-   It uses no savepoint at all, and its `SELECT ... FOR UPDATE` of the case's row comes before any
-   other statement that touches that row or inserts a row that names the case. Otherwise PostgreSQL
-   can take an insert at `REPEATABLE READ` or above whose transaction began before the trim.
+2. **One transaction,** at `READ COMMITTED` and without a savepoint. Its first statement locks the
+   case's row `FOR UPDATE`; it then locks the case's other rows. Only after that does it read or
+   delete anything of the case. It checks that the case is marked and not trimmed. It builds the
+   content again from the live rows, with the tables, columns and left-out paths that the manifest
+   lists, and compares its hash. If they are equal, it deletes the case's child rows, empties the
+   case's own row, raises its version and last records the trim. All of it commits, or none.
 3. **Clear the stores.** After the commit, the job clears the stores that a case's delete clears,
    except the uploads, the archive and the runbook drafts. Every run does this again for each case
    trimmed in the last 60 days, which repairs a run that stopped here.
