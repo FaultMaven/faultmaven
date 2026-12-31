@@ -154,8 +154,8 @@ def _kb_sources(entries: list[dict]) -> list[Source]:
     """Render the turn's runbook entries as citable ``Source`` entries.
 
     ``entries`` is what the model answered from, as the engine reported it
-    (``TURN_METADATA_KB_PROMPTED``): what the prompt carried, and what a
-    ``kb_qa`` call in the reply's tool loop answered from
+    (``TURN_METADATA_KB_PROMPTED``): what the prompt carried, and the sections
+    ``kb_qa`` found that the reply says it used
     (``kb_tool_citations.py``). The prompt's are the entries
     ``prompt_kb_entries`` selected, which applies the push gate of fm#1360,
     whose header survived the section budget. Never
@@ -189,7 +189,7 @@ def _kb_sources(entries: list[dict]) -> list[Source]:
             # problem statement) or "root_cause" (remediation) — or "question",
             # the lookup for a question the user asked about the knowledge
             # base (KB_QUESTION_TRIGGER), or "kb_qa", a section the model's own
-            # kb_qa call answered from (KB_QA_TRIGGER). A reader measuring
+            # kb_qa call found and its reply used (KB_QA_TRIGGER). A reader measuring
             # retrieval quality needs to know which.
             "trigger": entry.get("trigger"),
         }
@@ -249,8 +249,8 @@ def _record_turn_kb_sources(turn_meta: dict, case: Any) -> None:
     The earlier row is the most recent one whose prompt carried PUSHED
     context: a pushed entry, or one this turn's search took over from the push
     (``also_pushed``, ``take_over_pushed``). A row holding only what its own
-    searches found (a question lookup's runbooks, or what ``kb_qa`` answered
-    from) would otherwise stand in for the push context and mark every
+    searches found (a question lookup's runbooks, or the ``kb_qa`` sections
+    its reply used) would otherwise stand in for the push context and mark every
     standing entry of the next turn as new; and without the takeover mark, a
     row whose search took over every pushed section would be skipped, and the
     standing context would read as new on the next turn. That row's other

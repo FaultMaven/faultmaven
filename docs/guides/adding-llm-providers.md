@@ -87,7 +87,7 @@ Adding a new default-reasoning family is a deliberate act. Extend `_DEFAULT_REAS
 
 A provider whose adapter switches a model's reasoning off beside tools overrides `tools_disable_reasoning(model)` (default False). The investigation engine then lets the tool loop gather only, and asks for the answer in a call without tools, which does reason (#3625).
 
-> Note for grounded-generation paths (KB synthesis, document conversion, intent classification): these supply their own context and ask the model to answer strictly from it, so hidden reasoning buys little and competes directly with the answer for the token budget. That is why the plain-chat default is `"none"` rather than `"low"`.
+> Note for grounded-generation paths (case-evidence answers, document conversion, intent classification): these supply their own context and ask the model to answer strictly from it, so hidden reasoning buys little and competes directly with the answer for the token budget. That is why the plain-chat default is `"none"` rather than `"low"`.
 
 #### Caller-declared reasoning intent (#1118)
 

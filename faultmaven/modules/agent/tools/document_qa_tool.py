@@ -251,11 +251,11 @@ Answer:"""
         # Give the answer more room once if the provider says it ran out.
         #
         # This is a READ path, so a cut that survives the retry is returned
-        # rather than refused: a partial runbook excerpt is usually still worth
+        # rather than refused: a partial answer is usually still worth
         # something, and failing the tool would destroy that value. What is not
         # acceptable is returning it as if it were whole — the answer went into
         # the case transcript, got cited, and was reasoned over with nothing
-        # downstream able to tell "the runbook says only this" from "the answer
+        # downstream able to tell "the evidence says only this" from "the answer
         # stopped here" (#1094). The notice makes that distinction travel with
         # the text, to the agent and to the user alike.
         response = await generate_with_truncation_retry(
