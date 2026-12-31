@@ -96,7 +96,11 @@ def test_a_decided_notice_is_rendered_where_it_stands(name):
         if entry["code"] == NoticeCode.UNBOUND_RECHECKS:
             texts = [line for line, _ids in unbound_lines(entry["params"], record)]
         elif entry["code"] in B1C_CODES:
-            texts = render_notice(entry["code"], entry["params"], None, log)
+            # The one of these whose text reads the record (#3668).
+            licence = entry["code"] == NoticeCode.FIX_LICENCE_REFUSED
+            texts = render_notice(
+                entry["code"], entry["params"], record if licence else None, log
+            )
         else:
             continue
         assert texts and all(text in notices for text in texts)

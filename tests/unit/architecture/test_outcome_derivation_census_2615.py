@@ -384,7 +384,6 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
         "resolution_record_lines": 1,
     },
     (_TT, "assess_close_summary"): {
-        "_cause_identified": 1,
         "cause_identification_leg": 1,
         "shown_milestones": 1,
     },
@@ -446,7 +445,11 @@ DERIVATION_SITES: dict[tuple[str, str], dict[str, int]] = {
     # offer record's lapse rule (read at each lapse point, before the fold).
     # M5's licence is a cycle source (``CYCLE_SOURCES``).
     (_TT, "_cause_identified"): {"cause_identification_leg": 1},
-    (_TT, "_fix_documented_not_applied"): {"_cause_identified": 1},
+    # #3668: what the close may say of the cause (``cause_claim``), not the gate.
+    (_TT, "_fix_documented_not_applied"): {"cause_identification_leg": 1},
+    (_INV + "cause_identification.py", "likely_cause_text"): {
+        "cause_identification_leg": 1
+    },
     (_TT, "finalize_resolution_truth_surface"): {
         "cause_identification_leg": 1,
         "conclusion_overclaims": 1,
@@ -1099,7 +1102,7 @@ CYCLE_SOURCES: dict[tuple[str, str], Source] = {
     _DEFERRED: Source(
         {
             "assess_closure_readiness": 1,
-            "cause_identification_leg": 1,
+            "cause_identification_leg": 2,
             "pending_symptom_check": 1,
             "resolution_record_lines": 1,
         },

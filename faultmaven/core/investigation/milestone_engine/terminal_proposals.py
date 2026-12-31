@@ -11,7 +11,11 @@ from faultmaven.core.investigation.cause_assurance import (
     pending_symptom_check,
     subject_index,
 )
-from faultmaven.core.investigation.cause_identification import cause_identification_leg
+from faultmaven.core.investigation.cause_identification import (
+    CauseClaim,
+    cause_claim,
+    cause_identification_leg,
+)
 from faultmaven.core.investigation.lifecycle_metrics import (
     engine_proposed_resolution_total,
     evidence_need_status_changed_total,
@@ -187,13 +191,11 @@ def _maybe_propose_deferred_close(case: "Case", metadata: dict) -> None:
     # Only meaningful once a fix is actually on record.
     if not (p.solution_proposed or case.solutions):
         return
-    # INV-32: the closure message asserts "the root cause and fix are
-    # documented" — that claim needs the SAME established-cause license the
-    # fix offer needed (the M5 wrapper, verbatim — three gates, ONE
-    # predicate). Solution records are monotone (never withdrawn), so
-    # without this gate a case whose cause fell THIS turn (offer just
-    # withdrawn license_lost, feedback telling the LLM to re-ground) would be
-    # proposed for closure citing the disconfirmed cause in the same breath.
+    # INV-32: a deferred disposition needs the licence the fix offer needed
+    # (the M5 wrapper, verbatim). Solution records are monotone, so without
+    # this gate a case whose cause fell THIS turn (offer just withdrawn
+    # license_lost, feedback telling the LLM to re-ground) would be proposed
+    # for closure citing the disconfirmed cause in the same breath.
     if not _solution_cause_validated(case):
         return
     # Don't clobber an in-flight handshake: the slot holds one offer, and a
@@ -269,6 +271,13 @@ def _maybe_propose_deferred_close(case: "Case", metadata: dict) -> None:
         record_lines = resolution_record_lines(case)
         leg = cause_identification_leg(case)
     else:
+        # The close says "the root cause and fix are documented" and records
+        # ``solution_deferred``, "cause identified": claims a likelihood does
+        # not support, though it licenses the fix (#3668, ``cause_claim``;
+        # ``_fix_documented_not_applied`` and ``offers._premise_gone`` read
+        # the same).
+        if cause_claim(cause_identification_leg(case)) is not CauseClaim.IDENTIFIED:
+            return
         kind = OfferKind.CLOSE
 
     record = open_disposition_offer(case, kind=kind, basis=OfferBasis.DEFERRED)

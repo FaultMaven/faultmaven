@@ -21,6 +21,10 @@ decider's params when the record holds no check.
 
 from typing import Callable, Optional
 
+from faultmaven.core.investigation.cause_identification import (
+    CauseClaim,
+    cause_claim,
+)
 from faultmaven.modules.case.contracts import (
     CaseOutcome,
     CauseOutcome,
@@ -202,8 +206,8 @@ Renderer = Callable[[dict, Optional[CaseOutcome], list], list[str]]
 _RENDERERS: dict[str, Renderer] = {}
 
 #: The notice codes whose renderers read the cycle's record: B1b's, the held
-#: check (#2811 S2b-2c), the deferral refusal (#3300) and the two refusals
-#: step 2c can overtake (#3468). Every other renderer reads only its params and
+#: check (#2811 S2b-2c), the deferral refusal (#3300), the two refusals
+#: step 2c can overtake (#3468) and the licence refusal (#3668). Every other renderer reads only its params and
 #: the log, so a cycle whose log holds none of these, and no offer in
 #: ``offers.RECORD_PROSE``, is narrated with no outcome computed (#2636).
 READS_THE_RECORD = frozenset(
@@ -213,6 +217,7 @@ READS_THE_RECORD = frozenset(
         NoticeCode.MITIGATION_DISPOSITION_REFUSED,
         NoticeCode.PENDING_CHECK,
         NoticeCode.DEFERRAL_REFUSED,
+        NoticeCode.FIX_LICENCE_REFUSED,
         NoticeCode.WITHDRAWAL_REFUSED,
         NoticeCode.HYPOTHESIS_ACTION_HELD,
     }
@@ -272,11 +277,33 @@ def _withdrawn(params: dict, outcome: Optional[CaseOutcome], log: list) -> list:
     ]
 
 
+#: What the model is told of a cause that is a likelihood alone, where a fix of
+#: it registers (M5 licenses one on any leg): never "established" (#3668), and
+#: that registering needs no more, since other lines name an established cause
+#: as the condition.
+LIKELY_REGISTERS = (
+    "The record holds a likely cause, not yet validated, which is enough to "
+    "register a fix of it"
+)
+
+
+def registration_lead(outcome: Optional[CaseOutcome]) -> str:
+    """The clause before the way to register a fix on a cause M5 licenses:
+    what the record lets be said of that cause (``cause_claim``)."""
+    leg = outcome.cause.identification_leg if outcome is not None else None
+    return {
+        CauseClaim.IDENTIFIED: "The root cause is established now",
+        CauseClaim.LIKELY: LIKELY_REGISTERS,
+        CauseClaim.NONE: "A fix of its cause can be registered now",
+    }[cause_claim(leg)]
+
+
 @_renders(NoticeCode.DEFERRAL_REFUSED)
 def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list:
     """An accepted fix's route is remaining work as its own fix; a reported
     one's cause clause is the record's (``IF_CARRIED_OUT``'s rule): with no
-    record, the cause is not named, as ``assembly._record_names_a_cause`` reads it.
+    record, the cause is not named, as ``assembly._record_registers_a_fix``
+    reads it.
     ``by_name``: its ACTION_ID registers it (``registers_by_name``, #3039 R2)."""
     if params.get("accepted"):
         return [
@@ -289,18 +316,22 @@ def _deferral_refused(params: dict, outcome: Optional[CaseOutcome], log) -> list
             "description of its own), and set solution_feasible to 'deferred' in "
             "that same response."
         ]
-    named = outcome is not None and outcome.cause.identification_leg is not None
+    leg = outcome.cause.identification_leg if outcome is not None else None
     by_name = (
         f"set solution_accepted with accepted_action_ref {params['action_id']}"
         if params.get("by_name")
         else "re-propose it, with its description unchanged, as a SolutionToAdd "
         "and set solution_accepted with accepted_action_ref new_index_N naming it"
     )
-    route = (
-        f"The root cause is established: {by_name}, which registers it as the fix."
-        if named
-        else "It needs no re-proposal until its root cause is established."
-    )
+    route = {
+        CauseClaim.IDENTIFIED: (
+            f"The root cause is established: {by_name}, which registers it as the fix."
+        ),
+        CauseClaim.LIKELY: (
+            f"{LIKELY_REGISTERS}: {by_name}, which registers it as the fix."
+        ),
+        CauseClaim.NONE: "It needs no re-proposal until its root cause is established.",
+    }[cause_claim(leg)]
     return [
         "SYSTEM: solution_feasible is not 'deferred': the user "
         f"reported carrying out {params['action_id']} ({params['description']}) "
@@ -897,10 +928,10 @@ def _licence_refused(params: dict, outcome, log) -> list:
         # decides; say so, so the model neither asks again nor reads the
         # refusal as "the user did not do it".
         return [
-            _licence_refused_line(params, subject)
+            _licence_refused_line(params, subject, outcome)
             + recorded_change_clause(subject, recorded)
         ]
-    return [_licence_refused_line(params, subject)]
+    return [_licence_refused_line(params, subject, outcome)]
 
 
 def recorded_change_clause(subject: str, turn: int) -> str:
@@ -913,7 +944,12 @@ def recorded_change_clause(subject: str, turn: int) -> str:
     )
 
 
-def _licence_refused_line(params: dict, subject: str) -> str:
+def _licence_refused_line(
+    params: dict, subject: str, outcome: Optional[CaseOutcome]
+) -> str:
+    """The licence was read at the decision, so the downgraded line's route
+    stands whatever the record holds; only what it says of the cause is the
+    record's (``registration_lead``, #3668)."""
     if params["variant"] == "withdrawn":
         return (
             f"SYSTEM: 'solution_accepted' was not registered: {subject} was "
@@ -927,7 +963,7 @@ def _licence_refused_line(params: dict, subject: str) -> str:
         return (
             f"SYSTEM: 'solution_accepted' was not registered: {subject} was "
             "downgraded to a DIAGNOSTIC when it was proposed, because its root "
-            "cause was not established then. The cause is established now: if the "
+            f"cause was not established then. {registration_lead(outcome)}: if the "
             "user carried out the fix, set solution_accepted with "
             f"accepted_action_ref {subject}, which registers it as the fix."
         )
