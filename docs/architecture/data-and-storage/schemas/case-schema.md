@@ -4,7 +4,7 @@
 **Status**: Authoritative Standard
 **Last Updated**: 2026-09-06
 
-> **Scope**: This document reflects the case-domain schema the baseline migration `a1e0c17bd001` (`001_enterprise_baseline`) creates. The chain is that baseline plus additive revisions (`alembic heads` names the head); none of them changes a table below — the first, `002_llm_usage_ledger`, adds the LLM usage ledger, whose `llm_turn_spend` rows reference `cases` with `ON DELETE CASCADE` (see [llm-cost-observability.md](../../../operations/monitoring/llm-cost-observability.md#the-usage-ledger)). All DDL below matches the SQLAlchemy ORM models in `faultmaven/infrastructure/persistence/models.py`. When this doc disagrees with the ORM, the ORM is the source of truth.
+> **Scope**: This document reflects the case-domain schema the baseline migration `a1e0c17bd001` (`001_enterprise_baseline`) creates. The chain is that baseline plus additive revisions (`alembic heads` names the head); a column that one of them added is marked below with its migration. The first, `002_llm_usage_ledger`, adds the LLM usage ledger, whose `llm_turn_spend` rows reference `cases` with `ON DELETE CASCADE` (see [llm-cost-observability.md](../../../operations/monitoring/llm-cost-observability.md#the-usage-ledger)). All DDL below matches the SQLAlchemy ORM models in `faultmaven/infrastructure/persistence/models.py`. When this doc disagrees with the ORM, the ORM is the source of truth.
 
 > **NOTE on `enterprise_id` / `organization_id` placement (ADR-017)**: Three tiers answer three separate questions. Every tenanted case-domain table carries `enterprise_id NOT NULL FK` — the isolation boundary, and the key every PostgreSQL RLS policy reads — denormalized directly onto the row so RLS never has to join through `cases`. The same tables also carry `organization_id`, but that column is **nullable billing attribution** (`ON DELETE SET NULL`), stamped from the actor's organization at write time and never read as a visibility predicate. The per-table DDL below reflects this placement on every tenanted table.
 
@@ -422,6 +422,13 @@ CREATE TABLE cases (
     last_activity_at TIMESTAMP WITH TIME ZONE,
     resolved_at TIMESTAMP WITH TIME ZONE,
     closed_at TIMESTAMP WITH TIME ZONE,
+    -- The mark of a case delete (ADR-022, migration 027): once set, triggers refuse
+    -- every write to the case and its rows.
+    deleting_since TIMESTAMP WITH TIME ZONE,
+    -- Archiving (ADR-014, migration 030): when the case was archived, and when an
+    -- operator last undid that. NULL on every row: nothing writes them yet.
+    archived_at TIMESTAMP WITH TIME ZONE,
+    archive_undone_at TIMESTAMP WITH TIME ZONE,
 
     -- ============================================================
     -- Low-Cardinality Complex Data (JSONB on PG, TEXT on SQLite)
@@ -1341,7 +1348,7 @@ CREATE INDEX idx_evidence_enterprise ON evidence(enterprise_id, case_id);
 ```sql
 -- Load complete case (most common operation)
 -- Target: ~10ms (4 LEFT JOINs with indexed lookups)
-SELECT c.*,
+SELECT c.case_id, c.title, c.state,  -- and each other column, by name: never c.*
        array_agg(e.*) as evidence,
        array_agg(h.*) as hypotheses,
        array_agg(s.*) as solutions

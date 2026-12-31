@@ -257,7 +257,7 @@ def test_the_guarded_tables_are_the_ones_with_case_data():
         "evidence_need_fulfillment",
         "hypothesis_evidence",
     }
-    assert len(_BY_CASE_ID) == 14
+    assert len(_BY_CASE_ID) == 15
 
 
 async def test_every_write_to_a_marked_row_is_refused(world):

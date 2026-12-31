@@ -137,6 +137,7 @@ MUST_BE_EMPTY = frozenset(
         # Case domain
         "cases",
         "case_actions",
+        "case_archives",
         "case_entities",
         "case_messages",
         "case_tags",
