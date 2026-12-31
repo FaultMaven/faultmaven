@@ -175,6 +175,17 @@ class KBConfig(ABC):
         return None
 
     @property
+    def declares_used_chunks(self) -> bool:
+        """Whether the synthesiser is asked which chunks its answer drew on.
+
+        For a KB whose documents cover many subjects: a chunk near the
+        question can be about another one, and its title listed as a source
+        tells the user it supports the answer (#3650). Case evidence is all
+        about the one case, so the default does not ask.
+        """
+        return False
+
+    @property
     @abstractmethod
     def empty_result_message(self) -> str:
         """Message for a search that ran successfully and matched nothing.
