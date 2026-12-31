@@ -115,7 +115,7 @@ CONVERSATION HISTORY:
 {conversation_history}
 
 {system_feedback}
-{tool_results}{kb_lookup}CURRENT USER MESSAGE:
+{tool_results}{kb_lookup}{offer_set_aside}CURRENT USER MESSAGE:
 {user_message}
 
 """

@@ -100,6 +100,7 @@ from faultmaven.modules.case.contracts import (
     ResolutionReason,
     RootCauseConclusion,
     SolutionType,
+    WorkingConclusion,
     WritePoint,
 )
 from tests.unit.core.investigation.test_case_outcome_fold_2636 import (
@@ -495,6 +496,68 @@ def test_a_hold_moves_a_backstop_leg_without_a_cause_clause():
         OutcomeChange.PROBLEM_VERIFIED,
         OutcomeChange.CAUSE_IDENTIFIED,
     ]
+
+
+def _likely(case) -> None:
+    """The leg stands on the working conclusion's likelihood alone."""
+    case.progress.cause_state = CauseState.CANDIDATES
+    case.root_cause_conclusion = None
+    case.working_conclusion = WorkingConclusion(
+        statement="the orders pool is capped", likelihood=0.6, reasoning="r"
+    )
+
+
+def _on_leg(leg):
+    """The identified case with its cause standing on ``leg`` alone."""
+    case, _root, _hyp = _identified_case()
+    if leg != "chain":
+        case = _unidentified(case)
+        # As below: a root not validated holds no why open.
+        case.causal_nodes[_ROOT_ID].node_state = NodeState.INCONCLUSIVE
+        case.working_conclusion = None
+    if leg == "rcc":
+        _rcc(case)
+    elif leg == "working_conclusion":
+        _likely(case)
+    record = _record(case)
+    assert record.cause.identification_leg == leg, "premise"
+    return record
+
+
+_IDENTIFIED, _CLEARED = [OutcomeChange.CAUSE_IDENTIFIED], [OutcomeChange.CAUSE_CLEARED]
+
+
+@pytest.mark.parametrize(
+    "was, now, states",
+    [
+        # A likelihood over the threshold is nobody's conclusion (#3654).
+        (None, "working_conclusion", []),
+        (None, "rcc", _IDENTIFIED),
+        (None, "chain", _IDENTIFIED),
+        # What it went unstated for is stated when it comes.
+        ("working_conclusion", "rcc", _IDENTIFIED),
+        ("working_conclusion", "chain", _IDENTIFIED),
+        # Already stated: the same clause is not repeated.
+        ("rcc", "chain", []),
+        # Only what was stated is stated as gone.
+        ("working_conclusion", None, []),
+        ("rcc", None, _CLEARED),
+        ("chain", None, _CLEARED),
+        ("rcc", "working_conclusion", _CLEARED),
+        ("chain", "working_conclusion", _CLEARED),
+    ],
+)
+def test_3654_each_leg_and_the_moves_between_them(was, now, states):
+    changes = outcome_changes(_base(_on_leg(was)), _on_leg(now))
+    assert _kinds(changes) == states
+
+
+def test_3654_a_working_conclusion_reaching_the_gate_adds_no_line():
+    """The turn as reported: the reply says no cause is established, and
+    nothing under it says one is identified."""
+    case = _case(_V)
+    assert _turn_of(case, _likely) == []
+    assert _record(case).cause.identification_leg == "working_conclusion"
 
 
 def test_leaving_a_finding_and_verifying_states_no_backstop_cause():
