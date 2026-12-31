@@ -11,14 +11,14 @@ import hashlib
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Protocol
 from uuid import uuid4
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from faultmaven.infrastructure.persistence.database import transaction_settings
 from faultmaven.modules.case.infrastructure.archiving.content import (
     ArchiveContentError,
     _parse,
@@ -90,12 +90,17 @@ class Archive:
 
 @dataclass(frozen=True)
 class ArchiveCheck:
-    """Each object that is :data:`MISSING` or :data:`DIFFERS`: the archive's own
-    by name, the uploads by file id. When the manifest is one, nothing else could
-    be checked and it is the only one."""
+    """Each object that is :data:`MISSING` or :data:`DIFFERS` now: the archive's
+    own by name, the uploads by file id. When the manifest is one, nothing else
+    could be checked and it is the only one.
+
+    ``never_held`` has the file ids of the uploads that the manifest itself names
+    as missing when it was written. Storage that was not there then can look like
+    that, so what removes live data has to look at these as well."""
 
     own: dict[str, str]
     uploads: dict[str, str]
+    never_held: list[str] = field(default_factory=list)
 
 
 async def write_archive(
@@ -156,7 +161,8 @@ async def write_archive(
 
 async def verify_archive(storage: ArchiveStorage, archive: Archive) -> ArchiveCheck:
     """Look at every object the manifest names, one at a time. An upload that it
-    names as missing, or as having no key, is not looked for.
+    names as missing is in ``never_held``, and not looked for; one that has no
+    key is not named.
 
     An error of storage is raised: it says nothing about the object.
 
@@ -171,7 +177,9 @@ async def verify_archive(storage: ArchiveStorage, archive: Archive) -> ArchiveCh
         if wrong := await _wrong(storage, archive, entry):
             check.own[name] = wrong
     for entry in manifest["uploads"]:
-        if entry["status"] == "stored" and (
+        if entry["status"] == "missing":
+            check.never_held.append(entry["file_id"])
+        elif entry["status"] == "stored" and (
             wrong := await _wrong(storage, archive, entry)
         ):
             check.uploads[entry["file_id"]] = wrong
@@ -206,7 +214,8 @@ async def _one_state(
     On PostgreSQL the tables are locked before the first query, which takes the
     snapshot: from then on no migration changes them. The program's engine runs a
     query in every transaction SQLAlchemy begins, so this one is begun by hand,
-    and the enterprise that row-level security asks for is set after the locks.
+    and that query, which sets the enterprise and the server's time limits, comes
+    after the locks.
     """
     names = sorted(CASE_CONTENT["tables"]) + sorted(
         name
@@ -224,8 +233,7 @@ async def _one_state(
                     f"LOCK TABLE {', '.join(names)} IN ACCESS SHARE MODE",
                 ):
                     await conn.exec_driver_sql(statement)
-                scope = "SELECT set_config('app.current_enterprise_id', :id, true)"
-                await conn.execute(text(scope), {"id": enterprise_id})
+                await conn.execute(*transaction_settings(engine, enterprise_id))
             else:
                 await conn.exec_driver_sql("BEGIN")
             yield conn

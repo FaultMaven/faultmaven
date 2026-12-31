@@ -65,11 +65,11 @@ a coherence warning at startup.
 `FileStorageService` generates keys as:
 
 ```text
-{organization_id}/{case_id}/{YYYY-MM-DD}/{uuid12}_{sanitized_filename}
+{enterprise_id}/{case_id}/{YYYY-MM-DD}/{uuid12}_{sanitized_filename}
 ```
 
 The key is stored on `UploadedFile.storage_ref` and is opaque to everything
-above the service — it is a backend key, not a path. Organization and case
+above the service — it is a backend key, not a path. Enterprise and case
 components are sanitized so a hostile identifier cannot escape its prefix, and
 `retrieve_file` rejects traversal sequences and absolute keys before the
 backend sees them.
@@ -83,7 +83,7 @@ a companion **sidecar object** at key `{key}.meta.json`:
 ```json
 {
   "case_id": "case_abc",
-  "organization_id": "org_xyz",
+  "enterprise_id": "ent_xyz",
   "uploaded_at": "2026-04-18T10:00:00+00:00",
   "linked": false,
   "schema_version": 1

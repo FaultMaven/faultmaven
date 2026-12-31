@@ -29,7 +29,7 @@ import socket
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator, Optional
 
-from sqlalchemy import event, text
+from sqlalchemy import TextClause, event, text
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -282,6 +282,17 @@ def get_engine(database_url: Optional[str] = None) -> AsyncEngine:
             )
 
     return _engine
+
+
+def transaction_settings(
+    engine: AsyncEngine, enterprise_id: str
+) -> tuple[TextClause, dict[str, str]]:
+    """What the ``begin`` listener runs, with its values, for a transaction that
+    is begun by hand. Only the engine this process built has timeouts to set."""
+    bounds = _engine_bounds if engine is _engine else None
+    bounds = bounds or PgBounds(None, None, None, None)
+    params = {"enterprise_id": enterprise_id, **_transaction_settings_params(bounds)}
+    return _transaction_settings_statement(bounds), params
 
 
 def _transaction_settings_statement(timeouts: PgBounds):

@@ -586,8 +586,10 @@ class FileStorageService(BaseService):
         in none of its archives.
 
         A key with an empty, ``.`` or ``..`` step is not: as a path it lies
-        elsewhere than it reads. Nor is any key when an id is not the component
-        its keys are written under, which another id can share.
+        elsewhere than it reads. Nor is any key when an id is written under
+        another component than itself, or is ``unknown``, where every id with
+        nothing usable in it is written. An id such as ``a_b`` passes, though
+        ``a.b`` is written under it: the program mints no id like ``a.b``.
         """
         prefix = self._case_prefix(enterprise_id, case_id)
         try:
@@ -596,6 +598,7 @@ class FileStorageService(BaseService):
             return False
         return (
             prefix == f"{enterprise_id}/{case_id}/"
+            and "unknown" not in (enterprise_id, case_id)
             and posixpath.normpath(key) == key
             and key.startswith(prefix)
             and not (upload and key.startswith(f"{prefix}archive/"))

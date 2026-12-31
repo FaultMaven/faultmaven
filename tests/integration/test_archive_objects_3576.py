@@ -13,6 +13,7 @@ import importlib.util
 import json
 import logging
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import uuid4
@@ -286,7 +287,9 @@ async def test_an_upload_with_no_key_and_one_that_is_gone_are_told_apart(kept):
         there: "stored",
     }
     assert set(entries[lost]) == {"file_id", "key", "status"}
-    assert await verify_archive(kept.storage, later) == INTACT
+    # Nothing is wrong with this one, and it says what it never held.
+    found = await verify_archive(kept.storage, later)
+    assert found == ArchiveCheck({}, {}, never_held=[lost])
 
 
 @pytest.mark.parametrize(
@@ -321,7 +324,10 @@ async def test_an_uploads_key_that_is_not_the_cases_stops_the_archive(kept, key)
 
 async def test_an_id_that_is_not_its_own_prefix_owns_no_key(kept):
     """``a.b`` and ``a_b`` would share one."""
-    for ids in (("ent.a", "case_1"), ("ent_a", "case/1"), ("", "case_1")):
+    ids_of_others = [("ent.a", "case_1"), ("ent_a", "case/1"), ("", "case_1")]
+    # Where an id with nothing usable in it is written.
+    ids_of_others += [("unknown", "case_1"), ("ent_a", "unknown")]
+    for ids in ids_of_others:
         key = kept.storage.archive_key(*ids, "x", CONTENT)
         assert not kept.storage.is_case_key(*ids, key)
         with pytest.raises(ServiceError):
@@ -478,6 +484,28 @@ async def test_a_directory_that_cannot_be_read_is_an_error_not_a_lost_file(kept)
             assert NAME not in repr(failed.value)
     finally:
         day.chmod(0o755)
+    assert await verify_archive(kept.storage, archive) == INTACT
+
+
+async def test_storage_that_is_not_there_is_an_error_not_lost_files(kept):
+    """A volume that is not mounted, by its directory."""
+    archive = await kept.write()
+    entries = (await kept.manifest(archive))["uploads"]
+    key = next(entry["key"] for entry in entries if entry["key"])
+    root = kept.backend.storage_root
+    away = root.rename(root.with_name("away"))
+    for call in (
+        kept.write(),
+        verify_archive(kept.storage, archive),
+        read_archive(kept.storage, archive),
+        # Not "not found" for the readers of an upload, nor for the sweep.
+        kept.storage.retrieve_file(key),
+        kept.storage.read_sidecar(key),
+    ):
+        with pytest.raises(ServiceError, match="NotADirectoryError"):
+            await call
+        assert not root.exists()
+    away.rename(root)
     assert await verify_archive(kept.storage, archive) == INTACT
 
 
@@ -702,6 +730,53 @@ async def test_the_writer_gives_up_and_a_migration_it_waits_for_goes_on(kept):
         await other.dispose()
 
 
+@on_postgresql
+@pytest.mark.parametrize("interval", [0, 7])
+async def test_the_servers_bounds_hold_and_nothing_stays_behind(
+    kept, monkeypatch, interval
+):
+    names = ("statement_timeout", "client_connection_check_interval")
+    names += ("app.current_enterprise_id", "lock_timeout", "transaction_isolation")
+    query = text(
+        "SELECT pg_backend_pid(), "
+        + ", ".join(f"current_setting('{name}', true)" for name in names)
+    )
+    if interval:
+        # The setting is off by default. The listener is built with the engine.
+        bounds = replace(
+            database.active_database_bounds(),
+            client_connection_check_interval_ms=interval * 1000,
+        )
+        monkeypatch.setattr(database, "pg_bounds", lambda *_: bounds)
+        monkeypatch.setattr(database, "_engine", None)
+        await kept.engine.dispose()
+        kept.engine = database.get_engine(os.environ["DATABASE_URL"])
+
+    async def outside() -> tuple:
+        async with kept.engine.connect() as conn:
+            await conn.execution_options(isolation_level="AUTOCOMMIT")
+            return tuple((await conn.execute(query)).one())
+
+    before = await outside()
+    async with kept.engine.begin() as conn:
+        ordinary = (await conn.execute(query)).one()
+    async with archiving._one_state(kept.engine, "ent_x") as conn:
+        inside = (await conn.execute(query)).one()
+    assert inside[1:3] == ordinary[1:3]
+    assert inside[1] != before[1]
+    assert (inside[2] != before[2]) is bool(interval)
+    assert inside[3] == "ent_x"
+    assert inside[0] == before[0]
+    assert await outside() == before
+
+    # An engine that the program did not make has no bounds of its own.
+    other = create_async_engine(os.environ["DATABASE_URL"])
+    async with archiving._one_state(other, "ent_x") as conn:
+        assert (await conn.execute(query)).one()[1:4] == (*before[1:3], "ent_x")
+    await other.dispose()
+    await kept.engine.dispose()
+
+
 @pytest.mark.parametrize("world", [_POSTGRES], indirect=True)
 async def test_the_writer_sets_the_enterprise_that_row_security_asks_for(
     world, tmp_path  # noqa: F811
@@ -756,7 +831,30 @@ async def test_no_text_of_the_case_can_pass_for_a_heading_or_a_speaker(kept):
         *("# Evidence 1", "Summary:", "From the file:"),
         *("# Hypothesis 1", "Statement:", "State:"),
         *("# Solution 1", "Title:", "Description:", "State:"),
-        *("# Report 1", "Title:", "Content:"),
+        *("# Report 1", "Version:", "Title:", "Content:"),
+    ]
+
+
+async def test_the_text_tells_which_report_counts(kept):
+    await kept.world.run("DELETE FROM reports")
+    for version, current in ((1, False), (2, False), (3, True)):
+        row = kept.world.row(
+            "reports",
+            dict(kept.ids),
+            report_id=f"report_{version}",
+            title=f"title {version}",
+            content="the same",
+            version=version,
+            is_current=current,
+            generated_at=datetime(2026, 1, version, tzinfo=timezone.utc),
+        )
+        await kept.world.run(insert(_TABLES["reports"]).values(row))
+    _, page = await read_archive(kept.storage, await kept.write())
+    told = [part.split()[:6] for part in page.split("# Report ")[1:]]
+    assert told == [
+        ["1", "Version:", "1,", "replaced", "Title:", "title"],
+        ["2", "Version:", "2,", "replaced", "Title:", "title"],
+        ["3", "Version:", "3,", "current", "Title:", "title"],
     ]
 
 

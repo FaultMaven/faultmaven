@@ -99,7 +99,8 @@ names a key outside the case is not used.
 ### The readable text
 
 The text is made from the bytes of the content and nothing else: title, description and state, the
-conversation in order, then files, evidence, hypotheses, solutions and reports. It says "User",
+conversation in order, then files, evidence, hypotheses, solutions and reports. Every version of a
+report is there, with its number and whether it is the current one or was replaced. It says "User",
 "Assistant" or "System" for who spoke, not which account. Only the archive's headings and labels
 start a line. Every line of text from the case is indented by four spaces, whatever kind of line
 break came before it, so that it cannot pass for a heading or a speaker. A stored text is never made
@@ -137,7 +138,9 @@ backup can be restored.
 1. **Check.** Every object the manifest names must be there and match its hash, uploads included,
    except those it names as missing. If one is not, the job removes nothing and raises an alert. An
    upload lost since the archive was written is put back from a backup, or the operator undoes the
-   archiving, and the next archive names it as missing.
+   archiving, and the next archive names it as missing. The check also gives the uploads that the
+   manifest names as missing, and the job has to look at them before it removes anything: storage
+   that was not there when the archive was written can look the same.
 2. **One transaction.** It locks the case's row and checks that the case is marked and not trimmed.
    It builds the content again from the live rows, with the tables, columns and left-out paths that
    the manifest lists, and compares its hash. If they are equal, it deletes the case's child rows,

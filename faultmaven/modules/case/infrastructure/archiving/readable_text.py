@@ -36,7 +36,12 @@ _SECTIONS = (
         "proposed_at",
         {"Title": "title", "Description": "description", "State": "state"},
     ),
-    ("Report", "reports", "generated_at", {"Title": "title", "Content": "content"}),
+    (
+        "Report",
+        "reports",
+        "generated_at",
+        {"Version": "edition", "Title": "title", "Content": "content"},
+    ),
 )
 
 
@@ -57,6 +62,9 @@ def readable_text(data: bytes) -> str:
     names = {row["file_id"]: row["filename"] for row in tables["uploaded_files"]}
     for row in tables["evidence"]:
         row["filename"] = names.get(row["source_file_id"])
+    for row in tables["reports"]:
+        standing = "current" if row["is_current"] else "replaced"
+        row["edition"] = f"{row['version']}, {standing}"
     for heading, table, time, labels in _SECTIONS:
         for number, row in enumerate(sorted(tables[table], key=_by(time)), start=1):
             lines += [f"# {heading} {number}", ""]
