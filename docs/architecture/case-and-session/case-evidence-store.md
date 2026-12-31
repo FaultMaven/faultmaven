@@ -43,7 +43,7 @@ Concise Answer with Citations
 1. **Separate Collections Per Case**
    - Each case gets its own ChromaDB collection: `case_{case_id}`
    - Isolated from global knowledge base and user knowledge bases
-   - Cleaned up only on case **deletion** (not on archival or status transition)
+   - Cleaned up only on case **deletion** (not on a status transition)
 
 2. **Dedicated Synthesis LLM**
    - Uses `SYNTHESIS_PROVIDER` config (separate from `CHAT_PROVIDER`)
@@ -53,7 +53,7 @@ Concise Answer with Citations
 3. **Deletion-Triggered Cleanup + Orphan Sweep**
    - `CaseService.hard_delete_case()` calls `CaseVectorStore.erase_case()` to remove the chunks before the case row; a ChromaDB error fails the delete and keeps the case (#1016)
    - A background orphan-detection job (default 6h interval) sweeps any case collection whose `case_id` is not in the active-cases set, as a safety net for missed deletions
-   - Archived or terminal-state cases retain their evidence and remain queryable
+   - Terminal cases retain their evidence and remain queryable
 
 ---
 
