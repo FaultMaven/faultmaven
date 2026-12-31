@@ -1,20 +1,21 @@
 # FaultMaven Database ER Diagram
 
-> **Auto-generated** from SQLAlchemy models on 2026-12-29 11:08 UTC.
+> **Auto-generated** from SQLAlchemy models on 2026-12-31 00:47 UTC.
 > Do not edit manually — run `python scripts/generate_er_diagram.py --update` to regenerate.
 > Render with any Mermaid-compatible viewer (GitHub, VS Code, Mermaid Live Editor).
 
 ## Summary
 
-**44 tables** in the schema.
+**45 tables** in the schema.
 
 | Table | Columns | Primary Key | Foreign Keys |
 |-------|---------|-------------|--------------|
 | `case_actions` | 10 | `transition_id` | cases, enterprises, organizations |
+| `case_archives` | 6 | `archive_id` | cases, enterprises |
 | `case_entities` | 9 | `case_id, entity_type, entity_value, evidence_id` | cases, enterprises, evidence, organizations |
 | `case_messages` | 11 | `message_id` | cases, enterprises, organizations |
 | `case_tags` | 6 | `tag_id` | cases, enterprises, organizations |
-| `cases` | 29 | `case_id` | enterprises, organizations, users |
+| `cases` | 31 | `case_id` | enterprises, organizations, users |
 | `causal_edges` | 10 | `edge_id` | cases, causal_nodes, enterprises, organizations |
 | `causal_node_evidence` | 9 | `node_id, evidence_id` | causal_nodes, enterprises, evidence, organizations |
 | `causal_nodes` | 22 | `node_id` | cases, enterprises, organizations |
@@ -71,6 +72,14 @@ erDiagram
         TEXT metadata
         DATETIME transitioned_at
     }
+    case_archives {
+        VARCHAR archive_id PK
+        VARCHAR enterprise_id FK
+        VARCHAR case_id FK
+        VARCHAR manifest_hash
+        DATETIME written_at
+        DATETIME trimmed_at
+    }
     case_entities {
         VARCHAR case_id PK
         VARCHAR enterprise_id FK
@@ -110,6 +119,8 @@ erDiagram
         VARCHAR user_id FK
         VARCHAR driver_id FK
         DATETIME deleting_since
+        DATETIME archived_at
+        DATETIME archive_undone_at
         VARCHAR title
         TEXT description
         VARCHAR state
@@ -710,6 +721,7 @@ erDiagram
         VARCHAR service_channel
     }
     cases ||--o{ case_actions : ""
+    cases ||--o{ case_archives : ""
     cases ||--o{ case_entities : ""
     cases ||--o{ case_messages : ""
     cases ||--o{ case_tags : ""
@@ -731,6 +743,7 @@ erDiagram
     conversion_jobs ||--o{ conversion_drafts : ""
     conversion_jobs ||--o{ kb_request_receipts : ""
     enterprises ||--o{ case_actions : ""
+    enterprises ||--o{ case_archives : ""
     enterprises ||--o{ case_entities : ""
     enterprises ||--o{ case_messages : ""
     enterprises ||--o{ case_tags : ""
