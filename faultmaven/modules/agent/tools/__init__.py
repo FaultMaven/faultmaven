@@ -11,7 +11,7 @@ __all__ = [
     "find_entity_tool",
     "kb_config",
     "kb_configs",
-    "kb_qa",
+    "kb_sections",
     "kb_tool_adapter",
     "list_top_entities_tool",
     "reclassify_evidence_tool",

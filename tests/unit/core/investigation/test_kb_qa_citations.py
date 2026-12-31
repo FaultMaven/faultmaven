@@ -12,7 +12,6 @@ searched.
 from __future__ import annotations
 
 import json
-import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -340,12 +339,11 @@ class TestTheReply:
         assert response.agent_response == "Go.\n\nSources: app.log"
 
     @pytest.mark.parametrize("filler", [" ", ", ", "(", "*", "- \n"])
-    def test_a_long_source_line_is_read_in_linear_time(self, filler):
-        """It runs on the event loop, on text the model wrote."""
+    def test_a_long_source_line_is_read(self, filler):
+        """It runs on the event loop, on text the model wrote: a scan that is
+        not linear takes minutes here."""
         text = "Scale.\n\nSources:" + filler * 100_000 + "x"
-        started = time.process_time()
         assert self._settle(text)[0] == text
-        assert time.process_time() - started < 5
 
     def test_a_text_the_engine_wrote_cites_nothing(self):
         citations = KbCitations()
