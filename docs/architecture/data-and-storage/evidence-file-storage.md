@@ -100,7 +100,8 @@ timed out after the commit; the database reference keeps that blob.) The `storag
 `linked=false`, older than `ORPHAN_FILE_TTL_HOURS`, **and not named by any
 `uploaded_files.storage_ref` row**. A file with no sidecar is *never* deleted,
 and neither is one whose sidecar cannot be read — unknown state is not a
-licence to delete.
+licence to delete. The objects of a case's archive are written without one
+([Case Archiving](case-archiving.md)).
 
 The sidecar is a **cache** of the database's linkage state, and the database
 is the authority (#1232). `mark_linked` is best-effort, so a transient failure

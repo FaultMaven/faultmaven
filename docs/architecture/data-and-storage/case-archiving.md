@@ -41,10 +41,9 @@ trim's check catches them.
 ## The archive
 
 The archive is written under the case's own storage prefix,
-`{enterprise}/{case}/archive/{archive_id}/`: the case's content as JSON, a readable text, and a manifest written last. The uploaded files
-stay where they are. The manifest names every other object of the archive and every upload, each
-with its size and SHA-256 hash, and lists the tables and columns the JSON holds and the paths left
-out inside each JSON column. An upload that is already missing is named as missing.
+`{enterprise}/{case}/archive/{archive_id}/`, as three objects: the case's content (`content.json`),
+a readable text (`case.txt`) and, last, a manifest (`manifest.json`). The uploaded files stay where
+they are. None of the three has the sidecar that the orphan clean-up reads, so it never deletes them.
 
 - **Content only.** The archive leaves out who owns, drives or can read the case, bookkeeping
   columns, the organization, and every account id except the authors of messages, inside JSON
@@ -59,10 +58,15 @@ out inside each JSON column. An upload that is already missing is named as missi
   stands inside a longer text.
 - **Read in one snapshot.** All of the content is read in one open transaction that sees one state of
   the database, `REPEATABLE READ` on PostgreSQL. The builder refuses to read in any other. On
-  PostgreSQL it also fails, and the attempt is made again later, when a table it reads is not the
-  file the snapshot knows. A table that was truncated, rewritten or made again after the snapshot
-  can look empty in it. `VACUUM FULL` and `CLUSTER` hide no rows, but the builder cannot tell them
-  apart. A partitioned table has no file and is always refused.
+  PostgreSQL the writer locks every table it reads (`ACCESS SHARE`) before its first query, because
+  that query takes the snapshot. A migration that changes one of them then waits until the content is
+  read. The writer waits for its locks for 0.8 seconds in all, less than PostgreSQL's default
+  `deadlock_timeout`, and then gives up, so that a migration is not ended for its sake.
+- **The tables of the snapshot.** On PostgreSQL the builder also fails, and the attempt is made again
+  later, when a table it reads is not the file the snapshot knows. A table that was truncated,
+  rewritten or made again after the snapshot can look empty in it. `VACUUM FULL` and `CLUSTER` hide
+  no rows, but the builder cannot tell them apart. A partitioned table has no file and is always
+  refused.
 - **All of the case.** Every row is found by the case's key alone. A row that names another
   enterprise makes the attempt fail. Row-level security hides such a row before the builder can see
   it: a session bound to an enterprise leaves it out without an error.
@@ -74,6 +78,40 @@ out inside each JSON column. An upload that is already missing is named as missi
   or does not match. A lost upload is not repaired this way: see the trim.
 
 Archiving never creates a runbook, and it leaves drafts and published runbooks alone.
+
+### The manifest
+
+The manifest is JSON of at most 8 MiB. It holds its format, the archive, enterprise and case ids, a
+time just before the snapshot, the layout number of the readable text, and:
+
+- **The archive's objects:** the key, size and SHA-256 hash of the content and of the text.
+- **The uploads:** every row of `uploaded_files`, with the key, size and hash of its stored bytes. A
+  row that has no key and an object that is not in storage are marked as two different things. A
+  storage error is neither: it stops the attempt. So does a key that is not under the case's own
+  prefix, or is under `archive/`.
+- **The content list:** the tables and columns the content holds, and what is left out.
+
+The manifest's own hash is not in storage: it goes into the archive's database row. A check starts
+from that hash. It reads each object by its key, compares the size first, and downloads the object
+only when the size is right. A manifest that is too large, has another hash or an unknown format, or
+names a key outside the case is not used.
+
+### The readable text
+
+The text is made from the bytes of the content and nothing else: title, description and state, the
+conversation in order, then files, evidence, hypotheses, solutions and reports. It says "User",
+"Assistant" or "System" for who spoke, not which account. Only the archive's headings and labels
+start a line. Every line of text from the case is indented by four spaces, whatever kind of line
+break came before it, so that it cannot pass for a heading or a speaker. A stored text is never made
+again: a new layout is for new archives only.
+
+### What an archive does not protect against
+
+- **A change before it was written.** The hash of an upload is of the bytes found in storage then.
+  Nothing compares them with what the user sent.
+- **Someone who can write both storage and the database.** They can replace an archive and its hash.
+- **Characters that move the cursor.** The text keeps control characters and marks that change the
+  writing direction, so a terminal can show a line elsewhere than it stands.
 
 ### The form of the content
 

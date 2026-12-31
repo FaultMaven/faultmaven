@@ -199,15 +199,16 @@ class FilesystemStorageBackend(IFileStorageBackend):
             key: Storage key/path for the file
 
         Returns:
-            File content as bytes, or None if not found
+            File content as bytes, or None if not found. Any other error is
+            raised: ``exists()`` would answer False for it.
         """
         full_path = self._get_full_path(key)
 
-        if not await aiofiles.os.path.exists(str(full_path)):
+        try:
+            async with aiofiles.open(full_path, "rb") as f:
+                data = await f.read()
+        except FileNotFoundError:
             return None
-
-        async with aiofiles.open(full_path, "rb") as f:
-            data = await f.read()
 
         logger.debug(f"Retrieved file: {loggable_key(key)} ({len(data)} bytes)")
         return data
@@ -243,14 +244,15 @@ class FilesystemStorageBackend(IFileStorageBackend):
             key: Storage key/path for the file
 
         Returns:
-            StoredFile with metadata, or None if not found
+            StoredFile with metadata, or None if not found. Any other error is
+            raised, as in :meth:`retrieve_file`.
         """
         full_path = self._get_full_path(key)
 
-        if not await aiofiles.os.path.exists(str(full_path)):
+        try:
+            stat = await aiofiles.os.stat(str(full_path))
+        except FileNotFoundError:
             return None
-
-        stat = await aiofiles.os.stat(str(full_path))
 
         # Try to load metadata from sidecar file
         content_type = "application/octet-stream"

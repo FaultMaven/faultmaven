@@ -214,6 +214,24 @@ class TestFilesystemStorageBackend:
         assert info.size_bytes == len(content)
         assert info.content_type == "text/plain"
 
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads through any mode")
+    async def test_an_error_is_not_a_file_that_is_missing(self, filesystem_backend):
+        """``exists()`` answers False for a directory that cannot be searched."""
+        await filesystem_backend.store_file("test/kept.txt", b"kept")
+        directory = filesystem_backend.storage_root / "test"
+        directory.chmod(0)
+        try:
+            for look in (
+                filesystem_backend.retrieve_file,
+                filesystem_backend.get_file_info,
+            ):
+                with pytest.raises(PermissionError):
+                    await look("test/kept.txt")
+        finally:
+            directory.chmod(0o755)
+        assert await filesystem_backend.retrieve_file("test/none.txt") is None
+        assert await filesystem_backend.get_file_info("test/none.txt") is None
+
     @pytest.mark.asyncio
     async def test_path_traversal_prevention(self, filesystem_backend):
         """The two shapes the old denylist caught are still caught.

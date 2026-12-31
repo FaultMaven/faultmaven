@@ -17,10 +17,12 @@ Design Reference: docs/architecture/data-and-storage/evidence-file-storage.md
 """
 
 import json
+import posixpath
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from functools import partial
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 from faultmaven.exceptions import ServiceError, ValidationException
 from faultmaven.services.base import BaseService
@@ -570,6 +572,81 @@ class FileStorageService(BaseService):
             f"{self._sanitize_path_component(enterprise_id)}/"
             f"{self._sanitize_path_component(case_id)}/"
         )
+
+    def archive_key(
+        self, enterprise_id: str, case_id: str, archive_id: str, name: str
+    ) -> str:
+        """The key of an object of one of the case's archives."""
+        return f"{self._case_prefix(enterprise_id, case_id)}archive/{archive_id}/{name}"
+
+    def is_case_key(
+        self, enterprise_id: str, case_id: str, key: str, *, upload: bool = False
+    ) -> bool:
+        """Whether ``key`` is one of the case's or, with ``upload``, one that is
+        in none of its archives.
+
+        A key with an empty, ``.`` or ``..`` step is not: as a path it lies
+        elsewhere than it reads. Nor is any key when an id is not the component
+        its keys are written under, which another id can share.
+        """
+        prefix = self._case_prefix(enterprise_id, case_id)
+        try:
+            self._validate_key(key)
+        except ValidationException:
+            return False
+        return (
+            prefix == f"{enterprise_id}/{case_id}/"
+            and posixpath.normpath(key) == key
+            and key.startswith(prefix)
+            and not (upload and key.startswith(f"{prefix}archive/"))
+        )
+
+    async def store_archive_object(
+        self, enterprise_id: str, case_id: str, key: str, data: bytes, content_type: str
+    ) -> None:
+        """Write an object under an :meth:`archive_key`, without a sidecar and
+        never under a sidecar's name: the orphan sweep deletes a file whose
+        sidecar is not linked, and leaves one with none."""
+        if key.endswith(SIDECAR_SUFFIX) or self.is_case_key(
+            enterprise_id, case_id, key, upload=True
+        ):
+            raise ServiceError("Not a key of an archive's object")
+        call = partial(self.backend.store_file, key, data, content_type)
+        await self._on_case_key(enterprise_id, case_id, key, call)
+
+    async def read_case_object(
+        self, enterprise_id: str, case_id: str, key: str
+    ) -> Optional[bytes]:
+        """The bytes of an upload or an archive's object; None: it is not there."""
+        call = partial(self.backend.retrieve_file, key)
+        return await self._on_case_key(enterprise_id, case_id, key, call)
+
+    async def case_object_size(
+        self, enterprise_id: str, case_id: str, key: str
+    ) -> Optional[int]:
+        """As :meth:`read_case_object`, the size in bytes without the content."""
+        call = partial(self.backend.get_file_info, key)
+        info = await self._on_case_key(enterprise_id, case_id, key, call)
+        if info is None:
+            # S3 answers the same for a bucket that is not there. A read raises.
+            await self.read_case_object(enterprise_id, case_id, key)
+            return None
+        return info.size_bytes
+
+    async def _on_case_key(
+        self, enterprise_id: str, case_id: str, key: str, call: Callable[[], Any]
+    ) -> Any:
+        """Make a call to the backend if ``key`` is the case's. An error is raised
+        by class only and with no cause: either's text can hold the key, and so a
+        file's name."""
+        if not self.is_case_key(enterprise_id, case_id, key):
+            raise ServiceError(f"A storage key that is not one of case {case_id}")
+        try:
+            return await call()
+        except Exception as e:
+            raise ServiceError(
+                f"Storage failed for case {case_id}: {exception_class_chain(e)}"
+            ) from None
 
     #: The store's name in the ``case_deleted`` audit row (``ICaseStoreEraser``).
     store_name = "uploads"
