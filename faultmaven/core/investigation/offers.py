@@ -116,7 +116,11 @@ from typing import TYPE_CHECKING, Callable, Iterable, Optional
 from faultmaven.core.investigation.cause_assurance import (
     resolution_confirmation_rows,
 )
-from faultmaven.core.investigation.cause_identification import cause_identification_leg
+from faultmaven.core.investigation.cause_identification import (
+    CauseClaim,
+    cause_claim,
+    cause_identification_leg,
+)
 from faultmaven.core.investigation.narration.offer_view import OfferView
 from faultmaven.modules.case.contracts import (
     AnswerKind,
@@ -692,15 +696,15 @@ def _premise_gone(case: "Case", offer: Offer) -> bool:
     """Whether an open terminal offer's premise has gone: the case is terminal;
     a false-alarm close's finding was withdrawn, edited away or replaced; or a
     deferred close, which says the root cause and fix are documented, has lost
-    the M5 licence the deferred proposer opened it on (INV-32, #2636). A
+    the identified cause the deferred proposer opened it on (INV-32, #2636),
+    a fall to a likelihood included (#3668). A
     deferred resolve stands: resolve readiness needs no cause leg (ruled
     2026-11-12, R1)."""
     if case.is_terminal:
         return True
     if offer.basis == OfferBasis.DEFERRED and offer.kind == OfferKind.CLOSE:
-        # M5's predicate (``stage_gates._solution_cause_validated``), read at
-        # its source.
-        if cause_identification_leg(case) is None:
+        # The deferred proposer's own condition.
+        if cause_claim(cause_identification_leg(case)) is not CauseClaim.IDENTIFIED:
             return True
     if _is_false_alarm(offer.kind, offer.closure_reason):
         finding = _finding_turn(case)
@@ -712,7 +716,7 @@ def lapse_offers(case: "Case") -> OfferRecord:
     """The record with what no longer holds lapsed. Idempotent.
 
     - An open resolve or close offer whose premise has gone is answered
-      ``lapsed`` (``_premise_gone``), a deferred close whose M5 licence fell
+      ``lapsed`` (``_premise_gone``), a deferred close whose cause fell
       included. A revision is never touched: only ``problem_status`` opens
       and answers it.
     - A decline given on the current turn has its premise widened to cover
