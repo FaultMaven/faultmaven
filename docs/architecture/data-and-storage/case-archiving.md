@@ -165,8 +165,8 @@ answered. A text over 32 MiB is refused without being loaded; no such archive is
 | The case is archived, and its archive is missing or cannot be read, or its storage fails | 503 `CASE_RECORD_UNAVAILABLE`, `Retry-After` |
 | The database could not be reached, or did not answer in time | 503 `DATABASE_UNAVAILABLE`, `Retry-After` |
 
-Any other failure of the database is a 500, as on every route: a connection lost in the middle of a
-query is one.
+Any other failure of the database is a 500 on this route: a connection lost in the middle of a query
+is one.
 
 A missing or changed record is therefore an error, never an empty record. A delete, an undo or a
 repair can take the archive away during a read, so on an error the case and the newest row are read
