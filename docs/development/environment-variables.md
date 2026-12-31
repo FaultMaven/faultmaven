@@ -473,6 +473,19 @@ as `session_ttl_seconds`.
 | `SESSION_TIMEOUT_MINUTES` | int (1–1440) | 30 | Minutes a session lives past its last write. A preset fills it in when it is unset: `local` sets 60, `standard` and `enterprise` set 30. A preset applies when `CONFIG_PRESET` names it, and `local` also applies by itself to a deployment that configures nothing (no LLM provider, Redis or ChromaDB server) |
 | `SESSION_MAX_SESSIONS_PER_USER` | int (>= 1) | 10 | Live sessions one user may hold; a new session evicts the least recently active beyond it |
 
+## Case Archiving
+
+`CaseSettings.archiving_start_date` (`settings.case`). Finished cases are
+archived in the hosted service only
+([Case Archiving](../architecture/data-and-storage/case-archiving.md#the-mark)).
+The job that archives them is not built yet: a date only makes a case show when
+it will be archived, from 14 days before. `GET /admin/config/status` reports it
+as `case_archiving_start_date`.
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `CASE_ARCHIVING_START_DATE` | date (`YYYY-MM-DD`) | empty | The day, from 00:00 UTC, on which cases can first be archived. Empty: no case is archived and none shows a date. Anything but a date fails startup, and so does a value without `DEPLOYMENT_MODE=cloud`, in the server, the jobs and every `fm-*` command that reads the settings |
+
 ## Knowledge Base Indexing
 
 `KnowledgeSettings.index_request_window_seconds` (`settings.knowledge`). KB

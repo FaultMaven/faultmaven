@@ -103,7 +103,12 @@ class UnifiedKBConfig(KBConfig):
     def format_response(
         self, answer: str, sources: list, chunk_count: int, confidence: float
     ) -> str:
-        """Format with unified citations."""
+        """Format with unified citations.
+
+        The source line is the last paragraph, and the text ends with a blank
+        one when there is none: the relay wrapper reads that to know whether
+        to ask for a source line (``kb_qa_relay_suffix``, text_budget.py).
+        """
         response = f"{answer}\n\n"
 
         if sources:
@@ -117,6 +122,12 @@ class UnifiedKBConfig(KBConfig):
     def requires_scope_id(self) -> bool:
         """No explicit scope_id needed — filtering is automatic."""
         return False
+
+    @property
+    def declares_used_chunks(self) -> bool:
+        """Runbooks on every subject share one collection, so only the
+        synthesiser can say which of the retrieved ones it used (#3650)."""
+        return True
 
     @property
     def answer_char_allowance(self) -> Optional[int]:

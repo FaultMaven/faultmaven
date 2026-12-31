@@ -101,6 +101,7 @@ EXEMPT: Dict[str, Tuple[str, str]] = {
     ),
     "deleting_since": (MARK, "a delete's (#3566)"),
     "archived_at": (MARK, "an archive's (#3576)"),
+    "archive_undone_at": (MARK, "an archive's undo (#3576), which refuses no save"),
 }
 
 #: Child rows whose ``updated_at`` column the save stamps with now (the needs

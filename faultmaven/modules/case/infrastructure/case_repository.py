@@ -1099,9 +1099,10 @@ class InMemoryCaseRepository(CaseRepository):
             # The stored driver is authoritative, as the SQL repositories'
             # UPDATE never writes ``driver_id`` (ADR-020): its one writer is
             # ``reassign_driver`` / ``release_driver``. Likewise the archive's
-            # mark, which no save writes.
+            # mark and its undo, which no save writes.
             case.driver_id = existing.driver_id
             case.archived_at = existing.archived_at
+            case.archive_undone_at = existing.archive_undone_at
 
         case.mark_persisted()
         self._cases[case.case_id] = case

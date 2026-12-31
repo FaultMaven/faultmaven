@@ -185,6 +185,14 @@ class Case(BaseModel):
         ),
     )
 
+    archive_undone_at: Optional[datetime] = Field(
+        default=None,
+        description=(
+            "When an operator last undid the case's archiving (#3576), which "
+            "starts its 90 days again. Read-only here: no save writes it."
+        ),
+    )
+
     enterprise_id: str = Field(
         description=(
             "Enterprise this case is isolated to (ADR-017 D1). The RLS key: "

@@ -179,6 +179,10 @@ OTHER_READERS: dict[tuple[str, str], tuple[int, str]] = {
         1,
         "the transcript API: a page of rows for a client to render",
     ),
+    ("faultmaven/modules/case/domain/models/archiving.py", "archive_notice"): (
+        1,
+        "the times of the user's rows (#3576); reads no message text",
+    ),
     (
         "faultmaven/modules/case/api/routes/conversation.py",
         "_gate_page_sources",

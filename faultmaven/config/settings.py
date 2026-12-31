@@ -17,7 +17,7 @@ import math
 import os
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import (
@@ -1177,6 +1177,12 @@ class SessionSettings(BaseSettings):
     model_config = {"env_prefix": "", "extra": "ignore"}
 
 
+class CaseArchivingOutsideCloudError(RuntimeError):
+    """``CASE_ARCHIVING_START_DATE`` is set outside the hosted service. Not a
+    ``ValueError``, which pydantic would wrap into an error that echoes the
+    settings."""
+
+
 class CaseSettings(BaseSettings):
     """Case management configuration"""
 
@@ -1186,7 +1192,28 @@ class CaseSettings(BaseSettings):
         description="Use fallback title when LLM-generated title fails validation",
     )
 
+    archiving_start_date: Optional[date] = Field(
+        default=None,
+        validation_alias="CASE_ARCHIVING_START_DATE",
+        description=(
+            "The day, from 00:00 UTC, on which finished cases can first be "
+            "archived. Unset: no case is archived. Only under DEPLOYMENT_MODE=cloud."
+        ),
+    )
+
     model_config = {"env_prefix": "", "extra": "ignore"}
+
+    @field_validator("archiving_start_date", mode="before")
+    @classmethod
+    def _a_calendar_date(cls, value: Any) -> Any:
+        """Read here because pydantic also takes a number, as a Unix time: ``0``
+        would be 1970, and every finished case would be due."""
+        if not isinstance(value, str):
+            return value
+        try:
+            return date.fromisoformat(value.strip()) if value.strip() else None
+        except ValueError:
+            raise ValueError("must be a date written YYYY-MM-DD, or empty") from None
 
 
 #: What a JWT secret file that group or others could read or write exposes,
@@ -3410,6 +3437,16 @@ class FaultMavenSettings(BaseSettings):
         """True iff DEPLOYMENT_MODE=cloud — the one canonical deployment check (ADR-004)."""
         val = getattr(self.deployment_mode, "value", self.deployment_mode)
         return str(val) == DeploymentMode.CLOUD.value
+
+    @model_validator(mode="after")
+    def _case_archiving_is_cloud_only(self) -> "FaultMavenSettings":
+        """Refused here, so by every process that reads the settings."""
+        if self.case.archiving_start_date and not self.is_cloud:
+            raise CaseArchivingOutsideCloudError(
+                "CASE_ARCHIVING_START_DATE is set, but only a deployment with "
+                "DEPLOYMENT_MODE=cloud archives cases: unset it."
+            )
+        return self
 
     @property
     def is_standalone(self) -> bool:

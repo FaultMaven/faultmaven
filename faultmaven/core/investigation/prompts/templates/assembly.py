@@ -25,6 +25,7 @@ from faultmaven.core.investigation.narration.prompt_state import (
     ResolveDeclined,
     focus_selection,
 )
+from faultmaven.core.investigation.offers import offer_set_aside_by_message
 from faultmaven.core.investigation.prompts.context_builder.allocation import (
     SectionAllocation,
     turn_band,
@@ -55,6 +56,7 @@ from .blocks import (
     AGENT_META_INSTRUCTIONS,
     evidence_grounding_block,
     knowledge_query_instructions,
+    offer_set_aside_line,
     tool_results_note,
     unseen_text_rule,
 )
@@ -754,6 +756,10 @@ def get_prompt_for_case(
         )
         # Both templates that render a cut, elided or omitted item (#2401).
         ctx["unseen_text"] = unseen_text_rule(given_tools)
+
+        # What the gate decided about the message the model is about to read
+        # (#3651), in every state an offer can be open in and every mode.
+        ctx["offer_set_aside"] = offer_set_aside_line(offer_set_aside_by_message(case))
 
         # #1328: a question about the assistant itself. Rendered as a block
         # in INQUIRY (which has no stage slot) and as the stage instructions

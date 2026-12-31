@@ -33,6 +33,9 @@ from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngin
 from faultmaven.core.investigation.milestone_engine.generation import (
     StructuredOutputGenerator,
 )
+from faultmaven.core.investigation.milestone_engine.text_budget import (
+    kb_qa_relay_suffix,
+)
 from faultmaven.infrastructure.llm.providers.base import LLMResponse, ToolCall
 from faultmaven.infrastructure.security.case_redaction import CaseRedactionContext
 from faultmaven.models.interfaces import ToolResult
@@ -271,14 +274,15 @@ async def test_kb_qa_formatter_trim_is_counted_as_a_clip():
 
     sizes.labels.assert_called_once_with(tool="kb_qa")
     observed = sizes.labels.return_value.observe.call_args[0][0]
-    expected = len(me.KB_QA_RELAY_PREFIX) + len(answer) + len(me.KB_QA_RELAY_SUFFIX)
+    suffix = kb_qa_relay_suffix(answer)
+    expected = len(me.KB_QA_RELAY_PREFIX) + len(answer) + len(suffix)
     assert observed == expected, (
         f"observed {observed}, expected the wrapped pre-trim size {expected}; "
         f"a post-trim size would report every clipped kb_qa answer as exactly "
         f"the cap and hide the overflow entirely"
     )
     # #1086's guarantee still holds: the relay instructions survive.
-    assert wrapped.endswith(me.KB_QA_RELAY_SUFFIX)
+    assert wrapped.endswith(suffix)
 
 
 @pytest.mark.asyncio

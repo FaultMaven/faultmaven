@@ -254,13 +254,15 @@ def test_every_section_reads_the_records_reason(monkeypatch):
 def test_a_declined_column_under_another_record_reason_renders_no_declined_block():
     """The column says resolution_declined; the record solution_deferred. The
     closure summary renders the record's label and none of the declined
-    close's fix and confirming-evidence sections."""
+    close's confirming evidence; its solutions, with no action to say which
+    ran, are listed as the deferred close lists them (#3653)."""
     case = _with_record(_case("closed_resolution_declined"), reason=_DEFERRED)
     assert case.closure_reason == ClosureReason.RESOLUTION_DECLINED, "premise"
     report = _report(case)
     assert _section(report, "## Closure Reason\n") == _DEFERRED_LABEL
-    for heading in ("Confirming Evidence", "Solution Applied", "Solutions Proposed"):
+    for heading in ("Confirming Evidence", "Solution Applied"):
         assert f"## {heading}" not in report
+    assert report.count("## Solutions Proposed") == 1
 
 
 def test_a_record_with_no_reason_reads_the_column_and_logs_it(caplog):
