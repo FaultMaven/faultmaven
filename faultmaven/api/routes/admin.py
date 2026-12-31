@@ -901,14 +901,14 @@ async def get_llm_routing_health(
 
     try:
         # Get provider health summary from registry
-        provider_status = llm_provider.get_provider_status()
+        health_summary = llm_provider.registry.get_provider_health_summary()
 
         # Get fallback chain configuration
         fallback_chain = llm_provider.registry.get_fallback_chain()
         available_providers = llm_provider.registry.get_available_providers()
 
         return {
-            "providers": provider_status,
+            "providers": health_summary,
             "routing": {
                 "fallback_chain": fallback_chain,
                 "available_providers": available_providers,
@@ -916,7 +916,7 @@ async def get_llm_routing_health(
             },
             "cache": {
                 "enabled": True,
-                "size": llm_provider.cache.current_size,
+                "size": len(llm_provider.cache.cache),
                 "max_size": llm_provider.cache.max_size,
             },
             "config": {
