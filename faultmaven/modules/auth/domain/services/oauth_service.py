@@ -6,11 +6,14 @@ Implements the IOAuthService contract for Dashboard-centric authentication flow.
 import base64
 import hashlib
 import logging
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
+from urllib.parse import urlparse
 
+from faultmaven.config.settings import EXTENSION_REDIRECT_URI_PATTERNS
 from faultmaven.exceptions import EnterpriseUnavailableError
 from faultmaven.models.exceptions import InvalidGrantError, InvalidRequestError
 from faultmaven.modules.auth.contracts import (
@@ -41,6 +44,25 @@ def _enterprise_unavailable() -> InvalidGrantError:
     return InvalidGrantError(
         "Enterprise is no longer available", error_code="ENTERPRISE_UNAVAILABLE"
     )
+
+
+#: What ``oauth_require_https_redirect`` admits: a browser extension's own
+#: pages, and ``https`` for a web redirect.
+_REDIRECT_SCHEMES = ("chrome-extension", "moz-extension", "https")
+
+
+def _loggable_redirect_uri(uri: str) -> str:
+    """How a line names a redirect URI a client sent, or a code's stored copy: its
+    length, its scheme where that is one we test for, and its host where that is
+    an extension's, which the browser makes from the extension's id (#3635)."""
+    try:
+        parts = urlparse(uri)
+    except ValueError:  # an unclosed IPv6 bracket
+        return f"<unparseable redirect URI, {len(uri)} characters>"
+    if any(re.match(pattern, uri) for pattern in EXTENSION_REDIRECT_URI_PATTERNS):
+        return f"{parts.scheme}://{parts.hostname}, {len(uri)} characters"
+    scheme = parts.scheme if parts.scheme in _REDIRECT_SCHEMES else "another"
+    return f"<{scheme} scheme, {len(uri)} characters>"
 
 
 def _refuse_overlong_client_id(client_id: str) -> None:
@@ -124,6 +146,7 @@ class OAuthServiceImpl(IOAuthService):
                 over ``MAX_CLIENT_ID_LENGTH``.
         """
         _refuse_overlong_client_id(request.client_id)
+        client = self._loggable_client(request.client_id)
 
         # Validate client_id
         if request.client_id not in self.settings.oauth_allowed_clients:
@@ -131,7 +154,8 @@ class OAuthServiceImpl(IOAuthService):
                 "OAuth authorization failed: invalid client",
                 extra={
                     "user_id": user_id,
-                    "client_id": request.client_id,
+                    **client,
+                    "configured_clients": self.settings.oauth_allowed_clients,
                     "error": "INVALID_CLIENT",
                 },
             )
@@ -151,8 +175,8 @@ class OAuthServiceImpl(IOAuthService):
                 "OAuth authorization failed: invalid redirect URI",
                 extra={
                     "user_id": user_id,
-                    "client_id": request.client_id,
-                    "redirect_uri": request.redirect_uri,
+                    **client,
+                    "redirect_uri": _loggable_redirect_uri(request.redirect_uri),
                     "error": "INVALID_REDIRECT_URI",
                 },
             )
@@ -174,8 +198,8 @@ class OAuthServiceImpl(IOAuthService):
                 "OAuth authorization failed: unsupported challenge method",
                 extra={
                     "user_id": user_id,
-                    "client_id": request.client_id,
-                    "challenge_method": request.code_challenge_method,
+                    **client,
+                    "challenge_method_length": len(str(request.code_challenge_method)),
                     "error": "INVALID_CODE_CHALLENGE_METHOD",
                 },
             )
@@ -225,9 +249,9 @@ class OAuthServiceImpl(IOAuthService):
             "OAuth authorization code requested",
             extra={
                 "user_id": user_id,
-                "client_id": request.client_id,
-                "redirect_uri": request.redirect_uri,
-                "scope": request.scope,
+                **self._loggable_client(request.client_id),
+                "redirect_uri": _loggable_redirect_uri(request.redirect_uri),
+                "scope_length": len(request.scope),
             },
         )
 
@@ -312,10 +336,7 @@ class OAuthServiceImpl(IOAuthService):
 
         logger.info(
             "OAuth token exchange requested",
-            extra={
-                "code_prefix": code[:8] if code else None,
-                "redirect_uri": redirect_uri,
-            },
+            extra={"redirect_uri": _loggable_redirect_uri(redirect_uri)},
         )
 
         # Retrieve authorization code data
@@ -324,10 +345,7 @@ class OAuthServiceImpl(IOAuthService):
         if not code_data:
             logger.warning(
                 "OAuth token exchange failed: invalid or expired code",
-                extra={
-                    "code_prefix": code[:8] if code else None,
-                    "error": "INVALID_AUTHORIZATION_CODE",
-                },
+                extra={"error": "INVALID_AUTHORIZATION_CODE"},
             )
             # Record metric
             duration_seconds = time.time() - start_time
@@ -366,7 +384,7 @@ class OAuthServiceImpl(IOAuthService):
                 logger.warning(
                     "OAuth token exchange: unusable state_read_at on code row; "
                     "stamping from the exchange leg only",
-                    extra={"user_id": code_data.user_id, "code_prefix": code[:8]},
+                    extra={"user_id": code_data.user_id},
                 )
 
         # Check if code already used (replay attack prevention)
@@ -375,7 +393,6 @@ class OAuthServiceImpl(IOAuthService):
                 "OAuth token exchange failed: code replay attack detected",
                 extra={
                     "user_id": code_data.user_id,
-                    "code_prefix": code[:8],
                     "error": "CODE_ALREADY_USED",
                 },
             )
@@ -400,7 +417,6 @@ class OAuthServiceImpl(IOAuthService):
                 "OAuth token exchange failed: code expired",
                 extra={
                     "user_id": code_data.user_id,
-                    "code_prefix": code[:8],
                     "expires_at": code_data.expires_at.isoformat(),
                     "error": "CODE_EXPIRED",
                 },
@@ -426,8 +442,8 @@ class OAuthServiceImpl(IOAuthService):
                 "OAuth token exchange failed: redirect URI mismatch",
                 extra={
                     "user_id": code_data.user_id,
-                    "expected_uri": code_data.redirect_uri,
-                    "received_uri": redirect_uri,
+                    "expected_uri": _loggable_redirect_uri(code_data.redirect_uri),
+                    "received_uri": _loggable_redirect_uri(redirect_uri),
                     "error": "REDIRECT_URI_MISMATCH",
                 },
             )
@@ -471,7 +487,6 @@ class OAuthServiceImpl(IOAuthService):
                 "OAuth token exchange failed: PKCE verification failed",
                 extra={
                     "user_id": code_data.user_id,
-                    "code_prefix": code[:8],
                     "error": "PKCE_VERIFICATION_FAILED",
                 },
             )
@@ -497,7 +512,6 @@ class OAuthServiceImpl(IOAuthService):
                 "OAuth token exchange failed: user not found",
                 extra={
                     "user_id": code_data.user_id,
-                    "code_prefix": code[:8],
                     "error": "USER_NOT_FOUND",
                 },
             )
@@ -526,7 +540,6 @@ class OAuthServiceImpl(IOAuthService):
                 "OAuth token exchange failed: user inactive",
                 extra={
                     "user_id": code_data.user_id,
-                    "code_prefix": code[:8],
                     "error": "USER_INACTIVE",
                 },
             )
@@ -572,7 +585,6 @@ class OAuthServiceImpl(IOAuthService):
                 "OAuth token exchange failed: code already redeemed",
                 extra={
                     "user_id": code_data.user_id,
-                    "code_prefix": code[:8],
                     "error": "CODE_ALREADY_USED",
                 },
             )
@@ -681,13 +693,9 @@ class OAuthServiceImpl(IOAuthService):
         state_read_at = capture_state_read_at()
 
         _refuse_overlong_client_id(client_id)
+        client = self._loggable_client(client_id)
 
-        logger.info(
-            "OAuth token refresh requested",
-            extra={
-                "client_id": client_id,
-            },
-        )
+        logger.info("OAuth token refresh requested", extra=client)
 
         # Validate refresh token
         payload = await self.token_generator.validate_refresh_token(refresh_token)
@@ -695,7 +703,7 @@ class OAuthServiceImpl(IOAuthService):
         if not payload:
             logger.warning(
                 "OAuth token refresh failed: invalid refresh token",
-                extra={"client_id": client_id, "error": "INVALID_REFRESH_TOKEN"},
+                extra={**client, "error": "INVALID_REFRESH_TOKEN"},
             )
             # Record metrics
             self._metrics.record_token_refresh(
@@ -710,7 +718,7 @@ class OAuthServiceImpl(IOAuthService):
         if not user_id:
             logger.warning(
                 "OAuth token refresh failed: invalid token payload",
-                extra={"client_id": client_id, "error": "INVALID_TOKEN_PAYLOAD"},
+                extra={**client, "error": "INVALID_TOKEN_PAYLOAD"},
             )
             raise InvalidGrantError(
                 "Invalid refresh token payload",
@@ -913,15 +921,9 @@ class OAuthServiceImpl(IOAuthService):
         Raises:
             TokenClientMismatchError: The token names another client.
         """
-        logger.info(
-            "OAuth access token revocation requested",
-            extra={"token_prefix": token[:16] if token else None},
-        )
+        logger.info("OAuth access token revocation requested")
         await self.token_generator.revoke_access_token(token, client_id=client_id)
-        logger.info(
-            "OAuth access token revoked",
-            extra={"token_prefix": token[:16] if token else None},
-        )
+        logger.info("OAuth access token revoked")
         # Record metrics
         self._metrics.record_token_revocation("access_token")
 
@@ -937,23 +939,25 @@ class OAuthServiceImpl(IOAuthService):
         Raises:
             TokenClientMismatchError: The token names another client.
         """
-        logger.info(
-            "OAuth refresh token revocation requested",
-            extra={"token_prefix": refresh_token[:16] if refresh_token else None},
-        )
+        logger.info("OAuth refresh token revocation requested")
         await self.token_generator.revoke_refresh_token(
             refresh_token, client_id=client_id
         )
-        logger.info(
-            "OAuth refresh token revoked",
-            extra={"token_prefix": refresh_token[:16] if refresh_token else None},
-        )
+        logger.info("OAuth refresh token revoked")
         # Record metrics
         self._metrics.record_token_revocation("refresh_token")
 
     # ============================================================
     # Private Helper Methods
     # ============================================================
+
+    def _loggable_client(self, client_id: str) -> dict[str, Any]:
+        """The fields that name a client no check has admitted yet: the label its
+        metrics carry, and the length of what was sent."""
+        return {
+            "client_id": self._metrics.client_label(client_id),
+            "client_id_length": len(client_id),
+        }
 
     def _generate_code(self) -> str:
         """Generate cryptographically secure authorization code.
@@ -995,22 +999,18 @@ class OAuthServiceImpl(IOAuthService):
         Returns:
             True if allowed, False otherwise
         """
-        import re
-        from urllib.parse import urlparse
-
         # HTTPS enforcement (production security)
         if self.settings.oauth_require_https_redirect:
             parsed = urlparse(redirect_uri)
 
             # Allow chrome-extension:// and moz-extension:// (browser extensions)
             # Require https:// for web redirects
-            if parsed.scheme not in ["chrome-extension", "moz-extension", "https"]:
+            if parsed.scheme not in _REDIRECT_SCHEMES:
                 logger.warning(
-                    f"Redirect URI rejected (HTTPS required): {redirect_uri}",
+                    "Redirect URI rejected (HTTPS required)",
                     extra={
                         "security_event": "oauth_insecure_redirect",
-                        "redirect_uri": redirect_uri,
-                        "scheme": parsed.scheme,
+                        "redirect_uri": _loggable_redirect_uri(redirect_uri),
                     },
                 )
                 return False

@@ -87,6 +87,9 @@ from faultmaven.modules.auth.contracts import (
     PersonalEnterpriseRecord,
 )
 from faultmaven.modules.auth.exceptions import SSOProvisioningError
+from faultmaven.modules.auth.infrastructure.sso.workos_provider import (
+    loggable_organization_id,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -242,7 +245,7 @@ class SessionlessSSOPersonalEnterpriseRepository(ISSOPersonalEnterpriseRepositor
                 "sso_personal_tenant_collision",
                 provider=provider,
                 colliding_key=collision.colliding_key,
-                colliding_value=collision.colliding_value,
+                colliding_value=loggable_organization_id(collision.colliding_value),
             )
             raise collision from None
 

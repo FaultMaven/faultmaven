@@ -23,6 +23,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel
 
 from faultmaven.api.exception_handlers import request_validation_exception_handler
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
@@ -478,8 +480,19 @@ async def test_validation_error_is_named_by_loc_type_and_input_length(lines):
             },
         ]
     )
-    request = Request({"type": "http", "method": "POST", "path": "/x"})
-    response = await request_validation_exception_handler(request, exc)
+
+    class Named(BaseModel):  # every key above but the client's own
+        query: str
+        title: str
+        note: str
+        name: str
+
+    def take(body: Named):
+        """The route the body did not bind to."""
+
+    route = APIRoute("/x", take, methods=["POST"])
+    scope = {"type": "http", "method": "POST", "path": "/x", "route": route}
+    response = await request_validation_exception_handler(Request(scope), exc)
     assert response.status_code == 422
     assert CONTENT in response.body.decode(), "the response still echoes it"
     fields = _named(lines(), "Validation error on POST /", "string_too_long")

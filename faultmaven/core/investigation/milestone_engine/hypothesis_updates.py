@@ -29,7 +29,7 @@ from faultmaven.modules.case.contracts import (
     Case,
     HypothesisState,
 )
-from faultmaven.utils.loggable_key import loggable_ref
+from faultmaven.utils.loggable_key import loggable_id, loggable_member, loggable_ref
 
 from .stage_gates import (
     _add_system_feedback,
@@ -38,6 +38,8 @@ from .stage_gates import (
 
 logger = logging.getLogger(__name__)
 
+#: What a ``hypothesis_action`` intent can ask for.
+HYPOTHESIS_ACTIONS = ("validate", "refute", "retire")
 
 #: ``MilestoneEngine._resolve_link_confidence``'s answer for a link that must
 #: not be written (fm#1502). A sentinel, because ``None`` already means "keep
@@ -75,7 +77,8 @@ def _apply_hypothesis_action_intent(
     (``hypothesis_action_applied`` stays unset).
     """
     hypothesis_id = intent_data.get("hypothesis_id")
-    action = intent_data.get("action")  # validate | refute | retire
+    action = intent_data.get("action")
+    shown = loggable_member(action, HYPOTHESIS_ACTIONS)
 
     if not (hypothesis_id and action and case.hypotheses):
         return
@@ -90,7 +93,7 @@ def _apply_hypothesis_action_intent(
             f"if that theory is back in play.",
         )
         logger.info(
-            f"Hypothesis {hypothesis_id} {action} intent refused "
+            f"Hypothesis {hypothesis_id} {shown} intent refused "
             f"for case {case.case_id}: state "
             f"{hypothesis.state.value} is terminal"
         )
@@ -168,11 +171,13 @@ def _apply_hypothesis_action_intent(
 
         metadata["hypothesis_action_applied"] = True
         logger.info(
-            f"Hypothesis {hypothesis_id} {action}d via explicit intent "
+            f"Hypothesis {hypothesis_id} {shown} applied via explicit intent "
             f"for case {case.case_id}"
         )
     else:
-        logger.warning(f"Hypothesis {hypothesis_id} not found in case {case.case_id}")
+        logger.warning(
+            f"Hypothesis {loggable_id(hypothesis_id)} not found in case {case.case_id}"
+        )
 
 
 def _apply_hypothesis_updates(

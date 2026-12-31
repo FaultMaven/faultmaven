@@ -93,29 +93,15 @@ class TestAccessLogOmitsQueryValues:
         assert SECRET not in emitted, "the authorization code reached a log record"
         assert STATE not in emitted, "the CSRF state reached a log record"
 
-    def test_parameter_names_are_still_recorded(self, client, caplog):
-        """Names are what debugging needs; values are what leaks.
-
-        Without this, deleting the field entirely would also pass the test
-        above — and the next person would have no way to see which parameters
-        a failing request carried.
-
-        Asserted on the field's value, not on the substring "code" appearing
-        somewhere in the output. Every completed-request record carries
-        ``status_code``, so a substring check for "code" is satisfied by an
-        unrelated field and pins nothing.
-        """
+    def test_the_number_of_parameters_is_still_recorded(self, client, caplog):
+        """Without this, deleting the field entirely would also pass the test
+        above. The names are the client's to write, so a count stands for them
+        (#3635)."""
         with caplog.at_level("DEBUG"):
             client.get(f"/api/v1/auth/sso/callback?code={SECRET}&state={STATE}")
 
-        recorded = [
-            names
-            for record in caplog.records
-            for names in [log_field(record, "query_param_names")]
-            if names is not None
-        ]
-        assert recorded, "no record carried query_param_names at all"
-        assert all(names == ["code", "state"] for names in recorded), recorded
+        recorded = [log_field(record, "query_param_count") for record in caplog.records]
+        assert [count for count in recorded if count is not None] == [2]
 
 
 @pytest.mark.unit

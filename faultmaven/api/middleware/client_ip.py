@@ -71,6 +71,8 @@ TrustedProxies = Tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
 # Deliberately not an IP-shaped string, so it cannot collide with a real key.
 UNKNOWN_CLIENT_IP = "unknown"
 
+_LOGGED_ADDRESSES = 5
+
 # A deployment that sits behind a proxy but has not configured one is a real,
 # silent misconfiguration: every client collapses onto the proxy's address and
 # shares a single bucket. It is worth saying so, but it is triggered by request
@@ -183,6 +185,19 @@ def _parse_address(
 
     mapped = getattr(address, "ipv4_mapped", None)
     return mapped if mapped is not None else address
+
+
+def loggable_addresses(header: Optional[str]) -> str:
+    """What a log line shows of a forwarding header: its first
+    :data:`_LOGGED_ADDRESSES` entries that are addresses, and how many others it
+    held. An entry that is no address is the client's own text, and so is an IPv6
+    zone, which is dropped (#3635)."""
+    entries = [entry for entry in (header or "").split(",") if entry.strip()]
+    parsed = [address for entry in entries if (address := _parse_address(entry))]
+    shown = [str(ipaddress.ip_address(a.packed)) for a in parsed[:_LOGGED_ADDRESSES]]
+    if others := len(entries) - len(shown):
+        shown.append(f"{others} other entries")
+    return ", ".join(shown) or "none"
 
 
 def _is_trusted(

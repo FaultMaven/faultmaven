@@ -144,10 +144,12 @@ and a `__main__` run followed by uvicorn importing the string mounts them twice.
 | `method`, `path` | all | The request line. `path` is the matched route's template with the ids we mint filled in, never the raw path (`loggable_path`, #3621): `/api/v1/cases/case_0a1b2c3d4e5f`, `/api/v1/auth/users/{username, 5 characters}`, `/api/v1/<unmatched, 2 segments, 9 characters>`. The bare template is what the Prometheus `endpoint` label carries |
 | `status_code` | completed | |
 | `duration_seconds` | completed, failed | |
-| `error`, `error_type` | failed | `error` is `str(e)` today (`api/middleware/logging.py:459`), pending S3 (#2889), which names the class chain instead |
+| `error`, `error_type` | failed | `error` is the exception's class chain, with a first-party exception's `error_code` |
 | `correlation_id` | all | Ties the pair together, and to every line logged while handling the request |
 | `client_ip` | started | The **resolved** client — the same address the rate limiters enforce on, not the socket peer |
-| `query_param_names` | started | Parameter **names** only. Values never reach a record: the SSO callback carries the IdP authorization code as a query parameter |
+| `query_param_count` | started | How many query parameters the request had. The client writes their names as well as their values (#3635) |
+| `x_forwarded_for`, `x_real_ip` | started | The addresses the request **claimed**: the header's first five entries that parse as an IP address, then how many others it held, or `none` |
+| `content_length` | started | The number the header holds, `none` without one, `invalid` when it is not a number |
 | `claimed_session_id` | all | The session id the **caller** sent, off the header / query / JSON body: its text when it has the shape of an id we mint, else its length (#3621). Recorded for correlation, never resolved to an account, and named so no reader takes it as established fact (fm#1461) |
 | `claimed_case_id` | all | The case id the request names, off the header / query / JSON body, by the same rule. Caller-asserted, and a WHAT rather than a WHO, so it need not be verified; named apart from `case_id` because, stamped on every record of the request, it used to displace the case a line was actually about (#2268). A record's own `case_id` is the case the code logging it knows it is about |
 | `user_id` | all | Who the request acts as — the **verified** subject, or nothing. See below |

@@ -46,7 +46,7 @@ that may be the wrong name is worse than no name.
 
 import json
 import time
-from typing import Callable, Optional, Tuple
+from typing import Callable, Optional, Tuple, Union
 
 from fastapi import Request, Response
 from fastapi.routing import APIRoute
@@ -55,6 +55,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from faultmaven.api.exception_handlers import record_logged_failure
 from faultmaven.api.loggable_path import loggable_path
 from faultmaven.api.middleware.client_ip import (
+    loggable_addresses,
     parse_trusted_proxies,
     resolve_client_ip_once,
 )
@@ -69,6 +70,14 @@ from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.loggable_key import loggable_id
 
 logger = get_logger(__name__)
+
+
+def _loggable_length(header: Optional[str]) -> Union[int, str]:
+    """The number a ``Content-Length`` header holds; anything else is text."""
+    try:
+        return "none" if header is None else int(header)
+    except ValueError:
+        return "invalid"
 
 
 def _endpoint_label(request: Request) -> str:
@@ -229,23 +238,17 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         # Initialize request context through coordinator with business context
         # HTTP-specific context goes in attributes dict
         # ``client_ip`` is the *resolved* client — the same address the limiters
-        # key on — not the socket peer. The raw ``x_forwarded_for``/``x_real_ip``
-        # fields logged below are kept alongside it deliberately: they record
-        # what the request *claimed*, against what was *believed*.
+        # key on — not the socket peer. ``x_forwarded_for``/``x_real_ip`` below
+        # are kept alongside it deliberately: they record the addresses the
+        # request *claimed*, against the one *believed*.
         http_context = {
             "method": request.method,
             "path": path,
             "client_ip": resolve_client_ip_once(request, self._trusted_proxies),
-            "user_agent": request.headers.get("user-agent", "unknown"),
-            # Names only, never values. The SSO callback takes the IdP's
-            # authorization code and the CSRF state as query parameters
-            # (modules/auth/api/sso.py), so logging the query string verbatim
-            # wrote a live credential into an INFO record on every sign-in —
-            # the same class as fm#1156, which exception_handlers.py:1028 notes
-            # cannot be caught downstream because the structlog chain has no
-            # redaction processor. Which parameters were present is what
-            # debugging actually needs.
-            "query_param_names": sorted(request.query_params.keys()),
+            # A count: the client writes the names as well as the values, and
+            # the SSO callback's values are the IdP's authorization code and the
+            # CSRF state (modules/auth/api/sso.py).
+            "query_param_count": len(request.query_params),
         }
 
         # Create context with both business and HTTP context
@@ -292,9 +295,8 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             # request-start line has therefore been naming "unknown" as the
             # client on every request, which is the forensics failure the
             # client_ip work set out to fix, in a different line.
-            query_param_names=http_context["query_param_names"],
+            query_param_count=http_context["query_param_count"],
             client_ip=http_context["client_ip"],
-            user_agent=http_context["user_agent"],
             correlation_id=context.correlation_id,
             claimed_session_id=claimed_session_id,
             # Nothing is verified yet at the start line — the binder is a route
@@ -302,9 +304,9 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             # than missing so the three request lines share one shape.
             user_id=None,
             claimed_case_id=claimed_case_id,
-            x_forwarded_for=request.headers.get("x-forwarded-for", "none"),
-            x_real_ip=request.headers.get("x-real-ip", "none"),
-            content_length=request.headers.get("content-length", "none"),
+            x_forwarded_for=loggable_addresses(request.headers.get("x-forwarded-for")),
+            x_real_ip=loggable_addresses(request.headers.get("x-real-ip")),
+            content_length=_loggable_length(request.headers.get("content-length")),
         )
 
         try:

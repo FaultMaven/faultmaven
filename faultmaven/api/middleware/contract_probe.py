@@ -283,7 +283,6 @@ class ContractProbeMiddleware(BaseHTTPMiddleware):
                         "request_info": {
                             "method": probe_data["method"],
                             "path": path,
-                            "user_agent": request.headers.get("User-Agent"),
                         },
                     },
                 )

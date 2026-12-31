@@ -43,7 +43,7 @@ from faultmaven.modules.case.contracts import ReportGenerationRequest
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
 from faultmaven.modules.case.infrastructure.case_repository import CaseRepository
 from faultmaven.utils.exception_name import exception_log_name
-from faultmaven.utils.loggable_key import loggable_id
+from faultmaven.utils.loggable_key import loggable_id, loggable_member
 from faultmaven.utils.serialization import to_json_compatible
 
 router = APIRouter(prefix="/cases", tags=["cases"])
@@ -493,7 +493,7 @@ async def download_case_report(
             extra={
                 "case_id": case_id,
                 "report_id": report_id,
-                "download_format": format,
+                "download_format": loggable_member(format, ("markdown",)),
             },
         )
 

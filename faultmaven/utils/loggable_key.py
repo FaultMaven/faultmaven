@@ -1,9 +1,10 @@
 """How a log line names what the user or the model gave: a stored object's key,
-a reference, a content type, none with the text of a file's name (#3614), and an
-id, only when it has the shape of one we mint (#3621)."""
+a reference, a content type, none with the text of a file's name (#3614), an id,
+only when it has the shape of one we mint (#3621), and a value of a closed set,
+only when it is in the set (#3635)."""
 
 import re
-from typing import Optional
+from typing import Collection, Optional
 
 _ID = "[A-Za-z0-9_-]+"
 # What ``FileStorageService._generate_storage_key`` mints; the last group is the
@@ -62,6 +63,13 @@ def loggable_id(value: object) -> str:
     if is_minted_id(value):
         return value
     return f"<unrecognized id, {len(value)} characters>"
+
+
+def loggable_member(value: object, known: Collection[str]) -> str:
+    """``value`` where it is one of ``known``, a set our code declares, any other
+    by its length."""
+    text = str(value)
+    return text if text in known else f"<unrecognized value, {len(text)} characters>"
 
 
 def loggable_media_type(content_type: Optional[str]) -> str:

@@ -138,15 +138,13 @@ def get_engine(database_url: Optional[str] = None) -> AsyncEngine:
         return _engine
 
     # Get settings for database configuration
-    from faultmaven.config.settings import get_settings
+    from faultmaven.config.settings import describe_database_url, get_settings
 
     settings = get_settings()
     db_config = settings.database
 
     url = database_url or db_config.database_url
-    logger.info(
-        f"Creating async engine for: {url.split('@')[-1] if '@' in url else url}"
-    )
+    logger.info(f"Creating async engine for: {describe_database_url(url)}")
 
     # DATABASE_ECHO sets the engine logger's level, never ``echo=``: that adds
     # SQLAlchemy's own stdout handler, outside the log chain (#2888).

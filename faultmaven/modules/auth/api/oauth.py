@@ -44,6 +44,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Res
 from pydantic import BaseModel, Field, ValidationError
 
 from faultmaven.api.v1.auth_dependencies import require_authentication
+from faultmaven.config.settings import get_settings
 from faultmaven.models.exceptions import (
     InvalidGrantError,
     InvalidRequestError,
@@ -65,6 +66,7 @@ from faultmaven.modules.auth.domain.services.service_account_provisioning import
 )
 from faultmaven.modules.auth.exceptions import TokenClientMismatchError
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_member
 
 logger = logging.getLogger(__name__)
 
@@ -284,6 +286,12 @@ _OAuthRequestModel = TypeVar("_OAuthRequestModel", bound=BaseModel)
 # roughly three times the stated ceiling — and it is small because every value
 # echoed here is short by nature: a grant type, a media type, a parameter name.
 _MAX_ECHOED_BYTES = 120
+
+
+def _loggable_client(client_id: str) -> str:
+    """A client's id on a log line: a configured client's as it is, any other by
+    its length."""
+    return loggable_member(client_id, get_settings().auth.oauth_allowed_clients)
 
 
 def _echo(value: Any) -> str:
@@ -735,7 +743,8 @@ async def post_authorization_approval(
         # Check if user denied the request
         if not approval.approved:
             logger.info(
-                f"User {user.user_id} denied authorization for client {approval.client_id}"
+                f"User {user.user_id} denied authorization for client "
+                f"{_loggable_client(approval.client_id)}"
             )
             raise HTTPException(
                 status_code=400, detail="User denied authorization request"
@@ -1002,7 +1011,10 @@ async def revoke(
                 revoke_request.token, client_id=revoke_request.client_id
             )
         # Also for a token that recorded nothing (invalid, forged, expired).
-        logger.info(f"Revocation request handled for client {revoke_request.client_id}")
+        logger.info(
+            "Revocation request handled for client "
+            f"{_loggable_client(revoke_request.client_id)}"
+        )
 
     except OAuthProtocolError:
         raise

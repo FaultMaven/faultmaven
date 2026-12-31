@@ -62,7 +62,7 @@ from typing import Any, Callable, Dict, Iterator, Optional, Type, get_args
 from fastapi import HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core.core_schema import ErrorType
 
 from faultmaven.api.loggable_path import loggable_path
@@ -1915,6 +1915,23 @@ def describe_request_body(body: Any) -> Optional[str]:
         return "<unrepresentable request body>"
 
 
+def _declared_names(request: Request) -> set[str]:
+    """What a validation error's ``loc`` can hold that is ours: the parts of a
+    request, and every field its route's body declares, at any depth."""
+    names, seen = {"body", "query", "path", "header", "cookie"}, []
+    body = getattr(request.scope.get("route"), "body_field", None)
+    todo = [body.field_info.annotation] if body else []
+    while todo:
+        kind = todo.pop()
+        todo += get_args(kind)
+        if isinstance(kind, type) and issubclass(kind, BaseModel) and kind not in seen:
+            seen.append(kind)
+            for name, field in kind.model_fields.items():
+                names.add(field.alias or name)
+                todo.append(field.annotation)
+    return names
+
+
 async def request_validation_exception_handler(
     request: Request,
     exc: RequestValidationError,
@@ -1954,8 +1971,8 @@ async def request_validation_exception_handler(
     shapes :func:`_withheld_input` names — which is where the boundary of the
     #1156 guard is written down, limits included.
 
-    The log line carries each error's ``loc`` (an undeclared body key by its
-    length), ``type``, pydantic's own ``msg`` and ``ctx`` (none for a
+    The log line carries each error's ``loc`` (a body key our schema does not
+    declare by its length), ``type``, pydantic's own ``msg`` and ``ctx`` (none for a
     validator's message, nor for those of pydantic's own that quote the input), and
     the raw input's length (its type when it is not
     text), never the input (case content, principles §7 rule 3), plus
@@ -1986,12 +2003,16 @@ async def request_validation_exception_handler(
             }
         )
 
+    declared = _declared_names(request)
     logged = []
     for e, raw in zip(errors, [*raw_errors[:MAX_VALIDATION_ERRORS], {}]):
         loc, kind = e.get("loc"), e.get("type")
         line: Dict[str, Any] = {"loc": loc, "type": kind}
-        if kind == "extra_forbidden" and loc:
-            line["loc"] = [*loc[:-1], f"<key_len={len(str(loc[-1]))}>"]
+        if loc and (loc[0] == "body" or kind == "extra_forbidden"):
+            line["loc"] = [
+                p if type(p) is int or p in declared else f"<key_len={len(str(p))}>"
+                for p in loc
+            ]
         if kind in _PYDANTIC_MESSAGES:
             line["msg"] = e.get("msg")
             if isinstance(e.get("ctx"), dict):
