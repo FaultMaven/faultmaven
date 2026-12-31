@@ -845,8 +845,8 @@ async def test_no_line_holds_a_text_of_the_case(here, caplog):
     assert run.ends["failed"] and run.ends["refused"]
     ours = [r for r in caplog.records if "archiv" in r.name]
     assert {r.getMessage() for r in ours} >= {
-        f"Case {cases[0]} was not archived: failed",
-        f"Case {cases[1]} was not archived: refused",
+        f"Case {cases[0]} was not archived",
+        f"Case {cases[1]} was not archived",
     }
     for text in [r.getMessage() for r in ours] + list(run.wrong.values()):
         assert "secret-host" not in text and "passwords" not in text

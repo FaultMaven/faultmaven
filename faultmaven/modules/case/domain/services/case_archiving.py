@@ -99,11 +99,9 @@ class CaseArchiver:
         except ArchivingStopped:
             raise
         except Exception as error:
-            end = _end_of(error)
             # The frames say which check refused it, or where it failed.
-            what = "Case %s was not archived: %s"
-            logger.error(what, case_id, end.kind, exc_info=error)
-            return end
+            logger.error("Case %s was not archived", case_id, exc_info=error)
+            return _end_of(error)
         return ArchivingEnd("archived")
 
     async def _mark(
