@@ -183,12 +183,14 @@ before the historical fill runs, so nothing here can evict them.
 
 The budget is a share of the prompt's own target, not a fixed character count.
 
-- The target is `PROMPT_TARGET_TOKENS`, lowered to the model's window when that
-  is smaller (`resolve_model_budget`). `_evidence_bounds` caps the evidence block
-  at a fraction (`evidence_budget_fraction`, default `0.6`) of what the template
-  and the reserved sections leave of it, no more than leaves the conversation its
-  compact floor, and no less than one item (`max_chars_per_item`), within the
-  section budget (§2.1).
+- The assembly builds the sections for a budget
+  ([Prompt Assembly Architecture §6](./prompt-assembly-architecture.md)): first
+  the whole prompt target, then, only when that prompt passes the target, the
+  target less the template and the margin. `_evidence_bounds` caps the evidence
+  block at a fraction (`evidence_budget_fraction`, default `0.6`) of what the
+  reserved sections leave of that budget, no more than leaves the conversation
+  its compact floor, and no less than one item (`max_chars_per_item`), within
+  the section budget (§2.1).
 - Accounting is in **tokens** (via `faultmaven.utils.token_estimation`), with the
   char≈token/4 fallback when a tokenizer is unavailable. The per-item cap
   (`max_chars_per_item`) still bounds any one structural index. What it keeps
@@ -217,9 +219,9 @@ The budget is a share of the prompt's own target, not a fixed character count.
   in `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model describes only the
   part of an item it was shown and never states what the rest contains. The
   fallback prompt's upload stub carries only the cut marker.
-- The template and the reserved sections come out of the target first, so the
-  share is far smaller than 0.6 of 32,000: the template alone is most of the
-  target in DIAGNOSIS ([Prompt Token Budget Allocation §7](./prompt-token-budget-allocation.md)).
+- On a case long enough to need the second build, the share is far smaller than
+  0.6 of 32,000: the template alone is most of the target in DIAGNOSIS
+  ([Prompt Token Budget Allocation §7](./prompt-token-budget-allocation.md)).
 - Under the allocator the block is fitted in tokens with the prompt budget's
   counter (§2.1). When no token budget is supplied (tests, internal callers),
   the cap is the fraction of a per-provider figure
@@ -287,7 +289,9 @@ same turn or a later one.
   orphans are filled greedily newest-first (a large newer orphan may be skipped
   while a smaller older one fits — a greedy fit, not a strict newest-wins rule).
 - **INV-EC-4 (model-aware):** the evidence token budget is a fraction of what
-  the template and the reserved sections leave of the resolved prompt target
-  (`PROMPT_TARGET_TOKENS`, lowered to the model's window when that is smaller).
+  the reserved sections leave of the budget the build is given (§3), which comes
+  from the resolved prompt target: `min(PROMPT_TARGET_TOKENS, context_window −
+  response_reserve)` when the window is known, lowered further by a caller's
+  `target_tokens`.
 - **INV-EC-5 (addressable):** `deep_analysis` and `search_file` both resolve a
   bare `file_id` for a file that has no `Evidence` row.

@@ -179,7 +179,10 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │                  what they leave of its allotment (evidence-context-assembly.md §2.1)
 │        KB: rank, keep what fits, drop lowest with a marker
 │
-├─ 5. ASSEMBLE once; MEASURE the real assembled total in tokens (§8).
+├─ 5. ASSEMBLE; MEASURE the real assembled total in tokens (§8). As built, steps
+│      1–4 run first with the template left out of the reserve, because its size
+│      is known only once rendered; when that total passes the target they run
+│      again with the template and the margin taken out.
 │
 └─ 6. BACKSTOP (§7): if total > model HARD limit → trim lowest-priority → if still
          over → minimal FALLBACK_* prompt. (Starvation case handled at step 2.)
@@ -668,10 +671,11 @@ independent budgets. Floors are new and small.
   just-uploaded file's addressable stub (INV-1 holds) + a little content.
   Coherent, no overflow, not near-empty, and the fresh upload is never dropped.
 - **Large target (e.g. 64K on an advanced model).** Greedy pass B fills more
-  evidence, and cuts the journal, the KB results and the conversation less. It
-  does not add history: the conversation renders at most three turns in full and
-  seven as one line each, whatever the target, and after turn 15 the state
-  summary (§13).
+  evidence, and cuts the journal, the KB results and the conversation less. A
+  conversation the smaller target had cut to its compact form gets back its last
+  three turns in full and seven more as one line each. No target shows more than
+  that, and none brings it back after turn 15, when the state summary replaces it
+  (§13).
 - **Huge pasted chat message.** `user_message` cap + intake file-ification keep
   the reserve bounded (§6); the pasted data becomes compactable evidence.
 - **Unknown model.** Window unknown (a model the registry does not list and no
@@ -772,7 +776,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
 | Budget number + model context-window registry | Implemented |
 | Resolved budget as allocator input (§3) | Implemented |
 | Top-down priority-greedy allocator with floors + caps (§4–§5) | Implemented — `context_builder.assembly._allocate_sections` |
-| Pressure-driven compaction (§5.2) | Implemented for fit, with one departure: after turn 15 (`STATE_SUMMARY_TURN_THRESHOLD`) the conversation's fuller render is the state summary whatever room is left, against §2 principle 4 (#3643) |
+| Pressure-driven compaction (§5.2) | Implemented for fit. The conversation also has fixed limits that apply whatever room is left, against §2 principle 4 (#3643): the state summary after turn 15 (`STATE_SUMMARY_TURN_THRESHOLD`), three turns in full and seven as one line each, and older replies cut past 600 characters (`HISTORY_AGENT_TRUNCATE_THRESHOLD`) |
 | Reserve bounding incl. current-turn floor (§6, INV-1/INV-2) | Implemented (continuity via compact-history floor; INV-1 via evidence floor + fallback slot) |
 | Overflow **and starvation** backstop (§7) | Implemented — `templates.assembly._assemble_allocated` |
 | `FALLBACK_*` templates: current-turn stub slot + compact journal slot (§7) | Implemented |
