@@ -9,8 +9,6 @@ rows were read as post-fix. The declaration now needs
 ``accepted_fix_report_quote``, words the engine finds in that message.
 """
 
-import time
-
 import pytest
 
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
@@ -35,6 +33,7 @@ from tests.unit.core.investigation.test_user_reported_changes_3039 import (
     _apply,
     _diagnostic,
 )
+from tests.wallclock import assert_linear_growth
 
 pytestmark = pytest.mark.unit
 
@@ -161,20 +160,26 @@ def test_a_quote_of_the_redacted_message_is_found_in_the_stored_one():
     assert holds_quote("Changed it on 10.0.4.7", f"Changed it on {placeholder}")
 
 
+@pytest.mark.performance
 @pytest.mark.parametrize(
-    "message, quote",
+    "opening, unit, quote",
     [
-        ("x " + "ab " * 40_000, f"x {_IP} {_IP} b {_IP} c {_IP} zz"),
-        ("ab, cd. " * 15_000, f"{_IP} ab {_IP} ab {_IP} zz"),
-        ("ab. " * 30_000, "ab ab ab ab zz"),
+        ("x ", "ab ", f"x {_IP} {_IP} b {_IP} c {_IP} zz"),
+        ("", "ab, cd. ", f"{_IP} ab {_IP} ab {_IP} zz"),
+        ("", "ab. ", "ab ab ab ab zz"),
     ],
+    ids=["one-start", "leading-placeholder", "every-word-a-start"],
 )
-def test_a_long_message_is_searched_in_one_pass(message, quote):
-    """Several placeholders in one quote took a backtracking pattern seconds
-    on a 900-character message."""
-    started = time.perf_counter()
-    assert not holds_quote(message, quote)
-    assert time.perf_counter() - started < 2
+def test_the_search_is_linear_in_the_message(opening, unit, quote):
+    """No match, so the whole message is read. Several placeholders in one
+    quote took a backtracking pattern seconds on a 900-character message."""
+    assert not holds_quote(opening + unit * 100, quote)
+    assert_linear_growth(
+        lambda message: holds_quote(message, quote),
+        lambda n: opening + unit * n,
+        small=1_000,
+        label="holds_quote over a message that never matches",
+    )
 
 
 @pytest.mark.parametrize("quote, at, told", [(None, 6, True), (_DONE, 5, False)])
