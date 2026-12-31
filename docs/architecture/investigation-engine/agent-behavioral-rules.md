@@ -322,7 +322,7 @@ The full block continues with the per-Cause runbook structure (Statement / Chain
 
 1. Answering a technical question: check the KB (`kb_qa`) before general knowledge.
 2. Diagnosing: search when a runbook could change the next step, and again when the leading cause changes. The search is not mandatory and not limited to one: the model knows the case, so it judges when documented steps would help.
-3. A matching Cause leads; it does not decide. It becomes the leading hypothesis, linked to the case evidence that shows its Indicators. The reply names what else would explain the symptom and what would rule the Cause out. Only case evidence validates it, and its permanent fix waits for that evidence.
+3. A matching Cause leads; it does not decide. It becomes the leading hypothesis, linked to the case evidence that shows its Indicators. The reply that adds it names what else would explain the symptom and what would rule the Cause out. Only case evidence validates it, and its permanent fix meets the same bar as any other cause's.
 4. If case evidence concretely contradicts a runbook's assumptions, note the conflict and adapt. A concrete conflict is: the runbook prescribes checking a technology the user isn't running, or the runbook's assumed cause has already been ruled out by evidence.
 5. When following a runbook, state the reasoning, so the steps are connected to the specific case.
 6. If kb_qa returns no relevant results, proceed silently.

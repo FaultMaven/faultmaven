@@ -20,6 +20,7 @@ import pytest
 from faultmaven.core.investigation.milestone_engine.tool_messages import (
     _build_da_system_instruction,
 )
+from faultmaven.core.investigation.prompts.templates import inquiry
 from faultmaven.core.investigation.prompts.templates.assembly import (
     _select_diagnosis_block,
 )
@@ -70,15 +71,33 @@ class TestAMatchLeads:
 
     def test_the_reply_names_the_alternative_and_what_would_rule_it_out(self):
         text = _one_match()
-        assert "what else would explain the symptom" in text
+        # That reply only: the block renders every turn the Cause leads.
+        assert "In that reply, name what else would explain the symptom" in text
         assert "the finding that would rule this Cause out" in text
         assert "if case evidence points there too, add that hypothesis" in text
 
-    def test_the_permanent_fix_waits_for_case_evidence(self):
+    def test_the_permanent_fix_has_the_one_bar_every_fix_has(self):
+        """Not a bar of its own: a match has already linked its evidence, so
+        "once evidence supports it" would let a resemblance through."""
         assert (
-            "a `remediation` or `defensive_fix` once case evidence supports the cause"
-            in _one_match()
+            "otherwise a `remediation` or `defensive_fix` when Propose Solution "
+            "(step 4) allows it" in _one_match()
         )
+        text = _flat(rca_diagnosis_block(DEFAULT_GIVEN))
+        assert "4. **Propose Solution**" in text
+        assert "The remediation waits for the cause." in text
+
+    def test_the_progression_applies_to_a_leading_cause(self):
+        """The testing and the fix rules live in the progression, so a header
+        that keeps it for the other case tells the model to skip them."""
+        for given in (DEFAULT_GIVEN, NO_TOOLS):
+            text = _flat(rca_diagnosis_block(given))
+            assert (
+                "**YOUR PROGRESSION:** A leading Cause from USING RUNBOOKS above is "
+                "one hypothesis here: test it (step 3) and propose its fix (step 4) "
+                "like any other." in text
+            )
+            assert "discovery path" not in text
 
     def test_nothing_tells_the_model_to_stop_thinking_of_other_causes(self):
         for given in (DEFAULT_GIVEN, NO_TOOLS):
@@ -107,7 +126,15 @@ class TestTheSearchIsTheModelsChoice:
         assert "when a runbook could change your next step" in text
         assert "again when the leading cause changes" in text
         assert "MUST search KB" not in text
-        assert "Call it once" not in text
+
+    def test_diagnosis_bounds_it(self):
+        text = _flat(rca_diagnosis_block(DEFAULT_GIVEN))
+        assert "Do not repeat a search this turn already ran." in text
+        assert "Do NOT call kb_qa in Zone 1" in text
+
+    def test_the_search_strategy_leaves_the_when_to_that_section(self):
+        text = _flat(rca_diagnosis_block(DEFAULT_GIVEN))
+        assert "Call it when USING RUNBOOKS above says to" in text
 
     def test_the_tool_loop_says_the_same(self):
         text = _flat(_build_da_system_instruction(sorted(DEFAULT_GIVEN), "Schema"))
@@ -120,10 +147,16 @@ class TestTheSearchIsTheModelsChoice:
         assert "kb_qa" not in mitigation_instructions(NO_TOOLS)
         assert "kb_qa" not in treatment_instructions(NO_TOOLS)
 
-    def test_a_section_named_by_the_prompt_exists(self):
-        text = rca_diagnosis_block(DEFAULT_GIVEN)
-        assert "**USING RUNBOOKS (Zone 2 only):**" in text
-        assert "KNOWLEDGE & RUNBOOK AUTHORITY" not in text
+    def test_every_template_that_names_the_section_uses_its_name(self):
+        assert "**USING RUNBOOKS (Zone 2 only):**" in rca_diagnosis_block(DEFAULT_GIVEN)
+        naming = [
+            text
+            for text in vars(inquiry).values()
+            if isinstance(text, str) and "Cause-attribution behaviour" in text
+        ]
+        assert naming, "premise: INQUIRY's confirm turn points at the section"
+        for text in naming:
+            assert "USING RUNBOOKS section for Cause-attribution" in _flat(text)
 
 
 def _diagnosis_case() -> Case:

@@ -741,11 +741,11 @@ for the user to execute — their compliance implies acceptance and transitions 
     (verbatim), `description` its **Chain:** from root to problem (≤800 chars; with
     no Chain, restate the Statement), state=ACTIVE. Link the case evidence that
     shows its Indicators (SUPPORTS): that can validate it, the runbook cannot. In
-    your reply, name what else would explain the symptom and the finding that would
+    that reply, name what else would explain the symptom and the finding that would
     rule this Cause out; if case evidence points there too, add that hypothesis.
     Propose its fix via a SolutionToAdd record — a `mitigation` intervention if
-    impact is severe now, otherwise a `remediation` or `defensive_fix` once case
-    evidence supports the cause. A Cause's Statement gets the ROOT-CAUSE TEST like
+    impact is severe now, otherwise a `remediation` or `defensive_fix` when Propose
+    Solution (step 4) allows it. A Cause's Statement gets the ROOT-CAUSE TEST like
     any root: when
     it names a state with a controllable cause above it (an expired token its
     issuer should have renewed, a volume something keeps filling), its
@@ -774,12 +774,12 @@ for the user to execute — their compliance implies acceptance and transitions 
         + """
 """
         + _zone_searches(given, carried)
-        + """**YOUR PROGRESSION (discovery path — used when no runbook Cause leads):**
+        + """**YOUR PROGRESSION:**
 
-When USING RUNBOOKS above gave no leading Cause
-(either no retrieved runbook was relevant, or only the `Cause Z: Unidentified`
-fallback applied), follow the activities below to form hypotheses from the
-evidence directly. You may do several in one turn if the evidence supports it.
+A leading Cause from USING RUNBOOKS above is one hypothesis here: test it (step 3)
+and propose its fix (step 4) like any other. With none (no retrieved runbook was
+relevant, or only `Cause Z: Unidentified` applied), form hypotheses from the
+evidence directly. You may do several steps in one turn if the evidence supports it.
 
 1. **Verify the Problem** — Confirm what's happening using evidence the user
    provides. While the symptom is unverified, VERIFYING THE SYMPTOM in this
