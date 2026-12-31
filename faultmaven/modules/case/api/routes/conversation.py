@@ -122,6 +122,7 @@ from faultmaven.modules.case.contracts import TurnReceiptExistsError
 from faultmaven.modules.case.exceptions import StaleCaseException
 from faultmaven.modules.knowledge.contracts import gate_kb_sources
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
@@ -292,7 +293,7 @@ async def get_case_messages_enhanced(
         if is_database_unavailable(e):
             logger.error(
                 "Messages of case %s not read: %s",
-                case_id,
+                loggable_id(case_id),
                 exception_log_name(e),
             )
             raise HTTPException(
@@ -302,7 +303,7 @@ async def get_case_messages_enhanced(
             ) from e
         logger.error(
             "Unexpected error in get_case_messages_enhanced for case %s: %s",
-            case_id,
+            loggable_id(case_id),
             exception_log_name(e),
             exc_info=True,
         )
@@ -412,7 +413,7 @@ async def resume_case_in_session(
             # made two spellings of "the gate could not be evaluated" answer
             # 503 and 500 respectively — the inconsistency this is fixing.
             logger.warning(
-                f"Cannot evaluate session ownership for {session_id}: {exception_log_name(exc)}",
+                f"Cannot evaluate session ownership for {loggable_id(session_id)}: {exception_log_name(exc)}",
                 exc_info=exc,
             )
             # A store that could not answer may answer a retry; an

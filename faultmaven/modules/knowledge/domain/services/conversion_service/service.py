@@ -162,7 +162,7 @@ from faultmaven.utils.frontmatter import (
     match_frontmatter,
 )
 from faultmaven.utils.line_endings import normalize_line_endings
-from faultmaven.utils.loggable_key import loggable_media_type
+from faultmaven.utils.loggable_key import loggable_id, loggable_media_type
 from faultmaven.utils.runbook_id import (
     knowledge_root,
     runbook_id_from_parts,
@@ -2080,7 +2080,7 @@ class ConversionService:
                 # and an ingestion failure carries the vector store's own
                 # message. The log line names the class.
                 logger.error(
-                    f"Batch verify failed for {draft_id}: {exception_log_name(e)}"
+                    f"Batch verify failed for {loggable_id(draft_id)}: {exception_log_name(e)}"
                 )
                 results.append(
                     {

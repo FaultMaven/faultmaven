@@ -448,7 +448,9 @@ class ComponentHealthMonitor:
             Current health status of the component
         """
         if component_name not in self.component_health:
-            self.logger.warning(f"Component not registered: {component_name}")
+            self.logger.warning(
+                f"Component not registered: a name of {len(component_name)} characters"
+            )
             return ComponentHealth(
                 component_name=component_name,
                 status=HealthStatus.UNKNOWN,

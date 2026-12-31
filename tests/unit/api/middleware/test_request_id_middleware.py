@@ -1,9 +1,10 @@
 """Unit tests for RequestIdMiddleware.
 
 Verifies that:
-- An incoming X-Request-ID header is honored, bound into structlog
-  contextvars for the duration of the request, and echoed in the response.
-- A UUID is generated when the header is missing.
+- An incoming X-Request-ID header that is a UUID or 32 hex characters is honored,
+  bound into structlog contextvars for the duration of the request, and echoed in
+  the response.
+- A UUID is generated when the header is missing or holds anything else (#3621).
 - The request_id is unbound after the request, even when the handler raises.
 - It writes **no** rate-limit headers and no rate-limit request state (fm#931).
 
@@ -30,6 +31,8 @@ from fastapi.testclient import TestClient
 
 from faultmaven.api.middleware import request_id as request_id_module
 from faultmaven.api.middleware.request_id import RequestIdMiddleware
+
+SENT = "8a1c5e0e-2f43-4a57-9d56-0b7a1f3e9c21"
 
 
 @pytest.fixture(autouse=True)
@@ -102,22 +105,22 @@ class TestIncomingRequestIdHonored:
     def test_header_bound_during_handling_and_echoed(self, app, captured, unbind_spy):
         client = TestClient(app)
 
-        response = client.get("/ctx", headers={"X-Request-ID": "my-id-123"})
+        response = client.get("/ctx", headers={"X-Request-ID": SENT})
 
         assert response.status_code == 200
         # Echoed in response header
-        assert response.headers["X-Request-ID"] == "my-id-123"
+        assert response.headers["X-Request-ID"] == SENT
         # Bound into structlog contextvars while the handler ran
-        assert captured["contextvars"].get("request_id") == "my-id-123"
+        assert captured["contextvars"].get("request_id") == SENT
         # Also exposed on request.state for other components
-        assert captured["state_request_id"] == "my-id-123"
+        assert captured["state_request_id"] == SENT
         # Unbound after the request completed
         assert ("request_id",) in unbind_spy
 
     def test_processing_time_header_added(self, app):
         client = TestClient(app)
 
-        response = client.get("/ctx", headers={"X-Request-ID": "abc"})
+        response = client.get("/ctx", headers={"X-Request-ID": SENT})
 
         assert "X-Processing-Time" in response.headers
 
@@ -141,6 +144,22 @@ class TestGeneratedRequestId:
         # Unbound after the request completed
         assert ("request_id",) in unbind_spy
 
+    @pytest.mark.parametrize("sent", [SENT.upper(), SENT.replace("-", "")])
+    def test_a_uuid_in_either_spelling_is_kept(self, app, captured, sent):
+        response = TestClient(app).get("/ctx", headers={"X-Request-ID": sent})
+
+        assert response.headers["X-Request-ID"] == sent
+        assert captured["contextvars"]["request_id"] == sent
+
+    @pytest.mark.parametrize("sent", ["ann@example.com", f"{SENT}x", "ab" * 20])
+    def test_any_other_text_is_replaced_by_a_minted_id(self, app, captured, sent):
+        response = TestClient(app).get("/ctx", headers={"X-Request-ID": sent})
+
+        minted = response.headers["X-Request-ID"]
+        assert str(uuid.UUID(minted)) == minted
+        assert captured["contextvars"]["request_id"] == minted
+        assert captured["state_request_id"] == minted
+
 
 @pytest.mark.unit
 class TestUnbindOnException:
@@ -149,11 +168,11 @@ class TestUnbindOnException:
     def test_unbound_when_handler_raises(self, app, captured, unbind_spy):
         client = TestClient(app, raise_server_exceptions=False)
 
-        response = client.get("/boom", headers={"X-Request-ID": "boom-id"})
+        response = client.get("/boom", headers={"X-Request-ID": SENT})
 
         assert response.status_code == 500
         # request_id was bound while the failing handler ran
-        assert captured["contextvars"].get("request_id") == "boom-id"
+        assert captured["contextvars"].get("request_id") == SENT
         # The finally-block still unbound it
         assert ("request_id",) in unbind_spy
         # And the contextvar truly isn't lingering in a fresh context
@@ -224,9 +243,9 @@ class TestNoRateLimitSignalIsManufactured:
         """Removing the fabrication must not cost the header that is real."""
         client = TestClient(app)
 
-        response = client.get("/refused", headers={"X-Request-ID": "refused-id"})
+        response = client.get("/refused", headers={"X-Request-ID": SENT})
 
-        assert response.headers["X-Request-ID"] == "refused-id"
+        assert response.headers["X-Request-ID"] == SENT
         assert "X-Processing-Time" in response.headers
 
     def test_the_module_exports_no_second_header_authority(self):

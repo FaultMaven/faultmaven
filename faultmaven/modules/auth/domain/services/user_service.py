@@ -61,6 +61,7 @@ from faultmaven.modules.auth.domain.services.jwt_token_generator import (
 from faultmaven.modules.auth.exceptions import TokenRevocationIncomplete
 from faultmaven.modules.case.contracts import ICaseCreatorCount, ICaseDriverRelease
 from faultmaven.services.base import BaseService
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.password import (
     hash_password,
     validate_password_strength,
@@ -892,7 +893,7 @@ class UserService(BaseService):
         user_id: str,
     ) -> RepositoryUser:
         """Reactivate user account."""
-        self.logger.info(f"Activating user: {user_id}")
+        self.logger.info(f"Activating user: {loggable_id(user_id)}")
 
         user = await self.user_repo.get(user_id)
         if not user:

@@ -943,7 +943,7 @@ LoggingCoordinator.log_once(
     operation_key=f"request_start:{context.correlation_id}",
     logger=logger,
     level=log_level,  # DEBUG for routine, INFO for business operations
-    message=f"Request started: {request.method} {request.url.path}",
+    message=f"Request started: {request.method} {loggable_path(request)}",
     # ... other fields
 )
 

@@ -61,7 +61,10 @@ def client(request) -> TestClient:
 
 
 def _get(client, name):
-    return client.get(f"/fault-1632/{name}", headers={"X-Request-ID": "rid-1632"})
+    return client.get(
+        f"/fault-1632/{name}",
+        headers={"X-Request-ID": "16320000000000000000000000001632"},
+    )
 
 
 # Set only when a response took longer than its threshold

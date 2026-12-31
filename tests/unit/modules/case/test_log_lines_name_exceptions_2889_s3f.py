@@ -71,6 +71,8 @@ from tests.unit.modules.case.test_turn_database_timeout_2280 import (
 from tests.unit.modules.case.test_turn_receipt_1888 import CASE_ID, OWNER, _user
 
 pytestmark = [pytest.mark.unit, pytest.mark.security]
+SESSION = "5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11"
+REPORT = "5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11"
 
 
 def _case():
@@ -188,12 +190,14 @@ async def test_an_unevaluable_session_gate_on_create_carries_its_frames(lines):
         "POST",
         "/cases",
         session_service=_session_store_down(),
-        json={"title": "Checkout API 502s", "session_id": "s-1"},
+        json={"title": "Checkout API 502s", "session_id": SESSION},
     )
 
     assert answer.status_code == 503
     refused = _named(
-        lines(), "Cannot evaluate session ownership for s-1", ": ServiceException"
+        lines(),
+        f"Cannot evaluate session ownership for {SESSION}",
+        ": ServiceException",
     )
     assert refused["frames"].startswith("ServiceException:")
 
@@ -300,13 +304,15 @@ async def test_an_unevaluable_session_gate_on_resume_carries_its_frames(lines):
     answer = await _call_case_route(
         service,
         "POST",
-        f"/cases/sessions/s-1/resume/{CASE_ID}",
+        f"/cases/sessions/{SESSION}/resume/{CASE_ID}",
         session_service=_session_store_down(),
     )
 
     assert answer.status_code == 503
     refused = _named(
-        lines(), "Cannot evaluate session ownership for s-1", ": ServiceException"
+        lines(),
+        f"Cannot evaluate session ownership for {SESSION}",
+        ": ServiceException",
     )
     assert refused["frames"].startswith("ServiceException:")
 
@@ -586,11 +592,11 @@ def test_a_failed_report_read_is_named_by_class_with_its_frames(lines):
     app.dependency_overrides[get_case_repository] = lambda: repository
     app.dependency_overrides[get_case_service] = lambda: MagicMock()
 
-    answer = TestClient(app, raise_server_exceptions=False).get("/reports/r-1")
+    answer = TestClient(app, raise_server_exceptions=False).get(f"/reports/{REPORT}")
 
     assert answer.status_code == 500
     assert answer.json() == {"detail": "Failed to retrieve report"}
-    failed = _named(lines(), "Error getting report", "r-1: RuntimeError")
+    failed = _named(lines(), "Error getting report", f"{REPORT}: RuntimeError")
     assert failed["frames"].startswith("RuntimeError:")
 
 

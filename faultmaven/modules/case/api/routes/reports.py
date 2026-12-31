@@ -43,6 +43,7 @@ from faultmaven.modules.case.contracts import ReportGenerationRequest
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
 from faultmaven.modules.case.infrastructure.case_repository import CaseRepository
 from faultmaven.utils.exception_name import exception_log_name
+from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.serialization import to_json_compatible
 
 router = APIRouter(prefix="/cases", tags=["cases"])
@@ -220,8 +221,8 @@ async def get_report_recommendations(
         # — no text leaks — but the refusal is erased: the caller loses both the
         # 503 and the remediation this handler chooses below.)
         logger.warning(
-            f"Report recommendations unavailable for case {case_id}: {exception_log_name(e)}",
-            extra={"case_id": case_id},
+            f"Report recommendations unavailable for case {loggable_id(case_id)}: {exception_log_name(e)}",
+            extra={"case_id": loggable_id(case_id)},
             exc_info=True,
         )
         # The comparison, not the exception, is what crosses into the response.
@@ -234,7 +235,7 @@ async def get_report_recommendations(
         )
     except Exception as e:
         logger.error(
-            f"Failed to get report recommendations for case {case_id}: {exception_log_name(e)}",
+            f"Failed to get report recommendations for case {loggable_id(case_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(
@@ -386,7 +387,7 @@ async def get_case_reports(
         raise
     except Exception as e:
         logger.error(
-            f"Failed to retrieve reports for case {case_id}: {exception_log_name(e)}",
+            f"Failed to retrieve reports for case {loggable_id(case_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to retrieve reports")
@@ -506,7 +507,7 @@ async def download_case_report(
         raise
     except Exception as e:
         logger.error(
-            f"Failed to download report {report_id}: {exception_log_name(e)}",
+            f"Failed to download report {loggable_id(report_id)}: {exception_log_name(e)}",
             exc_info=True,
         )
         raise HTTPException(status_code=500, detail="Failed to download report")

@@ -44,7 +44,8 @@ USER = "user_01HQXJ"
 ENTERPRISE = "11111111-1111-1111-1111-111111111111"
 ORGANIZATION = "22222222-2222-2222-2222-222222222222"
 SESSION_USER = "user-from-the-session-store"
-SESSION_ID = "sess-abc-123"
+SESSION_ID = "5d3c1a52-07a4-4f0b-8a5f-6a1f0c2b9e11"
+CASE_ID = "case_0a1b2c3d4e5f"
 
 
 def _line(caplog, needle):
@@ -300,9 +301,9 @@ class TestTheCaseTheRequestNamesIsAClaim:
 
     def test_the_request_lines_carry_it_as_claimed_case_id(self, caplog):
         with caplog.at_level("INFO"):
-            _get(_app(), headers={"X-Case-ID": "case-claimed"})
+            _get(_app(), headers={"X-Case-ID": CASE_ID})
 
         for needle in ("Request started", "Request completed"):
             line = _line(caplog, needle)
-            assert log_field(line, "claimed_case_id") == "case-claimed", needle
+            assert log_field(line, "claimed_case_id") == CASE_ID, needle
             assert log_field(line, "case_id") is None, needle

@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 
 from faultmaven.api.exception_handlers import request_validation_exception_handler
@@ -478,11 +478,11 @@ async def test_validation_error_is_named_by_loc_type_and_input_length(lines):
             },
         ]
     )
-    request = SimpleNamespace(method="POST", url=SimpleNamespace(path="/x"))
+    request = Request({"type": "http", "method": "POST", "path": "/x"})
     response = await request_validation_exception_handler(request, exc)
     assert response.status_code == 422
     assert CONTENT in response.body.decode(), "the response still echoes it"
-    fields = _named(lines(), "Validation error on POST /x", "string_too_long")
+    fields = _named(lines(), "Validation error on POST /", "string_too_long")
     too_long = "String should have at most 3 characters"
     assert fields["validation_errors"] == [
         {
@@ -541,7 +541,7 @@ async def test_pydantic_messages_that_quote_the_input_are_not_logged(lines):
             json.dumps({"x": {"k": MARKER}, "u": "q-not-a-uuid", "b": "ab!cd"})
         )
     errors = [{**e, "loc": ("body", *e["loc"])} for e in raised.value.errors()]
-    request = SimpleNamespace(method="POST", url=SimpleNamespace(path="/x"))
+    request = Request({"type": "http", "method": "POST", "path": "/x"})
     await request_validation_exception_handler(request, RequestValidationError(errors))
     fields = _named(lines(), "Validation error on POST", "union_tag_invalid")
     entries = {e["type"]: e for e in fields["validation_errors"]}
