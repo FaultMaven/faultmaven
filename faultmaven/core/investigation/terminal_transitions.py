@@ -58,7 +58,11 @@ from faultmaven.core.investigation.cause_assurance import (
     subject_index,
 )
 from faultmaven.core.investigation.cause_identification import (
+    CauseClaim,
+    cause_claim,
     cause_identification_leg,
+    likely_cause_text,
+    qualified_cause,
 )
 from faultmaven.core.investigation.lifecycle_metrics import (
     close_pivoted_to_resolve_total,
@@ -209,7 +213,8 @@ def is_substantive_reply(user_message: "str | None") -> bool:
 def _cause_identified(
     case: "Case", working_conclusion: WorkingConclusion | None = None
 ) -> bool:
-    """Whether the root cause is known, per the authoritative signal.
+    """Whether the root cause is known well enough for the engine to go on: a
+    gate, never what a text says of the cause (``cause_claim``, #3668).
 
     Thin predicate over :func:`cause_identification_leg` — the cause is known iff
     some leg (chain / rcc / working_conclusion) is satisfied. Keeping the leg
@@ -462,12 +467,14 @@ def _fix_documented_not_applied(case: "Case") -> bool:
 
     Three conditions, each load-bearing:
 
-    - **The cause is established** - ``_cause_identified``, the same predicate
-      ``_maybe_propose_deferred_close`` requires via ``_solution_cause_validated``
-      (M5's gate delegates here). Without it, a stale ``solution_feasible`` flag
-      on a case whose cause has since fallen would report "cause identified and
-      fix documented" for a case with no cause: solution records are monotone and
-      are never withdrawn, so the flag alone outlives the thing it describes.
+    - **The cause is identified** - ``cause_claim``, as
+      ``_maybe_propose_deferred_close`` requires: the reason says "cause
+      identified", which a likelihood alone, though it licenses a fix (M5), does
+      not support (#3668); such a close takes the next reason. Without it, a
+      stale ``solution_feasible`` flag on a case whose cause has since fallen
+      would report "cause identified and fix documented" for a case with no
+      cause: solution records are monotone and are never withdrawn, so the flag
+      alone outlives the thing it describes.
     - **A solution is on record.** Without one, no fix is documented.
     - **Not only interceptions.** When every pending or accepted fix is an
       interception (#2036 D2.3), no fix of the cause is on record, so the case
@@ -480,7 +487,10 @@ def _fix_documented_not_applied(case: "Case") -> bool:
     deferred is bookkeeping.
     """
     progress = getattr(case, "progress", None)
-    if progress is None or not _cause_identified(case):
+    if (
+        progress is None
+        or cause_claim(cause_identification_leg(case)) is not CauseClaim.IDENTIFIED
+    ):
         return False
     fixes = [
         a
@@ -1605,7 +1615,8 @@ def resolution_record_lines(case) -> str:
     (``subject_index``), the verifying rows, and whether a root cause is on
     record (``cause_identification_leg``, the one source every surface reads:
     without a leg the cause line says "no root cause on record" instead of
-    naming the root the row re-checked). Here, beside the closure pivot that
+    naming the root the row re-checked, and a likely cause is named as not
+    established, ``cause_claim``). Here, beside the closure pivot that
     composes with it, because the replies in ``milestone_engine`` import this
     module.
 
@@ -1616,7 +1627,7 @@ def resolution_record_lines(case) -> str:
     rows = resolution_confirmation_rows(case)
     if not rows:
         return ""
-    cause_on_record = cause_identification_leg(case) is not None
+    claim = cause_claim(cause_identification_leg(case))
     subjects = subject_index(case)
     nodes = getattr(case, "causal_nodes", None) or {}
     hypotheses = getattr(case, "hypotheses", None) or {}
@@ -1639,11 +1650,11 @@ def resolution_record_lines(case) -> str:
 
     lines = []
     for targets, row in causes.items():
-        if not cause_on_record:
+        if claim is CauseClaim.NONE:
             label = "no root cause on record"
         else:
             # A rootless pool binds to its hypothesis (``recheck_targets``).
-            label = " / ".join(
+            named = " / ".join(
                 _clip(
                     nodes[t].statement
                     if t in nodes
@@ -1651,6 +1662,7 @@ def resolution_record_lines(case) -> str:
                 )
                 for t in sorted(targets)
             )
+            label = qualified_cause(claim, named)
         lines.append(
             f"- **The cause** — {label}: {_row_text(row)} "
             f"(turn {subjects.observed(row)})"
@@ -1675,15 +1687,16 @@ def _suggest_resolve_params(case: "Case", has_solutions: bool) -> dict:
     """What the closure→resolve pivot's prompt names (``narration.offers``):
     the rows it rests on, cited (#1906 D5.1), and only the root cause and fix
     the record holds."""
-    # Named only when a cause-identification leg stands on it, as the record
+    # Named as identified only when the leg identifies it, as the record
     # lines decide.
     leg = cause_identification_leg(case)
     return {
         "root_cause": (
             getattr(case.root_cause_conclusion, "root_cause", None)
-            if leg is not None
+            if cause_claim(leg) is CauseClaim.IDENTIFIED
             else None
         ),
+        "likely_cause": likely_cause_text(case),
         "solution_titles": (
             solution_display_titles(case.solutions) if has_solutions else []
         ),
@@ -1706,11 +1719,13 @@ def assess_close_summary(case: "Case") -> ClosureReadiness:
     hypothesis_count = len(case.hypotheses) if case.hypotheses else 0
     milestones_completed = len(shown_milestones(case))
     root_cause = None
-    if _cause_identified(case):
+    leg = cause_identification_leg(case)
+    if cause_claim(leg) is CauseClaim.IDENTIFIED:
         root_cause = (
             getattr(case.root_cause_conclusion, "root_cause", None)
             or "the identified root cause"
         )
+    likely = likely_cause_text(case)
     has_solutions = bool(case.solutions and len(case.solutions) > 0)
     titles = solution_display_titles(case.solutions) if has_solutions else []
     trivial = not (
@@ -1718,6 +1733,7 @@ def assess_close_summary(case: "Case") -> ClosureReadiness:
         or hypothesis_count
         or milestones_completed
         or root_cause is not None
+        or likely is not None
         or titles
     )
     return ClosureReadiness(
@@ -1730,8 +1746,9 @@ def assess_close_summary(case: "Case") -> ClosureReadiness:
             "hypothesis_count": hypothesis_count,
             "milestones_completed": milestones_completed,
             "root_cause": root_cause,
+            "likely_cause": likely,
             "solution_titles": titles,
-            "identification_leg": cause_identification_leg(case),
+            "identification_leg": leg,
         },
     )
 

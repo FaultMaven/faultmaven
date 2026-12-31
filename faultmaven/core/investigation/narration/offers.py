@@ -34,6 +34,10 @@ it.
 import math
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
+from faultmaven.core.investigation.cause_identification import (
+    CauseClaim,
+    cause_claim,
+)
 from faultmaven.modules.case.contracts import (
     DECLARED_STABLE,
     PROCEED_UNMITIGATED,
@@ -264,8 +268,8 @@ def readiness_message(
     if reason == ResolutionReason.FIX_OFF_CAUSE:
         _required(reason, off_cause_turn=off_cause_turn)
         return (
-            f"The last fix (turn {off_cause_turn}) did not act on the root cause "
-            "now identified, so no check after it can show that cause gone. "
+            f"The last fix (turn {off_cause_turn}) did not act on the cause now "
+            "on record, so no check after it can show that cause gone. "
             "To mark this **resolved** I need a **fix of the root cause** — "
             "tell me what you changed (or plan to change) there, and once "
             "it's applied, submit the output of checks showing the cause "
@@ -337,11 +341,17 @@ def readiness_message(
 
 
 def suggest_resolve_message(
-    root_cause: Optional[str], solution_titles: Sequence[str], record_lines: str
+    root_cause: Optional[str],
+    solution_titles: Sequence[str],
+    record_lines: str,
+    likely_cause: Optional[str] = None,
 ) -> str:
     """The closure→resolve pivot's prompt: the rows it rests on, cited (#1906
-    D5.1), and only the root cause and fix the record holds."""
+    D5.1), and only the root cause, or the likely one, and fix the record
+    holds."""
     detail = f"- **Root cause**: {root_cause}\n" if root_cause else ""
+    if likely_cause:
+        detail += f"- **{_LIKELY_LABEL}**: {likely_cause}\n"
     if solution_titles:
         detail += "- **Solution**: " + "; ".join(solution_titles) + "\n"
     kept = "; the confirmed fix stays on record." if solution_titles else "."
@@ -364,6 +374,7 @@ def close_summary_message(
     milestones_completed: int,
     root_cause: Optional[str],
     solution_titles: Sequence[str],
+    likely_cause: Optional[str] = None,
 ) -> str:
     """What the investigation accomplished, for a close's confirmation
     prompt; the TRIVIAL prompt when the decider found it accomplished
@@ -384,6 +395,8 @@ def close_summary_message(
         parts.append(f"- **Milestones completed**: {milestones_completed}")
     if root_cause is not None:
         parts.append(f"- **Root cause identified**: {root_cause}")
+    if likely_cause is not None:
+        parts.append(f"- **{_LIKELY_LABEL}**: {likely_cause}")
     if solution_titles:
         parts.append(f"- **Solutions on record**: {'; '.join(solution_titles)}")
     return (
@@ -404,15 +417,24 @@ _SUMMARY_PARAMS = (
     "solution_titles",
 )
 
+#: How a close's prompt labels a cause that is a likelihood alone (#3668).
+_LIKELY_LABEL = "Likely cause, not established"
+
 
 def closure_message(params: dict) -> str:
     """``ClosureReadiness.message``, from its ``offer_params``: the pivot on
     SUGGEST_RESOLVE, else the close summary."""
     if params["verdict"] == ClosureEligibility.SUGGEST_RESOLVE:
         return suggest_resolve_message(
-            params["root_cause"], params["solution_titles"], params["record_lines"]
+            params["root_cause"],
+            params["solution_titles"],
+            params["record_lines"],
+            params.get("likely_cause"),
         )
-    return close_summary_message(**{k: params[k] for k in _SUMMARY_PARAMS})
+    return close_summary_message(
+        **{k: params[k] for k in _SUMMARY_PARAMS},
+        likely_cause=params.get("likely_cause"),
+    )
 
 
 def resolution_confirmation(
@@ -710,15 +732,18 @@ def record_params(
         return _confirmation(params, outcome, content, text)
     if composer == "closure":
         leg = outcome.cause.identification_leg
-        root = content.conclusion if leg is not None else None
+        claim = cause_claim(leg)
+        identified = claim is CauseClaim.IDENTIFIED
+        root = content.conclusion if identified else None
+        likely = content.likely if claim is CauseClaim.LIKELY else None
         if params["verdict"] == ClosureEligibility.SUGGEST_RESOLVE:
             stated = {"root_cause": root, "record_lines": resolution.statement}
         else:
             stated = {
-                "root_cause": None if leg is None else root or _IDENTIFIED_ROOT,
+                "root_cause": (root or _IDENTIFIED_ROOT) if identified else None,
                 "milestones_completed": len(outcome.milestones_shown),
             }
-        return {**params, **stated, "identification_leg": leg}
+        return {**params, **stated, "likely_cause": likely, "identification_leg": leg}
     # The readiness asks: the unmet request's close, the needs-info request
     # and the model proposal's.
     return {
@@ -783,8 +808,8 @@ def render_offer(code: str, params: dict) -> str:
         return _DEFERRED_CLOSE
     if code == OfferCode.BACKSTOP_RESOLVE:
         # READY is a confirmed ELIMINATION, not a confirmed CAUSE: the
-        # attribution is named only with a cause on record (#1906 D5.1).
-        if params["identification_leg"] is not None:
+        # attribution is named only with a cause identified (#1906 D5.1, #3668).
+        if cause_claim(params["identification_leg"]) is CauseClaim.IDENTIFIED:
             still_open = (
                 "The case is still open until you confirm: marking it resolved "
                 "records the attribution and writes up the resolution summary."

@@ -1,4 +1,5 @@
-"""Which leg identifies the root cause (``cause_identification_leg``).
+"""Which leg identifies the root cause (``cause_identification_leg``), and
+what may be said of the cause on it (``cause_claim``).
 
 A leaf module: it imports only the case contracts, so every reader of the
 cause-identification gate (the resolution gate, M5, the offer record's lapse
@@ -6,7 +7,8 @@ rule, the outcome record) can import it at module level (#2636).
 """
 
 from contextvars import ContextVar
-from typing import TYPE_CHECKING
+from enum import StrEnum
+from typing import TYPE_CHECKING, Optional
 
 from faultmaven.modules.case.contracts import CauseState, WorkingConclusion
 
@@ -89,6 +91,10 @@ def cause_identification_leg(
     no validated chain root is what INV-41's ``resolution_cause_leg_total``
     measures at the provider floor.
 
+    A leg opens the engine's gates; it does not say that anyone may be told a
+    cause is identified. A reader that STATES a cause, to a user or to the
+    model, asks ``cause_claim`` (#3668).
+
     Scope: enforced here, at the authoritative gate that drives disposition / the
     M5 solution gate. Other readers of ``root_cause_conclusion`` (the report
     renderer, the case UI) may surface an unanchored RCC mid-investigation
@@ -146,3 +152,50 @@ def cause_identification_leg(
     ):
         return "working_conclusion"
     return None
+
+
+class CauseClaim(StrEnum):
+    """What may be said of the case's cause (``cause_claim``)."""
+
+    #: A validated chain or a root-cause conclusion: a cause is identified.
+    IDENTIFIED = "identified"
+    #: A hypothesis's likelihood alone: likely, and not established.
+    LIKELY = "likely"
+    #: No leg holds.
+    NONE = "none"
+
+
+_CLAIMS = {
+    None: CauseClaim.NONE,
+    "chain": CauseClaim.IDENTIFIED,
+    "rcc": CauseClaim.IDENTIFIED,
+    "working_conclusion": CauseClaim.LIKELY,
+}
+
+
+def cause_claim(leg: Optional[str]) -> CauseClaim:
+    """What may be said of the cause on ``leg`` (``cause_identification_leg``):
+    the one place that decides it (#3654, #3668). ``working_conclusion`` is a
+    likelihood over a threshold. It opens the engine's gates, but nobody has
+    concluded a cause, so no text says one is identified. A gate compares the
+    leg with None; every reader that states a cause calls this
+    (``test_cause_claim_readers_3668`` holds both to it)."""
+    return _CLAIMS[leg]
+
+
+def qualified_cause(claim: CauseClaim, text: str) -> str:
+    """``text`` as ``claim`` lets it be named: a likely cause says that it is
+    not established."""
+    if claim is CauseClaim.LIKELY:
+        return f"{text} (likely, not established)"
+    return text
+
+
+def likely_cause_text(case: "Case") -> Optional[str]:
+    """The likely cause's own words, clipped at 200 characters: the working
+    conclusion's statement where it is what ``cause_identification_leg``
+    accepts; else None."""
+    if cause_claim(cause_identification_leg(case)) is not CauseClaim.LIKELY:
+        return None
+    text = case.working_conclusion.statement
+    return text[:200] + "..." if len(text) > 200 else text

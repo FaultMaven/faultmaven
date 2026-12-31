@@ -2491,8 +2491,8 @@ def _apply_stage_gate_side_effects(
                     verdict=verdict,
                 )
                 # The reason the open just derived, read rather than
-                # re-derived: an rca_infeasible declaration beside a standing
-                # working conclusion and a solution record derives
+                # re-derived: an rca_infeasible declaration beside an
+                # identified cause and a solution record derives
                 # ``solution_deferred``, which no local mirror would.
                 logger.info(
                     f"Proposed CLOSED transition for case {case.case_id} "

@@ -34,6 +34,7 @@ collected (``NARRATION_CONFLICTS_KEY``) and counted after the turn commits
 import logging
 from typing import Any, Optional
 
+from faultmaven.core.investigation.cause_identification import cause_claim
 from faultmaven.core.investigation.narration import codes as narration_codes
 from faultmaven.core.investigation.narration.codes import (
     DECIDED_FROM,
@@ -155,9 +156,9 @@ def _recorded(outcome: CaseOutcome, field: str) -> Any:
 
 
 def _agrees(field: str, decided: Any, recorded: Any) -> bool:
-    # A leg is compared as each states it: identified or not.
+    # A leg is compared as each states it: identified, likely or neither.
     if field == "cause.identification_leg":
-        return (decided is None) == (recorded is None)
+        return cause_claim(decided) == cause_claim(recorded)
     return decided == recorded
 
 

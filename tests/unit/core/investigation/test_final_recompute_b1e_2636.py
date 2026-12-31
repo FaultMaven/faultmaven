@@ -333,7 +333,7 @@ def test_a_replayed_bundles_flag_is_never_replaced():
 
 
 def _deferred_case():
-    """Deferred fix, licensed only by a working conclusion at 0.8."""
+    """Deferred fix on a conclusion, beside a working conclusion at 0.8."""
     from faultmaven.core.investigation.hypothesis_manager import HypothesisManager
     from tests.unit.core.investigation.test_surgical_strip_and_cause_state import (
         TestDeferredImplementationClose,
@@ -356,13 +356,23 @@ def _deferred_case():
     h.likelihood = 0.8
     case.hypotheses[h.hypothesis_id] = h
     _refresh_working_conclusion(case)
+    case.root_cause_conclusion = _conclusion()
     assert _solution_cause_validated(case), "premise: licensed"
     _maybe_propose_deferred_close(case, _cycle_metadata())
     assert case.offer_record.open.kind == OfferKind.CLOSE
     return case
 
 
+def _conclusion():
+    from tests.unit.core.investigation.reply_cases_2811 import _rcc
+
+    return _rcc(
+        SimpleNamespace(), "the trust policy names the wrong provider"
+    ).root_cause_conclusion
+
+
 def _decay(case) -> None:
+    case.root_cause_conclusion = None
     for hypothesis in case.hypotheses.values():
         hypothesis.likelihood = 0.2
     _refresh_working_conclusion(case)
@@ -394,20 +404,31 @@ def test_the_lapse_at_step_3b_is_recorded_and_shows_no_card():
 
 
 def test_the_lapse_and_the_deferred_opener_read_one_predicate():
-    """C6, C9: the lapse and M5 (the deferred opener's gate) read one
-    function, ``cause_identification.cause_identification_leg``, and agree."""
-    from faultmaven.core.investigation import cause_identification, offers
-    from faultmaven.core.investigation.milestone_engine import stage_gates
-
-    leg = cause_identification.cause_identification_leg
-    assert offers.cause_identification_leg is leg
-    assert stage_gates.cause_identification_leg is leg
-    for licensed in (True, False):
+    """C6, C9: the lapse and the deferred close's opener read one claim
+    (``cause_claim``) and agree. The close says the root cause is documented,
+    so a fall to a likelihood, which still licenses the fix (M5), lapses it
+    (#3668); one that rises again is offered it again."""
+    for fall, licensed, stands in (
+        (None, True, True),
+        ("likelihood", True, False),
+        ("none", False, False),
+    ):
         case = _deferred_case()
-        if not licensed:
+        if fall == "none":
             _decay(case)
+        elif fall == "likelihood":
+            case.root_cause_conclusion = None
         assert _solution_cause_validated(case) is licensed
-        assert (lapse_offers(case).open is not None) is licensed
+        case.offer_record = lapse_offers(case)
+        assert (case.offer_record.open is not None) is stands
+        if stands:
+            continue
+        case.current_turn += 1
+        _maybe_propose_deferred_close(case, _cycle_metadata())
+        assert case.offer_record.open is None
+        case.root_cause_conclusion = _conclusion()
+        _maybe_propose_deferred_close(case, _cycle_metadata())
+        assert case.offer_record.open.kind == OfferKind.CLOSE
 
 
 @pytest.mark.parametrize("confirmed", [False, True])
@@ -500,10 +521,20 @@ async def _turn(monkeypatch, case, response=None, **state_updates) -> tuple:
 
 async def test_done_when_a_deferred_close_lapsed_in_its_cycle(monkeypatch):
     """The deferred proposer opens a close at step 1, step 2 drops the
-    model's ``resolved`` for it, housekeeping ages the licence away, and the
+    model's ``resolved`` for it, the conclusion goes with housekeeping, and the
     final recompute lapses the offer. On ``main`` the offer stayed open and
     the drop was reported superseded."""
     case = _deferred_turn_case(confirmed=False)
+    case.root_cause_conclusion = _conclusion()
+    real = turn_application._perform_hypothesis_housekeeping
+
+    def _then_retract(*args, **kwargs):
+        real(*args, **kwargs)
+        case.root_cause_conclusion = None
+
+    monkeypatch.setattr(
+        turn_application, "_perform_hypothesis_housekeeping", _then_retract
+    )
     result, seen, (extra,) = await _turn(
         monkeypatch, case, proposed_transition={"to_state": "resolved"}
     )
