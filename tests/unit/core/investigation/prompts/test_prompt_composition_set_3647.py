@@ -3,7 +3,7 @@ README says, and refuses what it cannot measure.
 
 The scores are pinned on small built cases, whose state is exact: a sound input,
 and one damaged in one respect only. The recorded case is pinned against what
-its own turns recorded. But for two open needs that the prompt lists, no test
+its own turns recorded. But for two needs the prompt lists while open, no test
 here pins what today's prompt scores on it: that is what later stages change.
 """
 
@@ -388,7 +388,7 @@ def test_a_need_is_open_until_the_last_turn_the_record_shows_it_open(record):
                 assert need.state.value == final[need.need_id]
     assert {need_id: turns for need_id, turns in open_on.items() if turns} == {
         "eneed_327b579cddce": [16, 17],  # asked for on turns 12 and 16
-        "eneed_cf6ecfaea979": [16, 17],  # on 13 and 15; still listed on 17
+        "eneed_cf6ecfaea979": [16, 17, 18, 19],  # on 13 and 15; closed on 19
         "eneed_518475bee9da": [18, 19],  # on 17 and 18
         "eneed_942743702d35": [20, 21, 22],  # on 19 and 21
         "eneed_b33a26277efd": [21, 22, 23],  # on 20 and 22
@@ -398,16 +398,18 @@ def test_a_need_is_open_until_the_last_turn_the_record_shows_it_open(record):
 
 
 @pytest.mark.parametrize(
-    "turn, entry",
+    "turn, entry, still_open",
     [
-        (17, "- [eneed_cf6ecfaea979] This read-only check can show whether"),
-        (20, "- [eneed_942743702d35] This output will show whether"),
+        (17, "- [eneed_cf6ecfaea979] This read-only check can show whether", True),
+        (19, "- [eneed_cf6ecfaea979] This read-only check can show whether", True),
+        (20, "- [eneed_cf6ecfaea979]", False),
+        (20, "- [eneed_942743702d35] This output will show whether", True),
     ],
 )
-def test_the_prompt_lists_a_need_that_was_still_open(turn, entry, record):
+def test_the_prompt_lists_a_need_that_was_still_open(turn, entry, still_open, record):
     prompt = replay.prompt_for(replay.case_at(turn, record))
     listed = re.search(r"^<evidence_needs>$.*?^</evidence_needs>$", prompt, re.S | re.M)
-    assert entry in listed.group()
+    assert (entry in listed.group()) is still_open
 
 
 def test_two_builds_of_a_step_are_the_same_bytes(record):

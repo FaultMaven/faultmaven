@@ -134,11 +134,11 @@ What was changed in it:
 
 **Not exact on those turns,** because only the final value was kept:
 
-- a need's state and closing reason, from the second turn after it was last put to
-  the user: a closing that late cannot be dated. Until then the need is held as
-  open, because a turn records an ask after its closings, and only on an open
-  need. The record shows one need open a turn longer (`LISTED_ON_TURN` in
-  `replay.py`). The turns a need was put to the user on are exact;
+- a need's state and closing reason: the turn it was closed on is not recorded.
+  It is held as open until the turn after its last ask, because a turn records an
+  ask after its closings, and only on an open need. For one need the record shows
+  more (`LISTED_ON_TURN` in `replay.py`). The turns a need was put to the user on
+  are exact;
 - the working conclusion's text;
 - any text edited in place: a title, a summary, a node's or a hypothesis' state;
 - when a row was last updated. A later stamp is set to the turn's own time.
@@ -149,9 +149,12 @@ which depends on the need's state.
 
 The step without tools is built without the search results a tool step before it
 had gathered, which the recorded prompt held. With the room given to them taken
-off the recorded uncut size, the rebuilt prompt is within about 0.8% of it on
-every turn, and its evidence within about 1.1% of the recorded evidence. The rest
-of the prompt falls short by most on turn 18 (337 tokens) and turn 19 (233).
+off the recorded uncut size, the rebuilt prompt was within about 0.7% of it on
+every turn, and its evidence within about 1.1% of the recorded evidence. That was
+measured when the set was added, with the product code of that time. The harness
+rebuilds with the current code, so these figures will move. The missing search
+results also leave the evidence a slightly different room, so a file at the edge
+can be shown differently from production.
 
 **Not covered**
 

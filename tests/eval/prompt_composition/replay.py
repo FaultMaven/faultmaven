@@ -44,11 +44,12 @@ HERE = pathlib.Path(__file__).resolve().parent
 #: The turns that can be rolled back to: after 15, no evidence row, hypothesis,
 #: solution or action was added, and no milestone was completed.
 TURNS = range(16, 28)
-#: A need the record shows open later than the turns it was put to the user on.
-#: On turn 17 the engine dropped an update to an unknown ``eneed_cf6fc6faea979``:
-#: this id miscopied by the model, which reads ids only from the prompt's list of
-#: open needs.
-LISTED_ON_TURN = {"eneed_cf6ecfaea979": 17}
+#: The last turn whose message found a need open, where the record shows it was
+#: later than the turn after the need's last ask. This one was not closed on turn
+#: 17, whose update to it was dropped (its id was miscopied as
+#: ``eneed_cf6fc6faea979``). Its closing reason is to ask for "a specific
+#: EndpointSlice query" instead, and turn 19's reply is the first since to do so.
+LISTED_ON_TURN = {"eneed_cf6ecfaea979": 19}
 #: What the case was recorded on. Token counts depend on it.
 PROVIDER, MODEL = "azure", "gpt-6-luna-1"
 FENCE = "5ca1ab1e"
@@ -130,8 +131,8 @@ def case_at(turn: int, record: Optional[dict] = None) -> Moment:
         holder["evidence_links"] = keep(holder["evidence_links"], None, "analyzed_at")
     for need in raw["evidence_needs"]:
         # An ask is recorded after the turn's closings, and only on an open need,
-        # so the next turn still finds the need open. When it was closed after
-        # that was not recorded.
+        # so the next turn still finds the need open. The turn it was closed on is
+        # not recorded; ``LISTED_ON_TURN`` holds what else the record shows.
         asked = max(need["surfaced_turns"], default=-1)
         if turn <= max(asked + 1, LISTED_ON_TURN.get(need["need_id"], 0)):
             if need["state"] in ("fulfilled", "superseded"):
