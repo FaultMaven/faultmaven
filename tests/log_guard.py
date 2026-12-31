@@ -15,14 +15,14 @@ Installed once, at conftest import, like ``tests/network_guard.py``:
   values is reported. The test it belongs to fails.
 
 What a line may hold of them is exempt: a value under :data:`SHORTEST`
-characters, an id of a shape we mint, a number, a date or an address, and a
-member of a set our code declares (:func:`_is_member`). A sent word can also be a
-word of ours: what the logging statement and its callers wrote themselves is no
-sent value (:func:`_holds`).
+characters, an id of a shape we mint, a number, a date or an address, a member of
+a set our code declares (:func:`_is_member`), and a word of our own source
+(:func:`_is_our_word`).
 
-Not covered: a line no test drives, or one below the level the test runs at; a
-value a line holds in part or transformed; a record emitted before the value was
-read or after the test ended; and what a test hands to our code without an app.
+Not covered: a sent word our source also holds; a line no test drives, or one
+below the level the test runs at; a value a line holds in part or transformed; a
+record emitted before the value was read or after the test ended; and what a test
+hands to our code without an app.
 """
 
 import ast
@@ -31,7 +31,6 @@ import functools
 import io
 import ipaddress
 import json
-import linecache
 import logging
 import os
 import re
@@ -81,19 +80,8 @@ def _nodes(root: Any) -> Iterator[Any]:
 @functools.cache
 def _declared() -> frozenset[str]:
     """Every name and closed value the published API declares."""
-    from faultmaven.models.api import DataType
-    from faultmaven.models.api_models import QueryIntent
-    from faultmaven.modules.auth.domain.services.service_account_provisioning import (
-        SERVICE_CLIENT_ID,
-    )
-
-    # The shipped ``oauth_allowed_clients``, and our service client.
-    names = {"faultmaven-copilot", SERVICE_CLIENT_ID}
-    # The spec publishes these two as plain text: a turn's intent, a JSON document
-    # in a form field, and the class a reclassification takes.
-    classes = {"enum": [kind.value for kind in DataType]}
-    unpublished = [QueryIntent.model_json_schema(), classes]
-    for node in _nodes([json.loads(_SPEC.read_text()), *unpublished]):
+    names: set[str] = set()
+    for node in _nodes(json.loads(_SPEC.read_text())):
         if isinstance(node, dict):
             closed = [node.get(key) for key in ("const", "default", "name")]
             if isinstance(node.get("enum"), list):
@@ -106,9 +94,10 @@ def _declared() -> frozenset[str]:
 
 def _is_member(value: str) -> bool:
     """Whether a set the code declares holds ``value``: the published API's
-    names and closed values, a media type a line names, or a field of the body
-    or a part of the route of a request this test sent (a small app's own are in
-    no published API). Nothing here depends on what else the process loaded."""
+    names and closed values, a media type a line names, a segment of any route
+    template of an app that answered in this test, or a field of the body of a
+    request it sent (a small app's own are in no published API). Nothing here
+    depends on what else the process loaded."""
     from faultmaven.api.exception_handlers import _declared_names
     from faultmaven.utils.loggable_key import MEDIA_TYPES
 
@@ -215,104 +204,56 @@ def _formatter() -> logging.Formatter:
     return build_log_formatter("json", False, io.StringIO())
 
 
-def _product_frames() -> Iterator[Any]:
-    """The frames of the product's code on the stack, innermost first, past the
-    logging helpers of its own."""
+def caller() -> str:
+    """The product line that logged, past the logging helpers of its own."""
     frame = sys._getframe(1)
     while frame:
         name = frame.f_code.co_filename
         if f"{os.sep}faultmaven{os.sep}" in name and not any(
-            part in name for part in ("site-packages", "/infrastructure/logging/")
+            part in name
+            for part in ("site-packages", "/infrastructure/logging/", "/tests/")
         ):
-            if f"{os.sep}tests{os.sep}" not in name:
-                yield frame
+            return f"{os.path.relpath(name)}:{frame.f_lineno}"
         frame = frame.f_back
-
-
-def caller() -> str:
-    """The product line that logged."""
-    for frame in _product_frames():
-        return f"{os.path.relpath(frame.f_code.co_filename)}:{frame.f_lineno}"
     return ""
 
 
 #: A frame of a rendered traceback: its place and the source lines under it.
 _FRAME = re.compile(r'^  File ".*\n(?:    .*(?:\n|$))*', re.MULTILINE)
-#: What a template puts a value in place of, for ``%`` and for ``str.format``.
-_PLACEHOLDER = re.compile(r"%[-#0 +]*\d*(?:\.\d+)?[sdrfxi]|{\w*}")
 
 
 @functools.cache
-def _parsed(path: str) -> list[ast.AST]:
-    return list(ast.walk(ast.parse("".join(linecache.getlines(path)))))
-
-
-def _targets(node: ast.Assign | ast.AugAssign) -> set[str]:
-    """The names an assignment gives a value: ``fields`` and ``key`` of
-    ``fields["key"]``."""
-    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-    named = [part for target in targets for part in ast.walk(target)]
-    names = {part.id for part in named if isinstance(part, ast.Name)}
-    keys = {part.value for part in named if isinstance(part, ast.Constant)}
-    return names | {key for key in keys if isinstance(key, str)}
-
-
-def _literals(frame: Any) -> Iterator[tuple[bool, str]]:
-    """The text our code wrote in the statement ``frame`` is at: its literals,
-    keywords included, and those of the names it reads: a constant of the
-    module, or a variable the function assigned before it. Each with whether it
-    is a key: a key accounts for a field's name, never for its value."""
-    code = frame.f_code
-    _, end, _, column = list(code.co_positions())[frame.f_lasti // 2]
-    tree = _parsed(code.co_filename)
-    todo: list[ast.AST] = [
-        node
-        for node in tree
-        if isinstance(node, (ast.Call, ast.Await))
-        and (node.end_lineno, node.end_col_offset) == (end, column)
-    ]
-    names, scope = set(), range(code.co_firstlineno, frame.f_lineno + 1)
-    while todo:
-        nodes = list(ast.walk(todo.pop()))
-        keys = [k for node in nodes if isinstance(node, ast.Dict) for k in node.keys]
-        for node in nodes:
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                for text in _PLACEHOLDER.split(node.value):
-                    yield node in keys, text
-            elif isinstance(node, ast.keyword) and node.arg:
-                yield True, node.arg
-            elif isinstance(node, ast.Name) and node.id not in names:
-                names.add(node.id)
-                constant = frame.f_globals.get(node.id)
-                if isinstance(constant, str):
-                    yield from ((False, t) for t in _PLACEHOLDER.split(constant))
-                for assigned in tree:
-                    if (
-                        isinstance(assigned, (ast.Assign, ast.AugAssign))
-                        and assigned.lineno in scope
-                        and node.id in (named := _targets(assigned))
-                    ):
-                        todo.append(assigned.value)
-                        yield from ((True, name) for name in named)
+def _is_our_word(value: str) -> bool:
+    """Whether the product's own text holds ``value``: a string or a keyword in its
+    source, docstrings aside. On a line nobody can tell such a word from the same
+    word sent by a client."""
+    # A literal can be escaped or split over lines, a run of letters is not.
+    run = max(re.findall("[A-Za-z0-9]+", value), key=len, default="")
+    for path in (Path(__file__).parents[1] / "faultmaven").rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        if run not in source:
+            continue
+        tree = list(ast.walk(ast.parse(source)))
+        prose = {id(node.value) for node in tree if isinstance(node, ast.Expr)}
+        for node in tree:
+            if isinstance(node, ast.keyword) and value in (node.arg or ""):
+                return True
+            if isinstance(node, ast.Constant) and id(node) not in prose:
+                if isinstance(node.value, str) and value in node.value:
+                    return True
+    return False
 
 
 def _holds(line: str, record: logging.LogRecord, value: str) -> bool:
-    """Whether ``line`` holds ``value`` beyond the text our code wrote there.
-
-    A sent word can stand in a line's own words: ``operator`` in "the platform
-    operator". Each literal of the product statements on the stack accounts for
-    one occurrence in each field, so a second one is the client's."""
-    ours = [each for frame in _product_frames() for each in _literals(frame)]
+    """Whether a field of ``line`` holds ``value``, the source lines a traceback
+    quotes aside."""
+    escaped = json.dumps(value)[1:-1]
     for node in _nodes(json.loads(line)):
-        named = [(True, name) for name in node] if isinstance(node, dict) else []
-        for is_key, text in (*named, (False, node)):
-            if not isinstance(text, str) or text == record.name:
-                continue
-            text = _FRAME.sub("", text)
-            for literal in (t for key, t in ours if key is is_key and value in t):
-                text = text.replace(literal, "", 1)
-            if value in text or json.dumps(value)[1:-1] in text:
-                return True
+        for text in (*node, node) if isinstance(node, dict) else (node,):
+            if isinstance(text, str) and text != record.name:
+                text = _FRAME.sub("", text)
+                if value in text or escaped in text:
+                    return True
     return False
 
 
@@ -326,7 +267,9 @@ def _check(record: logging.LogRecord) -> None:
         return
     for value in list(_sent):
         if value in line or json.dumps(value)[1:-1] in line:
-            if _is_member(value) or not _holds(line, record, value):
+            if not _holds(line, record, value):
+                continue
+            if _is_member(value) or _is_our_word(value):
                 continue
             found = f"{where} logged the value sent as {value[:80]!r}"
             (_expected[-1] if _expected else _found).append(found)

@@ -1,6 +1,7 @@
 """``tests/log_guard.py`` reports a line that holds what a test sent (#3635)."""
 
 import linecache
+import re
 from pathlib import Path
 
 import pytest
@@ -13,17 +14,22 @@ from tests import log_guard
 
 pytestmark = [pytest.mark.unit]
 
-SENT = "a value of the client's"
+SENT = "a grumbelow of hers"
 #: A file of ours, by a name coverage leaves out: it is on no disk.
 PLANTED = Path(faultmaven.__file__).with_name("test_planted.py")
+#: Every way a value reaches a line beside a word of ours, ``operator``.
 SOURCE = """
 import logging
 
 logger = logging.getLogger("faultmaven.gatekeeper")
 REFUSED = "the operator is refused"
+label: str = "the operator role"
 
-def write(line, *values):
-    logger.warning(line, *values)
+class Named:
+    title = "operator"
+
+def write(line, *values, **fields):
+    logger.warning(line, *values, extra=fields)
 
 def in_an_f_string(sent):
     logger.warning(f"The platform operator signed in: {sent}")
@@ -31,16 +37,28 @@ def in_an_f_string(sent):
 def in_a_template(sent):
     logger.warning("The platform operator %s signed in", sent)
 
-def in_a_field(sent):
+def as_a_key(sent):
+    logger.warning("the operator signed in", extra={sent: 1})
+
+def beside_a_key(sent):
     logger.warning("signed in", extra={"operator": 1, "by": sent})
 
-def in_a_key_set_later(sent):
+def beside_a_value(sent):
+    logger.warning("signed in", extra={"role": "operator", "by": sent})
+
+def beside_a_key_set_later(sent):
     fields = {"by": sent}
     fields["operator"] = 1
     logger.warning("signed in", extra=fields)
 
-def in_a_constant(sent):
+def beside_a_constant(sent):
     logger.warning(REFUSED, extra={"by": sent})
+
+def beside_an_annotated_constant(sent):
+    logger.warning("%s: %s", label, sent)
+
+def beside_a_class_attribute(sent):
+    logger.warning("%s: %s", Named.title, sent)
 
 def in_a_variable(sent):
     said = f"The operator signed in: {sent}"
@@ -49,15 +67,21 @@ def in_a_variable(sent):
 def in_a_helper(sent):
     write("%s: %s", "operator", sent)
 
-def in_the_loggers_name(sent):
-    logger.warning(f"signed in: {sent}")
+def in_a_helpers_keyword(sent):
+    write("signed in", kind="operator", by=sent)
+
+def in_a_default(sent):
+    kind = sent or "operator"
+    logger.warning(f"signed in: {kind}")
 
 def in_a_traceback(sent):
+    grumbelow_of_ours = sent
     try:
-        raise ValueError(operator := sent)
+        raise ValueError(grumbelow_of_ours)
     except ValueError:
-        logger.exception("signed in: %s", sent)
+        logger.exception("the operator signed in: %s", sent)
 """
+SHAPES = re.findall(r"^def (\w+)\(sent\)", SOURCE, re.MULTILINE)
 
 
 @pytest.fixture
@@ -77,7 +101,7 @@ def client(ours):
     app = FastAPI()
 
     @app.post("/told/{how}")
-    async def tell(how: str, word: str, sent: str):
+    async def tell(how: str, sent: str, word: str = ""):
         ours[how](sent)
 
     @app.post("/named/{rest:path}")
@@ -100,7 +124,7 @@ def client(ours):
         {"url": "/named/x", "headers": {"x-any": SENT}},
         {"url": "/named/x", "json": {"deep": [{"leaf": SENT}]}},
         {"url": "/named/x", "json": {SENT: 1}},
-        {"url": "/named/x", "params": {"q": 'said "so" twice'}},
+        {"url": "/named/x", "params": {"q": 'said "grumbelow" twice'}},
         {"url": "/named/x", "files": {"file": (f"{SENT}.log", b"x")}},
         {"url": "/named/x", "files": {"intent": (None, f'{{"action": "{SENT}"}}')}},
     ],
@@ -132,35 +156,40 @@ def test_a_resolved_value_may_be_logged(client, resolved):
     assert found == []
 
 
-@pytest.mark.parametrize(
-    "how, word",
-    [
-        ("in_an_f_string", "operator"),
-        ("in_a_template", "operator"),
-        ("in_a_field", "operator"),
-        ("in_a_key_set_later", "operator"),
-        ("in_a_constant", "operator"),
-        ("in_a_variable", "operator"),
-        ("in_a_helper", "operator"),
-        ("in_the_loggers_name", "gatekeeper"),
-        ("in_a_traceback", "operator"),
-    ],
-)
-def test_a_word_of_our_own_text_is_not_the_clients(client, how, word):
-    """The word is sent, and the line holds it as our text; then as its value."""
-    with log_guard.expecting() as found:
-        client.post(f"/told/{how}", params={"word": word, "sent": "x"})
-    assert found == []
+@pytest.mark.parametrize("how", SHAPES)
+def test_a_word_of_our_own_source_is_never_reported(client, how):
+    """On a line nobody can tell it from ours, sent or not."""
+    for sent in ("operator", "x"):
+        with log_guard.expecting() as found:
+            client.post(f"/told/{how}", params={"word": "operator", "sent": sent})
+        assert found == []
 
+
+@pytest.mark.parametrize("how", SHAPES)
+def test_any_other_word_is_reported_wherever_the_line_holds_it(client, how):
     with log_guard.expecting() as found:
-        client.post(f"/told/{how}", params={"word": word, "sent": word})
+        client.post(f"/told/{how}", params={"sent": SENT})
     assert found != []
+
+
+def test_a_loggers_name_and_a_quoted_source_line_are_ours(client):
+    for word in ("gatekeeper", "grumbelow_of_ours"):
+        with log_guard.expecting() as found:
+            client.post("/told/in_a_traceback", params={"word": word, "sent": "x"})
+        assert found == []
+
+
+def test_a_word_is_ours_as_a_string_or_a_keyword_not_as_prose():
+    assert log_guard._is_our_word("client not in OAUTH_ALLOWED_CLIENTS")
+    assert log_guard._is_our_word("timeout_keep_alive")
+    # Of a docstring, of ``faultmaven/server.py``.
+    assert not log_guard._is_our_word("every launch path executes")
 
 
 def test_a_sent_media_type_and_a_zone_are_text(client):
     for sent in (
-        {"files": {"file": ("x.log", b"x", "a-name/of-hers")}},
-        {"params": {"q": "fe80::1%a-name"}},
+        {"files": {"file": ("x.log", b"x", "grumbelow/of-hers")}},
+        {"params": {"q": "fe80::1%grumbelow"}},
     ):
         with log_guard.expecting() as found:
             client.post("/named/x", **sent)
@@ -171,10 +200,10 @@ def test_what_is_exempt_does_not_depend_on_what_is_loaded(client):
     """A field of a model no request of this test met is a client's word."""
 
     class Loaded(BaseModel):
-        a_name_of_hers: str
+        grumbelow_of_hers: str
 
     with log_guard.expecting() as found:
-        client.post("/named/x", params={"q": "a_name_of_hers"})
+        client.post("/named/x", params={"q": "grumbelow_of_hers"})
     assert found != []
 
 

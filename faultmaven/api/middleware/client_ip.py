@@ -73,8 +73,8 @@ TrustedProxies = Tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
 # Deliberately not an IP-shaped string, so it cannot collide with a real key.
 UNKNOWN_CLIENT_IP = "unknown"
 
-# What a forwarding header may cost, whatever its length (#3635): the entries
-# read of it, and the characters of one that may still be an address and a port.
+# How many entries of a forwarding header are parsed, whatever its length (#3635),
+# and the characters of one that may still be an address and a port.
 _ENTRIES_READ = 32
 _ENTRY_LENGTH = 100
 _LOGGED_ADDRESSES = 5

@@ -284,7 +284,9 @@ Configure it with `PROTECTION_TRUSTED_PROXIES` (see below). **The default is
 empty**, which means no header is believed and every limit keys on the socket
 peer. That is correct for a standalone install with no proxy in front of it,
 and it is the safe direction for everything else: the worst case is a limit
-that is too coarse, never one that can be evaded.
+that is too coarse, never one that can be evaded. A reverse proxy on the same
+host is no exception: it is believed only when its address (`127.0.0.1`) is
+listed.
 
 Entries are parsed **strictly**: write the network address (`10.244.0.0/16`),
 not a host inside it (`10.244.226.134/16`). The lenient parse would round the

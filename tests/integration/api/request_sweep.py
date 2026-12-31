@@ -35,6 +35,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import redis.asyncio
 import sqlalchemy as sa
+from anyio.from_thread import start_blocking_portal
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
@@ -50,13 +51,19 @@ from faultmaven.api.v1.auth_dependencies import (
 )
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.config.settings import reset_settings
+from faultmaven.container import container
 from faultmaven.container.providers import services
 from faultmaven.infrastructure import embedding_guard, index_slot, query_embedder
 from faultmaven.infrastructure.llm.providers.base import LLMResponse
 from faultmaven.infrastructure.llm.router import LLMRouter
 from faultmaven.infrastructure.logging.config import build_log_formatter
-from faultmaven.infrastructure.persistence.database import get_db_session
+from faultmaven.infrastructure.persistence.database import (
+    close_database,
+    get_db_session,
+)
 from faultmaven.infrastructure.persistence.models import Base
+from faultmaven.infrastructure.redis_client import reset_fakeredis_client
+from faultmaven.infrastructure.storage.factory import reset_storage_backend
 from faultmaven.models.api_models import QueryIntent
 from faultmaven.modules.auth.api.rate_limiting import reset_rate_limiter
 from faultmaven.modules.auth.contracts import (
@@ -631,6 +638,17 @@ def _headers_read(names):
         yield
 
 
+def _drop_stores():
+    """Every store this process keeps once built, so that the next app builds its
+    own from its settings. The pseudonym key is the process's (see ``booted``)."""
+    with start_blocking_portal() as portal:
+        portal.call(container.release_every_hold)
+        portal.call(close_database)
+    reset_storage_backend()
+    reset_fakeredis_client()
+    reset_settings()
+
+
 @pytest.fixture(scope="module")
 def booted(tmp_path_factory):
     """The app over stores of its own: the seeded rows reach no other file."""
@@ -653,11 +671,12 @@ def booted(tmp_path_factory):
         )
         for name, value in {**ENVIRONMENT, **stores}.items():
             environment.setenv(name, value)
-        reset_settings()
+        _drop_stores()
         try:
             yield boot
         finally:
             boot.release()
+            _drop_stores()
     reset_settings()
 
 
@@ -751,8 +770,6 @@ def _layers(app):
 
 #: Its request cannot run to its end here, and why.
 REFUSED = {
-    "GET /api/v1/admin/debug/llm-routing": "it reads `cache.current_size`, which"
-    " the response cache does not have, so it answers 500 in every deployment",
     "PUT /api/v1/admin/llm/config": "a standalone deployment's configuration is"
     " read-only; only the cloud's is written",
 }
