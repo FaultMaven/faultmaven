@@ -371,6 +371,8 @@ A terminal case's Q&A is not split: it concludes nothing, and it was not measure
 | Model time per turn | 8–16 s | 10–16 s |
 | Model cost per turn | $0.002 | $0.006 |
 
+The table is the prototype's. The shipped code was replayed on ten early turns of five incidents, three runs each (2026-12-30): a run recorded evidence 17 of 30 times with the loop's answer and 15 of 30 with this path, 0 and 30 of 30 answers reasoned, and the median model time was 12.1 s and 15.8 s (slowest 24.8 s and 32.7 s).
+
 **Considered**: OpenAI's Responses endpoint accepts tools with reasoning. At `"low"` the model still mostly skipped it when its answer was a function call (6 of 15 gave the fix); at `"medium"` it did not (9 of 9), at a median of 69 s and up to 99 s of a 120 s turn.
 
 **Degradation parity**: this path validates through `_validate_with_degradation()`, the same ladder the tool path uses. Before that was true, one rejected list entry — for example a `suggested_follow_ups` item carrying `evidence_need_id` under a non-`EVIDENCE` `action_type` — failed the entire turn here while the tool path pruned the entry and continued.
