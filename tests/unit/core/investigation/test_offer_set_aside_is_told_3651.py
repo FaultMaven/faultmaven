@@ -25,8 +25,8 @@ from faultmaven.core.investigation.prompts.templates.blocks import offer_set_asi
 from faultmaven.core.investigation.prompts.templates.fallback import (
     get_fallback_prompt_for_case,
 )
-from faultmaven.modules.case.contracts import AnswerKind, AnswerVia, OfferKind
-from tests.case_builders import inquiry_case, with_open_offer
+from faultmaven.modules.case.contracts import AnswerKind, AnswerVia
+from tests.case_builders import inquiry_case, with_declined_offer, with_open_offer
 from tests.unit.core.investigation.test_declined_resolution_binds_the_model_1895 import (
     _engine,
     _turn,
@@ -71,14 +71,62 @@ async def test_the_model_is_told_the_message_did_not_accept(kind, line, message)
     assert not case.state.is_terminal
 
 
-def test_the_line_says_what_a_reply_must_and_must_not_say():
-    line = offer_set_aside_line(OfferKind.CLOSE)
+def _set_aside(case, kind="close", basis="model"):
+    offer = with_open_offer(case, kind=kind, basis=basis)
+    case.offer_record = answer_offer(
+        case,
+        proposal_id=offer.proposal_id,
+        answer=AnswerKind.WITHDRAWN,
+        via=AnswerVia.TYPED,
+    )
+    return case
+
+
+@pytest.mark.parametrize(
+    "kind, action",
+    [("close", "close this case"), ("resolve", "mark this case resolved")],
+)
+def test_the_line_says_what_a_reply_must_and_must_not_say(kind, action):
+    line = offer_set_aside_line(_set_aside(_confirmed_case(), kind))
     assert "The case is still open" in line
     assert "do not say that the user accepted or confirmed the offer" in line
-    assert "its button or the phrase alone will accept it" in line
-    # No offer is open under the reply: a bare "go ahead" would answer nothing.
-    assert "until then no reply does" in line
-    assert offer_set_aside_line(None) == ""
+    # The one way that works, for the action that was offered.
+    assert f"if they want to {action} they can ask for that" in line
+
+
+@pytest.mark.parametrize("kind", ["close", "resolve"])
+def test_the_line_names_no_way_to_accept_an_offer_that_is_not_open(kind):
+    """#3669: told how a later offer is accepted, the model told the user to
+    press the button or send the phrase, with nothing open under the reply."""
+    line = offer_set_aside_line(_set_aside(_confirmed_case(), kind))
+    assert "that offer no longer waits for an answer" in line
+    for word in ("button", "phrase", "acceptance alone", "shown again"):
+        assert word not in line
+
+
+@pytest.mark.parametrize(
+    "declined, set_aside",
+    [
+        # The reopen chip opens a resolve whatever was declined.
+        (("resolve", "backstop"), ("resolve", "reopen")),
+        # A close may be asked as the resolve the user declined (INV-37).
+        (("resolve", "backstop"), ("close", "menu")),
+        (("close", "deferred"), ("close", "menu")),
+    ],
+)
+def test_asking_again_is_not_named_while_a_decline_would_refuse_it(declined, set_aside):
+    """The model's proposal is refused under a standing decline, so a user
+    told to ask again would ask and get nothing (#3669's fault again)."""
+    case = _confirmed_case()
+    with_declined_offer(case, kind=declined[0], basis=declined[1])
+    kind, basis = set_aside
+    line = offer_set_aside_line(_set_aside(case, kind, basis))
+    assert line.startswith(_HEAD) and "tell them the case is still open." in line
+    assert "ask for that" not in line and "no other way" not in line
+
+
+def test_no_offer_set_aside_no_line():
+    assert offer_set_aside_line(_confirmed_case()) == ""
 
 
 async def test_an_upload_with_a_consent_shaped_caption_carries_it():
@@ -131,17 +179,6 @@ async def test_a_menu_pick_of_another_state_does_not_carry_it():
         via=AnswerVia.MENU,
     )
     assert offer_set_aside_by_message(case) is None
-
-
-def _set_aside(case):
-    offer = with_open_offer(case, kind="close")
-    case.offer_record = answer_offer(
-        case,
-        proposal_id=offer.proposal_id,
-        answer=AnswerKind.WITHDRAWN,
-        via=AnswerVia.TYPED,
-    )
-    return case
 
 
 @pytest.mark.parametrize("build", [inquiry_case, _confirmed_case])

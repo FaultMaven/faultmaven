@@ -454,6 +454,18 @@ def offer_set_aside_by_message(case: "Case") -> Optional[OfferKind]:
     )
 
 
+def can_be_asked_for(case: "Case", kind: OfferKind) -> bool:
+    """Whether a user who asks for ``kind`` in a message can be offered it: no
+    standing decline binds the offer the model would propose for them
+    (``binding_decline``). A close may be asked as a resolve (INV-37), so a
+    decline of either binds it."""
+    kinds = {kind, OfferKind.RESOLVE}
+    return all(
+        binding_decline(case, kind=each, basis=OfferBasis.MODEL) is None
+        for each in kinds
+    )
+
+
 class OfferRefusal(StrEnum):
     """Why ``open_offer`` writes nothing (``offer_refusal``)."""
 

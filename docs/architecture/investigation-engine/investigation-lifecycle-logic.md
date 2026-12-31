@@ -690,8 +690,11 @@ match wins:
   gate's verdict, so on that turn every open-case prompt says it above the
   message (`offer_set_aside_line`, #3651): the message did not accept the offer,
   the case is still open, never say it was accepted, and, when the message also
-  reads as agreement, how to accept if the offer is shown again (its button,
-  or the phrase alone; until then no reply accepts it). The offer returns on a later
+  reads as agreement, that the user can ask for the same action in their next
+  message. It names no button or phrase, since that offer is gone (#3669), and
+  while a standing decline binds the offer the model would propose
+  (`offers.can_be_asked_for`) it does not name asking either: the proposal would
+  be refused. The offer returns on a later
   turn while it is still earned (fm#1122). The model's own proposal on that
   turn is not held back yet (#2471).
 

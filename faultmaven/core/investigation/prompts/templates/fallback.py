@@ -13,7 +13,6 @@ from faultmaven.core.investigation.narration.prompt_state import (
     progress_indicators,
     terminal_resolution,
 )
-from faultmaven.core.investigation.offers import offer_set_aside_by_message
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
     journal_keep_order,
     system_feedback_block,
@@ -684,7 +683,7 @@ def _fallback_body(
             current_turn_evidence=stub_block,
             system_feedback=feedback_block,
             kb_lookup=kb_lookup_block,
-            offer_set_aside=offer_set_aside_line(offer_set_aside_by_message(case)),
+            offer_set_aside=offer_set_aside_line(case),
         )
         if (case.inquiry.proposed_problem_statement or "").strip():
             return prompt
@@ -760,7 +759,7 @@ def _fallback_body(
             current_turn_evidence=stub_block,
             system_feedback=feedback_block,
             kb_lookup=kb_lookup_block,
-            offer_set_aside=offer_set_aside_line(offer_set_aside_by_message(case)),
+            offer_set_aside=offer_set_aside_line(case),
             user_message=user_block,
             relief=fallback_relief_line(case, fold),
         )
