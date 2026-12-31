@@ -25,9 +25,9 @@ While archiving holds the gate:
 Most writes to a case raise its version, and the mark is refused if the version moved. These do not,
 so they hold the case's lease while they run, as a turn does, and archiving cannot start beside them:
 generating, editing, deleting and linking a report, a title or description typed by hand, and a
-close, for its report update. Each checks the mark again under the lease. A share and a resume hold
-no lease, because the archive holds nothing that they write. A request whose lease cannot be written
-or read, because Redis fails, runs without one.
+close, for its report update. Each reads the case again under the lease, as a turn and a title call
+do, and checks the mark. A share and a resume hold no lease, because the archive holds nothing that
+they write. A request whose lease cannot be written or read, because Redis fails, runs without one.
 
 ## The mark
 

@@ -965,6 +965,12 @@ async def submit_turn(
         # tombstone is read. A delete of the case refuses while it stands, and
         # the tasks this turn spawns hold it on after the turn ends.
         case_hold = await take_case_lease(request, case)
+        # Read again under the lease: it can have been marked or closed
+        # meanwhile (#3576), and what follows refuses by its state.
+        case = await resolve_case(
+            case_service, case_id, current_user.user_id, content=False
+        )
+        case.require_unmarked()
 
         # Terminal cases: allow text-only Q&A, block evidence and state
         # transitions. Each refusal is labelled `CASE_TERMINAL` (#1907).

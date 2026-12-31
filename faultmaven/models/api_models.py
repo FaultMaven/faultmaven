@@ -486,21 +486,39 @@ CASE_ARCHIVE_IN_PROGRESS_MEANING = (
     f"`{CASE_ARCHIVE_IN_PROGRESS}` (the case is being archived: nothing ran and "
     "nothing was saved; send the same request again after `Retry-After` seconds)"
 )
-#: The ``responses`` 503 of a write that holds the case's lease.
-CASE_ARCHIVE_IN_PROGRESS_RESPONSE = {
-    503: {
-        "description": (
-            f"Told apart by `x-error-code`: {CASE_ARCHIVE_IN_PROGRESS_MEANING}. "
-            "Without one, a service the route depends on is not available."
-        ),
-        "headers": {
-            "x-error-code": {
-                "schema": {"type": "string", "enum": [CASE_ARCHIVE_IN_PROGRESS]}
-            },
-            "Retry-After": {"schema": {"type": "integer"}},
-        },
-    }
+#: What each 503 code of a write that holds the case's lease means to a client.
+_UNAVAILABLE = {
+    CASE_ARCHIVE_IN_PROGRESS: CASE_ARCHIVE_IN_PROGRESS_MEANING,
+    "REVOCATION_STATE_UNKNOWN": (
+        "`REVOCATION_STATE_UNKNOWN` (the authentication every route requires could "
+        "not read the token revocation store: nothing ran; retry after "
+        "`Retry-After` seconds)"
+    ),
+    "DATABASE_UNAVAILABLE": (
+        "`DATABASE_UNAVAILABLE`, with no `Retry-After` (the database could not be "
+        "reached, or did not answer in time: the request may have been saved, so "
+        "reload before retrying)"
+    ),
 }
+
+
+def leased_write_unavailable_response(*others: str) -> dict:
+    """The ``responses`` 503 of a write that holds the case's lease. ``others``
+    is every code that can arrive beside the two that each such route has."""
+    codes = [CASE_ARCHIVE_IN_PROGRESS, "REVOCATION_STATE_UNKNOWN", *others]
+    return {
+        503: {
+            "description": (
+                "Told apart by `x-error-code`: "
+                f"{'; '.join(_UNAVAILABLE[code] for code in codes)}. A 503 with "
+                "no code is a service the route depends on that is not available."
+            ),
+            "headers": {
+                "x-error-code": {"schema": {"type": "string", "enum": codes}},
+                "Retry-After": {"schema": {"type": "integer"}},
+            },
+        }
+    }
 
 
 class CaseArchive(BaseModel):

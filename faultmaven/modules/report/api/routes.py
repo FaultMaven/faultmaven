@@ -40,6 +40,7 @@ from fastapi import (
 from pydantic import BaseModel, Field
 
 from faultmaven.api.exception_handlers import (
+    DATABASE_UNAVAILABLE,
     is_quota_exhausted_service_error,
     quota_exhausted_http_exception,
 )
@@ -66,10 +67,10 @@ from faultmaven.exceptions import (
 )
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api_models import (
-    CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     CASE_ARCHIVED_RESPONSE,
     CASE_MARKED_POST_RESPONSE,
     CASE_MARKED_RESPONSE,
+    leased_write_unavailable_response,
 )
 from faultmaven.models.interfaces_case import ICaseService
 
@@ -258,9 +259,9 @@ def validate_enterprise_access(
 
 
 #: What every report write can answer: the 403 of a reader of the case who does
-#: not drive it (ADR-020 D2, #2806), and the 503 while the case is archived.
+#: not drive it (ADR-020 D2, #2806), and the 503s.
 _CASE_NOT_DRIVER_RESPONSE: dict = {
-    **CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
+    **leased_write_unavailable_response(),
     403: {
         "description": (
             f"`x-error-code: {CASE_NOT_DRIVER}`: the caller reads the case but "
@@ -393,7 +394,11 @@ async def _report_write(
     "/generate",
     response_model=ReportGenerationResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={**_CASE_NOT_DRIVER_RESPONSE, **CASE_MARKED_POST_RESPONSE},
+    responses={
+        **_CASE_NOT_DRIVER_RESPONSE,
+        **CASE_MARKED_POST_RESPONSE,
+        **leased_write_unavailable_response(DATABASE_UNAVAILABLE),
+    },
     dependencies=[
         Depends(require_authentication),
         Depends(declare_replay_case_from_query),

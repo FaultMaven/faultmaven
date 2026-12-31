@@ -168,6 +168,10 @@ deleting and linking a report, count as work in flight. A delete sent while one 
 answers that 409, and one of them sent while a delete runs answers 409
 `CASE_DELETE_IN_PROGRESS`, which these routes already declared.
 
+The 503 of the title call and of those writes also names the codes these routes sent
+before: `REVOCATION_STATE_UNKNOWN`, and on `/close` and `/reports/generate`
+`DATABASE_UNAVAILABLE`.
+
 MINOR: additive; an answer served before keeps its meaning.""",
     ),
     ContractChange(

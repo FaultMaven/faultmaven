@@ -151,7 +151,9 @@ async def world():
     app.dependency_overrides[get_current_user_optional] = _user
     app.dependency_overrides[require_authentication] = _user
 
-    async def call(method, template, body=None, *, as_user, case_id=CASE_ID):
+    async def call(
+        method, template, body=None, *, as_user, case_id=CASE_ID, headers=None
+    ):
         caller.user_id = as_user
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
@@ -161,6 +163,7 @@ async def world():
                 method,
                 "/api/v1" + template.format(id=case_id),
                 json=body,
+                headers=headers,
             )
 
     return SimpleNamespace(call=call, repository=repository, service=service, app=app)

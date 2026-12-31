@@ -12,6 +12,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
+from faultmaven.api.exception_handlers import DATABASE_UNAVAILABLE
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.api.v1.dependencies import case_lease, get_case_repository
 from faultmaven.config.tenant_context import get_current_enterprise_id
@@ -23,12 +24,12 @@ from faultmaven.exceptions import (
 from faultmaven.infrastructure.knowledge.runbook_kb import RESULTS_UNREADABLE_CODE
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api_models import (
-    CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     CASE_ARCHIVED_RESPONSE,
     CASE_MARKED_CODES,
     CASE_MARKED_POST_RESPONSE,
     KEYED_CODES,
     conflict_response,
+    leased_write_unavailable_response,
 )
 from faultmaven.models.exceptions import KnowledgeBaseError
 from faultmaven.models.interfaces_case import ICaseService
@@ -251,7 +252,7 @@ async def get_report_recommendations(
         **CASE_NOT_DRIVER_RESPONSE,
         **CASE_NOT_FOUND_RESPONSE,
         **CASE_MARKED_POST_RESPONSE,
-        **CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
+        **leased_write_unavailable_response(),
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -532,7 +533,7 @@ async def download_case_report(
             *CASE_MARKED_CODES,
             *KEYED_CODES,
         ),
-        **CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
+        **leased_write_unavailable_response(DATABASE_UNAVAILABLE),
     },
     dependencies=[Depends(require_authentication)],
 )

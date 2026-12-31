@@ -185,13 +185,13 @@ async def marked(world, monkeypatch):  # noqa: F811
         repository, None, None
     )
 
-    async def ask(method, path):
+    async def ask(method, path, headers=None):
         url = path + "?case_id={case_id}" if path == "/reports/generate" else path
         for name in ("case_id", "session_id", "evidence_id", "report_id", "file_id"):
             url = url.replace(f"{{{name}}}", world.ids.get(name, "x1"))
         url = url.replace("{team_id}", "t1")
         body = _BODIES.get(f"{method} {path}")
-        return await world.call(method, url, body, as_user=CREATOR)
+        return await world.call(method, url, body, as_user=CREATOR, headers=headers)
 
     def mark():
         case.deleting_since = datetime.now(timezone.utc)

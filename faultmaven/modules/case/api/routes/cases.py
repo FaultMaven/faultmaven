@@ -53,7 +53,6 @@ from faultmaven.infrastructure.concurrency.inflight import (
 from faultmaven.infrastructure.observability.tracing import trace
 from faultmaven.models.api import ErrorDetail, ErrorResponse, TitleResponse
 from faultmaven.models.api_models import (
-    CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
     CASE_ARCHIVED_RESPONSE,
     CASE_MARKED_CODES,
     KEYED_CODES,
@@ -67,6 +66,7 @@ from faultmaven.models.api_models import (
     CaseUpdateRequest,
     bound_to_utc,
     conflict_response,
+    leased_write_unavailable_response,
 )
 from faultmaven.models.case_ui import CaseUIResponse
 from faultmaven.models.interfaces_case import ICaseService
@@ -1008,7 +1008,7 @@ async def get_case_ui(
             "or `concurrent_update`); the turn route's `x-expected-version` and "
             "`x-actual-version` are not sent. ",
         ),
-        **CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
+        **leased_write_unavailable_response(),
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -1137,7 +1137,7 @@ async def update_case(
             *KEYED_CODES,
             lead="Conflict; this request wrote no title. ",
         ),
-        **CASE_ARCHIVE_IN_PROGRESS_RESPONSE,
+        **leased_write_unavailable_response(),
     },
     dependencies=[Depends(require_authentication)],
 )
@@ -1271,6 +1271,13 @@ async def generate_case_title(
         # conversation is read (#2580).
         case_hold = await take_case_lease(request, case)
         try:
+            # Read again under the lease: it can have been marked or ended
+            # meanwhile (#3576).
+            case = await resolve_case(
+                case_service, case_id, current_user.user_id, driver_only=True
+            )
+            if case.is_terminal and not _is_default_case_title(case.title):
+                return TitleResponse(title=case.title)
             generated_title, title_source, substance_length = (
                 await _generate_and_persist_title(
                     case=case,
