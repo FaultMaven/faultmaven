@@ -224,7 +224,9 @@ _EMPTY_EVIDENCE_SEARCH = (
 
 #: The turn time a gathering step leaves for the answer (#3625). Measured
 #: 2026-12-30 on gpt-6-luna-1 at low effort: 67 answer calls, median 16 s, the
-#: slowest 37 s.
+#: slowest 37 s. With SAVE_BEFORE_ANSWERING, on a slower day (2026-12-31): 45
+#: calls, median 30 s, three over 40 s, the slowest 43 s. Only a turn whose
+#: gathering spent all its time leaves the answer no more than this.
 ANSWER_RESERVE_SECONDS = 40.0
 
 #: The fields a carried dict result loses, per tool: what the tool wrote to

@@ -2019,8 +2019,8 @@ def _render_evidence_block(
             total += cost
 
     # INV-4: never drop evidence silently. If any item was skipped for budget,
-    # say so — the agent can then search_file (when this turn gives it) or ask
-    # for it rather than assume the shown set is exhaustive.
+    # say so — the agent can then search_file (when this turn gives it), and
+    # does not assume the shown set is exhaustive.
     if omitted_this_turn:
         # The room was set aside for this turn's first files; the ids named
         # are those left out, settled within it (their tokens differ).

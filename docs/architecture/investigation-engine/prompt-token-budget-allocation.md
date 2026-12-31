@@ -139,9 +139,10 @@ Each rule is stated here only; other documents point here.
    `UNSEEN TEXT` rule, in one place. With tools the model fetches it. Without,
    the reply says it was received, and may ask for the part it needs. *Partly
    built:* `unseen_text_rule` covers an item that carries a cut marker, and the
-   omission marker of a step without `search_file` says the items it counts were
-   received. Neither covers an evidence row rendered as its summary alone, which
-   carries no marker.
+   omission marker of a step without `search_file` says what it counts was
+   received and is not missing. (It also counts the engine's own inferences,
+   which nobody sent.) Neither covers an evidence row rendered as its summary
+   alone, which carries no marker.
 4. **The 0.6 evidence cap's reason (§5.1) covers steps that have the tools it
    pushes toward.** *Design, not built:* `_evidence_bounds` applies the cap
    whatever tools the step is given.

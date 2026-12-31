@@ -20,7 +20,10 @@ import pytest
 
 from faultmaven.api.exception_handlers import llm_service_error_http_exception
 from faultmaven.core.investigation import turn_budget
-from faultmaven.core.investigation.milestone_engine import generation
+from faultmaven.core.investigation.milestone_engine import (
+    generation,
+    turn_generation,
+)
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.tool_messages import (
@@ -351,6 +354,17 @@ async def test_a_runbook_is_cited_only_when_the_answer_was_shown_it(shown):
         assert "schema tool" not in prompt
 
 
+async def test_a_runbook_answer_without_sources_asks_for_no_schema_tool():
+    """Its closing instructions differ (#3650), and lose the same last lines."""
+    provider = _Provider(
+        _response(("kb_qa", {"question": "q"})), _response(FINISH), _answer()
+    )
+    await _run(provider, "No runbook covers this.", tool="kb_qa")
+    prompt = provider.answers[0]["prompt"]
+    assert "NO SOURCES: This answer draws on no runbook." in prompt
+    assert "schema tool" not in prompt
+
+
 async def test_no_runbook_is_cited_when_the_answer_prompt_was_not_rebuilt():
     """The loop's own prompt holds no ``kb_qa`` answer, whatever the last
     gathering request carried."""
@@ -583,6 +597,58 @@ def test_the_answer_is_told_to_record_each_new_file(monkeypatch, stage, gathered
     monkeypatch.setattr(Case, "current_stage", property(lambda self: stage))
     prompt = _answer_prompt_text(gathered, observation_tokens=16_000)
     assert investigation.SAVE_BEFORE_ANSWERING + "Compose your answer under" in prompt
+
+
+@pytest.mark.parametrize("splits", [True, False])
+async def test_the_turn_sends_the_answer_the_instruction(monkeypatch, splits):
+    """The whole path: only the room the generator passes to the turn's prompt
+    builder tells the prompt it is the answer's."""
+    provider = _Provider(
+        _response(("search_file", {"evidence_id": "file_1", "query": "app"})),
+        _response(FINISH) if splits else RuntimeError("tools failed"),
+        _answer(),
+        disables_reasoning=splits,
+    )
+    registry = MagicMock()
+    registry.get_all_tools.return_value = []
+    registry.execute_tool = AsyncMock(return_value=ToolResult(success=True, data=FOUND))
+    engine = MilestoneEngine(
+        llm_provider=provider, repository=MagicMock(), investigation_tools=registry
+    )
+    monkeypatch.setattr(
+        engine.generator, "build_da_tool_schemas", lambda: [_SEARCH_TOOL]
+    )
+    monkeypatch.setattr(
+        engine.generator, "given_tools", lambda: frozenset({"search_file"})
+    )
+    monkeypatch.setattr(
+        engine.generator,
+        "build_tool_context",
+        AsyncMock(return_value=SimpleNamespace(kb_citations=KbCitations())),
+    )
+    monkeypatch.setattr(
+        turn_generation, "_route_toolless_turn_single_shot", lambda *a, **k: False
+    )
+    monkeypatch.setattr(turn_generation, "_should_force_tools", lambda *a, **k: False)
+
+    await turn_generation._generate_turn_response(
+        registry,
+        provider,
+        MagicMock(),
+        engine.generator,
+        case=_case(),
+        redaction_ctx=disabled_redaction(),
+        intent_data={"query_mode": "directed_analysis"},
+        user_id="user_1",
+        user_message="here is the pod",
+        bare_resolve_decline=False,
+    )
+
+    answer = provider.answers[-1]["prompt"]
+    assert FOUND in answer
+    assert ("SAVE BEFORE YOU ANSWER" in answer) is splits
+    for request in provider.gathering:
+        assert "SAVE BEFORE YOU ANSWER" not in str(request)
 
 
 @pytest.mark.parametrize("mode", ["knowledge_query", "agent_meta"])
