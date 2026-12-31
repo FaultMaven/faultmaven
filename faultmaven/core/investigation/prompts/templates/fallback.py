@@ -13,6 +13,7 @@ from faultmaven.core.investigation.narration.prompt_state import (
     progress_indicators,
     terminal_resolution,
 )
+from faultmaven.core.investigation.offers import offer_set_aside_by_message
 from faultmaven.core.investigation.prompts.context_builder.assembly import (
     journal_keep_order,
     system_feedback_block,
@@ -44,7 +45,7 @@ from faultmaven.modules.case.contracts import (
 )
 from faultmaven.utils.model_context import MIN_PROMPT_BUDGET
 
-from .blocks import _WORKING_VOCABULARY_PROPERTY
+from .blocks import _WORKING_VOCABULARY_PROPERTY, offer_set_aside_line
 from .tool_text import NO_TOOLS, GivenTools, has, tools_line
 
 logger = logging.getLogger(__name__)
@@ -97,7 +98,7 @@ STATE: INQUIRY
 {fence_preamble}
 PROBLEM: {problem_summary}
 {current_turn_evidence}
-{system_feedback}{kb_lookup}USER: {user_message}
+{system_feedback}{kb_lookup}{offer_set_aside}USER: {user_message}
 
 SAFETY: Only reference data from uploads or conversation history. Do not confabulate.
 Respond in JSON: {{"agent_response": "...", "state_updates": {{...}}}}
@@ -128,7 +129,7 @@ PROBLEM: {problem_summary}
 MILESTONES COMPLETED: {milestones_summary}
 HYPOTHESES: {hypotheses_summary}
 {journal_digest}{current_turn_evidence}
-{system_feedback}{kb_lookup}USER: {user_message}
+{system_feedback}{kb_lookup}{offer_set_aside}USER: {user_message}
 
 SAFETY RULES (always apply):
 - Only reference data from uploaded evidence or conversation history. Do not confabulate.
@@ -683,6 +684,7 @@ def _fallback_body(
             current_turn_evidence=stub_block,
             system_feedback=feedback_block,
             kb_lookup=kb_lookup_block,
+            offer_set_aside=offer_set_aside_line(offer_set_aside_by_message(case)),
         )
         if (case.inquiry.proposed_problem_statement or "").strip():
             return prompt
@@ -758,6 +760,7 @@ def _fallback_body(
             current_turn_evidence=stub_block,
             system_feedback=feedback_block,
             kb_lookup=kb_lookup_block,
+            offer_set_aside=offer_set_aside_line(offer_set_aside_by_message(case)),
             user_message=user_block,
             relief=fallback_relief_line(case, fold),
         )
