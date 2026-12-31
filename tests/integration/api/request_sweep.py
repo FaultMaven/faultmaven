@@ -119,7 +119,14 @@ OPERATORS = {
     get_current_user: lambda: CLAIMED,
     get_current_user_optional: _optional,
 }
+#: What the app is built under, whatever the job sets. It names a model provider, so
+#: that a turn asks for the same with a preset and with none; nothing listens there,
+#: and no call reaches it, since ``send`` answers for the model.
 ENVIRONMENT = {
+    "CHAT_PROVIDER": "local",
+    "CHAT_MODEL": "none",
+    "LOCAL_LLM_URL": "http://127.0.0.1:9",
+    "LOCAL_LLM_TOOL_CALLING": "true",
     "SKIP_SERVICE_CHECKS": "false",
     "OAUTH_ENABLED": "true",
     "FAULTMAVEN_RECLASSIFY_ENABLED": "true",

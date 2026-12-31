@@ -5,11 +5,9 @@ to a turn of the booted app at ``DEBUG``. The places come from the response
 schemas and from the parameters of the tools the turn offers, so a new field is
 swept with no edit here. Each place of each schema is marked in a turn that asks
 for that schema: which code handles a place depends on the case's stage too, so
-one that two schemas share is marked in both. A place whose value decides what
-code runs (:func:`_decides`) has a turn of its own; one turn holds all the others
-of a schema, each with a marker that no other has, which finds the same lines as a
-turn for each did and takes a third of the turns: about three and a half minutes
-on CI, in one worker.
+one that two schemas share is marked in both. A place that :func:`_decides` names
+has a turn of its own; one turn holds all the others of a schema, each with a
+marker that no other has.
 """
 
 import copy
@@ -74,9 +72,9 @@ ROW_OF = {
 }
 NAMES = {name: _key(table) for table, names in ROW_OF.items() for name in names.split()}
 REFERENCE = re.compile("_(id|ids|ref)$")
-#: Text no schema closes that our code compares with names it knows; and a
-#: ``statement``, compared with that of the seeded row, which holds the marker too.
-COMPARED = {"to_state", "cause", "effect", "statement"}
+#: Names of texts no schema closes that our code compares: with names it knows, or
+#: (the last three) with a text the case holds, seeded or from this reply.
+COMPARED = {"to_state", "cause", "effect", "statement", "description", "root_cause"}
 #: The unit of a marker of its own: hexadecimal holds neither end of it, so no two
 #: units overlap and a slice of the marker names one place.
 OWN = re.compile("q[0-9a-f]{2,}z")
@@ -119,8 +117,8 @@ def _document(schema, at=None, text=None, member=-1, **given):
 
 
 def _decides(schema, at):
-    """Whether the text at ``at`` decides what code runs: it names a row or a slot,
-    or is a member of a set, closed by its schema or by our code."""
+    """Whether the text at ``at`` is marked alone: its name is a :data:`REFERENCE`
+    or in :data:`COMPARED`, or its schema lists the values it may hold."""
     name = str(at[-1] or at[-2])
     if REFERENCE.search(name) or name in COMPARED:
         return True
