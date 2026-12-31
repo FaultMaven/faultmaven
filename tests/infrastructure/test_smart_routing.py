@@ -12,11 +12,13 @@ Tests the complete routing behavior including:
 
 import asyncio
 import time
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from faultmaven.config.settings import LLM_ROLES
+from faultmaven.infrastructure.llm.providers import registry as registry_module
 from faultmaven.infrastructure.llm.providers.base import LLMResponse
 from faultmaven.infrastructure.llm.providers.registry import (
     ProviderHealth,
@@ -505,3 +507,64 @@ class TestLatencyTracking:
         # Average should be of last 10: 50, 60, 70, 80, 90, 100, 110, 120, 130, 140
         expected_avg = sum(range(50, 150, 10)) / 10
         assert state.avg_latency_ms == expected_avg
+
+
+class _Clocks:
+    """The registry module's two clocks, each moved only by the test."""
+
+    def __init__(self, monkeypatch):
+        self.monotonic = 1000.0
+        self.wall = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        monkeypatch.setattr(
+            registry_module, "time", MagicMock(monotonic=lambda: self.monotonic)
+        )
+        monkeypatch.setattr(
+            registry_module,
+            "datetime",
+            MagicMock(now=lambda tz: self.wall.astimezone(tz)),
+        )
+
+
+class TestEventTimes:
+    """The summary's ``last_success`` and ``last_failure`` are the times the
+    events happened, recorded then."""
+
+    @pytest.mark.parametrize(
+        "wall_moved",
+        [
+            pytest.param(timedelta(hours=8), id="host-suspended"),
+            pytest.param(timedelta(hours=-1), id="wall-clock-set-back"),
+        ],
+    )
+    def test_clocks_that_move_apart_do_not_move_the_times(
+        self, registry, monkeypatch, wall_moved
+    ):
+        """The monotonic clock stands still while the host is suspended, and
+        the wall clock can be set: neither moves a recorded event."""
+        clocks = _Clocks(monkeypatch)
+        registry._provider_states["gemini"].record_failure()
+        clocks.wall += timedelta(seconds=5)
+        clocks.monotonic += 5
+        registry._provider_states["fireworks"].record_success(100.0)
+
+        clocks.wall += wall_moved
+        summary = registry.get_provider_health_summary()
+
+        assert summary["gemini"]["last_failure"] == "2026-01-01T12:00:00+00:00"
+        assert summary["gemini"]["last_success"] is None
+        assert summary["fireworks"]["last_success"] == "2026-01-01T12:00:05+00:00"
+        assert summary["fireworks"]["last_failure"] is None
+
+    def test_two_reads_give_the_same_times(self, registry, monkeypatch):
+        """Between the reads the clocks advance by slightly different amounts,
+        as two clocks read one after the other do."""
+        clocks = _Clocks(monkeypatch)
+        for state in registry._provider_states.values():
+            state.record_failure()
+            state.record_success(100.0)
+
+        first = registry.get_provider_health_summary()
+        clocks.wall += timedelta(seconds=1, microseconds=3)
+        clocks.monotonic += 1
+
+        assert registry.get_provider_health_summary() == first

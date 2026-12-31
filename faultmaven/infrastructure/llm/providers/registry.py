@@ -14,7 +14,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Collection, Dict, List, Mapping, Optional, Type, Union
 
@@ -70,8 +70,11 @@ class ProviderState:
     name: str
     health: ProviderHealth = ProviderHealth.UNKNOWN
     consecutive_failures: int = 0
+    # A ``time.monotonic()`` reading, for the cooldown: not a time of day.
     last_failure_time: float = 0.0
-    last_success_time: float = 0.0
+    # The UTC times of the last failure and success; None if there was none.
+    last_failure_at: Optional[datetime] = None
+    last_success_at: Optional[datetime] = None
     avg_latency_ms: float = 0.0
     _latency_window: list = field(default_factory=list)  # rolling window
     _recovery_cooldown: float = 60.0  # Dynamic cooldown
@@ -86,7 +89,7 @@ class ProviderState:
     def record_success(self, latency_ms: float):
         """Record successful provider call"""
         self.consecutive_failures = 0
-        self.last_success_time = time.monotonic()
+        self.last_success_at = datetime.now(timezone.utc)
         self.health = ProviderHealth.HEALTHY
         self._recovery_cooldown = self.BASE_RECOVERY_COOLDOWN  # Reset cooldown
         self._update_latency(latency_ms)
@@ -95,6 +98,7 @@ class ProviderState:
         """Record failed provider call with exponential backoff"""
         self.consecutive_failures += 1
         self.last_failure_time = time.monotonic()
+        self.last_failure_at = datetime.now(timezone.utc)
 
         # Exponential backoff: 60s, 120s, 240s, 480s, max 600s
         self._recovery_cooldown = min(
@@ -798,18 +802,13 @@ class ProviderRegistry:
             - consecutive failures
             - average latency
             - sticky status
-            - last success and last failure: UTC times (ISO 8601), None if
-              there has been none. The states hold ``time.monotonic()``
-              readings, which the cooldown needs; they are converted here.
+            - last success and last failure: the UTC times recorded when they
+              happened (ISO 8601), None if there has been none
         """
         self._ensure_initialized()
-        monotonic_now = time.monotonic()
-        now = datetime.now(timezone.utc)
 
-        def utc_time(reading: float) -> Optional[str]:
-            if not reading:
-                return None
-            return (now - timedelta(seconds=monotonic_now - reading)).isoformat()
+        def iso(at: Optional[datetime]) -> Optional[str]:
+            return at.isoformat() if at else None
 
         return {
             name: {
@@ -817,8 +816,8 @@ class ProviderRegistry:
                 "consecutive_failures": state.consecutive_failures,
                 "avg_latency_ms": round(state.avg_latency_ms, 1),
                 "sticky": name == self._sticky_provider,
-                "last_success": utc_time(state.last_success_time),
-                "last_failure": utc_time(state.last_failure_time),
+                "last_success": iso(state.last_success_at),
+                "last_failure": iso(state.last_failure_at),
             }
             for name, state in self._provider_states.items()
         }

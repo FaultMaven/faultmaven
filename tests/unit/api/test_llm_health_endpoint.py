@@ -86,9 +86,9 @@ class TestLLMHealthEndpoint:
         answer. A time that never came is null."""
         before = datetime.now(timezone.utc)
         await llm_router.route(vetted("why is node-3 down?"), model="test-model")
+        after = datetime.now(timezone.utc)
 
         response = await _get(llm_router)
-        after = datetime.now(timezone.utc)
 
         assert response.status_code == 200, response.text
         result = response.json()
@@ -110,7 +110,7 @@ class TestLLMHealthEndpoint:
             "sticky": True,
             "last_failure": None,
         }
-        assert before <= failed_at < answered_at <= after
+        assert before <= failed_at <= answered_at <= after
         assert answered_at.utcoffset() == timedelta(0)
         assert result["routing"]["fallback_chain"][0] == "fireworks"
         assert {"fireworks", "openai"} <= set(result["routing"]["available_providers"])
