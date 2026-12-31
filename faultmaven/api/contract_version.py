@@ -151,6 +151,24 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.10.0",
+        level="MINOR",
+        title=(
+            "`GET /cases/{case_id}` gains `archives_at`, and "
+            "`GET /admin/config/status` gains `case_archiving_start_date` (#3576)."
+        ),
+        body=r"""No server archives cases yet: both are null.
+
+`archives_at` is the earliest time a finished case can be archived. It is set from 14
+days before that time, and a new turn moves it. It can be in the past: the case is then
+due, and a daily job archives it at its next run. Show the date while it is ahead, and
+after it say that the case is due to be archived.
+
+`case_archiving_start_date` is the day before which no case is archived.
+
+MINOR: two added fields.""",
+    ),
+    ContractChange(
         version="19.9.0",
         level="MINOR",
         title=(

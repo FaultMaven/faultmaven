@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.9.0
+**Version:** 19.10.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -1744,7 +1744,8 @@ read-only and read it again until it is gone (404) or `deleting` clears
 For an archived case `archive` is set, `description` is a fixed text and the
 counts are 0: its title, state, how it ended, creator, driver and shares
 stay. Every other route that returns its content, and every write but a
-delete and an unshare, answers 409 `CASE_ARCHIVED`.
+delete and an unshare, answers 409 `CASE_ARCHIVED`. From 14 days before a
+finished case can be archived, `archives_at` says when.
 
 **Tags:** `cases`
 
@@ -5142,6 +5143,7 @@ Detailed case information for single case view.
 **Properties:**
 
 - `archive` (object, optional) — Set when the case is archived: it is read-only and in no list or search. On `GET /cases/{case_id}` its `description` is then a fixed text and its counts are 0, which says nothing about what the case held; every other read of its content answers 409 `CASE_ARCHIVED`. Null for a case that is not archived.
+- `archives_at` (object, optional) — The earliest time this finished case can be archived, in UTC: 90 days after the latest of its end, its last user turn and an undo of its archiving, and never before the server's start date. A daily job archives the case at its next run after that, so the time can be in the past: the case is then due to be archived. A new turn moves it. Null until 14 days before it, for a case that is not finished, is archived or is being deleted, and on a server that archives nothing. Set on `GET /cases/{case_id}`; null on every other surface that embeds `CaseDetail`.
 - `case_id` (string, required)
 - `closed_at` (object, required)
 - `closure_reason` (object, required)
@@ -5658,6 +5660,7 @@ Read-only environment configuration status for dashboard display.
 **Properties:**
 
 - `auth_mode` (string, required) — 'local' or 'oauth'
+- `case_archiving_start_date` (object, optional) — No case is archived before this day begins, at 00:00 UTC (CASE_ARCHIVING_START_DATE). Null: no case is archived.
 - `container_memory` (object, required) — The jobs' address-space caps for this configuration (Principle 14, Container memory) beside the container's cgroup memory limit and OOM grouping, and whether the caps alone exceed it.
 - `database_timeouts` (object, required) — The bounds in force on a database that stops answering: the PostgreSQL command, connect and statement timeouts the engine was built with, and the deadline on the token-revocation read.
 - `db_backend` (string, required) — 'sqlite' or 'postgresql' — the dialect of the database engine the running process built; 'not initialized' before it has built one
