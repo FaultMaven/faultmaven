@@ -192,21 +192,24 @@ fails after its tools ran (a send the provider refuses, or a forced schema call
 it will not make), `ToolCallingUnsupportedError.gathered` carries, in call
 order, each successful result of a finding tool (`search_file`,
 `deep_analysis`, `case_evidence_search`, `web_search` and the entity tools),
-formatted as the loop formats it but without the loop's advisories or the
+and what a `reclassify_evidence` call did or why it failed, because it changed
+the turn's case (#3625). Each is formatted as the loop formats it but without the loop's advisories or the
 tool's advisory fields (`list_top_entities`' `note`, `search_file`'s
 `truncation_note`), then redacted, then cut to
 its per-result cap, so no cut splits a secret. Not carried: an empty
 case-evidence search, which is no finding; a `kb_qa` answer, whose runbook
-citations a fallback reply cannot confirm; an action's text
-(`vectorize_file`, `reclassify_evidence`), which directs the next tool call;
-and a refusal or failure. (An answer after gathering, §5.5, carries `kb_qa` and
-`reclassify_evidence` too.) If preparing them fails, the fallback runs without
+citations a fallback reply cannot confirm; `vectorize_file`'s text, which
+directs the next tool call; and a search that failed. (An answer after
+gathering, §5.5, carries `kb_qa`, and says which searches failed or had nothing
+to search.) A reclassification is listed first, so the cut reaches it last. If
+preparing them fails, the fallback runs without
 them. The fallback's prompt is rebuilt for no tools
 with those results in a `<tool_results>` block: one fenced leaf
 headed by a sentence saying no tool is available now, each result numbered and
 listed newest first, none named by its tool, since the prompt gives none
-(#1939). The advisor rule that lists what may be cited names the block as a
-source. It sits in the per-turn tail before the user's message, on the
+(#1939). The advisor rule that lists what may be cited, and every rule that says
+where a fact comes from, name the block as a source before the user (`carried`
+in `prompts/templates/`). It sits in the per-turn tail before the user's message, on the
 INQUIRY, INVESTIGATING and terminal templates, and is the variable section
 after hypotheses, so it never displaces the case's own state: given less room
 than it needs, it keeps its newest results and is re-sealed, and given none, a
@@ -350,9 +353,9 @@ Open: whether a deeper push changes single-shot replies. The push takes at most 
 
 1. The provider declares it: `tools_disable_reasoning(model)`, False by default, True on `OpenAIProvider` for the families it pins. The engine asks the loop's receiver once per turn and names no model. Everywhere else the loop answers as before, with the same requests.
 2. The loop runs as in §5.4, with the schema tool replaced by `finish_gathering`, which takes no arguments. It ends when the model calls it, replies in text, or reaches the point where the loop would force the answer. No reply is read as an answer.
-3. The answer is the single-shot structured call, on the loop's model, with the prompt the non-tool fallback uses: built for no tools, every paste without an evidence row in full, and the tools' results in `<tool_results>` (§5.3). Beyond the fallback's set it carries `kb_qa` answers, whose runbooks are cited when the answer's prompt held them, and `reclassify_evidence`, its failure included, so the reply says what happened to the file. The results keep the loop's own allowance (`PROMPT_TOOL_OBSERVATION_MAX_TOKENS`) beside the prompt's target, and the request takes the shape the loop's receiver needs, not the chat provider's.
+3. The answer is the single-shot structured call, on the loop's model, with the prompt the non-tool fallback uses: built for no tools, every paste without an evidence row in full, and the tools' results in `<tool_results>` (§5.3). Beyond the fallback's set it carries `kb_qa` answers, whose runbooks are cited when the answer's prompt held them, and one line for each search that failed or had nothing to search, because the answer cannot search again. The results keep the loop's own allowance (`PROMPT_TOOL_OBSERVATION_MAX_TOKENS`) beside the prompt's target, and the prompt's size and the request's shape are those of the loop's receiver, not the chat provider's.
 4. It declares no reasoning intent, so it runs at the structured default (`"low"`). The single-shot route above keeps `INFERENCE`: its measurements are its own.
-5. `ANSWER_RESERVE_SECONDS` of the turn is held back from gathering (at most half of what is left), so a slow search cannot spend the answer's time. If gathering fails, the answer is asked from what was gathered. If the answer fails, `with_retry` asks again while the turn affords it, and then the turn fails with a 503 and commits nothing ([error handling §2.3](./error-handling-and-recovery.md)).
+5. `ANSWER_RESERVE_SECONDS` of the turn is held back from gathering (at most half of what is left), so a slow search cannot spend the answer's time. An attempt cut short by that hold is not a failure on the router's circuit breaker, which would refuse the answer; a cut at the provider's own timeout or at the turn's end still is. If gathering fails, the answer is asked from what was gathered. If the answer fails, `with_retry` asks again while the turn affords it, and then the turn fails with a 503 and commits nothing ([error handling §2.3](./error-handling-and-recovery.md)).
 
 `reclassify_evidence` is the one tool that changes the case while gathering. It changes the turn's in-memory case only, which the turn's single commit saves, so a failed turn discards it.
 

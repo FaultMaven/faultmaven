@@ -506,7 +506,11 @@ _FOCUS = "focus emphasis"
 
 
 def _focus_lines(
-    selection: FocusSelection, given: GivenTools, *, procedure: bool = False
+    selection: FocusSelection,
+    given: GivenTools,
+    *,
+    procedure: bool = False,
+    carried: bool = False,
 ) -> str:
     """The focus emphasis's text for ``selection``: the hold, else the zone,
     then, with ``procedure``, the verification procedure naming only the tools
@@ -516,7 +520,7 @@ def _focus_lines(
     if selection.zone is not None:
         focus = _get_diagnosis_focus_emphasis(selection.zone)
     if procedure:
-        focus += zone_1_procedure(given)
+        focus += zone_1_procedure(given, carried)
     focus += _resolve_declined_emphasis(selection.resolve_declined)
     focus += _hypothesis_cue_emphasis(selection.hypothesis_cue)
     return focus + _verifying_rows_missing_emphasis(selection.verifying_rows_missing)
@@ -529,6 +533,7 @@ def _focus_emphasis(
     steered: bool,
     zoned: bool,
     given: GivenTools,
+    carried: bool = False,
 ) -> str:
     """The focus emphasis, selected from the prompt assembly's record and its
     fresh inputs (``prompt_state.focus_selection``, #2811 S2b-1c-i). If the
@@ -563,7 +568,7 @@ def _focus_emphasis(
     )
     if selection is None:
         return f"\n{PROGRESS_OMITTED}\n" + (
-            zone_1_procedure(given) if procedure else ""
+            zone_1_procedure(given, carried) if procedure else ""
         )
     return _focus_lines(selection, given, procedure=procedure)
 
@@ -756,12 +761,11 @@ def get_prompt_for_case(
         # What this turn's tools are, stated once at the top of every template
         # (#1939). Sorted, so one set renders one byte string (#613 prefix).
         ctx["tools_this_turn"] = tools_line(given_tools)
-        ctx["tool_results_rule"] = tool_results_note(
-            given_tools, carried="<tool_results" in ctx.get("tool_results", "")
-        )
+        # Whether this turn's tools ran and their results are a source here.
         carried = "<tool_results" in ctx.get("tool_results", "")
+        ctx["tool_results_rule"] = tool_results_note(given_tools, carried)
         # Both templates that render a cut, elided or omitted item (#2401).
-        ctx["unseen_text"] = unseen_text_rule(given_tools)
+        ctx["unseen_text"] = unseen_text_rule(given_tools, carried)
 
         # #1328: a question about the assistant itself. Rendered as a block
         # in INQUIRY (which has no stage slot) and as the stage instructions
@@ -773,8 +777,10 @@ def get_prompt_for_case(
 
         if case.state == CaseState.INQUIRY:
             return INQUIRY_TEMPLATE.format(
-                knowledge_help=inquiry_knowledge_help(given_tools),
-                reading_uploaded_files=inquiry_reading_uploaded_files(given_tools),
+                knowledge_help=inquiry_knowledge_help(given_tools, carried),
+                reading_uploaded_files=inquiry_reading_uploaded_files(
+                    given_tools, carried
+                ),
                 **ctx,
             )
 
@@ -797,16 +803,16 @@ def get_prompt_for_case(
             # (``_focus_emphasis``, #2811 S2b-1c-i).
             steered = processing_mode != "knowledge_query" and not is_agent_meta
             if processing_mode == "knowledge_query":
-                adaptive_instr = knowledge_query_instructions(given_tools)
+                adaptive_instr = knowledge_query_instructions(given_tools, carried)
             elif is_agent_meta:
                 adaptive_instr = AGENT_META_INSTRUCTIONS
             # Dispatch to stage instructions (derived display stage)
             elif stage == InvestigationStage.DIAGNOSIS:
                 adaptive_instr = _select_diagnosis_block(case, given_tools, carried)
             elif stage == InvestigationStage.MITIGATION:
-                adaptive_instr = mitigation_instructions(given_tools)
+                adaptive_instr = mitigation_instructions(given_tools, carried)
             elif stage == InvestigationStage.TREATMENT:
-                adaptive_instr = treatment_instructions(given_tools)
+                adaptive_instr = treatment_instructions(given_tools, carried)
             else:
                 adaptive_instr = rca_diagnosis_block(given_tools, carried)
             focus_emphasis = _focus_emphasis(
@@ -815,6 +821,7 @@ def get_prompt_for_case(
                 steered=steered,
                 zoned=steered and stage == InvestigationStage.DIAGNOSIS,
                 given=given_tools,
+                carried=carried,
             )
 
             # Add stage to context for schema reference
@@ -848,7 +855,7 @@ def get_prompt_for_case(
             )
 
             return INVESTIGATION_BASE.format(
-                fetch_next_data_point=next_data_point_fetch(given_tools),
+                fetch_next_data_point=next_data_point_fetch(given_tools, carried),
                 prior_files=prior_files_note(given_tools),
                 adaptive_instructions=adaptive_instr,
                 focus_emphasis=focus_emphasis,

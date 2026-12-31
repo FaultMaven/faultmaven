@@ -9,7 +9,7 @@ from .tool_text import GivenTools, has
 # tool only when this turn gives it, and otherwise renders a tool-less wording.
 
 
-def _mitigation_runbook_step(given: GivenTools) -> str:
+def _mitigation_runbook_step(given: GivenTools, carried: bool = False) -> str:
     if has(given, "kb_qa"):
         return (
             "   - Before suggesting steps, call `kb_qa` for the symptom to find known "
@@ -20,17 +20,23 @@ def _mitigation_runbook_step(given: GivenTools) -> str:
             "technology stack.\n"
         )
     return (
-        "   - Before suggesting steps, use any runbook in <knowledge_context> below for "
-        "known\n"
+        "   - Before suggesting steps, use any runbook in <knowledge_context> below "
+        + ("or <tool_results> " if carried else "")
+        + "for known\n"
         "     workarounds; otherwise proceed from general knowledge of the stack.\n"
     )
 
 
-def _specific_patterns(given: GivenTools) -> str:
+def _specific_patterns(given: GivenTools, carried: bool = False) -> str:
     if has(given, "search_file"):
         return (
             "Call search_file if you need specific patterns (e.g., error rate after "
             "the fix)."
+        )
+    if carried:
+        return (
+            "If you need specific patterns (e.g., error rate after the fix), look in "
+            "<tool_results>, then ask the user with specifics."
         )
     return (
         "If you need specific patterns (e.g., error rate after the fix), ask the "
@@ -38,8 +44,9 @@ def _specific_patterns(given: GivenTools) -> str:
     )
 
 
-def mitigation_instructions(given: GivenTools) -> str:
-    """The MITIGATION stage instructions, naming only the tools ``given``."""
+def mitigation_instructions(given: GivenTools, carried: bool = False) -> str:
+    """The MITIGATION stage instructions, naming only the tools ``given``;
+    ``carried`` as in ``evidence_grounding_block``."""
     return (
         """
 **FOCUS: MITIGATION** (Stop the Bleeding)
@@ -56,7 +63,7 @@ goal is to stabilize the situation, NOT to find or fix the root cause.
 
 1. **Guide Implementation** (SUGGEST, don't execute):
 """
-        + _mitigation_runbook_step(given)
+        + _mitigation_runbook_step(given, carried)
         + """   - Emit a SolutionToAdd record in solutions_to_add with solution_type: workaround
      describing the specific temporary fix (description, estimated_impact, risks, commands).
      The backend uses this to track the proposed action and open the verification gate —
@@ -78,7 +85,7 @@ goal is to stabilize the situation, NOT to find or fix the root cause.
      the problem relieved:
      1. Analyze the submitted data from the structural index in <evidence_collected>.
         """
-        + _specific_patterns(given)
+        + _specific_patterns(given, carried)
         + """
      2. Record a `symptom_absence_evidence` row in evidence_to_add — the
         re-check that the problem is no longer present after the mitigation:
@@ -159,8 +166,9 @@ Do NOT continue proposing further variants after offering this choice.
     )
 
 
-def treatment_instructions(given: GivenTools) -> str:
-    """The TREATMENT stage instructions, naming only the tools ``given``."""
+def treatment_instructions(given: GivenTools, carried: bool = False) -> str:
+    """The TREATMENT stage instructions, naming only the tools ``given``;
+    ``carried`` as in ``evidence_grounding_block``."""
     return (
         """
 **FOCUS: TREATMENT** (Verify Fix & Resolve)
@@ -181,7 +189,7 @@ verify the outcome.
 1. **Verify Result** — Analyze the outcome:
    - Evidence submitted: assess it from the structural index in <evidence_collected>.
      """
-        + _specific_patterns(given)
+        + _specific_patterns(given, carried)
         + """
    - No evidence yet: name the output of the post-fix checks (metrics, error
      rates, the failing check re-run) in `system_state_report` — FaultMaven asks

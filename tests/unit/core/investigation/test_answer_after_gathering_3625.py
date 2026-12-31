@@ -27,10 +27,18 @@ from faultmaven.core.investigation.milestone_engine.tool_messages import (
     FINISH_GATHERING_TOOL,
     _build_da_system_instruction,
 )
+from faultmaven.core.investigation.prompts.templates import (
+    blocks,
+    diagnosis,
+    inquiry,
+    investigation,
+    treatment,
+)
 from faultmaven.core.investigation.prompts.templates.assembly import (
     PromptReport,
     get_prompt_for_case,
 )
+from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
 from faultmaven.exceptions import LLMException, ServiceException
 from faultmaven.infrastructure.llm.providers.base import (
     LLMResponse,
@@ -44,6 +52,7 @@ from faultmaven.infrastructure.llm.structured_output_capability import (
 )
 from faultmaven.models.interfaces import ToolResult
 from faultmaven.modules.agent.tools.base import KbCitations
+from faultmaven.modules.case.contracts import Case, CaseState, InvestigationStage
 from faultmaven.utils import model_context
 from faultmaven.utils.token_estimation import estimate_tokens
 from tests.model_content import disabled_redaction
@@ -372,7 +381,111 @@ async def test_the_answer_is_told_a_reclassification_failed():
 
     await _run(provider, failed, tool="reclassify_evidence")
 
-    assert "Error: The file has no stored copy." in provider.answers[0]["prompt"]
+    assert (
+        "The file was not reclassified: The file has no stored copy."
+        in provider.answers[0]["prompt"]
+    )
+
+
+async def test_the_answer_is_told_a_search_failed():
+    """It cannot search again: untold, it reads a search that failed as one
+    never made, or as one that found nothing."""
+    provider = _Provider(_response(SEARCH), _response(FINISH), _answer())
+    failed = ToolResult(success=False, data=None, error="Timed out after 20 s.")
+
+    await _run(provider, failed)
+
+    prompt = provider.answers[0]["prompt"]
+    assert (
+        "A file search failed, so it shows nothing either way: Timed out after 20 s."
+        in prompt
+    )
+    # No tool is named: this prompt gives none (#1939).
+    assert "search_file" not in prompt
+
+
+async def test_the_answer_is_told_the_index_held_nothing():
+    from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
+        CaseEvidenceConfig,
+    )
+
+    config = CaseEvidenceConfig()
+    empty = config.empty_result_for(
+        search_file_offered=True, readable_files=" app.log (ev-1)"
+    )
+    provider = _Provider(
+        _response(("case_evidence_search", {"question": "q"})),
+        _response(FINISH),
+        _answer(),
+    )
+
+    await _run(
+        provider,
+        config.format_response(empty, [], 0, 0.0),
+        tool="case_evidence_search",
+    )
+
+    prompt = provider.answers[0]["prompt"]
+    assert "no file of this case is indexed" in prompt
+    assert "search_file" not in prompt
+
+
+def test_every_carried_tool_has_words_for_its_failure():
+    assert set(generation._FAILED_CALL_LEADS) == generation._GATHERED_TOOLS - {
+        "reclassify_evidence"
+    }
+
+
+async def test_a_reclassification_is_the_last_result_a_cut_reaches():
+    """The prompt lists the last result first and cuts from the other end."""
+    provider = _Provider(
+        _response(("reclassify_evidence", {"evidence_id": "ev_1"})),
+        _response(("reclassify_evidence", {"evidence_id": "ev_1"}), SEARCH),
+        _response(FINISH),
+        _answer(),
+    )
+    handed = []
+
+    await _run(
+        provider,
+        {"evidence_id": "ev_1", "data_type": "logs"},
+        ToolResult(success=False, data=None, error="Already a log."),
+        tool="reclassify_evidence",
+        builder=lambda gathered, **kw: handed.append(gathered) or "REBUILT",
+    )
+
+    (gathered,) = handed
+    assert '"data_type": "logs"' in gathered[-2]
+    assert gathered[-1] == "The file was not reclassified: Already a log."
+
+
+@pytest.mark.parametrize("dedicated", [True, False])
+async def test_the_answer_prompt_is_sized_for_the_model_that_writes_it(
+    monkeypatch, dedicated
+):
+    sized = {}
+
+    def builder(gathered, **kw):
+        sized.update(kw)
+        return "REBUILT"
+
+    async def finish(provider, **kwargs):
+        return _response(FINISH)
+
+    monkeypatch.setattr(generation, "send_to_model", finish)
+    monkeypatch.setattr(generation, "record_provider_call", MagicMock())
+    monkeypatch.setattr(
+        generation,
+        "prompt_sizing_identity",
+        lambda llm, role="structured_output": ("routed", f"{role}-model"),
+    )
+    chat = _Provider(_answer() if dedicated else _response(FINISH), _answer())
+
+    await _run(chat, builder=builder, da=_Provider(None) if dedicated else None)
+
+    assert (sized["sizing_provider"], sized["sizing_model"]) == (
+        ("test", "da-model") if dedicated else ("routed", "da-model")
+    )
 
 
 def _answer_prompt_text(gathered, **kw):
@@ -397,6 +510,74 @@ def test_the_answer_prompt_does_not_deny_what_the_tools_did():
         assert denial in without
         assert denial not in carrying
     assert "says whether the file was reclassified this turn" in carrying
+    # A result cut from the prompt is not a reclassification that did not happen.
+    assert "without saying whether the classification changed" in _flat(carrying)
+
+
+def _flat(text):
+    return " ".join(text.split())
+
+
+#: Every rule that says where a fact comes from on a turn that gives no tool.
+_SOURCE_RULES = {
+    "unseen text": blocks.unseen_text_rule,
+    "evidence grounding": blocks.evidence_grounding_block,
+    "knowledge query": blocks.knowledge_query_instructions,
+    "next data point": investigation.next_data_point_fetch,
+    "mitigation runbook": treatment._mitigation_runbook_step,
+    "specific patterns": treatment._specific_patterns,
+    "kb first": diagnosis._kb_first,
+    "kb none": diagnosis._kb_none,
+    "search strategy": diagnosis._search_strategy,
+    "zone 2": diagnosis._zone_searches,
+    "timeline": diagnosis._timeline_anchor,
+    "symptom": diagnosis._symptom_signature_step,
+    "inquiry knowledge": inquiry.inquiry_knowledge_help,
+    "inquiry files": inquiry.inquiry_reading_uploaded_files,
+}
+
+
+@pytest.mark.parametrize("rule", _SOURCE_RULES.values(), ids=_SOURCE_RULES)
+def test_every_source_rule_names_the_results_when_the_prompt_carries_them(rule):
+    """Otherwise the rule sends the answer to the user for what the turn's own
+    search returned, the failure #3625 reports."""
+    assert "<tool_results>" in rule(NO_TOOLS, True)
+    assert "<tool_results>" not in rule(NO_TOOLS)
+
+
+@pytest.mark.parametrize("stage", list(InvestigationStage))
+@pytest.mark.parametrize("mode", ["directed_analysis", "knowledge_query"])
+def test_an_investigating_answer_asks_only_after_the_results(monkeypatch, stage, mode):
+    monkeypatch.setattr(Case, "current_stage", property(lambda self: stage))
+    prompt = _flat(
+        get_prompt_for_case(
+            _case(), "how many?", processing_mode=mode, gathered_results=("a result",)
+        )
+    )
+    for sends_to_user in (
+        "characterization; ask the user for the raw lines",
+        "→ ask the user for the raw lines",
+        "(b) ask the user for the raw lines",
+        "Ask the user for it with specifics",
+        "after the fix), ask the user",
+        "If it is in <evidence_collected>, use it",
+        "If no runbook in <knowledge_context> is relevant",
+        "advance only on data in <evidence_collected> or data",
+        "advances only on data in <evidence_collected> or data",
+        "Answer from your built-in knowledge, and from any runbook",
+    ):
+        assert sends_to_user not in prompt
+
+
+def test_an_inquiry_answer_reads_the_results():
+    prompt = _flat(
+        get_prompt_for_case(
+            _case(CaseState.INQUIRY), "how many?", gathered_results=("a result",)
+        )
+    )
+    assert "a knowledge-base result in <tool_results>" in prompt
+    assert "Answer from <tool_results> and <file_extract>" in prompt
+    assert "the raw files cannot be searched" not in prompt
 
 
 def test_the_results_have_their_own_room_beside_the_case(monkeypatch):

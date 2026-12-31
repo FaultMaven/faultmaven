@@ -169,14 +169,17 @@ REFUSAL_OMITTED_FIELDS = frozenset({"check_readings", "evidence_trail"})
 #: Rebuilds the turn's prompt for the non-tool fallback, carrying the texts
 #: the tool loop's finding tools returned (#3253, ``_carried_results``). The
 #: answer after a gathering step also passes ``observation_tokens``, the
-#: results' own allowance beside the prompt's target (#3625).
+#: results' own allowance beside the prompt's target, and ``sizing_provider``
+#: and ``sizing_model``, the model it is sent to (#3625).
 FallbackPromptBuilder = Callable[..., str]
 
 
 #: The tools whose results the non-tool fallback carries (#3253): what they
 #: return is a finding about the case. Not kb_qa, whose answer brings runbook
-#: citations a fallback reply cannot confirm, nor the actions (vectorize_file,
-#: reclassify_evidence), whose text directs the loop's next tool call. A tool
+#: citations a fallback reply cannot confirm, nor vectorize_file, whose text
+#: directs the loop's next tool call. reclassify_evidence is carried, its
+#: failure included: it changed the turn's case, and a reply that does not know
+#: could deny it (#3625). A tool
 #: added here lists in ``_ADVISORY_KEYS`` any field it writes to direct the
 #: loop's next call. An empty case-evidence search is not carried: it says
 #: the index held nothing, and names search_file when the loop offered it.
@@ -188,14 +191,33 @@ _FALLBACK_CARRIED_TOOLS = frozenset(
         "web_search",
         "find_entity",
         "list_top_entities",
+        "reclassify_evidence",
     }
 )
 
 #: What a gathering step hands to its answer (#3625): the fallback's set, and
-#: the two whose reasons for being left out do not hold there. The answer
-#: confirms the runbooks it was shown (``KbCitations``), and it must know a file
-#: was reclassified this turn.
-_GATHERED_TOOLS = _FALLBACK_CARRIED_TOOLS | {"kb_qa", "reclassify_evidence"}
+#: ``kb_qa``, whose runbooks the answer confirms (``KbCitations``).
+_GATHERED_TOOLS = _FALLBACK_CARRIED_TOOLS | {"kb_qa"}
+
+#: What a gathering step tells its answer about a call that found nothing to
+#: report (#3625). The answer cannot search again, so it must not read a search
+#: that failed as one that found nothing, nor as one never tried. The tool is
+#: not named: the answer's prompt gives none (#1939).
+_FAILED_CALL_LEADS: Mapping[str, str] = MappingProxyType(
+    {
+        "search_file": "A file search",
+        "deep_analysis": "A file analysis",
+        "case_evidence_search": "A search of the case's indexed files",
+        "kb_qa": "A knowledge-base search",
+        "web_search": "A web search",
+        "find_entity": "An entity lookup",
+        "list_top_entities": "An entity lookup",
+    }
+)
+_EMPTY_EVIDENCE_SEARCH = (
+    "A search of the case's indexed files had nothing to search: no file of "
+    "this case is indexed. It says nothing about what the files contain."
+)
 
 #: The turn time a gathering step leaves for the answer (#3625). Measured
 #: 2026-12-30 on gpt-6-luna-1 at low effort: 67 answer calls, median 16 s, the
@@ -811,11 +833,7 @@ class StructuredOutputGenerator:
         # provider and its model when the loop sends to one, else the route the
         # engine asks the router for, the identity the base was built for.
         # ``provider_name`` above stays the log label.
-        size_provider, size_model = (
-            (provider_name, da_model)
-            if da_provider is not None
-            else prompt_sizing_identity(self.deps.llm_provider, role="da")
-        )
+        size_provider, size_model = self._tool_loop_sizing()
         # Per-call caps: messages within the soft cap (prompt_target +
         # observations), and — when the model's window is known — messages plus
         # that call's tools= payload within what the window leaves beside that
@@ -1570,12 +1588,16 @@ class StructuredOutputGenerator:
                                 ToolFinding(func_name, tool_result.data, tc.id)
                             )
                         elif (
-                            gathering is not None
-                            and func_name == "reclassify_evidence"
+                            func_name in carried_tools
                             and not getattr(tool_result, "success", True)
+                            and (
+                                gathering is not None
+                                or func_name == "reclassify_evidence"
+                            )
                         ):
-                            # The user asked for it, so the reply must be able
-                            # to say it did not happen (#3625).
+                            # The answer cannot try it again, so it must know
+                            # it was tried; the user asked for a
+                            # reclassification, so any reply must (#3625).
                             gathered.append(
                                 ToolFinding(
                                     func_name,
@@ -1737,6 +1759,16 @@ class StructuredOutputGenerator:
         raise MilestoneEngineError(
             "Tool loop exhausted without producing structured output"
         )
+
+    def _tool_loop_sizing(self) -> tuple[Optional[str], Optional[str]]:
+        """The (provider, model) a tool loop's messages, and the answer after a
+        gathering step, are sized for: the DA provider and its model when the
+        loop sends to one, else the route the engine asks the router for."""
+        da_provider, da_model = da_target(self.deps)
+        if da_provider is None:
+            return prompt_sizing_identity(self.deps.llm_provider, role="da")
+        name = getattr(da_provider, "provider_name", type(da_provider).__name__)
+        return name, da_model
 
     def _tool_receiver(self) -> tuple[Any, Optional[str]]:
         """The provider and model the tool loop sends to this turn: the DA
@@ -2019,29 +2051,46 @@ class StructuredOutputGenerator:
         )
 
     async def _carried_findings(
-        self, gathered: list[ToolFinding], redaction_ctx: Any
+        self,
+        gathered: list[ToolFinding],
+        redaction_ctx: Any,
+        *,
+        attempts: bool = False,
     ) -> tuple[tuple[ToolFinding, str], ...]:
         """The texts the non-tool fallback carries (#3253): each finding tool's
         data as the loop formats it, without the tool's advisory fields
         (``_ADVISORY_KEYS``), redacted, then cut to the per-result cap, so no
-        cut splits a secret before the redactor sees it. An empty case-evidence
-        search is no finding and is not carried. Never fails: on an error the
+        cut splits a secret before the redactor sees it. ``attempts``: also say
+        what a failed or empty search was (#3625); without it an empty
+        case-evidence search is no finding and is not carried. A
+        reclassification comes last, which the prompt lists first, so the
+        prompt's cut reaches it last. Never fails: on an error the
         fallback runs without them."""
         try:
             carried = []
-            for finding in gathered:
+            for finding in sorted(
+                gathered, key=lambda f: f.tool == "reclassify_evidence"
+            ):
                 tool_name, data = finding.tool, finding.data
                 if isinstance(data, dict):
                     advisory = _ADVISORY_KEYS.get(tool_name, frozenset())
                     data = {k: v for k, v in data.items() if k not in advisory}
                 elif tool_name == "case_evidence_search" and is_empty_result(str(data)):
-                    continue
-                text = self._format_tool_result(
-                    SimpleNamespace(
-                        success=finding.error is None, data=data, error=finding.error
-                    ),
-                    tool_name=tool_name,
-                )
+                    if not attempts:
+                        continue
+                    data = _EMPTY_EVIDENCE_SEARCH
+                if finding.error is None:
+                    text = self._format_tool_result(
+                        SimpleNamespace(success=True, data=data, error=None),
+                        tool_name=tool_name,
+                    )
+                elif tool_name == "reclassify_evidence":
+                    text = f"The file was not reclassified: {finding.error}"
+                else:
+                    text = (
+                        f"{_FAILED_CALL_LEADS[tool_name]} failed, so it shows "
+                        f"nothing either way: {finding.error}"
+                    )
                 redacted, _ = await self._redact_tool_result(text, redaction_ctx)
                 text = str.__str__(redacted)
                 if len(text) > self.TOOL_RESULT_MAX_CHARS:
@@ -2190,11 +2239,17 @@ class StructuredOutputGenerator:
             # Until the rebuilt prompt is known to hold them: ``prompt`` holds
             # none, whatever the last gathering request carried.
             kb_citations.sent(frozenset())
-        carried = await self._carried_findings(gathering.findings, redaction_ctx)
+        carried = await self._carried_findings(
+            gathering.findings, redaction_ctx, attempts=True
+        )
         try:
+            # Sized for the model that writes it, the loop's own.
+            sizing_provider, sizing_model = self._tool_loop_sizing()
             built = build(
                 tuple(text for _, text in carried),
                 observation_tokens=_observation_tokens(),
+                sizing_provider=sizing_provider,
+                sizing_model=sizing_model,
             )
             answer_prompt = await case_redacted(built, redaction_ctx)
         except RawModelContentRefused:

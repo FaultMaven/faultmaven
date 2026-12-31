@@ -434,6 +434,14 @@ Example (unobservable race, two rivals both refuted):
 # this turn gives it, and otherwise renders a tool-less wording.
 
 
+def _case_data(carried: bool) -> str:
+    """Where a turn that gives no tool finds the case's data, before "data the
+    user submits": the evidence, and what the turn's file searches returned."""
+    if carried:
+        return "<evidence_collected>, a file search's result in <tool_results>, or\n  "
+    return "<evidence_collected> or "
+
+
 def _kb_first(given: GivenTools, carried: bool = False) -> str:
     if has(given, "kb_qa"):
         return "□ MUST search KB (`kb_qa`) for the symptom ONCE at the start of\n  Zone 2 (after symptom_verified=True, before forming hypotheses independently).\n  Do NOT call kb_qa in Zone 1 — it contains procedures, not incident facts.\n"
@@ -454,17 +462,18 @@ def _kb_first(given: GivenTools, carried: bool = False) -> str:
     )
 
 
-def _kb_none(given: GivenTools) -> str:
+def _kb_none(given: GivenTools, carried: bool = False) -> str:
     if has(given, "kb_qa"):
         return "□ If `kb_qa` returns no relevant results → proceed silently (do not mention the\n  failed search) and follow YOUR PROGRESSION below.\n\n"
     return (
-        "□ If no runbook in <knowledge_context> is relevant → proceed silently and "
-        "follow\n"
+        "□ If no runbook in <knowledge_context> "
+        + ("or <tool_results> " if carried else "")
+        + "is relevant → proceed silently and follow\n"
         "  YOUR PROGRESSION below.\n\n"
     )
 
 
-def _search_strategy(given: GivenTools) -> str:
+def _search_strategy(given: GivenTools, carried: bool = False) -> str:
     """Where each kind of fact comes from, naming only the tools ``given``."""
     kb = has(given, "kb_qa")
     searchers = present(given, *EVIDENCE_SEARCH_TOOLS)
@@ -482,7 +491,9 @@ def _search_strategy(given: GivenTools) -> str:
         "  values).\n"
         if kb
         else "- Hypotheses: reason from your own knowledge and any runbook in\n"
-        "  <knowledge_context> below (diagnostic approaches and fix steps).\n"
+        "  <knowledge_context> below "
+        + ("or <tool_results> " if carried else "")
+        + "(diagnostic approaches and fix steps).\n"
     )
     text += (
         f"- {named}: facts from the user's files, what happened, never fix\n"
@@ -490,7 +501,7 @@ def _search_strategy(given: GivenTools) -> str:
         "  and check a mitigation's effect.\n"
         if searchers
         else "- The symptom, the cause and a mitigation's effect advance only on data\n"
-        "  in <evidence_collected> or data the user submits; name the exact file,\n"
+        "  in " + _case_data(carried) + "data the user submits; name the exact file,\n"
         "  window and command you need.\n"
     )
     text += "- A user's confirmation needs no search: read their signal directly.\n\n"
@@ -538,7 +549,7 @@ If no specific term is known, use `case_evidence_search` with a concept query:
 """
 
 
-def _zone_searches(given: GivenTools) -> str:
+def _zone_searches(given: GivenTools, carried: bool = False) -> str:
     steps = []
     if has(given, "search_file"):
         steps += _ZONE_2_KEYWORD_STEPS
@@ -546,8 +557,9 @@ def _zone_searches(given: GivenTools) -> str:
         steps.append(_ZONE_2_CONCEPT_STEP)
     if not steps:
         return (
-            "Zone 2: the cause advances only on data in <evidence_collected> or\n"
-            "data the user submits; name the exact file, window and command you need.\n\n"
+            "Zone 2: the cause advances only on data in "
+            + _case_data(carried).rstrip()
+            + "\ndata the user submits; name the exact file, window and command you need.\n\n"
         )
     text = "Zone 2 — change event and causal evidence search:\n"
     text += "".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
@@ -582,23 +594,26 @@ _LOOK_BACK = """\
 """
 
 
-def _timeline_anchor(given: GivenTools) -> str:
+def _timeline_anchor(given: GivenTools, carried: bool = False) -> str:
     if has(given, "search_file"):
         return _LOOK_BACK + (
             "   Before generating hypotheses, run the Zone 2 change event search "
             "above over that look-back.\n"
         )
     return _LOOK_BACK + (
-        "   Before generating hypotheses, look in <evidence_collected> for changes "
-        "over that look-back.\n"
+        "   Before generating hypotheses, look in <evidence_collected> "
+        + ("and <tool_results> " if carried else "")
+        + "for changes over that look-back.\n"
     )
 
 
-def _symptom_signature_step(given: GivenTools) -> str:
+def _symptom_signature_step(given: GivenTools, carried: bool = False) -> str:
     if has(given, "search_file"):
         return "(a) search_file for symptom signatures\nusing the search steps above "
     return (
-        "(a) look in <evidence_collected> for symptom signatures\n"
+        "(a) look in <evidence_collected> "
+        + ("and <tool_results> " if carried else "")
+        + "for symptom signatures\n"
         "(or ask the user for them) "
     )
 
@@ -638,8 +653,9 @@ scope (single pod, user, endpoint) toward isolated ones.
 """
 
 
-def zone_1_procedure(given: GivenTools) -> str:
-    """How to verify the symptom, naming only the tools ``given``. Rendered in
+def zone_1_procedure(given: GivenTools, carried: bool = False) -> str:
+    """How to verify the symptom, naming only the tools ``given``; ``carried``
+    as in ``evidence_grounding_block``. Rendered in
     the per-turn tail on a Zone 1 turn (#3405): it cannot apply once the
     symptom is verified, so it does not ride in the cached prefix of every
     DIAGNOSIS turn."""
@@ -648,7 +664,7 @@ def zone_1_procedure(given: GivenTools) -> str:
         "\n**VERIFYING THE SYMPTOM (Zone 1):**\n"
         + search
         + "Apply the three-step diagnostic pattern: "
-        + _symptom_signature_step(given)
+        + _symptom_signature_step(given, carried)
         + _ZONE_1_CRITERIA
     )
 
@@ -745,13 +761,13 @@ for the user to execute — their compliance implies acceptance and transitions 
   re-attribute, or pivot to independent hypothesis formation.
 
 """
-        + _kb_none(given)
+        + _kb_none(given, carried)
         + """"""
-        + _search_strategy(given)
+        + _search_strategy(given, carried)
         + _pick_targets(given)
         + """
 """
-        + _zone_searches(given)
+        + _zone_searches(given, carried)
         + """**YOUR PROGRESSION (discovery path — used when no runbook Cause was attributed):**
 
 When KNOWLEDGE & RUNBOOK AUTHORITY above did not produce an attributed Cause
@@ -809,7 +825,7 @@ evidence directly. You may do several in one turn if the evidence supports it.
      user-specific data, targeted code path.
 
 """
-        + _timeline_anchor(given)
+        + _timeline_anchor(given, carried)
         + """
    **Deployment/change evidence — two distinct steps:**
    - Step 1: Find the **change event** (deployment timestamp, config push applied,

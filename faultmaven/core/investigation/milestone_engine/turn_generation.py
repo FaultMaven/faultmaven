@@ -302,10 +302,8 @@ async def _generate_turn_response(
             # Nothing to rebuild when nothing was given.
             fallback_prompt_builder=(
                 (
-                    lambda gathered, observation_tokens=0: _build_prompt(
-                        NO_TOOLS,
-                        gathered_results=gathered,
-                        observation_tokens=observation_tokens,
+                    lambda gathered, **answer: _build_prompt(
+                        NO_TOOLS, gathered_results=gathered, **answer
                     )
                 )
                 if given

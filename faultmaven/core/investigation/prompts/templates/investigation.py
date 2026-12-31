@@ -24,9 +24,12 @@ def prior_files_note(given: GivenTools) -> str:
     return "Prior files remain in <evidence_collected>."
 
 
-def next_data_point_fetch(given: GivenTools) -> str:
-    """``{fetch_next_data_point}``: where the next data point comes from."""
+def next_data_point_fetch(given: GivenTools, carried: bool = False) -> str:
+    """``{fetch_next_data_point}``: where the next data point comes from;
+    ``carried`` as in ``evidence_grounding_block``."""
     searchers = present(given, *EVIDENCE_SEARCH_TOOLS)
+    if carried:
+        return "Take it from <tool_results> if it is there;\n  otherwise ask the user for it"
     if not searchers:
         return "Ask the user for it"
     return (

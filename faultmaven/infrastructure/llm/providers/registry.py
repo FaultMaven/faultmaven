@@ -17,7 +17,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Collection, Dict, List, Mapping, Optional, Type, Union
 
-from faultmaven.core.investigation.turn_budget import spendable_turn_budget
+from faultmaven.core.investigation.turn_budget import (
+    spendable_turn_budget,
+    turn_budget_held_back,
+)
 from faultmaven.exceptions import (
     CALLER_REMEDY_CATEGORIES,
     SERVICE_SCOPED_ERROR_CODES,
@@ -989,7 +992,10 @@ class ProviderRegistry:
                         if not deadline.expired():
                             raise
                         raise LLMAttemptTimeout(
-                            provider_name, attempt_timeout
+                            provider_name,
+                            attempt_timeout,
+                            held_back=attempt_timeout < own_timeout
+                            and turn_budget_held_back(),
                         ) from None
 
                 # Calculate latency
