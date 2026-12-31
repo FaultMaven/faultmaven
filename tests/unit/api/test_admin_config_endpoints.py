@@ -98,16 +98,16 @@ def mock_llm_provider():
             "consecutive_failures": 0,
             "avg_latency_ms": 450.2,
             "sticky": True,
-            "last_success": 1707402345.67,
-            "last_failure": 0.0,
+            "last_success": "2024-02-08T14:25:45.670000+00:00",
+            "last_failure": None,
         },
         "fireworks": {
             "health": "degraded",
             "consecutive_failures": 1,
             "avg_latency_ms": 230.5,
             "sticky": False,
-            "last_success": 1707402000.0,
-            "last_failure": 1707402100.0,
+            "last_success": "2024-02-08T14:20:00+00:00",
+            "last_failure": "2024-02-08T14:21:40+00:00",
         },
     }
     registry.get_fallback_chain.return_value = ["anthropic", "fireworks"]

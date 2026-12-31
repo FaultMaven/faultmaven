@@ -178,10 +178,12 @@ async def test_a_failed_user_administration_carries_its_frames(
 
 
 async def test_a_failed_llm_routing_read_carries_its_frames(lines):
-    """``GET /admin/debug/llm-routing`` with a provider whose status read
+    """``GET /admin/debug/llm-routing`` with a registry whose health read
     raises: the static 500, and the line with its frames."""
     provider = MagicMock()
-    provider.get_provider_status.side_effect = RuntimeError(f"registry {MARKER}")
+    provider.registry.get_provider_health_summary.side_effect = RuntimeError(
+        f"registry {MARKER}"
+    )
 
     answer = await _call_admin(
         "GET", "/api/v1/admin/debug/llm-routing", llm_provider=provider

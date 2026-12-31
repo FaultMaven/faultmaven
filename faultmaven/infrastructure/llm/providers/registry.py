@@ -14,6 +14,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Collection, Dict, List, Mapping, Optional, Type, Union
 
@@ -797,16 +798,27 @@ class ProviderRegistry:
             - consecutive failures
             - average latency
             - sticky status
+            - last success and last failure: UTC times (ISO 8601), None if
+              there has been none. The states hold ``time.monotonic()``
+              readings, which the cooldown needs; they are converted here.
         """
         self._ensure_initialized()
+        monotonic_now = time.monotonic()
+        now = datetime.now(timezone.utc)
+
+        def utc_time(reading: float) -> Optional[str]:
+            if not reading:
+                return None
+            return (now - timedelta(seconds=monotonic_now - reading)).isoformat()
+
         return {
             name: {
                 "health": state.health.value,
                 "consecutive_failures": state.consecutive_failures,
                 "avg_latency_ms": round(state.avg_latency_ms, 1),
                 "sticky": name == self._sticky_provider,
-                "last_success": state.last_success_time,
-                "last_failure": state.last_failure_time,
+                "last_success": utc_time(state.last_success_time),
+                "last_failure": utc_time(state.last_failure_time),
             }
             for name, state in self._provider_states.items()
         }
