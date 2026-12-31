@@ -52,8 +52,8 @@ from faultmaven.utils.exception_name import exception_log_name
 logger = logging.getLogger(__name__)
 
 # Bound by the investigation engine for the duration of a single turn, so every
-# LLM call made while handling that turn (main generation, tool loop, KB Q&A,
-# classifier, synthesis, and any fallback attempts) accrues to one tracker.
+# LLM call made while handling that turn (main generation, tool loop,
+# case-evidence answers, classifier, and any fallback attempts) accrues to one tracker.
 active_token_tracker: ContextVar[TurnTokenTracker | None] = ContextVar(
     "active_token_tracker", default=None
 )

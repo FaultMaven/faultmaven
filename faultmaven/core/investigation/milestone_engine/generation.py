@@ -1876,8 +1876,8 @@ class StructuredOutputGenerator:
         submit a turn, so on a turn the two coincide.
 
         ``redaction_ctx`` is the turn's case redaction context (#1956). A tool
-        that calls a model itself (``kb_qa``, ``case_evidence_search``,
-        ``deep_analysis``) sends through it, so the values it redacts enter the
+        that calls a model itself (``case_evidence_search``, ``deep_analysis``)
+        sends through it, so the values it redacts enter the
         case registry and the placeholders in its answer can be reversed in the
         reply the user reads.
 

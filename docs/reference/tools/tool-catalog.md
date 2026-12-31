@@ -68,7 +68,7 @@ WEB_SEARCH_API_ENDPOINT=https://www.googleapis.com/customsearch/v1
 
 **What it returns**: The sections themselves, with an id each, for the investigating model to judge. No second model writes an answer.
 
-**Cost**: A vector search, no LLM call
+**Cost**: A hybrid search (embedding, keywords, rerank), no LLM call
 
 **See**: [Knowledge Base Architecture](../../architecture/knowledge-and-ai/knowledge-base-architecture.md)
 

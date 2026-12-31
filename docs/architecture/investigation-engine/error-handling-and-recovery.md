@@ -588,7 +588,7 @@ Outside the engine, consumers use
 `infrastructure/llm/truncation.generate_with_truncation_retry` — call, and if
 the provider says it ran out, double the cap once and retry. What to do when
 the retry is *also* cut is per consumer, and the split is deliberate: read
-paths (KB/evidence QA synthesis, tier-2 deep analysis) return the partial with
+paths (case-evidence answers, tier-2 deep analysis) return the partial with
 an explicit truncation notice **prefixed** — head-first because the relays
 downstream trim to a character cap by keeping the head, so a tail notice is
 dropped exactly when the answer is longest (the same reason engine system

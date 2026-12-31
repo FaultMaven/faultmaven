@@ -27,15 +27,13 @@ graph TB
     Interface --> SearchFile[Search File Tool]
     Interface --> DeepAnalysis[Deep Analysis Tool]
     Interface --> Web[Web Search Tool]
-    Interface --> GlobalKB[Global KB QA]
-    Interface --> UserKB[User KB QA]
+    Interface --> KB[Knowledge Base: kb_qa]
     Interface --> Custom[Custom Tools]
     Interface --> MCP[MCP Server Tools]
 
     Web --> Tavily[Tavily API]
     Web --> GoogleCSE[Google CSE API]
-    GlobalKB --> ChromaDB[(ChromaDB)]
-    UserKB --> ChromaDB
+    KB --> ChromaDB[(ChromaDB)]
 
     style Registry fill:#e3f2fd
     style Interface fill:#f3e5f5
@@ -55,10 +53,8 @@ graph TB
 ### 1. Knowledge & Search Tools
 Tools for retrieving information from internal and external sources.
 
-- **[Knowledge Base Search](./implemented/knowledge-base-tool.md)** ✅ - Internal runbooks and documentation
+- **[Knowledge Base (`kb_qa`)](./tool-catalog.md#knowledge-base-tool-kb_qa)** ✅ - Matching runbook sections from every scope the user can read
 - **[Web Search](./implemented/web-search-tool.md)** ✅ - External technical documentation (Google CSE + Tavily providers)
-- **Global KB QA** ✅ - System-wide KB: documented solutions, best practices (DA Tool Loop)
-- **User KB QA** ✅ - User's personal runbooks and procedures (DA Tool Loop)
 
 ### 2. Data Analysis Tools
 Tools for processing and analyzing uploaded data.
@@ -214,7 +210,7 @@ TAVILY_API_KEY=tvly-xxx
 WEB_SEARCH_API_KEY=your_google_api_key
 WEB_SEARCH_ENGINE_ID=your_engine_id
 
-# Knowledge Base Tools (Global KB QA + User KB QA)
+# Knowledge Base Tool (kb_qa)
 CHROMADB_URL=http://chromadb.faultmaven.local:30080
 ```
 
@@ -236,10 +232,8 @@ CHROMADB_URL=http://chromadb.faultmaven.local:30080
 ### Tool Safety Classification
 
 **Safe Tools** (unrestricted):
-- Knowledge Base Search
+- Knowledge Base (`kb_qa`: read-only, limited to the scopes the user can read)
 - Web Search (trusted domains only)
-- Global KB QA (read-only vector search)
-- User KB QA (read-only, user-scoped)
 - Data Classifier
 
 **Requires Confirmation**:
