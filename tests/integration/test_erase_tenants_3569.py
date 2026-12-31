@@ -165,7 +165,7 @@ class _World:
         ids = dict(own)
         await self.add("organizations", ids)
         await self.add("cases", ids, case_id=case)
-        await self.add("case_archives", ids)
+        await self.add("case_archives", ids, case_id=case)
         document = {"item_id": item, "scope": scope, "organization_id": None}
         await self.add("knowledge_items", ids, **document)
         await self.add("uploaded_files", ids, upload_source="conversion_source")
