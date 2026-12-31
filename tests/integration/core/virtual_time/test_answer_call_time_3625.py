@@ -78,8 +78,10 @@ def gathers_then_answers(answer_after, *, gather_after=0.0, disables=True):
     return stub
 
 
-async def turn(monkeypatch, stub, *, base=BASE, overrides=None, agent_timeout=120.0):
-    router = build_router(monkeypatch, [stub], request_timeout=base)
+async def turn(
+    monkeypatch, *chain, base=BASE, overrides=None, agent_timeout=120.0, router=None
+):
+    router = router or build_router(monkeypatch, list(chain), request_timeout=base)
     monkeypatch.setattr(
         router.settings.llm, "provider_timeout_overrides", overrides or {}
     )
@@ -163,3 +165,46 @@ class TestTheAnswerIsGivenItsTime:
         outcome = await turn(monkeypatch, stub)
 
         assert outcome.elapsed == pytest.approx(2 * BASE)
+
+    @pytest.mark.parametrize(
+        "agent_timeout, gather, primary_cut", [(120.0, 0.0, 50.0), (90.0, 20.0, 35.5)]
+    )
+    async def test_a_hung_primary_leaves_the_fallback_its_time(
+        self, monkeypatch, agent_timeout, gather, primary_cut
+    ):
+        """On a fallback chain the primary's longer time never comes out of the
+        fallback's own 30 s, so one that needs 25 s answers in a short turn too.
+        Mutant: ``spendable - kept`` read as ``spendable``."""
+        primary = gathers_then_answers(HANG, gather_after=gather)
+        fallback = adapter("fireworks")
+
+        async def _generate(**kwargs):
+            fallback.sends.append(("single", virtual_now()))
+            await asyncio.sleep(25.0)
+            return _reply(json.dumps({"agent_response": "Allow the frontend."}))
+
+        fallback._generate = _generate
+        router = build_router(monkeypatch, [primary, fallback], request_timeout=BASE)
+        monkeypatch.setattr(
+            type(router.registry),
+            "_get_routing_order",
+            lambda self: list(self._fallback_chain),
+        )
+
+        outcome = await turn(monkeypatch, router=router, agent_timeout=agent_timeout)
+
+        assert outcome.code == "answered"
+        (asked,) = sends(primary, "single")
+        assert sends(fallback) == [pytest.approx(asked + primary_cut)]
+
+    async def test_a_hang_past_the_providers_own_timeout_is_recorded(self, monkeypatch):
+        """Cut by the turn at under ``ANSWER_SECONDS`` but past the provider's
+        own 30 s: its failure, on its health. Mutant: the turn's cut judged
+        against the longer time."""
+        stub = gathers_then_answers(HANG)
+        router = build_router(monkeypatch, [stub], request_timeout=BASE)
+
+        await turn(monkeypatch, router=router, agent_timeout=45.0)
+
+        assert sends(stub, "single") == [0.0]
+        assert router.registry._provider_states["openai"].consecutive_failures == 1

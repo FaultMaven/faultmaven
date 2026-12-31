@@ -406,7 +406,8 @@ which counts the deadlines the gathering send spent. Its `T` is `ANSWER_SECONDS`
 where the provider's is shorter (`allow_call_time`), in the routed attempt and in
 the client: this call reasons, and about a quarter of the measured ones ran past
 the 30 s default. A provider's own `LLM_PROVIDER_TIMEOUT_OVERRIDES` entry is kept
-as it is. At the defaults a hung provider's answer costs `2·50 + 2 = 102 s`, so
+as it is, and on a fallback chain the time past `T` is never taken from the next
+provider's own. At the defaults a hung provider's answer costs `2·50 + 2 = 102 s`, so
 its retry fits the 120 s turn only when gathering took about 13 s or less.
 `GET /admin/config/status` prices its ladders at the provider's own `T`, not at
 this call's. When the ladder gives up,

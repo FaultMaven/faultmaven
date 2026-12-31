@@ -954,7 +954,7 @@ class ProviderRegistry:
         best_low_confidence_response = None
         best_low_confidence_score = -1.0
 
-        for provider_name in routing_order:
+        for position, provider_name in enumerate(routing_order):
             provider = self._providers.get(provider_name)
             if not provider:
                 continue
@@ -964,12 +964,14 @@ class ProviderRegistry:
                 continue
 
             # This attempt's deadline (#2983): the provider's own ``T``, from the
-            # settings its client was built with (or the longer time the step
-            # asks for, #3625), clamped to what the turn can still spend. A
-            # spent turn stops the walk here, charging nothing to the providers
-            # it never tried; with none tried, nothing failed, so the refusal
-            # is raised here rather than reported as the chain's failure.
-            own_timeout = attempt_seconds(provider_name, self.settings)
+            # settings its client was built with, clamped to what the turn can
+            # still spend. A step may ask for longer (#3625); the time past
+            # ``T`` never comes out of the next provider's own. A spent turn
+            # stops the walk here, charging nothing to the providers it never
+            # tried; with none tried, nothing failed, so the refusal is raised
+            # here rather than reported as the chain's failure.
+            own_timeout = provider_timeout(provider_name, self.settings)
+            allowed = attempt_seconds(provider_name, self.settings)
             spendable = spendable_turn_budget()
             if spendable is not None and spendable <= 0:
                 self.logger.warning(
@@ -979,9 +981,14 @@ class ProviderRegistry:
                 if last_error is None and best_low_confidence_response is None:
                     raise LLMTurnBudgetSpent()
                 break
-            attempt_timeout = (
-                own_timeout if spendable is None else min(own_timeout, spendable)
-            )
+            if spendable is None:
+                attempt_timeout = allowed
+            else:
+                following = routing_order[position + 1 : position + 2]
+                kept = sum(provider_timeout(n, self.settings) for n in following)
+                attempt_timeout = min(
+                    max(own_timeout, min(allowed, spendable - kept)), spendable
+                )
 
             try:
                 # Log only on provider change (not every request)
