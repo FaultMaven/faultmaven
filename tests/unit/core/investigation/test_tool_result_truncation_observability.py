@@ -33,9 +33,6 @@ from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngin
 from faultmaven.core.investigation.milestone_engine.generation import (
     StructuredOutputGenerator,
 )
-from faultmaven.core.investigation.milestone_engine.text_budget import (
-    kb_qa_relay_suffix,
-)
 from faultmaven.infrastructure.llm.providers.base import LLMResponse, ToolCall
 from faultmaven.infrastructure.security.case_redaction import CaseRedactionContext
 from faultmaven.models.interfaces import ToolResult
@@ -246,121 +243,6 @@ async def test_instrumentation_does_not_change_what_the_model_receives():
     )
 
 
-@pytest.mark.asyncio
-async def test_kb_qa_formatter_trim_is_counted_as_a_clip():
-    """kb_qa is clipped by the FORMATTER, not by the loop's cap — count it there.
-
-    #1086 gave kb_qa an earlier cut: ``_format_tool_result`` trims the answer so
-    the relay instructions survive, which means an oversized kb_qa answer
-    normally arrives at the loop already under the cap. Measured only at the
-    loop, kb_qa — the tool #1088 is actually about — would report a clip rate
-    near zero while still being clipped. That is worse than not measuring it:
-    the number looks honest and is wrong.
-
-    The size is recorded on the WRAPPED, PRE-trim string so it is comparable
-    with every other tool's, which is measured the same way.
-    """
-    answer = "A" * 20000
-    with (
-        patch.object(me, "tool_result_truncated_total") as truncated,
-        patch.object(me, "tool_result_chars") as sizes,
-    ):
-        wrapped = StructuredOutputGenerator._format_tool_result(
-            ToolResult(success=True, data=answer), tool_name="kb_qa"
-        )
-
-    truncated.labels.assert_called_once_with(tool="kb_qa")
-    truncated.labels.return_value.inc.assert_called_once()
-
-    sizes.labels.assert_called_once_with(tool="kb_qa")
-    observed = sizes.labels.return_value.observe.call_args[0][0]
-    suffix = kb_qa_relay_suffix(answer)
-    expected = len(me.KB_QA_RELAY_PREFIX) + len(answer) + len(suffix)
-    assert observed == expected, (
-        f"observed {observed}, expected the wrapped pre-trim size {expected}; "
-        f"a post-trim size would report every clipped kb_qa answer as exactly "
-        f"the cap and hide the overflow entirely"
-    )
-    # #1086's guarantee still holds: the relay instructions survive.
-    assert wrapped.endswith(suffix)
-
-
-@pytest.mark.asyncio
-async def test_a_formatter_trimmed_kb_qa_result_is_not_counted_twice():
-    """One relayed result, one observation — the clip rate must stay a rate.
-
-    A kb_qa answer trimmed by the formatter can still cross the cap at the loop,
-    because PII redaction runs in between and *expands* text. That is a second
-    cut on the same result: worth a log line, but not a second increment, and
-    not a second (smaller, post-trim) size observation.
-    """
-    engine = _engine_returning("A" * 20000, called_tool="kb_qa")
-
-    with (
-        patch.object(me, "tool_result_relayed_total") as relayed,
-        patch.object(me, "tool_result_truncated_total") as truncated,
-        patch.object(me, "tool_result_chars") as sizes,
-    ):
-        await engine.generator._tool_augmented_generate(
-            prompt=vetted("Search"),
-            schema_model=SampleResponse,
-            investigation_tools=[
-                {"type": "function", "function": {"name": "kb_qa", "parameters": {}}}
-            ],
-            tool_context=MagicMock(),
-            redaction_ctx=disabled_redaction(),
-        )
-
-    # Denominator counts the result exactly once...
-    relayed.labels.assert_called_once_with(tool="kb_qa")
-    relayed.labels.return_value.inc.assert_called_once()
-    # ...and so do the numerator and the distribution, at the formatter only.
-    assert truncated.labels.return_value.inc.call_count == 1
-    assert sizes.labels.return_value.observe.call_count == 1
-
-
-@pytest.mark.asyncio
-async def test_an_answer_quoting_the_trim_marker_is_still_measured():
-    """A kb_qa answer that merely *quotes* the marker must not read as trimmed.
-
-    The loop detects "the formatter already counted this one" from the marker
-    it appends. A substring search would also match an answer that happens to
-    contain that literal — a runbook about this very truncation, say — and the
-    result would silently lose its histogram sample, plus its truncation count
-    if redaction then pushed it past the cap.
-
-    The check is anchored to the tail instead: the formatter emits
-    ``marker + suffix`` at the very end, and both are static instruction text
-    the redactor does not rewrite, so a genuine trim always ends that way while
-    a quotation does not.
-    """
-    quoting_answer = (
-        "Runbooks sometimes end with " + me.KB_QA_ANSWER_TRUNCATED_MARKER + " inline."
-    )
-    engine = _engine_returning(quoting_answer, called_tool="kb_qa")
-
-    with (
-        patch.object(me, "tool_result_relayed_total") as relayed,
-        patch.object(me, "tool_result_truncated_total") as truncated,
-        patch.object(me, "tool_result_chars") as sizes,
-    ):
-        await engine.generator._tool_augmented_generate(
-            prompt=vetted("Search"),
-            schema_model=SampleResponse,
-            investigation_tools=[
-                {"type": "function", "function": {"name": "kb_qa", "parameters": {}}}
-            ],
-            tool_context=MagicMock(),
-            redaction_ctx=disabled_redaction(),
-        )
-
-    relayed.labels.assert_called_once_with(tool="kb_qa")
-    # The answer is well under the cap, so it is measured here and never cut.
-    sizes.labels.assert_called_once_with(tool="kb_qa")
-    sizes.labels.return_value.observe.assert_called_once()
-    truncated.labels.assert_not_called()
-
-
 KB_QA_TOOL = [{"type": "function", "function": {"name": "kb_qa", "parameters": {}}}]
 
 
@@ -368,11 +250,8 @@ class _ExpandingRedaction(CaseRedactionContext):
     """A case redaction context (the minting helpers take no other, #1998)
     standing in for PII redaction, which EXPANDS text.
 
-    Every entity becomes a ``<TYPE_digest>`` placeholder — an IPv4 grows from 8
-    characters to 29 — so a kb_qa answer the formatter sized exactly to the
-    budget re-crosses the cap here and is cut a SECOND time. That is the only
-    way the loop's cut site ever sees a kb_qa result, so it is the only way to
-    test what the loop logs about one.
+    Every entity becomes a ``<TYPE_digest>`` placeholder: an IPv4 grows from 8
+    characters to 29, so a result under the cap can be over it when it is cut.
     """
 
     def __init__(self, needle: str, replacement: str):
@@ -394,98 +273,21 @@ async def _run_kb_qa(engine, *, redaction_ctx):
     )
 
 
-def _oversized_kb_answer() -> str:
-    """A KB answer past the relay budget, with an entity for redaction to grow."""
-    para = "Background: 10.0.0.1 cache retention detail for the checkout API.\n\n"
-    return "## Diagnose\n\n" + para * 200 + "\n\n## Remediation\n\n1. Bound the cache."
-
-
 @pytest.mark.asyncio
-async def test_the_loop_logs_the_count_its_cut_returned_not_the_overflow(caplog):
-    """The loop-site count must come from the cut, not from the cap arithmetic.
-
-    ``original_chars - TOOL_RESULT_MAX_CHARS`` is the OVERFLOW. On every
-    non-kb_qa tool that also happens to be what the cut destroys, so the only
-    existing loop-site test — which uses ``search_file`` — cannot tell the two
-    formulas apart. On kb_qa they diverge, because the elide additionally
-    spends two markers and its paragraph realignment. Reverting this field to
-    the overflow is a silent re-open of #1088's second blocking finding.
-    """
-    answer = _oversized_kb_answer()
-    engine = _engine_returning(answer, called_tool="kb_qa")
-    redaction = _ExpandingRedaction("10.0.0.1", "<IP_ADDRESS_0123456789abcdef>")
+async def test_a_result_redaction_grew_past_the_cap_is_one_measured_cut(caplog):
+    """Measured after redaction, which is the text the cut sees."""
+    raw = "10.0.0.1 "
+    grown = "<IP_ADDRESS_0123456789abcdef> "
+    count = 400
+    assert len(raw) * count < StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS
+    engine = _engine_returning(raw * count, called_tool="kb_qa")
 
     with caplog.at_level("WARNING", logger=me.__name__):
-        await _run_kb_qa(engine, redaction_ctx=redaction)
+        await _run_kb_qa(
+            engine, redaction_ctx=_ExpandingRedaction(raw.strip(), grown.strip())
+        )
 
-    loop_cuts = [
-        r
-        for r in caplog.records
-        if r.getMessage() == "tool_result_truncated"
-        and getattr(r, "at", None) == "tool_loop"
-    ]
-    assert len(loop_cuts) == 1, (
-        "the redaction-expanded kb_qa result was not cut at the loop site; "
-        "this test cannot observe what it claims to"
-    )
-    record = loop_cuts[0]
-
-    # Ground truth: what the cut helper actually destroys on this same input.
-    formatted = StructuredOutputGenerator._format_tool_result(
-        ToolResult(success=True, data=answer), tool_name="kb_qa"
-    )
-    grown = formatted.replace("10.0.0.1", "<IP_ADDRESS_0123456789abcdef>")
-    _, destroyed = StructuredOutputGenerator._truncate_tool_result(grown, "kb_qa")
-
-    assert record.dropped_chars == destroyed
-    assert record.dropped_chars != record.original_chars - record.cap_chars, (
-        "the loop reported the overflow rather than what the cut destroyed — "
-        "the two diverge on kb_qa by the markers and the realignment"
-    )
-
-
-@pytest.mark.asyncio
-async def test_a_second_cut_is_flagged_so_the_clip_count_can_deduplicate(caplog):
-    """One physical clip, two records — the flag is what tells them apart.
-
-    A kb_qa answer trimmed at the formatter and regrown past the cap by
-    redaction logs at both sites. The documented clip-rate query filters on
-    ``after_formatter_trim``, so forcing it False double-counts exactly the
-    tool the ceiling question is about. The Prometheus counters are protected
-    by the marker anchor; this field is the log's only protection.
-    """
-    engine = _engine_returning(_oversized_kb_answer(), called_tool="kb_qa")
-    redaction = _ExpandingRedaction("10.0.0.1", "<IP_ADDRESS_0123456789abcdef>")
-
-    with caplog.at_level("WARNING", logger=me.__name__):
-        await _run_kb_qa(engine, redaction_ctx=redaction)
-
-    cuts = [r for r in caplog.records if r.getMessage() == "tool_result_truncated"]
-    assert len(cuts) == 2, (
-        f"expected a formatter record and a loop record for one twice-cut "
-        f"answer, got {len(cuts)}"
-    )
-    by_site = {getattr(r, "at", None): r for r in cuts}
-    assert set(by_site) == {"formatter", "tool_loop"}
-    assert by_site["tool_loop"].after_formatter_trim is True, (
-        "the second cut is not flagged, so the documented clip-rate query "
-        "counts one physical clip twice"
-    )
-
-
-@pytest.mark.asyncio
-async def test_a_first_and_only_cut_is_not_flagged_as_a_second_one(caplog):
-    """The other half: a flag that is always True dedups away real clips."""
-    engine = _engine_returning(
-        "x" * (StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS + 500)
-    )
-
-    with caplog.at_level("WARNING", logger=me.__name__):
-        await _run(engine)
-
-    cuts = [r for r in caplog.records if r.getMessage() == "tool_result_truncated"]
-    assert len(cuts) == 1
-    assert cuts[0].after_formatter_trim is False, (
-        "a first-and-only cut was flagged as a second one; the clip-rate "
-        "query would filter out a real clip"
-    )
+    [record] = [r for r in caplog.records if r.getMessage() == "tool_result_truncated"]
+    assert record.tool == "kb_qa"
+    assert record.original_chars == len(grown) * count
+    assert record.dropped_chars == record.original_chars - record.cap_chars

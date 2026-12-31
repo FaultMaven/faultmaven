@@ -67,7 +67,10 @@ from faultmaven.models.api import KnowledgeBaseDocument, SourceMetadata
 from faultmaven.modules.agent.tools.base import ToolContext
 from faultmaven.modules.agent.tools.document_qa_tool import DocumentQATool
 from faultmaven.modules.agent.tools.find_entity_tool import FindEntityTool
-from faultmaven.modules.agent.tools.kb_configs.unified_kb_config import UnifiedKBConfig
+from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
+    CaseEvidenceConfig,
+)
+from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
 from faultmaven.modules.agent.tools.search_file_tool import SearchFileTool
 from faultmaven.modules.auth.api.session import search_sessions
 from faultmaven.modules.auth.contracts import DevUser, UserDTO
@@ -85,6 +88,7 @@ from faultmaven.modules.knowledge.domain.services.knowledge_service import (
 from faultmaven.modules.preprocessing.extractors import StructuredConfigExtractor
 from faultmaven.modules.preprocessing.preprocessing_service import PreprocessingService
 from tests.case_builders import investigating_case, make_case
+from tests.kb_store import kb_store
 from tests.model_content import disabled_redaction, vetted
 from tests.unit.infrastructure.llm.providers.test_local_tool_calls import _mock_session
 from tests.unit.modules.agent.conftest import (
@@ -205,23 +209,30 @@ def _user() -> DevUser:
     )
 
 
-# ── document_qa_tool.py ───────────────────────────────────────────────────
+# ── document_qa_tool.py, kb_tool_adapter.py ───────────────────────────────
 
 
-async def test_kb_question_is_named_by_scope_and_length(lines):
-    weak = UnifiedKBConfig().relevance_threshold - 0.1
-    chunk = {"content": "x", "score": weak, "metadata": {"parent_document_id": "rb"}}
-    store = MagicMock()
-    store.hybrid_search = AsyncMock(return_value=[chunk])
-    store.search = AsyncMock(return_value=[chunk])
-    await DocumentQATool(store, MagicMock(), UnifiedKBConfig()).answer_with_citations(
-        CONTENT,
-        "scope-7",
-        filters={"scope": "global"},
-        redaction_ctx=disabled_redaction(),
-        admit=admit_every_parent,
+async def test_an_evidence_question_is_named_by_scope_and_length(lines):
+    store = MagicMock(search=AsyncMock(return_value=[]))
+    await DocumentQATool(store, MagicMock(), CaseEvidenceConfig())._arun(
+        CONTENT, "scope-7", redaction_ctx=disabled_redaction()
     )
     _named(lines(), "Query:", f"question_len={len(CONTENT)}", "scope_id: scope-7")
+
+
+async def test_a_kb_question_is_named_by_length(lines):
+    context = ToolContext(
+        session_id="c",
+        case_id="c",
+        enterprise_id="e",
+        user_id="u",
+        kb_scope_filter={"scope": "global"},
+        redaction_ctx=disabled_redaction(),
+    )
+    await KBToolAdapter(kb_store(), admit=admit_every_parent).execute_with_context(
+        {"question": CONTENT}, context
+    )
+    _named(lines(), "kb_qa search:", f"question_len={len(CONTENT)}", "found=0")
 
 
 # ── knowledge_service.py ──────────────────────────────────────────────────

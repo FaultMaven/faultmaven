@@ -19,7 +19,7 @@ The investigation engine consumes two fundamentally different types of data via 
 - **Case evidence** (logs, configs, metrics) — raw diagnostic data submitted during investigation. Used to **diagnose** what is happening.
 - **Knowledge base** (runbooks, procedures, best practices) — curated remediation knowledge built before investigation. Used to **remediate** the problem.
 
-Both reach the LLM through vector search and chunk synthesis, but they are as different as court evidence is from the law. The judge needs both to arrive at a judgment, but they are governed by entirely different rules.
+Both reach the LLM through vector search, but they are as different as court evidence is from the law. The judge needs both to arrive at a judgment, but they are governed by entirely different rules.
 
 **This document covers the knowledge base only.** For case evidence storage and preprocessing, see:
 
@@ -184,7 +184,7 @@ Pre-deployed runbooks bypass the `conversion_drafts` table entirely. See [`kb-pa
 A critical temporal separation governs the architecture:
 
 - **Ingestion is offline/background.** Documents are processed and stored in ChromaDB *before* the user asks questions — when an admin runs the ingestion pipeline, a team member uploads shared procedures, or a user uploads personal runbooks via the Dashboard.
-- **Retrieval is live/real-time.** Q&A tools query pre-populated collections during active troubleshooting. They perform pure retrieval and chunk synthesis — no ingestion, no preprocessing, no reasoning.
+- **Retrieval is live/real-time.** Q&A tools query pre-populated collections during active troubleshooting. They perform pure retrieval (case evidence adds an answer written from the chunks) — no ingestion, no preprocessing, no reasoning.
 
 ```text
 Background (before investigation):
@@ -193,10 +193,10 @@ Background (before investigation):
 └── Personal: User uploads personal runbook via Dashboard → chunks in faultmaven_kb (scope=personal)
 
 Live (during investigation):
-└── Agent calls KB tool → semantic search on appropriate collection → chunk synthesis → answer
+└── Agent calls KB tool → semantic search on appropriate collection → runbook sections, or an answer from the case's evidence
     ├── No ingestion happening
     ├── No preprocessing happening
-    └── Pure retrieval + synthesis
+    └── Pure retrieval
 ```
 
 ### Ingestion Details
@@ -251,7 +251,7 @@ For the canonical implementation status of the retrieval pipeline (hybrid search
 
 | Feature | Status | Notes |
 | ------- | ------ | ----- |
-| Federated search across tiers | Implemented | Single `kb_qa` tool (wrapping `AnswerFromKB`) searches all scopes (global + personal + team) via `$or` filter |
+| Federated search across tiers | Implemented | Single `kb_qa` tool (`KBToolAdapter`) searches all scopes (global + personal + team) via `$or` filter |
 | Single-collection storage | Implemented | One `faultmaven_kb` collection with metadata-based scope filtering |
 | Filter-presence check | Implemented | `_require_kb_filter_present()` raises `ValueError` when a KB `where` clause names no scope key. Presence, not tenancy — the vector-layer tenant control is the `enterprise_id` stamp (#1168) |
 | Tenant stamp on every KB chunk | Implemented (#1168 write, #1775 read) | Every KB chunk carries its row's `enterprise_id`; `add_documents` refuses a KB chunk without one. Backfill of older chunks: #1777. Every KB read conjuncts it onto each arm of its scope (`build_kb_scope_filter`) |
@@ -260,10 +260,10 @@ For the canonical implementation status of the retrieval pipeline (hybrid search
 
 | Tool (registered name) | Class | File | Collection | Purpose |
 | ---------------------- | ----- | ---- | ---------- | ------- |
-| `kb_qa` | `AnswerFromKB` | `kb_qa.py` | `faultmaven_kb` | Unified KB Q&A (global + personal + team via `$or` filter) |
+| `kb_qa` | `KBToolAdapter` | `kb_tool_adapter.py` | `faultmaven_kb` | Runbook sections (global + personal + team via `$or` filter) |
 | `answer_from_case_evidence` | `AnswerFromCaseEvidence` | `case_evidence_qa.py` | `case_{case_id}` | Case-scoped forensic Q&A on vectorized evidence |
 
-The old per-scope KB tools (`global_kb_qa`, `user_kb_qa`) and the alternate `answer_from_knowledge_base` name have been replaced with the single unified `kb_qa` tool (wrapping `AnswerFromKB`) — scope filtering is automatic based on user context resolved by `KBToolAdapter`.
+The old per-scope KB tools (`global_kb_qa`, `user_kb_qa`) and the alternate `answer_from_knowledge_base` name have been replaced with the single unified `kb_qa` tool — scope filtering is automatic, from the scope `KBToolAdapter` reads off the tool context.
 
 ### Two channels: the push and the pull
 
@@ -272,7 +272,7 @@ controls.
 
 | Channel | Mechanism | Who decides | Governed by |
 | ------- | --------- | ----------- | ----------- |
-| **Pull** | The `kb_qa` tool (`kb_qa.py`) | The model elects it, per turn | Always available |
+| **Pull** | The `kb_qa` tool (`kb_tool_adapter.py`) | The model elects it, per turn | Always available |
 | **Push** | `KbPrefetcher.prefetch_kb_context` (`milestone_engine/kb_prefetch.py`) — a deterministic hybrid search fired at case transitions, whose top hits are written to `case.kb_context` and rendered into every subsequent prompt as `<knowledge_context>` | Nobody; it fires on the trigger | `KB_PREFETCH_ENABLED` (default `true`) |
 
 **`KB_PREFETCH_ENABLED=false` turns off the push only.** The tool stays registered and
@@ -331,17 +331,15 @@ turn did.
 **Searches run for the turn itself** (API contracts 14.24.0 and 14.25.0). Two more
 channels add to a turn's `sources`, each entry always `new_this_turn`: the lookup for a
 user's question about the knowledge base (`metadata.trigger` `question`,
-`orchestration-capabilities.md` §5.6), and the sections a `kb_qa` call answered from, as
-its synthesizer declares them (`vector-retrieval-architecture.md` §6, #3650)
-(`trigger` `kb_qa`, `core/investigation/kb_tool_citations.py`). `kb_qa` used to reach the
-user only as runbook titles inside its tool result, so a reply grounded in a runbook the
-model fetched cited nothing. Its sections are cited only when the reply the turn returns
-came from the tool loop that ran the search, and only for calls whose result the loop's
-last request still carried: an exchange elided to fit the loop's budget, and a reply from
-the minimal prompt after a context-length rejection, did not see them. A reply from the
-no-tools fallback cites none either: the tool results its prompt carries (#3253) leave
-out `kb_qa` answers. The answer after a gathering step (#3625) cites the ones its
-prompt held whole. At most five sections, two per runbook, the best-scored first. That minimal
+`orchestration-capabilities.md` §5.6), and the sections a `kb_qa` call found and the reply used
+(`trigger` `kb_qa`, `core/investigation/kb_tool_citations.py`). A search also returns
+sections about other problems, so the reply declares the ids it drew on
+(`kb_sections_used`), and an id counts only when the reply had that section in front of
+it: shown whole, in a call whose result the request that produced the reply still
+carried. An exchange elided to fit the loop's budget, and a reply from the minimal prompt
+after a context-length rejection, did not see them. Nor did a reply from the no-tools
+fallback: the tool results its prompt carries (#3253) leave out `kb_qa`'s. The answer
+after a gathering step (#3625) can cite the ones its prompt held whole. That minimal
 prompt carries no pushed runbook either, so after it only the question lookup's entries
 are cited. A section two channels carry is cited once: the lookup's over `kb_qa`'s, and
 either over the push's. A search that takes a pushed section over marks it
@@ -352,13 +350,13 @@ that row and does not show it as new.
 
 Three principles govern KB retrieval. The retrieval-pipeline mechanics are canonical in [vector-retrieval-architecture.md](./vector-retrieval-architecture.md); KB-arch describes the storage-layer surface only.
 
-1. **Federated Search** — One knowledge tool, not three. The backend resolves user scope (global + personal + team) and merges results via the `$or` filter built by `AnswerFromKB`. See [Federated Search: Implementation](#federated-search-implementation) below for the scope-filter construction.
+1. **Federated Search** — One knowledge tool, not three. The backend resolves user scope (global + personal + team) and merges results via one `$or` filter. See [Federated Search: Implementation](#federated-search-implementation) below for the scope-filter construction.
 2. **Hybrid Search** — Two-stage retrieval (vector + keyword recall → four-signal reranker). See [vector-retrieval-architecture.md §3](./vector-retrieval-architecture.md#3-two-stage-retrieval-and-reranking-pipeline) for signal weights, dynamic reweighting, and the optional `filter_mode="hard"` pre-filter.
-3. **Staleness-Aware Synthesis** — Per-chunk age/status warnings injected into LLM context; freshness signal in the reranker. See [vector-retrieval-architecture.md §4](./vector-retrieval-architecture.md#staleness-aware-synthesis) for the formatter.
+3. **Staleness shown** — Each section's label carries its age and status; freshness signal in the reranker. See [vector-retrieval-architecture.md §4](./vector-retrieval-architecture.md#staleness-on-the-section-label).
 
 ### Federated Search: Implementation
 
-KB-arch owns the scope-filter construction. The full tool path (adapter → filter → query → synthesis → return) is canonical in [vector-retrieval-architecture.md §4](./vector-retrieval-architecture.md#4-knowledge-base-retrieval) under Tool Path.
+KB-arch owns the scope-filter construction. The full tool path (adapter → filter → query → sections) is canonical in [vector-retrieval-architecture.md §4](./vector-retrieval-architecture.md#4-knowledge-base-retrieval) under Tool Path.
 
 `kb_qa` searches under the scope filter `KBToolAdapter` reads off `ToolContext.kb_scope_filter`: the case driver's, built by `case_retrieval_scope` from `build_kb_scope_filter` (#1919):
 
@@ -383,11 +381,10 @@ This filter is passed to the unified `faultmaven_kb` collection in the metadata-
 
 ### Strategy Pattern with KBConfig
 
-The `DocumentQATool` base class is KB-neutral — it queries via an injected `KBConfig` strategy. Two concrete configs exist:
+The `DocumentQATool` base class writes an answer from a store's chunks and takes what is particular to the store from an injected `KBConfig`. One concrete config exists; `kb_qa` uses neither (it returns runbook sections):
 
 | Config Class | File | Collection | Scope handling | Synthesis prompt |
 |--------------|------|------------|----------------|------------------|
-| `UnifiedKBConfig` | `kb_configs/unified_kb_config.py` | `faultmaven_kb` | `$or` filter over `scope=global`, `owner_id=…`, `parent_document_id ∈ shared_ids` | Staleness-aware, prefers verified content |
 | `CaseEvidenceConfig` | `kb_configs/case_evidence_config.py` | `case_{case_id}` | Per-case isolation | Forensic — preserves chronological order, cites filename/line numbers |
 
 **KBConfig interface** (abstract base in `modules/agent/tools/kb_config.py`):
@@ -395,15 +392,13 @@ The `DocumentQATool` base class is KB-neutral — it queries via an injected `KB
 | Method / Property | Purpose |
 |-------------------|---------|
 | `get_collection_name(scope_id)` | Returns ChromaDB collection name |
-| `format_chunk_metadata(metadata, score)` | Formats chunk context — including staleness warnings |
+| `format_chunk_metadata(metadata, score)` | Formats chunk context |
 | `extract_source_name(metadata)` | Extracts source attribution with scope provenance |
 | `get_citation_format()` | Citation style guidance for synthesis LLM |
 | `format_response(answer, sources, chunk_count, confidence)` | Formats final response for agent |
 | `requires_scope_id` (property) | Whether this tier needs a scope parameter |
 | `cache_ttl` (property) | Cache duration in seconds |
 | `system_prompt` (property) | Synthesis LLM system prompt |
-
-The earlier per-tier `GlobalKBConfig` / `TeamKBConfig` / `UserKBConfig` design (one config per ChromaDB collection) was replaced by the unified config — see [Storage Architecture](#single-collection-with-metadata-filtering-current) for the rationale.
 
 ### Hybrid Search and Reranking
 
@@ -413,10 +408,6 @@ The full hybrid pipeline (parallel vector + keyword recall, four-signal reranker
 - No live caller supplies filter values today. The source the retrieval design names is the copilot's page context (copilot → API → `ToolContext` → `KBToolAdapter`), which is not built. A case-derived soft boost, reading `ProblemVerification.affected_services`, was removed with that field in #1880: the field recorded the user's own service ("checkout"), while a runbook's `service` is the technology ("postgresql"), so the two never matched. Nothing wrote the field anyway.
 - With no filter context, the search runs unfiltered and the metadata signal scores lifecycle status alone.
 
-### Staleness-Aware Synthesis
-
-`UnifiedKBConfig.format_chunk_metadata()` inspects `last_updated` and `status` per chunk and injects warnings directly into the context the synthesis LLM sees, so the warning propagates to the user without agent-side conditional handling. Chunks with `status: deprecated` are penalised by the reranker (-0.30); deprecated runbooks should also be purged from ChromaDB per lifecycle rules. See [vector-retrieval-architecture.md §4](./vector-retrieval-architecture.md#staleness-aware-synthesis) for the formatter behaviour.
-
 ### Scope Tiebreaking
 
 When merged chunks have equal weighted scores, scope priority breaks the tie: **Personal > Team > Global**. Rationale: a personal runbook ("our payment service fails when Redis is down due to misconfigured retry") is more specific to the user's environment than a generic global runbook, even at similar relevance scores. Implemented in `_rerank()` via `SCOPE_PRIORITY = {"personal": 0, "team": 1, "global": 2}`.
@@ -425,11 +416,10 @@ When merged chunks have equal weighted scores, scope priority breaks the tie: **
 
 Adding a new KB tier requires:
 
-1. Create `NewTierConfig(KBConfig)` — implement the interface methods
-2. Register the config in the federated search layer with its scope resolution
-3. Wire collection access in the DI container
+1. Add its arm to the scope filter (`build_kb_scope_filter`)
+2. Stamp its chunks with the scope at ingestion
 
-`DocumentQATool` core remains unchanged. The federated search layer discovers authorized tiers from user context.
+`kb_qa` remains unchanged: it searches whatever the case's scope filter admits.
 
 ---
 
@@ -468,7 +458,7 @@ The **conversion-drafts path** (case-generated / document-converted content, not
 | Startup bootstrap (pre-deployed runbooks) | [`bootstrap/kb_init.py`](../../../faultmaven/bootstrap/kb_init.py) |
 | Conversion + verify (case-generated drafts) | [`modules/knowledge/domain/services/conversion_service/`](../../../faultmaven/modules/knowledge/domain/services/conversion_service/) — `verify_draft()` |
 | Reset / hot-rebuild | `fm-reset-kb` ([`faultmaven/cli/reset_kb.py`](../../../faultmaven/cli/reset_kb.py)) |
-| KBConfig (all tiers) | `modules/agent/tools/kb_configs/unified_kb_config.py` |
+| `kb_qa` (all tiers) | `modules/agent/tools/kb_tool_adapter.py`, `modules/agent/tools/kb_sections.py` |
 
 ---
 
@@ -577,7 +567,7 @@ Personal KB shares the same unified infrastructure as Global and Team — scope 
 |-----------|----------|
 | Vector store (all tiers) | `infrastructure/knowledge/knowledge_vector_store.py` |
 | Document inventory (SQLite) | `modules/knowledge/infrastructure/persistence/knowledge_item_repository.py` (`DatabaseKnowledgeItemRepository`) |
-| KBConfig (all tiers) | `modules/agent/tools/kb_configs/unified_kb_config.py` |
+| `kb_qa` (all tiers) | `modules/agent/tools/kb_tool_adapter.py`, `modules/agent/tools/kb_sections.py` |
 | Knowledge service | `modules/knowledge/domain/services/knowledge_service.py` |
 | Knowledge routes | `modules/knowledge/api/routes.py` |
 | Domain model | `modules/knowledge/domain/models/knowledge_item.py` |

@@ -383,7 +383,7 @@ Knowledge queries still get tool access (with `tool_choice="auto"`) so the LLM c
 | `search_file` | $0.00 | ~0.5-2s | No | Agent needs specific data from raw file |
 | `deep_analysis` | ~$0.01-0.05 | 3-15s | Yes | Agent needs interpreted analysis |
 | `web_search` | $0.00 | 1-2s | No | Error messages, external docs (Google CSE or Tavily) |
-| `kb_qa` | ~$0.01 | 0.5-2s | Yes (synthesis) | Unified KB: all scopes (global + personal + team) |
+| `kb_qa` | $0.00 | One vector search | No | Unified KB: all scopes (global + personal + team) |
 | `vectorize_file` | ~$0.05-0.50 | 10-60s | Embed only | Auto-triggered: proactively at the start of DA-mode turns for qualifying large files, reactively on DA failure signals. File must pass size gates. |
 | `case_evidence_search` | $0.00 | ~0.5s | No | After vectorization, semantic search |
 

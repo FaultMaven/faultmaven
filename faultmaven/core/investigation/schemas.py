@@ -1987,6 +1987,9 @@ class StateDrop(str, Enum):
     PARTIAL = "partial"
 
 
+_KB_SECTION_ID_RE = re.compile(r"\bkb[0-9]{1,3}\b")
+
+
 class BaseInteractionResponse(BaseModel):
     """Base class for all agent responses."""
 
@@ -1994,6 +1997,14 @@ class BaseInteractionResponse(BaseModel):
     suggested_follow_ups: Optional[List[SuggestedFollowUp]] = Field(
         default=None,
         description="2-4 contextual follow-up actions the user can take. Each should be specific to the current investigation state.",
+    )
+    kb_sections_used: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "The ids (kb1, kb2) of the runbook sections found on this turn that "
+            "agent_response draws on. Leave empty when it draws on none, or none "
+            "was found. An id goes here only, never in agent_response."
+        ),
     )
 
     # Set by ``MilestoneEngine`` when it wrote ``agent_response`` itself because
@@ -2014,6 +2025,21 @@ class BaseInteractionResponse(BaseModel):
     # (#2811). Written only by ``_validate_with_degradation``; read through
     # ``milestone_engine.response_synthesis.state_drop_of``.
     _state_drop: Optional[StateDrop] = PrivateAttr(default=None)
+
+    @field_validator("kb_sections_used", mode="before")
+    @classmethod
+    def keep_section_ids(cls, v: Any) -> Any:
+        """Only well-formed ids, so a bad one never fails the reply. The schema
+        states no pattern: a provider that refuses the keyword would fail every
+        turn. Which ids were in front of the reply is the engine's check."""
+        items = [v] if isinstance(v, str) else v if isinstance(v, list) else []
+        named = (
+            section_id
+            for item in items
+            if isinstance(item, str)
+            for section_id in _KB_SECTION_ID_RE.findall(item)
+        )
+        return list(dict.fromkeys(named)) or None
 
     @field_validator("suggested_follow_ups", mode="before")
     @classmethod

@@ -70,7 +70,6 @@ from faultmaven.infrastructure.persistence.team_repository import (
 from faultmaven.models.api import Source, SourceType
 from faultmaven.models.api_models import TurnResponse
 from faultmaven.models.interfaces_user import Team
-from faultmaven.modules.agent.tools.kb_qa import AnswerFromKB
 from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
 from faultmaven.modules.auth.domain.services.team_service import TeamService
 from faultmaven.modules.case.contracts import (
@@ -372,22 +371,6 @@ async def _push(kb_client, world: _World, case: Case) -> Set[str]:
     return {entry["parent_document_id"] for entry in case.kb_context or []}
 
 
-class _CapturingRouter:
-    def __init__(self) -> None:
-        self.prompts: List[str] = []
-
-    async def route(self, *, model, messages, max_tokens, temperature, **kwargs):
-        self.prompts.append(messages[-1]["content"])
-        return LLMResponse(
-            content="stub answer",
-            confidence=1.0,
-            provider="stub",
-            model="stub",
-            tokens_used=1,
-            response_time_ms=1,
-        )
-
-
 async def _pull(kb_client, world: _World, case: Case) -> Set[str]:
     """``kb_qa`` with the context the engine builds. The TEAMMATE is the turn's
     user: keyed on the case, their own personal and team runbooks stay out."""
@@ -396,9 +379,8 @@ async def _pull(kb_client, world: _World, case: Case) -> Set[str]:
     ).build_tool_context(
         case, user_id=TEAMMATE, redaction_ctx=disabled_redaction(), given_tools=NO_TOOLS
     )
-    router = _CapturingRouter()
     adapter = KBToolAdapter(
-        AnswerFromKB(vector_store=KnowledgeVectorStore(kb_client), llm_router=router),
+        KnowledgeVectorStore(kb_client),
         admit=world.knowledge.admitted_generations,
     )
     with patch.object(kvs_module, "embed_query_or_raise", new=_fixed_embedding):
@@ -406,7 +388,7 @@ async def _pull(kb_client, world: _World, case: Case) -> Set[str]:
             {"question": "How do we handle connection pool exhaustion?"}, context
         )
     assert result.success, result.error
-    return _markers("\n".join(router.prompts))
+    return _markers("\n".join(result.data.values()))
 
 
 async def _dedup(kb_client, world: _World, case: Case) -> Set[str]:

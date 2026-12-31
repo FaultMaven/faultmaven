@@ -131,8 +131,8 @@ class Source(BaseModel):
             "new rather than under every answer. Always true on a source whose "
             "`metadata.trigger` is `question` (the runbooks a lookup found for "
             "the user's own question about the knowledge base) or `kb_qa` (a "
-            "section the assistant's own knowledge-base search answered "
-            "from): those answer that turn. Null on any other source."
+            "section the assistant's own knowledge-base search found and its "
+            "reply drew on): those answer that turn. Null on any other source."
         ),
     )
 
@@ -617,8 +617,8 @@ class Message(BaseModel):
         description=(
             "On an assistant row: the knowledge-base sections the model was "
             "given on that turn — pre-fetched, found for the user's question "
-            "about the knowledge base, or cited from the assistant's own kb_qa "
-            "search (`metadata.trigger`) — exactly as the "
+            "about the knowledge base, or found by the assistant's own kb_qa "
+            "search and used in its reply (`metadata.trigger`) — exactly as the "
             "live `TurnResponse.sources` "
             "returned them, `new_this_turn` included, and gated the same way "
             "for the reader making this request: an excerpt of a runbook the "

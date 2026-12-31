@@ -3,7 +3,7 @@
 import logging
 from typing import Optional, Sequence
 
-from faultmaven.core.investigation.kb_tool_citations import add_kb_qa_entries
+from faultmaven.core.investigation.kb_tool_citations import settle_reply_sources
 from faultmaven.core.investigation.milestone_engine.generation import (
     TOOLLESS_INFERENCE_OUTPUT_FLOOR,
 )
@@ -257,6 +257,7 @@ async def _generate_turn_response(
     # (typed instead of clicked), or a bare decline the model answers (#2223).
     # Forcing tools crashes the tool loop when the LLM has nothing to search
     # for.
+    da_context = None
     if route_single_shot:
         # fm#1116: nothing to search on this turn — take the single-shot
         # structured path with reasoning declared, instead of a tool
@@ -311,9 +312,6 @@ async def _generate_turn_response(
             ),
             base_prompt_builder=_build_tool_loop_base,
         )
-        if kb_rendered is not None:
-            # What kb_qa answered from, if the reply came from the tool loop.
-            add_kb_qa_entries(kb_rendered, da_context.kb_citations.confirmed)
     else:
         response_obj = await generator.generate_structured_output(
             prompt,
@@ -325,6 +323,12 @@ async def _generate_turn_response(
             kb_rendered=kb_rendered,
             prompt_report=prompt_report,
         )
+
+    settle_reply_sources(
+        response_obj,
+        kb_rendered,
+        da_context.kb_citations if da_context is not None else None,
+    )
 
     # Debug: Log what type was actually returned
     logger.info(

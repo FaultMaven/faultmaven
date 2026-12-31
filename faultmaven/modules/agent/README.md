@@ -47,16 +47,15 @@ faultmaven/modules/agent/
 │   ├── reclassify_evidence_tool.py
 │   ├── vectorize_file_tool.py
 │   ├── case_evidence_qa.py     # Case-scoped evidence Q&A
-│   ├── kb_qa.py                # Unified KB Q&A (global + personal + team)
-│   ├── kb_tool_adapter.py      # AgentTool wrapper for kb_qa
-│   ├── document_qa_tool.py     # KB-neutral base class (strategy pattern)
+│   ├── kb_tool_adapter.py      # kb_qa, and the case_evidence_search adapter
+│   ├── kb_sections.py          # Runbook sections as the model reads them
+│   ├── document_qa_tool.py     # Answers written from a store (strategy pattern)
 │   ├── search_file_tool.py     # Tier 2 mechanical search (keyword/regex/extractor)
 │   ├── deep_analysis_tool.py   # Tier 3 deep LLM analysis
 │   ├── web_search.py           # Web search tool
 │   ├── kb_config.py            # Abstract KBConfig strategy interface
 │   └── kb_configs/             # Knowledge base configurations
-│       ├── case_evidence_config.py
-│       └── unified_kb_config.py
+│       └── case_evidence_config.py
 └── exceptions.py
 ```
 
@@ -109,9 +108,10 @@ and so given, only under their feature flags.
 
 **Knowledge tools**:
 
-- `AnswerFromKB` (via `KBToolAdapter`, tool name `kb_qa`) — unified KB Q&A,
+- `KBToolAdapter` (tool name `kb_qa`) — returns the runbook sections that match,
   searching every accessible scope (global + personal + team) in one query
-- `DocumentQATool` — KB-neutral base class (strategy pattern with `KBConfig`)
+- `DocumentQATool` — writes an answer from a store's documents (strategy
+  pattern with `KBConfig`); the base of `case_evidence_search`'s answerer
 
 **Web tools**:
 

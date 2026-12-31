@@ -4,15 +4,16 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from faultmaven.models.interfaces import ToolResult
 from faultmaven.modules.agent.tools.base import ToolContext
 from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
     CaseEvidenceConfig,
 )
 from faultmaven.modules.agent.tools.kb_tool_adapter import (
+    KB_QA_SECTIONS,
     CaseEvidenceQAAdapter,
     KBToolAdapter,
 )
+from tests.kb_store import kb_store
 from tests.model_content import disabled_redaction
 from tests.unit.modules.agent.tools.leaky_failure import (
     assert_reported_by_class,
@@ -42,19 +43,6 @@ def context():
 
 
 @pytest.fixture
-def mock_kb_tool():
-    tool = AsyncMock()
-    tool.answer = AsyncMock(
-        return_value=(
-            "**Answer**: Standard approach is to check heap dumps.\n\n"
-            "Sources: Memory Troubleshooting Guide",
-            [],
-        )
-    )
-    return tool
-
-
-@pytest.fixture
 def mock_case_evidence_tool():
     tool = AsyncMock()
     tool._arun = AsyncMock(
@@ -63,70 +51,118 @@ def mock_case_evidence_tool():
     return tool
 
 
+def _chunk(title: str, score: float = 0.7, text: str = "Scale the consumers."):
+    return {
+        "content": text,
+        "score": score,
+        "metadata": {"title": title, "parent_document_id": f"rb_{title}"},
+    }
+
+
+def _adapter(store) -> KBToolAdapter:
+    return KBToolAdapter(store, admit=admit_every_parent)
+
+
+@pytest.mark.asyncio
 class TestKBToolAdapter:
-    """Tests for unified KB tool adapter."""
+    """``kb_qa`` searches once, under the case's scope, and returns sections."""
 
-    @pytest.mark.asyncio
-    async def test_passes_question_to_wrapped_tool(self, mock_kb_tool, context):
-        adapter = KBToolAdapter(wrapped_tool=mock_kb_tool, admit=admit_every_parent)
+    async def test_searches_under_the_case_scope_and_returns_the_text(self, context):
+        store = kb_store(_chunk("Kafka"))
 
-        result = await adapter.execute_with_context(
-            {"question": "How to diagnose memory leaks?"}, context
+        result = await _adapter(store).execute_with_context(
+            {"question": "consumer lag?"}, context
         )
 
         assert result.success is True
-        mock_kb_tool.answer.assert_called_once_with(
-            question="How to diagnose memory leaks?",
-            scope_filter=CASE_SCOPE,
-            k=5,
-            redaction_ctx=context.redaction_ctx,
+        assert "Scale the consumers." in result.data["sections"]
+        store.hybrid_search.assert_awaited_once_with(
+            collection_name="faultmaven_kb",
+            query="consumer lag?",
+            k=KB_QA_SECTIONS,
+            where=CASE_SCOPE,
             admit=admit_every_parent,
         )
 
-    @pytest.mark.asyncio
-    async def test_the_scope_is_the_contexts_not_the_users(self, mock_kb_tool, context):
-        """The adapter forwards the case scope; the turn's user is not an input."""
-        adapter = KBToolAdapter(wrapped_tool=mock_kb_tool, admit=admit_every_parent)
-
-        await adapter.execute_with_context({"question": "test"}, context)
-
-        call_kwargs = mock_kb_tool.answer.call_args.kwargs
-        assert call_kwargs["scope_filter"] == CASE_SCOPE
-        assert "user_id" not in call_kwargs
-
-    @pytest.mark.asyncio
     async def test_a_context_without_a_scope_is_refused_without_searching(
-        self, mock_kb_tool, context
+        self, context
     ):
         """No resolved scope: refuse, rather than invent a narrower one."""
         context.kb_scope_filter = None
-        adapter = KBToolAdapter(wrapped_tool=mock_kb_tool, admit=admit_every_parent)
+        store = kb_store(_chunk("Kafka"))
 
-        result = await adapter.execute_with_context({"question": "test"}, context)
+        result = await _adapter(store).execute_with_context(
+            {"question": "test"}, context
+        )
 
         assert result.success is False
         assert "no retrieval scope" in result.error
         assert "draw no conclusion" in result.error
-        mock_kb_tool.answer.assert_not_called()
+        store.hybrid_search.assert_not_awaited()
 
-    @pytest.mark.asyncio
-    async def test_empty_question_returns_error(self, mock_kb_tool, context):
-        adapter = KBToolAdapter(wrapped_tool=mock_kb_tool, admit=admit_every_parent)
-
-        result = await adapter.execute_with_context({"question": ""}, context)
-
+    @pytest.mark.parametrize("params", [{}, {"question": ""}, {"question": None}])
+    async def test_no_question_is_an_error(self, params, context):
+        store = kb_store()
+        result = await _adapter(store).execute_with_context(params, context)
         assert result.success is False
         assert "No question" in result.error
+        store.hybrid_search.assert_not_awaited()
 
-    def test_adapter_name(self, mock_kb_tool):
-        adapter = KBToolAdapter(wrapped_tool=mock_kb_tool, admit=admit_every_parent)
-        assert adapter.name == "kb_qa"
+    async def test_a_listed_section_is_read_by_its_id_without_a_search(self, context):
+        store = kb_store(_chunk("Kafka"), _chunk("Redis", 0.45, "Raise maxmemory."))
+        adapter = _adapter(store)
+        first = await adapter.execute_with_context({"question": "lag?"}, context)
+        assert "Raise maxmemory." not in str(first.data)
 
-    def test_adapter_has_parameters_schema(self, mock_kb_tool):
-        adapter = KBToolAdapter(wrapped_tool=mock_kb_tool, admit=admit_every_parent)
-        schema = adapter.parameters_schema
-        assert "question" in schema["properties"]
-        assert "question" in schema["required"]
+        second = await adapter.execute_with_context({"section": "[kb2]"}, context)
+
+        assert second.success is True
+        assert second.data["sections"].endswith("Raise maxmemory.")
+        assert store.hybrid_search.await_count == 1
+
+    async def test_an_id_no_search_of_the_turn_found_is_an_error(self, context):
+        store = kb_store()
+        result = await _adapter(store).execute_with_context({"section": "kb7"}, context)
+        assert result.success is False
+        assert "No search of this turn" in result.error
+        store.hybrid_search.assert_not_awaited()
+
+    @pytest.mark.parametrize("section", [None, "", "none", "kb7"])
+    async def test_a_question_is_searched_whatever_fills_section(
+        self, context, section
+    ):
+        """Both parameters are optional, and a model fills the one it does not
+        use with null or a word."""
+        store = kb_store(_chunk("Kafka"))
+        adapter = _adapter(store)
+        params = {"question": "lag?", "section": section}
+        assert adapter.validate_params(params) is None
+        result = await adapter.execute_with_context(params, context)
+        assert result.success is True and "[kb1]" in result.data["sections"]
+
+    async def test_a_null_question_beside_an_id_reads_the_section(self, context):
+        adapter = _adapter(kb_store(_chunk("Kafka")))
+        await adapter.execute_with_context({"question": "lag?"}, context)
+        params = {"question": None, "section": "kb1"}
+        assert adapter.validate_params(params) is None
+        result = await adapter.execute_with_context(params, context)
+        assert result.success is True and "[kb1]" in result.data["sections"]
+
+    async def test_ids_are_the_turns_and_a_section_keeps_its_own(self, context):
+        kafka, redis = _chunk("Kafka"), _chunk("Redis")
+        store = kb_store()
+        store.hybrid_search.side_effect = [[kafka], [redis, kafka]]
+        adapter = _adapter(store)
+
+        await adapter.execute_with_context({"question": "lag?"}, context)
+        second = await adapter.execute_with_context({"question": "cache?"}, context)
+
+        labels = [
+            line
+            for line in second.data["sections"].splitlines()
+            if line.startswith("[")
+        ]
+        assert [line.split("]")[0] for line in labels] == ["[kb2", "[kb1"]
 
 
 class TestCaseEvidenceQAAdapter:
@@ -172,14 +208,13 @@ async def test_a_failed_search_names_its_class_and_keeps_its_guidance(
 ):
     """#2332: the class and the #943 guidance reach the model; the log names
     the class (#2889)."""
-    wrapped = AsyncMock()
-    wrapped._arun = AsyncMock(side_effect=leaky_error())
-    wrapped.answer = AsyncMock(side_effect=leaky_error())
-
-    admission = {"admit": admit_every_parent} if adapter_cls is KBToolAdapter else {}
-    result = await adapter_cls(wrapped_tool=wrapped, **admission).execute_with_context(
-        {"question": "test"}, context
-    )
+    if adapter_cls is KBToolAdapter:
+        adapter = _adapter(kb_store(error=leaky_error()))
+    else:
+        wrapped = AsyncMock()
+        wrapped._arun = AsyncMock(side_effect=leaky_error())
+        adapter = adapter_cls(wrapped_tool=wrapped)
+    result = await adapter.execute_with_context({"question": "test"}, context)
 
     assert result.success is False
     assert guidance in result.error

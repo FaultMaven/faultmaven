@@ -1,13 +1,8 @@
-"""
-KB-Neutral Document Q&A Tool
+"""Answers written from a store's documents by the synthesis model.
 
-Stateless document Q&A that works with ANY knowledge base via Strategy Pattern.
-Adding new KB type = create new KBConfig, zero changes to this class.
-
-Design: Design C (Stateless Sub-Agent + Proactive Phase Handlers)
-- Sub-agent is purely factual, KB-neutral
-- Investigation intelligence lives in main agent and phase handlers
-- Strategy pattern enables extension without modification
+``DocumentQATool`` is the base of the tool behind ``case_evidence_search``; what
+is particular to a store is in its ``KBConfig``. ``kb_qa`` does not use it: it
+returns runbook sections unwritten (``kb_sections.py``).
 """
 
 import logging
@@ -24,116 +19,21 @@ from faultmaven.infrastructure.llm.truncation import (
 )
 from faultmaven.infrastructure.persistence.case_vector_store import CaseVectorStore
 from faultmaven.infrastructure.security.model_content import case_redacted_messages
-from faultmaven.models.interfaces import AdmitParents, IKnowledgeVectorStore
 from faultmaven.modules.agent.tools.kb_config import KBConfig
-from faultmaven.modules.agent.tools.used_chunks import (
-    USED_CHUNKS_INSTRUCTION,
-    split_used_chunks,
-)
 
 logger = logging.getLogger(__name__)
 
-# The answer when nothing retrieved could be answered from: the best score is
-# under the relevance floor, or the synthesiser says no chunk answers the
-# question and writes no more.
-#
-# Says only what that supports: these particular results were too weak to
-# answer from. It does NOT claim "the KB does not cover this topic" — that is
-# a fact about coverage, and a cosine floor is not evidence of it. The old
-# wording asserted it, so a mis-scaled threshold did not merely withhold an
-# answer, it handed the model a false statement about its own knowledge base
-# and told it to stop asking (#1072, same rule as #943).
-NOTHING_CLOSE_ENOUGH = (
-    "The knowledge base was searched, and nothing it returned was a close "
-    "enough match to answer from confidently. This does not establish whether "
-    "the knowledge base covers the topic — consider rephrasing the query with "
-    "different terms, or answer from other available context (file summaries, "
-    "evidence, entity profile)."
-)
-
-# Output budget for one synthesis answer.
-#
-# Sized to the ceiling that actually binds, which is DOWNSTREAM of this call.
-# The engine truncates any tool result to ``MilestoneEngine.TOOL_RESULT_MAX_CHARS``
-# (8000) before it re-enters the model's context, and the kb_qa result carries
-# ~640 characters of relay wrapper on top of this answer plus its own "Sources:"
-# line. That leaves roughly 7.2K characters for the answer itself -- about 1850
-# tokens at the 3.9-4.1 characters/token measured on real KB answers. 2000
-# therefore already covers everything the pipeline can accept: raising it only
-# buys generation time for text the engine then discards.
-#
-# What made this budget LOOK too small was not its size. On models that reason
-# by default, hidden reasoning billed against this same budget: one observed
-# call spent ~1950 of 2000 tokens reasoning and returned a 215-character stub
-# while siblings on the same prompt returned 5-8KB. That competing claimant is
-# removed in the OpenAI provider, by capping effort on plain chat calls. The
-# budget itself is correct and stays put.
-#
-# Raise this only TOGETHER with TOOL_RESULT_MAX_CHARS -- on its own it is inert.
-# ``test_kb_synthesis_budget.py`` pins the two in agreement so a future change
-# to either one cannot silently drift out of step.
+# Output budget for one synthesis answer: about what the tool loop's cap on a
+# result (``TOOL_RESULT_MAX_CHARS``, 8,000 characters) lets through at the 3.9
+# to 4.1 characters a token measured on real answers. Raise the two together:
+# text past the cap is generated and then cut. ``test_synthesis_budget.py``
+# holds them in agreement.
 SYNTHESIS_MAX_TOKENS = 2000
 
-# Cap the one truncation retry may raise to (#1094).
-#
-# Expressed against the budget above so the two cannot drift apart. Note what
-# this retry is and is not for: it does NOT exist to produce a LONGER answer —
-# the relay ceiling reasoned about above still binds, and text beyond it is
-# generated and then discarded (``test_kb_synthesis_budget.py`` pins that
-# agreement, and the engine-side cut is itself observable since #1090). It
-# exists to recover a COMPLETE answer when something other than the answer
-# consumed the first budget. That is the failure actually observed here: hidden
-# reasoning tokens billed against the same 2000, leaving 54 tokens of visible
-# answer. Doubling once buys the answer its normal room back; it does not
-# license routinely writing twice the relay allowance.
+# What the one truncation retry may raise it to (#1094). It recovers an answer
+# that hidden reasoning, billed against the same budget, left cut short; it is
+# not for longer answers. At or below the budget it would remove the retry.
 SYNTHESIS_MAX_TOKENS_CEILING = SYNTHESIS_MAX_TOKENS * 2
-# Left at 2x deliberately, against the obvious objection (#1088 review).
-#
-# The objection is sound as far as it goes: 4000 tokens is ~16.4K characters
-# against a ~7.4K relay budget, so a retry that runs to the ceiling bills
-# roughly 2K tokens the elide will certainly discard. The tempting fix is to
-# clamp this to what the relay can carry -- about
-# ``KB_ANSWER_RELAY_CHARS / 3.9`` ~= 1790 tokens.
-#
-# That fix does not do what it looks like. ``generate_with_truncation_retry``
-# computes ``retry_cap = min(max_tokens * 2, ceiling)`` and returns the partial
-# response untouched when ``retry_cap <= max_tokens``. Any ceiling at or below
-# SYNTHESIS_MAX_TOKENS therefore does not shrink the retry -- it removes it,
-# silently, restoring the #1094 failure this constant exists to recover from
-# (an answer starved to 54 visible tokens by hidden reasoning). Trading a
-# bounded waste on a rare path for no recovery at all on that same path is a
-# bad exchange, and an invisible one.
-#
-# The waste is also self-limiting from the other side now: the synthesis prompt
-# states its allowance (``KB_ANSWER_RELAY_CHARS``), so answers that would have
-# run to the cap increasingly stop before it, and a retry fires less often.
-# ``test_kb_synthesis_budget.py`` pins that this ceiling still permits a retry.
-
-# Character allowance the answer is TOLD it has, so it can spend it deliberately.
-#
-# The token budget above is sized to the relay ceiling, but the synthesizer was
-# never told about that ceiling -- it is instructed to "preserve procedural
-# detail ... rather than summarizing" and to "compress only background context,
-# never actionable steps", with no length target at all. So it writes to
-# whatever the material wants, and ``MilestoneEngine._format_tool_result`` then
-# removes the overflow. Measured over one full simulation run (#1088, phase 2):
-# 3 of 5 KB answers overflowed, by 540-1249 characters. The system was asking
-# for maximum detail and discarding the surplus.
-#
-# Stating the allowance turns that into a choice the model makes -- drop
-# background, keep remediation -- instead of a cut the pipeline makes blind.
-# It is the "prioritise remediation over background" half of #1088; the other
-# half is that the cut, when it still fires, now removes the answer's MIDDLE
-# rather than its tail (``KB_QA_ANSWER_TAIL_SHARE``).
-#
-# 7,000 rather than the relay budget itself (about 7,360 = TOOL_RESULT_MAX_CHARS minus
-# the relay wrapper), because ``format_response`` appends the "Sources:" line to
-# this answer before it is wrapped, and that line is not free. The headroom
-# covers it plus ordinary overshoot. Deliberately NOT imported from the engine:
-# ``milestone_engine`` imports this package's tools, so the dependency only runs
-# one way. ``test_kb_synthesis_budget.py`` pins this against the engine's cap in
-# both directions, the same way it already pins SYNTHESIS_MAX_TOKENS.
-KB_ANSWER_RELAY_CHARS = 7000
 
 
 class DocumentQATool:
@@ -155,7 +55,7 @@ class DocumentQATool:
 
     def __init__(
         self,
-        vector_store: IKnowledgeVectorStore | CaseVectorStore,
+        vector_store: CaseVectorStore,
         llm_router: LLMRouter,
         kb_config: KBConfig,
     ):
@@ -163,8 +63,7 @@ class DocumentQATool:
         Initialize KB-neutral document Q&A tool.
 
         Args:
-            vector_store: The store ``kb_config`` names collections in: the KB
-                store for ``kb_qa``, ``CaseVectorStore`` for case evidence
+            vector_store: The store ``kb_config`` names collections in
             llm_router: LLM router for synthesis calls
             kb_config: KB-specific configuration strategy
         """
@@ -183,11 +82,9 @@ class DocumentQATool:
         question: str,
         scope_id: Optional[str] = None,
         k: int = 5,
-        filters: Optional[Dict[str, Any]] = None,
         *,
         redaction_ctx: Any,
         empty_result: Optional[str] = None,
-        admit: Optional[AdmitParents] = None,
     ) -> str:
         """
         Answer factual question from documents (KB-neutral).
@@ -196,79 +93,39 @@ class DocumentQATool:
             question: User's question
             scope_id: Scoping identifier (case_id, user_id, etc.) or None
             k: Number of chunks to retrieve
-            filters: Optional ChromaDB metadata filters
             redaction_ctx: The turn's case redaction context, which the
                 synthesis call sends through (#1956)
             empty_result: What to answer when the search ran and matched
                 nothing, for a caller that knows more than the KB config (the
                 tools this turn offers, the case's files, #1977). ``None``
                 answers with the config's own ``empty_result_message``.
-            admit: The KB admission check (#2397), handed to the store's
-                search. The KB store refuses a search without one; the case
-                evidence store takes none.
 
         Returns:
             Formatted answer with citations
         """
-        text, _cited = await self.answer_with_citations(
-            question,
-            scope_id,
-            k,
-            filters,
-            redaction_ctx=redaction_ctx,
-            empty_result=empty_result,
-            admit=admit,
-        )
-        return text
-
-    async def answer_with_citations(
-        self,
-        question: str,
-        scope_id: Optional[str] = None,
-        k: int = 5,
-        filters: Optional[Dict[str, Any]] = None,
-        *,
-        redaction_ctx: Any,
-        empty_result: Optional[str] = None,
-        admit: Optional[AdmitParents] = None,
-    ) -> tuple[str, list[dict[str, Any]]]:
-        """The formatted answer, and the chunks it cites (``cited_chunks``).
-
-        Arguments as :meth:`_arun`. The chunks are the store's hits, each with
-        its ``content``, ``score`` and ``metadata``; none when nothing was
-        answered from.
-        """
         logger.info(f"Query: question_len={len(question)}, scope_id: {scope_id}")
-
         result = await self.answer_question(
             question,
             scope_id,
             k,
-            filters,
             redaction_ctx=redaction_ctx,
             empty_result=empty_result,
-            admit=admit,
         )
-
-        # Delegate response formatting to KB config
-        text = self._kb_config.format_response(
+        return self._kb_config.format_response(
             result["answer"],
             result["sources"],
             result["chunk_count"],
             result["confidence"],
         )
-        return text, list(result["cited_chunks"])
 
     async def answer_question(
         self,
         question: str,
         scope_id: Optional[str],
         k: int,
-        filters: Optional[Dict[str, Any]] = None,
         *,
         redaction_ctx: Any,
         empty_result: Optional[str] = None,
-        admit: Optional[AdmitParents] = None,
     ) -> Dict[str, Any]:
         """
         Core Q&A logic (KB-neutral).
@@ -306,7 +163,9 @@ class DocumentQATool:
         # rendered as a substantive finding (#943). Letting it propagate is
         # what lets the adapter report success=False. A store-level fix alone
         # would merge inert against this handler.
-        chunks = await self._dispatch_search(collection, question, k, filters, admit)
+        chunks = await self._vector_store.search(
+            collection_name=collection, query=question, k=k
+        )
 
         if not chunks:
             logger.info(f"No chunks found in collection: {collection}")
@@ -321,7 +180,6 @@ class DocumentQATool:
                     else self._kb_config.empty_result_message
                 ),
                 "sources": [],
-                "cited_chunks": [],
                 "chunk_count": 0,
                 "confidence": 0.0,
                 # Every return from this method carries the same keys. A path
@@ -333,58 +191,10 @@ class DocumentQATool:
 
         logger.debug(f"Retrieved {len(chunks)} chunks")
 
-        # Refuse synthesis if retrieval is at the noise floor. Without this,
-        # the synthesizer grounds answers in whatever chunks came back —
-        # which for an uncovered topic means citing off-topic runbooks that
-        # share vocabulary (e.g. ZooKeeper query → Kafka chunks via "leader
-        # election"). Opt-in per KB type via KBConfig.relevance_threshold.
-        #
-        # `score` here is ALWAYS the raw per-chunk cosine similarity, even in
-        # hybrid mode: `_rerank` computes its four-signal composite to sort by
-        # and never writes it back onto the candidate. So the keyword and
-        # term-overlap legs reorder results but cannot lift one over this
-        # floor — a query whose distinguishing term appears verbatim in a
-        # chunk still clears it on embedding similarity alone (#1072). That is
-        # deliberate: the threshold is calibrated in cosine, and a composite of
-        # four heterogeneous signals is not a scale anyone has calibrated.
-        threshold = self._kb_config.relevance_threshold
-        if threshold is not None:
-            max_score = max(chunk.get("score", 0.0) for chunk in chunks)
-            if max_score < threshold:
-                logger.info(
-                    f"Refusing synthesis: max score {max_score:.3f} < "
-                    f"threshold {threshold:.3f} (below relevance floor)"
-                )
-                return {
-                    "answer": NOTHING_CLOSE_ENOUGH,
-                    "sources": [],
-                    "cited_chunks": [],
-                    "chunk_count": 0,
-                    "confidence": 0.0,
-                    "truncated": False,
-                }
-
         # Step 3: Build context using config (KB-specific metadata formatting)
         context = self._build_context_from_chunks(chunks)
 
         # Step 4: Build synthesis prompt using config.
-        #
-        # The length rule is per-KB, not universal: only a KB whose answers are
-        # relayed through a bounded channel has an allowance to state, and
-        # stating someone else's number would misdescribe that KB's own
-        # pipeline. See ``KBConfig.answer_char_allowance`` (#1088).
-        allowance = self._kb_config.answer_char_allowance
-        length_instruction = (
-            f"\n- Fit the answer within {allowance:,} characters. Anything past "
-            f"that is elided before the answer is read, so if the material does "
-            f"not fit, cut background and explanation — never diagnostic "
-            f"commands or remediation steps"
-            if allowance
-            else ""
-        )
-        declares_used = self._kb_config.declares_used_chunks
-        used_instruction = USED_CHUNKS_INSTRUCTION if declares_used else ""
-
         synthesis_prompt = f"""Answer the following question using ONLY the provided context.
 
 Question: {question}
@@ -397,7 +207,7 @@ Instructions:
 - Preserve procedural detail — include full diagnostic steps, commands, and resolution procedures rather than summarizing them
 - Cite sources accurately with {self._kb_config.get_citation_format()}
 - If information is missing, state that clearly
-- Compress only background context, never actionable steps{length_instruction}{used_instruction}
+- Compress only background context, never actionable steps
 
 Answer:"""
 
@@ -455,45 +265,10 @@ Answer:"""
             label=f"{self._kb_config.__class__.__name__} synthesis",
         )
 
-        # The declaration is read off before the truncation notice goes on the
-        # front of the answer.
-        answer, used = response.content.strip(), None
-        if declares_used:
-            answer, used = split_used_chunks(answer, len(chunks))
-            if used is None:
-                logger.warning(
-                    "Synthesis declared no chunks used; citing by relevance floor"
-                )
-            elif not answer:
-                answer, used = NOTHING_CLOSE_ENOUGH, frozenset()
-        answer = annotate_if_truncated(answer, response)
+        answer = annotate_if_truncated(response.content.strip(), response)
 
-        # Provenance is a USE set, not the retrieval set: the chunks the
-        # synthesiser says its answer drew on (``declares_used_chunks``),
-        # whatever their score. It can be empty: the answer drew on nothing
-        # retrieved, and the turn then names no source. Scores cannot decide
-        # this. A runbook on another subject whose vocabulary clears the
-        # relevance floor was cited for an answer it had no part in (#3650),
-        # and a chunk the reranker promoted on term overlap is used from below
-        # the floor.
-        #
-        # Without a readable declaration, the floor stands in for it: the
-        # floor above gates the BATCH, so a batch that clears it on one strong
-        # chunk still carries the weak remainder (on-topic chunks measured
-        # 0.59-0.75, unrelated ones 0.36-0.41; see
-        # UnifiedKBConfig.relevance_threshold), and only what clears it alone
-        # is cited. What such a reply drew on is unknown, and dropping its
-        # sources would hide the runbooks behind a real procedure. It filters
-        # on ``score`` (raw cosine), not ``rerank_score``: the vector store's
-        # rule is that admission floors belong on the raw score.
-        if used is not None:
-            cited = [c for i, c in enumerate(chunks, 1) if i in used]
-        elif threshold is not None:
-            cited = [c for c in chunks if c.get("score", 0.0) >= threshold]
-        else:
-            cited = chunks
         sources = list(
-            set(self._kb_config.extract_source_name(c["metadata"]) for c in cited)
+            set(self._kb_config.extract_source_name(c["metadata"]) for c in chunks)
         )
 
         avg_score = sum(chunk["score"] for chunk in chunks) / len(chunks)
@@ -505,52 +280,10 @@ Answer:"""
         return {
             "answer": answer,
             "sources": sources,
-            # The chunks behind ``sources``, for a caller that cites them by
-            # document rather than by title: kb_qa's sections in the turn's
-            # ``sources`` (core/investigation/kb_tool_citations.py).
-            "cited_chunks": cited,
             "chunk_count": len(chunks),
             "confidence": avg_score,
             "truncated": response.is_truncated,
         }
-
-    async def _dispatch_search(
-        self,
-        collection: str,
-        question: str,
-        k: int,
-        filters: Optional[Dict[str, Any]],
-        admit: Optional[AdmitParents],
-    ) -> list:
-        """Retrieve chunks per the KB config's search mode.
-
-        ``hybrid`` (when the store supports it: the KB store does,
-        ``CaseVectorStore`` does not) → vector + keyword + reranking; otherwise
-        pure vector search. Raises on store error, and that error is
-        NOT caught upstream: it propagates to the tool boundary so the adapter
-        renders ``success=False`` rather than an answer (#943).
-
-        ``admit`` goes to the KB store's search, which refuses a missing one
-        (``TypeError``) and serves only admitted chunks (#2397). The case
-        evidence store's search takes none, and is handed none.
-
-        No ``context_metadata`` reaches the reranker from here (#1880): the
-        case supplies no technology for its metadata signal to match.
-        """
-        if self._kb_config.search_mode == "hybrid" and hasattr(
-            self._vector_store, "hybrid_search"
-        ):
-            return await self._vector_store.hybrid_search(
-                collection_name=collection,
-                query=question,
-                k=k,
-                where=filters,
-                admit=admit,
-            )
-        admission = {} if admit is None else {"admit": admit}
-        return await self._vector_store.search(
-            collection_name=collection, query=question, k=k, where=filters, **admission
-        )
 
     def _build_context_from_chunks(self, chunks: list) -> str:
         """

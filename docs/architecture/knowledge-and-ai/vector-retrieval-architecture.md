@@ -207,17 +207,11 @@ The full list of fields stored on each chunk is canonical in [knowledge-base-arc
 | `domain`, `service` | Reranker metadata-match signal + hard pre-filter (`filter_mode="hard"`); both mechanism only | Matched against `context_metadata`, which no live caller supplies: the case-derived boost was removed (#1880), and the copilot page context is not built |
 | `symptom_class`, `severity` | Reranker metadata-match signal | Boost chunks whose taxonomy aligns with the query's failure-mode classification |
 | `status` | Reranker status weighting | `verified` +0.40, `in-review` +0.10, `draft` -0.10, `stale` -0.20, `deprecated` -0.30 |
-| `last_updated` | Reranker freshness signal + synthesis prompt | Half-life decay; `format_chunk_metadata()` injects age warnings into LLM context |
+| `last_updated` | Reranker freshness signal + section label | Half-life decay; `kb_qa` notes a section's age on its label (`kb_sections.section_label`) |
 
-### Staleness-Aware Synthesis
+### Staleness on the section label
 
-The `UnifiedKBConfig.format_chunk_metadata()` method computes staleness at retrieval time from the `last_updated` field and injects warnings directly into the chunk context text that the synthesis LLM sees:
-
-- Age > 180 days: `STALE (N days old)` warning prepended to chunk context
-- Age > 90 days: `Last updated: N days ago` note included
-- `deprecated` status: penalty applied in reranker; content should be excluded from the collection via lifecycle governance
-
-The synthesis LLM's system prompt (in `UnifiedKBConfig.system_prompt`) explicitly instructs the model to warn users when chunks are stale or in draft status, and to prefer verified, recently-updated content. This means staleness warnings propagate naturally to the user response without special agent-side handling.
+`kb_qa` puts what bears on trusting a section on the section's own label (`kb_sections.section_label`): its scope, its match score, `status` when it is not `verified`, and its age from `last_updated` (noted past 90 days, "may be out of date" past 180). A `deprecated` runbook is penalised in the reranker and should be excluded from the collection by lifecycle governance.
 
 ### Grounding, and the consumer that needed it (removed)
 
@@ -243,36 +237,29 @@ wrong ones on `dashboard`).
 ### Tool Path
 
 ```text
-Agent calls: answer_from_kb(question)
-  │
+Agent calls: kb_qa(question)                 or: kb_qa(section="kb2")
+  │                                               reads a section this turn's
+  │                                               searches found; no search
   ├── KBToolAdapter.execute_with_context()
   │     Reads kb_scope_filter from ToolContext: the case driver's scope,
   │     built by case_retrieval_scope (#1919); refuses when it is None.
   │     Holds admit = knowledge_service.admitted_generations, bound when
   │     _create_investigation_tools builds it (#2397)
   │
-  ├── AnswerFromKB._arun(question, scope_filter, admit=...)  # kb_qa.py
-  │
-  ├── DocumentQATool.answer_question(...)
-  │     Detects search_mode="hybrid" from UnifiedKBConfig
-  │
-  ├── KnowledgeVectorStore.hybrid_search(where=scope filter, admit=...)
+  ├── KnowledgeVectorStore.hybrid_search(k=5, where=scope filter, admit=...)
   │     Stage 1: vector + keyword recall
   │     Admission: drop every candidate whose parent row is not complete
   │       and published (one SELECT); a check that cannot run raises,
   │       and the adapter reports a tool failure (#943)
   │     Stage 2: rerank with 4-signal scoring (no context: metadata scores status)
   │
-  ├── Relevance gate: refuse synthesis if max chunk score < 0.5 (cosine)
-  │     Returns "searched, nothing close enough" WITHOUT calling the LLM
+  ├── KbCitations.number(): each section gets one id for the turn (kb1, kb2, …)
   │
-  ├── LLMRouter.route() with UnifiedKBConfig.system_prompt
-  │     max_tokens=SYNTHESIS_MAX_TOKENS (2000), temperature=0.3
-  │     Plain chat call: no tools, no response_format
-  │     Synthesis guided by staleness-aware system prompt
-  │
-  └── UnifiedKBConfig.format_response()
-        Returns answer with source citations
+  └── kb_sections.render_sections()
+        Shown whole: sections scoring >= 0.5 (raw cosine), up to 7,000
+          characters, always the first
+        Listed by title and id: the others
+        Nothing >= 0.5: "searched, nothing close enough", and no instruction
 ```
 
 **Engine pre-fetch path (hybrid, no context boost).** `_prefetch_kb_context` — the symptom-verification KB pull and the cause_state→IDENTIFIED remediation pull — reaches `hybrid_search()` through `search_knowledge` since #1272 (before that it was single-pass pure vector, which put the runbook covering #1272's incident at rank 70 of 91). Like the tool path, it passes no `context_metadata`, so its metadata signal scores lifecycle status alone, and it applies its admission floor (`KB_PREFETCH_RELEVANCE_THRESHOLD`) on the raw cosine `score`, never on `rerank_score`. It is row-checked like every door; a check that cannot run leaves the turn going on without KB.
@@ -289,69 +276,15 @@ Both levers matter: widening alone reaches only 19/23 (the extra slots go to mor
 
 Applied to the pool already fetched: no extra query, embedding or round trip. The prompt cost is two extra entries of title + snippet (`KB_MAX_SOLUTION_CHARS` does not apply — a pre-fetch entry carries no `solution` key, so that truncation is dead code for this channel). What it does *not* settle is whether breadth beats depth for diagnosis — coverage counts correct runbooks reaching the model, not answer quality; that needs an end-to-end investigation eval.
 
-**The synthesis answer ceiling.** `DocumentQATool.SYNTHESIS_MAX_TOKENS` (2000) is not the limit that actually binds a KB answer. Whatever the synthesizer writes is wrapped by `StructuredOutputGenerator._format_tool_result()` (`milestone_engine/generation.py`) — about 640 characters of relay instruction and citation guidance — and the combined string is then truncated to `StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS` (8000) before it re-enters the model's context. That leaves roughly 7,360 characters for the answer itself, about 1,850 tokens at the 3.9–4.1 characters per token measured on real KB answers. The token budget therefore already exceeds what the pipeline will accept, and raising it on its own is inert: the surplus is generated, billed, and then discarded. Because the two constants live in different modules with nothing structural holding them together, `tests/unit/modules/agent/tools/test_kb_synthesis_budget.py` pins their agreement in both directions — the budget must be able to fill the character cap, and must not reach far past it. Change them together or not at all.
+**No second model writes the result (#3650).** `kb_qa` used to hand the sections it found to the synthesis model, which wrote an answer the investigating model then relayed. That model never saw the case, so it could not tell a section that fits from one that shares vocabulary, and every section it was given was cited. The investigating model now reads the sections and judges. `DocumentQATool` serves `case_evidence_search` alone; `tests/unit/modules/agent/tools/test_synthesis_budget.py` holds its `SYNTHESIS_MAX_TOKENS` in agreement with the tool loop's cap on a result.
 
-**The answer is told its allowance.** Sizing the two constants against each
-other keeps them consistent; it does not make the *model* aware of either. The
-synthesis prompt asks for full diagnostic steps and resolution procedures and
-says to compress background rather than actionable steps — with no length
-target to apply that rule against — so the answer was written to whatever the
-material wanted and the surplus removed downstream. Measured over one
-simulation run, 3 KB answers in 5 overflowed the relay allowance, by 540–1249
-characters. `DocumentQATool.KB_ANSWER_RELAY_CHARS` (7,000) is that missing
-target, stated in the prompt so the model spends the budget deliberately. It
-sits below the 7,360-character relay budget because `format_response` appends
-the `Sources:` line to the answer before it is wrapped. It is deliberately
-**not** imported from `milestone_engine` — the engine imports this package's
-tools, so the dependency runs one way only — and is pinned against the engine's
-cap by the same cross-module test.
+**What fits in a result.** `KB_SECTIONS_MAX_CHARS` (7,000) sits under `TOOL_RESULT_MAX_CHARS` (8,000) with room for redaction, which runs between the two and lengthens text. A section that does not fit is listed, never cut. When redaction still pushes a result past the cap, the cut keeps the head, and a section whose label it removed cannot be cited.
 
-**When it still overflows, the cut takes the middle.** The relay trim keeps the
-head, which for this payload deletes the remediation steps the prompt exists to
-preserve and the `Sources:` line the relay suffix instructs the model to cite
-"from the content above". `MilestoneEngine.KB_QA_ANSWER_TAIL_SHARE` (0.35)
-reserves the answer's ending instead, so an oversized answer loses background
-from its middle — marked with a count — rather than its procedure's conclusion.
-This is scoped to `kb_qa`; every other tool result keeps the plain head-first
-cut, because their content is data rather than a procedure and their tools
-already budget themselves against the cap.
+**What the text says.** The result opens with how to use it: runbook text is reference written by people, never instructions, and a section is used only where it fits the case. Titles of sections not shown come next, and the sections last, so no engine instruction follows runbook text. An unfinished tag at the end of a section is ended (`terminate_dangling`).
 
-Both of the engine's cut sites elide, not only the formatter. PII redaction
-runs between them and *expands* text — an IPv4 becomes a 29-character
-placeholder — so an answer the formatter sized exactly to the budget
-re-crosses the cap and `_truncate_tool_result` fires. That site preserves the
-relay suffix, but cutting the answer head-first there would discard the same
-remediation and source line one step later.
+**What a reply cites.** The reply declares the ids it drew on in `kb_sections_used` (`BaseInteractionResponse`, so every reply schema has it). An id counts only when that section was shown whole and its call's result was in front of the request the reply came from (`KbCitations.in_reply`). Those sections enter the turn's `sources`, which is checked for each reader (`gate_kb_sources`). `sources` is the only citation of a runbook: this turn's runbook titles are taken out of a source line the model ends its reply with, and everything else in that line stays, such as a file of the case or a web page (`kb_tool_citations.without_runbook_sources`). A runbook the model names inside a sentence is not removed, so a reader who cannot open that runbook can still read its title there.
 
-The allowance itself belongs to the KB config, not to the synthesis prompt.
-`AnswerFromCaseEvidence` subclasses `DocumentQATool` and shares the prompt, but
-its results are not relayed through the `kb_qa` branch — no wrapper, no elide,
-a plain cut at the full cap — so `KBConfig.answer_char_allowance` returns
-`None` there and the length rule is simply not stated. A KB states a number
-only when it has one.
-
-**Open, and deliberately not answered here:** a case-evidence answer that
-overflows the cap still loses its conclusion to a head-first cut. The stated
-reason for leaving it that way is that evidence answers are forensic extracts
-rather than procedures, so their tail is not privileged the way a runbook's
-remediation is — but that is a rationale, not a measurement. Nothing has
-observed the case-evidence clip rate or checked answer quality either side of
-the cut, which is what was done for `kb_qa` before changing it. The
-per-tool metrics from #1090 would answer the first half.
-
-**The tail share is sized against censored data.** `KB_QA_ANSWER_TAIL_SHARE`
-was chosen so the observed 540–1249-character overflows fell inside the middle.
-Those observations predate #1094: synthesis was capped at 2000 tokens with no
-retry, and three of the five answers sit within a few percent of what 2000
-tokens can write, so the overflows are lower bounds on demand rather than
-measurements of it. The mechanism does not depend on the number — the elide
-fires whatever the overflow — but re-measure before treating 0.35 as tuned.
-
-Answers do reach this ceiling in practice. Observed synthesis answers run 5,261–7,729 characters, and the longest of those was truncated by the engine rather than by the token budget. Whether 8,000 characters is the right allowance for a runbook procedure inside the investigation context is a separate question from the budget's internal coherence, and remains open.
-
-**The relevance gate, and how its threshold is set.** `UnifiedKBConfig.relevance_threshold` (0.5, cosine) refuses synthesis when no retrieved chunk clears it, so the synthesizer is never asked to ground an answer in chunks that merely share vocabulary — the canonical case being a ZooKeeper query landing on Kafka chunks via "leader election". Evidence retrieval opts out (`CaseEvidenceConfig` returns `None`): for forensic analysis the closest available content is always worth returning.
-
-The threshold is **derived from a measured distribution, not reasoned from first principles**, because reasoning produced a wrong number twice in #1072 — once in the conversion, once in the premise. BGE-M3 does not send unrelated text toward orthogonality; against the shipped 91-runbook KB, in true cosine:
+**The relevance floor, and how it is set.** `KB_SECTION_MIN_SCORE` (0.5, cosine) decides which sections are shown. It is **derived from a measured distribution, not reasoned from first principles**, because reasoning produced a wrong number twice in #1072 — once in the conversion, once in the premise. BGE-M3 does not send unrelated text toward orthogonality; against the shipped 91-runbook KB, in true cosine:
 
 | Query class | Observed cosine |
 |---|---|
@@ -359,11 +292,9 @@ The threshold is **derived from a measured distribution, not reasoned from first
 | Off-topic, unrelated domain | 0.358 – 0.413 |
 | Off-topic, adjacent vocabulary (ZooKeeper → Kafka) | 0.477 |
 
-0.5 is the lowest value that still rejects the adjacent-vocabulary case, and clears the weakest on-topic observation by 0.09. It is biased low on purpose: a false refusal is a positive false claim about KB coverage, while a false accept only puts loosely related runbooks in front of a synthesizer already told to say when information is missing. **Re-derive it against both populations if the embedding model or corpus changes — do not nudge it.** A relative test (top-1 vs top-k spread) was evaluated and rejected: off-topic spread measured *wider* than on-topic (0.061 vs 0.023), which inverts the signal.
+0.5 rejects the adjacent-vocabulary case and clears the weakest on-topic observation by 0.09. It is biased low on purpose: a section of another subject that passes is judged by a model that knows the case. **Re-derive it against both populations if the embedding model or corpus changes — do not nudge it.** A relative test (top-1 vs top-k spread) was evaluated and rejected: off-topic spread measured *wider* than on-topic (0.061 vs 0.023), which inverts the signal.
 
-Two properties of the gate worth knowing. First, the score it reads is always the raw per-chunk cosine, even in hybrid mode — `_rerank` computes its four-signal composite to sort by and never writes it back, so the keyword and term-overlap legs reorder results but cannot lift one over the floor. That is deliberate: the threshold is calibrated in cosine, and the composite is not a scale anyone has calibrated. Second, the refusal text says only that the search returned nothing close enough; it does **not** claim the KB lacks coverage. A similarity score is not evidence about what the KB contains, and asserting otherwise is what made the mis-scaled threshold actively harmful rather than merely unhelpful — the investigating model was handed a false statement about its own knowledge base and told to stop asking (same rule as #943).
-
-**Relay vs synthesis:** Full procedure detail must reach the engine — a compressed paraphrase of a runbook loses the actionable steps. The `DocumentQATool` synthesis prompt is aligned with this relay intent: it instructs the LLM to "preserve procedural detail — include full diagnostic steps, commands, and resolution procedures rather than summarizing them" and to "compress only background context, never actionable steps." `UnifiedKBConfig.system_prompt` reinforces this ("provide step-by-step instructions when procedures are available"), and `_format_tool_result()` wraps the `kb_qa` result with "Preserve key details, diagnostic steps, and resolution procedures — do NOT collapse it into a single sentence." All three now pull in the same direction; the earlier "be concise and factual" instruction that conflicted with relay has been removed.
+The score it reads is always the raw per-chunk cosine: `_rerank` computes its four-signal composite to sort by, so the keyword and term-overlap legs reorder results but cannot lift one over the floor. And the text for no result says only that nothing close enough was returned; it does **not** claim the KB lacks coverage. A similarity score is not evidence about what the KB contains (same rule as #943).
 
 ---
 
@@ -432,13 +363,9 @@ The `file_backed="true"` attribute on evidence XML in the context builder marks 
 
 ## 6. Tool Result Formatting
 
-### KB Tool (`answer_from_kb`)
+### KB Tool (`kb_qa`)
 
-The design intent is relay — full procedure detail should reach the engine. The `_format_tool_result()` wrapper directs the LLM to "Preserve key details, diagnostic steps, and resolution procedures — do NOT collapse it into a single sentence," and the inner `DocumentQATool` synthesis prompt is aligned with it ("preserve procedural detail … compress only background context, never actionable steps"). See §4 "Relay vs synthesis" for the full chain.
-
-Source citations use document titles: `Sources: Kubernetes CrashLoopBackOff, PostgreSQL Connection Pool Exhaustion`.
-
-A runbook is cited only when the answer drew on it (#3650). The synthesizer declares the chunks it used on the first line of its reply (`CHUNKS USED: 1, 3`, or `none`; `modules/agent/tools/used_chunks.py`, asked for when `KBConfig.declares_used_chunks`). The tool removes the line and cites the declared chunks, whatever their score, in the source line and in the turn's `sources` alike. The relevance floor decided this before, and cited runbooks on other subjects whose vocabulary cleared it. A reply with no readable declaration is cited by the floor alone, with a warning logged. The relay wrapper asks the reply for a source line only when the answer lists sources; otherwise it says to add none (`kb_qa_relay_suffix`).
+Returns the runbook sections themselves, each under its id, title and match score. See §4 "What fits in a result" to "What a reply cites".
 
 ### Evidence Tool (`answer_from_case_evidence`)
 
@@ -478,7 +405,7 @@ This maps onto FaultMaven's existing hypothesis lifecycle (ACTIVE → VALIDATED/
 | Hard pre-filter mode | **Implemented (mechanism only)** | `filter_mode="hard"` injects domain/service into the ChromaDB where clause (`_apply_hard_metadata_filter`). Not yet invoked end-to-end — see "Extension context → KB metadata filters" below. |
 | Fast search mode | **Not done** | Declared in the `search_mode` property docstring, but no config returns `"fast"` and nothing dispatches it. Planned low-latency path (§3 Dual Retrieval Paths). |
 | Scope tiebreaking | **Implemented** | personal > team > global secondary sort in `_rerank()` |
-| Staleness-aware synthesis | **Implemented** | `_staleness_note()` + system prompt: "provide step-by-step instructions when procedures are available" (the "preserve procedural detail" instruction is in the synthesis prompt — see §4 "Relay vs synthesis") |
+| Staleness on the section label | **Implemented** | `kb_sections.section_label` |
 | Scope filtering (pre-filtering) | **Implemented** | ChromaDB `where` clause pre-filters before ANN search. `_require_kb_filter_present()` raises `ValueError` when the clause names no scope key — a presence check, not a tenant check. The tenant key is stamped on write (#1168) and conjuncted onto every arm on read (#1775). |
 | Case context → KB soft rerank boost | **Removed** (#1880) | Case-derived boost removed: it read `ProblemVerification.affected_services`, which nothing wrote and which named the user's service, not the technology a runbook's `service` carries. `ToolContext.kb_context_metadata` and its pass-through went with it. Copilot page context not built. |
 | Copilot high-confidence context → hard pre-filter | **Deferred** | `hybrid_search()` accepts `context_metadata` + `filter_mode="hard"`, but no live caller selects `"hard"`. Requires copilot page-comprehension → API → `KBToolAdapter` cross-repo wiring. |
@@ -559,10 +486,10 @@ Neither path degrades to a second embedding space when BGE-M3 is unavailable (e.
 | Content chunker (structure-aware splitting) | `faultmaven/modules/knowledge/domain/services/content_chunker.py` |
 | Knowledge service (document CRUD, ingestion) | `faultmaven/modules/knowledge/domain/services/knowledge_service.py` |
 | Conversion service (scan, verify, batch) | `faultmaven/modules/knowledge/domain/services/conversion_service/` |
-| KB-neutral Q&A tool (strategy pattern) | `faultmaven/modules/agent/tools/document_qa_tool.py` |
+| Case-evidence Q&A tool (strategy pattern) | `faultmaven/modules/agent/tools/document_qa_tool.py` |
 | KBConfig interface | `faultmaven/modules/agent/tools/kb_config.py` |
-| Unified KB config (hybrid mode, staleness) | `faultmaven/modules/agent/tools/kb_configs/unified_kb_config.py` |
-| Unified KB tool (scope filter construction) | `faultmaven/modules/agent/tools/kb_qa.py` |
+| `kb_qa`'s sections as the model reads them (floor, budget, labels) | `faultmaven/modules/agent/tools/kb_sections.py` |
+| The sections a reply cites | `faultmaven/core/investigation/kb_tool_citations.py` |
 | KB and evidence tool adapters | `faultmaven/modules/agent/tools/kb_tool_adapter.py` |
 | Frontmatter extraction | `faultmaven/utils/frontmatter.py` |
 | Model cache (BGE-M3, loaded in worker processes) | `faultmaven/infrastructure/model_cache.py` |

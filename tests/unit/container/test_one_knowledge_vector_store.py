@@ -29,7 +29,10 @@ from faultmaven.container.providers.infrastructure import (
     create_case_repository,
     register_knowledge_vector_store,
 )
-from faultmaven.container.providers.services import register_services
+from faultmaven.container.providers.services import (
+    _create_investigation_tools,
+    register_services,
+)
 from faultmaven.container.registry import DependencyRegistry
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
     KnowledgeVectorStore,
@@ -95,6 +98,9 @@ def test_every_consumer_gets_the_registered_store(monkeypatch):
     assert isinstance(store, KnowledgeVectorStore)
     assert container.knowledge_vector_store is store
     assert container.get_service("knowledge_service")._vector_store is store
-    assert container.kb_qa_tool._vector_store is store
+    registry = _create_investigation_tools(
+        container, knowledge_service=container.get_service("knowledge_service")
+    )
+    assert registry.get("kb_qa")._vector_store is store
     # The case tool is given the case store, not a KB store.
     assert container.case_evidence_qa_tool._vector_store is case_store

@@ -38,6 +38,7 @@ from faultmaven.modules.case.domain.models.conclusion import (
     RootCauseConclusion,
     WorkingConclusion,
 )
+from tests.kb_store import kb_store
 from tests.model_content import disabled_redaction
 from tests.utils import admit_every_parent
 from tests.wallclock import assert_linear_growth
@@ -175,8 +176,8 @@ async def test_hybrid_search_refuses_a_longer_query_first():
 
 
 async def test_kb_qa_answers_a_longer_question_with_no_store_call():
-    wrapped = MagicMock(answer=AsyncMock(return_value=("answer", [])))
-    adapter = KBToolAdapter(wrapped, admit=admit_every_parent)
+    store = kb_store()
+    adapter = KBToolAdapter(store, admit=admit_every_parent)
     length = KB_QUERY_MAX_CHARS + 1
 
     result = await adapter.execute_with_context({"question": "a" * length}, _context())
@@ -188,19 +189,19 @@ async def test_kb_qa_answers_a_longer_question_with_no_store_call():
         "symptom, an error message, a component), not pasted output. This says "
         "nothing about what the knowledge base holds."
     )
-    wrapped.answer.assert_not_awaited()
+    store.hybrid_search.assert_not_awaited()
 
 
 async def test_kb_qa_runs_a_question_at_the_limit():
-    wrapped = MagicMock(answer=AsyncMock(return_value=("answer", [])))
-    adapter = KBToolAdapter(wrapped, admit=admit_every_parent)
+    store = kb_store()
+    adapter = KBToolAdapter(store, admit=admit_every_parent)
 
     result = await adapter.execute_with_context(
         {"question": "a" * KB_QUERY_MAX_CHARS}, _context()
     )
 
     assert result.success
-    wrapped.answer.assert_awaited_once()
+    store.hybrid_search.assert_awaited_once()
 
 
 def test_kb_qa_states_the_limit_on_its_question():

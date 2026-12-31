@@ -64,8 +64,8 @@ def _make_mock_container(
     else:
         container.web_search_tool = None
 
-    # The wrapped kb_qa tool; the registry builds its adapter (#2397).
-    container.kb_qa_tool = MagicMock() if has_kb else None
+    # The KB store; the registry builds the kb_qa adapter over it (#2397).
+    container.knowledge_vector_store = MagicMock() if has_kb else None
 
     # Ensure remaining tool attributes are explicitly None to avoid MagicMock auto-attributes
     container.vectorize_file_tool = None

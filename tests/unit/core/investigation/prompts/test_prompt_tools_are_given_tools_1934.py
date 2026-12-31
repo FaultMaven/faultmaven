@@ -86,13 +86,15 @@ from faultmaven.core.investigation.prompts.templates.fallback import (
     get_fallback_prompt_for_case,
 )
 from faultmaven.core.investigation.prompts.templates.tool_text import tools_line
+from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
+    KnowledgeVectorStore,
+)
 from faultmaven.infrastructure.persistence.case_vector_store import CaseVectorStore
 from faultmaven.models.interfaces import BaseTool, ToolResult
 from faultmaven.modules.agent.tools.base import AgentTool, ToolContext
 from faultmaven.modules.agent.tools.case_evidence_qa import AnswerFromCaseEvidence
 from faultmaven.modules.agent.tools.deep_analysis_tool import DeepAnalysisTool
 from faultmaven.modules.agent.tools.find_entity_tool import FindEntityTool
-from faultmaven.modules.agent.tools.kb_qa import AnswerFromKB
 from faultmaven.modules.agent.tools.kb_tool_adapter import CaseEvidenceQAAdapter
 from faultmaven.modules.agent.tools.list_top_entities_tool import ListTopEntitiesTool
 from faultmaven.modules.agent.tools.reclassify_evidence_tool import (
@@ -134,7 +136,7 @@ MODEL_FACING = [
             "web_search.py",
             "kb_tool_adapter.py",
             "vectorize_file_tool.py",
-            "kb_qa.py",
+            "kb_sections.py",
             "case_evidence_qa.py",
             "kb_configs/case_evidence_config.py",
             "find_entity_tool.py",
@@ -148,9 +150,9 @@ _DEFAULT_TOOLS = dict(
     search_file_tool=SearchFileTool,
     deep_analysis_tool=DeepAnalysisTool,
     web_search_tool=WebSearchTool,
-    # The wrapped tool: the registry builds the ``kb_qa`` adapter around it,
-    # bound to the knowledge service's admission check (#2397).
-    kb_qa_tool=AnswerFromKB,
+    # The registry builds the ``kb_qa`` adapter over the KB store, bound to the
+    # knowledge service's admission check (#2397).
+    knowledge_vector_store=KnowledgeVectorStore,
     vectorize_file_tool=VectorizeFileTool,
     case_evidence_qa_adapter=CaseEvidenceQAAdapter,
 )
@@ -416,14 +418,14 @@ def _minus(*attrs: str) -> dict:
 #: ``ToolCallingUnsupportedError`` fallback, the #662 retry).
 ROWS: dict[str, frozenset[str]] = {
     "six": frozenset(given(_DEFAULT_TOOLS)),
-    "no_kb": frozenset(given(_minus("kb_qa_tool"))),
+    "no_kb": frozenset(given(_minus("knowledge_vector_store"))),
     "no_deep_analysis": frozenset(given(_minus("deep_analysis_tool"))),
     "no_web_search": frozenset(given(_minus("web_search_tool"))),
     # SKIP_SERVICE_CHECKS, or no vector stores: neither QA adapter is built,
     # while the container still builds vectorize_file_tool — the registry is
     # what keeps it from being given alone.
     "no_vector_stores": frozenset(
-        given(_minus("kb_qa_tool", "case_evidence_qa_adapter"))
+        given(_minus("knowledge_vector_store", "case_evidence_qa_adapter"))
     ),
     "entity": frozenset(given({**_DEFAULT_TOOLS, **_ENTITY_TOOLS})),
     "reclassify": frozenset(given({**_DEFAULT_TOOLS, **_RECLASSIFY_TOOLS})),
@@ -1039,23 +1041,24 @@ def test_the_terminal_da_message_column_is_not_vacuous() -> None:
 #: file_backed rename changed the FILE-BACKED EVIDENCE paragraph and nothing
 #: else in seven rows (``none`` renders no search_file text); recaptured for
 #: #3596, which added the ``file_id`` to that same paragraph, in the same seven
-#: rows. A change that edits this text on purpose recaptures these (the failure
+#: rows; recaptured for #3650, which took "and cite the source" out of the
+#: ``kb_qa`` route, in the rows that have it. A change that edits this text on purpose recaptures these (the failure
 #: prints the digest).
 _MAIN_DA_INSTRUCTION_SHA256 = {
-    "entity": "93fbdb113682324415d10162d3679987fad9323913b1d1f5fb618193fa43f11e",
+    "entity": "8ed95b19e1968b2b56373406948838ec9f45aadb52c8d9cc4a94ae32cba12f9d",
     "no_deep_analysis": (
-        "cf84a64db58b34c8b39b19813902b051da7e245bdda1ecfce1d417ba2d64f9c6"
+        "851c3ca31c696ede137ff6624df146d4b0ee54b14fbae95a9d286902dfacd89b"
     ),
     "no_kb": "f823551a923e1b22af1be811fb438550311ca71b4ad7149912845892fa00f7a9",
     "no_vector_stores": (
         "cc33e4d0b5a2e49de2617c15e29e239607c86b997eea8cd1cccbb48edc70820a"
     ),
     "no_web_search": (
-        "5d6362960206b77a5b672cd42f401262ec80c5d38046416114bf8c87d9fbddbf"
+        "f46b3b76ca0fe58d7cf5aa8732f6f56e9806a422d044195ac57806fb09548078"
     ),
     "none": "d936321c73db0ef7610e8e6d7f4709540d1dcace70f7f0f60e4a2d268386ed5d",
-    "reclassify": "fe2b6a451ce9c1e37478e9ce1c696053def6eece16fc09b4f06a0d7f7ea49f7b",
-    "six": "814e29dc550635eb36402dc9e10df0bd1602cdbd74c24503eb0ae4d315ba632f",
+    "reclassify": "0df70a8d19080a614b341a614867424dc37ebeffb22c758093b083adbe4f378e",
+    "six": "7653a10ff76d2a4a9736bb7296df0d329c7f98a8ee545de35836134a905d7b3e",
 }
 
 

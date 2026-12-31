@@ -45,6 +45,7 @@ itself is ``milestone_engine/kb_question_lookup.py``.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Mapping, Optional
@@ -56,7 +57,7 @@ KB_QUESTION_INTENT_KEY = "kb_question"
 #: push's ``symptom`` / ``root_cause`` — and so on the turn's ``sources``.
 KB_QUESTION_TRIGGER = "question"
 
-#: ``metadata.trigger`` of a section a ``kb_qa`` call answered from
+#: ``metadata.trigger`` of a section a ``kb_qa`` call found and the reply used
 #: (``kb_tool_citations.py``).
 KB_QA_TRIGGER = "kb_qa"
 
@@ -211,6 +212,17 @@ def take_over_pushed(rendered: list, found: list) -> list:
             continue
         kept.append(entry)
     return kept
+
+
+_HEADING_RE = re.compile(r"^\s*(#{2,4})[ \t]+(.+?)[ \t]*$", re.MULTILINE)
+
+
+def section_heading(text: Optional[str]) -> str:
+    """The first markdown heading in a runbook section, or ``""``. Chunks are
+    sections (``### Cause C: …``), and one runbook's all carry its title, so
+    the heading is what tells them apart."""
+    match = _HEADING_RE.search(text or "")
+    return match.group(2).strip() if match else ""
 
 
 def excerpt_of(text: Optional[str]) -> str:

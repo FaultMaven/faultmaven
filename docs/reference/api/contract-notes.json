@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.13.0",
+  "contractVersion": "19.13.1",
   "entries": [
+    {
+      "body": "A reply no longer ends with a `*Sources: ...*` line naming runbooks. `sources` is\nthe only citation of a runbook, and it is checked for each reader. A client that showed\nrunbooks from that line reads `sources` instead. Replies stored before this keep their\nline. Every section the reply used is listed: the cap of five, two per runbook, is gone.\n\nPATCH: no field, type or status changes.",
+      "level": "PATCH",
+      "title": "A turn's `sources` with `metadata.trigger` `kb_qa` are now the runbook sections the reply says it used, not every section the search found (#3650).",
+      "version": "19.13.1"
+    },
     {
       "body": "No case is archived yet, so no answer changes today. A case with `archive` null\nanswers as before.\n\nA later release empties the stored case 60 days after it was archived, and the answer\nis the same before and after that. What is left cannot give the message clock, which\ncounts asides, nor whether the case was escalated. So both fields change when the case\nis archived, with `description` and the counts. No message can be read by its turn\nthen: `GET /cases/{case_id}/messages` answers 409 `CASE_ARCHIVED`.\n\nMINOR: no field is added or removed, for a state that no case is in yet.",
       "level": "MINOR",

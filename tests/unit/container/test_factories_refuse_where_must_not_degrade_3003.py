@@ -21,7 +21,7 @@ from faultmaven.container.providers.services import (
     create_report_generation_service,
     create_user_service,
 )
-from faultmaven.container.providers.tools import create_document_qa_tools
+from faultmaven.container.providers.tools import create_case_evidence_qa_tool
 
 pytestmark = pytest.mark.unit
 
@@ -129,30 +129,30 @@ def test_served_without_it_elsewhere(target, name, build, environment):
         assert build(settings) is None
 
 
-def _kb_qa_failing(environment, env):
-    """``create_document_qa_tools``' arm, executed: ``kb_qa`` failing to build."""
+def _case_qa_failing(environment, env):
+    """``create_case_evidence_qa_tool``'s arm, executed: the tool failing to build."""
     settings = environment(env)
     settings.server.skip_service_checks = False
     return settings, patch(
-        "faultmaven.modules.agent.tools.kb_qa.AnswerFromKB.__init__",
+        "faultmaven.modules.agent.tools.case_evidence_qa.AnswerFromCaseEvidence.__init__",
         side_effect=ImportError("marker"),
     )
 
 
 def test_a_tool_arm_serves_without_the_tool_elsewhere(environment):
-    settings, failing = _kb_qa_failing(environment, "development")
+    settings, failing = _case_qa_failing(environment, "development")
     with failing:
-        tools = create_document_qa_tools(None, MagicMock(), MagicMock(), settings)
-    assert tools["kb_qa_tool"] is None
+        tool = create_case_evidence_qa_tool(MagicMock(), MagicMock(), settings)
+    assert tool is None
 
 
 def test_a_tool_arm_refuses_where_it_must_not_degrade(environment):
-    settings, failing = _kb_qa_failing(environment, "production")
+    settings, failing = _case_qa_failing(environment, "production")
     with failing, pytest.raises(RequiredServiceConstructionError) as refused:
-        create_document_qa_tools(None, MagicMock(), MagicMock(), settings)
+        create_case_evidence_qa_tool(MagicMock(), MagicMock(), settings)
     assert isinstance(refused.value.__cause__, ImportError)
     assert str(refused.value) == (
-        "The document Q&A tools could not be constructed where the deployment "
+        "The case evidence Q&A tool could not be constructed where the deployment "
         "must not degrade: ImportError"
     )
 

@@ -151,6 +151,20 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.13.1",
+        level="PATCH",
+        title=(
+            "A turn's `sources` with `metadata.trigger` `kb_qa` are now the runbook "
+            "sections the reply says it used, not every section the search found (#3650)."
+        ),
+        body=r"""A reply no longer ends with a `*Sources: ...*` line naming runbooks. `sources` is
+the only citation of a runbook, and it is checked for each reader. A client that showed
+runbooks from that line reads `sources` instead. Replies stored before this keep their
+line. Every section the reply used is listed: the cap of five, two per runbook, is gone.
+
+PATCH: no field, type or status changes.""",
+    ),
+    ContractChange(
         version="19.13.0",
         level="MINOR",
         title=(

@@ -131,7 +131,7 @@ async def _relayed(result: ToolResult) -> str:
     )
     text = str.__str__(redacted)
     if len(text) > loop.TOOL_RESULT_MAX_CHARS:
-        text = loop._truncate_tool_result(text, "search_file")[0]
+        text = loop._truncate_tool_result(text)[0]
     return text
 
 

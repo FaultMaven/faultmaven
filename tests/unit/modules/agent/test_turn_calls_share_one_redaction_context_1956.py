@@ -55,7 +55,6 @@ from faultmaven.modules.agent.domain.services.out_of_band import TRIAGE_MAX_TOKE
 from faultmaven.modules.agent.tools.base import ToolContext
 from faultmaven.modules.agent.tools.case_evidence_qa import AnswerFromCaseEvidence
 from faultmaven.modules.agent.tools.deep_analysis_tool import DeepAnalysisTool
-from faultmaven.modules.agent.tools.kb_qa import AnswerFromKB
 from faultmaven.modules.agent.tools.kb_tool_adapter import (
     CaseEvidenceQAAdapter,
     KBToolAdapter,
@@ -225,24 +224,6 @@ class TestCaseEvidenceSearchSendsRedactedChunks:
         # The answer goes back into the loop with the placeholder, which the
         # engine reverses in the final reply from the same registry.
         assert PSEUDONYM in result.data
-
-
-class TestKBQASendsRedactedSynthesis:
-    async def test_the_synthesis_prompt_is_case_redacted(self):
-        router = _RecordingRouter(content="Rotate the credential.")
-        redaction = _MarkingRedaction()
-        adapter = KBToolAdapter(
-            AnswerFromKB(vector_store=_Store(), llm_router=router),
-            admit=admit_every_parent,
-        )
-
-        result = await adapter.execute_with_context(
-            {"question": f"what to do when {RAW} cannot log in?"},
-            _tool_context(redaction),
-        )
-
-        assert result.success, result.error
-        _assert_redacted(router)
 
 
 class TestDeepAnalysisSendsRedactedSections:

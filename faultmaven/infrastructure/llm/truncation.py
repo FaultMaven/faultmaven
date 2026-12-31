@@ -70,9 +70,8 @@ logger = logging.getLogger(__name__)
 #
 # It goes at the HEAD, and that is load-bearing rather than stylistic. Every
 # consumer that annotates feeds a relay which trims to a character cap by
-# KEEPING THE HEAD — ``MilestoneEngine._format_tool_result`` gives a kb_qa
-# answer 7410 characters and cuts the rest, and ``_truncate_tool_result`` does
-# the same for tier-2. A response that filled a 2000-token cap is roughly
+# KEEPING THE HEAD — ``_truncate_tool_result`` cuts a result at 8,000
+# characters. A response that filled a 2000-token cap is roughly
 # 7800-8200 characters, so a notice appended at the tail lands squarely in the
 # dropped region — dropped, that is, in exactly the case where the answer is
 # longest and its incompleteness matters most. At the head it always survives.

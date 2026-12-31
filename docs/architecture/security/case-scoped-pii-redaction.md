@@ -52,7 +52,7 @@ MilestoneEngine._process_turn_impl()      (handed the same context)
   ├─ Redact the prompt with the case-scoped registry              (StructuredOutputGenerator)
   ├─ Send to LLM
   ├─ LLM calls tool → execute → redact result with SAME registry → return to LLM
-  │  (a tool that calls a model itself — kb_qa, case_evidence_search,
+  │  (a tool that calls a model itself — case_evidence_search,
   │  deep_analysis — sends through the SAME context, via ToolContext)
   ├─ LLM responds with placeholders
   └─ Save registry to Redis                                       (_finalize_turn)
@@ -232,7 +232,7 @@ In the engine's tool loop every message is minted: the base prompt by `case_reda
 
 | Call | Carries | Reversed |
 | --- | --- | --- |
-| `case_evidence_search` / `kb_qa` synthesis (`DocumentQATool.answer_question`) | case evidence chunks (stored raw) / KB chunks | in the engine's final reply, from the registry the call filled |
+| `case_evidence_search` synthesis (`DocumentQATool.answer_question`) | case evidence chunks (stored raw) | in the engine's final reply, from the registry the call filled |
 | `deep_analysis` (`LocalTier2Service.analyze`) | raw file sections | same |
 | Intent classifier (`IntentResolver._classify`) | the user's typed message | nothing to reverse (a digit) |
 | Out-of-band triage and answer (`out_of_band.py`) | the user's message and the last answer | the answer, by the service with the turn's context |
@@ -374,7 +374,7 @@ If a user types `<IP_ADDRESS_1>` in their message, `reverse()` would replace it 
 | `core/investigation/milestone_engine/generation.py` | Redacts the prompt and each tool result (`StructuredOutputGenerator`); puts the context on `ToolContext` |
 | `core/investigation/milestone_engine/turn_completion.py` | Saves the registry (`_finalize_turn`) |
 | `core/investigation/milestone_engine/terminal_turns.py` | The terminal Q&A path, on the turn's context |
-| `modules/agent/tools/document_qa_tool.py`, `core/preprocessing/tier2/local_service.py` | `kb_qa` / `case_evidence_search` synthesis and `deep_analysis`, sent through the turn's context |
+| `modules/agent/tools/document_qa_tool.py`, `core/preprocessing/tier2/local_service.py` | `case_evidence_search` synthesis and `deep_analysis`, sent through the turn's context |
 | `core/investigation/intent_resolver.py`, `modules/agent/domain/services/out_of_band.py` | The intent classifier and the out-of-band triage and answer, sent through the turn's context |
 | `modules/case/api/title_generation.py` | The case title: its own context through the loader; never reversed |
 | `modules/agent/domain/services/investigation_service/turn_results.py` | Reverse-substitution (`_absorb_engine_result`) |

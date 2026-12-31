@@ -26,6 +26,7 @@ from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
 )
 from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
 from faultmaven.providers.tenancy.factory import BUILTIN_MULTI
+from tests.kb_store import kb_store
 from tests.model_content import disabled_redaction
 from tests.utils import admit_every_parent
 
@@ -348,21 +349,14 @@ async def test_pull_the_kb_tool_searches_exactly_the_context_scope():
         redaction_ctx=redaction,
         given_tools=NO_TOOLS,
     )
-    wrapped = MagicMock()
-    wrapped.answer = AsyncMock(return_value=("answer", []))
+    store = kb_store()
 
-    result = await KBToolAdapter(
-        wrapped, admit=admit_every_parent
-    ).execute_with_context({"question": "q"}, context)
+    result = await KBToolAdapter(store, admit=admit_every_parent).execute_with_context(
+        {"question": "q"}, context
+    )
 
     assert result.success, result.error
-    wrapped.answer.assert_awaited_once_with(
-        question="q",
-        scope_filter=DRIVER_SCOPE,
-        k=5,
-        redaction_ctx=redaction,
-        admit=admit_every_parent,
-    )
+    assert store.hybrid_search.await_args.kwargs["where"] == DRIVER_SCOPE
 
 
 def _runbook_creator(teams: _Teams, shares: _Shares):

@@ -22,10 +22,10 @@ from faultmaven.core.investigation.kb_question import (
     KbLookup,
     KbLookupStatus,
     excerpt_of,
+    section_heading,
 )
 from faultmaven.core.investigation.milestone_engine.kb_prefetch import (
     _admit_diverse,
-    _chunk_label,
 )
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
     case_retrieval_scope,
@@ -126,7 +126,7 @@ async def look_up_kb_question(deps: Any, case: Any, question: dict) -> KbLookup:
     entries = tuple(
         {
             "title": r.title,
-            "section": _chunk_label(r.content or r.snippet),
+            "section": section_heading(r.content or r.snippet),
             "summary": excerpt_of(r.content or r.snippet),
             "score": r.score,
             "type": getattr(r, "document_type", "runbook"),

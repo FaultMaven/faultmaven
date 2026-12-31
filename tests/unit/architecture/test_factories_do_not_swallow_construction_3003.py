@@ -69,7 +69,7 @@ ARMS: dict[tuple[str, str], tuple[tuple[str | None, str], ...]] = {
         (DECLARED, "the conversion service, optional by §7's declaration"),
     ),
     ("tools.py", "create_registry_tools"): (_CONFIGURED,),
-    ("tools.py", "create_document_qa_tools"): (_CONFIGURED,),
+    ("tools.py", "create_case_evidence_qa_tool"): (_CONFIGURED,),
     ("tools.py", "register_tools"): (_CONFIGURED,) * 4,
     ("_container_impl.py", "<module>"): (
         (

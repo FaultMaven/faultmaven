@@ -543,8 +543,7 @@ class TestCitationInstructions:
         assert json.loads(body)["label"] == "app.log"
 
     def test_guidance_leads_so_truncation_cannot_remove_it(self):
-        """``_truncate_tool_result`` protects a tail only for kb_qa; every
-        other tool takes a head-first ``text[:cap]``. A tail-appended
+        """``_truncate_tool_result`` keeps the head, ``text[:cap]``. A tail-appended
         citation rule is therefore deleted on exactly the results large
         enough to need it — a search_file excerpts call over a big paste
         (#1198 review)."""
@@ -565,9 +564,7 @@ class TestCitationInstructions:
         assert (
             len(content) > StructuredOutputGenerator.TOOL_RESULT_MAX_CHARS
         ), "fixture must exceed the cap or it proves nothing"
-        cut, _dropped = StructuredOutputGenerator._truncate_tool_result(
-            content, "search_file"
-        )
+        cut, _dropped = StructuredOutputGenerator._truncate_tool_result(content)
         assert "CITATION" in cut
         assert "In pasted text (turn 3), line 42" in cut
 

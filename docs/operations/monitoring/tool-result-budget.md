@@ -26,20 +26,16 @@ a hand-measured wrapper size, for one tool, on one run.
 The cap is a **single global constant shared by tools that are not alike**,
 which is why every metric here is labeled by tool:
 
-- `kb_qa` relays curated prose written to a synthesis prompt that explicitly
-  asks for full procedure ("preserve procedural detail … compress only
-  background context, never actionable steps"). A head-first cut removes
-  exactly what that prompt was written to preserve — the remediation steps at
-  the tail.
+- `kb_qa` returns whole runbook sections up to `KB_SECTIONS_MAX_CHARS` (7,000)
+  and lists the rest by title, so a clip here means redaction lengthened the
+  result past the cap. The head-first cut then takes the end of the last
+  section, and a section whose label it removed cannot be cited.
 - `search_file` already shapes itself defensively around the cap: its
   `DEFAULT_CONTEXT_LINES` is kept small explicitly because "large context
   windows cause the `TOOL_RESULT_MAX_CHARS` truncation to cut off matches", and
   its compact result format is justified as fitting "far more results within the
   milestone engine's `TOOL_RESULT_MAX_CHARS` budget". Its clip rate therefore
   reports the health of a workaround, not an unmet need.
-
-Two tools were working around the same unmeasured global limit and neither knew
-its own rate.
 
 ## Metrics
 
@@ -76,38 +72,19 @@ event name `tool_result_truncated`, with four structured fields:
  "dropped_chars": 319}
 ```
 
-(`original_chars` is the *wrapped* result — for `kb_qa` that is the synthesized
-answer plus ~590 characters of relay instruction — because the cap applies to
-the wrapped string. The example above is the 7,729-character answer observed in
-#1088.)
+(`original_chars` is the formatted, redacted result, the string the cap applies
+to. The example is from the run in #1088.)
 
 ```bash
 # Every clip in a run, as JSON records.
 grep tool_result_truncated api.log
 
-# Per-tool clip count and total characters discarded.
-#
-# Deduplicated, and that filter is load-bearing in two ways.
-# A kb_qa answer the formatter trimmed can be re-inflated past the cap by
-# redaction and cut again, emitting a SECOND record for one physical clip:
-# unfiltered, this over-counts those answers in both columns. (The Prometheus
-# counters are protected from that by the marker anchor; this log aggregation
-# is not.)
-#
-# `dropped_chars` means the same thing at both sites -- SOURCE characters
-# destroyed by the cut, not the overflow that preceded it and not the
-# before/after length difference, which would net the inserted markers off the
-# loss. It is comparable across tools and summable.
+# Per-tool clip count and total characters discarded. `dropped_chars` is what
+# the cut destroyed, comparable across tools and summable.
 grep -h tool_result_truncated api.log \
-  | jq -r 'select(.after_formatter_trim != true) | [.tool, .dropped_chars] | @tsv' \
+  | jq -r '[.tool, .dropped_chars] | @tsv' \
   | awk '{n[$1]++; d[$1]+=$2} END {for (t in n) print t, n[t], d[t]}'
 ```
-
-> The filter keys on `after_formatter_trim`, not on `at`. `at` says *which site
-> cut* (`formatter` or `tool_loop`) and both are real cuts worth seeing;
-> `after_formatter_trim` says *this result was already counted at the other
-> site*, which is the property that makes a record a duplicate. Drop the filter
-> to see second cuts deliberately.
 
 `WARNING` rather than `INFO`: the event discards content the model was meant to
 reason over. It is also the only surface available on a run without
@@ -158,124 +135,22 @@ most `MAX_TOOL_ITERATIONS` (4) iterations, and `_bound_tool_loop_messages`
 elides the oldest tool-exchange groups past the per-call budget (with a marker,
 never a silent drop).
 
-**The kb_qa content costs a bounded, decaying tail across turns.** "One turn" is
-true of the tool *message* and false of the *content*, on the one tool this
-issue is about. The kb_qa wrapper instructs the model to place the answer into
-`agent_response` and preserve its diagnostic steps rather than collapse them.
-That `agent_response` **is** persisted as a case message, and
-`_build_graduated_history` replays the last `HISTORY_VERBATIM_TURNS` (3) turns
-verbatim — smart-truncating every agent response over
-`HISTORY_AGENT_TRUNCATE_THRESHOLD` (600 chars) but the newest, which is cut
-only past `LATEST_REPLY_MAX_CHARS` (4,000; fm#2101) — before collapsing older
-turns to one-line summaries.
+**What the model copies into its reply costs a bounded tail across turns.**
+`agent_response` is persisted as a case message, and the case's history replays
+it: whole for the first `HISTORY_VERBATIM_TURNS` (3) turns, then shortened. That
+cost follows what the model chose to write, not the size of the result, and none
+of these metrics observe it.
 
-So KB content does recur across turns, through the **assistant** message rather
-than the tool message, over a bounded window that decays as history graduates.
-Neither "every subsequent turn" (wrong channel, too strong) nor "one turn"
-(right about tool messages, too weak about kb_qa).
+**The paired-constant guard.** `DocumentQATool.SYNTHESIS_MAX_TOKENS`
+(`case_evidence_search`'s answers) is sized against this cap in both directions
+and pinned by `tests/unit/modules/agent/tools/test_synthesis_budget.py`. That
+test **fails by design** if `TOOL_RESULT_MAX_CHARS` is raised on its own. Change
+both constants together, or neither.
 
-> **Measurement gap.** The recurring half of that cost lives in `agent_response`
-> length and its share of persisted history, which none of these metrics
-> observe. Deciding the ceiling from `tool_result_chars` alone decides it on the
-> intra-turn half only. Size the copy-through half separately before moving the
-> constant.
+## The run that was observed
 
-**The paired-constant guard.** `DocumentQATool.SYNTHESIS_MAX_TOKENS` is sized
-against this cap in both directions and pinned by
-`tests/unit/modules/agent/tools/test_kb_synthesis_budget.py` (#1086, merged).
-That test **fails by design** if `TOOL_RESULT_MAX_CHARS` is raised on its own —
-the guard forcing the paired decision. Change both constants together, or
-neither.
-
-The options on the table, and their trade-offs, are recorded in
-[#1088](https://github.com/FaultMaven/faultmaven/issues/1088). The intended
-sequence is instrument → observe one run → then decide with data.
-
-## The run that was observed, and what it decided
-
-One full standalone simulation, on the image built from the instrumentation
-commit. Small, and deliberately reported as such — but unambiguous on the
-question the instrumentation was added to answer.
-
-| | relayed | truncated | clip rate | dropped |
-|---|---|---|---|---|
-| `kb_qa` | 5 | 3 | **60%** | 540, 655, 1249 chars |
-| `search_file` | 3 | 0 | 0% | — |
-
-> **These overflows are censored lower bounds, not a demand distribution.**
-> The run predates #1094: synthesis was capped at `SYNTHESIS_MAX_TOKENS` (2000)
-> with no retry, and three of the five answers sit within a few percent of what
-> 2000 tokens can write. What was measured is therefore *how far past the relay
-> budget a 2000-token-capped answer reached*, not how long the answer wanted to
-> be. The true overflow is **at least** 540–1249 characters and may be
-> materially larger — #1094 now retries once at up to 4000 tokens, so a
-> post-#1094 run should be expected to show a wider band. `KB_QA_ANSWER_TAIL_SHARE`
-> was sized against these numbers and inherits the caveat; the mechanism does not
-> depend on the number being right, but anything that *does* must re-measure.
-
-Two things follow.
-
-**The global cap binds one tool.** Every clip in the run was `kb_qa`, and every
-one fired at the *formatter* rather than at the loop's cut site. `search_file`
-never came close, which is what its defensive `DEFAULT_CONTEXT_LINES` and
-compact result format were for. So the "one global constant shared by tools
-that are not alike" concern is real, but in the direction of the cap being
-sized for the tools that already work around it and binding only the one that
-does not.
-
-**The measurement gap above narrowed. It did not close the way a first pass
-suggested.** The recurring half — `agent_response` length and its share of
-persisted history — has four regimes, not one, and only the last two are bounded:
-
-| when | path | copy-through cost |
-|---|---|---|
-| case has ≤ `HISTORY_VERBATIM_TURNS` (3) turns | `_build_verbatim_history` | **full length, no truncation call at all** |
-| response ≤ `HISTORY_AGENT_TRUNCATE_THRESHOLD` (600) | `_smart_truncate_agent_response` returns it unchanged | **identity** |
-| response > 600 on the graduated path, not the newest | first + marker + last, trimmed | **bounded, ~≤900** |
-| newest response on the graduated path (fm#2101) | whole; past 4,000, head + marker + tail | **bounded, ≤4,000** |
-
-`_build_verbatim_history` (`context_builder/history.py`) appends
-`f"{role}: {content}\n"` with no truncation of any kind, so a KB answer relayed
-on turn 1 is replayed at full length in the prompts for turns 2, 3 and 4. KB
-lookups concentrate in exactly those early turns — all five in the observed run
-fell in turns 1–5 — so for the first three prompts of a case the cost scales
-**1:1 with what the model copied through**.
-
-Measured on the graduated path only, over the 8 assistant turns of the observed
-case:
-
-| raw `agent_response` | 705 | 1199 | 1367 | 1828 | 2165 | 2485 | 2932 | 4739 |
-|---|---|---|---|---|---|---|---|---|
-| **`_smart_truncate_agent_response`** | 738 | 762 | 826 | 632 | 406 | 413 | 725 | 182 |
-
-That is the third regime and it is genuinely bounded — the bound, ~≤900, is
-what the argument needs. It is *not* evidence of being uncorrelated with input,
-which was an extrapolation from a function measured outside the path that calls
-it.
-
-So the honest statement is narrower than "the objection does not survive". What
-survives: the tool message itself is intra-turn and bounded twice, and the
-copy-through is bounded above by what the **model** chooses to write, which in
-the observed run compressed 5.2–8.7 KB answers into 1.2–2.9 KB responses. What
-does not survive: any claim that the copy-through is invariant to the answer's
-size. It is replayed whole for three prompts before any banding starts. Size
-that regime before moving the ceiling.
-
-**What was changed, and what was not.** Neither constant moved. The clip is not
-principally a ceiling problem: the synthesizer was never told the ceiling
-existed. It is instructed to preserve full procedural detail, given 2000 tokens
-(up to 4000 since #1094's retry), and the relay then removes the overflow
-**head-first** — deleting the remediation steps the prompt exists to protect,
-and the `Sources:` line that `KB_QA_RELAY_SUFFIX` instructs the model to cite
-"from the content above". So #1088's options 3 and 4 shipped and option 2 did
-not:
-
-- the synthesis prompt now states its allowance (`KB_ANSWER_RELAY_CHARS`), so
-  the model drops background deliberately rather than having its tail removed;
-- when the answer still overflows, the cut removes the **middle**
-  (`KB_QA_ANSWER_TAIL_SHARE`), so the procedure's ending and its source line
-  survive.
-
-Because no constant moved, the paired-constant guard stays green and the
-context budget is unchanged. Re-read the clip rate from this dashboard after a
-run on the new prompt before considering the ceiling itself again.
+One standalone simulation, when `kb_qa` still relayed an answer a second model
+wrote: 3 of 5 `kb_qa` results were cut (540, 655 and 1,249 characters) and none
+of 3 `search_file` results. The cap bound one tool, and that tool no longer
+returns that text (#3650), so those rates say nothing about it now. Read the
+clip rate again before considering the ceiling.

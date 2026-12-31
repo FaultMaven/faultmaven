@@ -75,64 +75,30 @@ def create_registry_tools(
     return tools
 
 
-def create_document_qa_tools(
+def create_case_evidence_qa_tool(
     case_vector_store: CaseVectorStore | None,
-    knowledge_vector_store: IKnowledgeVectorStore | None,
     llm_provider: Any,
     settings: FaultMavenSettings,
-) -> dict[str, Any | None]:
-    """Create document Q&A tools.
-
-    Two tools:
-    - KB Q&A: unified search across all KB scopes (global + personal + team)
-    - Case Evidence Q&A: case-scoped forensic analysis
-
-    Args:
-        case_vector_store: CaseVectorStore for case evidence (case_{case_id} collections)
-        knowledge_vector_store: KnowledgeVectorStore for KB (faultmaven_kb collection)
-        llm_provider: LLM provider for Q&A synthesis
-        settings: Application settings
-
-    Returns:
-        Dict with tool instances (may be None if unavailable)
-    """
-    result = {
-        "case_evidence_qa_tool": None,
-        "kb_qa_tool": None,
-    }
-
+) -> Any | None:
+    """The answerer behind ``case_evidence_search``, or ``None`` when there is
+    no case vector store (``case_{case_id}`` collections) to answer from."""
     if settings.server.skip_service_checks:
-        logger.debug("Document Q&A tools skipped (SKIP_SERVICE_CHECKS=True)")
-        return result
-
+        logger.debug("Case evidence Q&A skipped (SKIP_SERVICE_CHECKS=True)")
+        return None
+    if not case_vector_store:
+        return None
     try:
-        # Case Evidence Q&A (case-scoped, separate collections)
-        if case_vector_store:
-            from faultmaven.modules.agent.tools.case_evidence_qa import (
-                AnswerFromCaseEvidence,
-            )
+        from faultmaven.modules.agent.tools.case_evidence_qa import (
+            AnswerFromCaseEvidence,
+        )
 
-            result["case_evidence_qa_tool"] = AnswerFromCaseEvidence(
-                vector_store=case_vector_store,
-                llm_router=llm_provider,
-            )
-
-        # Unified KB Q&A (all scopes, metadata-filtered on faultmaven_kb)
-        if knowledge_vector_store:
-            from faultmaven.modules.agent.tools.kb_qa import AnswerFromKB
-
-            result["kb_qa_tool"] = AnswerFromKB(
-                vector_store=knowledge_vector_store,
-                llm_router=llm_provider,
-            )
-
-        logger.info("✅ Created document Q&A tools (case evidence, unified KB)")
-
+        return AnswerFromCaseEvidence(
+            vector_store=case_vector_store, llm_router=llm_provider
+        )
     except Exception as e:
-        logger.warning(f"Document Q&A tools creation failed: {exception_log_name(e)}")
-        unbuilt_where_must_not_degrade("The document Q&A tools", e, settings)
-
-    return result
+        logger.warning(f"Case evidence Q&A creation failed: {exception_log_name(e)}")
+        unbuilt_where_must_not_degrade("The case evidence Q&A tool", e, settings)
+        return None
 
 
 def create_evidence_reclassifier(container: BaseDIContainer) -> Any | None:
@@ -225,29 +191,14 @@ def register_tools(container: BaseDIContainer) -> None:
         (t for t in tools if isinstance(t, WebSearchTool)), None
     )
 
-    # Create document Q&A tools
+    # The answerer behind ``case_evidence_search``
     llm_provider = container.get_service("llm_provider")
     case_vector_store = getattr(container, "case_vector_store", None)
-
-    # The one KB vector store, built and registered by register_infrastructure
-    # (register_knowledge_vector_store). Building a second here gave kb_qa and
-    # KnowledgeService a store of their own, with its own term-stats index and
-    # circuit breaker, and left the registered one unused.
-    knowledge_vector_store = getattr(container, "knowledge_vector_store", None)
-
-    qa_tools = create_document_qa_tools(
-        case_vector_store,
-        knowledge_vector_store,
-        llm_provider,
-        settings,
+    container.case_evidence_qa_tool = create_case_evidence_qa_tool(
+        case_vector_store, llm_provider, settings
     )
-
-    # Set tool instances on container
-    container.case_evidence_qa_tool = qa_tools["case_evidence_qa_tool"]
-    container.kb_qa_tool = qa_tools["kb_qa_tool"]
-
-    # Add Q&A tools to tools list
-    container.tools.extend([t for t in qa_tools.values() if t is not None])
+    if container.case_evidence_qa_tool is not None:
+        container.tools.append(container.case_evidence_qa_tool)
 
     # The case evidence adapter (an AgentTool wrapper for the DA loop). The
     # ``kb_qa`` adapter is built by ``_create_investigation_tools``, after the
@@ -255,8 +206,8 @@ def register_tools(container: BaseDIContainer) -> None:
     from faultmaven.modules.agent.tools.kb_tool_adapter import CaseEvidenceQAAdapter
 
     container.case_evidence_qa_adapter = (
-        CaseEvidenceQAAdapter(wrapped_tool=qa_tools["case_evidence_qa_tool"])
-        if qa_tools["case_evidence_qa_tool"]
+        CaseEvidenceQAAdapter(wrapped_tool=container.case_evidence_qa_tool)
+        if container.case_evidence_qa_tool
         else None
     )
 

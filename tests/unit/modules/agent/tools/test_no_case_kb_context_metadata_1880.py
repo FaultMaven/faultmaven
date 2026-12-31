@@ -15,7 +15,7 @@ path when it is built.
 
 import dataclasses
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -23,10 +23,8 @@ import faultmaven.modules.agent.tools.base as tools_base
 from faultmaven.core.investigation.milestone_engine.dependencies import EngineDeps
 from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
 from faultmaven.modules.agent.tools.base import ToolContext
-from faultmaven.modules.agent.tools.document_qa_tool import DocumentQATool
-from faultmaven.modules.agent.tools.kb_configs.unified_kb_config import (
-    UnifiedKBConfig,
-)
+from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
+from tests.kb_store import kb_store
 from tests.model_content import disabled_redaction
 from tests.utils import admit_every_parent
 
@@ -84,21 +82,20 @@ async def test_build_tool_context_carries_no_kb_context_metadata():
 
 
 async def test_the_kb_tool_sends_no_context_metadata_to_hybrid_search():
-    vector_store = MagicMock()
-    vector_store.hybrid_search = AsyncMock(
-        return_value=[{"content": "c", "metadata": {"title": "Doc"}, "score": 0.5}]
+    vector_store = kb_store(
+        {"content": "c", "metadata": {"title": "Doc"}, "score": 0.5}
     )
-    llm_router = MagicMock()
-    llm_router.route = AsyncMock(return_value=MagicMock(content="answer"))
-    tool = DocumentQATool(vector_store, llm_router, UnifiedKBConfig())
-
-    await tool.answer_question(
-        question="rollback procedure",
-        scope_id=None,
-        k=5,
-        filters={"$or": [{"scope": "global"}]},
+    context = ToolContext(
+        session_id="case_1880",
+        case_id="case_1880",
+        enterprise_id="ent_1",
+        user_id="u_1",
+        kb_scope_filter={"scope": "global"},
         redaction_ctx=disabled_redaction(),
-        admit=admit_every_parent,
+    )
+
+    await KBToolAdapter(vector_store, admit=admit_every_parent).execute_with_context(
+        {"question": "rollback procedure"}, context
     )
 
     kwargs = vector_store.hybrid_search.await_args.kwargs

@@ -207,15 +207,13 @@ class TestPrefetchFloorAndScope:
 
         ``_prefetch_kb_context`` filters ``SearchResult.score``, which
         ``KnowledgeService.search_knowledge`` passes through verbatim from
-        ``KnowledgeVectorStore.search`` — the identical scale the QA tool's
-        ``relevance_threshold`` is calibrated against. They drifted apart in the
+        ``KnowledgeVectorStore.search`` — the identical scale
+        ``KB_SECTION_MIN_SCORE`` is calibrated against. They drifted apart in the
         fix for #1072 exactly because nothing tied them together.
         """
-        from faultmaven.modules.agent.tools.kb_configs.unified_kb_config import (
-            UnifiedKBConfig,
-        )
+        from faultmaven.modules.agent.tools.kb_sections import KB_SECTION_MIN_SCORE
 
-        assert KB_PREFETCH_RELEVANCE_THRESHOLD == UnifiedKBConfig().relevance_threshold
+        assert KB_PREFETCH_RELEVANCE_THRESHOLD == KB_SECTION_MIN_SCORE
 
     @pytest.mark.asyncio
     async def test_prefetch_keeps_weakest_on_topic_and_drops_adjacent_off_topic(self):
