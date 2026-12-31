@@ -1,7 +1,7 @@
 # Case Archiving
 
 **Status:** being built. Nothing archives a case yet. The API already treats a case that carries the
-mark as *The mark* and *Reading the record* say, except for the date. The work is
+mark as *The mark* and *Reading the record* say, and shows the date once one is set. The work is
 [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
 stays so: the hosted service switches it on after the last stage.
 
@@ -20,11 +20,14 @@ holds it.
 
 A daily job marks a case as archived when 90 days have passed since the latest of its end, its last
 user turn and an undo. The last user turn is read from the case's messages. From 14 days before, the
-case shows the date.
+case shows the date (`archives_at` in `GET /cases/{id}`). The date is never shown later than it is:
+when the job is late, it lies in the past, and the case is archived at the job's next run.
 
-The job is switched on in a release after the one that carries it, with a start date 14 days ahead.
-No case is archived before that date, and the notice shows from the day it is set. So no case is
-archived without its notice.
+The job is switched on in a release after the one that carries it, with a start date 14 days ahead
+(`CASE_ARCHIVING_START_DATE`, a day that begins at 00:00 UTC). No case is archived before that date,
+and the notice shows from the day it is set. So no case is archived without its notice. Nothing
+checks that the date is 14 days ahead; whoever sets it does. Without a date there is no notice and
+no job, and outside the hosted service every process that reads the settings refuses to run with one.
 
 Once marked, the case leaves the lists and search. Every request that would write to it answers 409
 with the error code `CASE_ARCHIVED`: a turn, an upload, an edit, a title, a report, a new share, a

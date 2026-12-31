@@ -422,9 +422,10 @@ class TestGetCase:
     async def test_a_case_nobody_deletes_reads_todays_keys_and_deleting_false(
         self, client, mock_case_service, mock_case, headers
     ):
-        """#2510 adds ``deleting``, #3140 S4c-1 ``outcome`` and #3576
-        ``archive`` to the detail read, and nothing else. A case with no outcome
-        record has none, and one that is not archived has no ``archive``."""
+        """#2510 adds ``deleting``, #3140 S4c-1 ``outcome`` and #3576 ``archive``
+        and ``archives_at`` to the detail read, and nothing else. A case with no
+        outcome record has none, one that is not archived has no ``archive``, and
+        a server with no start date for archiving shows no ``archives_at``."""
         mock_case.progress.outcome = None
         mock_case_service.get_case.return_value = mock_case
 
@@ -434,8 +435,10 @@ class TestGetCase:
             "deleting",
             "outcome",
             "archive",
+            "archives_at",
         }
         assert data["archive"] is None
+        assert data["archives_at"] is None
         assert data["deleting"] is False
         assert data["outcome"] is None
         mock_case_service.delete_in_progress.assert_awaited_once_with(

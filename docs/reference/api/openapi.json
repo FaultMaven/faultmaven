@@ -1539,6 +1539,19 @@
             ],
             "description": "Set when the case is archived: it is read-only and in no list or search. On `GET /cases/{case_id}` its `description` is then a fixed text and its counts are 0, which says nothing about what the case held. `GET /cases/{case_id}/record` holds that; every other read of its content answers 409 `CASE_ARCHIVED`. Null for a case that is not archived."
           },
+          "archives_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The earliest time this finished case can be archived, in UTC: 90 days after the latest of its end, its last user turn and an undo of its archiving, and never before the server's start date. A daily job archives the case at its next run after that, so the time can be in the past: the case is then due to be archived. A new turn moves it. Null until 14 days before it, for a case that is not finished, is archived or is being deleted, and on a server that archives nothing. Set on `GET /cases/{case_id}`; null on every other surface that embeds `CaseDetail`.",
+            "title": "Archives At"
+          },
           "case_id": {
             "title": "Case Id",
             "type": "string"
@@ -3478,6 +3491,19 @@
             "description": "'local' or 'oauth'",
             "title": "Auth Mode",
             "type": "string"
+          },
+          "case_archiving_start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "No case is archived before this day begins, at 00:00 UTC (CASE_ARCHIVING_START_DATE). Null: no case is archived.",
+            "title": "Case Archiving Start Date"
           },
           "container_memory": {
             "$ref": "#/components/schemas/ContainerMemoryStatus",
@@ -8493,7 +8519,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "19.10.0"
+    "version": "19.11.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -11762,7 +11788,7 @@
         ]
       },
       "get": {
-        "description": "Get a specific case by ID (v2.0 milestone-based)\n\nReturns full case details with milestone progress, investigation stage,\nand completion percentage.\n\nWhile a delete of the case runs, `deleting` is true: show the case\nread-only and read it again until it is gone (404) or `deleting` clears\n(#2510).\n\nFor an archived case `archive` is set, `description` is a fixed text and the\ncounts are 0: its title, state, how it ended, creator, driver and shares\nstay. What it held is in `GET /cases/{case_id}/record`. Every other route\nthat returns its content, and every write but a delete and an unshare,\nanswers 409 `CASE_ARCHIVED`.",
+        "description": "Get a specific case by ID (v2.0 milestone-based)\n\nReturns full case details with milestone progress, investigation stage,\nand completion percentage.\n\nWhile a delete of the case runs, `deleting` is true: show the case\nread-only and read it again until it is gone (404) or `deleting` clears\n(#2510).\n\nFor an archived case `archive` is set, `description` is a fixed text and the\ncounts are 0: its title, state, how it ended, creator, driver and shares\nstay. What it held is in `GET /cases/{case_id}/record`. Every other route\nthat returns its content, and every write but a delete and an unshare,\nanswers 409 `CASE_ARCHIVED`. From 14 days before a finished case can be\narchived, `archives_at` says when.",
         "operationId": "get_case_api_v1_cases__case_id__get",
         "parameters": [
           {

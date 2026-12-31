@@ -631,6 +631,21 @@ class CaseDetail(BaseModel):
         ),
     )
 
+    archives_at: Optional[datetime] = Field(
+        default=None,
+        description=(
+            "The earliest time this finished case can be archived, in UTC: 90 "
+            "days after the latest of its end, its last user turn and an undo of "
+            "its archiving, and never before the server's start date. A daily "
+            "job archives the case at its next run after that, so the time can "
+            "be in the past: the case is then due to be archived. A new turn "
+            "moves it. Null until 14 days before it, for a case that is not "
+            "finished, is archived or is being deleted, and on a server that "
+            "archives nothing. Set on `GET /cases/{case_id}`; null on every "
+            "other surface that embeds `CaseDetail`."
+        ),
+    )
+
     def without_content(self) -> "CaseDetail":
         """This view with the case's content left out, as an archived case is
         shown to its readers."""

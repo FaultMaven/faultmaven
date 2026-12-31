@@ -405,7 +405,9 @@ confident exceed 32K, so its incompleteness is harmless. The GAP-3 overflow
 backstop (step 4 above) uses `prompt_budget` when there is one and skips the
 check otherwise. The resolved budget — target, window (if known), hard
 ceiling, and `window_known` — is surfaced at `/debug/llm-providers`
-(`prompt_budget` block) and logged per turn.
+(`prompt_budget` block). The per-turn `prompt_allocation` record carries the
+target and the hard ceiling, not the window or `window_known`
+(`prompt-token-budget-allocation.md` §11).
 
 ---
 
