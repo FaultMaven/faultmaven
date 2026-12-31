@@ -46,6 +46,7 @@ from faultmaven.core.investigation.problem_status import (
 from faultmaven.core.investigation.prompts.context_builder.budget import (
     structural_index_is_searchable,
 )
+from faultmaven.core.investigation.quoted_words import holds_quote
 from faultmaven.core.investigation.terminal_transitions import open_disposition_offer
 from faultmaven.core.investigation.working_conclusion_generator import (
     generate_working_conclusion,
@@ -71,6 +72,7 @@ from faultmaven.modules.case.contracts import (
     SolutionType,
     WorkingConclusion,
     fix_identity,
+    is_server_written_user_row,
     is_workaround_downgrade,
 )
 
@@ -1447,8 +1449,8 @@ def _downgraded_fix_clause(fix: Any) -> str:
     return (
         f" DIAGNOSTIC {aid} is a downgraded fix. Only if the user reported "
         f"carrying out {aid}, set solution_accepted with accepted_action_ref "
-        f"{aid} (accepted_fix_reported_in previous_message when they reported "
-        "it in the previous message): that registers it as the fix once its "
+        f"{aid} and accepted_fix_report_quote, their words saying so: that "
+        "registers it as the fix once its "
         "root cause is established, and puts the report on record until then."
     )
 
@@ -1923,7 +1925,7 @@ def decide_fix_acceptance(
     settles what a hold cannot change and carries the rest, justified, on its
     bundle; the replay applies the same state rule (``_register_carried_fix``)."""
     ref = _normalise_id_ref(getattr(m, "accepted_action_ref", None)) or None
-    declared = getattr(m, "accepted_fix_reported_in", None) == "previous_message"
+    quote = getattr(m, "accepted_fix_report_quote", None)
     if not getattr(m, "solution_accepted", False):
         if ref:
             _add_system_feedback(
@@ -1932,18 +1934,18 @@ def decide_fix_acceptance(
                 "with solution_accepted. Set both only when the user reports "
                 "carrying out that fix.",
             )
-        if declared:
+        if quote:
             _ignore_fix_report(case, metadata, "unaccepted")
         return None
     entries = _fix_entries(proposals, held, fixes)
     # The turn a refused report is recorded at (INV-49): the user's previous
-    # message when the model declares it (#2427), on a live turn only; a hold
-    # turn carries its decision at this turn.
-    report_turn = (
-        max(1, case.current_turn - 1)
-        if declared and held is None
-        else case.current_turn
-    )
+    # message when the words that report it are there (#2427, #3652), on a
+    # live turn only; a hold turn carries its decision at this turn.
+    said_in = _turn_saying(case, quote, user_message)
+    earlier = said_in == case.current_turn - 1
+    if quote and said_in is None and held is None:
+        _ignore_fix_report(case, metadata, "unquoted", turn=case.current_turn)
+    report_turn = case.current_turn - (1 if earlier and held is None else 0)
     named = (
         next((a for a in case.proposed_actions if a.action_id == ref), None)
         if held is None and licensed and ref and not ref.startswith("new_index_")
@@ -1972,7 +1974,7 @@ def decide_fix_acceptance(
             return None
         if _registration_justified(case, metadata):
             _carry_fix(case, identity, user_message, metadata)
-            if declared:
+            if earlier:
                 _ignore_fix_report(case, metadata, "carried", turn=case.current_turn)
         return None
     bearer = _newest_fix_bearer(case, identity, fixes, licensed=bool(licensed))
@@ -2087,7 +2089,7 @@ def decide_deferred_fix_acceptance(
             user_message,
             metadata,
             solution_action=bearer,
-            fix_reported_in=getattr(m, "accepted_fix_reported_in", None),
+            fix_report_quote=getattr(m, "accepted_fix_report_quote", None),
             minted=fixes,
         )
     return bearer
@@ -2139,14 +2141,13 @@ def _register_carried_fix(
 def _ignore_fix_report(
     case: Case, metadata: dict[str, Any], reason: str, **turns: Any
 ) -> None:
-    """``accepted_fix_reported_in`` previous_message was not applied (#2427):
-    logged with the decider's code and turns, and one line, rendered after the
-    cycle's record, so the model does not go on reading the fix as dated to
-    the previous message, as for an ignored ``accepted_action_ref``.
+    """``accepted_fix_report_quote`` did not date the fix to the previous
+    message (#2427): logged with the decider's code and turns, and one line,
+    rendered after the cycle's record, so the model does not go on reading the
+    fix as dated there, as for an ignored ``accepted_action_ref``.
     ``reason`` is the decider's code, ``turns`` the turns its line names."""
     logger.info(
-        "Case %s: accepted_fix_reported_in=previous_message ignored at turn %s: "
-        "%s %s",
+        "Case %s: accepted_fix_report_quote ignored at turn %s: " "%s %s",
         case.case_id,
         case.current_turn,
         reason,
@@ -2155,10 +2156,32 @@ def _ignore_fix_report(
     record_decision(metadata, NoticeCode.FIX_REPORT_IGNORED, reason=reason, **turns)
 
 
+def _turn_saying(case: Case, quote: Optional[str], user_message: str) -> Optional[int]:
+    """The turn of the user's message that holds ``quote``, the words the model
+    gives as reporting the fix (``accepted_fix_report_quote``): this turn's
+    message first, then the one before it; None when neither does. The model
+    gives the words and the record says which message they are in. Asked to
+    name the message, the model dated fixes to messages that refused, deferred
+    or never mentioned them (#3652). That the words report the fix is its
+    reading."""
+    turn = case.current_turn
+    if holds_quote(user_message, quote):
+        return turn
+    said = {
+        row.get("turn_number")
+        for row in case.messages or []
+        if row.get("role") == "user"
+        and row.get("turn_number") in (turn, turn - 1)
+        and not is_server_written_user_row(row)
+        and holds_quote(str(row.get("content") or ""), quote)
+    }
+    return max(said, default=None)
+
+
 def _date_to_the_report(case: Case, target: Any, metadata: dict[str, Any]) -> None:
     """Date ``target``, a live SOLUTION registration stamped this turn, to the
-    previous turn: the model declared that the user reported carrying it out
-    in their previous message (``accepted_fix_reported_in``, #2427). Nothing is
+    previous turn: the words that report it are in the user's previous message
+    and not in this one (``_turn_saying``, #2427, #3652). Nothing is
     inferred from the evidence; ``registered_in_turn`` keeps this turn. Not
     when the record holds the user's report of carrying it out before the
     previous message (``reported_turn``, #3039 R2).
@@ -2187,9 +2210,6 @@ def _date_to_the_report(case: Case, target: Any, metadata: dict[str, Any]) -> No
     )
 
     turn, previous = case.current_turn, case.current_turn - 1
-    if previous < 1:
-        _ignore_fix_report(case, metadata, "no_previous", turn=turn)
-        return
     # The report on record before the previous message stays the record of
     # when it was done (#3039 R2): the stamp's one reader in a decision.
     reported = reported_turn(case, target)
@@ -2263,7 +2283,7 @@ def _apply_stage_gate_side_effects(
     metadata: dict[str, Any],
     *,
     solution_action: Any = None,
-    fix_reported_in: Optional[str] = None,
+    fix_report_quote: Optional[str] = None,
     carried: Any = None,
     minted: Sequence[Any] = (),
     declared: bool = False,
@@ -2343,7 +2363,12 @@ def _apply_stage_gate_side_effects(
             from .statement_revision import emission_turn
 
             target.accepted_in_turn = emission_turn(case, metadata)
-        if is_solution and not by_carry and fix_reported_in == "previous_message":
+        if (
+            is_solution
+            and not by_carry
+            and _turn_saying(case, fix_report_quote, user_message)
+            == case.current_turn - 1
+        ):
             _date_to_the_report(case, target, metadata)
         # INV-33: a SOLUTION acceptance moves the case to TREATMENT (verify the
         # executed fix). Retire the DIAGNOSTIC asks the offer shadowed so an
@@ -2659,7 +2684,7 @@ def _apply_stage_gate_signals(
             user_message,
             metadata,
             solution_action=solution_action,
-            fix_reported_in=getattr(m, "accepted_fix_reported_in", None),
+            fix_report_quote=getattr(m, "accepted_fix_report_quote", None),
             carried=carried,
             minted=fixes,
         )
@@ -2847,7 +2872,11 @@ def refuse_on_invalidated(case: Case, signals: Any, metadata: dict[str, Any]) ->
     if not off or case.progress.problem_status != ProblemStatus.INVALIDATED:
         return signals
     record_decision(metadata, NoticeCode.SIGNALS_ON_INVALIDATED_PROBLEM, signals=off)
-    off = [*off, "accepted_action_ref", "accepted_fix_reported_in"]
+    off = [
+        *off,
+        "accepted_action_ref",
+        "accepted_fix_report_quote",
+    ]
     return signals.model_copy(update=dict.fromkeys(off))
 
 

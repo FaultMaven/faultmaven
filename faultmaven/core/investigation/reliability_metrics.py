@@ -46,8 +46,8 @@ Read as rates, never the numerator alone:
   entry or optional sub-object quarantined, or a state field reset to its
   default, or an out-of-range confidence removed — dropped from an
   update-shaped record, or set aside for ingest to decide on a link — or an
-  off-enum ``MilestoneUpdates.accepted_fix_reported_in``,
-  ``mitigation_disposition`` or ``relief`` dropped, #2427, #2100, #3332),
+  off-enum ``MilestoneUpdates.mitigation_disposition`` or ``relief`` dropped,
+  #2100, #3332),
   ``state_dropped`` (state_updates unrecoverable, conversational fallback),
   ``response_synthesized`` (required agent_response missing, placeholder
   filled, state_updates KEPT),
@@ -82,13 +82,11 @@ Read as rates, never the numerator alone:
   it cares about.
 
 - ``faultmaven_schema_field_repairs_total``: every out-of-range confidence the
-  engine acted on, and every off-enum ``MilestoneUpdates.accepted_fix_reported_in``
-  (#2427), ``mitigation_disposition`` (#2100) or ``relief`` (#3332) it dropped, by ``schema`` (the model class owning the field, e.g.
+  engine acted on, and every off-enum
+  ``MilestoneUpdates.mitigation_disposition`` (#2100) or ``relief`` (#3332) it dropped, by ``schema`` (the model class owning the field, e.g.
   ``HypothesisToAdd``), ``field`` and ``action`` — ``rescaled`` (a value in
   ``(1, 100]`` read as a percentage), ``coerced`` (a ``bool``), ``dropped``
-  (removed from an update-shaped record, the stored value kept; for
-  ``accepted_fix_reported_in``, the value is dropped and the fix is dated to
-  the registration turn) or ``pruned`` (the record carrying it removed).
+  (removed from an update-shaped record, the stored value kept) or ``pruned`` (the record carrying it removed).
   Field-level where the outcome above is body-level, so a repair and a drop
   are counted separately (fm#1502). Link
   confidences are counted at INGEST, the only point that knows whether the link
@@ -212,7 +210,7 @@ REPAIRED_SCHEMAS = (
     "WorkingConclusionUpdate",
 )  # fmt: skip
 REPAIRED_FIELDS = (
-    "accepted_fix_reported_in", "confidence", "likelihood",
+    "confidence", "likelihood",
     "mitigation_disposition", "relief", "root_cause_likelihood",
     "stance_confidence",
 )  # fmt: skip
@@ -220,7 +218,7 @@ REPAIRED_FIELDS = (
 schema_field_repairs_total = Counter(
     "faultmaven_schema_field_repairs_total",
     "Out-of-range confidence values the engine acted on, and off-enum "
-    "MilestoneUpdates.accepted_fix_reported_in, mitigation_disposition and relief "
+    "MilestoneUpdates.mitigation_disposition and relief "
     "values it dropped, labeled by "
     "``schema`` (owning model class), ``field`` and ``action`` (rescaled | "
     "coerced | dropped | pruned | defaulted). Link confidences are counted at "

@@ -384,24 +384,24 @@
     "SYSTEM: 'solution_accepted' was not registered: the fix the user reported running at turn 6 targets a root cause that is no longer established, and a permanent fix needs one (M5). Re-ground the root cause with evidence first, or propose a temporary mitigation (WORKAROUND)."
   ],
   "cycle:fix_report_on_the_first_turn": [
-    "SYSTEM: accepted_fix_reported_in previous_message was ignored: there is no message before turn 1; the fix is dated to turn 1."
+    "SYSTEM: accepted_fix_report_quote was ignored: its words start no sentence of the user's message or of the one before it; the report is dated to turn 1."
   ],
   "cycle:fix_report_without_an_acceptance": [
-    "SYSTEM: accepted_fix_reported_in previous_message was ignored: it is read only with solution_accepted."
+    "SYSTEM: accepted_fix_report_quote was ignored: it is read only with solution_accepted."
   ],
   "cycle:fix_report_on_a_hold_turn": [
     "solution_accepted is held until the user confirms the revised problem statement: the fix it names then registers as carried out at this turn, under the same gates as any fix (a permanent fix still needs an established cause). Do not set it again.",
-    "SYSTEM: accepted_fix_reported_in previous_message was ignored: a fix carried through a revision hold is dated to its hold turn, 6."
+    "SYSTEM: accepted_fix_report_quote was ignored: a fix carried through a revision hold is dated to its hold turn, 6."
   ],
   "cycle:fix_report_after_a_fix_not_seen_failing": [
-    "SYSTEM: accepted_fix_reported_in previous_message was ignored: the fix executed at turn 10 was not seen failing before turn 10, so turn 10's observations stay with it; the fix is dated to turn 11."
+    "SYSTEM: accepted_fix_report_quote was ignored: the fix executed at turn 10 was not seen failing before turn 10, so turn 10's observations stay with it; the fix is dated to turn 11."
   ],
   "cycle:fix_report_moving_a_disconfirmation": [
-    "SYSTEM: accepted_fix_reported_in previous_message was ignored: turn 10's observations decide whether the fix executed at turn 6 was disconfirmed, so they stay with it; the fix is dated to turn 11.",
+    "SYSTEM: accepted_fix_report_quote was ignored: turn 10's observations decide whether the fix executed at turn 6 was disconfirmed, so they stay with it; the fix is dated to turn 11.",
     "SYSTEM: fix <act:0> is recorded without a target: the root-cause conclusion names its cause in words only. Set names_root_node_id on root_cause_conclusion to the cause's cn_... node, and node_ref on each fix to the node it changes."
   ],
   "cycle:fix_report_after_a_held_turn": [
-    "SYSTEM: accepted_fix_reported_in previous_message was ignored: turn 5 was held for the revised statement confirmed now, so its record lacks the cause work replayed since; the fix is dated to turn 6."
+    "SYSTEM: accepted_fix_report_quote was ignored: turn 5 was held for the revised statement confirmed now, so its record lacks the cause work replayed since; the fix is dated to turn 6."
   ],
   "cycle:signals_on_an_invalidated_problem": [
     "SYSTEM: Your pending SOLUTION proposal was withdrawn because the root cause it targeted is no longer established. Re-ground the root cause with evidence before re-proposing a permanent fix, or propose a temporary mitigation (WORKAROUND) instead.",
@@ -452,7 +452,7 @@
     "No progress for 4 consecutive turns. If the user keeps asking about a conclusion or an exclusion you have already answered, restating the answer will not settle it: ask what would settle it for them, and offer the check that would discriminate (WHEN THE USER QUESTIONS A CONCLUSION OR AN EXCLUSION)."
   ],
   "cycle:turn_stage_gates_fix_report_without_an_acceptance": [
-    "SYSTEM: accepted_fix_reported_in previous_message was ignored: it is read only with solution_accepted."
+    "SYSTEM: accepted_fix_report_quote was ignored: it is read only with solution_accepted."
   ],
   "cycle:turn_response_application_false_alarm_refused": [
     "FALSE-ALARM FINDING NOT ACCEPTED: it cites no symptom_absence evidence showing the reported symptom was not present where and when it was reported."
