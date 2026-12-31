@@ -32,6 +32,7 @@ from faultmaven.exceptions import (
     ServiceError,
 )
 from faultmaven.infrastructure.concurrency.inflight import (
+    CaseArchiveInProgress,
     CaseDeleteGate,
     hold_case,
     tombstone_key,
@@ -101,6 +102,8 @@ class _Steps(dict):
             await happens()
 
     def statement(self, conn, cursor, statement, *_):
+        if statement == "SELECT 1":
+            await_only(self.come("answer"))
         for part, name in _STATEMENTS.items():
             if part in statement:
                 await_only(self.come(name))
@@ -327,8 +330,8 @@ STEPS = {
     CONTENT: [],
     TEXT: [CONTENT],
     MANIFEST: [CONTENT, TEXT],
-    "gate": [CONTENT, TEXT, MANIFEST],
     "lock": [CONTENT, TEXT, MANIFEST],
+    "gate": [CONTENT, TEXT, MANIFEST],
     "mark": [CONTENT, TEXT, MANIFEST],
     "record": [CONTENT, TEXT, MANIFEST],
     "commit": [CONTENT, TEXT, MANIFEST],
@@ -393,6 +396,12 @@ async def _hand_off(here, case):
     await here.rows(move, d=here.creators[here.enterprises[0]], c=case)
 
 
+async def _title(here, case):
+    """A write that raises no version, by a request that found the gate lapsed."""
+    await here.redis.delete(tombstone_key((here.enterprises[0], case)))
+    await here.rows("UPDATE cases SET title = 'new' WHERE case_id = :c", c=case)
+
+
 async def _undo(here, case):
     undo = "UPDATE cases SET archive_undone_at = :n WHERE case_id = :c"
     await here.rows(undo, n=here.now, c=case)
@@ -409,11 +418,12 @@ async def _second_job(here, case):
 
 
 @pytest.mark.parametrize(
-    "happens", [_turn, _delete, _gone, _hand_off, _undo, _erasure, _second_job]
+    "happens",
+    [_turn, _delete, _gone, _hand_off, _title, _undo, _erasure, _second_job],
 )
 async def test_what_comes_first_is_not_archived_over(here, happens):
     """As if the gate had lapsed: with it held, most of these cannot begin."""
-    for step in ("read", "content", "upload", TEXT, "gate", "lock"):
+    for step in ("read", "content", "upload", TEXT, "lock"):
         case = await here.case()
 
         async def now():
@@ -437,7 +447,8 @@ async def test_what_comes_first_is_not_archived_over(here, happens):
         await here.rows(opened, e=here.enterprises[0])
 
 
-async def test_no_writer_gets_between_the_look_and_the_mark(here):
+@pytest.mark.parametrize("step", ["gate", "mark"])
+async def test_no_writer_gets_between_the_gate_and_the_mark(here, step):
     """From the lock on, another connection's write waits, and is refused."""
     case = await here.case()
     refused = []
@@ -459,7 +470,7 @@ async def test_no_writer_gets_between_the_look_and_the_mark(here):
             refused.append(str(error))
         await engine.dispose()
 
-    here.steps["mark"] = turn
+    here.steps[step] = turn
     assert (await here.run()).ends == {"archived": 1}
     assert "lock" in refused[0]
     assert await here.state(case) == ARCHIVED
@@ -781,18 +792,56 @@ def test_a_named_error_of_the_database_is_no_service_error():
         assert not issubclass(error, ServiceError)
 
 
-async def test_a_database_that_is_down_ends_the_run_at_the_next_case(here):
+@pytest.mark.parametrize("step", ["read", "content", "lock", "mark", CONTENT])
+async def test_a_database_that_is_down_ends_the_run_at_that_case(here, step):
+    """Before the commit nothing was committed, so the objects are removed first."""
     cases = [await here.case(101 * DAY), await here.case()]
 
     async def down():
-        here.steps["read"] = here.steps["lock"] = down
+        here.steps["read"] = here.steps["lock"] = here.steps["answer"] = down
+        if step == CONTENT:  # storage is down too, and that is not told instead
+            here.backend.broken = {cases[0]}
         raise _refused("the database is gone")
 
-    here.steps["read"] = down
+    here.steps[step] = down
     run = await here.run()
     assert (dict(run.ends), run.stopped, run.due) == ({}, "the database", 1)
+    assert run.wrong == {cases[0]: "the run ended at this case"}
+    assert not await here.held(cases[0])
     here.steps.clear()
     assert [await here.state(case) for case in cases] == [UNTOUCHED] * 2
+
+
+@pytest.mark.parametrize("lost", [False, True])
+async def test_a_case_that_another_connection_locks_is_that_cases(here, lost):
+    """It costs one wait for the row, and the run goes on."""
+    if here.db.kind == "sqlite":
+        pytest.skip("SQLite locks no row")
+    cases = [await here.case((120 - n) * DAY) for n in range(4)]
+    if lost:
+        (await here.upload(here.enterprises[0], cases[0])).unlink()
+
+    def wait_briefly(conn):
+        conn.exec_driver_sql("SET LOCAL lock_timeout = '100ms'")
+
+    engine = get_engine().sync_engine
+    event.listen(engine, "begin", wait_briefly)
+    try:
+        async with here.world.engine.connect() as other:
+            lock = "SELECT 1 FROM cases WHERE case_id = $1 FOR UPDATE"
+            await other.exec_driver_sql(lock, (cases[0],))
+            here.steps.seen.clear()
+            run = await here.run()
+            await other.rollback()
+    finally:
+        event.remove(engine, "begin", wait_briefly)
+
+    kind = "refused" if lost else "failed"
+    assert (dict(run.ends), run.stopped) == ({kind: 1, "archived": 3}, "")
+    assert run.wrong[cases[0]].startswith(kind)
+    assert here.steps.seen.count("lock") == (3 if lost else 4)
+    states = [await here.state(case) for case in cases]
+    assert states == [UNTOUCHED] + [ARCHIVED] * 3
 
 
 async def test_a_commit_that_was_not_answered_is_looked_up(here):
@@ -809,8 +858,18 @@ async def test_a_commit_that_was_not_answered_is_looked_up(here):
 
 @pytest.mark.parametrize("landed", [False, True])
 async def test_a_commit_that_cannot_be_looked_up_ends_the_run(here, landed, caplog):
-    """Nothing is removed: a row may name it."""
+    """Nothing is removed: a row may name it. The commit can still land, so the gate
+    is not let go. It is no longer renewed either, and so it lapses by itself."""
     case, other = await here.case(101 * DAY), await here.case()
+    renewals = []
+    begin = here.archiver.gate.begin_archiving
+
+    async def seen(key):
+        gate = await begin(key)
+        renewals.append(gate._claim.renewal)
+        return gate
+
+    here.archiver.gate.begin_archiving = seen
 
     async def lost():
         async def down():
@@ -825,6 +884,11 @@ async def test_a_commit_that_cannot_be_looked_up_ends_the_run(here, landed, capl
     assert (run.stopped, run.failed, run.due) == ("the database", True, 1)
     assert await here.state(case) == (landed, int(landed), ARCHIVED[2])
     assert await here.state(other) == UNTOUCHED
+    assert run.wrong == {case: "the run ended at this case"}
+    await asyncio.sleep(0)
+    assert [task.cancelled() for task in renewals] == [True]
+    with pytest.raises(CaseArchiveInProgress):  # what a content write begins with
+        await hold_case(here.redis, (here.enterprises[0], case))
     assert f"Whether case {case} was archived could not be read" in caplog.text
 
 

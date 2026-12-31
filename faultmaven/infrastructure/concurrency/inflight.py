@@ -534,7 +534,8 @@ class CaseDeleteGate:
     async def begin_archiving(self, case: CaseKey) -> "CaseTombstone":
         """``begin`` for archiving, which raises as it does. What meets the gate
         is then told of archiving, and ``deleting`` stays ``False``. ``end`` it
-        with ``deleted=False``. ``fm-archive-cases`` calls it (#3576)."""
+        with ``deleted=False``, or let it ``lapse`` when a write to the case can
+        still land. ``fm-archive-cases`` calls it (#3576)."""
         return await self._take(case, ARCHIVING + secrets.token_hex(16))
 
     async def _take(self, case: CaseKey, token: str) -> "CaseTombstone":
@@ -628,7 +629,12 @@ class CaseTombstone:
 
     async def end(self, *, deleted: bool) -> None:
         """Delete the tombstone, unless the row is gone: then it lapses alone."""
-        if not deleted:
+        if deleted:
+            self.lapse()
+        else:
             await self._claim.release()
-        elif self._claim.renewal is not None:
+
+    def lapse(self) -> None:
+        """Stop renewing the tombstone. It stands until its time is over."""
+        if self._claim.renewal is not None:
             self._claim.renewal.cancel()

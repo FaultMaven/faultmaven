@@ -164,9 +164,9 @@ def test_exit_codes(
     assert _main(monkeypatch) == code
     said = capsys.readouterr()
     assert ("Nothing is archived: no start date is set." in said.out) == (not start)
-    assert ("Redis failed" in said.err) == any(
-        isinstance(end, ArchivingStopped) for end in due.values()
-    )
+    stopped = any(isinstance(end, ArchivingStopped) for end in due.values())
+    assert ("Redis failed" in said.err) == stopped
+    assert ("Case c: the run ended at this case" in said.out) == stopped
     if not start:
         assert deployment.archiver.archived == []
 

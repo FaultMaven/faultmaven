@@ -91,9 +91,13 @@ async def archive_cases(
                     continue
                 end = ArchivingEnd("left")
                 if run.ends["archived"] < max_cases and timer() < ends_at:
-                    end = await archiver.archive(
-                        case_id, enterprise_id, start, accept_missing=accept_missing
-                    )
+                    try:
+                        end = await archiver.archive(
+                            case_id, enterprise_id, start, accept_missing=accept_missing
+                        )
+                    except ArchivingStopped:
+                        run.wrong[case_id] = "the run ended at this case"
+                        raise
                 run.ends[end.kind] += 1
                 if end.kind in ("later", "left"):
                     run.oldest_due = min(run.oldest_due or due_at, due_at)

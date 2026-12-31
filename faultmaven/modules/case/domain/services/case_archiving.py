@@ -51,6 +51,10 @@ class _ObjectsLeft(CaseStorageError):
     """What was written of an archive could not be removed again."""
 
 
+class _OutcomeUnknown(ArchivingStopped):
+    """A commit was begun, and whether it landed, or still will, cannot be read."""
+
+
 @dataclass
 class CaseArchiver:
     """Implements ``ICaseArchiver``."""
@@ -88,10 +92,17 @@ class CaseArchiver:
         case = (enterprise_id, case_id)
         try:
             gate = await self.gate.begin_archiving(case)
+            known = True
             try:
                 await self._mark(case, gate, start, accept_missing)
+            except _OutcomeUnknown:
+                known = False  # the commit can still land: keep writes out meanwhile
+                raise
             finally:
-                await gate.end(deleted=False)
+                if known:
+                    await gate.end(deleted=False)
+                else:
+                    gate.lapse()
         except (_Later, CaseWorkInProgress, CaseBeingDeletedError):
             return ArchivingEnd("later")
         except CaseDeleteUnavailable as error:
@@ -133,12 +144,14 @@ class CaseArchiver:
         """Write a new archive of the case, and record it in one transaction.
 
         ``look`` reads the case, or raises when it is not to be archived. It is asked
-        before, and again in that transaction, which holds the case's row locked: the
-        version has to be the same. ``record`` then writes the archive's row and what
-        belongs to it. When this raises, no row names the archive and it is removed.
-        Only ``ArchivingStopped`` leaves that open, and nothing is removed.
+        before, and again in that transaction, once the case's row is locked and the
+        gate is still held: the version has to be the same. ``record`` then writes the
+        archive's row and what belongs to it. When this raises, no row names the
+        archive and it is removed. Only ``_OutcomeUnknown`` leaves that open, and
+        nothing is removed.
         """
         (enterprise_id, case_id), archive_id = case, str(uuid4())
+        committing = False
         try:
             async with get_db_session() as session:
                 before = await look(session)
@@ -150,34 +163,48 @@ class CaseArchiver:
                 archive_id=archive_id,
                 accept_missing=accept_missing,
             )
-            if not await gate.held():
-                raise _Later()
             async with get_db_session() as session:
+                # In this order: whoever takes the gate later waits for the row.
                 await marking.lock_case(session, case_id)
-                if (await look(session)).version != before.version:
+                held = await gate.held()
+                if not held or (await look(session)).version != before.version:
                     raise _Later()
                 await record(session, archive, before)
+                committing = True  # last: an error before it committed nothing
         except Exception as error:
-            if await self._is_recorded(case_id, archive_id):
+            if committing and await self._is_recorded(case_id, archive_id):
                 return  # it was committed, and only the answer was lost
+            left = None
             try:
                 await remove_archive(self.storage, case_id, enterprise_id, archive_id)
             except CaseStorageError as not_removed:
-                raise _ObjectsLeft(str(not_removed)) from error
+                left = _ObjectsLeft(str(not_removed))
+            if not committing:
+                await self._ask_the_database()
+            if left:
+                raise left from error
             if isinstance(error, ArchiveContentError) and not await gate.held():
                 raise _Later() from error  # a delete can have taken the rows
             raise
 
     async def _is_recorded(self, case_id: str, archive_id: str) -> bool:
         """Whether the last transaction was committed. A commit that was not answered
-        can still land: it holds the case's row until then, and this waits for it.
-        A database that answers here has not failed: the error was that case's."""
+        can still land: it holds the case's row until then, and this waits for it."""
         try:
             async with get_db_session() as session:
                 await marking.lock_case(session, case_id)
                 return await marking.is_recorded(session, archive_id)
         except Exception as error:
             logger.error("Whether case %s was archived could not be read", case_id)
+            raise _OutcomeUnknown("the database") from error
+
+    async def _ask_the_database(self) -> None:
+        """``ArchivingStopped`` unless it answers, which waits for no case's row. If
+        it does, it has not failed: the error was that case's."""
+        try:
+            async with get_db_session() as session:
+                await marking.answer(session)
+        except Exception as error:
             raise ArchivingStopped("the database") from error
 
 

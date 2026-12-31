@@ -79,18 +79,24 @@ over. In each it takes the cases that are due, the one that ended first in front
 1. takes the gate;
 2. reads the case, and its version;
 3. writes the archive, all three objects;
-4. looks whether it still holds the gate;
-5. in one transaction, locks the case's row and looks at the case again: that it is due by its times
-   now, has the same version, and neither it nor its enterprise is being deleted or closed. Then it
-   sets the mark and inserts the archive's row;
-6. lets the gate go.
+4. in one transaction, locks the case's row, looks whether it still holds the gate, and looks at the
+   case again: that it is due by its times now, has the same version, and neither it nor its
+   enterprise is being deleted or closed. Then it sets the mark and inserts the archive's row;
+5. lets the gate go.
 
 So a case is marked only together with the row of an archive that was written under the same gate.
-Stopped anywhere, it is as it was, or it is archived. When step 5 did not commit, the job removes
-the three objects of its archive by their keys. When the answer to the commit was lost, it first
-reads whether a row names the archive, under the case's lock, for which a commit under way has to
-finish. When that cannot be read either, it removes nothing. A run that is ended from outside in
-steps 3 to 5 leaves objects that no row names.
+Whoever takes the gate after the job asked for it in step 4 waits for the row, and then reads
+whether the case is marked. Stopped anywhere, the case is as it was, or it is archived.
+
+After an error before the commit of step 4, nothing can have been committed. The job removes the
+three objects of its archive by their keys, and does not wait for the case's row again. After an
+error of the commit itself, it first reads whether a row names the archive, under the case's lock,
+for which a commit under way has to finish. When that cannot be read, it removes nothing, and it
+does not let the gate go but stops renewing it. The gate then lapses by itself within 30 seconds,
+and keeps writes out until then. A commit that lands later than that can be followed by a write that
+the archive lacks. That is left to the trim, which compares the content before it removes anything.
+A run that is ended from outside lets the gate go at once. In steps 3 and 4 it can leave objects
+that no row names.
 
 How a case ends:
 
@@ -102,19 +108,22 @@ How a case ends:
 | failed | An error at this case, also a statement that the database refused for it | goes on, exit 1 |
 | failed, a storage error | Storage failed at an object of it | goes on, exit 1; ends at the third in a row |
 
-Redis, or a database that does not answer, ends the run at once with exit 1. An operator can archive
-a case whose upload is lost, by its id (`--case`, `--accept-missing-uploads`); its archive names the
-upload as missing.
+Redis, or a database that does not answer, ends the run at once with exit 1. After an error before
+the commit, the job asks the database something that needs no case's row, to tell whether it still
+answers. The case at which a run ended is named with "the run ended at this case". An operator can
+archive a case whose upload is lost, by its id (`--case`, `--accept-missing-uploads`); its archive
+names the upload as missing.
 
 A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case that
 was not archived does not count towards the 300. Nothing bounds the time of one case but the limits
 of its statements and storage calls.
 
-It reports by counts and ids alone: enterprises, cases due, how they ended, those a limit left, and
-how long ago the oldest that waits was due. It also exits 1 when a finished case has no end time,
-when it saw no enterprise, and when a case that waits was due more than 14 days ago. Before the start
-date, or without one, it takes no gate and writes nothing. It says how many cases are past their 90
-days, and exits 1 only for a store that failed or a case without an end time.
+It reports by counts and ids alone: enterprises, cases due, how they ended, those a limit left, by
+id each case that needs someone, and how long ago the oldest that waits was due. It also exits 1
+when a finished case has no end time, when it saw no enterprise, and when a case that waits was due
+more than 14 days ago. Before the start date, or without one, it takes no gate and writes nothing.
+It says how many cases are past their 90 days, and exits 1 only for a store that failed or a case
+without an end time.
 
 ## The archive
 

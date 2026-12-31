@@ -124,6 +124,11 @@ async def is_recorded(session: Any, archive_id: str) -> bool:
     return bool((await _run(session, query, archive_id=archive_id)).scalar())
 
 
+async def answer(session: Any) -> None:
+    """Have the database answer something that needs no row."""
+    await _run(session, "SELECT 1")
+
+
 async def _run(session: Any, query: str, **given: Any) -> Any:
     """``bindparams`` gives each value its type, so a time carries its zone."""
     return await session.execute(text(query).bindparams(**given))
