@@ -799,6 +799,8 @@ above is the schema key that IS read.
 
 The same `T` bounds the provider's client and each attempt the router's walk makes on it: an attempt runs on its own provider's `T`, clamped to the turn's spendable budget, and a timeout there is recorded against that provider before the walk moves on to the next (`ProviderRegistry.route_request`).
 
+One step asks for more: the answer after a gathering step (#3625) may take `ANSWER_SECONDS` a call where the base is shorter (`allow_call_time`). An `LLM_PROVIDER_TIMEOUT_OVERRIDES` entry still decides for its provider. An adapter that returns True from `tools_disable_reasoning` must build its client's timeout with `client_timeout(self.config.timeout)`, or its client cuts that call at the base.
+
 ```bash
 # Global default (all providers without an override)
 LLM_REQUEST_TIMEOUT=30

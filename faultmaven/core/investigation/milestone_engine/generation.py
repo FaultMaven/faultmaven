@@ -5,6 +5,7 @@ import inspect
 import json
 import logging
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, Callable, Mapping, NamedTuple, Optional, Sequence
@@ -92,6 +93,7 @@ from faultmaven.infrastructure.llm.metering import (
     record_investigation_call,
     record_provider_call,
 )
+from faultmaven.infrastructure.llm.provider_timeout import allow_call_time
 from faultmaven.infrastructure.llm.providers import (
     ReasoningIntent,
     StopReason,
@@ -216,12 +218,13 @@ _EMPTY_EVIDENCE_SEARCH = (
     "this case is indexed. It says nothing about what the files contain."
 )
 
-#: The turn time a gathering step leaves for the answer (#3625). Measured
-#: 2026-12-30 on gpt-6-luna-1 at low effort: 67 answer calls, median 16 s, the
-#: slowest 37 s. With SAVE_BEFORE_ANSWERING, on a slower day (2026-12-31): 45
-#: calls, median 30 s, three over 40 s, the slowest 43 s. Only a turn whose
-#: gathering spent all its time leaves the answer no more than this.
-ANSWER_RESERVE_SECONDS = 40.0
+#: The time an answer after gathering is given (#3625): what the gathering step
+#: leaves it of the turn, and what one call may take where the provider's base
+#: timeout is shorter. Measured on gpt-6-luna-1 at low effort, 2026-12-30 and
+#: 2026-12-31: 272 calls, 65 over the shipped 30 s base, six over 40 s, the
+#: slowest 44 s. Two calls and the pause between them fit the shipped 120 s
+#: turn when gathering was short.
+ANSWER_SECONDS = 50.0
 
 #: The fields a carried dict result loses, per tool: what the tool wrote to
 #: direct the loop's next call (list_top_entities' ``note`` names
@@ -2316,7 +2319,7 @@ class StructuredOutputGenerator:
                 gathering = GatheringStep()
                 try:
                     # The answer's time is held back from every send in here.
-                    with hold_back_turn_budget(ANSWER_RESERVE_SECONDS):
+                    with hold_back_turn_budget(ANSWER_SECONDS):
                         await self._tool_augmented_generate(
                             prompt,
                             schema_model,
@@ -2631,9 +2634,14 @@ class StructuredOutputGenerator:
 
             sent_at = time.monotonic()
             try:
-                response = await route_model_call(
-                    self.deps.llm_provider, **generate_params
-                )
+                with (
+                    allow_call_time(ANSWER_SECONDS)
+                    if gathering is not None
+                    else nullcontext()
+                ):
+                    response = await route_model_call(
+                        self.deps.llm_provider, **generate_params
+                    )
                 record_investigation_call(
                     response,
                     path="single_shot",

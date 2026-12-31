@@ -41,7 +41,10 @@ from faultmaven.infrastructure.llm.dispatch import (
     send_to_model,
 )
 from faultmaven.infrastructure.llm.metering import record_provider_call
-from faultmaven.infrastructure.llm.provider_timeout import provider_timeout
+from faultmaven.infrastructure.llm.provider_timeout import (
+    attempt_seconds,
+    provider_timeout,
+)
 from faultmaven.infrastructure.security.model_content import non_case_text
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -962,11 +965,13 @@ class ProviderRegistry:
 
             # This attempt's deadline (#2983): the provider's own ``T``, from the
             # settings its client was built with, clamped to what the turn can
-            # still spend. A spent turn stops the walk here, charging nothing
-            # to the providers it never tried; with none tried, nothing failed,
-            # so the refusal is raised here rather than reported as the
-            # chain's failure.
+            # still spend. A step may ask for longer (#3625); a cut is judged
+            # against ``T`` all the same. A spent turn stops the walk here,
+            # charging nothing to the providers it never tried; with none
+            # tried, nothing failed, so the refusal is raised here rather than
+            # reported as the chain's failure.
             own_timeout = provider_timeout(provider_name, self.settings)
+            allowed = attempt_seconds(provider_name, self.settings)
             spendable = spendable_turn_budget()
             if spendable is not None and spendable <= 0:
                 self.logger.warning(
@@ -976,9 +981,7 @@ class ProviderRegistry:
                 if last_error is None and best_low_confidence_response is None:
                     raise LLMTurnBudgetSpent()
                 break
-            attempt_timeout = (
-                own_timeout if spendable is None else min(own_timeout, spendable)
-            )
+            attempt_timeout = allowed if spendable is None else min(allowed, spendable)
 
             try:
                 # Log only on provider change (not every request)
