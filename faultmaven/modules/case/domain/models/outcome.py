@@ -326,8 +326,9 @@ class CauseOutcome(BaseModel):
     identification_leg: Optional[Literal["chain", "rcc", "working_conclusion"]] = Field(
         default=None,
         description=(
-            "The leg the root cause is identified on "
-            "(``cause_identification_leg``), or None"
+            "The leg the engine goes on (``cause_identification_leg``), or "
+            "None. ``working_conclusion`` is a likelihood: it licenses a fix "
+            "and identifies no cause (``cause_claim``, #3668)"
         ),
     )
     identification_held_open: bool = Field(
