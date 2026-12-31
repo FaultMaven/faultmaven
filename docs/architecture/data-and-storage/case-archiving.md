@@ -47,9 +47,13 @@ out inside each JSON column. An upload that is already missing is named as missi
 
 - **Content only.** The archive leaves out who owns, drives or can read the case, bookkeeping
   columns, the organization, and every account id except the authors of messages, inside JSON
-  columns too. One list in the code says what is left out, and a test classifies every column of
-  every table of a case. So nothing that stays allowed after the mark changes the content, and an
-  erased account leaves no other trace here.
+  columns too. One list in the code (`modules/case/infrastructure/archiving/content_list.py`) says
+  what is left out, and a test classifies every column of every table of a case. So nothing that
+  stays allowed after the mark changes the content, and an erased account leaves no other trace
+  here. No archive is written while a value or a key inside its JSON is an account id known to the
+  case.
+- **Read in one snapshot.** All of the content is read in one transaction that sees one state of the
+  database, `REPEATABLE READ` on PostgreSQL. The builder refuses to read in any other.
 - **Never overwritten.** Each attempt writes under a new archive id. The database has one row per
   finished archive, with its manifest's hash, and the newest counts. An archive with no row is
   removed, unless the case is trimmed.
@@ -58,6 +62,22 @@ out inside each JSON column. An upload that is already missing is named as missi
   or does not match. A lost upload is not repaired this way: see the trim.
 
 Archiving never creates a runbook, and it leaves drafts and published runbooks alone.
+
+### The form of the content
+
+The same rows, read with the same list, always give the same bytes. The list is the manifest's own
+when an old archive is compared, so a table or column added later changes nothing. The form is
+`{"format":1,"tables":{…}}` in UTF-8 without white space, where each table is an array of its rows:
+
+- **Order.** Object keys, tables and columns are sorted by code point; rows by the primary key, text
+  by code point and numbers by value.
+- **Rows.** Every listed column is present, and SQL `NULL` is `null`.
+- **Numbers** have one spelling everywhere, inside JSON too: no exponent, no trailing zeros, no
+  negative zero, so `1.0` is `1`.
+- **Times** are UTC with microseconds: `2026-01-02T03:04:05.600000Z`. A stored time without a zone
+  is UTC.
+- **Text** is not changed. Only `"`, `\` and the control characters below U+0020 are escaped.
+- **No form.** NaN, infinity and text that UTF-8 cannot encode stop the archive from being written.
 
 ## The trim
 
