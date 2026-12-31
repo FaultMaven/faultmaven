@@ -2838,8 +2838,13 @@ class CaseArchiveModel(Base):
     manifest_hash = Column(String(64), nullable=False)  # sha256 hex
     # The wait before the case's live data is cleared counts from here.
     written_at = Column(DateTime(timezone=True), nullable=False)
-    # When that data was cleared; NULL until then.
+    # When that data was cleared; NULL until then. From then on the database
+    # refuses the case new rows and new content (``case_trimmed``).
     trimmed_at = Column(DateTime(timezone=True), nullable=True)
+    # When the other stores were last cleared of the case, and when this archive
+    # was last checked. Nothing sets either yet.
+    cleared_at = Column(DateTime(timezone=True), nullable=True)
+    checked_at = Column(DateTime(timezone=True), nullable=True)
 
 
 # ============================================================

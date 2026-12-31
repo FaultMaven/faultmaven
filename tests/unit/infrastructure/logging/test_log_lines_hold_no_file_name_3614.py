@@ -43,6 +43,7 @@ from faultmaven.modules.agent.domain.services.investigation_service import (
     attachments,
     reclassification,
 )
+from faultmaven.modules.agent.jobs import storage_cleanup
 from faultmaven.modules.agent.jobs.storage_cleanup import cleanup_orphaned_files
 from faultmaven.modules.agent.tools.deep_analysis_tool import DeepAnalysisTool
 from faultmaven.modules.agent.tools.reclassify_evidence_tool import (
@@ -281,7 +282,10 @@ async def test_a_failing_or_refusing_backend(lines, tmp_path):
     lines("store_file failed", "write_sidecar failed", "Refusing storage key")
 
 
-async def test_the_orphan_sweep(lines):
+async def test_the_orphan_sweep(lines, monkeypatch):
+    monkeypatch.setattr(
+        storage_cleanup, "load_archived_case_ids", AsyncMock(return_value=set())
+    )
     old = "2020-01-01T00:00:00+00:00"
     sidecars = [{}, {"uploaded_at": "never"}, *[{"uploaded_at": old}] * 4]
     keys = [f"{CASE_KEY[:-1]}{n}_{NAME}" for n in range(7)]

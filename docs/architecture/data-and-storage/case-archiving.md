@@ -51,7 +51,8 @@ the mark on, after the access is recorded: after the trim they would show an emp
 
 The mark is written only if the case's version is the one that was checked, and it raises that
 version, so a save that began before it fails, and a save of a case loaded with the mark is refused.
-The database does not refuse other late writes; the trim's check catches them.
+Until the trim, the database does not refuse other late writes; the trim's check catches them. From
+the trim on it does (*The trim*).
 
 ## The archive
 
@@ -212,8 +213,16 @@ that rewrites content.
 
 **What stays:** the case's row with its title, state, how it ended, creator, driver and enterprise,
 and a fixed text as its description; the case's shares, so that links still lead to the record; the
-uploads and the archive. The orphan clean-up never removes an object under the prefix of a marked
-case.
+uploads and the archive. The orphan clean-up passes over every upload of a marked case. It asks the
+database which cases are marked before it deletes anything, and deletes nothing if it cannot ask.
+
+**What the database refuses for a trimmed case.** Triggers refuse a new row in every table whose
+rows name the case and go with it, a new archive row included, and an update of the case's own row
+that names a column the archive holds or either of its two archiving times. So a write that waited
+for the trim, or came from an older server, adds nothing to an emptied case, and a trimmed case
+cannot be un-archived.
+The caller is answered as for any archived case, 409 `CASE_ARCHIVED`. Everything else stays possible:
+a driver's release, a reassignment, an account's deletion, unsharing, and the case's delete.
 
 **After the trim the archive is the only copy.** A trimmed case never gets a new one, because its
 rows no longer hold the case. If its archive is missing or does not match, an alert fires and

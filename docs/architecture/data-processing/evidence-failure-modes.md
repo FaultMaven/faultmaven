@@ -497,7 +497,7 @@ Every file stored via `FileStorageService.store_file()` gets a companion `{filen
 
 `FileStorageService.mark_linked(storage_key)` flips `linked=true` once an `uploaded_files` row references the file. Called from `attachments._mark_turn_uploads_linked` after the turn that carried the upload has committed — the row is written by that turn's one commit, never at intake (#1878, #1882). A turn that fails, at its commit or before it, writes no row and leaves the sidecar at `linked=false`, so the bytes it stored are an ordinary orphan the sweep reclaims at TTL. A committed row whose sidecar stays unflipped means `mark_linked` itself failed or timed out (it runs after the commit, best effort, each call bounded by `MARK_LINKED_TIMEOUT_SECONDS`); the database reference keeps that blob.
 
-The sweep (`faultmaven.modules.agent.jobs.storage_cleanup`) enumerates sidecars **through the storage backend** — not by walking a directory, so it works whichever backend `STORAGE_BACKEND` selects — and deletes a file only when **both** signals agree: the database does not reference it, AND its sidecar says `linked=false` past `ORPHAN_FILE_TTL_HOURS` (default 24). Files without sidecars are skipped (unknown state is not license to delete). Unreadable sidecars count as errors and their files stay.
+The sweep (`faultmaven.modules.agent.jobs.storage_cleanup`) enumerates sidecars **through the storage backend** — not by walking a directory, so it works whichever backend `STORAGE_BACKEND` selects — and deletes a file only when **both** signals agree: the database does not reference it, AND its sidecar says `linked=false` past `ORPHAN_FILE_TTL_HOURS` (default 24). It passes over the files of an archived case, whose rows may be gone ([Case Archiving](../data-and-storage/case-archiving.md)). Files without sidecars are skipped (unknown state is not license to delete). Unreadable sidecars count as errors and their files stay.
 
 #### The sidecar is a cache; `uploaded_files.storage_ref` is the authority (#1232)
 
@@ -510,7 +510,7 @@ The sidecar is written once at upload and never revisited, and it goes stale in 
 
 | `reason` | `status` | exit | Trigger |
 |----------|----------|------|---------|
-| `reference_authority_unavailable` | `failed` | 1 | No DI container, no case repository, or the query raised |
+| `reference_authority_unavailable` | `failed` | 1 | No DI container, no case repository, or a query raised: for the references, or for which cases are archived |
 | `reference_set_disjoint` | `failed` | 1 | The authority answered, but NOT ONE candidate is in its answer — so every candidate would be deleted. Three routes reach it and none is distinguishable here: an RLS-scoped session (`uploaded_files` is tenanted and fail-closed, migration 018), a keyspace that stopped corresponding (a changed `STORAGE_BACKEND` or key prefix), or a deployment that genuinely references nothing. **Overridable per run** with `--allow-disjoint-reference-set`, and **never applied to a dry run** |
 | `orphan_cleanup_disabled` | `skipped` | 0 | The pre-existing settings gate, unchanged |
 
