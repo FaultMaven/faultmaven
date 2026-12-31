@@ -1135,6 +1135,13 @@ class EnvConfigStatusResponse(BaseModel):
             "gets per UTC day."
         )
     )
+    case_archiving_start_date: Optional[date] = Field(
+        default=None,
+        description=(
+            "No case is archived before this day begins, at 00:00 UTC "
+            "(CASE_ARCHIVING_START_DATE). Null: no case is archived."
+        ),
+    )
     database_timeouts: DatabaseTimeoutsStatus = Field(
         description=(
             "The bounds in force on a database that stops answering: the "

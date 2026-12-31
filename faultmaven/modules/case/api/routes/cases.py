@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse
 
 from faultmaven.api.middleware.idempotency import declare_replay_case
 from faultmaven.api.v1.auth_dependencies import require_authentication
+from faultmaven.config.settings import get_settings
 from faultmaven.exceptions import (
     CASE_TERMINAL,
     CASE_VERSION_CONFLICT,
@@ -91,6 +92,7 @@ from faultmaven.modules.case.api.title_generation import (
     _generate_and_persist_title,
     _TitleDisclosureGateUnavailable,
 )
+from faultmaven.modules.case.domain.models.archiving import archive_notice
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
 from faultmaven.modules.case.domain.services.case_ui_adapter import (
     transform_case_for_ui,
@@ -860,7 +862,8 @@ async def get_case(
     For an archived case `archive` is set, `description` is a fixed text and the
     counts are 0: its title, state, how it ended, creator, driver and shares
     stay. Every other route that returns its content, and every write but a
-    delete and an unshare, answers 409 `CASE_ARCHIVED`.
+    delete and an unshare, answers 409 `CASE_ARCHIVED`. From 14 days before a
+    finished case can be archived, `archives_at` says when.
     """
     case_service = check_case_service_available(case_service)
 
@@ -888,6 +891,12 @@ async def get_case(
         detail.deleting = bool(
             case.deleting_since
         ) or await case_service.delete_in_progress(case_id, case.enterprise_id)
+        if not detail.deleting:
+            detail.archives_at = archive_notice(
+                case,
+                start=get_settings().case.archiving_start_date,
+                now=datetime.now(timezone.utc),
+            )
         return detail
 
     except HTTPException:
