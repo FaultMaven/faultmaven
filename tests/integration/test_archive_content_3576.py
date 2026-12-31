@@ -2,8 +2,9 @@
 
 On SQLite, and on PostgreSQL (CI's postgres job). ``stored`` holds three small
 tables with every kind of column and a list of their own, so its pinned bytes
-move only if the form does. ``world`` holds full cases in the real tables, on
-PostgreSQL as a role that row security applies to.
+move only if the form does. ``committed`` holds them where a second session can
+change them. ``world`` holds full cases in the real tables, on PostgreSQL as a
+role that row security applies to.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import json
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, insert, select
@@ -32,16 +34,11 @@ from tests.integration.test_deletion_mark_triggers import (  # noqa: F401 - worl
 
 pytestmark = [pytest.mark.integration]
 
-_POSTGRES = pytest.param(
-    "postgresql",
-    marks=[
-        pytest.mark.postgres,
-        pytest.mark.skipif(
-            not os.environ.get("DATABASE_URL", "").startswith("postgresql"),
-            reason="PostgreSQL-only; set DATABASE_URL to a PG instance to run.",
-        ),
-    ],
+_NEEDS_POSTGRES = pytest.mark.skipif(
+    not os.environ.get("DATABASE_URL", "").startswith("postgresql"),
+    reason="PostgreSQL-only; set DATABASE_URL to a PG instance to run.",
 )
+_POSTGRES = pytest.param("postgresql", marks=[pytest.mark.postgres, _NEEDS_POSTGRES])
 both = pytest.mark.parametrize("stored", ["sqlite", _POSTGRES], indirect=True)
 on_postgresql = pytest.mark.parametrize("stored", [_POSTGRES], indirect=True)
 
@@ -114,6 +111,22 @@ GOLDEN = (
 GOLDEN_SHA256 = "0f42c7580a96cd2e5c38c5b8971ec5661f4ce2e9bd877fee4bcc778cbb680722"
 
 
+def _tables(on_postgresql: bool) -> tuple[str, ...]:
+    doc, tags = ("jsonb", "text[]") if on_postgresql else ("text", "text")
+    return (
+        "cases (enterprise_id text, case_id text, note text, n integer, ok boolean, "
+        "ratio double precision, share numeric(3,2), at timestamptz, "
+        f"doc {doc}, tags {tags})",
+        "entities (enterprise_id text, case_id text, entity_id text, kind text, "
+        "value text)",
+        "links (enterprise_id text, entity_id text, n integer)",
+    )
+
+
+#: Of statements: a test changes a column's type between two reads.
+_NO_CACHE = {"statement_cache_size": 0, "prepared_statement_cache_size": 0}
+
+
 class _Stored:
     def __init__(self, conn):
         self.conn = conn
@@ -143,24 +156,40 @@ class _Stored:
 async def stored(request):
     on_pg = request.param == "postgresql"
     url = os.environ["DATABASE_URL"] if on_pg else "sqlite+aiosqlite://"
-    # No statement cache: a test changes a column's type between two builds.
-    args = {"statement_cache_size": 0, "prepared_statement_cache_size": 0}
-    engine = create_async_engine(url, connect_args=args if on_pg else {})
+    engine = create_async_engine(url, connect_args=_NO_CACHE if on_pg else {})
     try:
         async with snapshot(engine) as conn:
             it = _Stored(conn)
-            doc, tags = ("jsonb", "text[]") if on_pg else ("text", "text")
-            for columns in (
-                "cases (enterprise_id text, case_id text, note text, n integer, "
-                "ok boolean, ratio double precision, share numeric(3,2), "
-                f"at timestamptz, doc {doc}, tags {tags})",
-                "entities (enterprise_id text, case_id text, entity_id text, "
-                "kind text, value text)",
-                "links (enterprise_id text, entity_id text, n integer)",
-            ):
+            for columns in _tables(on_pg):
                 await it.run(f"CREATE TEMP TABLE {columns}")
             yield it
     finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def committed():
+    """An engine whose sessions share the three tables, one row in each, in a
+    schema of their own."""
+    schema = f"archive_{uuid4().hex[:8]}"
+    engine = create_async_engine(
+        os.environ["DATABASE_URL"],
+        connect_args=_NO_CACHE | {"server_settings": {"search_path": schema}},
+    )
+    try:
+        async with engine.begin() as conn:
+            it = _Stored(conn)
+            await it.run(f"CREATE SCHEMA {schema}")
+            for columns in _tables(True):
+                await it.run(f"CREATE TABLE {columns}")
+            await it.add("cases", **CASE)
+            keys = {"entity_id": "hostB", "kind": "host", "value": "B"}
+            await it.add("entities", case_id="c1", **keys)
+            await it.add("links", entity_id="hostB", n="2")
+        yield engine
+    finally:
+        async with engine.begin() as conn:
+            await _Stored(conn).run(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         await engine.dispose()
 
 
@@ -175,17 +204,15 @@ async def _refusal(it: _Stored) -> str:
 @both
 @pytest.mark.parametrize("step", [1, -1])
 async def test_the_bytes_are_the_pinned_ones_in_any_row_order(stored, step):
-    """Rows of another case and of another enterprise are not in them."""
+    """Rows of another case are not in them."""
     await stored.add("cases", **CASE)
     await stored.add("cases", **CASE | {"case_id": "c2"})
     for kind, value in ENTITIES[::step]:
         keys = {"entity_id": kind + value, "kind": kind, "value": value}
         await stored.add("entities", case_id="c1", **keys)
         await stored.add("entities", case_id="c2", **keys | {"entity_id": "other"})
-        await stored.add("entities", "e2", case_id="c1", **keys)
     for n in ("10", "2")[::step]:
         await stored.add("links", entity_id="hostB", n=n)
-        await stored.add("links", "e2", entity_id="hostB", n=n)
         await stored.add("links", entity_id="other", n=n)
 
     built = await stored.build()
@@ -199,6 +226,25 @@ async def test_the_bytes_are_the_pinned_ones_in_any_row_order(stored, step):
             "jsonb", schema="pg_catalog", encoder=json.dumps, decoder=json.loads
         )
         assert await stored.build() == built
+
+
+@both
+async def test_a_row_of_the_case_under_another_enterprise_is_refused(stored):
+    """Found by the case's key alone, a child through its parent's key."""
+    await stored.add("cases", **CASE)
+    keys = {"entity_id": "hostB", "kind": "host", "value": "B"}
+    await stored.add("entities", case_id="c1", **keys)
+    await stored.build()
+    for table, row in (("links", {"entity_id": "hostB", "n": "1"}),) + (
+        ("entities", {"case_id": "c1", **keys}),
+    ):
+        await stored.add(table, "e2", **row)
+        assert await _refusal(stored) == f"{table} has a row of another enterprise"
+        await stored.run(
+            f"DELETE FROM {table} WHERE enterprise_id = 'e2'"  # noqa: S608
+        )
+    await stored.run("UPDATE cases SET enterprise_id = 'e2'")
+    assert await _refusal(stored) == "the enterprise has no such case"
 
 
 @both
@@ -277,6 +323,64 @@ async def test_a_json_column_that_was_text_gives_the_same_bytes(stored):
     as_text = await stored.build()
     await stored.run("ALTER TABLE cases ALTER doc TYPE jsonb USING doc::jsonb")
     assert await stored.build() == as_text
+
+
+# ------------------------------------------------------------ one state
+
+
+@pytest.mark.postgres
+@_NEEDS_POSTGRES
+async def test_a_connection_with_no_open_transaction_is_refused(committed):
+    """The isolation level is the session's default, but each read has its own
+    snapshot."""
+    async with committed.connect() as conn:
+        await conn.execution_options(isolation_level="AUTOCOMMIT")
+        await conn.exec_driver_sql(
+            "SET default_transaction_isolation TO 'repeatable read'"
+        )
+        assert (
+            await _refusal(_Stored(conn)) == "the content must be read in one snapshot"
+        )
+        with pytest.raises(ArchiveContentError, match="in one snapshot"):
+            await refuse_account_ids(conn, "c1", "e1", LIST, b"")
+
+
+@pytest.mark.postgres
+@_NEEDS_POSTGRES
+@pytest.mark.parametrize(
+    ("table", "statement"),
+    [
+        ("entities", "ALTER TABLE entities ALTER value TYPE varchar(9)"),
+        ("links", "ALTER TABLE links ALTER n TYPE bigint"),
+        ("links", "TRUNCATE links"),
+    ],
+)
+async def test_a_table_rewritten_after_the_snapshot_is_refused(
+    committed, table, statement
+):
+    """PostgreSQL shows an older snapshot such a table with no rows."""
+    async with snapshot(committed) as conn:
+        it = _Stored(conn)
+        built = await it.build()
+        assert json.loads(built.data)["tables"][table]
+    async with snapshot(committed) as conn:
+        await conn.exec_driver_sql("SELECT 1")  # takes the snapshot
+        async with committed.begin() as other:
+            await other.exec_driver_sql(statement)
+        seen = await conn.exec_driver_sql(f"SELECT 1 FROM {table}")  # noqa: S608
+        assert seen.all() == []  # what is read without the check
+        assert (
+            await _refusal(_Stored(conn)) == f"{table} was rewritten since the snapshot"
+        )
+
+        # The account check reads such a table too.
+        accounts = {"reached_by": "case_id", "accounts": ["value"]}
+        if table == "entities":
+            listed = {"tables": {}, "left_out_tables": {table: accounts}}
+            with pytest.raises(ArchiveContentError, match="entities was rewritten"):
+                await refuse_account_ids(
+                    conn, "c1", "e1", listed | {"not_accounts": []}, b'{"tables":{}}'
+                )
 
 
 # ------------------------------------------------------------ the real tables
@@ -443,6 +547,24 @@ async def test_the_check_knows_every_account_of_the_case(world):  # noqa: F811
     assert await _account_places(world) == []
 
 
+@pytest.mark.parametrize("world", [_POSTGRES], indirect=True)
+async def test_a_text_column_of_json_becoming_jsonb_gives_the_same_bytes(
+    world,  # noqa: F811
+):
+    """In a transaction that is rolled back, so no other test sees it."""
+    await _set(world, "cases", disposition_eligibility={"b": 1.50, "a": "é"})
+    key = world.other["case_id"], world.other["enterprise_id"], CASE_CONTENT
+    async with snapshot(world.owner.engine) as conn:
+        as_text = await build_case_content(conn, *key)
+        assert '"disposition_eligibility":{"a":"é","b":1.5}'.encode() in as_text.data
+        await conn.exec_driver_sql("DROP TRIGGER deleting_cases_update ON cases")
+        await conn.exec_driver_sql(
+            "ALTER TABLE cases ALTER disposition_eligibility TYPE jsonb "
+            "USING disposition_eligibility::jsonb"
+        )
+        assert await build_case_content(conn, *key) == as_text
+
+
 #: A value of each kind that both databases can hold.
 _PORTABLE = {
     "text": "é \u2028 x",
@@ -478,7 +600,8 @@ async def test_the_real_tables_give_equal_bytes_on_both_databases(
             rows = [dict(row) for row in (await conn.execute(select(table))).mappings()]
         for row, column in ((r, c) for r in rows for c in r):
             if (name, column) in _json_columns() and name != "reports":
-                row[column] = json.dumps(row[column])
+                if not isinstance(row[column], str):  # else a text column's
+                    row[column] = json.dumps(row[column])
         with sqlite.begin() as conn:
             conn.execute(insert(table), rows)
     sqlite.dispose()

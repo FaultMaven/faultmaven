@@ -28,7 +28,8 @@ archived without its notice.
 Once marked, the case leaves the lists and search. It accepts no turn, upload, edit, new share,
 hand-off or conversion: these answer 409 with the error code `CASE_ARCHIVED`. Its link still works.
 Whoever may read the case may read the record, checked at every read. Unsharing, deleting, an
-account's deletion, and an operator's reassignment keep working.
+account's deletion, and an operator's reassignment keep working. The operator's command that
+backfills the case outcome passes over a marked case.
 
 From the mark on, `GET /cases/{id}` keeps its shape, returns its content fields empty and adds
 `archive`; the record is read through its own endpoints.
@@ -48,12 +49,18 @@ out inside each JSON column. An upload that is already missing is named as missi
 - **Content only.** The archive leaves out who owns, drives or can read the case, bookkeeping
   columns, the organization, and every account id except the authors of messages, inside JSON
   columns too. One list in the code (`modules/case/infrastructure/archiving/content_list.py`) says
-  what is left out, and a test classifies every column of every table of a case. So nothing that
-  stays allowed after the mark changes the content, and an erased account leaves no other trace
-  here. No archive is written while a value or a key inside its JSON is an account id known to the
-  case.
-- **Read in one snapshot.** All of the content is read in one transaction that sees one state of the
-  database, `REPEATABLE READ` on PostgreSQL. The builder refuses to read in any other.
+  what is left out. Tests classify every column of every table of a case, and every key that the
+  code writes inside its JSON. So nothing that stays allowed after the mark changes the content. No
+  archive is written while a value or a key inside its JSON is an account id known to the case.
+- **What nothing catches.** A name or an email address in a text, or in JSON whose keys are free,
+  stays in the archive. So does an account id that is in none of the places the list names, or that
+  stands inside a longer text.
+- **Read in one snapshot.** All of the content is read in one open transaction that sees one state of
+  the database, `REPEATABLE READ` on PostgreSQL. The builder refuses to read in any other. It also
+  fails, and the attempt is made again later, when a table was rewritten after the snapshot was
+  taken, because PostgreSQL then shows it empty.
+- **All of the case.** Every row is found by the case's key alone. A row that names another
+  enterprise makes the attempt fail and is never left out in silence.
 - **Never overwritten.** Each attempt writes under a new archive id. The database has one row per
   finished archive, with its manifest's hash, and the newest counts. An archive with no row is
   removed, unless the case is trimmed.

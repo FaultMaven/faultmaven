@@ -86,10 +86,11 @@ CASE_CONTENT: dict[str, Any] = {
         "cases": _table(
             "case_id",
             text="case_id title description state source closure_reason "
-            "investigation_strategy disposition_eligibility",
+            "investigation_strategy",
             integer="current_turn turns_without_progress",
             json="inquiry problem_verification working_conclusion "
-            "root_cause_conclusion escalation_state documentation progress metadata",
+            "root_cause_conclusion escalation_state documentation progress metadata "
+            "disposition_eligibility",
             time="resolved_at closed_at created_at",
             account="user_id driver_id",
             mark="deleting_since archived_at archive_undone_at",

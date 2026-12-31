@@ -30,6 +30,13 @@ _COLUMNS = {
     "sqlite": "SELECT name FROM pragma_table_info(:name)",
 }
 
+#: Whether the table's file is the one the snapshot knows. ``pg_class`` is read
+#: as of the snapshot, the function as of now.
+_SAME_FILE = text(
+    "SELECT relfilenode = pg_relation_filenode(oid) FROM pg_class "
+    "WHERE oid = to_regclass(CAST(:name AS text))"
+)
+
 
 class ArchiveContentError(Exception):
     """This attempt cannot write an archive."""
@@ -50,10 +57,15 @@ async def build_case_content(
 ) -> CaseContent:
     """The case's content as ``listed`` defines it.
 
-    ``conn`` must give one state for all its reads. On PostgreSQL that is the
-    execution option ``isolation_level="REPEATABLE READ"``, set before the
-    transaction begins. On SQLite it is an explicit ``BEGIN``, or an earlier
-    write: neither SQLAlchemy nor the driver begins one for a ``SELECT``.
+    ``conn`` must give one state for all its reads, in an open transaction. On
+    PostgreSQL that is the execution option ``isolation_level="REPEATABLE READ"``,
+    set before the transaction begins. On SQLite it is an explicit ``BEGIN``, or
+    an earlier write: neither SQLAlchemy nor the driver begins one for a
+    ``SELECT``.
+
+    Every row of the case is read by the case's key alone, and one that names
+    another enterprise is refused. Row-level security hides such a row before
+    this check can see it: a session bound to an enterprise leaves it out.
     """
     await _require_one_state(conn)
     tables = listed["tables"]
@@ -67,15 +79,20 @@ async def build_case_content(
     if missing:
         return CaseContent(missing=tuple(missing))
 
-    written = []
-    for name, entry in sorted(tables.items()):
-        query = _of_case(tables, name, case_id, enterprise_id, entry["columns"])
-        found = (await conn.execute(query)).mappings()
-        rows = sorted(_row(name, entry, row) for row in found)
-        if name == "cases" and not rows:
+    written = {}
+    for name in dict.fromkeys(["cases", *tables]):  # first: is the case there?
+        entry = tables[name]
+        kinds = entry["columns"] | {"enterprise_id": "text"}
+        found = await _read(conn, name, _of_case(tables, name, case_id, kinds))
+        same = all(row["enterprise_id"] == enterprise_id for row in found)
+        if name == "cases" and not (found and same):
             raise ArchiveContentError("the enterprise has no such case")
-        written.append(f'"{name}":[{",".join(encoded for _, encoded in rows)}]')
-    data = f'{{"format":{CONTENT_FORMAT},"tables":{{{",".join(written)}}}}}'.encode()
+        if not same:
+            raise ArchiveContentError(f"{name} has a row of another enterprise")
+        rows = sorted(_row(name, entry, row) for row in found)
+        written[name] = f'"{name}":[{",".join(encoded for _, encoded in rows)}]'
+    body = ",".join(written[name] for name in sorted(written))
+    data = f'{{"format":{CONTENT_FORMAT},"tables":{{{body}}}}}'.encode()
     return CaseContent(data, hashlib.sha256(data).hexdigest())
 
 
@@ -86,8 +103,10 @@ async def refuse_account_ids(
     to the case. The error names each table, column and path, never the id.
 
     Only the writing of an archive asks: a rebuild compares bytes. An id inside
-    a longer text belongs to the text, and passes.
+    a longer text belongs to the text, and passes. ``conn`` is as for
+    :func:`build_case_content`.
     """
+    await _require_one_state(conn)
     known = await _account_ids(conn, case_id, enterprise_id, listed)
     places = {
         place
@@ -102,32 +121,48 @@ async def refuse_account_ids(
 
 
 async def _require_one_state(conn: AsyncConnection) -> None:
+    """The level alone is not enough: it can be the session's default, with each
+    read in a transaction, and so a snapshot, of its own."""
+    driver = (await conn.get_raw_connection()).driver_connection
     if conn.dialect.name == "postgresql":
         level = text("SELECT current_setting('transaction_isolation')")
         one_state = await conn.scalar(level) in ("repeatable read", "serializable")
+        # Asked after a read: SQLAlchemy begins the transaction with the first.
+        one_state = one_state and driver.is_in_transaction()
     else:
-        one_state = (await conn.get_raw_connection()).driver_connection.in_transaction
+        one_state = driver.in_transaction
     if not one_state:
         raise ArchiveContentError("the content must be read in one snapshot")
 
 
-def _of_case(
-    tables: dict, name: str, case_id: str, enterprise_id: str, kinds: dict[str, str]
-) -> Select:
-    """The columns of ``kinds`` in the case's rows of ``name``. Text and JSON are
-    read as text, so no driver parses them."""
+async def _read(conn: AsyncConnection, name: str, query: Select) -> list[Any]:
+    """The rows of ``query``, which reads the table ``name``.
+
+    PostgreSQL shows a snapshot no rows of a table that a later ``TRUNCATE`` or
+    rewriting ``ALTER TABLE`` has given a new file. So its file is compared after
+    the read, whose lock keeps it until the transaction ends.
+    """
+    rows = list((await conn.execute(query)).mappings())
+    if conn.dialect.name == "postgresql":
+        if not await conn.scalar(_SAME_FILE, {"name": name}):
+            raise ArchiveContentError(f"{name} was rewritten since the snapshot")
+    return rows
+
+
+def _of_case(tables: dict, name: str, case_id: str, kinds: dict[str, str]) -> Select:
+    """The columns of ``kinds`` in the case's rows of ``name``, found by the
+    case's key alone. Text and JSON are read as text, so no driver parses them."""
     by, parent = tables[name]["reached_by"], tables[name].get("parent")
-    source = table(name, *map(column, {**kinds, by: "", "enterprise_id": ""}))
+    source = table(name, *map(column, {**kinds, by: ""}))
     if parent:
-        keys = _of_case(tables, parent, case_id, enterprise_id, {by: ""})
-        of_case = source.c[by].in_(keys)
+        of_case = source.c[by].in_(_of_case(tables, parent, case_id, {by: ""}))
     else:
         of_case = source.c[by] == case_id
     read = [
         cast(c, Text).label(c.name) if kinds[c.name] in ("text", "json") else c
         for c in (source.c[name] for name in kinds)
     ]
-    return select(*read).where(of_case, source.c.enterprise_id == enterprise_id)
+    return select(*read).where(of_case)
 
 
 def _row(name: str, entry: dict, row: Any) -> tuple[list, str]:
@@ -237,8 +272,9 @@ async def _account_ids(
         kinds = dict.fromkeys([*columns, *(c for c, _ in paths)], "text")
         if not kinds:
             continue
-        query = _of_case(tables, name, case_id, enterprise_id, kinds)
-        for row in (await conn.execute(query)).mappings():
+        query = _of_case(tables, name, case_id, kinds)
+        query = query.where(column("enterprise_id") == enterprise_id)
+        for row in await _read(conn, name, query):
             found += [row[c] for c in columns]
             for c, steps in paths:
                 found += _take(_parse(row[c] or "null"), steps)
