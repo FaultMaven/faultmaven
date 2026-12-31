@@ -374,9 +374,11 @@ budget-allocated programmatically; this protects fleet cost on big-window models
 and forces the agent onto RAG tools (`search_file`/KB/`deep_analysis`) instead of
 lazy context-dumping.
 
-- **Budget** = `PROMPT_TARGET_TOKENS` (default 32K in `.env.example`). This is
-  `get_token_budget_for_provider()`'s return and what the section/evidence fills
-  are sized against.
+- **Budget** = `PROMPT_TARGET_TOKENS` (default 32K in `.env.example`). It
+  reaches the assembly as `resolve_model_budget(...).prompt_target`, and the
+  section and evidence fills are sized against what the template leaves of it.
+  `get_token_budget_for_provider()` is a fallback for direct callers that pass no
+  budget; no engine turn is sized from it.
 - The **model window only clamps it down** when known:
   `prompt_target = min(PROMPT_TARGET_TOKENS, context_window − response_reserve)`.
   Flat across all curated big-window models; trims only for a model we know is

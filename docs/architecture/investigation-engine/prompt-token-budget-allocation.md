@@ -186,8 +186,10 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 ```
 
 The **reserve** is non-negotiable; everything else competes for `section_budget`
-by priority. Underuse and absent sections are reclaimed automatically by the
-greedy second pass — no section's share is stranded.
+by priority. What a small or absent section does not use flows down to the next
+one in the greedy second pass. Room can still go unused: the evidence cap leaves
+it on purpose (§5.1), and the conversation renders one of a few sizes, not the
+exact allotment (§5.2).
 
 ---
 
@@ -219,7 +221,7 @@ remainder in pass B before entity highlights get anything. The caps:
 | Section | Cap |
 |---|---|
 | Evidence | `EVIDENCE_CONTEXT_BUDGET_FRACTION` (× `section_budget`) + `EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM` per item |
-| Older conversation | history-turn limits (`HISTORY_*`) |
+| Older conversation | `PROMPT_CONVERSATION_HISTORY_MAX_TOKENS` (8,000), over a render that the history-turn limits (`HISTORY_*`) already bound |
 | KB results | `KB_MAX_SOLUTION_CHARS` × top-N |
 | Journal | strict ~1.5K-token cap, shared with the reserved standing facts: the narrative journal has what they leave, cut by whole entries in keep order, or to a newest-end fragment (§5.2) — the cap can bind on long or identifier-dense journals |
 | Entity highlights | already bounded (per-type limit) |
@@ -644,7 +646,8 @@ Two tiers, by design (principle 3):
 | `EVIDENCE_CONTEXT_BUDGET_FRACTION` | 0.6 | evidence **cap** (ceiling), as a fraction of `section_budget` |
 | `EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM` | 4000 | per-item upper cap |
 | per-KB-item upper cap | 800 | a constant, `KB_MAX_SOLUTION_CHARS`; no setting changes it |
-| per-section caps | reuse `HISTORY_*` etc. | ceilings for pass B (already exist as "upper bounds") |
+| `PROMPT_CONVERSATION_HISTORY_MAX_TOKENS` | 8000 | conversation **cap** for pass B |
+| `HISTORY_VERBATIM_TURNS`, `HISTORY_SUMMARY_MAX_TURNS` | 3, 7 | constants, no setting: the most turns the conversation renders in full, and as one line each |
 | `PROMPT_JOURNAL_MAX_TOKENS` | ~1500 | strict cap on the standing facts and the narrative journal together (§5.1/§5.2) |
 | per-section floors | new, **default 0** | optional minimums for pass A; see §15.1 (continuity is already reserved, so likely unused initially) |
 | `PROMPT_USER_MESSAGE_MAX_TOKENS` | new | cap on the reserved `user_message` (§6) |
@@ -665,8 +668,10 @@ independent budgets. Floors are new and small.
   just-uploaded file's addressable stub (INV-1 holds) + a little content.
   Coherent, no overflow, not near-empty, and the fresh upload is never dropped.
 - **Large target (e.g. 64K on an advanced model).** Greedy pass B fills more
-  history verbatim, more evidence tiers, fuller journal — automatically, because
-  allocation is pressure-driven. No code change, just the number.
+  evidence, and cuts the journal, the KB results and the conversation less. It
+  does not add history: the conversation renders at most three turns in full and
+  seven as one line each, whatever the target, and after turn 15 the state
+  summary (§13).
 - **Huge pasted chat message.** `user_message` cap + intake file-ification keep
   the reserve bounded (§6); the pasted data becomes compactable evidence.
 - **Unknown model.** Window unknown (a model the registry does not list and no
@@ -767,7 +772,7 @@ These are properties of the allocator's structure, asserted by tests (§14):
 | Budget number + model context-window registry | Implemented |
 | Resolved budget as allocator input (§3) | Implemented |
 | Top-down priority-greedy allocator with floors + caps (§4–§5) | Implemented — `context_builder.assembly._allocate_sections` |
-| Pressure-driven compaction (§5.2) | Implemented (conversation fidelity by fit; caps replace turn-count triggers) |
+| Pressure-driven compaction (§5.2) | Implemented for fit, with one departure: after turn 15 (`STATE_SUMMARY_TURN_THRESHOLD`) the conversation's fuller render is the state summary whatever room is left, against §2 principle 4 (#3643) |
 | Reserve bounding incl. current-turn floor (§6, INV-1/INV-2) | Implemented (continuity via compact-history floor; INV-1 via evidence floor + fallback slot) |
 | Overflow **and starvation** backstop (§7) | Implemented — `templates.assembly._assemble_allocated` |
 | `FALLBACK_*` templates: current-turn stub slot + compact journal slot (§7) | Implemented |
