@@ -938,6 +938,10 @@ def fix_report_reason(params: dict) -> str:
     """Why ``accepted_fix_reported_in`` was ignored, by its decider's code."""
     turn, previous = params.get("turn"), params.get("previous")
     dated_here = f"the fix is dated to turn {turn}"
+    unquoted = (
+        "accepted_fix_report_quote does not give words of the user's message "
+        f"before turn {turn} that report carrying it out"
+    )
     return {
         "unaccepted": lambda: "it is read only with solution_accepted",
         "carried": lambda: (
@@ -949,6 +953,8 @@ def fix_report_reason(params: dict) -> str:
             "the record holds the user's report of carrying it out at turn "
             f"{params['reported']}, before their previous message; {dated_here}"
         ),
+        "unquoted": lambda: f"{unquoted}; {dated_here}",
+        "refused_unquoted": lambda: f"{unquoted}; the report is recorded at turn {turn}",
         "window_not_failed": lambda: (
             f"the fix executed at turn {params['fix_turn']} was not seen failing "
             f"before turn {previous}, so turn {previous}'s observations stay "

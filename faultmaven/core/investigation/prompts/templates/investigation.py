@@ -412,8 +412,9 @@ evidence_trail:
       user carried out (its ACTION_ID, or new_index_N for one proposed in the
       same response). Each fix registers once; a fix after an earlier one
       registers only when named, and is justified like the first. If the user
-      reported carrying out the fix in their previous message, set
-      state_updates.milestones.accepted_fix_reported_in to previous_message.
+      reported that in their previous message, also set accepted_fix_reported_in
+      to previous_message and accepted_fix_report_quote to its sentence saying
+      it is done.
 
     Example (completing a milestone):
     ✅ {{
@@ -531,8 +532,8 @@ You MUST respond with valid JSON matching these fields:
   - milestones: Map of milestone flags (True where data allows). Set stage-gate milestones
     when you detect user compliance with a pending action (see <pending_action> in context);
     with solution_accepted, set accepted_action_ref to that action's ACTION_ID, and
-    accepted_fix_reported_in (this_message or previous_message) to the user message
-    that reported carrying it out.
+    accepted_fix_reported_in to the user message that reported it: this_message,
+    or previous_message with accepted_fix_report_quote.
   - outcome: REQUIRED — exactly one of the values below. Pick the most
     specific one that fits this turn; ``other`` only when none apply.
 """ + _OUTCOME_PROMPT_BLOCK + "\n"

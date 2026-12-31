@@ -76,6 +76,7 @@ from faultmaven.modules.case.domain.models.solution import (
     Solution,
     SolutionType,
 )
+from tests.case_builders import FIX_REPORT, user_said
 from tests.unit.core.investigation.bound_rows import (
     bound_evidence,
     bound_to_add,
@@ -549,6 +550,7 @@ class TestReviewCases:
         case = _downgraded_case()
         action = _diagnostic(case)
         case.current_turn = 6
+        user_said(case, 5)
 
         await _apply(
             case,
@@ -556,6 +558,7 @@ class TestReviewCases:
                 solution_accepted=True,
                 accepted_action_ref=action.action_id,
                 accepted_fix_reported_in="previous_message",
+                accepted_fix_report_quote=FIX_REPORT,
             ),
         )
 
@@ -635,6 +638,7 @@ class TestReviewCases:
         cue = build_investigation_context(case, "status pasted")["pending_action"]
         assert f"accepted_action_ref: {action.action_id}" in cue
         case.current_turn = 6
+        user_said(case, 5)
 
         await _apply(
             case,
@@ -642,6 +646,7 @@ class TestReviewCases:
                 solution_accepted=True,
                 accepted_action_ref=action.action_id,
                 accepted_fix_reported_in="previous_message",
+                accepted_fix_report_quote=FIX_REPORT,
             ),
         )
 
@@ -784,8 +789,9 @@ class TestReviewCases:
         assert f"DIAGNOSTIC {fix.action_id} is a downgraded fix" in text
         assert (
             f"set solution_accepted with accepted_action_ref {fix.action_id} "
-            "(accepted_fix_reported_in previous_message when they reported it "
-            "in the previous message): that registers it as the fix once its "
+            "(accepted_fix_reported_in previous_message, with "
+            "accepted_fix_report_quote, when they reported it in the message "
+            "before this one): that registers it as the fix once its "
             "root cause is established, and puts the report on record until "
             "then."
         ) in text

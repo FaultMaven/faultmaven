@@ -1132,7 +1132,12 @@ records only what it can substantiate:
   from the confirming window's fix. When the model declares that the user
   reported the fix in their previous message (`accepted_fix_reported_in`,
   #2427), the fix is dated to that message, within a bound that moves no
-  observation out of the window that judged it: with a fix dated before, its
+  observation out of the window that judged it and only when that message
+  reported it: the declaration quotes the words (`accepted_fix_report_quote`,
+  from the start of their sentence), which the engine finds in the stored
+  message, unless the record already holds a report at that turn (#3652: the
+  declaration alone dated fixes to messages that refused them). With a fix
+  dated before, its
   window FAILED before the report message and its disconfirmation reads the
   same either way, or the declaration is ignored. It is ignored too when the
   report message's turn started inside the hold of a revised statement the

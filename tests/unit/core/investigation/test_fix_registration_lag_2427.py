@@ -48,6 +48,7 @@ from faultmaven.modules.case.contracts import (
     SolutionType,
     UploadedFile,
 )
+from tests.case_builders import FIX_REPORT
 from tests.unit.core.investigation.fix_turns_2039 import (
     _CAUSE_GONE,
     _GONE,
@@ -73,8 +74,9 @@ _SECOND = "raise max_connections to 200 and cap the pool per worker"
 _PROBLEM_LEG = "Confirmation the original problem is gone"
 _PREVIOUS = "previous_message"
 _DECLARE = (
-    "If the user reported carrying out the fix in their previous message, set "
-    "state_updates.milestones.accepted_fix_reported_in to previous_message."
+    "If the user reported that in their previous message, also set "
+    "accepted_fix_reported_in to previous_message and "
+    "accepted_fix_report_quote to its sentence saying it is done."
 )
 _IGNORED = "SYSTEM: accepted_fix_reported_in previous_message was ignored"
 
@@ -94,6 +96,7 @@ def _accepted(reported_in=None) -> MilestoneUpdates:
         solution_accepted=True,
         accepted_action_ref="new_index_0",
         accepted_fix_reported_in=reported_in,
+        accepted_fix_report_quote=FIX_REPORT if reported_in == _PREVIOUS else None,
     )
 
 

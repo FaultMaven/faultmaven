@@ -33,6 +33,7 @@ from faultmaven.modules.case.contracts import (
     ProblemStatus,
     ProposedAction,
 )
+from tests.case_builders import FIX_REPORT
 from tests.unit.core.investigation.test_solution_attempts_2105 import (
     _FIRST,
     _LICENSE,
@@ -101,6 +102,7 @@ async def test_run_a_the_withdrawn_fix_is_listed_and_its_name_registers_it():
             solution_accepted=True,
             accepted_action_ref=x.action_id,
             accepted_fix_reported_in="previous_message",
+            accepted_fix_report_quote=FIX_REPORT,
         ),
     )
     # Dated to the user's report, their previous message (#2427).

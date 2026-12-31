@@ -58,6 +58,7 @@ from faultmaven.modules.case.contracts import (
     ResolutionVerdict,
     WritePoint,
 )
+from tests.case_builders import FIX_REPORT, user_said
 from tests.unit.core.investigation import test_cause_leg_cited_basis_2557 as cited
 from tests.unit.core.investigation.bound_rows import VERIFYING_ID, _row, upload
 from tests.unit.core.investigation.narrated import narrated
@@ -640,9 +641,10 @@ def test_the_report_dating_guard_still_reads_the_fresh_pair():
     _accept(case, InvestigationActionType.SOLUTION, 15)
     target = case.proposed_actions[-1]
     assert carried_fix_windows(case)[-2].disconfirmation == (14, 14), "premise"
+    user_said(case, 14)
     metadata: dict = {}
 
-    stage_gates._date_to_the_report(case, target, metadata)
+    stage_gates._date_to_the_report(case, target, metadata, FIX_REPORT)
 
     assert target.accepted_in_turn == 15
     (entry,) = metadata[DECISIONS_KEY]

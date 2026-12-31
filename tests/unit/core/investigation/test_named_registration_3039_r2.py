@@ -73,6 +73,7 @@ from faultmaven.modules.case.contracts import (
     reported_change_turns,
     unregistered_reported_changes,
 )
+from tests.case_builders import FIX_REPORT, user_said
 from tests.unit.core.investigation import (
     test_problem_statement_revision_and_false_alarm as revision,
 )
@@ -169,13 +170,22 @@ def _reported(report_turn: int = 4):
     return case, x
 
 
+def _quoted(case, turn: int, fields: dict) -> dict:
+    """``fields``, a declared previous message quoting the user's report in
+    it (#3652)."""
+    if fields.get("accepted_fix_reported_in") != "previous_message":
+        return fields
+    user_said(case, turn - 1)
+    return {**fields, "accepted_fix_report_quote": FIX_REPORT}
+
+
 def _named(case, x, turn: int = 14, **fields) -> dict:
     """The cause established and the recorded fix named by its ACTION_ID."""
     return _at(
         case,
         turn,
         root_cause_conclusion=_rcc(),
-        milestones=_accept(x.action_id, **fields),
+        milestones=_accept(x.action_id, **_quoted(case, turn, fields)),
     )
 
 
@@ -186,7 +196,7 @@ def _verbatim(case, turn: int = 14, description: str = _REPORTED, **fields) -> d
         turn,
         root_cause_conclusion=_rcc(),
         solutions_to_add=_entry(description),
-        milestones=_accept("new_index_0", **fields),
+        milestones=_accept("new_index_0", **_quoted(case, turn, fields)),
     )
 
 
@@ -277,6 +287,18 @@ def test_row3_previous_message_over_an_older_report_is_ignored_with_its_line():
 def test_row3_control_a_report_in_the_previous_message_dates_there():
     case, x = _reported(report_turn=13)
     _named(case, x, accepted_fix_reported_in="previous_message")
+    assert (x.accepted_in_turn, x.registered_in_turn) == (13, 14)
+
+
+def test_row3_a_report_already_on_record_there_needs_no_quote():
+    """#3652: the engine's own stamp places the report at 13."""
+    case, x = _reported(report_turn=13)
+    _at(
+        case,
+        14,
+        root_cause_conclusion=_rcc(),
+        milestones=_accept(x.action_id, accepted_fix_reported_in="previous_message"),
+    )
     assert (x.accepted_in_turn, x.registered_in_turn) == (13, 14)
 
 
@@ -622,7 +644,12 @@ def test_row8_a_report_inside_a_failed_attempts_window_is_not_the_next_ones():
         case,
         hypotheses_to_update=_terminal(case, hyp),
         solutions_to_add=_entry(),
-        milestones=_accept("new_index_0", accepted_fix_reported_in="previous_message"),
+        milestones=_accept(
+            "new_index_0",
+            **_quoted(
+                case, turn + 3, dict(accepted_fix_reported_in="previous_message")
+            ),
+        ),
     )
     windows = [(w.fix_turn, str(w.state), w.failure_turn) for w in fix_windows(case)]
     assert (turn, "failed", turn + 2) in windows, "premise: F failed"

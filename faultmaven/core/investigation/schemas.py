@@ -680,10 +680,22 @@ class MilestoneUpdates(NullTolerantModel):
         Field(
             None,
             description=(
-                "Which user message reported carrying out the fix: this one "
-                "(default) or the previous one."
+                "Which user message reported carrying out the fix: this one, the "
+                "one you are answering (default), or previous_message, the one "
+                "before it, which you have already answered."
             ),
         )
+    )
+    # What previous_message rests on (#3652): the engine applies it only when
+    # that message holds these words.
+    accepted_fix_report_quote: Optional[str] = Field(
+        None,
+        description=(
+            "With previous_message only: the words of that message that report "
+            "carrying out the fix, copied exactly from the start of their "
+            "sentence. A message that says it was not done, or plans it, "
+            "reports nothing."
+        ),
     )
 
     # UPDATE-shaped (fm#1502): ``None`` keeps ``progress.root_cause_likelihood``

@@ -26,12 +26,14 @@ from faultmaven.modules.case.contracts import (
     AnswerVia,
     CaseState,
     InquiryData,
+    MessageRowKind,
     Offer,
     OfferAnswer,
     OfferBasis,
     OfferKind,
     ProblemStatus,
     ProblemVerification,
+    append_message_row,
 )
 from faultmaven.modules.case.domain.models.case import Case
 
@@ -142,6 +144,19 @@ def investigating_case(
     if problem_status is not None:
         case.progress.problem_status = problem_status
     return case
+
+
+#: A user message reporting a fix as carried out: what a declaration of
+#: ``previous_message`` quotes (#3652).
+FIX_REPORT = "I've applied the fix you suggested, output below"
+
+
+def user_said(case: Case, turn: int, text: str = FIX_REPORT) -> None:
+    """Write the user's message of ``turn``, unless the case holds one."""
+    if turn >= 1 and not any(
+        m["turn_number"] == turn and m["role"] == "user" for m in case.messages
+    ):
+        append_message_row(case, MessageRowKind.USER_TURN, text, turn_number=turn)
 
 
 def with_open_offer(

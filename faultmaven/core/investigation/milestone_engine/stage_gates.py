@@ -46,6 +46,7 @@ from faultmaven.core.investigation.problem_status import (
 from faultmaven.core.investigation.prompts.context_builder.budget import (
     structural_index_is_searchable,
 )
+from faultmaven.core.investigation.quoted_words import holds_quote
 from faultmaven.core.investigation.terminal_transitions import open_disposition_offer
 from faultmaven.core.investigation.working_conclusion_generator import (
     generate_working_conclusion,
@@ -71,6 +72,7 @@ from faultmaven.modules.case.contracts import (
     SolutionType,
     WorkingConclusion,
     fix_identity,
+    is_server_written_user_row,
     is_workaround_downgrade,
 )
 
@@ -1447,8 +1449,9 @@ def _downgraded_fix_clause(fix: Any) -> str:
     return (
         f" DIAGNOSTIC {aid} is a downgraded fix. Only if the user reported "
         f"carrying out {aid}, set solution_accepted with accepted_action_ref "
-        f"{aid} (accepted_fix_reported_in previous_message when they reported "
-        "it in the previous message): that registers it as the fix once its "
+        f"{aid} (accepted_fix_reported_in previous_message, with "
+        "accepted_fix_report_quote, when they reported it in the message before "
+        "this one): that registers it as the fix once its "
         "root cause is established, and puts the report on record until then."
     )
 
@@ -1937,13 +1940,14 @@ def decide_fix_acceptance(
         return None
     entries = _fix_entries(proposals, held, fixes)
     # The turn a refused report is recorded at (INV-49): the user's previous
-    # message when the model declares it (#2427), on a live turn only; a hold
-    # turn carries its decision at this turn.
-    report_turn = (
-        max(1, case.current_turn - 1)
-        if declared and held is None
-        else case.current_turn
+    # message when the model declares it (#2427) and quotes it (#3652), on a
+    # live turn only; a hold turn carries its decision at this turn.
+    backdated = declared and held is None
+    quoted = backdated and _previous_message_reports(
+        case, getattr(m, "accepted_fix_report_quote", None)
     )
+    report_turn = max(1, case.current_turn - 1) if quoted else case.current_turn
+    unquoted_before = _reported_this_turn(case) if backdated and not quoted else None
     named = (
         next((a for a in case.proposed_actions if a.action_id == ref), None)
         if held is None and licensed and ref and not ref.startswith("new_index_")
@@ -1965,6 +1969,7 @@ def decide_fix_acceptance(
         report_turn=report_turn,
     )
     if resolved is None:
+        _note_unquoted_report(case, metadata, unquoted_before)
         return None
     identity, what = resolved
     if held is not None:
@@ -1987,6 +1992,7 @@ def decide_fix_acceptance(
         licensed=licensed,
         reported_in=report_turn,
     ):
+        _note_unquoted_report(case, metadata, unquoted_before)
         return None
     if not _registration_justified(case, metadata):
         return None
@@ -2088,6 +2094,7 @@ def decide_deferred_fix_acceptance(
             metadata,
             solution_action=bearer,
             fix_reported_in=getattr(m, "accepted_fix_reported_in", None),
+            fix_report_quote=getattr(m, "accepted_fix_report_quote", None),
             minted=fixes,
         )
     return bearer
@@ -2155,13 +2162,52 @@ def _ignore_fix_report(
     record_decision(metadata, NoticeCode.FIX_REPORT_IGNORED, reason=reason, **turns)
 
 
-def _date_to_the_report(case: Case, target: Any, metadata: dict[str, Any]) -> None:
+def _reported_this_turn(case: Case) -> set[str]:
+    return {
+        a.action_id
+        for a in case.proposed_actions
+        if a.reported_done_in_turn == case.current_turn
+    }
+
+
+def _note_unquoted_report(
+    case: Case, metadata: dict[str, Any], before: Optional[set[str]]
+) -> None:
+    """A refused fix's report was put on record at this turn although the model
+    declared it made in the previous message: the declaration was not quoted
+    (#3652). A registration tells the model itself (``_date_to_the_report``).
+    ``before``: the actions already stamped at this turn when such a
+    declaration was decided, else None."""
+    if before is not None and _reported_this_turn(case) - before:
+        _ignore_fix_report(case, metadata, "refused_unquoted", turn=case.current_turn)
+
+
+def _previous_message_reports(case: Case, quote: Optional[str]) -> bool:
+    """Whether the user's previous message holds ``quote``, the words the
+    model says report the fix (``accepted_fix_report_quote``, #3652). The
+    declaration alone dated fixes to messages that refused, deferred or never
+    mentioned them. This checks that the words were said there; that they
+    report the fix is the model's reading."""
+    return any(
+        holds_quote(str(row.get("content") or ""), quote)
+        for row in case.messages or []
+        if row.get("role") == "user"
+        and row.get("turn_number") == case.current_turn - 1
+        and not is_server_written_user_row(row)
+    )
+
+
+def _date_to_the_report(
+    case: Case, target: Any, metadata: dict[str, Any], quote: Optional[str]
+) -> None:
     """Date ``target``, a live SOLUTION registration stamped this turn, to the
     previous turn: the model declared that the user reported carrying it out
     in their previous message (``accepted_fix_reported_in``, #2427). Nothing is
     inferred from the evidence; ``registered_in_turn`` keeps this turn. Not
     when the record holds the user's report of carrying it out before the
-    previous message (``reported_turn``, #3039 R2).
+    previous message (``reported_turn``, #3039 R2), nor when nothing places
+    the report in that message: neither the record nor its words, ``quote``
+    (``_previous_message_reports``, #3652).
 
     Bounded so that no observation leaves the window that judged it. With no
     fix dated before, window 0 takes no bound (#2501): a relapse of it before
@@ -2197,6 +2243,9 @@ def _date_to_the_report(case: Case, target: Any, metadata: dict[str, Any]) -> No
         _ignore_fix_report(
             case, metadata, "reported_earlier", reported=reported, turn=turn
         )
+        return
+    if reported != previous and not _previous_message_reports(case, quote):
+        _ignore_fix_report(case, metadata, "unquoted", turn=turn)
         return
     # The window before this fix, ending at this turn.
     judged = carried_fix_windows(case)[-2]
@@ -2264,6 +2313,7 @@ def _apply_stage_gate_side_effects(
     *,
     solution_action: Any = None,
     fix_reported_in: Optional[str] = None,
+    fix_report_quote: Optional[str] = None,
     carried: Any = None,
     minted: Sequence[Any] = (),
     declared: bool = False,
@@ -2344,7 +2394,7 @@ def _apply_stage_gate_side_effects(
 
             target.accepted_in_turn = emission_turn(case, metadata)
         if is_solution and not by_carry and fix_reported_in == "previous_message":
-            _date_to_the_report(case, target, metadata)
+            _date_to_the_report(case, target, metadata, fix_report_quote)
         # INV-33: a SOLUTION acceptance moves the case to TREATMENT (verify the
         # executed fix). Retire the DIAGNOSTIC asks the offer shadowed so an
         # earlier pre-fix ask cannot resurface in <pending_action> once the
@@ -2660,6 +2710,7 @@ def _apply_stage_gate_signals(
             metadata,
             solution_action=solution_action,
             fix_reported_in=getattr(m, "accepted_fix_reported_in", None),
+            fix_report_quote=getattr(m, "accepted_fix_report_quote", None),
             carried=carried,
             minted=fixes,
         )
@@ -2847,7 +2898,12 @@ def refuse_on_invalidated(case: Case, signals: Any, metadata: dict[str, Any]) ->
     if not off or case.progress.problem_status != ProblemStatus.INVALIDATED:
         return signals
     record_decision(metadata, NoticeCode.SIGNALS_ON_INVALIDATED_PROBLEM, signals=off)
-    off = [*off, "accepted_action_ref", "accepted_fix_reported_in"]
+    off = [
+        *off,
+        "accepted_action_ref",
+        "accepted_fix_reported_in",
+        "accepted_fix_report_quote",
+    ]
     return signals.model_copy(update=dict.fromkeys(off))
 
 

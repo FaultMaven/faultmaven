@@ -59,6 +59,7 @@ from faultmaven.modules.case.contracts import (
     SolutionType,
     ValidationMethod,
 )
+from tests.case_builders import FIX_REPORT, user_said
 from tests.unit.core.investigation import (
     test_cause_work_requires_verified_problem as cw,
 )
@@ -536,14 +537,20 @@ async def test_row6_licence_down_mid_apply_and_up_at_turn_end_registers_the_new_
     assert _record(case, metadata) == _record(control, control_md)
 
 
+def _dated(reported_in) -> dict:
+    quote = FIX_REPORT if reported_in == "previous_message" else None
+    return dict(accepted_fix_reported_in=reported_in, accepted_fix_report_quote=quote)
+
+
 @pytest.mark.parametrize("reported_in", [None, "this_message", "previous_message"])
 def test_row7_same_response_acceptance_through_the_whole_turn(reported_in):
     case, root, hyp = _held()
+    user_said(case, case.current_turn - 1)
     metadata = _whole_turn(
         case,
         hypotheses_to_update=_terminal(case, hyp),
         solutions_to_add=_fix(),
-        milestones=_accept("new_index_0", accepted_fix_reported_in=reported_in),
+        milestones=_accept("new_index_0", **_dated(reported_in)),
     )
     (action,) = case.proposed_actions
     dated = reported_in == "previous_message"
@@ -557,10 +564,11 @@ def test_row7_same_response_acceptance_through_the_whole_turn(reported_in):
     record["outcome"] = metadata["outcome"]
 
     control, _root, _hyp = _identified()
+    user_said(control, control.current_turn - 1)
     control_md = _whole_turn(
         control,
         solutions_to_add=_fix(),
-        milestones=_accept("new_index_0", accepted_fix_reported_in=reported_in),
+        milestones=_accept("new_index_0", **_dated(reported_in)),
     )
     control_record = _record(control, control_md)
     control_record["outcome"] = control_md["outcome"]
@@ -569,10 +577,11 @@ def test_row7_same_response_acceptance_through_the_whole_turn(reported_in):
 
 def test_row8_a_deferred_acceptance_refused_at_turn_end_stamps_the_declared_turn():
     case, _root, _hyp = _held()
+    user_said(case, case.current_turn - 1)
     metadata = _apply(
         case,
         solutions_to_add=_fix(),
-        milestones=_accept("new_index_0", accepted_fix_reported_in="previous_message"),
+        milestones=_accept("new_index_0", **_dated("previous_message")),
     )
     (copy,) = case.proposed_actions
     notices = "\n".join(narrated(case, metadata))

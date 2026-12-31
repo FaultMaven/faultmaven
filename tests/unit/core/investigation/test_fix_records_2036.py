@@ -68,6 +68,7 @@ from faultmaven.modules.case.contracts import (
     TurnOutcome,
     TurnProgress,
 )
+from tests.case_builders import FIX_REPORT, user_said
 from tests.unit.core.investigation import (
     test_problem_statement_revision_and_false_alarm as revision,
 )
@@ -140,6 +141,7 @@ def _backdated(action_id) -> MilestoneUpdates:
         solution_accepted=True,
         accepted_action_ref=action_id,
         accepted_fix_reported_in=_PREVIOUS,
+        accepted_fix_report_quote=FIX_REPORT,
     )
 
 
@@ -328,6 +330,7 @@ async def test_a_fix_backdated_onto_a_turn_with_no_record_stays_unkinded():
         eng, case, 6, solutions_to_add=[_fix("raise max_connections to 100")]
     )
     await _unrecorded(eng, case, 7)
+    user_said(case, 7)
     _rows, meta = await _record(
         eng, case, 8, milestones=_backdated(case.proposed_actions[0].action_id)
     )
@@ -542,6 +545,7 @@ async def test_a_backdated_fix_is_kinded_against_its_own_turns_record(problem_go
         ],
     )
     assert case.turn_history[-1].cause_at_start.root_ids == (a.node_id,)
+    user_said(case, 7)
     _rows, meta = await _record(
         eng, case, 8, milestones=_backdated(case.proposed_actions[0].action_id)
     )
@@ -757,6 +761,7 @@ async def _confirmed_with(fields, pending_before_hold=False, hold_turns=0):
         )
     finally:
         revision._case = original
+    user_said(case, case.current_turn - 1)
     meta = await revision._apply(engine, case, revision._DSU(**fields))
     return case, root, meta
 
@@ -797,6 +802,7 @@ async def test_a_backdate_onto_a_hold_turn_after_the_opening_one_is_dated_now(
                 solution_accepted=True,
                 accepted_action_ref="new_index_0",
                 accepted_fix_reported_in=_PREVIOUS,
+                accepted_fix_report_quote=FIX_REPORT,
             ),
         ),
         pending_before_hold=pending,
@@ -1148,6 +1154,7 @@ async def test_a_target_a_record_names_is_dropped_once_pruned_and_the_kind_kept(
         old_path = list(hyp.path)
         attach_root(case, hyp, r3, [r3, _problem(case).node_id], 6)
         prune_abandoned_nodes(case, old_path)
+        user_said(case, 6)
         await _record(eng, case, 7, milestones=_backdated(fix.action_id))
     else:
         statement = "the checkout service leaks connections on a retry path"
