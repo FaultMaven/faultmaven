@@ -431,6 +431,7 @@ class SessionlessCaseRepository(CaseRepository):
         created_after: datetime | None = None,
         created_before: datetime | None = None,
         driven_only: bool = False,
+        include_archived: bool = False,
     ) -> tuple[list[Case], int]:
         """List cases (filtered by user_id/state).
 
@@ -463,6 +464,7 @@ class SessionlessCaseRepository(CaseRepository):
                 created_after=created_after,
                 created_before=created_before,
                 driven_only=driven_only,
+                include_archived=include_archived,
             )
 
     async def search(

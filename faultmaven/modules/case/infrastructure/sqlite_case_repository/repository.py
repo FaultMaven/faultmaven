@@ -32,6 +32,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from faultmaven.exceptions import CaseMarkedError
 from faultmaven.modules.case.contracts import (
     BeforeCommit,
     Case,
@@ -266,7 +267,7 @@ class SQLiteCaseRepository(CaseRepository):
             case.mark_persisted()
             return case
 
-        except (StaleCaseException, TurnReceiptExistsError):
+        except (StaleCaseException, TurnReceiptExistsError, CaseMarkedError):
             # Propagate unwrapped so callers can retry or surface 409
             # without unwrapping a generic RepositoryException.
             await self.db.rollback()
@@ -478,6 +479,7 @@ class SQLiteCaseRepository(CaseRepository):
         created_after: datetime | None = None,
         created_before: datetime | None = None,
         driven_only: bool = False,
+        include_archived: bool = False,
     ) -> tuple[list[Case], int]:
         """List cases with optional filters and pagination.
 
@@ -489,6 +491,8 @@ class SQLiteCaseRepository(CaseRepository):
         """
         try:
             where_clauses = ["deleting_since IS NULL"]
+            if not include_archived:
+                where_clauses.append("archived_at IS NULL")
             params: dict[str, Any] = {"limit": limit, "offset": offset}
 
             # owned ∪ shared-to-my-teams (ADR-013 §D4). None when user_id is
@@ -895,6 +899,7 @@ class SQLiteCaseRepository(CaseRepository):
             where_clauses = [
                 "(title LIKE :search_pattern OR title LIKE :search_pattern2 OR case_id LIKE :search_pattern)",
                 "deleting_since IS NULL",
+                "archived_at IS NULL",
             ]
             params = {
                 "search_pattern": f"%{query}%",

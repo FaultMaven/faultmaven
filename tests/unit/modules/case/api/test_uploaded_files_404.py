@@ -59,6 +59,7 @@ async def test_known_case_still_reaches_the_handler_and_lists_files(
     # files, and stubbing them here is what keeps this test about ROUTING.
     app = build_app(
         case=SimpleNamespace(
+            archived_at=None,
             uploaded_files=[],
             out_of_band_turns=[],
             investigation_turn_at=lambda turn, asides=None: turn,

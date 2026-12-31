@@ -1,6 +1,7 @@
 # Case Archiving
 
-**Status:** designed, not built. Nothing on this page runs yet. The work is
+**Status:** being built. Nothing archives a case yet. The API already treats a case that carries the
+mark as *The mark* says, except for the date and the record. The work is
 [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
 stays so: the hosted service switches it on after the last stage.
 
@@ -25,18 +26,28 @@ The job is switched on in a release after the one that carries it, with a start 
 No case is archived before that date, and the notice shows from the day it is set. So no case is
 archived without its notice.
 
-Once marked, the case leaves the lists and search. It accepts no turn, upload, edit, new share,
-hand-off or conversion: these answer 409 with the error code `CASE_ARCHIVED`. Its link still works.
-Whoever may read the case may read the record, checked at every read. Unsharing, deleting, an
-account's deletion, and an operator's reassignment keep working. The operator's command that
-backfills the case outcome passes over a marked case.
+Once marked, the case leaves the lists and search. Every request that would write to it answers 409
+with the error code `CASE_ARCHIVED`: a turn, an upload, an edit, a title, a report, a new share, a
+hand-off, a resume and a conversion. Two stay allowed, unsharing and deleting. A case that is marked
+as being deleted too answers writes with the delete's code. A driver who leaves the team or is
+deactivated is still released, and an account's deletion and an operator's reassignment keep
+working. The operator's command that backfills the case outcome passes over a marked case and lists
+it. A runbook conversion that ends after the mark leaves no notice in the case.
 
-From the mark on, `GET /cases/{id}` keeps its shape, returns its content fields empty and adds
-`archive`; the record is read through its own endpoints.
+Its link still works. Whoever may read the case may read the record, checked at every read. From the
+mark on, `GET /cases/{id}` keeps its shape and adds `archive`. Its description is a fixed text and its
+counts are zero; the title, state, how the case ended, its milestones and turn number, creator, driver
+and shares stay. The record is read through its own endpoints. Every other read of what the case
+holds answers 409 `CASE_ARCHIVED`: messages, evidence, files, analytics and reports, and the stored
+answer of a turn sent again under its key. The names of the people the case can be handed to can
+still be read, and so can the runbook drafts made from it, which are not part of the case.
+
+The operator's list of cases keeps marked cases, because an operator must find a case to undo its
+archiving, and the operator's audited read of a case still shows its content.
 
 The mark is written only if the case's version is the one that was checked, and it raises that
-version, so a save that began before it fails. The database does not refuse other late writes; the
-trim's check catches them.
+version, so a save that began before it fails, and a save of a case loaded with the mark is refused.
+The database does not refuse other late writes; the trim's check catches them.
 
 ## The archive
 

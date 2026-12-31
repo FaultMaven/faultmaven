@@ -161,7 +161,7 @@ async def test_the_download_endpoint_serves_normalized_bytes():
     report = _row_to_report(_Row())
 
     case_service = AsyncMock()
-    case_service.get_case = AsyncMock(return_value=object())
+    case_service.require_case.return_value.archived_at = None
     case_repository = AsyncMock()
     case_repository.get_report = AsyncMock(return_value=report)
     user = SimpleNamespace(user_id="u")
