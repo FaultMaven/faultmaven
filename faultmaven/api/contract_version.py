@@ -162,13 +162,14 @@ and in `GET /cases/{case_id}/messages`. Both are as they were on that turn.
 
 `status` is `draft`, `in-review`, `verified` or `stale`, or null when the runbook names
 none of them. `last_updated` is the date in the runbook's text as YYYY-MM-DD, or null. Show a reader
-that a source is `stale`: its maintainers have marked it out of date. A turn stored
+that a source is `stale`: its runbook is marked out of date. A turn stored
 before this version has neither key, and a source the reader may not open
 (`metadata.access` is `restricted`) never has them.
 
 A runbook whose text says `status: deprecated` is no longer found: not by the
 assistant, by `POST /knowledge/search` or by the check for an existing runbook. It stays
-in the lists and can be opened and edited, and is found again once its status changes.
+in the lists and in `POST /knowledge/documents/search`, the search for a document by its
+words, and can be opened and edited. It is found again once its status changes.
 
 MINOR: two new keys in an open object. No shipped runbook is deprecated or stale.""",
     ),

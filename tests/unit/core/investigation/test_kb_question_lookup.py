@@ -219,7 +219,7 @@ class TestTheLookup:
         assert {k: lookup.entries[0][k] for k in known} == known
         block = _render(lookup)
         assert ("CANDIDATE 1 (marked stale):" in block) is (status == "stale")
-        assert ("marked it out of date" in block) is (status == "stale")
+        assert ("marked out of date" in " ".join(block.split())) is (status == "stale")
         assert "draft" not in block
 
     @pytest.mark.parametrize("use", ["all", "own", "none"])

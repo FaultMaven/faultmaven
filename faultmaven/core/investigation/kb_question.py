@@ -355,8 +355,8 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
         )
     if any(status_of(e.get("status")) is RunbookStatus.STALE for e in lookup.entries):
         lines.append(
-            "When you name a candidate marked stale, say that its maintainers have "
-            "marked it out of date."
+            "When you name a candidate marked stale, say that it is marked out of "
+            "date."
         )
     lines.append(
         "HOW TO ANSWER: If a candidate is about what was asked, name it by its "

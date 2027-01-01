@@ -382,13 +382,13 @@ Knowledge degrades over time. Commands change, dashboards are renamed, services 
 
 | State | Definition | KB Behavior |
 |-------|------------|-------------|
-| **DRAFT** | Created, not yet submitted for review. | **Not ingested.** Exists only in file storage. Invisible to the AI. |
-| **IN-REVIEW** | Submitted for SME or team admin review (supports the Personal → Team promotion workflow). | **Not ingested.** Under review, not yet approved. |
+| **DRAFT** | Created, not yet submitted for review. | **Served today** (see below). Intended: withheld. |
+| **IN-REVIEW** | Submitted for SME or team admin review (supports the Personal → Team promotion workflow). | **Served today** (see below). Intended: withheld. |
 | **VERIFIED** | SME-approved, tested against real scenarios, current. | Fully searchable. Standard confidence weighting in retrieval. |
 | **STALE** | `last_updated` > 6 months ago. Content may be outdated. Auto-tagged by `kb-stale-check` or set manually. | Still searchable. The prompt tells the model to prefer another section that fits, and to say the runbook is marked out of date when it proposes a change taken from it. The turn's `sources` carry the status and date. |
 | **DEPRECATED** | Replaced by a newer runbook or no longer applicable. | **Never served.** Every read refuses it (`WITHHELD_STATUSES` in `modules/knowledge/taxonomy.py`, applied in `infrastructure/knowledge/admission.py`). Its row and vectors stay, so it can still be opened and edited, and it is served again once its status changes. |
 
-> **DRAFT and IN-REVIEW are served today**, unlike the table says: every shipped runbook is a draft. Withholding them is adding them to `WITHHELD_STATUSES`, once enough runbooks are verified.
+> **DRAFT and IN-REVIEW are served today**, because every shipped runbook is a draft. A draft made by converting a case or a document is not in the knowledge base until a person verifies it. Withholding both states is adding them to `WITHHELD_STATUSES`, once enough runbooks are verified.
 
 ### State Transitions
 

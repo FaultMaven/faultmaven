@@ -353,7 +353,11 @@ async def _ingest_marked(kb, status: str | None) -> str:
     carries ``Q`` itself, so it outranks every real one."""
     marker = f"marked-{(status or 'none').strip().lower()}"
     item_id = item_id_from_runbook_id(marker)
-    front = f"---\nid: {marker}\n" + (f"status: {status}\n" if status else "") + "---\n"
+    front = (
+        f"---\nid: {marker}\nlast_updated: '2026-06-24'\n"
+        + (f"status: {status}\n" if status else "")
+        + "---\n"
+    )
     await kb.service.ingest_runbook(
         document_id=item_id,
         title=f"Runbook {marker}",
@@ -400,8 +404,11 @@ async def test_every_door_serves_a_runbook_in_any_other_state(kb, status):
 async def test_a_question_about_the_knowledge_base_is_told_the_status(kb):
     item_id = await _ingest_marked(kb, "stale")
     found = await kb.service.search_knowledge(QUERY, filters=SCOPE, min_score=0.5)
-    statuses = {r.parent_document_id: r.status for r in found}
-    assert statuses == {item_id: "stale", **{real: None for real in REALS}}
+    known = {r.parent_document_id: (r.status, r.last_updated) for r in found}
+    assert known == {
+        item_id: ("stale", "2026-06-24"),
+        **{real: (None, None) for real in REALS},
+    }
 
 
 # --- when the check cannot run, each door fails as on a store error ----------
