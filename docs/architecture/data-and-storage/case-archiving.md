@@ -115,7 +115,10 @@ How a case ends:
 | failed, a storage error | Storage failed at an object of it, and still answers | goes on, exit 1 |
 
 Redis, a database or a file storage that is found not to answer ends the run at once with exit 1. A
-store that only the clearing after a trim needs does not (*The trim*, step 3).
+store that only the clearing after a trim needs, and that fails once the run has begun, does not
+(*The trim*, step 3). A vector store that does not answer when the command starts refuses the run, as
+it does for the server: nothing is done, and it exits 1.
+
 After an error at a case, except a storage error beside damage (*The check of the archives*), the
 job asks the database something that needs no case's row. After a storage error it then asks storage
 for an object that was never written, under a key that is no case's. A store that answers is taken
@@ -167,9 +170,15 @@ one that is refused is tried again at every run.
 
 No new archive is written while an upload differs from the one archived, with
 `--accept-missing-uploads` too. It would take the altered file, and the case would be trimmed by it
-60 days later. The case is refused and named, with the uploads that differ, at every run that looks at
-it, until each is put back from a backup. What was archived is known by the manifest of the archive
-that counts. Without one that can be used, the new archive takes the uploads as they are.
+60 days later. The case is refused and named, with the uploads that differ, at every run that would
+write a new archive of it, and from its 60 days on at every run that compares it, until each is put
+back from a backup. Beside a good archive it is not seen before those 60 days, as the check reads no
+uploads.
+
+What was archived is known by the manifest of the archive that counts. Two kinds of upload are not
+compared, and the new archive takes them as they are. Without a manifest that can be used, it is all
+of them, and the report says of the case that its uploads were not compared. The other is an upload
+that the manifest names as missing, which an operator had accepted, and that is in storage again.
 
 A storage error says nothing about an object. Where another object of the archive is not good, the
 one that could not be read is named beside it as not read, and storage is not asked whether it
@@ -351,7 +360,7 @@ left, it clears again the stores of the cases cleared before. Of one case, under
    | An object the archive itself wrote is missing or differs | it writes a new archive |
    | An upload that the manifest names as missing is in storage: storage that was not there when the archive was written looks the same | it writes a new archive |
    | An upload that the manifest names as missing still is | it goes on |
-   | Any other upload is missing or differs | it reports the case as refused, at every run that looks at it |
+   | Any other upload is missing or differs | it reports the case as refused, at every run that compares it |
 
    An upload lost or altered since the archive was written is put back from a backup, or the operator
    undoes the archiving, and the next archive names a lost one as missing. Until then no run writes a
@@ -381,10 +390,12 @@ left, it clears again the stores of the cases cleared before. Of one case, under
    again those trimmed in the last 60 days, the one cleared longest ago first, for as long as it has
    time.
 
-   A store that fails at a case is then asked for a case that is none. If that fails too, the store is
-   down. If Redis, the database or the file storage does not answer either, the run ends, as
-   everywhere. Otherwise only the clearing ends: the run names the store, clears no case any more,
-   archives, trims and checks as ever, and exits 1.
+   A store that fails at a case, once the run has begun, is then asked for a case that is none. If
+   that fails too, the store is down. If Redis, the database or the file storage does not answer
+   either, the run ends, as everywhere. Otherwise only the clearing ends: the run names the store,
+   clears no case any more, archives, trims and checks as ever, and exits 1. The command does not ask
+   the trace store when it starts, so one that is down by then, or cannot be used, ends the clearing
+   alone too. A vector store that is down by then refuses the run (*The job*).
 
    A case that waits for its clearing is counted, and the run says how long ago the one that waits
    longest was cleared, or else trimmed. After more than 7 days the run exits 1, without `--trim` too.

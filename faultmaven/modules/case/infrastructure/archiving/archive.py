@@ -155,7 +155,7 @@ async def write_archive(
     *,
     archive_id: str | None = None,
     accept_missing: bool = False,
-    replaces: Archive | None = None,
+    archived: dict[str, str] | None = None,
 ) -> Archive:
     """Write a new archive of the case, its manifest last.
 
@@ -167,7 +167,7 @@ async def write_archive(
         ArchiveContentError: the case as it is cannot be archived. It is an
             ``UploadsMissingError`` for uploads that are not in storage, unless the
             caller does ``accept_missing`` ones, and an ``UploadsAlteredError`` for
-            those that differ in the archive it ``replaces``. Nothing was written.
+            those that are not as :func:`archived_uploads`. Nothing was written.
     """
     case, archive_id = (enterprise_id, case_id), archive_id or str(uuid4())
     # Before the snapshot: it holds all that was committed until then.
@@ -181,7 +181,9 @@ async def write_archive(
         )
     rows = _parse(content.data)["tables"]["uploaded_files"]
     uploads = [await _upload(storage, case, row) for row in rows]
-    if replaces and (altered := await _altered(storage, replaces, uploads)):
+    was = archived or {}
+    now = [(e["file_id"], e["sha256"]) for e in uploads if "sha256" in e]
+    if altered := " ".join(id for id, is_now in now if was.get(id, is_now) != is_now):
         raise UploadsAlteredError(f"uploads that differ: {altered}")
     missing = [entry["file_id"] for entry in uploads if entry["status"] == "missing"]
     if missing and not accept_missing:
@@ -246,6 +248,15 @@ async def stored_archives(
         if formed and key == own and name in (MANIFEST, TEXT, CONTENT):
             ids.add(archive_id)
     return ids
+
+
+async def archived_uploads(storage: ArchiveStorage, archive: Archive) -> dict[str, str]:
+    """The hash of each upload that was in storage for the archive, by file id.
+    ``ArchiveReadError`` when its manifest cannot be used."""
+    manifest, wrong = await _manifest(storage, archive)
+    if wrong:
+        raise ArchiveReadError(archive.archive_id, f"{MANIFEST} {wrong}")
+    return {e["file_id"]: e["sha256"] for e in manifest["uploads"] if "sha256" in e}
 
 
 async def own_damage(
@@ -441,19 +452,6 @@ async def _upload(
     if data is None:
         return entry | {"status": "missing"}
     return entry | {"status": "stored", **_measured(data)}
-
-
-async def _altered(storage: ArchiveStorage, old: Archive, uploads: list[dict]) -> str:
-    """The file ids of those that were in storage for the old archive and are now,
-    with other bytes. None when its manifest cannot be used."""
-    try:
-        manifest, _ = await _manifest(storage, old)
-    except ArchiveReadError:
-        return ""
-    of_old = manifest.get("uploads", [])
-    were = {e["file_id"]: e["sha256"] for e in of_old if e["status"] == "stored"}
-    now = [(e["file_id"], e["sha256"]) for e in uploads if e["status"] == "stored"]
-    return " ".join(id for id, sha256 in now if were.get(id, sha256) != sha256)
 
 
 def _measured(data: bytes) -> dict[str, Any]:

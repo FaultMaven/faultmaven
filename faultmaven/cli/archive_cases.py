@@ -5,8 +5,9 @@ A case whose archive was written 60 days ago is compared with it, in between. Wi
 ``--trim`` its live data is then removed, so that the archive is the only copy, and
 the other stores are cleared of it. Without, the run says which it would trim. A
 run with ``--trim`` begins with the trimmed cases that were never cleared, and ends
-with clearing the others again, for 60 days. A store that is down and that only the
-clearing needs ends the clearing, not the run.
+with clearing the others again, for 60 days. A store that only the clearing needs,
+and that fails once the run has begun, ends the clearing alone. A vector store that
+does not answer when the command starts refuses the run.
 
 For the hosted service (``DEPLOYMENT_MODE=cloud``), with the API's settings and its
 database role: one run of ``faultmaven/infrastructure/tasks/archive_cases.py``.
@@ -21,13 +22,14 @@ archived, or trimmed whole.
 Exit codes
 ----------
 | 0 | the run ended; cases in use, or left by a limit, wait for the next one |
-| 1 | refused (nothing done); ended early by a store's failure or SIGTERM, or its
-      clearing by the failure of a store that only that needs; a case
-      failed or was refused, as when an upload is not in storage; a finished case has
-      no end time; an archive was not good, also when a new one was written, or was
-      not checked for 7 days; an upload differs from the one archived; a store was
-      not cleared of a trimmed case, or the case, which was to be cleared, was not for
-      7 days; and, unless it only counts, no enterprise was seen, or a case was left
+| 1 | refused (nothing done), also when the vector store does not answer then; ended
+      early by a store's failure or SIGTERM, or its clearing by the failure of a store
+      that only that needs; a case failed or was refused, as when an upload is not in
+      storage, or differs from the one archived when the case is to be trimmed or to
+      get a new archive; a finished case has no end time; an archive was not good,
+      also when a new one was written, or was not checked for 7 days; a store was not
+      cleared of a trimmed case, or the case, which was to be cleared, was not for 7
+      days; and, unless it only counts, no enterprise was seen, or a case was left
       more than 14 days after it was due |
 | 2 | argparse usage error |
 """

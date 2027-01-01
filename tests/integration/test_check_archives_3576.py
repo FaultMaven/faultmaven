@@ -87,6 +87,10 @@ def _folder(here, case, enterprise=0):  # noqa: F811
     return here.backend.storage_root / here.enterprises[enterprise] / case / "archive"
 
 
+#: Said of a new archive that took the uploads as they are.
+NOT_COMPARED = "; its uploads were not compared"
+
+
 def _stored(here, case):  # noqa: F811
     """The names of the objects of each archive in storage, by its id."""
     found = {}
@@ -191,6 +195,7 @@ async def test_an_untrimmed_case_gets_a_new_archive(here, name, how):  # noqa: F
         return
     assert (run.checks["renewed"], run.failed) == (1, True)
     what = f"{name} {'missing' if how == 'missing' else 'differs'}"
+    what += NOT_COMPARED if name == MANIFEST else ""
     assert run.wrong == {
         case: f"its archive was not good and a new one was written, {what}"
     }
@@ -241,7 +246,8 @@ async def test_a_manifest_that_cannot_be_used_is_not_good(here, trimmed):  # noq
     )
     run = await here.run()
     assert run.checks["damaged" if trimmed else "renewed"] == 1
-    assert run.wrong[case].endswith("an unknown format")
+    said = "an unknown format" + ("" if trimmed else NOT_COMPARED)
+    assert run.wrong[case].endswith(said)
 
 
 async def test_a_marked_case_without_a_row_loses_nothing(here):  # noqa: F811
@@ -252,7 +258,7 @@ async def test_a_marked_case_without_a_row_loses_nothing(here):  # noqa: F811
     await here.rows("DELETE FROM case_archives WHERE case_id = :c", c=case)
     run = await here.run()
     said = "its archive was not good and a new one was written, it has none"
-    assert (run.wrong, run.failed) == ({case: said}, True)
+    assert (run.wrong, run.failed) == ({case: said + NOT_COMPARED}, True)
     ((new, _),) = await _rows(here, case)
     assert _stored(here, case) == {old: ALL, new: ALL}
     assert not (await here.run()).failed
@@ -270,7 +276,9 @@ async def test_a_row_of_another_enterprise_does_not_count(here):  # noqa: F811
     ((old, _),) = await _rows(here, case)
     move = "UPDATE case_archives SET enterprise_id = :e WHERE case_id = :c"
     await here.rows(move, e=here.enterprises[1], c=case)
-    assert (await here.run()).checks["renewed"] == 1
+    run = await here.run()
+    assert run.checks["renewed"] == 1
+    assert run.wrong[case].endswith(NOT_COMPARED)
     assert len(_stored(here, case)) == 2 and old in _stored(here, case)
     assert await _is_good(here, case)
 

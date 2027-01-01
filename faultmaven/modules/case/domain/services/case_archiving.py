@@ -13,7 +13,7 @@ import logging
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import Any, AsyncIterator, Awaitable, Callable, List, Optional, Tuple
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from faultmaven.exceptions import CaseBeingDeletedError, CaseStorageError
@@ -41,6 +41,7 @@ from faultmaven.modules.case.infrastructure.archiving.archive import (
     UploadsAlteredError,
     UploadsMissingError,
     archive_that_counts,
+    archived_uploads,
     own_damage,
     remove_archive,
     stored_archives,
@@ -148,8 +149,11 @@ class CaseArchiver:
                 kind = "damaged" if trimmed else "bad"
                 return ArchivingEnd(kind if found else "good", found)
             await self.remove_unnamed_archives(case, gate)
-            await self._write_and_record(case, gate, look, record, accept_missing)
-            return ArchivingEnd("renewed", found)
+            archived = await self._archived_uploads(case)
+            given = (gate, look, record, accept_missing, archived)
+            await self._write_and_record(case, *given)
+            unseen = "; its uploads were not compared" if archived is None else ""
+            return ArchivingEnd("renewed", found + unseen)
 
         failed = "Archive of case %s was not checked: %s"
         return await self._under_the_gate(case, work, failed)
@@ -264,6 +268,14 @@ class CaseArchiver:
                     raise _Later()
         return found.trimmed, wrong
 
+    async def _archived_uploads(self, case: CaseKey) -> Optional[Dict[str, str]]:
+        """Of the archive that counts, or None without one that can be used."""
+        with suppress(ArchiveReadError):
+            async with get_db_session() as session:
+                archive = await archive_that_counts(session, *case)
+            return archive and await archived_uploads(self.storage, archive)
+        return None
+
     async def remove_unnamed_archives(self, case: CaseKey, gate: CaseTombstone) -> None:
         """Remove each archive of the case in storage that no row names, while the
         caller holds the gate. Of a case that is not found, is being deleted or is
@@ -357,6 +369,7 @@ class CaseArchiver:
         look: Callable[[Any], Awaitable[Any]],
         record: Callable[[Any, Archive, Any], Awaitable[None]],
         accept_missing: bool,
+        archived: Optional[Dict[str, str]] = None,
     ) -> None:
         """Write a new archive of the case, and record it in one transaction.
 
@@ -366,16 +379,14 @@ class CaseArchiver:
         archive's row and what belongs to it. When this raises, no row names the
         archive. What was written of it is removed, or the log says that it may be
         left. A cancel leaves all of that open, and so does ``_OutcomeUnknown``,
-        which removes nothing. Refused while an upload differs from the archive that
-        counts: the case would be trimmed by the altered file.
+        which removes nothing. Refused while an upload is not as ``archived``: the
+        case would be trimmed by the altered file.
         """
         (enterprise_id, case_id), archive_id = case, str(uuid4())
-        committing, counts = False, None
+        committing = False
         try:
             async with get_db_session() as session:
                 before = await look(session)
-                with suppress(ArchiveReadError):  # then nothing of it can be used
-                    counts = await archive_that_counts(session, enterprise_id, case_id)
             archive = await write_archive(
                 get_engine(),
                 self.storage,
@@ -383,7 +394,7 @@ class CaseArchiver:
                 enterprise_id,
                 archive_id=archive_id,
                 accept_missing=accept_missing,
-                replaces=counts,
+                archived=archived,
             )
             async with get_db_session() as session:
                 # In this order: whoever takes the gate after it was asked for cannot

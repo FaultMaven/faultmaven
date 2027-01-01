@@ -55,6 +55,7 @@ from tests.integration.test_archive_cases_3576 import (
 )
 from tests.integration.test_check_archives_3576 import (
     ALL,
+    NOT_COMPARED,
     _damage,
     _folder,
     _rows,
@@ -764,6 +765,7 @@ async def test_a_damaged_archive_is_replaced_and_waits_60_days(trims, name, how)
     assert run.checks == Counter(renewed=1, good=1)
     differs = "missing" if how == "missing" else "differs"
     said = "its archive was not good and a new one was written"
+    differs += NOT_COMPARED if name == MANIFEST else ""
     assert run.wrong == {case: f"{said}, {name} {differs}"}
     assert not await _whole_or_trimmed(here, case, before)
     assert len(_stored(here, case)) == 2 and here.calls == []
@@ -895,7 +897,7 @@ async def test_a_store_that_fails_is_cleared_by_the_next_run(trims, store):
     run = await here.run(trim=True)
     assert (run.trims, run.clears) == (Counter(trimmed=1), Counter(failed=1))
     assert run.wrong == {case: f"failed, {store} was not cleared"}
-    assert (run.failed, run.stopped) == (True, "")
+    assert (run.failed, run.stopped, run.down) == (True, "", "")
     assert await _times(here, case) == (NOW, None)
 
     eraser.fails_for = "every one"  # the store itself is down
