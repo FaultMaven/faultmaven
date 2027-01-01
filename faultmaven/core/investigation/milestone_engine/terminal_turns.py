@@ -487,12 +487,11 @@ class TerminalTurnHandler:
 
         # The tools this turn gives the model (#1939): the registered ones in
         # TERMINAL_QA_TOOLS (#1964), the same set the tool loop below sends.
-        allowed = self.generator.allowed_tools(case, TERMINAL_QA_TOOLS)
-        given = (
-            self.generator.given_tools(allowed=allowed)
-            if self.deps.investigation_tools
-            else NO_TOOLS
-        )
+        allowed, given = TERMINAL_QA_TOOLS, NO_TOOLS
+        if self.deps.investigation_tools:
+            withheld = await self.generator.why_no_runbook_search(case)
+            allowed = self.generator.allowed_tools(withheld, TERMINAL_QA_TOOLS)
+            given = self.generator.given_tools(allowed=allowed)
 
         # What the prompt the model answers from carries of the knowledge
         # base: on this path only a question lookup's entries (the terminal

@@ -8,10 +8,12 @@ symptom_class:
   - latency
 severity: high
 scope: global
-version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+version: "2.0.1"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags:
   - postgresql
   - streaming-replication
@@ -27,14 +29,14 @@ difficulty: intermediate
 Replicas serve stale data while the primary keeps committing. `pg_stat_replication` on the primary reports `replay_lag` above the SLO (seconds, minutes, or hours), `replay_lsn` falls progressively behind `pg_current_wal_lsn()`, and `pg_wal_lsn_diff(sent_lsn, replay_lsn)` grows into the tens of MB or more. On the replica side, `pg_last_xact_replay_timestamp()` is far in the past, and applications observe read-after-write inconsistencies when routed to a standby. The primary's `pg_wal/` directory grows when a slow or disconnected replica holds back WAL recycling. In the worst case the replica WAL receiver errors out with:
 
 ```text
-FATAL: could not receive data from WAL stream: ERROR: requested WAL segment has already been removed
+FATAL:  could not receive data from WAL stream: ERROR:  requested WAL segment <segment file name> has already been removed
 ```
 
 Synchronous replication setups expose the same condition as elevated `COMMIT` latency on the primary, because backends block waiting for `flush_lsn`/`replay_lsn` from the named standbys.
 
 ## Applicability
 
-- PostgreSQL 12 or later in physical streaming replication (`wal_level = replica` or `logical`). Specific features called out below: `max_slot_wal_keep_size` (PG 13+), `wal_compression = lz4|zstd` (PG 15+), `idle_replication_slot_timeout` (PG 18+).
+- PostgreSQL 12 or later in physical streaming replication (`wal_level = replica` or `logical`). Specific features called out below: `written_lsn`/`flushed_lsn` in `pg_stat_wal_receiver` and `max_slot_wal_keep_size` with `wal_status`/`safe_wal_size` (PG 13+), `wal_compression = lz4|zstd` (PG 15+), `idle_replication_slot_timeout` (PG 18+).
 - `pg_monitor` role membership (or superuser) on the primary to read `pg_stat_replication`, `pg_replication_slots`, and `pg_settings`.
 - Login to each standby to read `pg_stat_wal_receiver`, `pg_stat_database_conflicts`, and to run `pg_last_wal_receive_lsn()` / `pg_last_wal_replay_lsn()` / `pg_last_xact_replay_timestamp()`.
 - Shell access to primary and replica hosts (or managed-service parameter groups for RDS / Cloud SQL / Azure) to change `postgresql.conf` and to inspect `pg_wal/` size, CPU, and disk I/O.
@@ -58,7 +60,7 @@ FROM pg_stat_replication
 ORDER BY replay_lag DESC NULLS LAST;
 ```
 
-Expected output: `state = 'streaming'`, `replay_lag` under 1 second, all `*_backlog_bytes` under 1 MB under steady load. `state = 'catchup'` means a freshly connected replica is still recovering. The largest of the three backlogs localises the bottleneck: `send_backlog_bytes` → primary or network can't ship WAL fast enough; `flush_backlog_bytes` → standby fsync / disk is the bottleneck; `replay_backlog_bytes` → standby is receiving but not applying.
+Expected output: `state = 'streaming'`, `replay_lag` under 1 second, all `*_backlog_bytes` under 1 MB under steady load. `state = 'catchup'` means a freshly connected replica is still recovering. The largest of the three backlogs localises the bottleneck: `send_backlog_bytes` → primary or network can't ship WAL fast enough; `flush_backlog_bytes` → WAL sent but not yet confirmed flushed: the network path or the standby's write/fsync (compare `write_lag` with `flush_lag`); `replay_backlog_bytes` → standby is receiving but not applying.
 
 ### Step 2: Measure replication lag from the replica
 
@@ -81,7 +83,7 @@ SELECT
   status,
   sender_host,
   slot_name,
-  written_lsn,
+  written_lsn,   -- PostgreSQL 13+; on 12 replace these two columns with received_lsn
   flushed_lsn,
   last_msg_send_time,
   last_msg_receipt_time,
@@ -89,19 +91,20 @@ SELECT
 FROM pg_stat_wal_receiver;
 ```
 
-Expected output: `status = 'streaming'` and `since_last_message` < `wal_receiver_status_interval` (default 10 s). `status` in `('stopped', 'restarting', 'waiting')` or zero rows means the receiver has terminated; check the replica's PostgreSQL log for `FATAL` messages, especially `requested WAL segment has already been removed` and `terminating walreceiver due to timeout`.
+Expected output: `status = 'streaming'` and `since_last_message` well under `wal_receiver_timeout` (default 60 s; with an idle primary it can reach half of that before the receiver pings the sender). `status` in `('restarting', 'waiting', 'stopping')` or zero rows means the receiver has terminated; check the replica's PostgreSQL log for `FATAL` messages, especially `requested WAL segment ... has already been removed` and `terminating walreceiver due to timeout`.
 
 ### Step 4: Audit replication slots and WAL retention on the primary
 
 ```sql
 SELECT
-  slot_name, slot_type, active, wal_status, safe_wal_size,
+  slot_name, slot_type, active,
+  wal_status, safe_wal_size,   -- PostgreSQL 13+; leave this line out on 12
   pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS retained_bytes,
   pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained
 FROM pg_replication_slots;
 ```
 
-Expected output: every slot has `active = t` and `wal_status = 'reserved'` or `'extended'`. `active = f` with large `retained_bytes` is an orphan slot from a disconnected/decommissioned replica — it is the most common cause of primary `pg_wal/` disk fill. `wal_status = 'lost'` means `max_slot_wal_keep_size` has invalidated the slot and the replica must be rebuilt.
+Expected output: every slot has `active = t` and `wal_status = 'reserved'` or `'extended'`. `active = f` with large `retained_bytes` is a slot whose consumer is not connected now: it may be decommissioned or only down for a while. Its retained WAL can fill the primary's `pg_wal/`. `wal_status = 'lost'` means the slot was invalidated (its WAL was removed under `max_slot_wal_keep_size`, or on 18+ it sat idle past `idle_replication_slot_timeout`) and can no longer be used: the replica is rebuilt unless a WAL archive serves it.
 
 ### Step 5: Check replay conflicts on the replica
 
@@ -134,14 +137,15 @@ mpstat -P ALL 5 3
 top -bn1 -c -p $(pgrep -d, -f 'postgres:.*startup recovering')
 ```
 
-Expected output: the recovery / `startup` process (single-threaded WAL applier) should not be pegged at 100% on its core, and the data-volume `%iowait` should stay under 20%. CPU saturation on the single recovery process or sustained `%iowait > 30%` on the WAL/data device means the replica hardware is the apply bottleneck.
+Expected output: the recovery / `startup` process (single-threaded WAL applier) should not be pegged at 100% on its core, and `%iowait` (CPU-wide) should stay under 20% and the data device's `%util` well under 100%. CPU saturation on the single recovery process or sustained `%iowait > 30%` with a saturated WAL/data device means the replica hardware is the apply bottleneck.
 
 ### Step 8: Verify network throughput between primary and replica
 
 ```bash
-# From replica, measure raw TCP throughput to the primary
+# From replica, measure raw TCP throughput to the primary (`iperf3 -s` must run there).
+# The test fills the link while it runs and competes with replication.
 iperf3 -c <primary-host> -t 10 -p 5201
-# Also check observed WAL receive rate from PostgreSQL:
+# Received WAL position in bytes; run twice and divide the difference by the seconds between for the receive rate:
 psql -At -c "SELECT pg_size_pretty(pg_wal_lsn_diff(pg_last_wal_receive_lsn(), '0/0'));"
 ```
 
@@ -157,23 +161,24 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
 - s2: `replayed_lsn` falls behind `received_lsn`, so receive-to-replay backlog grows monotonically
 - D: the standby serves stale data and `replay_lag` exceeds the SLO
 **Indicators:**
-- root: [Step 7] recovery / `startup` process at or near 100% on its core, or sustained `%iowait > 30%` on the data volume
+- root: [Step 7] recovery / `startup` process at or near 100% on its core, or sustained `%iowait > 30%` with the data device's `%util` near 100%
 - s1: [Step 1] `replay_backlog_bytes` grows while `flush_backlog_bytes` stays small
 - s2: [Step 2] `receive_to_replay_bytes` increases over successive samples
 **Interventions:**
 - **remediation** (root): move the replica to faster storage and/or scale to a higher per-core clock; extra cores do not help single-threaded replay.
 
   ```bash
-  # Move the replica to faster local storage (NVMe / provisioned-IOPS volume).
-  # On AWS RDS / Cloud SQL this is an instance modify operation; on self-managed
-  # PostgreSQL, rsync the data directory to the new device and point the symlink:
+  # On the REPLICA only (Step 2: is_replica = t). On AWS RDS / Cloud SQL this is an
+  # instance modify operation; self-managed (Debian paths, adapt them): the new
+  # volume needs room for a full copy; go on only if each command succeeded.
   sudo systemctl stop postgresql
   sudo rsync -aHX /var/lib/postgresql/16/main/ /mnt/nvme/pgdata/
-  sudo ln -sfn /mnt/nvme/pgdata /var/lib/postgresql/16/main
+  sudo mv /var/lib/postgresql/16/main /var/lib/postgresql/16/main.old
+  sudo ln -s /mnt/nvme/pgdata /var/lib/postgresql/16/main
   sudo systemctl start postgresql
   ```
 
-  **Verification:** After 10 minutes of representative load, Step 2 shows `receive_to_replay_bytes` stable near 0 and `replay_age` under SLO; Step 7 shows the recovery process below 70% on its core with `%iowait` under 10%.
+  **Verification:** After 10 minutes of representative load, Step 2 shows `receive_to_replay_bytes` stable near 0 and `replay_age` under SLO; Step 7 shows the recovery process below 70% on its core with `%iowait` under 10%. **Risk:** Medium — the replica serves no reads while stopped, and the primary may meanwhile remove WAL it still needs unless a slot retains it; if it is a synchronous standby, commits on the primary can block meanwhile. Undo: stop, remove the link, move `main.old` back, start; delete `main.old` only once the replica has caught up.
 - **mitigation** (s1): drain read traffic off the lagging replica so it can spend all I/O budget on apply.
 
   ```bash
@@ -196,32 +201,30 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
 - s2: [Step 4] `wal_status` is `'extended'` (or `'lost'` if already invalidated)
 - D: [Symptom] primary `pg_wal/` directory growing without bound
 **Interventions:**
-- **remediation** (root): cap per-slot WAL retention and auto-invalidate idle slots so a dead consumer can never fill the disk.
+- **remediation** (root): cap per-slot WAL retention so that a consumer lost later cannot fill the disk.
 
   ```sql
-  -- Cap WAL retained by any single slot (PostgreSQL 13+).
-  ALTER SYSTEM SET max_slot_wal_keep_size = '20GB';
-  SELECT pg_reload_conf();
-
-  -- (PostgreSQL 18+) auto-invalidate idle slots after a grace period.
-  ALTER SYSTEM SET idle_replication_slot_timeout = '24h';
+  -- PostgreSQL 13+. From then on, at each checkpoint, a slot holding more WAL than
+  -- the cap is invalidated ('lost'), a live but lagging standby's too: it is rebuilt
+  -- from a base backup unless a WAL archive serves it.
+  -- Pick <cap> above Step 4's retained_bytes of EVERY slot, so setting it
+  -- invalidates none; if Step 4 cannot be read, do not set it.
+  ALTER SYSTEM SET max_slot_wal_keep_size = '<cap>';
   SELECT pg_reload_conf();
   ```
 
-  **Verification:** `du -sh $PGDATA/pg_wal/` stabilises or shrinks; Step 4 returns either no inactive slots or `wal_status = 'reserved'` on the remaining ones; disk free stops decreasing.
-- **mitigation** (s1): after confirming no live consumer, drop the orphan slot to release pinned WAL.
+  This runbook gives no command that invalidates an existing slot. A cap below a slot's retained WAL, or `idle_replication_slot_timeout` (18+), acts as a drop: the owner of the replication setup decides. Undo: `ALTER SYSTEM RESET max_slot_wal_keep_size` and a reload; a lost slot stays lost. **Verification:** Step 4 shows no slot `lost`.
+- **mitigation** (s1): confirm which slot is orphaned and pass the decision to drop it to the owner of the replication setup.
 
   ```sql
-  -- Confirm the slot belongs to no live consumer, then drop it
+  -- Read-only: inactive slots and the WAL each one pins
   SELECT slot_name, active, wal_status,
          pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained
   FROM pg_replication_slots
   WHERE NOT active;
-
-  SELECT pg_drop_replication_slot('<orphan_slot_name>');
   ```
 
-  **Risk:** Low if truly decommissioned; medium if a real standby is just temporarily offline — dropping its slot forces a base-backup rebuild when it returns. **Duration:** WAL cleanup runs at the next checkpoint (within `checkpoint_timeout = 5min`); disk usage drops in that window. **Verification:** Step 4 no longer lists the dropped slot; `du -sh $PGDATA/pg_wal/` shrinks after the next checkpoint.
+  This runbook gives no command that drops a replication slot. Dropping one (`pg_drop_replication_slot`) frees its WAL at the next checkpoint, but its consumer can no longer resume: a standby must be rebuilt from a base backup, a logical subscriber re-synchronised. `active = f` shows only that the consumer is not connected now, so the owner of the replication setup decides. **Risk:** None from the query. **Duration:** After a drop, WAL cleanup runs at the next checkpoint (`checkpoint_timeout`, default 5min). **Verification:** Step 4 no longer lists the slot once its owner dropped it; `du -sh $PGDATA/pg_wal/` then shrinks.
 
 ### Cause C: WAL receiver timed out or disconnected (network instability)
 **Statement:** The replica's WAL receiver loses its TCP connection to the primary faster than it can re-establish it, so the standby alternates between streaming and reconnect, accumulating lag during each gap.
@@ -231,7 +234,7 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
 - s2: the replica reconnects and replays the gap, then loses the link again — repeatedly
 - D: `replay_age` on the replica grows during each gap and `pg_wal/` accumulates on the primary while the slot holds WAL
 **Indicators:**
-- s1: [Step 3] `status` not equal to `'streaming'`, or `since_last_message` greater than `wal_receiver_status_interval`
+- s1: [Step 3] `status` not equal to `'streaming'`, zero rows, or `since_last_message` near `wal_receiver_timeout` (default 60 s)
 - root: [Step 8] `iperf3` bitrate close to or below WAL generation rate, or non-zero TCP retransmits
 - s2: [Symptom] replica log contains `terminating walreceiver due to timeout` or `could not receive data from WAL stream`
 **Interventions:**
@@ -248,11 +251,12 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
   #    or set the PostgreSQL TCP keepalives below to keep the flow alive.
   ```
 
-  **Verification:** Step 3 shows `status = 'streaming'` with `since_last_message` under 10 s for one hour; the replica log stops emitting `walreceiver` reconnect lines; Step 1 `send_backlog_bytes` returns to baseline.
+  **Verification:** Step 3 shows `status = 'streaming'` with `since_last_message` under 30 s for one hour; the replica log stops emitting `walreceiver` reconnect lines; Step 1 `send_backlog_bytes` returns to baseline.
 - **defensive_fix** (s1): extend timeouts and enable TCP keepalives so short network blips no longer drop the stream.
 
   ```sql
-  -- On primary: extend send-side timeout and enable keepalives
+  -- On primary: extend send-side timeout and enable keepalives.
+  -- SHOW each value first; do not replace a longer timeout with 120s.
   ALTER SYSTEM SET wal_sender_timeout = '120s';
   ALTER SYSTEM SET tcp_keepalives_idle = 60;
   ALTER SYSTEM SET tcp_keepalives_interval = 10;
@@ -264,13 +268,13 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
   SELECT pg_reload_conf();
   ```
 
-  **Verification:** Step 3 `status` stays `'streaming'` through short blips that previously caused disconnects; no new `terminating walreceiver due to timeout` lines.
+  **Verification:** Step 3 `status` stays `'streaming'` through short blips that previously caused disconnects; no new `terminating walreceiver due to timeout` lines. **Risk:** Low — a dead peer is noticed later. Kept in `postgresql.auto.conf`; undo with `ALTER SYSTEM RESET <name>` and a reload.
 
 ### Cause D: Replay paused by recovery conflicts with long replica queries
 **Statement:** Long-running read queries on the standby conflict with VACUUM cleanup records or buffer pins in the incoming WAL, so replay pauses up to `max_standby_streaming_delay` before the WAL applies (cancelling the query) or replay continues to lag.
 **Chain:**
 - root: long-running read queries on the standby pin row versions / buffers that incoming cleanup WAL needs to apply
-- s1: replay stalls up to `max_standby_streaming_delay` (default 30 s) per conflict before the query is cancelled
+- s1: replay waits until applying received WAL is `max_standby_streaming_delay` (default 30 s) late in total, then conflicting queries are cancelled
 - s2: rapidly arriving conflicts push replay back faster than it can recover, even with healthy network and disk
 - D: replay backlog grows and `replay_lag` exceeds the SLO
 **Indicators:**
@@ -282,11 +286,12 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
 
   ```sql
   -- On the replica: tell the primary to retain row versions for active replica queries.
+  -- Undo: ALTER SYSTEM RESET hot_standby_feedback; then reload.
   ALTER SYSTEM SET hot_standby_feedback = on;
   SELECT pg_reload_conf();
   ```
 
-  **Verification:** Step 5 conflict counters stop increasing across two consecutive 10-minute samples; Step 1 `replay_lag` returns under SLO; primary `pg_stat_user_tables.n_dead_tup` for hot tables is monitored and not growing without bound.
+  **Verification:** Step 5 conflict counters stop increasing across two consecutive 10-minute samples; Step 1 `replay_lag` returns under SLO; primary `pg_stat_user_tables.n_dead_tup` for hot tables is monitored and not growing without bound. **Risk:** Medium — the primary delays cleanup of dead rows while replica queries run, which can bloat its tables; it removes cleanup (snapshot) conflicts only, not lock or buffer-pin ones.
 - **mitigation** (root): cancel the old read queries that are blocking replay to release the conflict immediately.
 
   ```sql
@@ -298,6 +303,7 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
     AND query_start < now() - interval '60 seconds'
   ORDER BY query_start ASC;
 
+  -- One pid from the list: its query is aborted and its client gets an error
   SELECT pg_cancel_backend(<pid>);
   ```
 
@@ -313,17 +319,18 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
 **Indicators:**
 - root: [Step 6] primary `bytes_per_sec` step-changes well above its OLTP baseline
 - s2: [Step 1] `replay_backlog_bytes` rises sharply, correlated with a known migration or import on the primary
-- s1: [Step 7] replica recovery process is busy but bounded; `%iowait` is moderate, not pinned
+- s1: [Step 7] replica recovery process near 100% of one core only while the bulk operation runs
 **Interventions:**
 - **remediation** (root): re-shape the bulk workload so its WAL rate stays under the replica's apply ceiling, and cut WAL volume.
 
   ```sql
-  -- Reduce WAL volume on bulk-heavy workloads (PostgreSQL 15+: lz4 / zstd).
+  -- Compress full-page images in WAL (15+, built --with-lz4; CPU at replay too).
+  -- Undo: ALTER SYSTEM RESET wal_compression; then reload.
   ALTER SYSTEM SET wal_compression = 'lz4';
   SELECT pg_reload_conf();
   ```
 
-  Chunk large `UPDATE`/`DELETE` into batches with `LIMIT` + sleep, use `CREATE INDEX CONCURRENTLY`, prefer partitioned `ATTACH PARTITION` swaps over `INSERT … SELECT`, and where OLTP and bulk are inherently mismatched, run bulk on a dedicated logical-replication target rather than streaming to OLTP replicas.
+  Chunk large `UPDATE`/`DELETE` into batches (rows picked by a subquery with `LIMIT`) + sleep, prefer partitioned `ATTACH PARTITION` swaps over `INSERT … SELECT`, and where OLTP and bulk are inherently mismatched, run bulk on a dedicated logical-replication target rather than streaming to OLTP replicas.
 
   **Verification:** Step 6 `bytes_per_sec` stabilises near baseline once bulk completes; Step 1 `replay_lag` falls below SLO within the expected decay window; future bulk jobs show smaller peak `replay_lag` after chunking.
 - **mitigation** (s1): pause or cancel the in-flight bulk job if it is producing WAL faster than the replica can apply.
@@ -336,12 +343,13 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
   FROM pg_stat_activity
   WHERE state = 'active'
     AND query ~* '(COPY|INSERT|UPDATE|DELETE|CREATE INDEX|REINDEX|VACUUM FULL)'
+    AND pid <> pg_backend_pid()
   ORDER BY query_start ASC;
 
   SELECT pg_cancel_backend(<bulk_pid>);
   ```
 
-  **Risk:** Medium — aborting may leave partial work that must be cleaned up. **Duration:** Replay backlog should start shrinking within minutes of the bulk job ending; resume the workload in smaller batches. **Verification:** Step 1 `replay_backlog_bytes` shrinks within minutes of the job stopping.
+  **Risk:** Medium — the statement's work is rolled back and its client gets an error; batches already committed stay. **Duration:** Replay backlog should start shrinking within minutes of the bulk job ending; resume the workload in smaller batches. **Verification:** Step 1 `replay_backlog_bytes` shrinks within minutes of the job stopping.
 
 ### Cause F: Synchronous replication blocks commits when a named standby is slow
 **Statement:** `synchronous_standby_names` lists a replica that is lagging or stalled, so primary backends block on `COMMIT` waiting for `flush_lsn` or `replay_lsn` from that standby, surfacing as primary commit latency rather than replica freshness lag.
@@ -358,15 +366,17 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
 - **remediation** (root): change the sync topology to quorum so one weak replica cannot stall commits, or repair the slow standby via its matching Cause A–E path.
 
   ```sql
-  -- Use quorum-based synchronous replication so any N-of-M ack the commit;
-  -- one slow standby no longer blocks the primary.
-  ALTER SYSTEM SET synchronous_standby_names = 'ANY 1 (s1, s2, s3)';
+  -- Quorum commit: any 1 of the listed standbys acknowledges. List the
+  -- application_name of YOUR standbys (Step 1): if no connected standby
+  -- matches, every commit blocks. Note the old value; undo = set it again.
+  SHOW synchronous_standby_names;
+  ALTER SYSTEM SET synchronous_standby_names = 'ANY 1 (<standby1>, <standby2>, <standby3>)';
   SELECT pg_reload_conf();
   ```
 
-  If commit RPO requirements allow it, set `synchronous_commit = remote_write` instead of `on`/`remote_apply`: backends wait only for OS-buffered receipt, removing the apply-lag contribution to commit latency.
+  **Risk:** a commit may then be on one standby only. If RPO allows, `synchronous_commit = remote_write` instead of `on`/`remote_apply`: backends wait only for the standby's write to its file system (no flush, no apply); an OS crash of the standby can then lose acknowledged commits.
 
-  **Verification:** Primary commit latency p95 returns to baseline; Step 1 shows `sync_state = 'sync'` (or `'quorum'`) on the intended standby(s) with `flush_lag` under SLO; no application requests time out on commit.
+  **Verification:** Commit latency p95 returns to baseline; Step 1 shows `sync_state = 'quorum'` on the listed standbys.
 - **mitigation** (s1): temporarily downgrade to local-only durability to unblock the primary while the standby catches up.
 
   ```sql
@@ -376,7 +386,7 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
   SELECT pg_reload_conf();
   ```
 
-  **Risk:** High — weakens durability; RPO for affected commits drops to local-fsync only. Document the change and revert as soon as the standby catches up. **Duration:** Until the synchronous standby catches up (Step 1 `replay_lag` near 0); restore before declaring the incident resolved. **Verification:** Primary commit latency p95 drops immediately; restore `synchronous_commit = on` and confirm Step 1 `flush_lag` is under SLO before closing.
+  **Risk:** High — commits acknowledged meanwhile are only on the primary and are lost if it is. Revert as soon as the standby catches up. **Duration:** Until the synchronous standby catches up (Step 1 `replay_lag` near 0); restore before declaring the incident resolved. **Verification:** Primary commit latency p95 drops immediately; restore the earlier value (`ALTER SYSTEM RESET synchronous_commit` + reload if it was not set that way before) and confirm Step 1 `flush_lag` is under SLO before closing.
 
 ### Cause Z: Unidentified
 **Statement:** The diagnostic steps do not converge on a single cause above, or the evidence is conflicting, so a confident root cause cannot be assigned to the observed replication lag.
@@ -389,23 +399,13 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
 - **mitigation** (D): capture a full diagnostic snapshot of primary and replica state, then escalate to the database SRE/DBA on call.
 
   ```bash
-  # Snapshot full primary replication state
-  psql -h <primary> -U postgres -c "\copy (
-    SELECT now() AS captured_at, * FROM pg_stat_replication
-  ) TO '/tmp/pg_stat_replication.csv' CSV HEADER"
-
-  psql -h <primary> -U postgres -c "\copy (
-    SELECT now() AS captured_at, * FROM pg_replication_slots
-  ) TO '/tmp/pg_replication_slots.csv' CSV HEADER"
+  # Snapshot full primary replication state (each \copy must stay on one line)
+  psql -h <primary> -U postgres -c "\copy (SELECT now() AS captured_at, * FROM pg_stat_replication) TO '/tmp/pg_stat_replication.csv' CSV HEADER"
+  psql -h <primary> -U postgres -c "\copy (SELECT now() AS captured_at, * FROM pg_replication_slots) TO '/tmp/pg_replication_slots.csv' CSV HEADER"
 
   # Snapshot replica state
-  psql -h <replica> -U postgres -c "\copy (
-    SELECT now() AS captured_at, * FROM pg_stat_wal_receiver
-  ) TO '/tmp/pg_stat_wal_receiver.csv' CSV HEADER"
-
-  psql -h <replica> -U postgres -c "\copy (
-    SELECT now() AS captured_at, * FROM pg_stat_database_conflicts
-  ) TO '/tmp/pg_stat_database_conflicts.csv' CSV HEADER"
+  psql -h <replica> -U postgres -c "\copy (SELECT now() AS captured_at, * FROM pg_stat_wal_receiver) TO '/tmp/pg_stat_wal_receiver.csv' CSV HEADER"
+  psql -h <replica> -U postgres -c "\copy (SELECT now() AS captured_at, * FROM pg_stat_database_conflicts) TO '/tmp/pg_stat_database_conflicts.csv' CSV HEADER"
 
   # Capture host-level evidence
   iostat -x 5 6     > /tmp/replica_iostat.txt
@@ -418,20 +418,20 @@ Expected output: measured `iperf3` bitrate well above the primary's WAL generati
 ## Prevention
 
 1. **Alert on lag before users notice.** Page when `pg_stat_replication.replay_lag` exceeds 10 s or `pg_wal_lsn_diff(sent_lsn, replay_lsn)` exceeds 100 MB on any standby for 5 minutes. Use the primary as source of truth — it sees all replicas.
-2. **Cap slot WAL retention.** Set `max_slot_wal_keep_size` (PG 13+) to a value that bounds the worst-case `pg_wal/` growth (e.g. 20–50 GB depending on disk headroom). Replicas that fall further behind are intentionally invalidated rather than allowed to fill the primary disk.
-3. **Auto-invalidate idle slots (PG 18+).** Set `idle_replication_slot_timeout = '24h'` so slots from decommissioned consumers are reclaimed automatically; verify nothing critical relies on a long-idle slot first.
+2. **Cap slot WAL retention.** Set `max_slot_wal_keep_size` (PG 13+) to a value that bounds the worst-case `pg_wal/` growth (e.g. 20–50 GB depending on disk headroom). Replicas that fall further behind, live ones too, are then invalidated rather than allowed to fill the primary disk, and must be rebuilt from a base backup.
+3. **Auto-invalidate idle slots (PG 18+).** Set `idle_replication_slot_timeout = '24h'` so slots from decommissioned consumers are reclaimed automatically; an invalidated slot cannot be used again, so verify first that no standby that may return relies on a long-idle slot.
 4. **Size replica hardware for single-thread apply.** Pick instance families with high per-core clock speed for replicas; extra cores do not accelerate WAL replay. Match or exceed the primary's per-core performance.
-5. **Enable `wal_compression`.** Use `lz4` (PG 15+) or `zstd` for a cheap reduction in WAL bytes shipped over the network, especially across regions or VPN tunnels.
+5. **Enable `wal_compression`.** Use `lz4` or `zstd` (PG 15+, where the server was built with them) to reduce WAL bytes shipped over the network, especially across regions or VPN tunnels; it costs CPU on the primary and at replay.
 6. **Use `hot_standby_feedback` selectively.** Enable on replicas that serve long-running read queries; pair with bounded `statement_timeout` on reader roles and monitor primary table bloat (`pg_stat_user_tables.n_dead_tup`).
-7. **Bound replica query duration.** `ALTER ROLE replica_reader SET statement_timeout = '5min';` prevents one analytics query from holding replay open via conflict.
-8. **Use quorum-based sync replication.** `synchronous_standby_names = 'ANY n (...)'` prevents one slow standby from stalling all primary commits; pair with monitoring on `sync_state` so a degraded quorum is paged immediately.
+7. **Bound replica query duration.** `ALTER ROLE replica_reader SET statement_timeout = '5min';` prevents one analytics query from holding replay open via conflict. Run it on the primary (a standby is read-only); it applies from the role's next session.
+8. **Use quorum-based sync replication.** `synchronous_standby_names = 'ANY n (...)'` (list your standbys' real `application_name`s) prevents one slow standby from stalling all primary commits; pair with monitoring on `sync_state` so a degraded quorum is paged immediately.
 9. **Test failover and replica rebuild quarterly.** Slot invalidation, timeline divergence, and base-backup rebuild paths atrophy if not exercised — verify your runbook works before the real incident.
-10. **Watch primary `pg_wal/` disk free.** `pg_wal/` filling the volume causes PostgreSQL to halt all writes; alert when free space on the WAL volume drops below `max_wal_size + max_slot_wal_keep_size + 10 GB` of safety margin.
+10. **Watch primary `pg_wal/` disk free.** A full `pg_wal/` volume can make the server panic and shut down; alert when free space on the WAL volume drops below `max_wal_size + max_slot_wal_keep_size + 10 GB` of safety margin.
 
 ## Sources
 
 - [PostgreSQL Documentation: Log-Shipping Standby Servers (Streaming Replication)](https://www.postgresql.org/docs/current/warm-standby.html) — Priority 1. Authoritative for `wal_level`, `max_wal_senders`, replication slots, `primary_conninfo`, and the standby startup / promotion sequence.
-- [PostgreSQL Documentation: The Cumulative Statistics System](https://www.postgresql.org/docs/current/monitoring-stats.html) — Priority 1. Authoritative for `pg_stat_replication`, `pg_stat_wal_receiver`, `pg_replication_slots`, and `pg_stat_database_conflicts` columns and semantics used in Steps 1–5.
+- [PostgreSQL Documentation: The Cumulative Statistics System](https://www.postgresql.org/docs/current/monitoring-stats.html) — Priority 1. Authoritative for `pg_stat_replication`, `pg_stat_wal_receiver` and `pg_stat_database_conflicts` columns (`pg_replication_slots` is described at https://www.postgresql.org/docs/current/view-pg-replication-slots.html) and semantics used in Steps 1–5.
 - [PostgreSQL Documentation: Hot Standby](https://www.postgresql.org/docs/current/hot-standby.html) — Priority 1. Authoritative for recovery conflicts, query cancellation, `max_standby_streaming_delay`, `max_standby_archive_delay`, and `hot_standby_feedback` behaviour and defaults (Cause D).
-- [PostgreSQL Documentation: Replication Configuration Parameters](https://www.postgresql.org/docs/current/runtime-config-replication.html) — Priority 1. Authoritative for `wal_keep_size`, `max_slot_wal_keep_size`, `wal_sender_timeout`, `wal_receiver_timeout`, `wal_receiver_status_interval`, `synchronous_standby_names`, `synchronous_commit`, and `idle_replication_slot_timeout` defaults.
-- [PostgreSQL Documentation: Write Ahead Log Parameters](https://www.postgresql.org/docs/current/runtime-config-wal.html) — Priority 1. Authoritative for `wal_compression` values (`off`, `pglz`, `lz4`, `zstd`), `wal_level`, `max_wal_size`, `min_wal_size`, and `checkpoint_timeout` (Causes C and E).
+- [PostgreSQL Documentation: Replication Configuration Parameters](https://www.postgresql.org/docs/current/runtime-config-replication.html) — Priority 1. Authoritative for `wal_keep_size`, `max_slot_wal_keep_size`, `wal_sender_timeout`, `wal_receiver_timeout`, `wal_receiver_status_interval`, `synchronous_standby_names` and `idle_replication_slot_timeout` defaults (`synchronous_commit` is on the Write Ahead Log page below).
+- [PostgreSQL Documentation: Write Ahead Log Parameters](https://www.postgresql.org/docs/current/runtime-config-wal.html) — Priority 1. Authoritative for `wal_compression` values (`off`, `pglz`, `lz4`, `zstd`), `wal_level`, `max_wal_size`, `min_wal_size`, and `checkpoint_timeout` (Causes B and E).

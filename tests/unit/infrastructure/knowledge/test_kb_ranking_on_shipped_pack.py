@@ -5,7 +5,8 @@ runbooks outranked unverified ones that answered the question: with ten of the
 91 verified, 12 of these 16 topics and 11 of the 16 statements found their
 runbook first, down from 14 and 14, and one topic lost it from the results.
 They are now a bounded tie-break (``RERANK_MARGIN_TRUST``,
-``RERANK_MARGIN_FRESHNESS``).
+``RERANK_MARGIN_FRESHNESS``). Term overlap used to read a chunk without its
+runbook's title, so "disk full on a linux server" found Linux Disk Full ninth.
 
 The real hybrid search over the shipped chunks and vectors, in a scratch
 Chroma; the queries' vectors are recorded (``query-vectors.npz``), so no model
@@ -34,7 +35,7 @@ pytestmark = pytest.mark.unit
 COVERED_TOPICS = [(topic, titles) for topic, titles in TOPICS if titles]
 
 #: How many of the 16 of each set find a right runbook first.
-TOPICS_FLOOR = 14
+TOPICS_FLOOR = 15
 STATEMENTS_FLOOR = 15
 
 

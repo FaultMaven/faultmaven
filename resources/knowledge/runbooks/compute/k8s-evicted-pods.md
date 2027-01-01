@@ -6,10 +6,12 @@ service: kubernetes
 symptom_class: [oom, disk_full]
 severity: high
 scope: global
-version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+version: "2.1.0"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [eviction, resource-pressure, disk, memory, ephemeral-storage, qos, priority-class]
 difficulty: intermediate
 ---
@@ -17,15 +19,15 @@ difficulty: intermediate
 ## Symptom Recognition
 
 - Pods show `STATUS: Evicted` with `READY: 0/1` when running `kubectl get pods`.
-- `kubectl describe pod <name>` shows `Status: Failed`, `Reason: Evicted`, and a `Message` field naming the triggering resource: `The node was low on resource: memory. Threshold quantity: 100Mi, available: 56Mi.`
+- `kubectl describe pod <name>` shows `Status: Failed`, `Reason: Evicted`, and a `Message` field naming the starved resource, for example `The node was low on resource: memory. Threshold quantity: 100Mi, available: 56Mi.`, or a limit of the pod itself, for example `Usage of EmptyDir volume "cache" exceeds the limit "1Gi".`
 - Node conditions report `True` for `MemoryPressure`, `DiskPressure`, or `PIDPressure` in `kubectl describe node`.
-- Kubelet logs contain lines such as `eviction_manager: attempting to reclaim memory` or `Evicting pod <name>`.
-- Prometheus alert `kube_pod_status_reason{reason="Evicted"} > 0` fires.
-- Multiple pods from the same Deployment or StatefulSet fail simultaneously and reschedule on other nodes or remain Pending.
+- Kubelet logs contain lines such as `Eviction manager: attempting to reclaim` (with `resourceName="memory"`) or `Eviction manager: must evict pod(s) to reclaim`; the node has an `EvictionThresholdMet` event.
+- A Prometheus alert on `kube_pod_status_reason{reason="Evicted"} > 0` fires.
+- Several pods on the same node fail within a short time; their controllers create replacements on other nodes, or the replacements stay `Pending`.
 
 ## Applicability
 
-Applies to Kubernetes 1.24+ on any distribution (self-managed, EKS, GKE, AKS). Requires `kubectl` access with `get` and `describe` permissions on pods and nodes. Step 4 requires SSH access to the node or `kubectl debug node`. Step 3 requires `metrics-server` to be installed for `kubectl top`. Step 6 requires SSH or `kubectl debug node` to read kubelet config.
+Applies to Kubernetes 1.24+ on any distribution (self-managed, EKS, GKE, AKS). Requires `kubectl` access with `get` and `describe` permissions on pods and nodes. Step 3 requires `metrics-server` for `kubectl top`. Steps 4 and 6 need a root shell on the node: SSH with `sudo`, or `kubectl debug node` with the `sysadmin` profile (`kubectl` 1.30 or later). Linux nodes only. Changing kubelet settings and creating PriorityClasses need the cluster administrator.
 
 ## Diagnostic Steps
 
@@ -36,7 +38,7 @@ kubectl get pods --all-namespaces --field-selector=status.phase=Failed | grep Ev
 kubectl describe pod <evicted-pod-name> -n <namespace>
 ```
 
-Expected output: The `Message:` line names the triggering resource signal — `memory`, `ephemeral-storage`, `nodefs`, or `imagefs` — and states the threshold and actual available quantity.
+Expected output: For a node-pressure eviction the `Message:` line names the starved resource — `memory`, `ephemeral-storage` (every disk-space signal), `inodes`, or `pids` — and, when known, the threshold and the available quantity. For a pod over its own ephemeral-storage limit or an emptyDir `sizeLimit`, the line names that limit instead.
 
 ### Step 2: Check node pressure conditions
 
@@ -60,6 +62,9 @@ Expected output: Allocation percentages for CPU and memory versus capacity, and 
 ### Step 4: Check disk usage on the node
 
 ```bash
+# Root shell on the node; the files below are readable by root only
+kubectl debug node/<node-name> -it --image=ubuntu --profile=sysadmin -- chroot /host
+# then, on the node
 df -h
 df -hi
 du -sh /var/log/pods/* 2>/dev/null | sort -rh | head -10
@@ -67,18 +72,19 @@ du -sh /var/lib/containerd/* 2>/dev/null | sort -rh | head -10
 du -sh /var/lib/kubelet/pods/* 2>/dev/null | sort -rh | head -10
 ```
 
-Expected output: Filesystem usage percentages per mount point and the top directories by size. Any filesystem above 90% is a candidate for disk-pressure eviction.
+Expected output: Filesystem usage percentages per mount point and the top directories by size. By default the kubelet evicts when `nodefs` has less than 10% free (above 90% used), `imagefs` less than 15% free (above 85% used), or either has less than 5% of its inodes free. `kubectl debug` starts a privileged pod and leaves it behind: when the steps on the node are done, delete that `node-debugger-...` pod, and only that one. Under disk pressure the debug pod may itself be refused or evicted; use SSH then.
 
 ### Step 5: Check pod QoS class and ephemeral storage limits
 
 ```bash
 kubectl get pod <evicted-pod-name> -n <namespace> -o jsonpath='{.status.qosClass}'
-kubectl get pod <evicted-pod-name> -n <namespace> -o jsonpath='{.spec.containers[*].resources}' | jq .
 kubectl get pod <evicted-pod-name> -n <namespace> \
-  -o jsonpath='{.spec.containers[*].resources.limits.ephemeral-storage}'
+  -o jsonpath='{range .spec.containers[*]}{.name}{"\t"}{.resources}{"\n"}{end}'
+kubectl get pod <evicted-pod-name> -n <namespace> \
+  -o jsonpath='{.spec.volumes[*].emptyDir}'
 ```
 
-Expected output: QoS class of `BestEffort`, `Burstable`, or `Guaranteed`, plus memory/CPU/ephemeral-storage request and limit values or empty strings if unset.
+Expected output: QoS class of `BestEffort`, `Burstable`, or `Guaranteed`, each container's name with its memory, CPU and ephemeral-storage requests and limits (`{}` if none), and the `sizeLimit` of any emptyDir volume that sets one.
 
 ### Step 6: Check kubelet eviction thresholds and eviction log
 
@@ -87,7 +93,7 @@ sudo cat /var/lib/kubelet/config.yaml | grep -A 10 eviction
 sudo journalctl -u kubelet --since "1 hour ago" --no-pager | grep -i evict | tail -40
 ```
 
-Expected output: `evictionHard` and `evictionSoft` keys with their threshold values, plus log lines listing pod names and the resource signal that triggered each eviction.
+Expected output: `evictionHard` and `evictionSoft` keys with their threshold values if the operator set them (no output from the first command means the defaults apply: `memory.available<100Mi`, `nodefs.available<10%`, `nodefs.inodesFree<5%`, `imagefs.available<15%`, `imagefs.inodesFree<5%`; `evictionSoft` and `pid.available` have none), plus log lines listing the resource that triggered each eviction and the pod names.
 
 ### Step 7: Check pod priority class
 
@@ -95,140 +101,132 @@ Expected output: `evictionHard` and `evictionSoft` keys with their threshold val
 kubectl get priorityclass
 kubectl get pod <evicted-pod-name> -n <namespace> \
   -o jsonpath='{.spec.priorityClassName}'
+# Priority of the pods on the same node
+kubectl get pods --all-namespaces --field-selector spec.nodeName=<node-name> \
+  -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,PRIORITY:.spec.priority,PHASE:.status.phase
 ```
 
-Expected output: A list of PriorityClass objects with their numeric values, and the priority class name assigned to the evicted pod (empty string if none).
+Expected output: A list of PriorityClass objects with their numeric values, the priority class name of the evicted pod (empty string if none), and the numeric priority of every pod on the node.
 
 ## Causes
 
 ### Cause A: Node memory exhausted by Burstable or BestEffort pods
 
-**Statement:** Pods without a memory limit (or with a limit far above their request) consume node memory until the kubelet's `memory.available` hard threshold is crossed, evicting pods by QoS class.
+**Statement:** Pods that use more memory than they request (no request at all, or a limit far above the request) push the node below the kubelet's `memory.available` threshold; the kubelet evicts pods over their requests first, by Priority, then by how far usage exceeds the request.
 
 **Chain:**
 - root: Pods run as BestEffort or under-requested Burstable, so their actual memory use is not reserved against node capacity.
 - s1: Unreserved working set grows and node `memory.available` falls below the kubelet hard threshold (default 100Mi).
-- s2: The kubelet raises `MemoryPressure` and selects eviction candidates by QoS: BestEffort first, then over-request Burstable, then Guaranteed.
+- s2: The kubelet raises `MemoryPressure` and ranks the pods. Guaranteed pods and Burstable pods under their requests come last; QoS class only estimates this order.
 - D: The selected pods are evicted with a `low on resource: memory` message (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 5] `qosClass` is `BestEffort` or `Burstable` and memory limit is absent or much larger than request.
-- s1: [Step 3] node memory allocation/usage is near capacity with no headroom.
+- root: [Step 5] the memory request is absent or well below the usage Step 3 shows.
+- s1: [Step 3] node memory usage is near capacity.
 - s2: [Step 2] `MemoryPressure` condition is `True`.
 - D: [Step 1] `Message` contains `low on resource: memory`.
 
 **Interventions:**
-- **remediation** (root): Right-size memory requests and limits for all containers in the affected deployment, using observed peak usage from Step 3 as the baseline for requests. Cluster-wide improvement in scheduler bin-packing; requires a rolling restart. Rollback by setting values back to previous or removing limits.
+- **remediation** (root): Right-size the memory request and limit of each container that runs over its request, from the peak usage observed over days.
 
   ```bash
-  # Right-size memory requests and limits for all containers in the affected deployment
-  # Use observed peak usage from Step 3 as the baseline for requests
-  kubectl set resources deployment <deployment-name> -n <namespace> \
-    --requests=memory=256Mi --limits=memory=512Mi
-  # Verify QoS class after rollout
-  kubectl get pods -n <namespace> -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.qosClass}{"\n"}{end}'
+  # Without -c the values go to EVERY container of the pod template, sidecars included
+  kubectl set resources deployment/<deployment-name> -n <namespace> -c=<container-name> \
+    --requests=memory=<observed-peak> --limits=memory=<peak-plus-headroom>
   ```
 
-  **Verification:** Watch `kubectl top nodes` for 15 minutes after rollout; `MemoryPressure` returns to `False` and no new `Evicted` pods appear in `kubectl get pods --all-namespaces --field-selector=status.phase=Failed`.
-- **mitigation** (root): Patch the deployment to add a modest memory request/limit so the workload is no longer first in the eviction line.
+  **Risk:** Replaces every pod of the Deployment by a rolling update. A limit below real use gets the container OOM-killed; a request no node can hold leaves pods `Pending`. Undo with `kubectl rollout undo deployment/<deployment-name> -n <namespace>`. **Verification:** `MemoryPressure` returns to `False` and no new `Evicted` pods appear.
+- **mitigation** (root): Give the evicted workload a memory request that covers its present usage, so it is no longer over its request and ranked first.
 
   ```bash
-  kubectl patch deployment <deployment-name> -n <namespace> --type='json' \
-    -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources/requests/memory","value":"256Mi"},
-         {"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/memory","value":"512Mi"}]'
+  # Read the present values first (Step 5) and do not set lower ones
+  kubectl patch deployment <deployment-name> -n <namespace> --type=strategic \
+    -p='{"spec":{"template":{"spec":{"containers":[{"name":"<container-name>","resources":{"requests":{"memory":"<request>"},"limits":{"memory":"<limit>"}}}]}}}}'
   ```
 
-  **Risk:** Setting limits too low can cause OOMKill restarts; setting requests too high can block scheduling on already-pressured nodes. **Duration:** Takes effect on next pod restart; nodes may continue evicting until memory headroom improves. **Verification:** Confirm the new QoS via `kubectl get pod <name> -n <namespace> -o jsonpath='{.status.qosClass}'`.
+  **Risk:** Starts a rolling update at once, on a cluster short of memory: new pods may stay `Pending`. Other pods on the node are then evicted instead. Undo with `kubectl rollout undo`. **Duration:** Until the node's workloads are right-sized. **Verification:** the new pods are `Running` and Step 5 shows the request.
 
 ---
 
 ### Cause B: Pod exceeds its ephemeral-storage limit
 
-**Statement:** A container writing to its filesystem, emptyDir volumes, or container logs exceeds the `ephemeral-storage` limit set in its resource spec, causing the kubelet to immediately evict the pod.
+**Statement:** A container's writable layer and logs, or the pod's emptyDir volumes, grow past an `ephemeral-storage` limit or an emptyDir `sizeLimit`, and the kubelet evicts that pod at its next measurement although the node itself has free disk.
 
 **Chain:**
-- root: A container's ephemeral writes (writable layer, emptyDir, log files) grow past its declared `limits.ephemeral-storage`.
-- s1: The kubelet, tracking per-pod ephemeral usage, detects the pod is over its declared limit.
-- D: The kubelet evicts the entire pod (all containers) with a message referencing `ephemeral-storage` (points at Symptom Recognition).
+- root: A container's ephemeral writes (writable layer, emptyDir, log files) grow past the declared limit.
+- s1: The kubelet, scanning per-pod usage, finds the pod over its limit.
+- D: The kubelet evicts the entire pod (all containers) with a message naming the limit that was exceeded (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 5] `limits.ephemeral-storage` is set and Step 4 shows the pod's volume directory near that size.
-- s1: [Step 2] `DiskPressure` may be `False` — this is a per-pod limit, not a node-level signal.
-- D: [Step 1] `Message` contains `ephemeral-storage`.
+- root: [Step 5] a `limits.ephemeral-storage` or an emptyDir `sizeLimit` is set.
+- s1: [Step 2] `DiskPressure` may be `False`: this is a per-pod limit, not a node signal.
+- D: [Step 1] `Message` names a limit: `Pod ephemeral local storage usage exceeds the total limit of containers ...`, `Container <name> exceeded its local ephemeral storage limit ...` or `Usage of EmptyDir volume "<name>" exceeds the limit ...`. `The node was low on resource: ephemeral-storage` means node disk pressure instead.
 
 **Interventions:**
-- **remediation** (root): Identify what consumes ephemeral storage, then bound it — fix the writer or add `sizeLimit` to unbounded emptyDir volumes. Single deployment; requires a rolling restart. Rollback by reverting `sizeLimit`/`limits.ephemeral-storage` if the app cannot tolerate the cap.
+- **remediation** (root): Find what consumes the storage and bound it in the application: rotate or delete its temporary files, write less to stdout, or move lasting data to a PersistentVolume.
 
   ```bash
-  # Identify what is consuming ephemeral storage — add to the running pod before restart
-  kubectl exec -n <namespace> <running-pod-name> -- du -sh /tmp /var/log /data 2>/dev/null | sort -rh
-
-  # For emptyDir volumes that grow unbounded, add sizeLimit via a Deployment patch:
-  # Edit spec.template.spec.volumes[].emptyDir.sizeLimit in the deployment manifest
+  # On a running replica, before it is evicted
+  kubectl exec -n <namespace> <running-pod-name> -c <container-name> -- du -sh /tmp /var/log /data
+  # Then fix the image or the manifest, and roll it out
   kubectl edit deployment <deployment-name> -n <namespace>
   ```
 
-  **Verification:** After rollout, `kubectl describe pod <new-pod-name> -n <namespace>` shows no eviction; `kubectl exec` confirms ephemeral usage stays below the new limit over a 30-minute window.
-- **mitigation** (root): Patch the deployment to raise `limits.ephemeral-storage` for immediate relief of the evicted pod.
+  **Risk:** A change to the pod template replaces every pod of the Deployment; `emptyDir` contents of the replaced pods are lost. Undo with `kubectl rollout undo`. **Verification:** usage stays below the limit over the time the pod used to take to reach it, and no new eviction follows.
+- **mitigation** (root): Raise the limit named in the message.
 
   ```bash
-  kubectl patch deployment <deployment-name> -n <namespace> --type='json' \
-    -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/ephemeral-storage","value":"4Gi"}]'
+  # Container limit; <new-limit> is above the value Step 5 shows
+  kubectl patch deployment <deployment-name> -n <namespace> --type=strategic \
+    -p='{"spec":{"template":{"spec":{"containers":[{"name":"<container-name>","resources":{"limits":{"ephemeral-storage":"<new-limit>"}}}]}}}}'
+  # If the message names an EmptyDir volume, raise that volume's emptyDir.sizeLimit with kubectl edit instead
   ```
 
-  **Risk:** A higher limit may let the pod consume more disk, worsening node-level disk pressure if many pods do this at once. **Duration:** Takes effect on next pod restart; immediate relief for the evicted pod. **Verification:** New pod runs without eviction in `kubectl describe pod <new-pod-name> -n <namespace>`.
+  **Risk:** The pod can take more of the node's disk and bring the whole node under DiskPressure. Starts a rolling update at once; `emptyDir` contents are lost. Undo with `kubectl rollout undo`. **Duration:** Until the writer is fixed. **Verification:** the new pod runs without eviction.
 
 ---
 
 ### Cause C: Node filesystem full (DiskPressure from container logs or images)
 
-**Statement:** Accumulated container logs, dangling image layers, or exited-container writable layers fill the node filesystem beyond the kubelet's `nodefs.available` hard eviction threshold (default 5%), triggering DiskPressure and mass pod eviction.
+**Statement:** Container logs, images, writable layers or emptyDir data fill the node filesystem past the kubelet's hard eviction threshold (default `nodefs.available<10%`, `imagefs.available<15%`), and the node reports DiskPressure and evicts several pods.
 
 **Chain:**
-- root: Container logs, dangling image layers, or stopped-container writable layers accumulate on the node filesystem unbounded.
-- s1: `nodefs.available` (or `imagefs.available`) drops below the kubelet hard threshold (default 5%).
-- s2: The kubelet garbage-collects unused images and stopped containers; if that does not reclaim enough space, it raises `DiskPressure`.
-- D: The kubelet evicts pods in QoS order with a `nodefs`/`imagefs` message (points at Symptom Recognition).
+- root: Logs, images, writable layers or emptyDir data grow faster than the kubelet cleans up.
+- s1: `nodefs.available` (default 10%) or `imagefs.available` (default 15%) falls below its threshold.
+- s2: The kubelet reports `DiskPressure`, removes dead containers and unused images, then evicts pods.
+- D: Pods over their `ephemeral-storage` request go first, then by Priority, with a `low on resource: ephemeral-storage` message (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 4] Filesystem at `/var/lib/containerd` or `/var/log/pods` is above 90% full.
+- root: [Step 4] the filesystem holding `/var/lib/containerd`, `/var/lib/kubelet` or `/var/log/pods` is above 85-90% full, in bytes.
 - s2: [Step 2] `DiskPressure` condition is `True`.
-- D: [Step 1] `Message` contains `nodefs` or `imagefs`.
+- D: [Step 1] `Message` begins `The node was low on resource: ephemeral-storage.` (the same text for `nodefs` and `imagefs`).
 
 **Interventions:**
-- **remediation** (root): Set kubelet container-log rotation limits so logs stop accumulating, then restart kubelet. Node-wide; kubelet restart briefly disrupts pod status reporting but does not terminate running pods. Rollback by increasing `containerLogMaxSize`/`containerLogMaxFiles` if longer retention is needed.
-
-  ```yaml
-  # Set kubelet log rotation limits in /var/lib/kubelet/config.yaml
-  # containerLogMaxSize: "50Mi"
-  # containerLogMaxFiles: 3
-  # Then restart kubelet: sudo systemctl restart kubelet
-  ```
+- **remediation** (root): Where container logs fill the disk, lower the kubelet's rotation limits. Set `ephemeral-storage` limits on pods that fill it otherwise.
 
   ```bash
-  # Verify log rotation took effect
-  sudo cat /var/lib/kubelet/config.yaml | grep -i log
-  sudo journalctl -u kubelet --since "5 min ago" | grep -i "log"
+  # On ONE node at a time. Defaults: containerLogMaxSize "10Mi", containerLogMaxFiles 5
+  grep -i containerLog /var/lib/kubelet/config.yaml
+  sudo cp /var/lib/kubelet/config.yaml /var/lib/kubelet/config.yaml.bak
+  # Set values LOWER than the present ones, e.g. containerLogMaxFiles: 3
+  sudoedit /var/lib/kubelet/config.yaml && sudo systemctl restart kubelet
   ```
 
-  **Verification:** `df -h` shows the filesystem below 80%, `kubectl describe node <node-name> | grep DiskPressure` shows `False`, and `kubectl get events --all-namespaces --field-selector reason=Evicted` shows no new events for 10 minutes.
-- **mitigation** (s1): Reclaim disk now by pruning unused images, removing exited containers, vacuuming the journal, and deleting old container logs.
+  **Risk:** Less log history is kept. Pods run on through a kubelet restart, but a bad file stops the kubelet: restore the `.bak` and restart. `kubeadm upgrade` and managed node pools overwrite the file: change their source too. **Verification:** the node is `Ready`, `DiskPressure` is `False`.
+- **mitigation** (s1): Stop new pods landing on the node, then remove the largest consumer that Step 4 shows.
 
   ```bash
-  # Prune unused container images
-  sudo crictl rmi --prune
-
-  # Remove exited containers
-  sudo crictl rm $(sudo crictl ps -aq --state exited) 2>/dev/null || true
-
-  # Vacuum systemd journal
+  kubectl cordon <node-name>
+  # Large journal: deletes its oldest archived files; copy them first if needed
   sudo journalctl --vacuum-size=500M
-
-  # Remove container log files older than 7 days
-  sudo find /var/log/containers -name "*.log" -mtime +7 -delete
+  # Large pod (its /var/log/pods directory is <namespace>_<pod>_<uid>)
+  # No controller printed: do not delete the pod. Also prints its emptyDir volumes
+  kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.metadata.ownerReferences[*].kind} {.spec.volumes[*].emptyDir}'
+  kubectl delete pod <pod-name> -n <namespace>
+  kubectl uncordon <node-name>   # once DiskPressure is False
   ```
 
-  **Risk:** Deleting logs removes diagnostic evidence; pruning images is safe but cannot be reversed for layers not in a registry. **Duration:** 2–10 minutes; DiskPressure clears once available space rises above threshold. **Verification:** `df -h` shows the affected filesystem dropping back below threshold.
+  **Risk:** Deleting a pod loses its logs and `emptyDir` data; neither deletion can be undone. Leave images and exited containers to the kubelet. **Duration:** Until the disk fills again; `DiskPressure` stays `True` for 5 minutes (default) after space recovers. **Verification:** `df -h` shows free space above the threshold.
 
 ---
 
@@ -238,117 +236,109 @@ Expected output: A list of PriorityClass objects with their numeric values, and 
 
 **Chain:**
 - root: A workload creates very many small files, consuming the filesystem's fixed inode table.
-- s1: Inodes are exhausted — no new files can be created even though free bytes remain; `df -ih` shows 0 inodes free while `df -h` shows space.
-- s2: The kubelet detects `nodefs.inodesFree` below the threshold (default 4%) and raises `DiskPressure`.
-- D: The kubelet evicts pods with an `inodes` message (points at Symptom Recognition).
+- s1: Free inodes run out while free bytes remain.
+- s2: The kubelet detects `nodefs.inodesFree` below the threshold (default 5%) and raises `DiskPressure`.
+- D: The kubelet evicts pods, lowest Priority first, with an `inodes` message (points at Symptom Recognition).
 
 **Indicators:**
-- s1: [Step 4] `df -hi` shows inode usage at or near 100% while `df -h` shows available space.
+- s1: [Step 4] `df -hi` shows inode usage at or above 95% while `df -h` shows available space.
 - s2: [Step 2] `DiskPressure` condition is `True`.
-- D: [Step 1] `Message` contains `inodes`.
+- D: [Step 1] `Message` contains `low on resource: inodes`.
 
 **Interventions:**
-- **remediation** (root): Identify the pod or process producing the files and fix the root cause (common culprits: logging frameworks writing per-request files, unmanaged temp dirs), then verify inode recovery.
+- **remediation** (root): Find the pod that produces the files and change it to write fewer, or to delete them (common culprits: one log file per request, unmanaged temporary directories).
 
   ```bash
-  # Identify the pod or process producing the files and fix the root cause
-  # Common culprits: logging frameworks writing per-request files, unmanaged temp dirs
-  # After cleanup, verify with:
-  df -ih
-  kubectl describe node <node-name> | grep DiskPressure
+  # On the node: directories with the most files; the path holds the pod's UID
+  sudo find /var/lib/kubelet/pods -xdev -printf '%h\n' | sort | uniq -c | sort -rn | head -10
+  # Name of that pod
+  kubectl get pods --all-namespaces --field-selector spec.nodeName=<node-name> \
+    -o custom-columns=UID:.metadata.uid,NS:.metadata.namespace,NAME:.metadata.name | grep <uid>
   ```
 
-  **Verification:** `df -ih` shows inode usage below 80%, `kubectl describe node <node-name>` shows `DiskPressure: False`, and no new eviction events occur in 5 minutes.
-- **mitigation** (s1): Locate the directory holding the most files and delete stale temporary files to recover inodes.
+  **Risk:** The commands only read. Rolling out the fixed application replaces its pods. **Verification:** `df -hi` stays level under load, and `DiskPressure` is `False`.
+- **mitigation** (s1): Free inodes by deleting the pod that owns the files.
 
   ```bash
-  # Find the directory with the most files
-  find /var/lib/kubelet/pods -xdev -printf '%h\n' 2>/dev/null | sort | uniq -c | sort -rn | head -10
-  find /tmp -xdev -printf '%h\n' 2>/dev/null | sort | uniq -c | sort -rn | head -10
-
-  # Delete small temporary files to recover inodes
-  sudo find /tmp -type f -atime +1 -delete
+  # Files under /var/lib/kubelet/pods belong to a pod: never delete them by hand
+  # No controller printed: do not delete the pod. Also prints its emptyDir volumes
+  kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.metadata.ownerReferences[*].kind} {.spec.volumes[*].emptyDir}'
+  kubectl delete pod <pod-name> -n <namespace>
+  # Files elsewhere, for example under /tmp on the node: list them only
+  sudo find /tmp -xdev -type f -printf '%u %h\n' | sort | uniq -c | sort -rn | head -10
   ```
 
-  **Risk:** Deleting files from /tmp or application cache directories may remove data the application needs; confirm the source before bulk deleting. **Duration:** Immediate once files are removed; DiskPressure clears within one kubelet monitoring interval (~10 seconds). **Verification:** `df -ih` shows inode usage dropping back below threshold.
+  Files that belong to no pod: the last command shows their user and directory. That owner decides what may go; this runbook gives no command that deletes them, because nothing on the node shows whether they are still needed.
+
+  **Risk:** The pod's logs and `emptyDir` data are lost for good. **Duration:** Until the workload fills the table again. The kubelet checks every 10 seconds but keeps `DiskPressure` `True` for 5 minutes (default) after the inodes are back. **Verification:** `df -hi` shows inode usage well below 95%.
 
 ---
 
 ### Cause E: PID exhaustion from process-leaking workload
 
-**Statement:** A container that spawns child processes without reaping them exhausts the node's PID pool, triggering `pid.available` eviction and preventing any new processes from starting on the node.
+**Statement:** A container that leaks processes or threads uses up the node's process IDs; the kubelet evicts pods on its `pid.available` threshold, where one is configured, and new processes fail to start on the node.
 
 **Chain:**
-- root: A container spawns child processes without reaping them, leaking PIDs.
-- s1: The node's kernel PID pool (`/proc/sys/kernel/pid_max`) is drained; `pid.available` falls below the threshold (default 4%).
-- s2: The kubelet raises `PIDPressure`; node-wide fork/exec calls begin failing with EAGAIN.
-- D: The kubelet evicts pods by QoS class to release held PIDs, with a `pid` message (points at Symptom Recognition).
+- root: A container starts processes or threads without ending or reaping them, and no per-pod PID limit stops it.
+- s1: The node's task count nears the lower of `pid_max` and `threads-max`, and `pid.available` falls below its threshold (none by default: it must be set in `evictionHard` or `evictionSoft`).
+- s2: The kubelet raises `PIDPressure`; fork calls begin to fail with EAGAIN.
+- D: The kubelet evicts pods, lowest Priority first, with a `low on resource: pids` message (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 1] `Message` contains `pid`.
+- D: [Step 1] `Message` contains `low on resource: pids`.
 - s2: [Step 2] `PIDPressure` condition is `True`.
-- D: [Symptom] System-wide process creation failures or fork errors appear in application logs.
 
 **Interventions:**
-- **remediation** (root): Fix the process-leaking application so it reaps children, then cap container PIDs cluster-wide via a `LimitRange`.
+- **remediation** (root): Fix the application so that it reaps its children, and cap the PIDs of every pod with the kubelet's `podPidsLimit` (default -1, no limit). The cluster administrator decides; a `LimitRange` cannot set it.
 
   ```bash
-  # Fix the process-leaking application (ensure it reaps child processes)
-  # Then set pod-level PID limits via LimitRange or pod security context:
-  kubectl apply -f - <<EOF
-  apiVersion: v1
-  kind: LimitRange
-  metadata:
-    name: pid-limit
-    namespace: <namespace>
-  spec:
-    limits:
-    - type: Container
-      default:
-        pids: 1000
-      defaultRequest:
-        pids: 500
-  EOF
+  # PIDs of one container (cgroup v2); stay well above the sum for the busiest pod
+  kubectl exec <pod-name> -n <namespace> -- cat /sys/fs/cgroup/pids.current
+  # kubeadm clusters: under data.kubelet add, for example, podPidsLimit: 4096
+  kubectl edit configmap kubelet-config -n kube-system
+  # Then on ONE node at a time. This overwrites config.yaml, local edits included
+  sudo cp /var/lib/kubelet/config.yaml /var/lib/kubelet/config.yaml.bak
+  sudo kubeadm upgrade node phase kubelet-config
+  sudo systemctl restart kubelet
   ```
 
-  **Verification:** `cat /proc/sys/kernel/pid_max` shows safe headroom, `kubectl describe node <node-name> | grep PIDPressure` shows `False`, and the replacement pod does not re-create the leak (monitor `ps -eo nlwp | awk '{sum += $1} END {print sum}'` on the node).
-- **mitigation** (s1): Find the process with the most children, temporarily raise the node PID limit, and evict the offending pod to release its PIDs.
+  **Risk:** A pod that needs more PIDs than the limit can no longer start processes. Undo: remove the key and repeat, or restore the `.bak` and restart the kubelet. Running pods continue through the restart uncapped; only pods created after it get the limit. Managed node pools: use the provider's node configuration. **Verification:** the node is `Ready` and its `config.yaml` holds the value.
+- **mitigation** (s1): Find the leaking pod and delete it to release its PIDs.
 
   ```bash
-  # On the node, find the process with the most children
-  ps -eo user,pid,ppid,nlwp,cmd --sort=-nlwp | head -20
-
-  # Temporary increase of node PID limit
-  echo 131072 | sudo tee /proc/sys/kernel/pid_max
-
-  # Evict the offending pod to release its PIDs
+  # On the node: most threads, then parents of zombie children
+  ps -eo pid,ppid,nlwp,user,cmd --sort=-nlwp | head -10
+  ps -eo ppid,stat | grep ' Z' | sort | uniq -c | sort -rn | head -5
+  cat /proc/<pid>/cgroup   # the path normally holds the pod's UID
+  # No controller printed: do not delete the pod. Also prints its emptyDir volumes
+  kubectl get pod <offending-pod-name> -n <namespace> -o jsonpath='{.metadata.ownerReferences[*].kind} {.spec.volumes[*].emptyDir}'
   kubectl delete pod <offending-pod-name> -n <namespace>
   ```
 
-  **Risk:** Increasing PID limits is a stopgap; the leaking workload will exhaust the higher limit without a fix. **Duration:** Temporary increase lasts until next reboot; fix the application and revert. **Verification:** `kubectl describe node <node-name> | grep PIDPressure` returns to `False` after eviction.
+  **Risk:** The pod's logs and `emptyDir` data are lost for good. **Duration:** Until its replacement has leaked as much. **Verification:** the task count (`/proc/loadavg`, after the slash) falls; `PIDPressure` returns to `False` about 5 minutes later.
 
 ---
 
 ### Cause F: Low-priority pod evicted due to PriorityClass assignment
 
-**Statement:** A pod with a low or absent PriorityClass is preferentially evicted before higher-priority pods when the node is under any resource pressure, even if its resource usage is modest.
+**Statement:** When a node is under resource pressure, a pod with a low or absent PriorityClass is evicted before higher-priority pods of the same group: among pods whose usage exceeds their requests (memory, disk), or among all pods (inodes, PIDs).
 
 **Chain:**
-- root: The pod has a low or absent PriorityClass (absent defaults to priority 0).
-- s1: The node experiences resource pressure and the kubelet must select eviction candidates within a QoS tier.
-- s2: The kubelet orders candidates by `priority` value, placing this low-priority pod ahead of higher-priority peers at the same QoS level.
-- D: The low-priority but resource-modest pod is evicted ahead of resource-hungry higher-priority pods (points at Symptom Recognition).
+- root: The pod has a low or absent PriorityClass (absent means priority 0, unless a class with `globalDefault: true` exists).
+- s1: The node comes under pressure and the kubelet ranks pods: first by whether usage exceeds requests, then by Priority, then by usage over requests (for inodes and PIDs, by Priority first).
+- s2: Within its group this pod ranks ahead of pods with a higher Priority.
+- D: The low-priority pod is evicted (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 7] Evicted pod has no PriorityClass or a low numeric value (below 1000).
-- s2: [Step 7] Other pods on the same node have higher PriorityClass values.
-- D: [Step 5] `qosClass` is `Burstable` or `Guaranteed` but the pod was still evicted.
+- root: [Step 7] the evicted pod has no PriorityClass, or a lower value than others.
+- s2: [Step 7] pods that stayed on the node have higher PriorityClass values.
+- D: [Step 1] the message names the starved node resource. This Cause explains only why this pod was chosen; the shortage of that resource has its own cause, to be worked as well.
 
 **Interventions:**
-- **remediation** (root): Create a PriorityClass hierarchy and assign classes intentionally so low-value batch work is evicted before production services.
+- **remediation** (root): Define PriorityClasses and assign them on purpose, so that batch work is evicted before production services. The cluster administrator creates them: they are cluster-wide.
 
   ```yaml
-  # Create a PriorityClass hierarchy and assign appropriately
+  # priority-classes.yaml; compare the values with `kubectl get priorityclass` first
   apiVersion: scheduling.k8s.io/v1
   kind: PriorityClass
   metadata:
@@ -363,22 +353,23 @@ Expected output: A list of PriorityClass objects with their numeric values, and 
     name: batch-low
   value: 100
   globalDefault: false
-  description: "Background batch jobs — safe to evict"
+  description: "Background batch jobs, evicted first"
   ```
 
   ```bash
   kubectl apply -f priority-classes.yaml
   ```
 
-  **Verification:** `kubectl get pod <new-pod-name> -n <namespace> -o jsonpath='{.spec.priorityClassName}'` returns the expected class, and the pod survives pressure events that evict lower-priority batch pods.
-- **mitigation** (root): Patch the deployment to assign a higher PriorityClass so the workload is no longer the first eviction candidate.
+  **Risk:** Creating a class changes no running pod. Pods that use it may preempt (evict) lower-priority pods anywhere in the cluster when they do not fit; `preemptionPolicy: Never` prevents that. Undo: take the class off the workloads, then delete it. **Verification:** new pods show the expected `.spec.priorityClassName`.
+- **mitigation** (root): Give the workload a higher, existing PriorityClass.
 
   ```bash
-  kubectl patch deployment <deployment-name> -n <namespace> --type='json' \
-    -p='[{"op":"add","path":"/spec/template/spec/priorityClassName","value":"high-priority"}]'
+  # The class must exist (kubectl get priorityclass): with a missing class every new pod is rejected
+  kubectl patch deployment <deployment-name> -n <namespace> --type=strategic \
+    -p='{"spec":{"template":{"spec":{"priorityClassName":"<existing-class>"}}}}'
   ```
 
-  **Risk:** Assigning high priority to all pods defeats the purpose of priority classes; set priorities intentionally. **Duration:** Takes effect on next pod restart. **Verification:** `kubectl get pod <new-pod-name> -n <namespace> -o jsonpath='{.spec.priorityClassName}'` returns the assigned class.
+  **Risk:** Starts a rolling update at once; the new pods may preempt lower-priority ones, and other pods are evicted instead. Undo with `kubectl rollout undo`. **Duration:** Until the node shortage is fixed. **Verification:** Step 7 on a new pod shows the class.
 
 ---
 
@@ -397,17 +388,18 @@ Expected output: A list of PriorityClass objects with their numeric values, and 
 - **mitigation** (D): Capture a full diagnostic snapshot — kubelet logs, eviction events, and node describe output — and escalate to the infrastructure SME.
 
   ```bash
-  # Collect kubelet logs from the time of eviction for escalation
+  # On the node: kubelet log from the time of the eviction
   sudo journalctl -u kubelet --since "2 hours ago" --no-pager > /tmp/kubelet-$(hostname).log
-  kubectl get events --all-namespaces --sort-by='.lastTimestamp' | grep -i evict | tail -30
-  kubectl describe node <node-name> > /tmp/node-describe-$(hostname).txt
+  # From your workstation. Events expire (1 hour by default), so save them first
+  kubectl get events --all-namespaces --sort-by='.lastTimestamp' | grep -i evict > evict-events.txt
+  kubectl describe node <node-name> > node-describe-<node-name>.txt
   ```
 
-  **Risk:** Escalating without diagnosis may lead to unnecessary node replacements. **Duration:** Diagnostic collection only; no runtime changes. **Verification:** Escalation ticket created with log artifacts attached; monitor the node for 30 minutes for recurrence of eviction events.
+  **Risk:** None to the workload: the commands only read, and write local files. **Duration:** Diagnostic collection only; no runtime changes. **Verification:** Escalation ticket created with log artifacts attached; monitor the node for 30 minutes for recurrence of eviction events.
 
 ## Prevention
 
-Set memory and CPU requests and limits on every container. Use `Guaranteed` QoS (requests equal limits) for production services to minimize eviction risk. Enforce defaults cluster-wide with a `LimitRange`:
+Set memory and CPU requests and limits on every container. Use `Guaranteed` QoS (requests equal limits) for production services to minimize eviction risk. A `LimitRange` sets defaults for the containers of one namespace that declare none; it applies to pods created after it. Choose values that fit the namespace's workloads: a default memory limit that is too low gets containers OOM-killed.
 
 ```yaml
 apiVersion: v1
@@ -436,7 +428,7 @@ resources:
     ephemeral-storage: "2Gi"
 ```
 
-Reserve system resources in kubelet configuration so workloads cannot consume all node capacity:
+Reserve system resources in the kubelet configuration, so that the scheduler does not hand all of a node's capacity to pods. The values are examples; they lower the node's allocatable capacity:
 
 ```yaml
 systemReserved:
@@ -452,11 +444,14 @@ kubeReserved:
 Configure kubelet log rotation to prevent log accumulation from triggering DiskPressure:
 
 ```yaml
-containerLogMaxSize: "50Mi"
+# defaults are "10Mi" and 5; choose values that fit the node's disk
+containerLogMaxSize: "10Mi"
 containerLogMaxFiles: 3
 ```
 
-Define a PriorityClass hierarchy so low-value batch workloads are evicted before production services. Enable Cluster Autoscaler to add nodes before resource pressure reaches eviction thresholds.
+Cap the processes of each pod with the kubelet's `podPidsLimit`. If you set any `evictionHard` value, for example `pid.available`, list every signal you rely on: changing one value sets the unlisted ones to zero instead of their defaults.
+
+Define a PriorityClass hierarchy so low-value batch workloads are evicted before production services. Cluster Autoscaler adds nodes when pods cannot be scheduled for lack of requested resources; it does not react to usage or to node pressure, so it helps only where requests match real use.
 
 Monitor with Prometheus alerts:
 
@@ -486,16 +481,23 @@ Monitor with Prometheus alerts:
     summary: "Node {{ $labels.node }} has disk pressure"
 ```
 
-Schedule periodic cleanup of evicted pod objects to keep the API server free of stale `Failed` pod records:
+Delete evicted pod objects once their messages have been read, one namespace at a time. Deletion is permanent and erases the eviction message, so save the list first:
 
 ```bash
-kubectl get pods --all-namespaces --field-selector=status.phase=Failed -o json | \
-  jq -r '.items[] | select(.status.reason=="Evicted") | "\(.metadata.namespace) \(.metadata.name)"' | \
-  while read ns name; do kubectl delete pod "$name" -n "$ns"; done
+kubectl get pods -n <namespace> --field-selector=status.phase=Failed -o json | \
+  jq -r '.items[] | select(.status.reason=="Evicted") | [.metadata.name, .spec.nodeName, .status.message] | @tsv' \
+  > evicted-<namespace>.tsv
+cut -f1 evicted-<namespace>.tsv | while read -r name; do kubectl delete pod "$name" -n <namespace>; done
 ```
 
 ## Sources
 
 - [Kubernetes: Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) — Priority 1. Eviction signals, hard and soft thresholds, pod selection order, kubelet configuration, filesystem topology (nodefs/imagefs/containerfs), memory.available calculation, PID pressure.
-- [Kubernetes: Pod Quality of Service Classes](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/) — Priority 1. QoS class criteria (Guaranteed, Burstable, BestEffort), eviction order, cgroup v2 memory throttling, memory protection.
+- [Kubernetes: Pod Quality of Service Classes](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/) — Priority 1. QoS class criteria (Guaranteed, Burstable, BestEffort). Its eviction order is a simplification; the node-pressure page gives the kubelet's rule.
 - [Kubernetes: Manage Resources for Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — Priority 1. Ephemeral-storage requests and limits, emptyDir sizeLimit, pod eviction on ephemeral-storage limit breach, memory-backed emptyDir volumes.
+- [Kubernetes: Process ID Limits And Reservations](https://kubernetes.io/docs/concepts/policy/pid-limiting/) — Priority 1. `podPidsLimit`, PID-based eviction, no `pids` in `LimitRange`.
+- [Kubernetes: Pod Priority and Preemption](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/) — Priority 1. PriorityClass values, missing classes, `preemptionPolicy`.
+- [Kubernetes: Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/) — Priority 1. `containerLogMaxSize`, `containerLogMaxFiles`, log rotation by the kubelet.
+- [Kubernetes: Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/) — Priority 1. Image and container clean-up by the kubelet; warning against external tools.
+- [Kubernetes: Reconfiguring a kubeadm cluster](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-reconfigure/) — Priority 1. Changing the kubelet configuration on every node.
+- [Kubernetes source: kubelet eviction helpers](https://github.com/kubernetes/kubernetes/blob/master/pkg/kubelet/eviction/helpers.go) — Priority 1. Eviction message strings and the resource named for each signal.

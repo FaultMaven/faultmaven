@@ -6,10 +6,12 @@ service: elasticsearch
 symptom_class: [latency, oom]
 severity: high
 scope: global
-version: "2.0.1"
-last_updated: "2026-08-17"
-verified_by: "kb-researcher"
-status: draft
+version: "2.0.2"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [elasticsearch, latency, gc-pressure, circuit-breaker, slow-queries, heap, thread-pool]
 difficulty: intermediate
 ---
@@ -17,7 +19,7 @@ difficulty: intermediate
 ## Symptom Recognition
 
 - Search API response times increase from milliseconds to seconds or time out
-- Application-side query errors with HTTP `429` and message containing `circuit_breaking_exception`
+- Application-side query errors with HTTP `429` and message containing `circuit_breaking_exception` (a memory breaker) or `es_rejected_execution_exception` (a full search queue)
 - `_cat/nodes` shows `heap.percent` above 75% on one or more data nodes
 - `_cat/thread_pool/search` shows non-zero and growing `rejected` count
 - GC logs contain stop-the-world old-generation pauses exceeding 200 ms
@@ -27,7 +29,7 @@ difficulty: intermediate
 
 ## Applicability
 
-Applies to self-managed Elasticsearch 7.x and 8.x clusters, Elastic Cloud, and cloud-provider managed services (Amazon OpenSearch Service, GCP Elasticsearch). Requires access to the Elasticsearch REST API on port 9200 (or 9243 for TLS), read access to search slow log files on data nodes, and JVM/GC log access. Kibana Search Profiler (6.4+) is optional but aids profile visualization.
+Applies to self-managed Elasticsearch 7.x and 8.x clusters and Elastic Cloud. Point-in-Time search (Cause F) needs 7.10 or later. Steps that edit files on a node need a self-managed cluster. Amazon OpenSearch Service and other forks differ in places (for example the PIT API and static settings you cannot edit); check that vendor's documentation for each command. Requires access to the Elasticsearch REST API on port 9200 (or 9243 for TLS), read access to search slow log files on data nodes, and JVM/GC log access. Kibana Search Profiler (6.4+) is optional but aids profile visualization.
 
 ## Diagnostic Steps
 
@@ -51,10 +53,10 @@ Expected output: one row per node; `rejected` column shows cumulative rejections
 ### Step 3: Check JVM heap usage and GC activity
 
 ```bash
-curl -s "http://localhost:9200/_nodes/stats/jvm?pretty" | grep -E "heap_used_percent|collection_count|collection_time_in_millis"
+curl -s "http://localhost:9200/_nodes/stats/jvm?pretty" | grep -E "heap_used_percent|\"young\"|\"old\"|collection_count|collection_time_in_millis"
 ```
 
-Expected output: per-node `heap_used_percent` and old-generation GC `collection_count` with cumulative `collection_time_in_millis`.
+Expected output: per-node `heap_used_percent`, then `collection_count` and `collection_time_in_millis` under each collector name; read the values under `old`. Both counters are cumulative, so run the step twice and compare.
 
 ### Step 4: Check circuit breaker status
 
@@ -77,7 +79,7 @@ curl -X PUT "http://localhost:9200/<INDEX_NAME>/_settings?pretty" \
 tail -50 /var/log/elasticsearch/<CLUSTER_NAME>_index_search_slowlog.json
 ```
 
-Expected output: JSON log entries with `took_millis`, shard ID, index name, and `source` containing the full query body.
+Expected output: JSON log entries with `elasticsearch.slowlog.took_millis` and `elasticsearch.slowlog.source` (the query body); 7.x names them `took_millis` and `source`. The PUT changes the index's settings: set each threshold back to `-1` to disable slow logging afterwards.
 
 ### Step 6: Profile a specific slow query
 
@@ -103,10 +105,10 @@ Expected output: per-node field data heap consumption broken down by field name;
 ### Step 8: Check segment counts on top indices
 
 ```bash
-curl -s "http://localhost:9200/_cat/indices?v&h=index,docs.count,store.size,segments.count&s=segments.count:desc" | head -20
+curl -s "http://localhost:9200/_cat/indices?v&h=index,pri,rep,docs.count,store.size,segments.count&s=segments.count:desc" | head -20
 ```
 
-Expected output: index table sorted by segment count descending; read-only historical indices with hundreds of segments per shard indicate missing force-merge.
+Expected output: index table sorted by segment count descending. `segments.count` covers all primaries and replicas of the index: divide it by `pri * (1 + rep)` for segments per shard.
 
 ## Causes
 
@@ -125,7 +127,7 @@ Expected output: index table sorted by segment count descending; read-only histo
 - s2: [Step 6] `build_scorer` or `next_doc` `time_in_nanos` dominates the profile breakdown for the slow query
 
 **Interventions:**
-- **remediation** (root): Set a cluster-wide `max_buckets` safety net (ES 7.0+) so any aggregation exceeding 10 000 buckets returns `too_many_buckets_exception`. No restart required. Rollback: set `search.max_buckets` to `null` to restore the default.
+- **remediation** (root): Lower the cluster-wide `search.max_buckets` limit (default 65,536 in current versions) to 10 000 so any aggregation returning more buckets fails with an error instead of consuming heap. It limits aggregations only: wildcard, regex and script queries need the rewrite below. **Risk:** this also fails existing dashboards and reports that legitimately return between 10 000 and 65,536 buckets: check for them first. Dynamic; no restart required. Rollback: set `search.max_buckets` to `null` to restore the default.
 
   ```bash
   curl -X PUT "http://localhost:9200/_cluster/settings?pretty" \
@@ -136,7 +138,7 @@ Expected output: index table sorted by segment count descending; read-only histo
     }'
   ```
 
-  **Verification:** Run `curl -s "http://localhost:9200/_nodes/stats/indices/search?pretty" | grep query_time` before and after; confirm `query_time_in_millis` growth rate is lower after the query change is deployed.
+  **Verification:** Run `curl -s "http://localhost:9200/_nodes/stats/indices/search?pretty" | grep query_time` before and after; confirm `query_time_in_millis` grows more slowly once the limit is in place.
 - **defensive_fix** (s1): Rewrite the leading-wildcard query as a `match` on an analyzed field and cap `terms` aggregation cardinality. Test in staging first — query changes may alter result relevance. Effective immediately once the new query is deployed.
 
   ```bash
@@ -170,27 +172,29 @@ Expected output: index table sorted by segment count descending; read-only histo
 
 **Indicators:**
 - root: [Step 3] `heap_used_percent` above 75 on any data node
-- s2: [Step 3] old-generation `collection_time_in_millis` increasing rapidly (more than 5 collections per minute)
+- s2: [Step 3] old-generation `collection_count` and `collection_time_in_millis` rising rapidly between two runs (more than 5 collections per minute as a rule of thumb)
 
 **Interventions:**
-- **remediation** (root): Add coordinating-only nodes to absorb scatter-gather heap cost, then rebalance shards (automatic after node addition) to reduce per-node shard density. Adding nodes is a topology change. Rollback: remove added nodes via shrink API or decommission procedure.
+- **remediation** (root): Add data nodes (or memory) so that each node carries fewer shards and less search load. Rollback: decommission the added nodes after moving their shards off (the shrink API reduces an index's primary shards; it does not remove nodes).
 
   ```bash
-  curl -s "http://localhost:9200/_cat/allocation?v&h=node,shards,disk.used_percent"
+  curl -s "http://localhost:9200/_cat/allocation?v&h=node,shards,disk.percent"
   ```
 
   **Verification:** `curl -s "http://localhost:9200/_nodes/stats/jvm?pretty" | grep heap_used_percent` — confirm all nodes below 75% and sustained over 30 minutes of peak traffic.
-- **mitigation** (root): Raise the JVM heap by setting `-Xms`/`-Xmx` to the same value in `jvm.options`, then rolling-restart one node at a time.
+- **mitigation** (root): Raise the JVM heap by setting `-Xms`/`-Xmx` to the same value in a file under `jvm.options.d/`, then rolling-restart one node at a time. **Precondition:** cluster health is `green` and every index has at least one replica; an index without one is unavailable while its node restarts.
 
   ```bash
-  # Edit /etc/elasticsearch/jvm.options — set both to the same value
+  # Create /etc/elasticsearch/jvm.options.d/heap.options (do not edit the root
+  # jvm.options) with both set to the same value:
   # -Xms16g
   # -Xmx16g
-  # Rolling restart one node at a time:
+  # One node at a time. Before: set cluster.routing.allocation.enable to "primaries".
   sudo systemctl restart elasticsearch
+  # After it rejoins: set it back to null, then wait for green.
   ```
 
-  **Risk:** Heap above 31 GB loses compressed ordinary object pointers (OOPs), reducing effective addressable memory per byte. Never exceed 50% of physical RAM; the other half is required for the OS file system cache used for segment reads. **Duration:** Takes effect after node restart; complete the rolling restart before declaring resolved. **Verification:** re-run Step 3; confirm `heap_used_percent` drops below 75 on the restarted nodes.
+  **Risk:** Each restart removes that node's capacity while it is down. Stay below the compressed ordinary object pointers (oops) threshold: it varies, 26 GB is safe on most systems and it can be as large as 30 GB on some. Never exceed 50% of the node's total memory. Undo by removing the file and restarting. **Duration:** Takes effect after node restart; complete the rolling restart before declaring resolved. **Verification:** re-run Step 3; confirm `heap_used_percent` drops below 75 on the restarted nodes.
 
 ---
 
@@ -205,11 +209,11 @@ Expected output: index table sorted by segment count descending; read-only histo
 - D: Application sees HTTP `429` with `circuit_breaking_exception` and apparent latency (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 4] `tripped` counter is non-zero on any breaker for any node
+- root: [Step 4] `tripped` counter is non-zero and rising between two runs on any breaker for any node (it counts from node start)
 - s2: [Symptom] HTTP 429 responses with body containing `circuit_breaking_exception`
 
 **Interventions:**
-- **remediation** (root): Convert text fields used in aggregations to `keyword` to eliminate field data loading. Mapping changes do not backfill existing documents (reindex required); new documents benefit immediately. Rollback: reindex to original mapping if the keyword sub-field is not desired.
+- **remediation** (root): Convert text fields used in aggregations to `keyword` to eliminate field data loading. Mapping changes do not backfill existing documents (populate them with an update by query or a reindex); new documents benefit immediately. Point the aggregations at `<FIELD>.keyword`. Rollback: reindex to original mapping if the keyword sub-field is not desired.
 
   ```bash
   curl -X PUT "http://localhost:9200/<INDEX>/_mapping?pretty" \
@@ -228,9 +232,10 @@ Expected output: index table sorted by segment count descending; read-only histo
 
   ```bash
   # Temporarily lower request breaker to fail fast expensive queries
+  # (undo: send the same request with null instead of "40%")
   curl -X PUT "http://localhost:9200/_cluster/settings?pretty" \
     -H 'Content-Type: application/json' -d '{
-      "transient": {
+      "persistent": {
         "indices.breaker.request.limit": "40%"
       }
     }'
@@ -238,7 +243,7 @@ Expected output: index table sorted by segment count descending; read-only histo
   curl -X POST "http://localhost:9200/_cache/clear?fielddata=true&pretty"
   ```
 
-  **Risk:** Lowering the request breaker limit rejects more queries with 429 but protects the rest from OOM; the application must handle `CircuitBreakingException` gracefully with backoff. **Duration:** Immediate; transient settings persist until node restart or explicit reset. **Verification:** re-run Step 4; confirm the offending breaker stops tripping.
+  **Risk:** Lowering the request breaker limit rejects more queries with 429 but protects the rest from OOM; the application must handle `CircuitBreakingException` gracefully with backoff. Clearing the fielddata cache may disrupt in-flight searches that use fielddata, and the cache reloads while queries still need it. **Duration:** Immediate. The setting is persistent and survives restarts, so reset it to `null` when done (Elastic no longer recommends transient settings, which can clear unexpectedly). **Verification:** re-run Step 4; confirm the offending breaker stops tripping.
 
 ---
 
@@ -247,38 +252,40 @@ Expected output: index table sorted by segment count descending; read-only histo
 **Statement:** The search thread pool is exhausted, causing incoming queries to queue and eventually be rejected, producing rising latency and 429 errors.
 
 **Chain:**
-- root: Indices with excessive primary shards (or high concurrency) consume search thread slots faster than they free (default `(vCPU * 3 / 2) + 1` threads, queue 1000).
-- s1: Each request touching N primary shards consumes N coordinating-node thread slots during scatter-gather, and the queue fills.
-- s2: Elasticsearch rejects new search requests immediately rather than queuing indefinitely.
-- D: Rising latency and HTTP `429` errors as requests are rejected (points at Symptom Recognition).
+- root: Indices with excessive shards (or high concurrency) consume search thread slots faster than they free (default `int((allocated processors * 3) / 2) + 1` threads; queue 1000 in 7.x and 8.x, 1000 × pool size from 9.0).
+- s1: Each request touching N shards consumes N search threads on the data nodes holding those shards (one per shard), and the queues fill.
+- s2: Elasticsearch rejects new search requests once the queue is full.
+- D: Rising latency and HTTP `429` errors whose body carries `es_rejected_execution_exception` (not `circuit_breaking_exception`) as requests are rejected (points at Symptom Recognition).
 
 **Indicators:**
 - root: [Step 2] `rejected` column non-zero and increasing across polling intervals
 - s1: [Step 2] `queue` column consistently above 500 during peak traffic
 
 **Interventions:**
-- **remediation** (root): Add coordinating-only nodes to handle scatter-gather and free data-node threads, and reduce primary shard count on over-sharded indices via the shrink API. Shrink requires the index read-only with all shards relocated to one node first — plan a maintenance window. Rollback: shrink cannot be undone; retain the original index until verified.
+- **remediation** (root): Reduce the shards each search touches by shrinking over-sharded indices. **Precondition:** the index takes no writes, its health is `green`, and one node has free disk for a second copy of it.
 
   ```bash
-  curl -X POST "http://localhost:9200/<INDEX>/_shrink/<SHRUNK_INDEX>?pretty" \
-    -H 'Content-Type: application/json' -d '{
-      "settings": { "index.number_of_shards": 1 }
-    }'
+  # Block writes, gather a copy of every shard on one node, wait for relocation
+  curl -X PUT "http://localhost:9200/<INDEX>/_settings?pretty" -H 'Content-Type: application/json' \
+    -d '{"index.blocks.write": true, "index.routing.allocation.require._name": "<NODE>"}'
+  curl -X POST "http://localhost:9200/<INDEX>/_shrink/<SHRUNK_INDEX>?pretty" -H 'Content-Type: application/json' \
+    -d '{"settings": {"index.number_of_shards": 1, "index.blocks.write": null,
+         "index.routing.allocation.require._name": null}}'
   ```
+
+  **Risk:** writes to the source index fail from the first command on (undo: set both settings to `null`), and relocation loads the cluster. Point searches at the new index; keep the source until it is verified.
 
   **Verification:** `curl -s "http://localhost:9200/_cat/thread_pool/search?v&h=node_name,active,queue,rejected"` — confirm `rejected` stops increasing and `queue` stays below 200 during peak.
-- **mitigation** (s1): Increase the search queue size (dynamic in ES 7.x+) to buy time without dropping requests.
+- **mitigation** (s1): Increase the search queue size to buy time. The setting is static (not settable through the cluster settings API). **Precondition:** health is `green` and every index has a replica.
 
   ```bash
-  curl -X PUT "http://localhost:9200/_cluster/settings?pretty" \
-    -H 'Content-Type: application/json' -d '{
-      "transient": {
-        "thread_pool.search.queue_size": 2000
-      }
-    }'
+  # In /etc/elasticsearch/elasticsearch.yml on each data node:
+  #   thread_pool.search.queue_size: 2000
+  # (7.x: check max_queue_size too). One node at a time, green health between:
+  sudo systemctl restart elasticsearch
   ```
 
-  **Risk:** A larger queue delays timeout detection; clients wait longer before failing. Coordinate with application teams on timeout settings before increasing. **Duration:** Immediate; buys time to investigate the root cause without dropping requests. **Verification:** re-run Step 2; confirm `rejected` stops increasing while the root cause is addressed.
+  **Risk:** Each restart removes that node's search capacity on an already saturated cluster. A larger queue makes clients wait longer before failing. **Duration:** Takes effect on each node after its restart; undo by removing the line and restarting. **Verification:** re-run Step 2; confirm `rejected` stops increasing.
 
 ---
 
@@ -289,34 +296,29 @@ Expected output: index table sorted by segment count descending; read-only histo
 **Chain:**
 - root: High write throughput outpaces background merge policy, so an index accumulates hundreds of small Lucene segments per shard (never force-merged once read-only).
 - s1: Each query must open and search every segment independently, then merge results.
-- s2: Segment metadata (bloom filters, field stats) consumes heap proportional to segment count, amplifying per-query overhead.
+- s2: Segment metadata kept in heap grows with segment count, amplifying per-query overhead.
 - D: Per-query overhead rises and search latency increases (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 8] `segments.count` above 200 per shard on indices that are no longer receiving writes
+- root: [Step 8] `segments.count` divided by the number of shard copies is high (above 200 per shard as a rule of thumb) on indices that are no longer receiving writes
 - root: [Step 8] read-only time-based indices (e.g., Logstash `logstash-YYYY.MM.DD`) with high segment counts
 
 **Interventions:**
-- **remediation** (root): Force-merge the closed/read-only index to 1 segment (off-peak only).
+- **remediation** (root): Force-merge the read-only index (open, and no longer receiving writes) to 1 segment, off-peak only. **Precondition:** no writes reach the index, and its nodes have free disk of up to three times the shard size.
 
   ```bash
+  # Blocks until done; if the connection drops, the merge goes on in the background
   curl -X POST "http://localhost:9200/<INDEX_NAME>/_forcemerge?max_num_segments=1&pretty"
   ```
 
-  **Verification:** `curl -s "http://localhost:9200/_cat/indices/<INDEX_NAME>?v&h=index,segments.count"` — confirm `segments.count` at or near 1 after force merge completes.
-- **defensive_fix** (root): Increase the refresh interval during active indexing and tune the merge policy to reduce segment creation rate on actively indexed indices.
+  **Risk:** resource-intensive, cannot be cancelled once started and is not reversible. On an index still receiving writes it can produce segments over 5 GB that regular merges no longer pick up. **Verification:** `curl -s "http://localhost:9200/_cat/indices/<INDEX_NAME>?v&h=index,pri,rep,segments.count"` — confirm `segments.count` is close to the number of shard copies, `pri * (1 + rep)`.
+- **defensive_fix** (root): Increase the refresh interval during active indexing to reduce the segment creation rate on actively indexed indices. New documents become searchable only after a refresh, so search results lag by up to the interval. Rollback: set `index.refresh_interval` to `null` to restore the default.
 
   ```bash
   # Increase refresh interval during active indexing to reduce segment creation rate
   curl -X PUT "http://localhost:9200/<INDEX_NAME>/_settings?pretty" \
     -H 'Content-Type: application/json' -d '{
       "index.refresh_interval": "30s"
-    }'
-  # Tune merge policy for actively indexed indices
-  curl -X PUT "http://localhost:9200/<INDEX_NAME>/_settings?pretty" \
-    -H 'Content-Type: application/json' -d '{
-      "index.merge.policy.segments_per_tier": 5,
-      "index.merge.policy.max_merge_at_once": 5
     }'
   ```
 
@@ -355,7 +357,7 @@ Expected output: index table sorted by segment count descending; read-only histo
   ```
 
   **Verification:** Confirm no slow log entries contain `"from"` values above 1 000 and that request circuit breaker `estimated_size` stops spiking during pagination-heavy traffic windows.
-- **mitigation** (root): Enforce a hard cap on deep pagination via `index.max_result_window` (returns 400 for requests exceeding the limit) as an interim measure pending the application-side change.
+- **mitigation** (root): Bring `index.max_result_window` back to its default of 10 000, so that deeper requests are rejected, as an interim measure pending the application-side change. It changes something only where the limit was raised.
 
   ```bash
   curl -X PUT "http://localhost:9200/<INDEX_NAME>/_settings?pretty" \
@@ -364,7 +366,7 @@ Expected output: index table sorted by segment count descending; read-only histo
     }'
   ```
 
-  **Risk:** Requires an eventual application-side change; the cap rejects deep-pagination requests with 400 in the meantime. **Duration:** Immediate; blocks new deep-pagination requests. **Verification:** re-run Step 4; confirm `request` breaker `estimated_size` stops spiking during pagination-heavy windows.
+  **Risk:** Clients that page past the limit get an error until the application changes. Note the current value first; undo by setting it back. **Duration:** Immediate; blocks new deep-pagination requests. **Verification:** re-run Step 4; confirm `request` breaker `estimated_size` stops spiking during pagination-heavy windows.
 
 ---
 
@@ -395,26 +397,33 @@ Expected output: index table sorted by segment count descending; read-only histo
 
 1. **Profile queries before production.** Use the Profile API and slow log in staging. Set `index.search.slowlog.threshold.query.warn: 5s` via index templates so all new indices capture slow queries automatically.
 
-2. **Size JVM heap correctly.** Allocate 50% of physical RAM to heap, maximum 31 GB to retain compressed OOPs. Set `-Xms` and `-Xmx` to the same value in `jvm.options` to prevent heap resizing pauses.
+2. **Size JVM heap correctly.** Allocate no more than 50% of the node's total memory to heap, and stay below the compressed oops threshold (26 GB is safe on most systems; up to 30 GB on some). Set `-Xms` and `-Xmx` to the same value in a file under `jvm.options.d/` to prevent heap resizing pauses.
 
 3. **Monitor GC pauses.** Alert when old-generation GC pause time exceeds 200 ms or `heap_used_percent` is sustained above 75%. Use `elasticsearch_exporter` with Prometheus for continuous GC metrics.
 
 4. **Use keyword fields for aggregations and sorting.** Never aggregate or sort on `text` fields. Map aggregation targets as `keyword` with `doc_values` enabled (the default). Set `indices.fielddata.cache.size: 20%` to cap field data heap consumption.
 
-5. **Keep shards per GB of heap below 20.** Excessive shard count wastes heap on segment metadata and search contexts. Use Index Lifecycle Management (ILM) to roll over, shrink, and force-merge time-series indices automatically.
+5. **Keep shard count down.** Aim for shards between 10GB and 50GB; a small set of large shards usually uses fewer resources than many small ones, and each shard searched takes one search thread. Use Index Lifecycle Management (ILM) to roll over, shrink, and force-merge time-series indices automatically.
 
 6. **Alert on circuit breaker trips.** Any `tripped > 0` is an early warning of imminent OOM and correlates directly with latency spikes. Alert immediately and investigate before the breaker trips repeatedly.
 
 7. **Use search_after for pagination.** Prohibit `from + size` above 1 000 in application code. Migrate user-facing pagination to `search_after` with PIT. Use the Scroll API only for batch reindex operations, not real-time access.
 
-8. **Force-merge closed time-series indices.** Apply a force-merge to `max_num_segments=1` as the final ILM step before moving an index to the cold tier. This permanently eliminates per-query segment union overhead for historical data.
+8. **Force-merge time-series indices that no longer receive writes.** Apply a force-merge to `max_num_segments=1` as the final ILM step before moving an index to the cold tier. This permanently eliminates per-query segment union overhead for historical data.
 
-9. **Add dedicated coordinating nodes for heavy search workloads.** Coordinating-only nodes (no `data`, `master`, or `ingest` roles) absorb scatter-gather overhead and merge overhead, freeing data node thread pools for shard-level work.
+9. **Consider dedicated coordinating nodes for heavy aggregations.** Coordinating-only nodes (no `data`, `master`, or `ingest` roles) take over combining the per-shard results. The shard-level search work, and its thread pool, stays on the data nodes.
 
 ## Sources
 
 - [Elasticsearch Reference — Fix Common Cluster Issues](https://www.elastic.co/docs/troubleshoot/elasticsearch/fix-common-cluster-issues) — Priority 1; circuit breaker overview and cluster health triage
 - [Elasticsearch Reference — Circuit Breaker Settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/circuit-breaker-settings) — Priority 1; all breaker types, default limits (parent 95%, request 60%, fielddata 40%), and configuration API
+- [Elasticsearch Reference — Thread Pool Settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/thread-pool-settings) — Priority 1; search pool size and queue defaults, and that thread pool settings are static
+- [Elasticsearch Reference — Rejected Requests](https://www.elastic.co/docs/troubleshoot/elasticsearch/rejected-requests) — Priority 1; `es_rejected_execution_exception` and HTTP 429
+- [Elasticsearch Reference — JVM Settings](https://www.elastic.co/docs/reference/elasticsearch/jvm-settings) — Priority 1; `jvm.options.d`, the 50% rule, the compressed oops threshold
+- [Elasticsearch API — Force Merge](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-forcemerge) — Priority 1; read-only indices only, blocking, disk space, not cancelable
+- [Elasticsearch API — Shrink](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-shrink) — Priority 1; prerequisites and settings cleared on the target
+- [Elasticsearch Reference — Size Your Shards](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/size-shards) — Priority 1; one thread per shard searched, shard size guidance
+- [Elastic — Rolling Restart](https://www.elastic.co/docs/deploy-manage/maintenance/start-stop-services/full-cluster-restart-rolling-restart-procedures) — Priority 1; disabling and re-enabling replica allocation around a node restart
 - [Elasticsearch Reference — Search Slow Log](https://www.elastic.co/docs/reference/elasticsearch/index-settings/slow-log) — Priority 1; threshold configuration for query and fetch phases, log format
 - [Elasticsearch Reference — Profile API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile) — Priority 1; query timing breakdown phases (create_weight, build_scorer, next_doc, score), aggregation profiling
 - [Elasticsearch Reference — Paginate Search Results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results) — Priority 1; from+size 10 000 limit, search_after cursor, Point-in-Time API

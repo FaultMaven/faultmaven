@@ -8,10 +8,12 @@ symptom_class:
   - connection_refused
 severity: high
 scope: global
-version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: kb-researcher
-status: draft
+version: "2.1.0"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags:
   - nginx
   - "502"
@@ -29,9 +31,10 @@ difficulty: intermediate
 ## Symptom Recognition
 
 - Clients receive HTTP `502 Bad Gateway` responses; NGINX is the responding server (`Server: nginx` header) and the request reached the proxy successfully.
-- NGINX access log shows status `502` with a non-zero `$upstream_response_time` or a literal `-` in the `$upstream_addr` field when no backend was reachable.
+- NGINX access log shows status `502`; `$upstream_addr` holds the address of each server tried, or the name of the `upstream` group when no server could be selected (`no live upstreams`).
 - NGINX error log lines mention `while connecting to upstream`, `while reading response header from upstream`, or `while sending request to upstream`.
-- Common error-log strings: `connect() failed (111: Connection refused) while connecting to upstream`, `upstream prematurely closed connection while reading response header from upstream`, `upstream sent too big header while reading response header from upstream`, `no live upstreams while connecting to upstream`, `upstream timed out (110: Connection timed out) while connecting to upstream`, `SSL_do_handshake() failed`, `no resolver defined to resolve <hostname>`.
+- Common error-log strings: `connect() failed (111: Connection refused) while connecting to upstream`, `upstream prematurely closed connection while reading response header from upstream`, `upstream sent too big header while reading response header from upstream`, `no live upstreams while connecting to upstream`, `SSL_do_handshake() failed`, `no resolver defined to resolve <hostname>`.
+- Look-alikes NGINX answers with another status: an upstream timeout (`upstream timed out (110: Connection timed out) while connecting to upstream` or `while reading response header from upstream`) returns `504 Gateway Time-out`, and a worker out of file descriptors or connections (`socket() failed (24: Too many open files)`, `worker_connections are not enough`) returns `500`. Timeouts turn into 502 only when they mark every server of a multi-server `upstream` group unavailable (`no live upstreams`).
 - For SELinux-enforced hosts, the audit log shows `type=AVC` denials with `comm="nginx"` and `name_connect` permission denied around the time of the 502.
 - 502 rate spikes correlate with upstream process restarts, deploys, or network/firewall changes; correlated upstream CPU/memory exhaustion or worker-pool saturation may be visible in upstream-side telemetry.
 
@@ -41,7 +44,7 @@ difficulty: intermediate
 - Read access to the NGINX configuration tree (default `/etc/nginx/`) and error log (default `/var/log/nginx/error.log`) on the proxy host.
 - Privilege to reload NGINX (`nginx -s reload` or `systemctl reload nginx`) after configuration changes.
 - `curl`, `nc` (or `ncat`), `ss`, `dig`, and `openssl s_client` available on the proxy host for connectivity testing.
-- For SELinux investigations: `ausearch`, `getenforce`, `setsebool`, `semanage` (policycoreutils-python or equivalent package).
+- For SELinux investigations: `ausearch` and `getenforce`.
 - For Kubernetes/ingress-nginx deployments: `kubectl` with `get`, `logs`, and `exec` on the ingress-controller namespace.
 
 ## Diagnostic Steps
@@ -49,11 +52,11 @@ difficulty: intermediate
 ### Step 1: Confirm 502 is served by NGINX and capture an error-log excerpt
 
 ```bash
-curl -sS -o /dev/null -w "status=%{http_code}\nserver=%{header.server}\n" https://<host>/<path>
-tail -n 200 /var/log/nginx/error.log | grep -E "upstream|SSL_do_handshake|resolver"
+curl -sS -o /dev/null -D - https://<host>/<path> | grep -iE '^(HTTP/|server:)'
+tail -n 200 /var/log/nginx/error.log | grep -E "upstream|SSL_do_handshake|resolver|Too many open files|worker_connections"
 ```
 
-Expected output: `status=502` and `server=nginx/<version>` from `curl`, plus one or more error lines from the log naming the upstream and the failure mode (for example `connect() failed (111: Connection refused) while connecting to upstream`).
+Expected output: a status line with `502` and a `Server: nginx` header from `curl`, plus one or more error lines from the log naming the upstream and the failure mode (for example `connect() failed (111: Connection refused) while connecting to upstream`).
 
 ### Step 2: Identify the upstream definition and proxy_pass target
 
@@ -93,7 +96,7 @@ getent hosts <upstream-host>
 grep -E "resolver |resolver_timeout" /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf 2>/dev/null
 ```
 
-Expected output: one or more A/AAAA records from `dig`; a populated `getent` line; and an existing `resolver <dns-ip> valid=<ttl>;` directive in the NGINX config when variables are used in `proxy_pass`. Empty `dig` output, `NXDOMAIN`, or a missing `resolver` directive (combined with a `no resolver defined to resolve` error in Step 1) points to DNS as the root cause.
+Expected output: one or more A/AAAA records from `dig`; a populated `getent` line; and an existing `resolver <dns-ip> valid=<ttl>;` directive in the NGINX config when variables are used in `proxy_pass`. Empty `dig` output or a missing `resolver` directive (combined with a `no resolver defined to resolve` error in Step 1) points to DNS as the root cause.
 
 ### Step 6: Validate the TLS handshake to HTTPS upstreams
 
@@ -109,11 +112,9 @@ Expected output: `Verify return code: 0 (ok)` and certificate `subject=` matchin
 ```bash
 awk '$9==502 {c++} END {print "502_count="c}' /var/log/nginx/access.log
 awk '{print $9}' /var/log/nginx/access.log | sort | uniq -c | sort -rn | head
-# If Prometheus + nginx-exporter is in place:
-# sum(rate(nginx_http_requests_total{status="502"}[5m])) / sum(rate(nginx_http_requests_total[5m]))
 ```
 
-Expected output: a 502 count for the current log window and the relative share of 502 vs. 2xx/3xx. A 502 ratio above ~1% sustained for >5 minutes is operationally significant; a brief spike aligned with an upstream restart is a deploy artefact rather than a chronic fault.
+Expected output: a 502 count for the current log window and the relative share of 502 vs. 2xx/3xx, 504 (upstream timeouts) and 500. A 502 ratio above ~1% sustained for >5 minutes is operationally significant; a brief spike aligned with an upstream restart is a deploy artefact rather than a chronic fault.
 
 ### Step 8: Inspect SELinux denials when running on RHEL/CentOS/Rocky/Alma
 
@@ -122,18 +123,18 @@ getenforce
 ausearch -m AVC -ts recent | grep -i nginx | tail -20
 ```
 
-Expected output: `Enforcing` from `getenforce` plus AVC lines such as `denied { name_connect } for ... comm="nginx" ... scontext=...:httpd_t:s0 tcontext=...:http_port_t:s0` referencing the upstream port. Empty `ausearch` output rules SELinux out as the proximal cause.
+Expected output: `Enforcing` from `getenforce` plus AVC lines such as `denied { name_connect } for ... comm="nginx" ... scontext=...:httpd_t:s0 tcontext=...:<port_type>:s0 tclass=tcp_socket` referencing the upstream port. Empty `ausearch` output rules SELinux out as the proximal cause.
 
 ### Step 9: Check NGINX worker file-descriptor and connection limits
 
 ```bash
-NGINX_PID=$(cat /run/nginx.pid 2>/dev/null || pgrep -of "nginx: master")
-cat /proc/$NGINX_PID/limits | grep -E "Max open files|Max processes"
+WORKER_PID=$(pgrep -f "nginx: worker process" | head -1)
+cat /proc/$WORKER_PID/limits | grep -E "Max open files|Max processes"
 ss -s
 grep -E "worker_connections|worker_rlimit_nofile" /etc/nginx/nginx.conf
 ```
 
-Expected output: `Max open files` (soft and hard) at or above `worker_connections * 2` for the master process; `ss -s` shows TCP socket count well below the limit. A `Max open files` value of `1024` combined with `worker_connections 4096;` in the config means NGINX runs out of FDs under load, which surfaces as 502 with `socket() failed (24: Too many open files)` in the error log.
+Expected output: `Max open files` (soft and hard) at or above `worker_connections * 2` for a worker process (the master can show a lower value, because `worker_rlimit_nofile` changes only the workers); `ss -s` shows TCP socket count well below the limit. A `Max open files` value of `1024` combined with `worker_connections 4096;` in the config means NGINX runs out of FDs under load, which surfaces as 500 with `socket() failed (24: Too many open files)` in the error log.
 
 ### Step 10: Capture upstream response-header size when "too big header" is suspected
 
@@ -142,7 +143,7 @@ curl -sI -o /dev/null -D - http://<upstream-host>:<port>/<path> | wc -c
 curl -sI http://<upstream-host>:<port>/<path> | awk 'END{print "header_count="NR}'
 ```
 
-Expected output: total response-header bytes and number of header fields. Header payloads >4 KB (the default `proxy_buffer_size`) or >8 KB (the typical `large_client_header_buffers` slot) cause `upstream sent too big header`. Common offenders are Set-Cookie storms, OAuth bearer/refresh tokens echoed back, and CSP headers.
+Expected output: total response-header bytes and number of header fields. Response headers larger than `proxy_buffer_size` (default one memory page: 4 KB or 8 KB by platform) cause `upstream sent too big header`. Common offenders are Set-Cookie storms, OAuth bearer/refresh tokens echoed back, and CSP headers.
 
 ## Causes
 
@@ -165,6 +166,7 @@ Expected output: total response-header bytes and number of header fields. Header
 - **mitigation** (root): restart the upstream to restore the `LISTEN` socket while investigating why it stopped.
 
   ```bash
+  # Drops the requests and connections the service still holds; they cannot be resumed
   systemctl restart <upstream-service>
   systemctl status <upstream-service> --no-pager
   ```
@@ -182,16 +184,18 @@ Expected output: total response-header bytes and number of header fields. Header
 
 ### Cause B: Connect timeout to upstream because the network path is slow or partitioned
 
-**Statement:** NGINX cannot complete the TCP handshake to a healthy upstream within `proxy_connect_timeout` because a firewall, security group, network policy, or routing failure silently drops `SYN` packets.
+**Statement:** A firewall, security group, network policy or route silently drops `SYN` packets to a healthy upstream, so NGINX hits `proxy_connect_timeout` and returns 504; 502 appears beside the 504s only once the timeouts mark every server of a multi-server group unavailable.
 
 **Chain:**
 - root: a firewall, security group, NetworkPolicy, or routing change silently drops `SYN` packets on the NGINX-to-upstream path.
 - s1: NGINX waits the full `proxy_connect_timeout` (default 60 s) with no `RST` returned.
-- s2: the timeout elapses and NGINX logs `upstream timed out (110: Connection timed out) while connecting to upstream` and responds 502.
-- D: clients receive HTTP 502 Bad Gateway (Symptom Recognition).
+- s2: the timeout elapses and NGINX logs `upstream timed out (110: Connection timed out) while connecting to upstream`; with no other server left to try it responds 504 Gateway Time-out, not 502.
+- s3: in a group of two or more servers, once all are marked unavailable NGINX logs `no live upstreams` and answers 502 without connecting. A single server is never marked unavailable, so it gives only 504.
+- D: clients receive HTTP 504, and 502 while no server is available (Symptom Recognition).
 
 **Indicators:**
 - s2: [Step 1] error log contains `upstream timed out (110: Connection timed out) while connecting to upstream`
+- D: [Step 7] status counts show 504 alone or 504 together with 502
 - s1: [Step 3] `nc -zv` hangs until its own `-w` timeout, then exits non-zero (no `refused` text in output)
 - root: [Step 4] the upstream's `ss -tlnp` does show a `LISTEN` socket on the expected port (process is healthy; the path is broken)
 
@@ -234,6 +238,8 @@ Expected output: total response-header bytes and number of header fields. Header
 - **defensive_fix** (s1): let NGINX retry transient upstream failures so a single aborted connection does not surface as a 502.
 
   ```bash
+  # Undo: delete the file and reload. POST, LOCK and PATCH are not retried once sent; do not add non_idempotent.
+  # Listed http_50x replies count toward max_fails (default 1): from all servers, 502 `no live upstreams`.
   cat >/etc/nginx/conf.d/upstream-retry.conf <<'EOF'
   proxy_next_upstream error timeout http_502 http_503 http_504;
   proxy_next_upstream_tries 3;
@@ -243,25 +249,29 @@ Expected output: total response-header bytes and number of header fields. Header
   ```
 
   **Verification:** over 15 min `awk '$9==502 {c++} END {print c+0}' /var/log/nginx/access.log` returns 0 or baseline.
-- **mitigation** (s1): bound the retry blast radius while the upstream is unstable.
+- **mitigation** (s1): use fewer tries while the upstream is unstable.
 
-  ```bash
-  # Reduce tries if retries amplify backend load
+  ```nginx
   proxy_next_upstream_tries 2;
   ```
 
-  **Risk:** Retries add up to 3x load to a struggling pool. **Duration:** Hours to days — fix the crashes this sprint. **Verification:** upstream CPU/memory pressure does not worsen.
+  ```bash
+  nginx -t && nginx -s reload
+  ```
+
+  **Risk:** Retries add up to 3x load to a struggling pool. **Duration:** Hours to days. **Verification:** upstream CPU/memory pressure does not worsen.
 - **remediation** (root): fix the upstream fault that aborts the worker (segfault/OOM, handler bug, or recycling).
 
   ```bash
+  # Example values. Each restart can cut requests in flight; the .bak file is the undo.
   # 1) PHP-FPM segfault/OOM
-  sed -i 's/^memory_limit = .*/memory_limit = 256M/' /etc/php.ini
+  sed -i.bak 's/^memory_limit = .*/memory_limit = 256M/' /etc/php.ini
   systemctl restart php-fpm
-  # 2) Node/Python worker crash — patch handler, ship new image, re-roll
+  # 2) Node/Python crash: patch, ship a new image, then
   kubectl rollout restart deployment/<upstream-deployment> -n <namespace>
-  # 3) Recycling under load — raise pm.max_children/pm.max_requests
-  sed -i 's/^pm.max_children = .*/pm.max_children = 50/' /etc/php-fpm.d/www.conf
-  sed -i 's/^pm.max_requests = .*/pm.max_requests = 1000/' /etc/php-fpm.d/www.conf
+  # 3) Recycling under load
+  sed -i.bak -e 's/^pm.max_children = .*/pm.max_children = 50/' \
+    -e 's/^pm.max_requests = .*/pm.max_requests = 1000/' /etc/php-fpm.d/www.conf
   systemctl restart php-fpm
   ```
 
@@ -269,18 +279,19 @@ Expected output: total response-header bytes and number of header fields. Header
 
 ### Cause D: Read or send timeout because the upstream is slow to respond
 
-**Statement:** The upstream responds but takes longer than `proxy_read_timeout` (or `proxy_send_timeout`) between reads, so NGINX closes the connection and returns 502.
+**Statement:** The upstream is alive but sends nothing for longer than `proxy_read_timeout` (or accepts nothing for `proxy_send_timeout`), so NGINX closes the connection and returns 504 Gateway Time-out; a 502 follows only if the timeouts mark every server of a multi-server group unavailable.
 
 **Chain:**
 - root: a slow backend operation (long DB query, partial chunk streaming, or slow third-party API) leaves the upstream alive but silent past `proxy_read_timeout` (default 60 s).
 - s1: NGINX exceeds the inter-read timeout and terminates the upstream connection.
-- s2: NGINX logs `upstream timed out (110: Connection timed out) while reading response header from upstream` and returns 502.
-- D: clients receive HTTP 502 Bad Gateway (Symptom Recognition).
+- s2: NGINX logs `upstream timed out (110: Connection timed out) while reading response header from upstream` and, with no other server to try, returns 504.
+- D: clients receive HTTP 504 for the timed-out requests, and 502 only while every server is marked unavailable and `no live upstreams` is logged (Symptom Recognition).
 
 **Indicators:**
 - s2: [Step 1] error log contains `upstream timed out` followed by `while reading response header from upstream` or `while reading upstream`
+- D: [Step 7] status counts show 504 alone or 504 together with 502
 - root: [Step 7] access-log entries for affected routes show `$upstream_response_time` near the configured `proxy_read_timeout`
-- root: [Step 4] upstream service is healthy (`active (running)`) and listening; CPU high or single requests take >30 s in upstream traces
+- root: [Step 4] upstream is `active (running)` and listening; its traces show single slow requests
 
 **Interventions:**
 - **mitigation** (s1): widen the per-location timeout for a known-slow endpoint while the upstream is optimised.
@@ -309,10 +320,9 @@ Expected output: total response-header bytes and number of header fields. Header
   ```
 
   **Verification:** `time curl -sS -o /dev/null -w "%{http_code}\n" https://<host>/<slow-path>` returns 2xx with `$upstream_response_time` below the new `proxy_read_timeout`; no `upstream timed out ... while reading` entries for 30 min.
-- **remediation** (root): remove the slow operation from the synchronous path so the upstream responds within the timeout (optimise the query, cache, or move long work to an async 202 job).
+- **remediation** (root): remove the slow operation from the synchronous path (optimise the query, cache, or move long work to an async 202 job).
 
   ```bash
-  # Optimise the slow operation, then confirm the sync path is fast
   time curl -sS -o /dev/null -w "%{http_code}\n" https://<host>/<slow-path>
   ```
 
@@ -324,24 +334,24 @@ Expected output: total response-header bytes and number of header fields. Header
 
 **Chain:**
 - root: NGINX's `proxy_ssl_*` settings are incompatible with the upstream — excluded protocol/cipher, missing `proxy_ssl_server_name`, or an outdated `proxy_ssl_trusted_certificate` CA bundle.
-- s1: OpenSSL returns an error mid-handshake (`tlsv1 alert protocol version`, `wrong version number`, or `certificate verify failed`).
-- s2: NGINX logs `SSL_do_handshake() failed` referencing the upstream and responds 502.
+- s1: the handshake fails with an OpenSSL error (`tlsv1 alert protocol version`, `wrong version number`), or it completes and, with `proxy_ssl_verify on`, NGINX rejects the certificate.
+- s2: NGINX logs `SSL_do_handshake() failed`, or for a rejected certificate `upstream SSL certificate verify error` or `upstream SSL certificate does not match`, and responds 502.
 - D: clients receive HTTP 502 Bad Gateway (Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 1] error log contains `SSL_do_handshake() failed` referencing the upstream
+- s2: [Step 1] error log contains `SSL_do_handshake() failed`, `upstream SSL certificate verify error` or `upstream SSL certificate does not match`
 - s1: [Step 6] `openssl s_client` to the upstream prints `Verify return code: <non-zero>` or an `alert handshake failure`
 - root: [Step 6] certificate `subject=` does not match the hostname NGINX uses (mismatch between `proxy_pass`/`proxy_ssl_name` and the certificate SAN)
 
 **Interventions:**
-- **mitigation** (s1): inspect the offered certificate to isolate which TLS attribute mismatches; temporarily disabling `proxy_ssl_verify` is diagnostic only.
+- **mitigation** (s1): inspect the offered certificate to isolate which TLS attribute mismatches.
 
   ```bash
   openssl s_client -connect <upstream-host>:443 -servername <upstream-host> -showcerts </dev/null \
     | openssl x509 -noout -subject -issuer -dates
   ```
 
-  **Risk:** Disabling `proxy_ssl_verify` accepts man-in-the-middle risk; only use as a diagnostic step and revert within the same change window. **Duration:** Minutes — the TLS mismatch is a config issue, fixed at remediation. **Verification:** the printed `subject`/`issuer`/`dates` identify the mismatched protocol, SNI, or cert.
+  **Risk:** None: the command only reads. Do not turn `proxy_ssl_verify` off to get traffic through: that accepts a man-in-the-middle. **Duration:** Minutes — the TLS mismatch is a config issue, fixed at remediation. **Verification:** the printed `subject`/`issuer`/`dates` identify the mismatched protocol, SNI, or cert.
 - **remediation** (root): align `proxy_ssl_*` to the upstream and refresh the CA bundle.
 
   ```nginx
@@ -378,7 +388,7 @@ Expected output: total response-header bytes and number of header fields. Header
 
 **Indicators:**
 - s1: [Step 1] error log contains `no resolver defined to resolve` or `could not be resolved (3: Host not found)`
-- root: [Step 5] `dig +short <upstream-host>` returns empty or `NXDOMAIN`
+- root: [Step 5] `dig +short <upstream-host>` returns nothing
 - root: [Step 5] `grep "resolver " /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf` returns no matches even though `proxy_pass` uses a variable
 
 **Interventions:**
@@ -395,9 +405,10 @@ Expected output: total response-header bytes and number of header fields. Header
   ```nginx
   # /etc/nginx/nginx.conf — http block
   http {
-      resolver 10.0.0.2 valid=30s ipv4=on ipv6=off;
+      resolver 10.0.0.2 valid=30s ipv6=off;
       resolver_timeout 5s;
 
+      # `resolve` needs NGINX Open Source 1.27.3+ or NGINX Plus; older open-source builds reject it at `nginx -t`.
       upstream dynamic_backend {
           zone dynamic_backend 64k;
           server backend.internal.example.com resolve;
@@ -429,7 +440,7 @@ Expected output: total response-header bytes and number of header fields. Header
 
 **Indicators:**
 - s2: [Step 1] error log contains `upstream sent too big header while reading response header from upstream`
-- root: [Step 10] `curl -sI` to the upstream returns header payload >4 KB or >20 distinct header fields
+- root: [Step 10] `curl -sI` to the upstream returns more header bytes than `proxy_buffer_size` (default one memory page: 4 KB or 8 KB)
 
 **Interventions:**
 - **defensive_fix** (s1): raise the proxy/fastcgi header buffers so large but legitimate headers fit.
@@ -460,14 +471,18 @@ Expected output: total response-header bytes and number of header fields. Header
   **Verification:** re-send the failing request — `curl -sS -o /dev/null -w "%{http_code}\n" https://<host>/<path>` returns 2xx; `grep "upstream sent too big header" /var/log/nginx/error.log | wc -l` shows no new occurrences over 15 minutes.
 - **mitigation** (s1): apply the larger buffers as a quick per-location patch while deciding whether the upstream is legitimately large or leaking debug headers.
 
-  ```bash
+  ```nginx
   # Per-location quick fix
   proxy_buffer_size 32k;
   proxy_buffers 8 32k;
   proxy_busy_buffers_size 64k;
   ```
 
-  **Risk:** Larger buffers raise per-connection memory; with high `worker_connections`, watch for memory pressure on the NGINX host. **Duration:** Permanent if the upstream legitimately needs large headers; temporary if the upstream is leaking debug headers — fix the upstream instead. **Verification:** the failing request returns 2xx and host memory stays within budget.
+  ```bash
+  nginx -t && nginx -s reload
+  ```
+
+  **Risk:** Larger buffers raise per-connection memory; with high `worker_connections`, watch for memory pressure on the NGINX host. **Duration:** Permanent if the headers are legitimate; otherwise until the upstream is fixed. **Verification:** the failing request returns 2xx and host memory stays within budget.
 - **remediation** (root): fix the upstream to stop emitting oversized headers when the bloat is unintended (debug headers, duplicated `Vary`/CORS, token echo).
 
   ```bash
@@ -490,6 +505,7 @@ Expected output: total response-header bytes and number of header fields. Header
 **Indicators:**
 - s2: [Step 1] error log contains `no live upstreams while connecting to upstream`
 - root: [Step 7] the 502 burst is broad (all routes sharing the upstream group return 502) and time-correlated with an upstream-tier event
+- root: [Step 1] the entries just before the first `no live upstreams` name what tripped the servers; if they are `upstream timed out`, the timeout is the root cause and a reload will not help
 - s1: [Step 4] every upstream server is in fact healthy now (`LISTEN` socket present, `nc -zv` succeeds), but NGINX has not yet retried them
 
 **Interventions:**
@@ -511,6 +527,9 @@ Expected output: total response-header bytes and number of header fields. Header
       server backend-backup.internal:8080 backup;
       keepalive 32;
   }
+  # Before NGINX 1.29.7, `keepalive` also needs these two lines in the proxying location:
+  #   proxy_http_version 1.1;
+  #   proxy_set_header Connection "";
   ```
 
   ```bash
@@ -521,28 +540,30 @@ Expected output: total response-header bytes and number of header fields. Header
 
 ### Cause I: NGINX worker out of file descriptors or connection slots
 
-**Statement:** NGINX workers cannot open new sockets to the upstream because they have hit the per-process file-descriptor limit or `worker_connections` ceiling, so new requests fail with 502.
+**Statement:** NGINX workers cannot open new sockets to the upstream because they have hit the per-process file-descriptor limit or the `worker_connections` ceiling, so those requests fail with 500 Internal Server Error; this is a look-alike of a 502 incident, not a source of 502.
 
 **Chain:**
 - root: `worker_rlimit_nofile` is unset or below `worker_connections * 2` (or `worker_connections` itself is too small), so workers exhaust their kernel FD allowance under load.
-- s1: a worker's `socket()`/`accept4()` call fails with `Too many open files` and cannot open a new upstream connection.
-- s2: NGINX logs `socket() failed (24: Too many open files)` and the request receives 502.
-- D: clients receive HTTP 502 Bad Gateway (Symptom Recognition).
+- s1: a worker's `socket()` call fails, or it has no free connection slot, so it cannot open a new upstream connection.
+- s2: NGINX logs `socket() failed (24: Too many open files)` or `worker_connections are not enough` at `alert` level and the request receives 500.
+- D: clients receive HTTP 500 on the requests that needed a new upstream socket, not 502 (Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 1] error log contains `socket() failed (24: Too many open files)` or `accept4() failed (24: Too many open files)`
-- root: [Step 9] `cat /proc/<pid>/limits | grep "Max open files"` returns a soft limit below `worker_connections * 2`
+- s2: [Step 1] error log contains `socket() failed (24: Too many open files)` or `worker_connections are not enough` (`accept4() failed (24: ...)` is the same limit hit on client connections)
+- D: [Step 7] the status counts show 500, not 502, for these requests
+- root: [Step 9] a worker's `Max open files` shows a soft limit below `worker_connections * 2`
 - s1: [Step 9] `ss -s` shows TCP socket count near the per-process limit
 
 **Interventions:**
 - **mitigation** (s1): raise the running process FD limit to relieve pressure until the durable config/unit fix is in place.
 
   ```bash
-  prlimit --nofile=65535:65535 --pid $(cat /run/nginx.pid)
+  # Workers, not the master: a running worker does not pick up a new limit set on its parent
+  for pid in $(pgrep -f "nginx: worker process"); do prlimit --nofile=65535:65535 --pid "$pid"; done
   ```
 
-  **Risk:** Reloading after raising limits drops idle keepalive connections; under high traffic expect a brief connection-establishment burst. **Duration:** Until the next NGINX restart — bake the durable fix into config and the systemd unit before the next reload cycle. **Verification:** Step 9 `cat /proc/<pid>/limits` shows the raised soft limit and the error log stops logging `Too many open files`.
-- **remediation** (root): raise `worker_rlimit_nofile`/`worker_connections` and pin `LimitNOFILE` in the systemd unit so the ceiling cannot silently re-emerge.
+  **Risk:** No request is interrupted. It does not help when `worker_connections` is the ceiling. Undo: run it again with the old values. **Duration:** Until a reload or restart, which starts workers without this limit. **Verification:** Step 9 shows the raised soft limit and the error log stops logging `Too many open files`.
+- **remediation** (root): raise `worker_rlimit_nofile`/`worker_connections` and pin `LimitNOFILE` in the systemd unit so the ceiling stays raised.
 
   ```nginx
   # /etc/nginx/nginx.conf — top level
@@ -561,46 +582,37 @@ Expected output: total response-header bytes and number of header fields. Header
   LimitNOFILE=65535
   EOF
   systemctl daemon-reload
+  # A restart drops every open client and upstream connection; schedule it.
+  # The nginx.conf change alone takes effect on `nginx -s reload`, without dropping them.
   systemctl restart nginx
   ```
 
-  **Verification:** `cat /proc/$(cat /run/nginx.pid)/limits | grep "Max open files"` shows `65535` soft and hard (re-run Step 9); `grep "Too many open files" /var/log/nginx/error.log | wc -l` shows no growth for the next 30 minutes under representative load.
+  **Verification:** re-run Step 9: a worker shows `Max open files` `65535` soft and hard; `grep "Too many open files" /var/log/nginx/error.log | wc -l` shows no growth for the next 30 minutes under representative load.
 
 ### Cause J: SELinux denying NGINX outbound network connection
 
 **Statement:** SELinux is in `Enforcing` mode and the active policy does not permit the `httpd_t` domain to initiate outbound TCP to the upstream port, so NGINX `connect()` calls are blocked.
 
 **Chain:**
-- root: on a SELinux-enforcing host, the `httpd_t` domain is not allowed to reach the upstream port — `httpd_can_network_connect` is off, or the port is not labelled `http_port_t`.
+- root: on a SELinux-enforcing host, the `httpd_t` domain is not allowed to reach the upstream port — the `httpd_can_network_connect` boolean is off.
 - s1: the kernel denies the `name_connect` permission and emits a `type=AVC` denial; NGINX's `connect()` is blocked.
-- s2: NGINX logs `connect() failed (13: Permission denied) while connecting to upstream` and returns 502.
+- s2: NGINX logs `connect() to <address> failed (13: Permission denied) while connecting to upstream` and returns 502.
 - D: clients receive HTTP 502 Bad Gateway (Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 1] error log contains `connect() failed (13: Permission denied) while connecting to upstream`
+- s2: [Step 1] error log contains `connect() to <address> failed (13: Permission denied) while connecting to upstream`
 - s1: [Step 8] `ausearch -m AVC -ts recent | grep nginx` returns at least one `denied { name_connect }` line
 - root: [Step 8] `getenforce` returns `Enforcing`
 
 **Interventions:**
-- **mitigation** (root): set SELinux permissive only if a change-control window for the boolean/port fix is not immediately available.
+- **mitigation** (root): confirm the denial and take it to the security owner; this runbook gives no command that loosens SELinux.
 
   ```bash
-  setenforce 0
+  getenforce
+  ausearch -m AVC -ts recent | grep -i nginx | tail -20
   ```
 
-  **Risk:** Switching SELinux permissive globally removes a layer of host hardening. **Duration:** Minutes — restore enforcing (`setenforce 1`) as soon as the targeted boolean/port fix is in place. **Verification:** Step 1 shows no further `Permission denied` while permissive, confirming SELinux as the cause.
-- **remediation** (root): allow the confined NGINX domain to connect outbound, either broadly or by labelling the upstream port.
-
-  ```bash
-  # Allow NGINX/httpd to initiate outbound network connections
-  setsebool -P httpd_can_network_connect 1
-
-  # Or, more narrowly, label only the upstream port as http_port_t
-  semanage port -a -t http_port_t -p tcp <upstream-port>
-  semanage port -l | grep http_port_t
-  ```
-
-  **Verification:** `ausearch -m AVC -ts recent | grep nginx` shows no new denials within 10 minutes of load (re-run Step 8); `curl -sS -o /dev/null -w "%{http_code}\n" https://<host>/<path>` returns 2xx and the error log shows no further `Permission denied` entries.
+  **Risk:** None: the commands only read. Letting `httpd_t` connect out (a boolean such as `httpd_can_network_connect`, or a permissive domain) widens what a compromised web server can reach and is the security owner's decision. Labelling the upstream port `http_port_t` is not a substitute by itself: the policy lets `httpd_t` connect to that type only while one of its network booleans is on. **Duration:** Until the security owner has changed the policy. **Verification:** after that change, `ausearch -m AVC -ts recent | grep nginx` shows no new denials (re-run Step 8) and the error log shows no further `Permission denied` entries.
 
 ### Cause Z: Unidentified
 
@@ -622,19 +634,20 @@ Expected output: total response-header bytes and number of header fields. Header
   ss -tnp state established | head -50 > /tmp/nginx-ss.snap
   ```
 
-  **Risk:** Capturing extra signal is read-only and safe, but enabling debug logging on a busy proxy can fill the disk quickly; use `error_log memory:32m debug;` (a memory ring buffer) for hot hosts instead of disk debug logging. **Duration:** Minutes — collect, hand off, then revert debug logging to `warn` to avoid disk-fill. **Verification:** the captured `nginx-conf.dump`, `nginx-error.tail`, `nginx-ss.snap`, upstream logs for the same window, and the 502 access-log entries are attached to an incident ticket and hand-off is acknowledged by the receiving engineer with a follow-up owner assigned.
+  **Risk:** Capturing extra signal is read-only and safe, but enabling debug logging on a busy proxy can fill the disk quickly; use `error_log memory:32m debug;` in the `main` context (a memory ring buffer, read back with gdb) for hot hosts instead of disk debug logging; both this and `debug_connection` need a binary built `--with-debug` (`nginx -V 2>&1 | grep -- '--with-debug'`). **Duration:** Minutes — collect, hand off, then revert debug logging to `warn` to avoid disk-fill. **Verification:** the captured `nginx-conf.dump`, `nginx-error.tail`, `nginx-ss.snap`, upstream logs for the same window, and the 502 access-log entries are attached to an incident ticket and hand-off is acknowledged by the receiving engineer with a follow-up owner assigned.
 
 ## Prevention
 
-- Use `proxy_next_upstream error timeout http_502 http_503 http_504;` with `proxy_next_upstream_tries 3;` and `proxy_next_upstream_timeout 10s;` so transient upstream failures are retried within the same client request rather than surfacing as 502.
-- Set `keepalive 32;` in every `upstream` block and ensure `proxy_http_version 1.1;` is in effect so NGINX reuses upstream connections; this reduces 502s caused by half-closed connections after upstream restarts.
+- Use `proxy_next_upstream error timeout http_502 http_503 http_504;` with `proxy_next_upstream_tries 3;` and `proxy_next_upstream_timeout 10s;` so transient upstream failures are retried within the same client request rather than surfacing as 502. Listing `http_502 http_503 http_504` also makes those responses count toward `max_fails`, so first raise `max_fails` above its default of 1 (Cause H).
+- Set `keepalive 32;` in every `upstream` block and, on NGINX before 1.29.7, set `proxy_http_version 1.1;` and `proxy_set_header Connection "";` in the proxying location so NGINX reuses upstream connections.
 - Configure `proxy_buffer_size 16k; proxy_buffers 8 16k; proxy_busy_buffers_size 32k;` as the default for routes whose backends emit large headers (auth, CSP, Set-Cookie chains). Same for `fastcgi_buffer_size`/`fastcgi_buffers` on PHP-FPM routes.
-- Add `resolver <internal-dns-ip> valid=30s ipv4=on ipv6=off;` and `resolver_timeout 5s;` in the `http` block whenever any `proxy_pass` uses a variable or any upstream server has `resolve`.
+- Add `resolver <internal-dns-ip> valid=30s ipv6=off;` and `resolver_timeout 5s;` in the `http` block whenever any `proxy_pass` uses a variable or any upstream server has `resolve` (`resolve` needs NGINX Open Source 1.27.3+ or NGINX Plus).
 - Set `worker_rlimit_nofile` to at least `2 * worker_connections` and pin `LimitNOFILE` in the systemd unit drop-in so FD exhaustion cannot silently re-emerge after a service restart.
 - Run health checks on the upstream tier (Kubernetes readiness probes, target-group health checks, `health_check` on NGINX Plus) so unhealthy backends are pulled out of rotation before NGINX trips `max_fails`.
-- Page on the SLI `rate(nginx_http_requests_total{status="502"}[5m]) / rate(nginx_http_requests_total[5m]) > 0.01` sustained 5 minutes, and on `nginx_http_upstream_responses_total{status=~"5.."}` per upstream.
-- For HTTPS upstreams, set `proxy_ssl_verify on;` with a managed CA bundle, enable `proxy_ssl_server_name on;`, and pin `proxy_ssl_protocols TLSv1.2 TLSv1.3;` so TLS misconfiguration is caught in `nginx -t`, not in production traffic.
-- For RHEL-family hosts, bake `setsebool -P httpd_can_network_connect 1` (or per-port labelling) into the host provisioning role so SELinux denials never block the proxy in a fresh deployment.
+- Alert on 504 and 500 separately from 502: NGINX answers upstream timeouts with 504 and exhausted workers with 500.
+- Page when the 502 share of requests, counted per status from the access log or a log-derived metric, stays above 1% for 5 minutes (a rule of thumb). The official nginx-prometheus-exporter cannot supply it: its `nginx_http_requests_total` has no status label. On NGINX Plus, `nginxplus_upstream_server_responses{code="5xx"}` counts 5xx per upstream server.
+- For HTTPS upstreams, set `proxy_ssl_verify on;` with a managed CA bundle, enable `proxy_ssl_server_name on;`, and pin `proxy_ssl_protocols TLSv1.2 TLSv1.3;` and check the handshake with `openssl s_client` before rollout: `proxy_ssl_verify` is off by default, and once it is on a certificate that does not verify fails the request with 502.
+- For RHEL-family hosts, have the security owner decide the SELinux policy for the proxy's outbound connections before a deployment, and keep that decision in the host provisioning role.
 - Test every config change with `nginx -t` in CI before deploy; use a canary host or canary deployment so config errors that pass `nginx -t` but fail at runtime do not roll out fleet-wide.
 
 ## Sources
@@ -644,4 +657,6 @@ Expected output: total response-header bytes and number of header fields. Header
 - [NGINX — ngx_http_core_module reference](https://nginx.org/en/docs/http/ngx_http_core_module.html) — Priority 1. `resolver`, `resolver_timeout`, `large_client_header_buffers`, `client_max_body_size`, `client_header_buffer_size` defaults and failure modes.
 - [NGINX Admin Guide — Debugging](https://docs.nginx.com/nginx/admin-guide/monitoring/debugging/) — Priority 1. Enabling `error_log ... debug;` with file and memory ring-buffer outputs, `debug_connection`, core-dump capture for upstream-related crashes.
 - [NGINX Admin Guide — Logging](https://docs.nginx.com/nginx/admin-guide/monitoring/logging/) — Priority 1. `error_log` directive scoping (http/server/location), severity levels, error-log line structure.
+- [NGINX source — ngx_http_upstream.c](https://raw.githubusercontent.com/nginx/nginx/master/src/http/ngx_http_upstream.c) and [ngx_event_connect.c](https://raw.githubusercontent.com/nginx/nginx/master/src/event/ngx_event_connect.c) — Priority 1. Which status each upstream failure returns (502, 504 for timeouts, 500 when no socket can be opened); the same in release 1.18.0.
+- [NGINX — core functionality](https://nginx.org/en/docs/ngx_core_module.html) — Priority 1. `worker_rlimit_nofile`, `worker_connections`, `debug_connection`, `error_log memory:`.
 - [GetPageSpeed — NGINX 502 Bad Gateway: every cause and fix](https://www.getpagespeed.com/server-setup/nginx/nginx-502-bad-gateway) — Priority 2. Catalogue of exact error-log strings (`connect() failed (111: Connection refused)`, `connect() failed (13: Permission denied)`, `upstream prematurely closed`, `upstream sent too big header`, `no resolver defined to resolve`, `WARNING: [pool www] server reached pm.max_children`) paired with the directive change that fixes each.
