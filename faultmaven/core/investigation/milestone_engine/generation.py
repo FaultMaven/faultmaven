@@ -31,6 +31,7 @@ from faultmaven.core.investigation.milestone_engine.dependencies import (
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
     investigation_scope,
+    why_no_search,
 )
 from faultmaven.core.investigation.milestone_engine.structured_output import (
     _fix_enum_violations,
@@ -1807,12 +1808,22 @@ class StructuredOutputGenerator:
         except Exception:
             return False
 
+    async def why_no_runbook_search(self, case: Case) -> str:
+        """``why_no_search`` for the turn. Asked once per turn."""
+        return await why_no_search(
+            case,
+            team_service=self.deps.team_service,
+            share_repository=self.deps.share_repository,
+            knowledge_service=self.deps.knowledge_service,
+        )
+
     def allowed_tools(
-        self, case: Case, allowed: Optional[GivenTools] = None
+        self, withheld: str, allowed: Optional[GivenTools] = None
     ) -> Optional[GivenTools]:
-        """``allowed`` less the runbook search when the case uses no runbooks;
-        ``None`` is every registered tool."""
-        if case.runbook_use != "none":
+        """``allowed`` less the runbook search when there is a reason to
+        withhold it (``why_no_runbook_search``); ``None`` is every registered
+        tool."""
+        if not withheld:
             return allowed
         if allowed is None:
             allowed = frozenset(

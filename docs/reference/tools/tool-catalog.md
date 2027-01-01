@@ -70,7 +70,7 @@ WEB_SEARCH_API_ENDPOINT=https://www.googleapis.com/customsearch/v1
 
 **Cost**: A hybrid search (embedding, keywords, rerank), no LLM call
 
-**When it is given**: Not on a case that uses no runbooks. A case can also leave the built-in ones out of the search.
+**When it is given**: Not on a case that uses no runbooks, or has none to search. A new case leaves the built-in ones out unless they are turned on.
 
 **See**: [Knowledge Base Architecture](../../architecture/knowledge-and-ai/knowledge-base-architecture.md)
 

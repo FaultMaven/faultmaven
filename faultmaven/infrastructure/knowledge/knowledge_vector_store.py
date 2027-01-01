@@ -890,6 +890,16 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         admitted = await admitted_hits(chunks, admit)
         return sorted(admitted, key=lambda c: c["metadata"].get("chunk_index") or 0)
 
+    async def holds_any(self, where: Dict[str, Any]) -> bool:
+        """See ``IKnowledgeVectorStore.holds_any``. Reads one id."""
+        self._require_kb_filter_present(KB_COLLECTION, where)
+
+        def _first() -> bool:
+            collection = self._get_or_create_collection(KB_COLLECTION)
+            return bool(collection.get(where=where, limit=1, include=[])["ids"])
+
+        return await self.call_external("holds_any", _first, timeout=10.0, retries=1)
+
     # =========================================================================
     # Hybrid Search: Retrieval + Reranking Pipeline
     # =========================================================================

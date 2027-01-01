@@ -104,7 +104,7 @@ variables, or put them in `.env`, to bind where the URLs below expect.
 **First startup** is fast. FaultMaven automatically:
 - Creates data directories and runs database migrations
 - Creates a default admin account (`admin` / `admin@local.faultmaven`)
-- Ingests the 91 built-in runbooks from the **KB pack** — they ship pre-chunked and pre-embedded, so this is just vector writes (seconds), **not** an embedding run
+- Ingests the 91 built-in runbooks from the **KB pack** — they ship pre-chunked and pre-embedded, so this is just vector writes (seconds), **not** an embedding run. Investigations leave them out until you [turn them on](../guides/knowledge-base.md#runbooks-in-investigations)
 
 Subsequent startups skip already-ingested runbooks (by the pack content hash stamped on each row), so a shipped runbook you edit or unpublish stays that way until a new pack version of it arrives. Logs are
 structured JSON, one object per line (uvicorn's own lines included); you'll see,

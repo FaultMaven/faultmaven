@@ -47,6 +47,7 @@ from faultmaven.core.investigation import terminal_transitions as tt
 from faultmaven.core.investigation.milestone_engine.dependencies import EngineDeps
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
     investigation_scope,
+    why_no_search,
 )
 from faultmaven.exceptions import DatabaseTimeout
 from faultmaven.infrastructure.knowledge.admission import MAX_DEEPENING
@@ -625,8 +626,25 @@ async def test_a_case_without_the_built_ins_searches_only_the_others(kb):
         assert by_search == by_id
         return by_id
 
+    async def why(**switches) -> str:
+        return await why_no_search(
+            make_case(
+                user_id=OWNER, enterprise_id=STANDALONE_ENTERPRISE_ID, **switches
+            ),
+            team_service=None,
+            share_repository=None,
+            knowledge_service=kb.service,
+        )
+
     assert await found() == {OWN_RUNBOOK, *REALS}
     assert await found(use_builtin_runbooks=False) == {OWN_RUNBOOK}
+    assert await why(use_builtin_runbooks=False) == ""
+
+    await kb.store.delete_documents_by_parent_id(OWN_RUNBOOK)
+    for stray in STRAYS:
+        await kb.store.delete_documents_by_parent_id(stray)
+    assert await why(use_builtin_runbooks=False) == "empty"
+    assert await why() == ""
 
 
 async def _no_door_serves(kb, item_id: str) -> None:

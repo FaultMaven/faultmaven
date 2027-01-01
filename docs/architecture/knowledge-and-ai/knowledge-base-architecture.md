@@ -310,13 +310,17 @@ A listed section counts as shown, and can be cited, only once `kb_qa` has read i
 
 A new case starts from what its creator saved (`PUT /auth/me/preferences`), and for each
 value they left unset, from `INVESTIGATION_RUNBOOKS_DEFAULT` or
-`INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT`. The case's driver changes its values while it is
+`INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT`. The second is off unless the deployment sets it,
+so a new case is `own`: a default is the safer choice, and most of the built-in runbooks are
+drafts nobody has reviewed. It can turn on once they are reviewed. The case's driver changes its values while it is
 open (`PUT /cases/{case_id}/runbook-use`). That write bumps no version, so a turn that is
 running ends under the values it loaded.
 `investigation_scope` (`milestone_engine/retrieval_scope.py`) applies the value to the
 turn's filter: `own` adds the built-in runbooks' ids, read from `knowledge_items` on each
 turn, as an exclusion, and `none` gives no filter at all, which every reader refuses. When
-the built-in ids cannot be read, the case searches none rather than all. The user's own
+the built-in ids cannot be read, the case searches none rather than all. Where `own` leaves
+nothing to search, as for a user with no runbooks of their own, the turn goes as under
+`none` (`why_no_search`), and its record says which of the two it was. The user's own
 question about the knowledge base and the check for a duplicate runbook are not the
 investigation, and ignore the switches; the reply to such a question says which of the
 runbooks it names the case leaves out. Each turn's record (`TurnProgress.runbooks`) keeps

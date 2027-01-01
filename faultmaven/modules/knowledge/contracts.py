@@ -46,6 +46,11 @@ class IKnowledgeService(Protocol):
         Raises when the read fails, never an empty answer for a failure."""
         ...
 
+    async def holds_any(self, where: "Dict[str, Any]") -> bool:
+        """Whether the knowledge base has anything a search under ``where``
+        could return. Raises when the read fails."""
+        ...
+
     async def admitted_generations(
         self, document_ids: Sequence[str]
     ) -> "Dict[str, str]":

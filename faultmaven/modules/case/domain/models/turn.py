@@ -262,6 +262,11 @@ class TurnRunbooks(BaseModel):
     schema. Plain types, as on ``PromptAllocation``."""
 
     use: str = Field(default="all", description="Case.runbook_use: all | own | none")
+    withheld: str = Field(
+        default="",
+        description="Why there was nothing to search: off | empty | unread. "
+        "Blank when there was, and on a turn recorded before it existed",
+    )
     offered: bool = Field(default=False, description="The model was given kb_qa")
     engine_searched: bool = Field(
         default=False, description="The engine searched, for a turn without kb_qa"

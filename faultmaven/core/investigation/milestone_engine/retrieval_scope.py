@@ -69,6 +69,41 @@ async def investigation_scope(
     return {"$and": [scope, {"parent_document_id": {"$nin": builtin}}]}
 
 
+async def why_no_search(
+    case: Any,
+    *,
+    team_service: Optional[Any],
+    share_repository: Optional[Any],
+    knowledge_service: Optional[Any],
+) -> str:
+    """Why the case's investigation has no runbook to search, or ``""``.
+
+    ``off``: the case uses none. ``empty``: it leaves the built-in ones out and
+    its driver can read no other, as on a new account. ``unread``: whether there
+    is one could not be read, or the case has no usable enterprise. The turn then
+    gets no ``kb_qa`` and the engine runs no search, so neither spends a step on
+    a search that can find nothing.
+    """
+    if case.runbook_use != "own":
+        return "off" if case.runbook_use == "none" else ""
+    scope = await investigation_scope(
+        case,
+        team_service=team_service,
+        share_repository=share_repository,
+        knowledge_service=knowledge_service,
+    )
+    if scope is None:
+        return "unread"
+    try:
+        return "" if await knowledge_service.holds_any(scope) else "empty"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "The case's runbooks could not be read, so it searches none: %s",
+            exception_log_name(exc),
+        )
+        return "unread"
+
+
 async def case_retrieval_scope(
     case: Any,
     *,

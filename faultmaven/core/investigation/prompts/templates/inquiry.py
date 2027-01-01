@@ -14,9 +14,12 @@ from .blocks import (
 from .tool_text import GivenTools, has
 
 
-def inquiry_knowledge_help(given: GivenTools, carried: bool = False) -> str:
+def inquiry_knowledge_help(
+    given: GivenTools, carried: bool = False, *, builtin: bool = True
+) -> str:
     """``{knowledge_help}``: how to answer a knowledge or how-to question;
-    ``carried`` as in ``evidence_grounding_block``."""
+    ``carried`` as in ``evidence_grounding_block``. ``builtin``: the case searches
+    the built-in runbooks, the ones the list of domains describes."""
     if carried:
         return (
             "→ Answer or help: from a knowledge-base result in <tool_results> that\n"
@@ -33,12 +36,17 @@ def inquiry_knowledge_help(given: GivenTools, carried: bool = False) -> str:
             "    a KNOWLEDGE BASE LOOKUP section, when present, overrides that:\n"
             "    the user asked about the knowledge base itself)."
         )
-    return (
+    answer = (
         "→ Answer or help. Use kb_qa for technical questions; ground in a\n"
         "    result that covers the question, otherwise answer from your own\n"
         "    knowledge (no mention of the search;\n"
         "    a KNOWLEDGE BASE LOOKUP section, when present, overrides that:\n"
-        "    the user asked about the knowledge base itself). What the\n"
+        "    the user asked about the knowledge base itself)."
+    )
+    if not builtin:
+        return answer
+    return (
+        answer + " What the\n"
         "    knowledge base holds is troubleshooting runbooks for\n"
         "    "
         + _TROUBLESHOOTING_DOMAINS
