@@ -149,7 +149,7 @@ The latency budget differs by context. During an active incident, an SRE waiting
 | **Fast** | Interactive copilot queries | Metadata-filtered vector search → top-5 → generate. Skip keyword recall and reranking. Extension context metadata does the heavy lifting. | < 2s retrieval |
 | **Deep** | Agent investigation loops (DA mode) | Full hybrid search → rerank top-20 → top-5 → generate with reasoning chain. Latency amortized across investigation turns. | < 5s retrieval |
 
-Currently only the deep path is implemented. The fast path would be a `search_mode="fast"` on `KBConfig` that bypasses Stage 2 reranking and relies on pre-retrieval metadata filtering for precision.
+Currently only the deep path is implemented. The fast path would bypass Stage 2 reranking and rely on pre-retrieval metadata filtering for precision.
 
 ### Dynamic Hybrid Weights
 
@@ -403,7 +403,7 @@ This maps onto FaultMaven's existing hypothesis lifecycle (ACTIVE → VALIDATED/
 | Hybrid on the seeding path | **Implemented** | `search_knowledge(min_score=…)` (hybrid-only) from `_prefetch_kb_context`; the floor is applied at admission, before the top-k cut (#1272) |
 | Seeding grounding gate | **Removed** (fm#1295) | Grounded a runbook before the KB cause seeder could assert its cause as a candidate root cause; went with the seeder. The measurement it rested on is in `docs/archive/2026/09/kb-cause-seeder/`. |
 | Hard pre-filter mode | **Implemented (mechanism only)** | `filter_mode="hard"` injects domain/service into the ChromaDB where clause (`_apply_hard_metadata_filter`). Not yet invoked end-to-end — see "Extension context → KB metadata filters" below. |
-| Fast search mode | **Not done** | Declared in the `search_mode` property docstring, but no config returns `"fast"` and nothing dispatches it. Planned low-latency path (§3 Dual Retrieval Paths). |
+| Fast search mode | **Not done** | Planned low-latency path (§3 Dual Retrieval Paths). |
 | Scope tiebreaking | **Implemented** | personal > team > global secondary sort in `_rerank()` |
 | Staleness on the section label | **Implemented** | `kb_sections.section_label` |
 | Scope filtering (pre-filtering) | **Implemented** | ChromaDB `where` clause pre-filters before ANN search. `_require_kb_filter_present()` raises `ValueError` when the clause names no scope key — a presence check, not a tenant check. The tenant key is stamped on write (#1168) and conjuncted onto every arm on read (#1775). |

@@ -42,7 +42,7 @@ flowchart TB
     %% ============================================================
     subgraph TOOLS["🧰 Tools Provider &middot; providers/tools.py"]
         direction TB
-        Tools_QA["<b>Agent QA tools</b><br/>create_document_qa_tools()<br/>→ answer_from_kb (unified)<br/>→ answer_from_case_evidence (via adapter)"]
+        Tools_QA["<b>Case evidence QA</b><br/>create_case_evidence_qa_tool()<br/>→ case_evidence_search (via adapter)"]
         Tools_Web["<b>Web search</b><br/>create_registry_tools()<br/>→ web_search, when ENABLE_WEB_SEARCH is on<br/>and a search provider is configured"]
         Tools_Investigation["<b>Investigation tools</b><br/>register_tools()<br/>→ search_file · vectorize_file<br/>→ deep_analysis, unless DEEP_ANALYSIS_BACKEND=disabled<br/>→ find_entity · list_top_entities · reclassify_evidence (flag-gated)"]
     end
@@ -54,7 +54,7 @@ flowchart TB
     subgraph SERVICES["🏗️ Services Provider &middot; providers/services.py"]
         direction TB
         Svc_Auth["<b>Auth / Identity</b><br/>create_auth_service · create_user_service<br/>create_oauth_service · create_jwt_token_generator<br/>create_organization_service · create_team_service<br/>create_tenant_provider"]
-        Svc_Case["<b>Case / Investigation</b><br/>create_case_service<br/>create_milestone_engine 🫀<br/>create_investigation_service<br/>create_investigation_orchestrator"]
+        Svc_Case["<b>Case / Investigation</b><br/>create_case_service<br/>_create_investigation_tools (builds kb_qa)<br/>create_milestone_engine 🫀<br/>create_investigation_service<br/>create_investigation_orchestrator"]
         Svc_Other["<b>Evidence · Knowledge · Report · Session</b><br/>create_evidence_service · create_knowledge_service<br/>create_report_generation_service<br/>create_session_service"]
     end
 

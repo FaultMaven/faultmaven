@@ -400,10 +400,9 @@ class ReasoningIntent(str, Enum):
 
     Before this existed, providers inferred the reasoning decision from the
     call's *shape* (tools present / ``response_format`` / plain chat). Shape is
-    a proxy for purpose, and a coarse one: KB synthesis and hypothesis
-    generation are both structured calls, but one is grounded extraction and
-    the other is inference over candidate causes — the provider cannot tell
-    them apart from shape alone.
+    a proxy for purpose, and a coarse one: of two calls of one shape, one can be
+    grounded extraction and the other inference over candidate causes, and the
+    provider cannot tell them apart from shape alone.
 
     The vocabulary is deliberately semantic, not a raw effort level.
     ``reasoning_effort`` is OpenAI's word, ``thinkingLevel`` is Gemini's,

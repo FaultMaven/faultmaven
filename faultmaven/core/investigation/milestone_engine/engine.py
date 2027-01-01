@@ -543,7 +543,7 @@ class MilestoneEngine:
         async with self._case_locks[case.case_id]:
             # Bind a per-turn spend tracker for the duration of this turn. Every
             # billed LLM call made while handling the turn — main generation,
-            # tool loop, KB Q&A, classifier, synthesis, and any fallback
+            # tool loop, case-evidence answers, classifier, and any fallback
             # attempts — accrues to it via the registry metering chokepoint.
             #
             # Who pays and who acted are captured HERE, in the context every

@@ -250,7 +250,7 @@ carries none of them ([Knowledge Base Architecture](../knowledge-and-ai/knowledg
 | `search_file` | Keyword/regex search on raw evidence files | $0 | offered |
 | `deep_analysis` | LLM-interpreted analysis of evidence sections (1/turn limit) | ~$0.01 | withheld (new investigation) |
 | `web_search` | Search trusted technical domains (Google CSE or Tavily provider) | $0 | withheld (outside the case record and the KB) |
-| `kb_qa` | Unified KB Q&A — searches all accessible scopes (global + personal + team) | ~$0.01 | offered |
+| `kb_qa` | Runbook sections from all accessible scopes (global + personal + team), by hybrid search | $0 | offered |
 | `case_evidence_search` | Case-scoped forensic Q&A via semantic search on vectorized evidence | ~$0.01 | offered |
 | `vectorize_file` | Index one evidence file into the case vector store for `case_evidence_search`; registered only beside it. The engine also runs it directly for proactive and reactive vectorization | $0 (local embedding) | withheld (writes) |
 
@@ -295,7 +295,7 @@ Evidence is user-submitted case data (logs, metrics, configs) — only user-subm
 
 **Key characteristics:**
 
-- Zero additional LLM calls for mechanical tools (search_file and web_search are $0) or for `kb_qa`, a vector search
+- Zero additional LLM calls for mechanical tools (search_file and web_search are $0) or for `kb_qa`, a hybrid search
 - `tool_choice="auto"` for non-DA turns adds zero overhead when LLM doesn't need tools
 - Falls back gracefully to single-shot on loop exhaustion or provider incompatibility
 - `kb_qa` returns runbook sections; those the reply declares it used (`kb_sections_used`) and was shown enter the turn's `sources` (`trigger` `kb_qa`) (`kb_tool_citations.py`, `knowledge-base-architecture.md` §"Searches run for the turn itself")
@@ -355,7 +355,7 @@ Open: whether a deeper push changes single-shot replies. The push takes at most 
 3. The answer is the single-shot structured call, on the loop's model, with the prompt the non-tool fallback uses: built for no tools, with the tools' results in `<tool_results>` (§5.3). What it shows of the case's files is what the budget leaves room for ([Prompt Token Budget §2.1](./prompt-token-budget-allocation.md#21-composition-rules)). Beyond the fallback's set it carries `kb_qa` results, whose sections can be cited when the answer's prompt held them, and one line for each search that failed or had nothing to search, because the answer cannot search again. The results keep the loop's own allowance (`PROMPT_TOOL_OBSERVATION_MAX_TOKENS`) beside the prompt's target, and the prompt's size and the request's shape are those of the loop's receiver, not the chat provider's.
 4. On an INVESTIGATING case that prompt also asks, just before the answering rule, for a record of each new file the user sent, healthy results included (`SAVE_BEFORE_ANSWERING`), because a later turn may not show the file again. Without it this call recorded next to nothing on a turn whose data showed no fault. A `knowledge_query` or `agent_meta` turn is not asked, nor is the minimal fallback prompt.
 5. It declares no reasoning intent, so it runs at the structured default (`"low"`). The single-shot route above keeps `INFERENCE`: its measurements are its own.
-6. `ANSWER_RESERVE_SECONDS` of the turn is held back from gathering (at most half of what is left), so a slow search cannot spend the answer's time. An attempt cut short by that hold is not a failure on the router's circuit breaker, which would refuse the answer; a cut at the provider's own timeout or at the turn's end still is. If gathering fails, the answer is asked from what was gathered. If the answer fails, `with_retry` asks again while the turn affords it, and then the turn fails with a 503 and commits nothing ([error handling §2.3](./error-handling-and-recovery.md)).
+6. `ANSWER_SECONDS` of the turn is held back from gathering (at most half of what is left), so a slow search cannot spend the answer's time. Each answer call may also take that long where the provider's timeout is shorter, unless `LLM_PROVIDER_TIMEOUT_OVERRIDES` names the provider. An attempt cut short by that hold is not a failure on the router's circuit breaker, which would refuse the answer; a cut at the provider's own timeout or at the turn's end still is. If gathering fails, the answer is asked from what was gathered. If the answer fails, `with_retry` asks again while the turn affords it, and then the turn fails with a 503 and commits nothing ([error handling §2.3](./error-handling-and-recovery.md)).
 
 `reclassify_evidence` is the one tool that changes the case while gathering. It changes the turn's in-memory case only, which the turn's single commit saves, so a failed turn discards it.
 

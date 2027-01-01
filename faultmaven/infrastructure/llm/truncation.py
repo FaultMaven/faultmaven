@@ -13,7 +13,7 @@ but it is not extractable as-is: its ``_on_truncation`` is a closure over the
 structured-output constants, a ``bypass_cache`` flag, and a ``with_retry``
 loop whose ``OutputTruncationError(cap_reached=True)`` hands off to a
 case-scoped minimal-prompt degrade needing a ``case`` and a ``user_message``.
-None of that means anything to a KB synthesis call or a runbook conversion.
+None of that means anything to a case-evidence answer or a runbook conversion.
 
 What generalises is only the first rung: raise the cap, try once more, and
 tell the caller what state it ended in. The escalate-to-degrade tail stays

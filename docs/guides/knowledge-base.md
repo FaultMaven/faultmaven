@@ -27,7 +27,7 @@ The 91 built-in runbooks ship pre-chunked and pre-embedded in the KB pack and ar
 
 | Tool (registered name) | Purpose |
 |-----------------------|---------|
-| `answer_from_kb` | Federated KB Q&A — searches global + personal + team via metadata `$or` filter, returns chunk-grounded synthesis |
-| `answer_from_case_evidence` | Forensic Q&A on per-case evidence in the `case_{case_id}` collection |
+| `kb_qa` | Searches global + personal + team runbooks via metadata `$or` filter and returns the matching sections |
+| `case_evidence_search` | Forensic Q&A on per-case evidence in the `case_{case_id}` collection |
 
 The agent does not pick a tier — `KBToolAdapter` resolves the user's authorized scopes from `ToolContext` automatically.
