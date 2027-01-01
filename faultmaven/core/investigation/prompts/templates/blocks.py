@@ -742,15 +742,14 @@ def file_selection_default(given: GivenTools) -> str:
     return _FILE_SELECTION_DEFAULT_NO_SEARCH
 
 
-# Ambiguity-First Rule — used in INQUIRY_TEMPLATE and TREATMENT_INSTRUCTIONS to
-# gate state-change emissions (user_confirmed_investigation, proposed_transition).
-# The rule itself is identical; transition-target sub-blocks (INQUIRY → INVESTIGATING,
-# INVESTIGATING → RESOLVED, etc.) live in each template because they enumerate
-# stage-specific edges.
-_AMBIGUITY_FIRST_RULE = """\
+def ambiguity_first_rule(fields: str) -> str:
+    """The Ambiguity-First Rule, which INQUIRY and TREATMENT share; ``fields``
+    names the state changes the stage's schema has. Each template lists its own
+    transitions below the rule."""
+    return f"""\
 **Ambiguity-First Rule:**
 Require a clear, explicit directive before triggering a state change
-(user_confirmed_investigation or proposed_transition). If there is reasonable doubt
+({fields}). If there is reasonable doubt
 about the user's intent, do NOT fire the state change. Instead:
   - In agent_response: write a brief, one-line clarification (e.g.,
     "Just to confirm, do you want to...").
@@ -759,6 +758,7 @@ about the user's intent, do NOT fire the state change. Instead:
       "Yes — [the directive that would fire]"
       "No — [the alternative action]"\
 """
+
 
 # The outcome rule (#2811 S2c-3b, ruled wording; a fix that worked added by
 # #3046 S3c, a mitigation by #3053 S3d-4): in INVESTIGATION_BASE's
@@ -979,14 +979,19 @@ EXAMPLES:
 ✅ GOOD: "Based on the file extract for your log file, I can see error clusters at..."
 ✅ GOOD: "To diagnose this further, could you check the logs for frontend-api?"
 
-For data never sent: use missing_critical_data to report the gap.
-
 """
 
+_DATA_NEVER_SENT = (
+    "For data never sent: use missing_critical_data to report the gap.\n\n"
+)
 
-def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
+
+def evidence_grounding_block(
+    given: GivenTools, carried: bool = False, flags_data_gaps: bool = True
+) -> str:
     """The ``{evidence_grounding}`` block for a case-investigating turn.
-    ``carried``: the prompt gives no tool and carries this turn's results."""
+    ``carried``: the prompt gives no tool and carries this turn's results.
+    ``flags_data_gaps``: the stage's schema has ``missing_critical_data``."""
     sf = has(given, "search_file")
     readers = " / ".join(present(given, "search_file", "deep_analysis"))
     # "call search_file" where this turn gives it, else the user is the source.
@@ -1087,7 +1092,7 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
         block += (
             "1. Before asking the user for it, check whether it is reachable via "
             + "\n   or ".join(searchers)
-            + " on accessible evidence (see file-selection rule below).\n"
+            + ' on accessible evidence (see "Default search target" below).\n'
             "2. If reachable, run the tool call now and ground your reply in the result.\n"
             "3. Only ask the user for data no accessible file can supply.\n"
         )
@@ -1117,7 +1122,7 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
             "next iteration — do not give up and do not report to the user that the\n"
             "file is inaccessible.\n\n"
         )
-    return block + _EVIDENCE_EXAMPLES
+    return block + _EVIDENCE_EXAMPLES + (_DATA_NEVER_SENT if flags_data_gaps else "")
 
 
 # =============================================================================

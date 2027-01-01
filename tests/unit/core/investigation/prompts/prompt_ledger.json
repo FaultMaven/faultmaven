@@ -1,0 +1,189 @@
+{
+ "last full read": {
+  "commit": "",
+  "total": 0
+ },
+ "tokens": {
+  "inquiry/triage, inquiry/directed_analysis, inquiry/knowledge_query": {
+   "default": 9392,
+   "no knowledge base": 9356,
+   "no deep analysis": 9389,
+   "search_file alone": 9341,
+   "reclassify": 9397,
+   "none": 8988,
+   "carried": 9161
+  },
+  "inquiry/agent_meta": {
+   "default": 10551,
+   "no knowledge base": 10515,
+   "no deep analysis": 10548,
+   "search_file alone": 10500,
+   "reclassify": 10556,
+   "none": 10147,
+   "carried": 10320
+  },
+  "symptom/triage, symptom/directed_analysis": {
+   "default": 24181,
+   "no knowledge base": 24114,
+   "no deep analysis": 24169,
+   "search_file alone": 23954,
+   "reclassify": 24240,
+   "none": 23328,
+   "carried": 23622
+  },
+  "symptom/knowledge_query": {
+   "default": 11271,
+   "no knowledge base": 11214,
+   "no deep analysis": 11268,
+   "search_file alone": 11194,
+   "reclassify": 11276,
+   "none": 11068,
+   "carried": 11301
+  },
+  "symptom/agent_meta": {
+   "default": 12295,
+   "no knowledge base": 12291,
+   "no deep analysis": 12292,
+   "search_file alone": 12271,
+   "reclassify": 12300,
+   "none": 12145,
+   "carried": 12337
+  },
+  "cause/triage, cause/directed_analysis": {
+   "default": 23590,
+   "no knowledge base": 23523,
+   "no deep analysis": 23578,
+   "search_file alone": 23363,
+   "reclassify": 23649,
+   "none": 22871,
+   "carried": 23165
+  },
+  "cause/knowledge_query": {
+   "default": 11317,
+   "no knowledge base": 11260,
+   "no deep analysis": 11314,
+   "search_file alone": 11240,
+   "reclassify": 11322,
+   "none": 11114,
+   "carried": 11347
+  },
+  "cause/agent_meta": {
+   "default": 12341,
+   "no knowledge base": 12337,
+   "no deep analysis": 12338,
+   "search_file alone": 12317,
+   "reclassify": 12346,
+   "none": 12191,
+   "carried": 12383
+  },
+  "mitigation/triage, mitigation/directed_analysis": {
+   "default": 16532,
+   "no knowledge base": 16519,
+   "no deep analysis": 16520,
+   "search_file alone": 16483,
+   "reclassify": 16591,
+   "none": 16134,
+   "carried": 16429
+  },
+  "mitigation/knowledge_query": {
+   "default": 11333,
+   "no knowledge base": 11276,
+   "no deep analysis": 11330,
+   "search_file alone": 11256,
+   "reclassify": 11338,
+   "none": 11130,
+   "carried": 11363
+  },
+  "mitigation/agent_meta": {
+   "default": 12357,
+   "no knowledge base": 12353,
+   "no deep analysis": 12354,
+   "search_file alone": 12333,
+   "reclassify": 12362,
+   "none": 12207,
+   "carried": 12399
+  },
+  "treatment/triage, treatment/directed_analysis": {
+   "default": 19387,
+   "no knowledge base": 19369,
+   "no deep analysis": 19375,
+   "search_file alone": 19333,
+   "reclassify": 19446,
+   "none": 18984,
+   "carried": 19280
+  },
+  "treatment/knowledge_query": {
+   "default": 11413,
+   "no knowledge base": 11356,
+   "no deep analysis": 11410,
+   "search_file alone": 11336,
+   "reclassify": 11418,
+   "none": 11210,
+   "carried": 11443
+  },
+  "treatment/agent_meta": {
+   "default": 12437,
+   "no knowledge base": 12433,
+   "no deep analysis": 12434,
+   "search_file alone": 12413,
+   "reclassify": 12442,
+   "none": 12287,
+   "carried": 12479
+  },
+  "fallback/inquiry": {
+   "default": 529,
+   "none": 514
+  },
+  "fallback/investigating": {
+   "default": 546,
+   "none": 536
+  },
+  "fallback/resolved": {
+   "default": 413,
+   "none": 413
+  },
+  "terminal/resolved": {
+   "default": 1646,
+   "none": 1646
+  },
+  "fallback/closed": {
+   "default": 413,
+   "none": 413
+  },
+  "terminal/closed": {
+   "default": 1644,
+   "none": 1644
+  },
+  "tool message": {
+   "inquiry": 1380,
+   "symptom, cause": 1422,
+   "mitigation": 1422,
+   "treatment": 1419,
+   "gathering": 1130,
+   "terminal": 227
+  },
+  "added to a prompt": {
+   "the answer after gathering": 67,
+   "a schema in the prompt": 829
+  },
+  "schema": {
+   "inquiry": 1998,
+   "symptom, cause": 10888,
+   "mitigation": 7378,
+   "treatment": 10020,
+   "terminal": 828
+  },
+  "tool definition": {
+   "search_file": 377,
+   "deep_analysis": 193,
+   "web_search": 102,
+   "kb_qa": 151,
+   "vectorize_file": 105,
+   "case_evidence_search": 122,
+   "find_entity": 201,
+   "list_top_entities": 201,
+   "reclassify_evidence": 235,
+   "finish_gathering": 57
+  }
+ }
+}

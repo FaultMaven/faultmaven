@@ -36,6 +36,8 @@ Why: [diagnostic value]"
 """
 
 
+_ALSO_ON_BAD_DATA = " — also when you raise\n    `missing_critical_data`"
+
 # Universal evidence-needs lifecycle rules — composed into the
 # INVESTIGATING dispatch blocks (_RCA_DIAGNOSIS_BLOCK,
 # MITIGATION_INSTRUCTIONS, TREATMENT_INSTRUCTIONS).
@@ -47,7 +49,8 @@ Why: [diagnostic value]"
 # is NOT restated here — context_builder/evidence_needs.py renders it once at the top
 # of the <evidence_needs> block (design §6.1). Restating it would burn
 # tokens for no signal.
-_EVIDENCE_NEEDS_LIFECYCLE_BLOCK = """\
+_EVIDENCE_NEEDS_LIFECYCLE_BLOCK = (
+    """\
 **EVIDENCE NEEDS (demand-side pool):**
 The case carries a pool of needs — what data would advance the
 investigation. You see it in <evidence_needs>; you mutate it via
@@ -118,8 +121,9 @@ investigation. You see it in <evidence_needs>; you mutate it via
   `journal_entries` with `entry_type: "blocker"`:
   - when output the user shared shows a check cannot run in their
     environment (its tool is missing, access is denied): record it that
-    turn, quoting the item and the reason — also when you raise
-    `missing_critical_data`;
+    turn, quoting the item and the reason"""
+    + _ALSO_ON_BAD_DATA
+    + """;
   - for a refusal no `causal_verification` need carries: quote the item
     refused and what the refusal covers (the item, or the boundary it
     states).
@@ -132,6 +136,11 @@ investigation. You see it in <evidence_needs>; you mutate it via
   evidence on record at any time, earlier included. Otherwise ask for a
   source still available.
 """
+)
+#: The same block for TREATMENT, whose schema has no ``missing_critical_data``.
+_EVIDENCE_NEEDS_LIFECYCLE_TREATMENT = _EVIDENCE_NEEDS_LIFECYCLE_BLOCK.replace(
+    _ALSO_ON_BAD_DATA, ""
+)
 
 
 # RCA addendum — three-step pool evaluation at hypothesis creation.
@@ -933,7 +942,7 @@ and let TREATMENT run the failure analysis; do not keep it pending.
 - User asks clarifying questions about the command itself
 - User brings NEW DIAGNOSTIC evidence WITHOUT executing the fix — a competing
   cause, a dispute of the fix, or fresh data they gathered instead of running it.
-  This is not post-fix output; it REOPENS diagnosis (INV-33 zone exit). Leave
+  This is not post-fix output; it REOPENS diagnosis. Leave
   solution_accepted unset, engage the new signal, and resume root-cause analysis.
 
 """

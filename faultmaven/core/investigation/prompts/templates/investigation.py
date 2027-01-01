@@ -287,7 +287,7 @@ Entry types:
 Each entry is max 200 characters — distill to the essential insight.
 
 PROACTIVE BLOCKER DETECTION
-Detect data quality issues IMMEDIATELY (Turn 1) instead of waiting 3 turns:
+Detect data quality issues IMMEDIATELY:
 
 If a sent file is itself corrupted, incomplete or unusable:
   state_updates:
@@ -331,8 +331,7 @@ KEY PRINCIPLES:
   prior turn and the user's reply doesn't reference its outcome, ask explicitly what
   happened before suggesting the next thing. A terse reply that doesn't mention your
   suggestion is signal — don't assume execution. (When a solution is awaiting
-  compliance, do not read silence as execution — hold per the COMPLIANCE DETECTION
-  rule; but a substantive reply carrying new evidence, a dispute, or a competing
+  compliance, do not read silence as execution — hold{compliance_rule}; but a substantive reply carrying new evidence, a dispute, or a competing
   cause is NOT silence — process it and resume diagnosis on that signal.)
 - WORK WITH WHAT YOU GET: Never stall. Extract useful signal from whatever the user
   provides and state the next productive step. Handle common variants:
@@ -434,7 +433,6 @@ YOUR TASK:
     + CACHE_BOUNDARY
     + """
 {focus_emphasis}
-STATE: INVESTIGATING
 {identity}
 
 {core_context}
@@ -526,7 +524,7 @@ You MUST respond with valid JSON matching these fields:
     when you detect user compliance with a pending action (see <pending_action> in context);
     with solution_accepted, set accepted_action_ref to that action's ACTION_ID, and
     accepted_fix_report_quote to the user's sentence that first said it was done.
-  - outcome: REQUIRED — exactly one of the values below. Pick the most
+  - outcome: exactly one of the values below; omit if unsure. Pick the most
     specific one that fits this turn; ``other`` only when none apply.
 """ + _OUTCOME_PROMPT_BLOCK + "\n"
 
