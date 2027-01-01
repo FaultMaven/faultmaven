@@ -380,7 +380,7 @@ Expected output: `AttachVolume` or `DetachVolume` events; inspect the `CloudTrai
 - [describe-instance-status — AWS CLI Command Reference](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-instance-status.html) — system and instance status values, scheduled events, `--include-all-instances`, used in Step 2 (Priority 1)
 - [describe-volumes — AWS CLI Command Reference](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-volumes.html) — `attachment.status` filter, `AttachTime`, `DeleteOnTermination` (Priority 1)
 - [Error codes for the Amazon EC2 API](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/errors-overview.html) — `InvalidParameterValue` for a device in use, `AttachmentLimitExceeded`, `RequestLimitExceeded` (Priority 1)
-- [xfs_repair(8)](https://man7.org/linux/man-pages/man8/xfs_repair.8.html), [e2fsck(8)](https://man7.org/linux/man-pages/man8/e2fsck.8.html) and [fuser(1)](https://man7.org/linux/man-pages/man1/fuser.1.html) — read-only checks, unmounted only, dirty log, `-L`; `fuser -k` sends SIGKILL, `-M` (Priority 1)
+- [fuser(1)](https://man7.org/linux/man-pages/man1/fuser.1.html) — `fuser -k` sends SIGKILL, `-M` (Priority 1)
 - [AWS CLI retries](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-retries.html) — `AWS_RETRY_MODE`, `AWS_MAX_ATTEMPTS`, retried error codes (Priority 1)
 - [How EC2 instance stop and start works](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/how-ec2-instance-stop-start-works.html) — what is lost and kept, migration to a new host (Priority 1)
 - [Terminate Amazon EC2 instances](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/terminating-instances.html) — termination is irreversible; `DeleteOnTermination` volumes are deleted (Priority 1)

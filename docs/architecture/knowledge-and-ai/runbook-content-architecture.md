@@ -78,7 +78,7 @@ The table is canonical for the six closed vocabularies — `domain`, `symptom_cl
 | `difficulty` | enum | No | `beginner`, `intermediate`, `advanced`, `expert` |
 | `version` | string | Yes | Semantic version of the runbook content |
 | `last_updated` | date | Yes | ISO 8601 date — drives staleness detection |
-| `verified_by` | string | Yes | SME who authored or approved the content |
+| `verified_by` | string | Yes | Who checked the content and how, never a bare name or a team ([runbook-verification.md](../../development/runbook-verification.md)) |
 | `status` | enum | Yes | Lifecycle state: `draft`, `in-review`, `verified`, `stale`, `deprecated` |
 
 **Example frontmatter:**
@@ -96,7 +96,9 @@ tags: [pgbouncer, aws-rds]
 difficulty: intermediate
 version: "1.0.0"
 last_updated: 2026-03-21
-verified_by: sre_team
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
 status: verified
 ---
 ```

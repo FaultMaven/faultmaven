@@ -280,8 +280,8 @@ Expected output: `vm.overcommit_memory` should be `1`. A value of `0` causes `fo
   ```bash
   # DELETES the key and its data for good; confirm with its owner first
   redis-cli UNLINK <large-key-name>
-  # Or every key matching a pattern: list them first, all must be disposable
-  redis-cli --scan --pattern 'scratch:*' | xargs -L 100 redis-cli UNLINK
+  # Several large keys: run it once per key that Step 4 named, each confirmed by its owner. Do not pipe
+  # `--scan` output into `xargs ... UNLINK`: xargs splits a name at a space, and other keys are deleted.
   ```
 
   **Risk:** `UNLINK` deletes the key permanently: run it only once the owner confirms the key is disposable or can be rebuilt. Memory is reclaimed asynchronously, so `used_memory` may not drop for seconds on multi-GiB keys; never use blocking `DEL` on a hot instance. **Duration:** immediate relief; without a data-model fix the same keys will be re-created. **Verification:** `redis-cli INFO memory | grep used_memory_human` drops by the reported big-key footprint within 30 seconds of `UNLINK` completion.
@@ -482,6 +482,6 @@ Expected output: `vm.overcommit_memory` should be `1`. A value of `0` causes `fo
 - [Redis INFO Command Reference](https://redis.io/docs/latest/commands/info/) — Priority 1, official. Field definitions for `INFO memory` (`used_memory`, `used_memory_rss`, `used_memory_peak`, `used_memory_overhead`, `used_memory_dataset`, `maxmemory`, `maxmemory_policy`, `mem_fragmentation_ratio`, `mem_fragmentation_bytes`, `allocator_frag_ratio`, `mem_not_counted_for_evict`, `mem_allocator`), `INFO persistence` (`rdb_last_cow_size`, `aof_last_cow_size`) and `INFO stats` (`evicted_keys`, `expired_keys`, `keyspace_hits`, `keyspace_misses`, `rejected_connections`, `latest_fork_usec`).
 - [Redis Troubleshooting Guide](https://redis.io/docs/latest/operate/oss_and_stack/management/troubleshooting/) — Priority 1, official. RAM testing with `redis-server --test-memory`, debugging entrypoints, references to latency and crash sub-guides.
 - [Redis Replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/) — Priority 1, official. Full resync, and the danger of a primary with persistence turned off.
-- [Redis Administration](https://redis.io/docs/latest/operate/oss_and_stack/management/admin/) and [CLIENT PAUSE](https://redis.io/docs/latest/commands/client-pause/) — Priority 1, official. Overcommit, copy-on-write sizing, and moving clients to a promoted replica.
+- [Redis Administration](https://redis.io/docs/latest/operate/oss_and_stack/management/admin/) — Priority 1, official. Overcommit and copy-on-write sizing.
 - [Self-documented redis.conf, 7.2](https://raw.githubusercontent.com/redis/redis/7.2/redis.conf) — Priority 1, official. Defaults of `client-output-buffer-limit`, `repl-backlog-size`, `activedefrag` and `stop-writes-on-bgsave-error`.
 - [Redis source, 7.2 evict.c](https://raw.githubusercontent.com/redis/redis/7.2/src/evict.c) — Priority 1, official. What is subtracted from used memory before the comparison with `maxmemory`.

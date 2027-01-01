@@ -7,10 +7,12 @@ symptom_class:
   - scheduling_failure
 severity: high
 scope: global
-version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: kb-researcher
-status: draft
+version: "2.1.0"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags:
   - kubernetes
   - pvc
@@ -29,16 +31,17 @@ difficulty: intermediate
 
 - `kubectl get pvc -n <ns>` shows the claim with `STATUS=Pending`, an empty `VOLUME` column, and a non-zero `AGE`; the claim never transitions to `Bound`.
 - Pods that reference the claim are themselves stuck `Pending`; `kubectl describe pod` shows the scheduler event `FailedScheduling` with message `pod has unbound immediate PersistentVolumeClaims` or `0/N nodes are available: N pod has unbound immediate PersistentVolumeClaims`.
-- `kubectl describe pvc <name>` reports one of the following event reasons and messages (verbatim strings emitted by `kube-controller-manager` or the CSI `external-provisioner` sidecar): `ProvisioningFailed` with `failed to provision volume with StorageClass "<class>": rpc error: code = <X> desc = <Y>`; `ProvisioningFailed` with `storageclass.storage.k8s.io "<class>" not found`; `WaitForPodScheduled` / `WaitForFirstConsumer` with `waiting for first consumer to be created before binding`; `ExternalProvisioning` with `waiting for a volume to be created, either by external provisioner "<driver>" or manually created by system administrator`; `ProvisioningFailed` with `failed to get target node: nodes "<node>" not found`.
-- CSI-driver-specific `ProvisioningFailed` strings observed in the field include: `rpc error: code = ResourceExhausted desc = ... VolumeLimitExceeded`, `rpc error: code = InvalidArgument desc = ... InvalidVolumeSize`, `rpc error: code = Internal desc = ... UnauthorizedOperation`, `rpc error: code = Internal desc = could not create volume in EC2: VolumeLimitExceeded: You have reached the maximum number of EBS volumes`, `rpc error: code = DeadlineExceeded desc = context deadline exceeded`, and `rpc error: code = Aborted desc = an operation with the given Volume ID already exists`.
-- Metrics: `kube_persistentvolumeclaim_status_phase{phase="Pending"} == 1` for the claim; `csi_sidecar_operations_seconds_count{operation_name="CreateVolume",grpc_status_code!="0"}` increases; cloud-provider logs (CloudTrail `CreateVolume` events for EBS, GCE `instances.attachDisk` errors for PD) show `Client.VolumeLimitExceeded`, `RequestLimitExceeded`, or `UnauthorizedOperation` correlated in time.
+- `kubectl describe pvc <name>` reports one of these events: `ProvisioningFailed` with `storageclass.storage.k8s.io "<class>" not found`; `ProvisioningFailed` with `rpc error: code = <X> desc = <Y>` (older external-provisioner releases prefix it with `failed to provision volume with StorageClass "<class>":`); `WaitForFirstConsumer` with `waiting for first consumer to be created before binding`; `WaitForPodScheduled` with `waiting for pod <pod> to be scheduled`; `ExternalProvisioning` with `waiting for a volume to be created, either by external provisioner "<driver>" or manually created by system administrator` (up to 1.27) or `Waiting for a volume to be created either by the external provisioner '<driver>' or manually by the system administrator` (from 1.28); `VolumeMismatch` or `FailedBinding` when the claim names a PV.
+- The message of a CSI driver's `ProvisioningFailed` event carries the cloud error, for example `VolumeLimitExceeded`, `MaxIOPSLimitExceeded`, `InsufficientVolumeCapacity`, `InvalidParameterValue`, `UnauthorizedOperation`, `QUOTA_EXCEEDED`, or `DeadlineExceeded desc = context deadline exceeded`.
+- Metrics: `kube_persistentvolumeclaim_status_phase{phase="Pending"} == 1` for the claim; `csi_sidecar_operations_seconds_count{method_name=~".*CreateVolume",grpc_status_code!="OK"}` increases; the cloud provider's audit log (CloudTrail `CreateVolume` events for EBS) shows the same error at the same time.
 
 ## Applicability
 
 - Kubernetes 1.20+ clusters using dynamic provisioning via a StorageClass with either an in-tree provisioner or a CSI driver (`ebs.csi.aws.com`, `disk.csi.azure.com`, `pd.csi.storage.gke.io`, `driver.longhorn.io`, `rook-ceph.rbd.csi.ceph.com`, `cephfs.csi.ceph.com`, `vsphere.csi.vmware.com`, etc.).
 - Diagnostic permissions required: `kubectl get/describe` on `persistentvolumeclaims`, `persistentvolumes`, `storageclasses`, `csidrivers`, `csistoragecapacities`, `events`, `pods`, `nodes`; `kubectl logs` on the CSI controller namespace (commonly `kube-system`, `longhorn-system`, `rook-ceph`); read access to the cloud provider's volume API (`ec2:DescribeVolumes`, `compute.disks.list`, `Microsoft.Compute/disks/read`).
 - Required client tooling: `kubectl` v1.20+, `jq`, optional `aws`/`gcloud`/`az` CLI to inspect cloud-provider state and quotas.
-- Out of scope: in-tree GCEPersistentDisk/AWSElasticBlockStore provisioners (removed in 1.25+); statically pre-provisioned PVs where dynamic provisioning is intentionally disabled by `storageClassName: ""` — those follow a different troubleshooting path documented under static binding.
+- In-tree AWS EBS and GCE PD StorageClasses (`kubernetes.io/aws-ebs`, `kubernetes.io/gce-pd`) are served by the matching CSI driver by default from 1.23, so that driver must be installed.
+- Out of scope: statically pre-provisioned PVs where dynamic provisioning is intentionally disabled by `storageClassName: ""` — those follow a different troubleshooting path documented under static binding.
 
 ## Diagnostic Steps
 
@@ -56,7 +59,7 @@ Expected output: an `Events` table from `kube-controller-manager` or `external-p
 kubectl get pvc <pvc-name> -n <namespace> -o jsonpath='{"storageClassName="}{.spec.storageClassName}{"\naccessModes="}{.spec.accessModes}{"\nrequestedStorage="}{.spec.resources.requests.storage}{"\nvolumeName="}{.spec.volumeName}{"\nvolumeMode="}{.spec.volumeMode}{"\n"}'
 ```
 
-Expected output: five labelled lines. `storageClassName` is either a named class, the empty string `""` (which disables dynamic provisioning), or absent (which triggers the default class lookup). `accessModes` is one of `["ReadWriteOnce"]`, `["ReadOnlyMany"]`, `["ReadWriteMany"]`, `["ReadWriteOncePod"]`. A non-empty `volumeName` means the claim is pre-bound to a named PV; the binding then depends on that PV's state, not on dynamic provisioning.
+Expected output: five labelled lines. `storageClassName` is either a named class or blank; blank means either the empty string `""` (which disables dynamic provisioning) or no key at all (which uses the default class), and `kubectl get pvc <pvc-name> -n <namespace> -o yaml` shows which. `accessModes` is one of `["ReadWriteOnce"]`, `["ReadOnlyMany"]`, `["ReadWriteMany"]`, `["ReadWriteOncePod"]`. A non-empty `volumeName` means the claim is pre-bound to a named PV; the binding then depends on that PV's state, not on dynamic provisioning.
 
 ### Step 3: Confirm the StorageClass exists and identify its provisioner
 
@@ -75,9 +78,11 @@ echo "Provisioner: $PROVISIONER"
 # Common controller deployments per provisioner:
 kubectl get pods -A -l 'app in (ebs-csi-controller,ebs-csi-node,csi-azuredisk-controller,csi-azuredisk-node,csi-gce-pd-controller,csi-gce-pd-node,longhorn-csi-plugin,csi-rbdplugin,csi-cephfsplugin,vsphere-csi-controller,vsphere-csi-node)' -o wide
 kubectl get csidrivers
+# AWS EBS: the cloud identity linked to the controller's ServiceAccount (IRSA)
+kubectl get serviceaccount ebs-csi-controller-sa -n kube-system -o jsonpath='{.metadata.annotations}{"\n"}'
 ```
 
-Expected output: every controller and node-plugin pod in `Running` state with all containers Ready, and an entry in `csidrivers` whose name equals the StorageClass provisioner from Step 3. Pods in `CrashLoopBackOff`, `ImagePullBackOff`, or `Pending` mean the driver itself is broken — the PVC cannot be provisioned until the driver pods are healthy.
+Expected output: every controller and node-plugin pod in `Running` state with all containers Ready, and an entry in `csidrivers` whose name equals the StorageClass provisioner from Step 3. Pods in `CrashLoopBackOff`, `ImagePullBackOff`, or `Pending` mean the driver itself is broken — the PVC cannot be provisioned until the driver pods are healthy. An empty pod list proves nothing: the `app` label differs by driver and install method (the GCE PD driver's pods carry `app=gcp-compute-persistent-disk-csi-driver`), and a driver managed by the cloud provider may not show its controller. Rely on `kubectl get csidrivers` and look for the pods by name before concluding that the driver is missing.
 
 ### Step 5: Tail the CSI controller logs for the failing CreateVolume call
 
@@ -87,26 +92,27 @@ kubectl logs -n kube-system -l app=ebs-csi-controller -c csi-provisioner --tail=
 kubectl logs -n kube-system -l app=ebs-csi-controller -c ebs-plugin --tail=200 | grep -iE 'createvolume|failed|error|denied|limit'
 ```
 
-Expected output: the `csi-provisioner` sidecar log lines for the `CreateVolume` RPC and the driver-plugin container's response. A successful provision logs `successfully provisioned volume <id>`. Failures show the gRPC status code and the underlying cloud API error (`UnauthorizedOperation`, `VolumeLimitExceeded`, `InvalidParameterValue: ... requested size`, `InvalidVolumeType`, `MissingParameter: KMS key`, etc.). The exact error string is the strongest cause signal.
+Expected output: the `csi-provisioner` sidecar log lines for the `CreateVolume` RPC and the driver-plugin container's response. A successful provision logs `successfully provisioned volume <id>`. Failures show the gRPC status code and the underlying cloud API error (`UnauthorizedOperation`, `VolumeLimitExceeded`, `InvalidParameterValue`, etc.). The exact error string is the strongest cause signal.
 
 ### Step 6: Check cloud-provider quota and capacity
 
 ```bash
-# AWS EBS volume count and quota in the cluster region
-aws ec2 describe-volumes --filters "Name=status,Values=available,in-use,creating" --query 'length(Volumes)'
-aws service-quotas get-service-quota --service-code ebs --quota-code L-D18FCD1D --query 'Quota.Value'
-# Alternative: GCP persistent disks
-gcloud compute regions describe <region> --format='value(quotas)' | tr ';' '\n' | grep -i disk
+# AWS EBS, in the cluster's region: GiB provisioned for one volume type, then the quotas with their codes
+aws ec2 describe-volumes --region <region> --filters "Name=volume-type,Values=<volume-type>" --query 'sum(Volumes[].Size)'
+aws service-quotas list-service-quotas --region <region> --service-code ebs --query 'Quotas[].[QuotaName,QuotaCode,Value]' --output table
+# Alternative: GCP persistent disks (usage and limit), then the quota IDs
+gcloud compute regions describe <region> --flatten='quotas[]' --format='table(quotas.metric,quotas.usage,quotas.limit)' | grep -i -E 'disk|ssd|hd[a-z]*_total'
+gcloud quotas info list --service=compute.googleapis.com --project=<project> --format='value(quotaId)' | grep -i -E 'disk|ssd|hd[a-z]*-total'
 # Alternative: Azure managed disks per region
 az vm list-usage --location <region> --query "[?contains(name.value,'Disk')]" -o table
 ```
 
-Expected output: the count of existing volumes in the cluster region, and the soft/hard quota for that volume class. If the count is at or above the quota, every new `CreateVolume` returns `VolumeLimitExceeded`/`QUOTA_EXCEEDED` and the CSI driver re-emits `ProvisioningFailed`. Insufficient capacity in a specific Availability Zone (less common but possible for unusual disk sizes/IOPS combinations) surfaces as `InsufficientVolumeCapacity` or `InsufficientResourceCapacity` from the cloud API.
+Expected output: the storage provisioned for the volume type and the region's quotas. EBS quotas are per region and per volume type, in TiB of storage (1 TiB = 1024 GiB) plus provisioned IOPS for io1/io2; no regional quota counts volumes. At the quota, a new `CreateVolume` returns `VolumeLimitExceeded` (`MaxIOPSLimitExceeded` for IOPS; `QUOTA_EXCEEDED` on GCP). `InsufficientVolumeCapacity` is different: the zone has no room for that type, whatever the quota.
 
 ### Step 7: Compare PVC topology requirements with available node zones
 
 ```bash
-kubectl get nodes -o custom-columns=NAME:.metadata.name,ZONE:.metadata.labels.topology\\.kubernetes\\.io/zone,REGION:.metadata.labels.topology\\.kubernetes\\.io/region,SCHEDULABLE:.spec.unschedulable
+kubectl get nodes -o custom-columns=NAME:.metadata.name,ZONE:.metadata.labels.topology\\.kubernetes\\.io/zone,REGION:.metadata.labels.topology\\.kubernetes\\.io/region,UNSCHEDULABLE:.spec.unschedulable
 kubectl get storageclass <class-name> -o jsonpath='{.allowedTopologies}'
 # If a pod consumes the PVC, find its zone constraint:
 kubectl get pod <consumer-pod> -n <namespace> -o jsonpath='{.spec.nodeSelector}{"\n"}{.spec.affinity.nodeAffinity}'
@@ -128,7 +134,7 @@ Expected output: a JSON line per pod referencing the PVC. If the consumer pod ha
 kubectl describe resourcequota -n <namespace>
 ```
 
-Expected output: `Resource`, `Used`, `Hard` columns. If `used` equals `hard` for `persistentvolumeclaims`, `requests.storage`, or `<storage-class>.storageclass.storage.k8s.io/persistentvolumeclaims`, new PVCs in the namespace are admitted by the API server but cannot be provisioned beyond the cap — typically the API server rejects them at creation, but mismatches surface here as well when a quota was lowered after the PVC was created.
+Expected output: `Resource`, `Used`, `Hard` columns. If `Used` equals `Hard` for `persistentvolumeclaims`, `requests.storage`, or `<storage-class>.storageclass.storage.k8s.io/persistentvolumeclaims`, the API server rejects new PVCs in the namespace at creation with `403 Forbidden`. A quota never leaves an existing PVC Pending, so this step explains a PVC that is missing, not one that is Pending.
 
 ### Step 10: Inspect a pre-bound PV when `volumeName` is set
 
@@ -139,7 +145,7 @@ if [ -n "$PV" ]; then
 fi
 ```
 
-Expected output: empty (no pre-binding — the PVC is using dynamic provisioning), or the named PV's `phase`, `storageClassName`, `accessModes`, `capacity`, and `claimRef`. If `phase` is `Released`, the PV holds a stale `claimRef` from a deleted PVC and will not re-bind until the `claimRef` is cleared or the PV is recreated.
+Expected output: empty (no pre-binding — the PVC is using dynamic provisioning), or the named PV's `phase`, `storageClassName`, `accessModes`, `capacity`, and `claimRef`. If `phase` is `Released`, the PV holds a stale `claimRef` from a deleted PVC and the data that claim left; no claim can bind it until an administrator changes the `claimRef`.
 
 ## Causes
 
@@ -149,59 +155,50 @@ Expected output: empty (no pre-binding — the PVC is using dynamic provisioning
 
 **Chain:**
 - root: the PVC's referenced StorageClass is missing, or no default class exists when `storageClassName` is omitted.
-- s1: the controller cannot resolve a provisioner — it either emits `ProvisioningFailed` `... not found` or admits an empty `storageClassName` and skips dynamic provisioning entirely.
+- s1: the controller cannot resolve a provisioner — it either emits `ProvisioningFailed` `... not found` or finds no class and no volume for the claim.
 - D: no `CreateVolume` is ever issued, so the PVC stays `Pending` (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 2] `storageClassName` is empty AND [Step 3] no StorageClass carries the `storageclass.kubernetes.io/is-default-class: "true"` annotation.
-- s1: [Step 1] event message contains `storageclass.storage.k8s.io` and `not found`.
+- root: [Step 2] the claim's YAML has no `storageClassName` key AND [Step 3] no StorageClass is marked `(default)`.
+- s1: [Step 1] event message contains `storageclass.storage.k8s.io` and `not found`, or `no persistent volumes available for this claim and no storage class is set`.
 - s1: [Step 3] `kubectl get storageclass <class-name>` returns `Error from server (NotFound)`.
 
 **Interventions:**
-- **remediation** (root): create the missing StorageClass, mark an existing class as default, or recreate the PVC pointing at an existing class.
+- **remediation** (root): create the missing StorageClass, mark one existing class as default, or recreate the PVC with an existing class.
 
   ```bash
-  # Option A: create the StorageClass (AWS EBS gp3)
-  cat > /tmp/sc.yaml <<'EOF'
+  # Option A: create the class the claim names (AWS EBS gp3 shown)
+  kubectl apply -f - <<'EOF'
   apiVersion: storage.k8s.io/v1
   kind: StorageClass
   metadata:
-    name: gp3
-    annotations:
-      storageclass.kubernetes.io/is-default-class: "true"
+    name: <class-name>
   provisioner: ebs.csi.aws.com
   volumeBindingMode: WaitForFirstConsumer
-  reclaimPolicy: Delete
-  allowVolumeExpansion: true
+  reclaimPolicy: Delete   # deleting a claim deletes its volume; use Retain to keep data
   parameters:
     type: gp3
-    fsType: ext4
+    csi.storage.k8s.io/fstype: ext4
   EOF
-  kubectl apply -f /tmp/sc.yaml
 
-  # Option B: mark an existing class default
+  # Option B: make an existing class the default (only if Step 3 shows none)
   kubectl patch storageclass <existing-class> \
     -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
 
-  # Option C: recreate the PVC at an existing class
+  # Option C: recreate the claim with an existing class
+  # ONLY while it is Pending (`kubectl get pvc` shows no VOLUME): deleting a Bound claim
+  # whose volume has reclaim policy Delete destroys the volume and its data
   kubectl get pvc <pvc-name> -n <namespace> -o yaml > /tmp/pvc.yaml
-  # set spec.storageClassName, then:
+  # set spec.storageClassName in /tmp/pvc.yaml, then:
   kubectl delete pvc <pvc-name> -n <namespace>
   kubectl apply -f /tmp/pvc.yaml
   ```
 
-  **Verification:** `kubectl get storageclass` shows the target class as `(default)`; the PVC moves from `Pending` to `Bound` within 30s (Immediate) or once a consumer pod schedules (WaitForFirstConsumer).
-- **mitigation** (root): inventory existing classes to pick a known-good one for the durable fix.
-
-  ```bash
-  kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.provisioner}{"\n"}{end}'
-  ```
-
-  **Risk:** Patching to a different class means delete+recreate (the field is immutable), losing pre-bound state; coordinate the window with the workload owner. **Duration:** Read-only. **Verification:** the chosen class appears with a known provisioner.
+  **Risk:** Option B changes the cluster for every later claim without a class; undo by setting the annotation to `"false"`. It fills in an existing claim only on Kubernetes 1.26+, and never one with `storageClassName: ""`; use Option C for those. Option C loses nothing while the claim is Pending. A StatefulSet can recreate a claim of its `volumeClaimTemplates` with the template's class: leave that claim to the StatefulSet's owner. **Verification:** the PVC becomes `Bound`, or, with `WaitForFirstConsumer`, becomes `Bound` once a pod that uses it is scheduled.
 
 ### Cause B: CSI controller pods are not Running
 
-**Statement:** The CSI driver for the StorageClass is uninstalled, crashed, or has no Ready controller pod, so the `CreateVolume` RPC cannot be dispatched and the PVC repeats `ExternalProvisioning` events.
+**Statement:** The CSI driver for the StorageClass is uninstalled, crashed, or has no Ready controller pod, so nothing answers the claim: it shows only `ExternalProvisioning` events and no `Provisioning` or `ProvisioningFailed` event from the driver.
 
 **Chain:**
 - root: the CSI controller deployment is uninstalled, `CrashLoopBackOff`, `ImagePullBackOff`, or `Pending`.
@@ -209,31 +206,26 @@ Expected output: empty (no pre-binding — the PVC is using dynamic provisioning
 - D: the controller surfaces `ExternalProvisioning` indefinitely and the PVC stays `Pending` (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 4] one or more CSI controller/node pods are `CrashLoopBackOff`, `ImagePullBackOff`, `Pending`, or `Error`.
+- root: [Step 4] one or more CSI controller pods are `CrashLoopBackOff`, `ImagePullBackOff`, `Pending`, or `Error`.
 - root: [Step 4] `kubectl get csidrivers` does not list the provisioner named in the StorageClass.
-- s1: [Step 1] PVC event reason is `ExternalProvisioning` with message `waiting for a volume to be created, either by external provisioner`.
+- s1: [Step 1] the event reason is `ExternalProvisioning`, repeating, and no `Provisioning` or `ProvisioningFailed` event follows it. (Every claim that waits for an external provisioner gets `ExternalProvisioning`; alone it proves nothing.)
 
 **Interventions:**
-- **remediation** (root): install the driver if missing, fix the crashing controller's root failure, or wire the IRSA role so it becomes Ready.
+- **remediation** (root): fix what stops the controller pod, or install the driver if it is not installed by any method.
 
   ```bash
-  # 1) If missing, install the official Helm chart (AWS EBS shown)
+  # 1) Installed but not Ready: find out why (AWS EBS shown)
+  kubectl describe pods -n kube-system -l app=ebs-csi-controller
+  kubectl logs -n kube-system -l app=ebs-csi-controller -c ebs-plugin --tail=200
+
+  # 2) ONLY if `kubectl get csidrivers` lacks the driver and no cloud add-on or GitOps tool manages it
   helm repo add aws-ebs-csi-driver https://kubernetes-sigs.github.io/aws-ebs-csi-driver
   helm repo update
   helm upgrade --install aws-ebs-csi-driver aws-ebs-csi-driver/aws-ebs-csi-driver \
     --namespace kube-system
-
-  # 2) If installed but crashing, inspect logs (typical: missing IAM (Cause D),
-  #    missing IRSA SA annotation, or a wrong image tag in chart values)
-  kubectl logs -n kube-system -l app=ebs-csi-controller -c ebs-plugin --tail=200
-
-  # 3) For IRSA on EKS, attach the role on the controller SA
-  kubectl annotate -n kube-system serviceaccount ebs-csi-controller-sa \
-    eks.amazonaws.com/role-arn=arn:aws:iam::<account>:role/<ebs-csi-irsa-role> --overwrite
-  kubectl rollout restart deployment -n kube-system ebs-csi-controller
   ```
 
-  **Verification:** `kubectl get pods -n kube-system -l app=ebs-csi-controller` shows all pods `Running`/Ready; a fresh `kubectl describe pvc <pvc-name>` shows a `Provisioning`/`ProvisioningSucceeded` pair within 60s.
+  **Risk:** Installing adds cluster-wide controllers and a DaemonSet, and needs a cluster administrator; a second copy beside a managed one leaves two owners for the same objects. Undo a fresh install with `helm uninstall aws-ebs-csi-driver -n kube-system`, before any volume uses it. **Verification:** `kubectl get pods -n kube-system -l app=ebs-csi-controller` shows all pods Ready; `kubectl describe pvc <pvc-name>` shows a `Provisioning` event followed by `ProvisioningSucceeded`.
 - **mitigation** (s1): restart the controller deployment to recover a wedged but installed sidecar.
 
   ```bash
@@ -241,161 +233,138 @@ Expected output: empty (no pre-binding — the PVC is using dynamic provisioning
   kubectl rollout status deployment -n kube-system ebs-csi-controller --timeout=120s
   ```
 
-  **Risk:** A blanket restart briefly drops the `external-provisioner` lease; in-flight CreateVolume calls may be retried — acceptable in incident windows. **Duration:** Up to 5 minutes while pods reschedule. **Verification:** controller pods return to `Running`/Ready and a new `Provisioning` event appears on the PVC.
+  **Risk:** While the pods are replaced, provisioning and attaching of volumes pause for the whole cluster; mounted volumes are not touched. Save the logs first. **Duration:** Minutes; if the pods fail again, the cause is still there. **Verification:** controller pods are Ready and a new `Provisioning` event appears on the PVC.
 
 ### Cause C: StorageClass uses WaitForFirstConsumer and no consumer pod is scheduled
 
-**Statement:** The StorageClass has `volumeBindingMode: WaitForFirstConsumer`, so the controller intentionally defers `CreateVolume` until a pod that references the PVC is scheduled to a node — and no such pod is yet schedulable.
+**Statement:** The StorageClass waits for its first consumer, so no volume is created until a pod that uses the PVC is scheduled, and no such pod exists or the one that exists cannot be scheduled.
 
 **Chain:**
 - root: the StorageClass uses `volumeBindingMode: WaitForFirstConsumer`, deferring provisioning until a consumer pod schedules.
 - s1: no referencing pod is schedulable (none exists, or every one is `Pending`/`Unschedulable`/`SchedulingGated`), so no node zone is selected.
-- D: the controller emits `WaitForFirstConsumer` and never calls `CreateVolume`, leaving the PVC `Pending` (points at Symptom Recognition).
+- D: `CreateVolume` is never called and the PVC stays `Pending` (points at Symptom Recognition).
 
 **Indicators:**
 - root: [Step 3] `volumeBindingMode` is `WaitForFirstConsumer`.
-- s1: [Step 1] PVC event reason is `WaitForPodScheduled` or `WaitForFirstConsumer` with message `waiting for first consumer to be created before binding`.
+- s1: [Step 1] PVC event reason is `WaitForFirstConsumer` with `waiting for first consumer to be created before binding` (no pod uses the claim), or `WaitForPodScheduled` with `waiting for pod <pod> to be scheduled`.
 - s1: [Step 8] no pod references the PVC, or every referencing pod is `Pending` with `reason: Unschedulable` / `SchedulingGated`.
 
 **Interventions:**
-- **remediation** (s1): make the consumer pod schedulable (reduce requests, add tolerations, or relax affinity) so binding can proceed.
+- **remediation** (s1): with no consumer pod, start the workload: the claim is healthy. With an unschedulable one, read its events and change only what they name.
 
   ```bash
-  # Fix the consumer pod's scheduling issue so it can land on a node.
-  # Common patterns:
-  #   - reduce resource requests so the pod fits an existing node
-  kubectl set resources deployment/<deployment> -n <namespace> \
-    --requests=cpu=100m,memory=128Mi
-  #   - add a toleration if all candidate nodes are tainted
-  kubectl patch deployment/<deployment> -n <namespace> --type=json -p='[{"op":"add","path":"/spec/template/spec/tolerations/-","value":{"key":"workload","operator":"Equal","value":"general","effect":"NoSchedule"}}]'
-  #   - relax node affinity / nodeSelector that no node satisfies
+  kubectl describe pod <consumer-pod> -n <namespace> | sed -n '/Events:/,$p'
+  # Insufficient cpu/memory: lower the requests of the named container to what it really uses
+  kubectl set resources deployment/<deployment> -n <namespace> -c <container> \
+    --requests=cpu=<cpu>,memory=<memory>
+  # Untolerated taint: read the current tolerations, then append one matching the taint
+  kubectl get deployment/<deployment> -n <namespace> -o jsonpath='{.spec.template.spec.tolerations}'
+  kubectl patch deployment/<deployment> -n <namespace> --type=json \
+    -p='[{"op":"add","path":"/spec/template/spec/tolerations/-","value":{"key":"<key>","operator":"Equal","value":"<value>","effect":"<effect>"}}]'
+  # Node affinity or nodeSelector that no node satisfies: correct it
   kubectl edit deployment/<deployment> -n <namespace>
-  # Verify the pod transitions and the PVC binds
-  kubectl get pvc <pvc-name> -n <namespace> -w
   ```
 
-  **Verification:** `kubectl get pod <consumer-pod> -n <namespace>` reaches `Running`; `kubectl get pvc <pvc-name> -n <namespace>` shows `Bound` with a non-empty `VOLUME`; `kubectl describe pvc` shows `ProvisioningSucceeded` with the new PV name.
-- **mitigation** (s1): inspect the consumer pod's scheduling events to find the blocker before fixing it.
+  If the pod template has no `tolerations` list, the append is rejected: use the path `/spec/template/spec/tolerations` with `"value":[{...}]` (on an existing list that form replaces it).
 
-  ```bash
-  kubectl get pods -n <namespace> -o wide \
-    | grep -E "Pending|ContainerCreating"
-  kubectl describe pod <consumer-pod> -n <namespace> \
-    | sed -n '/Events:/,$p'
-  ```
-
-  **Risk:** Patching the PVC to an `Immediate`-binding class instead pre-provisions a volume in an arbitrary zone that can later collide with a pod needing a different zone; only do so when no consumer pod is expected. **Duration:** Read-only; the next step is to make the consumer pod schedulable. **Verification:** the pod's `Events` name the precise scheduling constraint (insufficient resources, taint, affinity).
+  **Risk:** Each change rolls every pod of the Deployment; undo with `kubectl rollout undo deployment/<deployment> -n <namespace>`. Requests set too low expose the pod to eviction. Tolerate only a taint whose owner agrees that this workload may run there. Do not move the claim to an `Immediate` class instead: its volume may be created in a zone where the pod cannot run. **Verification:** the consumer pod reaches `Running` and `kubectl get pvc <pvc-name> -n <namespace>` shows `Bound`.
 
 ### Cause D: CSI driver lacks cloud-provider IAM permissions
 
-**Statement:** The CSI controller's service account has no IAM/identity grant for the cloud volume APIs (`ec2:CreateVolume`, `compute.disks.insert`), so every `CreateVolume` returns an auth error and the PVC stays `Pending`.
+**Statement:** The CSI controller's cloud identity has no permission to create volumes, so every `CreateVolume` is rejected with an authorization error and the PVC stays `Pending`.
 
 **Chain:**
-- root: the controller's bound identity (instance profile, IRSA, Workload/Managed Identity) lacks the required volume-API permissions.
+- root: the controller's bound identity (instance profile, IRSA, Pod Identity, service account key) lacks the required volume-API permissions.
 - s1: each `CreateVolume` is rejected with `UnauthorizedOperation`/`AccessDenied`/`PERMISSION_DENIED`, logged by the controller plugin.
-- s2: the `external-provisioner` surfaces it as `ProvisioningFailed` with `rpc error: code = Internal desc = ...`.
+- s2: the `external-provisioner` surfaces it as `ProvisioningFailed` with the cloud error in the message.
 - D: no volume is created and the PVC stays `Pending` (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 4] the controller ServiceAccount is missing the cloud-identity annotation (`eks.amazonaws.com/role-arn`, `iam.gke.io/gcp-service-account`).
-- s1: [Step 5] controller logs contain `is not authorized to perform: ec2:CreateVolume` or `googleapi: Error 403: Required '<permission>' permission`.
+- root: [Step 4] on EKS with IRSA, the ServiceAccount `ebs-csi-controller-sa` has no `eks.amazonaws.com/role-arn` annotation. (Not conclusive alone: EKS Pod Identity and key-based credentials use no annotation.)
+- s1: [Step 5] controller logs contain `UnauthorizedOperation`, or `Error 403` with a missing permission on GCP.
 - s2: [Step 1] event message contains `UnauthorizedOperation`, `AccessDenied`, or `PERMISSION_DENIED`.
 
 **Interventions:**
-- **remediation** (root): grant the controller identity the scoped volume permissions, confirm the annotation, and restart.
+- **mitigation** (s1): confirm which permission or link is missing and take it to the owner of the cloud account's IAM. This runbook gives no command that grants access.
 
   ```bash
-  # AWS EKS: attach the v2 policy, confirm annotation, then restart
-  aws iam attach-role-policy --role-name <ebs-csi-irsa-role> \
-    --policy-arn arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicyV2
-  kubectl annotate -n kube-system serviceaccount ebs-csi-controller-sa \
-    eks.amazonaws.com/role-arn=arn:aws:iam::<account>:role/<ebs-csi-irsa-role> --overwrite
-  kubectl rollout restart deployment -n kube-system ebs-csi-controller
-  # GKE: bind a GSA via Workload Identity, then link the controller KSA to it
-  gcloud projects add-iam-policy-binding <project> \
-    --member="serviceAccount:<gsa>@<project>.iam.gserviceaccount.com" \
-    --role="roles/compute.storageAdmin"
-  kubectl annotate serviceaccount -n kube-system csi-gce-pd-controller \
-    iam.gke.io/gcp-service-account=<gsa>@<project>.iam.gserviceaccount.com --overwrite
+  # AWS EKS with IRSA: the role linked to the driver (empty: no link), then the policies on that role
+  kubectl get serviceaccount ebs-csi-controller-sa -n kube-system \
+    -o jsonpath='{.metadata.annotations.eks\.amazonaws\.com/role-arn}{"\n"}'
+  aws iam list-attached-role-policies --role-name <ebs-csi-irsa-role>
+  # The refused call, as evidence
+  kubectl logs -n kube-system -l app=ebs-csi-controller -c ebs-plugin --tail=200 | grep -iE 'unauthorized|denied'
+
+  # GCP, driver installed from its repository: the roles of the service account it was deployed with
+  gcloud projects get-iam-policy <project> --flatten='bindings[].members[]' \
+    --filter="bindings.members~'serviceAccount:<gsa>@<project>.iam.gserviceaccount.com'" --format='value(bindings.role)'
   ```
 
-  **Verification:** `kubectl logs -n kube-system -l app=ebs-csi-controller -c ebs-plugin --tail=50` shows a fresh `CreateVolume` succeed with no `UnauthorizedOperation`; the PVC binds (`ProvisioningSucceeded`).
-- **mitigation** (root): attach the broad managed policy as a short-term unblock until the scoped policy lands.
-
-  ```bash
-  aws iam attach-role-policy --role-name <ebs-csi-irsa-role> \
-    --policy-arn arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy
-  ```
-
-  **Risk:** `AmazonEBSCSIDriverPolicy` grants access across every EBS volume in the account; acceptable short-term but pair with a restricted custom policy. **Duration:** Up to 24h. **Verification:** a fresh `CreateVolume` in the logs succeeds and the PVC binds.
+  **Risk:** None: the commands only read. The change to ask for widens access, so the IAM owner decides it: the driver's documented policy on the driver's own role and nothing wider (AWS with IRSA: `AmazonEBSCSIDriverPolicyV2`, which covers only volumes tagged `ebs.csi.aws.com/cluster=true`), or the missing role link on the ServiceAccount. The role must serve the CSI driver alone: anything else that can assume it gains the same rights. The older `AmazonEBSCSIDriverPolicy` reaches volumes the driver does not own, and `roles/compute.storageAdmin` on GCP covers every disk in the project. On GKE the managed driver is GKE's to configure. **Duration:** Until the IAM owner has made the change. **Verification:** Step 5 shows a new `CreateVolume` without `UnauthorizedOperation`; the PVC binds (`ProvisioningSucceeded`).
 
 ### Cause E: Cloud-provider quota or capacity is exhausted
 
-**Statement:** The cloud provider rejects new volume creation in the cluster region because the account quota for that volume class is reached or the requested AZ has insufficient capacity.
+**Statement:** The cloud provider refuses new volumes because the region's quota for that volume type (total storage or IOPS) is used up, or because the requested zone has no capacity left for it.
 
 **Chain:**
-- root: the account's per-region limit (volume count, capacity, IOPS, or throughput) is reached, or the AZ lacks capacity.
-- s1: each `CreateVolume` cloud-API call returns `VolumeLimitExceeded`/`RequestLimitExceeded`/`QUOTA_EXCEEDED`/`InsufficientResourceCapacity`.
+- root: the volume type's regional quota is reached, or the zone lacks capacity.
+- s1: each `CreateVolume` cloud-API call returns `VolumeLimitExceeded`/`MaxIOPSLimitExceeded`/`QUOTA_EXCEEDED`, or `InsufficientVolumeCapacity`.
 - s2: the CSI driver surfaces `ProvisioningFailed` and the `external-provisioner` retries with backoff.
 - D: no volume is created and the PVC stays `Pending` (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 6] current volume count is at or above the configured service quota.
-- s1: [Step 1] event message contains `VolumeLimitExceeded`, `RequestLimitExceeded`, `QUOTA_EXCEEDED`, or `InsufficientResourceCapacity`.
-- s2: [Step 5] controller logs contain `You have reached the maximum number of EBS volumes` or `Quota '<resource>' exceeded` from the cloud API.
+- root: [Step 6] storage (or IOPS) provisioned for the volume type is at or near its quota. For a capacity shortage it is not.
+- s1: [Step 1] event message contains `VolumeLimitExceeded`, `MaxIOPSLimitExceeded` or `QUOTA_EXCEEDED` (quota), or `InsufficientVolumeCapacity` (capacity). `RequestLimitExceeded` is API throttling, not this Cause.
 
 **Interventions:**
-- **remediation** (root): request a quota increase for the volume class in the region (and reduce demand by deleting orphaned `Released` PVs).
+- **remediation** (root): quota reached: request an increase of the quota that Step 6 shows as full. The provider reviews the request.
 
   ```bash
-  # AWS: request a quota increase for EBS volume count in the region
-  aws service-quotas request-service-quota-increase \
-    --service-code ebs --quota-code L-D18FCD1D --desired-value <new-limit>
-  # GCP:
-  gcloud compute project-info update --quota-target='SSD_TOTAL_GB' --quota-limit=<new-limit>
-  # Azure: request via support ticket
-  az support tickets create --ticket-name "<name>" --issue-type quota \
-    --quota-ticket-details file://quota-request.json
-  # Reduce demand: delete orphaned Released PVs
-  kubectl get pv -o jsonpath='{range .items[?(@.status.phase=="Released")]}{.metadata.name}{"\n"}{end}' \
-    | xargs -r -I{} kubectl delete pv {}
+  # AWS: value is the new total, in the quota's own unit (TiB for storage)
+  aws service-quotas request-service-quota-increase --region <region> \
+    --service-code ebs --quota-code <quota-code> --desired-value <new-total>
+  # GCP: quota ID from Step 6; value is the new total
+  gcloud quotas preferences create --project=<project> --service=compute.googleapis.com \
+    --quota-id=<quota-id> --dimensions=region=<region> --preferred-value=<new-total>
   ```
 
-  **Verification:** `aws service-quotas get-service-quota --service-code ebs --quota-code L-D18FCD1D` returns the new limit; the PVC binds once the backoff retry fires (up to 5 min).
-- **mitigation** (root): reclaim quota by deleting clearly orphaned, unattached volumes.
+  Azure: portal, Quotas, My quotas; a non-adjustable quota needs a support request.
+
+  Freeing storage instead: review `Released` PVs and unattached disks one at a time with the owner of the data. An unattached disk may hold data kept on purpose (policy `Retain`), and deleting it cannot be undone. Deleting only the PV frees no quota and loses the record of which disk it was.
+
+  **Risk:** The request changes no volume; a higher quota allows more spending. **Verification:** Step 6 shows the new quota; the PVC binds at the next retry (at most about 5 minutes apart by default).
+- **mitigation** (s1): recreate the claim with a class that uses another volume type or zone with room. A quota increase does not cure a capacity shortage.
 
   ```bash
-  # AWS: list available (unattached) EBS volumes as cleanup candidates
-  aws ec2 describe-volumes --filters "Name=status,Values=available" \
-    --query 'Volumes[].{Id:VolumeId,Size:Size,Created:CreateTime}' --output table
-  # GCP: list unattached PDs
-  gcloud compute disks list --filter='-users:*' --format='table(name,sizeGb,zone)'
+  kubectl get pvc <pvc-name> -n <namespace> -o yaml > /tmp/pvc.yaml
+  # set spec.storageClassName to the other class, then, ONLY while the claim is Pending (no VOLUME):
+  kubectl delete pvc <pvc-name> -n <namespace>
+  kubectl apply -f /tmp/pvc.yaml
   ```
 
-  **Risk:** Deleting volumes is destructive — confirm each is unattached and not referenced by any Bound PV first. **Duration:** Minutes. **Verification:** the freed volume count drops below the quota and a re-test PVC provisions.
+  **Risk:** Nothing is lost while the claim is Pending; deleting a Bound claim whose volume has policy `Delete` destroys its data. Another type has other performance and cost. **Duration:** Until quota or capacity returns; moving back needs a data copy. **Verification:** the PVC binds.
 
 ### Cause F: PVC access mode is not supported by the provisioner
 
-**Statement:** The PVC requests an access mode (typically `ReadWriteMany`) that the CSI driver behind the StorageClass does not support, so the controller cannot select any topology that satisfies both the access mode and the requested storage class.
+**Statement:** The PVC requests an access mode (typically `ReadWriteMany`) that the CSI driver behind the StorageClass does not support, so the driver rejects every attempt to create the volume.
 
 **Chain:**
-- root: the PVC requests `ReadWriteMany` against a block-storage driver that implements only `ReadWriteOnce`/`ReadWriteOncePod`.
-- s1: admission may accept the PVC but `CreateVolume` returns `INVALID_ARGUMENT` with `multi-attach not supported`, or the provisioner refuses to attempt the call.
+- root: the PVC requests `ReadWriteMany` against a block-storage driver that offers it only for raw block volumes or not at all.
+- s1: the API server accepts the PVC, but `CreateVolume` is refused with an invalid-argument error about unsupported capabilities or access modes.
 - D: no compatible volume can be created and the PVC stays `Pending` (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 2] `accessModes` contains `ReadWriteMany` AND [Step 3] provisioner is a block-storage driver (`ebs.csi.aws.com`, `disk.csi.azure.com`, `pd.csi.storage.gke.io`, `driver.longhorn.io` without RWX add-on).
-- s1: [Step 1] event message contains `multi-attach`, `not supported`, or `INVALID_ARGUMENT`.
-- s1: [Step 5] controller logs contain `accessMode <mode> not supported by driver`.
+- root: [Step 2] `accessModes` contains `ReadWriteMany` AND [Step 3] provisioner is a block-storage driver (`ebs.csi.aws.com`, `disk.csi.azure.com`, `pd.csi.storage.gke.io`).
+- s1: [Step 1] event message contains `not supported` (for EBS: `Volume capabilities not supported`, code `InvalidArgument`).
 
 **Interventions:**
-- **remediation** (root): recreate the PVC against a shared-filesystem class that supports RWX (or switch the workload to `ReadWriteOnce` if shared access is not truly needed).
+- **remediation** (root): recreate the PVC against a shared-filesystem class that supports RWX, or with `ReadWriteOnce` if only one node ever mounts it.
 
   ```bash
-  # Pick a shared-filesystem class for RWX
-  kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.provisioner}{"\n"}{end}' \
-    | grep -E 'efs|file|nfs|cephfs'
-  # Recreate the PVC pointing at that class
+  # Find a shared-filesystem class
+  kubectl get storageclass
+  # Keep the original manifest
+  kubectl get pvc <pvc-name> -n <namespace> -o yaml > /tmp/pvc-orig.yaml
   cat > /tmp/pvc-rwx.yaml <<EOF
   apiVersion: v1
   kind: PersistentVolumeClaim
@@ -409,114 +378,102 @@ Expected output: empty (no pre-binding — the PVC is using dynamic provisioning
       requests:
         storage: <size>
   EOF
+  # ONLY while the claim is Pending (`kubectl get pvc` shows no VOLUME): deleting a Bound claim
+  # whose volume has reclaim policy Delete destroys the volume and its data
   kubectl delete pvc <pvc-name> -n <namespace>
   kubectl apply -f /tmp/pvc-rwx.yaml
-  # Alternative: change the workload to ReadWriteOnce when shared access is not actually required
   ```
 
-  **Verification:** `kubectl get pvc <pvc-name> -n <namespace>` reaches `Bound` against the new StorageClass; `kubectl describe pvc` shows `ProvisioningSucceeded`; consumer pods reach `Running` and shared writes from multiple pods succeed.
-- **mitigation** (root): back up the original PVC manifest before recreating it.
-
-  ```bash
-  kubectl get pvc <pvc-name> -n <namespace> -o yaml > /tmp/pvc-orig.yaml
-  ```
-
-  **Risk:** Recreating the PVC invalidates any pre-bound state and workload pod-volume bindings; perform during a maintenance window. **Duration:** Backup only — apply the durable fix immediately. **Verification:** `/tmp/pvc-orig.yaml` exists and round-trips with `kubectl apply --dry-run=client`.
+  **Risk:** Nothing is lost while the claim is Pending; undo by applying `/tmp/pvc-orig.yaml` again after deleting the new claim, before data is written to it. A network filesystem behaves differently from a block device (latency, locking): check that the application supports it. **Verification:** `kubectl get pvc <pvc-name> -n <namespace>` shows `Bound` with the new class, and pods on different nodes can write to the volume.
 
 ### Cause G: PVC requests a size, type, or zone the provisioner cannot satisfy
 
-**Statement:** The PVC requests a storage size below the provisioner's minimum, an invalid volume type for the cloud, or a topology that conflicts with the StorageClass's `allowedTopologies`, so the cloud API rejects `CreateVolume` with a validation error.
+**Statement:** The PVC asks for a size outside the volume type's limits, an invalid volume type, or a zone that the StorageClass's `allowedTopologies` excludes, so the volume is rejected with a validation or topology error.
 
 **Chain:**
-- root: the PVC requests a size below the provisioner minimum, an invalid volume type, or a zone excluded by the StorageClass `allowedTopologies`.
-- s1: the cloud API rejects `CreateVolume` with `InvalidParameterValue`/`InvalidVolumeSize` or an `INVALID_ARGUMENT` topology mismatch.
+- root: the requested size is outside the volume type's limits, the type is invalid, or `allowedTopologies` excludes the zone.
+- s1: `CreateVolume` is rejected with `InvalidParameterValue` or a topology mismatch.
 - D: no volume is created and the PVC stays `Pending` (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 2] `requestedStorage` is below the provisioner-class minimum (1 GiB EBS gp3, 10 GiB GCE pd-standard, etc.).
+- root: [Step 2] `requestedStorage` is below the minimum of the volume type (EBS: 4 GiB for io1/io2, 125 GiB for st1/sc1; GCE: 200 GiB for a regional pd-standard). The EBS driver rounds sizes up to a whole GiB, so a small gp2/gp3 request is not rejected.
 - root: [Step 7] StorageClass `allowedTopologies` excludes every zone where a candidate consumer node lives.
-- s1: [Step 1] event message contains `InvalidVolumeSize`, `requested size`, `InvalidParameterValue`, `topology`, or `accessibility requirements`.
+- s1: [Step 1] event message contains `InvalidParameterValue`, `topology`, or `accessibility requirements`.
 
 **Interventions:**
-- **remediation** (root): recreate the PVC with a valid size/type, widen the StorageClass topology, or constrain the consumer pod to an allowed zone.
+- **remediation** (root): recreate the PVC with a valid size or class, or make the StorageClass and the consumer pod agree on a zone.
 
   ```bash
-  # Edit /tmp/pvc-resize.yaml to set spec.resources.requests.storage to a valid value
-  # (e.g., 1Gi for EBS gp3, 10Gi for GCE pd-standard) and an accessMode the driver supports.
+  # Size or type
+  kubectl get pvc <pvc-name> -n <namespace> -o yaml > /tmp/pvc.yaml
+  # correct spec.resources.requests.storage or spec.storageClassName, then, ONLY while the claim is
+  # Pending (no VOLUME): deleting a Bound claim with reclaim policy Delete destroys its data
   kubectl delete pvc <pvc-name> -n <namespace>
-  kubectl apply -f /tmp/pvc-resize.yaml
-  # For topology mismatch, widen the StorageClass to cover the candidate zones
-  kubectl get storageclass <class> -o yaml > /tmp/sc.yaml
-  # edit /tmp/sc.yaml to remove allowedTopologies or add the missing zones, then:
-  kubectl apply -f /tmp/sc.yaml
-  # Or constrain the consumer pod to a zone the class already covers
-  kubectl patch deployment <deployment> -n <namespace> \
-    --type=json \
-    -p='[{"op":"add","path":"/spec/template/spec/affinity","value":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"topology.kubernetes.io/zone","operator":"In","values":["<allowed-zone>"]}]}]}}}}]'
+  kubectl apply -f /tmp/pvc.yaml
+
+  # Zone, option 1: add the missing zones to the class
+  kubectl get storageclass <class> -o yaml > /tmp/sc-before.yaml
+  kubectl edit storageclass <class>   # allowedTopologies
+  # Zone, option 2: keep the pod in a zone the class covers
+  kubectl patch deployment <deployment> -n <namespace> --type=strategic \
+    -p '{"spec":{"template":{"spec":{"nodeSelector":{"topology.kubernetes.io/zone":"<allowed-zone>"}}}}}'
   ```
 
-  **Verification:** `kubectl get pvc <pvc-name> -n <namespace>` reaches `Bound` with a non-empty `VOLUME`; `kubectl describe pvc` shows `ProvisioningSucceeded`; the consumer pod schedules to a permitted zone and the volume mounts.
-- **mitigation** (root): back up the PVC manifest before editing and recreating it.
-
-  ```bash
-  kubectl get pvc <pvc-name> -n <namespace> -o yaml > /tmp/pvc-resize.yaml
-  ```
-
-  **Risk:** Increasing the requested size is non-reversible without a volume migration; verify the workload tolerates the larger volume and cost. **Duration:** Backup only. **Verification:** `/tmp/pvc-resize.yaml` exists and round-trips with `kubectl apply --dry-run=client`.
+  **Risk:** A volume cannot be shrunk later, so do not oversize it. Option 1 affects every later claim of the class: its owner must confirm that the restriction was not deliberate; undo by restoring the saved zones. Option 2 rolls every pod of the Deployment and ties it to one zone; undo with `kubectl rollout undo deployment/<deployment> -n <namespace>`. **Verification:** `kubectl get pvc <pvc-name> -n <namespace>` reaches `Bound`; the consumer pod runs in a permitted zone and mounts the volume.
 
 ### Cause H: Pre-bound PV is missing or incompatible
 
-**Statement:** The PVC sets `spec.volumeName` referencing a specific PV, but that PV does not exist, is in `Released` state, or has incompatible attributes (StorageClass, size, access mode), so the PVC cannot bind to it.
+**Statement:** The PVC names a specific PV in `spec.volumeName`, but that PV does not exist, is still tied to another or a deleted claim (`Released`), or differs in class, size, or access mode, so the PVC cannot bind to it.
 
 **Chain:**
-- root: `spec.volumeName` references a PV that is missing, `Released` (stale `claimRef`), or has mismatched `storageClassName`/`accessModes`/`capacity`.
-- s1: with `volumeName` set the controller skips dynamic provisioning and tries to bind directly, but the existence/compatibility check fails.
-- D: no `ProvisioningFailed` event is emitted and the PVC simply stays `Pending` (points at Symptom Recognition).
+- root: `spec.volumeName` names a PV that is missing, `Released` (stale `claimRef`), or mismatched.
+- s1: with `volumeName` set the controller skips dynamic provisioning, and binding to the named PV fails.
+- D: the PVC stays `Pending` (points at Symptom Recognition).
 
 **Indicators:**
 - root: [Step 2] `volumeName` is set to a non-empty value.
-- s1: [Step 10] the named PV does not exist (NotFound) OR its `phase` is `Released` OR its `storageClassName`/`accessModes`/`capacity` differs from the PVC.
-- s1: [Step 1] PVC events show no `ProvisioningFailed` and no `Provisioning` activity — only the implicit Pending state.
+- s1: [Step 10] the named PV is NotFound, is `Released`, or differs from the PVC.
+- s1: [Step 1] the event is `VolumeMismatch` (`Cannot bind to requested volume`) or `FailedBinding` (`already bound to a different claim`); for a missing PV there is no event.
 
 **Interventions:**
-- **remediation** (root): clear a stale `claimRef`, create the missing PV, or recreate the PVC without `volumeName` to let dynamic provisioning handle it.
+- **mitigation** (s1): Case 1, `Released` PV: save it and take it to the data's owner and the cluster administrator. This runbook gives no command that edits a `claimRef`.
 
   ```bash
-  # Case 1: PV is Released and needs to be made Available
-  kubectl patch pv <pv-name> --type=json \
-    -p='[{"op":"remove","path":"/spec/claimRef"}]'
-  kubectl get pv <pv-name>  # should now show STATUS=Available
-  # Case 2: PV does not exist and is needed — create it
-  cat > /tmp/pv.yaml <<EOF
+  kubectl get pv <pv-name> -o yaml > /tmp/pv-before.yaml
+  ```
+
+  **Risk:** None: it only reads. Reserving the PV for this claim lets the pod read and overwrite the previous claimant's data; only a snapshot taken first undoes that. The data's owner decides. **Duration:** Until the PV is rebound. **Verification:** the PVC is `Bound` to `<pv-name>`.
+- **remediation** (root): Case 2, missing PV (AWS EBS): recreate it for the disk that was provisioned under its name.
+
+  ```bash
+  # Must list exactly one disk, State available; gives its ID, zone and size
+  aws ec2 describe-volumes --region <region> --filters "Name=tag:CSIVolumeName,Values=<pv-name>" \
+    --query 'Volumes[].[VolumeId,State,AvailabilityZone,Size]' --output text
+  # Must print nothing: no PV in this cluster names the disk
+  kubectl get pv -o yaml | grep <volume-id>
+  kubectl apply -f - <<EOF
   apiVersion: v1
   kind: PersistentVolume
   metadata:
     name: <pv-name>
   spec:
-    capacity:
-      storage: <size>
+    capacity: {storage: <size>Gi}
     accessModes: ["ReadWriteOnce"]
-    storageClassName: <matching-class>
-    csi:
-      driver: ebs.csi.aws.com
-      volumeHandle: <existing-cloud-volume-id>
+    storageClassName: "<class-of-the-pvc>"
+    persistentVolumeReclaimPolicy: Retain
+    claimRef: {namespace: <namespace>, name: <pvc-name>}
+    csi: {driver: ebs.csi.aws.com, fsType: <filesystem-on-the-disk>, volumeHandle: <volume-id>}
+    nodeAffinity:
+      required:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - {key: topology.kubernetes.io/zone, operator: In, values: [<zone-of-the-disk>]}
   EOF
-  kubectl apply -f /tmp/pv.yaml
-  # Case 3: PV exists but attributes mismatch — recreate the PVC without volumeName
-  # and let dynamic provisioning handle it
-  kubectl delete pvc <pvc-name> -n <namespace>
-  # remove spec.volumeName from PVC manifest, then:
-  kubectl apply -f <pvc-manifest>
   ```
 
-  **Verification:** `kubectl get pv <pv-name>` shows `STATUS=Bound` and `CLAIM=<namespace>/<pvc-name>`; `kubectl get pvc <pvc-name> -n <namespace>` shows `STATUS=Bound` with the matching `VOLUME`; the consumer pod mounts the volume.
-- **mitigation** (root): back up the PV before mutating its `claimRef`.
+  **Risk:** The claim gets the disk's data: its owner must agree. If a check answers otherwise or cannot be made, do not apply: the disk may be another workload's. Undo before use: delete the PV; `Retain` keeps the disk. **Verification:** the PVC is `Bound`.
 
-  ```bash
-  kubectl get pv <pv-name> -o yaml > /tmp/pv-backup.yaml
-  ```
-
-  **Risk:** Clearing a PV `claimRef` makes it immediately re-bindable; another `Pending` PVC matching its size/class may grab it first. Apply during a low-traffic window or pre-bind explicitly. **Duration:** Backup only. **Verification:** `/tmp/pv-backup.yaml` exists and `kubectl apply -f /tmp/pv-backup.yaml` restores the prior `claimRef`.
+Case 3, a PV that does not match: correct the claim to fit the PV. Recreating it without `volumeName` gives a new, empty volume: right only if the old data is not needed.
 
 ### Cause Z: Unidentified
 
@@ -542,18 +499,19 @@ Expected output: empty (no pre-binding — the PVC is using dynamic provisioning
   tar czf /tmp/pvc-diag.tar.gz -C /tmp pvc-diag
   ```
 
-  **Risk:** Capturing context is read-only and safe; enabling verbose CSI logging may surface secrets — redact before sharing externally. **Duration:** Minutes; hand the bundle to the platform team, CSI driver maintainers, or the cloud provider's support channel. **Verification:** the support case is acknowledged with a ticket ID; once a workaround is provided, re-test the original PVC and confirm transition to `Bound`.
+  **Risk:** Capturing context is read-only, but pod manifests and driver logs can hold secrets: redact before sharing externally. **Duration:** Minutes; hand the bundle to the platform team, CSI driver maintainers, or the cloud provider's support channel. **Verification:** the support case is acknowledged with a ticket ID; once a workaround is provided, re-test the original PVC and confirm transition to `Bound`.
 
 ## Prevention
 
 - Enforce a default StorageClass in every cluster: set `storageclass.kubernetes.io/is-default-class: "true"` on exactly one class, and add a CI check that fails any cluster manifest where the count of default classes is not 1.
 - Prefer `volumeBindingMode: WaitForFirstConsumer` for zone-aware provisioners (EBS, GCE PD, Azure Disk). This eliminates the entire class of "volume in zone A, pod scheduled to zone B" failures that haunt Immediate binding.
-- Monitor CSI controller health: alert on `kube_deployment_status_replicas_available{deployment=~"<csi>-controller"} == 0` for 5 minutes and on `csi_sidecar_operations_seconds_count{operation_name="CreateVolume",grpc_status_code!="0"}` increasing for 10 minutes. Both fire long before PVCs visibly stall in user workloads.
-- Track cloud-provider quota headroom: page when EBS volume count is above 80% of the regional quota, or when total provisioned capacity exceeds 80% of the account limit. Quota raises take hours; do not wait for the saturation event.
+- Monitor CSI controller health: alert on `kube_deployment_status_replicas_available{deployment=~"<csi>-controller"} == 0` for 5 minutes and on `csi_sidecar_operations_seconds_count{method_name=~".*CreateVolume",grpc_status_code!="OK"}` increasing for 10 minutes. The label `method_name` holds the gRPC method.
+- Track cloud-provider quota headroom: page when the storage provisioned for an EBS volume type exceeds 80% of that type's regional quota. Quota raises are reviewed and take time; do not wait for the saturation event.
 - Set per-namespace `ResourceQuota` for `persistentvolumeclaims` and `requests.storage` so a runaway controller in one namespace cannot exhaust cluster-wide capacity. Add `<class>.storageclass.storage.k8s.io/persistentvolumeclaims` to scope by class for shared multi-tenant clusters.
+- Keep disks that hold data worth keeping under reclaim policy `Retain`, and record the owner of every `Released` PV: it is the only record in the cluster of which disk held which claim's data.
 - Pin a known-good CSI driver version in cluster bootstrap (Helm chart with explicit `image.tag`) and gate upgrades behind a canary cluster. Driver upgrades can introduce schema-incompatible changes that strand existing PVCs.
-- Run `kubectl get pvc --all-namespaces --field-selector=status.phase=Pending` from a scheduled job and alert when any PVC stays Pending for more than 10 minutes (matches the typical exponential-backoff window for CSI retries).
-- Document the IAM/IRSA/Workload-Identity role required by the CSI driver in the cluster bootstrap Terraform/Pulumi module, and validate the binding on every cluster create. The AWS `AmazonEBSCSIDriverPolicyV2` policy scopes by tag and is the recommended baseline for new clusters.
+- Run `kubectl get pvc --all-namespaces -o jsonpath='{range .items[?(@.status.phase=="Pending")]}{.metadata.namespace}{"/"}{.metadata.name}{"\n"}{end}'` from a scheduled job and alert when any PVC stays Pending for more than 10 minutes (the external-provisioner retries at most every 5 minutes by default). Field selectors do not support a PVC's `status.phase`.
+- Document the IAM/IRSA/Workload-Identity role required by the CSI driver in the cluster bootstrap Terraform/Pulumi module, and validate the binding on every cluster create. On AWS, `AmazonEBSCSIDriverPolicyV2` limits the driver to volumes it tagged and is the policy to use with IRSA; for new EKS clusters with EKS Pod Identity the driver recommends `AmazonEBSCSIDriverEKSClusterScopedPolicy`, which also isolates clusters from each other.
 - Capture the bound PV name into Helm/Kustomize annotations on the consuming workload so post-mortem investigators can immediately correlate Pending PVCs with their consumer pods.
 - For shared-filesystem use cases, standardize on a single RWX driver (EFS, Filestore, Azure Files) and a single StorageClass per cluster to avoid the Cause F drift where developers pick a block class by mistake.
 
@@ -563,7 +521,11 @@ Expected output: empty (no pre-binding — the PVC is using dynamic provisioning
 - [Storage Classes - Kubernetes Documentation](https://kubernetes.io/docs/concepts/storage/storage-classes/) — Priority 1. StorageClass fields used in diagnosis: `provisioner`, `volumeBindingMode` (Immediate vs WaitForFirstConsumer behavior), `allowedTopologies`, `reclaimPolicy`, `allowVolumeExpansion`, `parameters`, the `storageclass.kubernetes.io/is-default-class` annotation, and the multiple-default tiebreaker rule.
 - [Dynamic Volume Provisioning - Kubernetes Documentation](https://kubernetes.io/docs/concepts/storage/dynamic-provisioning/) — Priority 1. End-to-end dynamic provisioning flow, controller responsibilities, and what triggers `ProvisioningFailed` versus `ProvisioningSucceeded` events.
 - [CSI Volumes - Kubernetes Documentation](https://kubernetes.io/docs/concepts/storage/volumes/#csi) — Priority 1. CSI driver registration via the `CSIDriver` resource, controller/node-plugin split, and accessibility requirement (topology) plumbing through `CreateVolume`.
-- [Debugging Application: Pods - Kubernetes Documentation](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/) — Priority 1. `FailedScheduling` scheduler event format, including `pod has unbound immediate PersistentVolumeClaims`.
-- [AWS EBS CSI Driver - GitHub repository](https://github.com/kubernetes-sigs/aws-ebs-csi-driver) — Priority 1. Required IAM permissions (`AmazonEBSCSIDriverPolicy` / `AmazonEBSCSIDriverPolicyV2`), IRSA wiring via `eks.amazonaws.com/role-arn` annotation on `ebs-csi-controller-sa`, and the controller's `UnauthorizedOperation` / `VolumeLimitExceeded` error surfaces.
-- [Amazon EKS Troubleshooting - AWS Documentation](https://docs.aws.amazon.com/eks/latest/userguide/troubleshooting.html) — Priority 1. EBS-CSI-driver-specific failure modes on EKS: missing IRSA permissions, AZ insufficient capacity, and the `IamNodeRoleNotFound` / `AccessDenied` failure surface that prevents CSI nodes from registering.
-- [CSI external-provisioner - GitHub repository](https://github.com/kubernetes-csi/external-provisioner) — Priority 1. The `ExternalProvisioning` and `ProvisioningFailed` event emission contract, retry/backoff logic (`csi-provisioner --retry-interval-start`, `--retry-interval-max`), and gRPC error mapping for `CreateVolume`.
+- [kube-scheduler volume binding plugin - Kubernetes source](https://github.com/kubernetes/kubernetes/blob/master/pkg/scheduler/framework/plugins/volumebinding/volume_binding.go) — Priority 1. The message `pod has unbound immediate PersistentVolumeClaims`.
+- [PersistentVolume controller - Kubernetes source](https://github.com/kubernetes/kubernetes/blob/master/pkg/controller/volume/persistentvolume/pv_controller.go) — Priority 1. Event reasons and messages (`ExternalProvisioning`, `WaitForPodScheduled`, `VolumeMismatch`, `FailedBinding`) and how a PV reserved through `claimRef` binds.
+- [Amazon EBS quotas - AWS Documentation](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-resource-quotas.html) — Priority 1. Quotas are storage and IOPS per volume type and region.
+- [Amazon EC2 API error codes - AWS Documentation](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/errors-overview.html) — Priority 1. `VolumeLimitExceeded`, `MaxIOPSLimitExceeded`, `InsufficientVolumeCapacity`, `RequestLimitExceeded`, `UnauthorizedOperation`.
+- [Cloud Quotas with gcloud - Google Cloud Documentation](https://cloud.google.com/docs/quotas/gcloud-cli-examples) — Priority 1. `gcloud quotas info list` and `gcloud quotas preferences create`.
+- [Quotas overview - Azure Documentation](https://learn.microsoft.com/en-us/azure/quotas/quotas-overview) — Priority 1. Adjustable quotas through My quotas; others through a support request.
+- [AWS EBS CSI Driver - GitHub repository](https://github.com/kubernetes-sigs/aws-ebs-csi-driver) — Priority 1. IAM policies and when to use each, IRSA wiring via the `eks.amazonaws.com/role-arn` annotation on `ebs-csi-controller-sa`, StorageClass parameters, the static-provisioning example, and the `CSIVolumeName` tag on every volume the driver creates.
+- [CSI external-provisioner - GitHub repository](https://github.com/kubernetes-csi/external-provisioner) — Priority 1. What the sidecar does on a claim, leader election, retry/backoff logic (`csi-provisioner --retry-interval-start`, `--retry-interval-max`).
