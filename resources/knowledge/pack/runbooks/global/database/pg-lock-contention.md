@@ -8,10 +8,12 @@ symptom_class:
   - timeout
 severity: high
 scope: global
-version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+version: "2.1.0"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags:
   - postgresql
   - locks
@@ -34,13 +36,13 @@ Process 54321 waits for ShareLock on transaction 12345; blocked by process 12345
 HINT:  See server log for query details.
 ```
 
-`pg_stat_activity` shows multiple `client backend` rows with `wait_event_type = 'Lock'` and rising `query_start` age. `pg_locks` contains rows with `granted = false`. `pg_stat_database.deadlocks` is non-zero and increasing for the affected database. When DDL is the trigger, a single session holding `AccessExclusiveLock` blocks every read and write against the target relation, queueing application traffic behind it.
+`pg_stat_activity` shows multiple `client backend` rows with `wait_event_type = 'Lock'` and rising `query_start` age. `pg_locks` contains rows with `granted = false`. `pg_stat_database.deadlocks` is non-zero and increasing for the affected database. When DDL is the trigger, a single session holding or waiting for `AccessExclusiveLock` blocks every read and write against the target relation, queueing application traffic behind it; a plain `CREATE INDEX` or `REINDEX` blocks writes to the table but not plain reads.
 
 ## Applicability
 
-- PostgreSQL 10 or later (all currently supported majors). `transaction_timeout` requires PostgreSQL 17+; `idle_session_timeout` requires PostgreSQL 14+.
+- PostgreSQL 10 or later (all currently supported majors). `transaction_timeout` requires PostgreSQL 17+; `idle_session_timeout` requires PostgreSQL 14+; `REINDEX ... CONCURRENTLY` requires PostgreSQL 12+; `pg_stat_statements.mean_exec_time` is `mean_time` on PostgreSQL 12 and earlier.
 - Read access to `pg_locks`, `pg_stat_activity`, `pg_stat_database` (`pg_monitor` role, `pg_read_all_stats` role, or superuser).
-- `pg_terminate_backend` / `pg_cancel_backend` privilege (superuser or `pg_signal_backend` role).
+- `pg_terminate_backend` / `pg_cancel_backend` privilege (superuser or `pg_signal_backend` role; only a superuser can signal a superuser's session).
 - Shell access to the database host for server log inspection, or managed-service log export (RDS CloudWatch Logs, Cloud SQL Logs Explorer, Azure Log Analytics).
 - Tools: `psql`, access to `postgresql.conf` or the managed-service parameter group for durable fixes.
 
@@ -73,7 +75,7 @@ SELECT blocked.pid                                  AS blocked_pid,
 FROM pg_stat_activity blocked
 JOIN pg_stat_activity blocking
   ON blocking.pid = ANY (pg_blocking_pids(blocked.pid))
-WHERE cardinality(pg_blocking_pids(blocked.pid)) > 0
+WHERE blocked.wait_event_type = 'Lock'
 ORDER BY blocked_duration DESC;
 ```
 
@@ -86,12 +88,12 @@ SELECT mode,
        granted,
        count(*) AS lock_count
 FROM pg_locks
-WHERE locktype IN ('relation', 'tuple', 'transactionid')
+WHERE locktype = 'relation'
 GROUP BY mode, granted
 ORDER BY granted, lock_count DESC;
 ```
 
-Expected output: predominantly `granted = true` with `AccessShareLock`/`RowExclusiveLock`/`RowShareLock` from normal traffic. Presence of `AccessExclusiveLock` (especially `granted = true` alongside a queue of `granted = false` entries) indicates a DDL or maintenance operation is blocking everything else.
+Expected output: predominantly `granted = true` with `AccessShareLock`/`RowExclusiveLock`/`RowShareLock` from normal traffic. Presence of `AccessExclusiveLock` (especially `granted = true` alongside a queue of `granted = false` entries) indicates that a DDL or maintenance operation, or an explicit `LOCK TABLE`, is blocking everything else. `ShareLock` on a relation points to a plain `CREATE INDEX` or `REINDEX`, which blocks writes only. Row locks do not show here: a session waiting for a row appears in Step 2.
 
 ### Step 4: Find tables that are contention hotspots
 
@@ -128,8 +130,8 @@ Expected output: `deadlocks = 0` under healthy operation. A non-zero, increasing
 
 ```bash
 # Self-managed PostgreSQL
-sudo grep -E "deadlock detected|process .* still waiting for" \
-  /var/log/postgresql/postgresql-*.log | tail -40
+sudo grep -A 8 -E "deadlock detected|process .* still waiting for" \
+  /var/log/postgresql/postgresql-*.log | tail -80
 
 # AWS RDS (via CLI)
 aws rds describe-db-log-files --db-instance-identifier <id>
@@ -137,7 +139,7 @@ aws rds download-db-log-file-portion \
   --db-instance-identifier <id> --log-file-name error/postgresql.log.<date>
 ```
 
-Expected output: one or more `ERROR: deadlock detected` blocks, each followed by `DETAIL:` lines naming the two processes, the conflicting lock modes, and the queries each was running. These query texts pinpoint the application code paths that acquire locks in inconsistent order.
+Expected output (`still waiting for` lines appear only with `log_lock_waits` on): one or more `ERROR: deadlock detected` blocks, each followed by `DETAIL:` lines naming the two processes, the conflicting lock modes, and the queries each was running. These query texts pinpoint the application code paths that acquire locks in inconsistent order.
 
 ### Step 7: Find long-running and idle-in-transaction sessions holding locks
 
@@ -157,7 +159,7 @@ WHERE xact_start IS NOT NULL
 ORDER BY xact_duration DESC;
 ```
 
-Expected output: zero rows under healthy operation. Rows with `state = 'idle in transaction'` and `state_age` greater than a minute are abandoned transactions still holding locks. Rows with `state = 'active'` and long `xact_duration` are long-running queries (likely missing index or sequential scan).
+Expected output: zero rows under healthy operation. Rows with `state = 'idle in transaction'` and `state_age` greater than a minute are probably abandoned transactions, still holding their locks. Rows with `state = 'active'` and long `xact_duration` are long-running statements or transactions; for one that blocks others, Step 9 tells a missing index from a bulk write.
 
 ### Step 8: Look for active DDL or maintenance operations
 
@@ -171,11 +173,25 @@ SELECT pid,
 FROM pg_stat_activity
 WHERE backend_type = 'client backend'
   AND state = 'active'
-  AND query ~* '\m(alter table|create index|drop|reindex|cluster|vacuum full|refresh materialized view|truncate)\M'
+  AND query ~* '\m(alter table|create (unique )?index|drop|reindex|cluster|vacuum full|refresh materialized view|truncate)\M'
 ORDER BY query_start;
 ```
 
-Expected output: zero rows during normal traffic. A row with `CREATE INDEX` (without `CONCURRENTLY`), `ALTER TABLE` rewrite, `REINDEX`, `CLUSTER`, `VACUUM FULL`, or `REFRESH MATERIALIZED VIEW` (without `CONCURRENTLY`) holds `AccessExclusiveLock` and blocks all DML on the target table.
+Expected output: zero rows during normal traffic. A row with an `ALTER TABLE` rewrite, `CLUSTER`, `VACUUM FULL`, or `REFRESH MATERIALIZED VIEW` (without `CONCURRENTLY`) holds `AccessExclusiveLock` and blocks all reads and writes on the target. A row with `CREATE INDEX` (without `CONCURRENTLY`) or `REINDEX` holds `ShareLock` on the table: writes block, reads do not (`REINDEX` also holds `AccessExclusiveLock` on the index itself, which blocks reads that use it).
+
+### Step 9: Read the plan of a blocking write
+
+Use this when Step 2 shows `blocking_state = 'active'` and the blocker is an `UPDATE`, `DELETE` or `SELECT ... FOR UPDATE`.
+
+```sql
+-- Full text of the blocker's statement (blocking_pid from Step 2):
+SELECT query FROM pg_stat_activity WHERE pid = <blocking_pid>;
+
+-- Plan only. Never add ANALYZE here: it would execute the write.
+EXPLAIN <the blocking statement>;
+```
+
+Expected output: read the estimated `rows` of the scan below the `Update`, `Delete` or `LockRows` node. A `Seq Scan` with a `Filter` that returns few rows means a missing index: the statement is slow to find the few rows it locks. A very large `rows` means a bulk write: the statement really targets, and locks, that many rows, and an index does not change that. `rows` is an estimate from table statistics. The query text is cut at `track_activity_query_size` (default 1024 bytes); replace `$1`-style parameters with literal values, or use `EXPLAIN (GENERIC_PLAN)` on PostgreSQL 16+.
 
 ## Causes
 
@@ -191,17 +207,14 @@ Expected output: zero rows during normal traffic. A row with `CREATE INDEX` (wit
 - root: [Step 7] one or more rows with `state = 'idle in transaction'` and `state_age` exceeding a few minutes.
 - s1: [Step 2] `blocking_state = 'idle in transaction'` for the dominant blocker.
 **Interventions:**
-- **mitigation** (s1): terminate stuck idle-in-transaction backends to release their locks immediately.
+- **mitigation** (s1): terminate the idle-in-transaction blocker that Step 2 names, one pid at a time.
 
   ```sql
-  SELECT pg_terminate_backend(pid)
-  FROM pg_stat_activity
-  WHERE state IN ('idle in transaction', 'idle in transaction (aborted)')
-    AND now() - state_change > interval '5 minutes'
-    AND pid <> pg_backend_pid();
+  -- <blocking_pid> from Step 2, where blocking_state = 'idle in transaction':
+  SELECT pg_terminate_backend(<blocking_pid>);
   ```
 
-  **Risk:** Low. Rolls back uncommitted work the application has already abandoned; the client gets a connection error on its next query and reconnects. **Duration:** Locks release within seconds; safe to run once, but do not loop as a steady-state job — fix the application instead. **Verification:** re-run Step 7; no idle-in-transaction rows older than a few minutes remain.
+  **Risk:** Medium. The session is closed and its open transaction rolled back: uncommitted work is lost and the client gets a connection error and must reconnect and retry. Read `blocking_user` and `blocking_query` first — a migration or an operator's session can be idle by design. **Duration:** Locks release within seconds. **Verification:** re-run Step 2; that pid no longer blocks.
 - **defensive_fix** (s1): bound idle transactions server-wide so abandoned ones self-terminate.
 
   ```sql
@@ -210,7 +223,7 @@ Expected output: zero rows during normal traffic. A row with `CREATE INDEX` (wit
   SELECT pg_reload_conf();
   ```
 
-  **Verification:** `SHOW idle_in_transaction_session_timeout` returns `5min`; ten minutes after reload Step 7 shows zero rows with `state_age` greater than the timeout; `pg_stat_database.deadlocks` stops growing.
+  **Risk:** Every session idle in a transaction for 5 minutes is terminated and its transaction rolled back, batch jobs and operators included. `ALTER SYSTEM` (superuser) writes `postgresql.auto.conf`, so the values survive a restart; undo with `ALTER SYSTEM RESET <name>` and a reload. **Verification:** `SHOW idle_in_transaction_session_timeout` returns `5min`; ten minutes after reload Step 7 shows no `idle in transaction` row with `state_age` above the timeout.
 - **remediation** (root): patch the offending service — wrap every `BEGIN` in a scope guard (Python `with`, Java try-with-resources, Go `defer tx.Rollback()`, Node `try/finally`) so every code path reaches `COMMIT`/`ROLLBACK`, and move external API calls and long computations outside the transaction boundary.
 
   ```text
@@ -221,92 +234,84 @@ Expected output: zero rows during normal traffic. A row with `CREATE INDEX` (wit
 
 ### Cause B: DDL holds AccessExclusiveLock while online traffic queues
 
-**Statement:** A migration or maintenance command (non-concurrent `CREATE INDEX`, table-rewriting `ALTER TABLE`, `REINDEX`, `CLUSTER`, `VACUUM FULL`, non-concurrent `REFRESH MATERIALIZED VIEW`) takes `AccessExclusiveLock` on a hot table and stalls every concurrent read and write.
+**Statement:** A migration or maintenance command (table-rewriting `ALTER TABLE`, `CLUSTER`, `VACUUM FULL`, non-concurrent `REFRESH MATERIALIZED VIEW`) takes `AccessExclusiveLock` on a hot table and stalls every read and write; a plain `CREATE INDEX` or `REINDEX` takes `ShareLock` on it and stalls writes.
 **Chain:**
-- root: A DDL/maintenance command requests `AccessExclusiveLock` — the strongest table-level lock — on a hot table.
-- s1: `AccessExclusiveLock` conflicts with every other mode, including the `AccessShareLock` a plain `SELECT` takes; the DDL may also wait on an existing transaction holding a weaker lock.
-- s2: PostgreSQL enqueues incoming sessions in arrival order, so even read-only queries pile up behind the waiting DDL (the lock-queue problem).
-- D: Concurrent reads and writes against the relation stall and surface as latency/timeouts (see Symptom Recognition).
+- root: A DDL/maintenance command requests `AccessExclusiveLock` (an index build: `ShareLock`) on a hot table.
+- s1: `AccessExclusiveLock` conflicts with every mode, even a plain `SELECT`'s `AccessShareLock`; `ShareLock` conflicts with writes. The DDL may itself wait on an older transaction holding a weaker lock.
+- s2: Sessions queue in arrival order, so traffic that conflicts with the DDL piles up behind it even while it waits.
+- D: Reads and/or writes on the relation stall and surface as latency/timeouts (see Symptom Recognition).
 **Indicators:**
-- root: [Step 8] one row in `active` state running `CREATE INDEX` (without `CONCURRENTLY`), `ALTER TABLE`, `REINDEX`, `CLUSTER`, `VACUUM FULL`, or `REFRESH MATERIALIZED VIEW`.
-- s2: [Step 3] `AccessExclusiveLock` present with `granted = true` and a non-trivial count of `granted = false` rows.
+- root: [Step 8] an `active` row running one of these commands without `CONCURRENTLY`.
+- s2: [Step 3] `AccessExclusiveLock` (index build: `ShareLock`), granted or waiting, with a non-trivial count of `granted = false` rows.
 **Interventions:**
-- **mitigation** (s1): cancel (then terminate, if needed) the DDL session to release the lock now.
+- **mitigation** (s1): cancel (then terminate, if needed) the DDL session.
 
   ```sql
-  -- Identify the DDL pid from Step 8, then cancel gracefully:
+  -- The one DDL pid from Step 8; ask its owner first:
   SELECT pg_cancel_backend(<ddl_pid>);
-  -- If cancel is ignored after 10 seconds:
+  -- Only if the cancel is ignored after 10 seconds:
   SELECT pg_terminate_backend(<ddl_pid>);
   ```
 
-  **Risk:** Medium. Rolls back partial work (partially-built index discarded, table-rewrite file dropped). **Duration:** Locks release within seconds of a successful cancel. **Verification:** re-run Step 8; no long-running DDL, queue drained.
+  **Risk:** Medium. The statement fails in its client and its transaction rolls back, so the migration must be run again (terminate also closes the session); a cancelled `CONCURRENTLY` build leaves an INVALID index to drop. **Duration:** Locks release within seconds. **Verification:** re-run Step 8; no long-running DDL, queue drained.
 - **remediation** (root): run schema changes in non-blocking forms and fail fast on lock acquisition.
 
   ```sql
-  -- Fail fast instead of camping at the head of the lock queue:
-  SET lock_timeout = '2s';
-
-  -- CONCURRENTLY for index DDL (no AccessExclusiveLock on the table):
+  -- Not in a transaction block. A failed build leaves an INVALID index: DROP INDEX CONCURRENTLY it.
   CREATE INDEX CONCURRENTLY idx_orders_customer ON orders (customer_id);
-  REINDEX INDEX CONCURRENTLY idx_orders_customer;
+  REINDEX INDEX CONCURRENTLY idx_orders_customer;   -- PostgreSQL 12+
 
-  -- ADD COLUMN with default is metadata-only on PG 11+ (no rewrite):
+  -- Set only after the concurrent builds (it would fail their waits). From here on,
+  -- fail fast instead of heading the lock queue; retry later:
+  SET lock_timeout = '2s';
+  -- No table rewrite on PG 11+ (before 11 this rewrites the table):
   ALTER TABLE orders ADD COLUMN created_at timestamptz DEFAULT now();
-
-  -- Constraints: NOT VALID then VALIDATE in a separate transaction:
+  -- NOT VALID, then VALIDATE in a separate transaction:
   ALTER TABLE orders ADD CONSTRAINT chk_amount CHECK (amount > 0) NOT VALID;
   ALTER TABLE orders VALIDATE CONSTRAINT chk_amount;   -- SHARE UPDATE EXCLUSIVE
   ```
 
-  Schedule any unavoidable `AccessExclusiveLock` DDL during a maintenance window. **Verification:** re-run Step 3 — `AccessExclusiveLock` count returns to baseline; re-run Step 8 — no long-running DDL; p95 latency returns to baseline within one traffic cycle.
+  Undo: drop the new index or constraint, or the column (its data is lost). Run any other `AccessExclusiveLock` DDL in a maintenance window. **Verification:** during the next migration Step 2 shows no queue behind it.
 
 ### Cause C: Long-running query holds locks past application timeouts
 
-**Statement:** A query in `active` state runs long enough (missing index, accidental cross join, unbounded analytic scan) that the locks it holds accumulate enough waiters to saturate the application's connection pool and surface as timeouts.
+**Statement:** An `UPDATE`, `DELETE` or `SELECT ... FOR UPDATE` runs long in `active` state because no index supports its predicate, and the locks it holds meanwhile accumulate enough waiters to saturate the application's connection pool and surface as timeouts.
 **Chain:**
-- root: An `UPDATE`/`DELETE`/`SELECT ... FOR UPDATE` runs long because no index supports its predicate, forcing a sequential scan.
-- s1: The query takes row-level locks (and `RowExclusiveLock`/`RowShareLock` at the relation level) on far more rows than necessary, holding them for the full scan duration.
-- s2: Other transactions hitting the same rows queue with `wait_event_type = 'Lock'`; the blocker is `active`, so `idle_in_transaction_session_timeout` does not help — only `statement_timeout` does.
+- root: No index supports the statement's predicate, so it reads the whole table to find the few rows it needs.
+- s1: The query holds its row-level locks (and `RowExclusiveLock`/`RowShareLock` on the relation) until its transaction ends, so a long scan keeps them that long.
+- s2: Transactions that write the same rows queue with `wait_event_type = 'Lock'`; the blocker is `active`, so `idle_in_transaction_session_timeout` does not help, `statement_timeout` does.
 - D: Waiters saturate the connection pool and surface as timeouts (see Symptom Recognition).
 **Indicators:**
-- root: [Step 7] one or more rows with `state = 'active'`, long `xact_duration`, and identifiable scan-heavy `last_query`.
-- s2: [Step 2] `blocking_state = 'active'` for the dominant blocker, with rising `blocked_duration`.
+- root: [Step 9] the blocker's plan shows a `Seq Scan` with a `Filter` that returns few estimated rows (a very large row count is a bulk write, not this cause).
+- s2: [Step 2] `blocking_state = 'active'` for the dominant blocker, with rising `blocked_duration`; [Step 7] shows its long `xact_duration`.
 **Interventions:**
-- **mitigation** (s2): inspect, then cancel the offending active query to drain the queue.
+- **mitigation** (s2): read, then cancel, the one blocking query to drain the queue.
 
   ```sql
-  -- Inspect first, then cancel by pid (graceful):
-  SELECT pid, now() - query_start AS dur, left(query, 200)
-  FROM pg_stat_activity
-  WHERE state = 'active'
-    AND query_start < now() - interval '60 seconds';
-
-  SELECT pg_cancel_backend(<pid>);
-  -- Escalate to pg_terminate_backend only if cancel does not respond within ~10s.
+  -- <blocking_pid> from Step 2:
+  SELECT usename, application_name, now() - xact_start AS xact_age, query
+  FROM pg_stat_activity WHERE pid = <blocking_pid>;
+  SELECT pg_cancel_backend(<blocking_pid>);
+  -- Only if the cancel is ignored after ~10s:
+  SELECT pg_terminate_backend(<blocking_pid>);
   ```
 
-  **Risk:** Medium. Returns an error to the originating request and may roll back partial work; killing the wrong query (e.g. a legitimate long batch import) can corrupt application state. **Duration:** Immediate; re-run Step 2 after 30 seconds to confirm the queue has drained. **Verification:** Step 2 shows no waiters behind the cancelled query.
-- **remediation** (root): bound query duration per role and add the missing supporting index.
+  **Risk:** Medium. The query fails with an error in its client and its transaction rolls back (terminate also closes the session); confirm first it is not a legitimate long batch. **Duration:** Immediate. **Verification:** after 30 seconds Step 2 shows no waiters behind it.
+- **remediation** (root): add the missing supporting index and bound query duration per role.
 
   ```sql
-  -- Bound query duration per role so a single bad query cannot pin the cluster.
-  ALTER ROLE app_user       SET statement_timeout = '30s';
-  ALTER ROLE reporting_user SET statement_timeout = '5min';
-
-  -- Identify the missing index using pg_stat_statements:
-  SELECT query, calls, mean_exec_time, rows
-  FROM pg_stat_statements
-  WHERE query ILIKE '%<offending_table>%'
-  ORDER BY mean_exec_time DESC
-  LIMIT 10;
-
-  -- Add the supporting index (CONCURRENTLY to avoid stacking Cause B on top).
+  -- Index the predicate seen in Step 9. Not in a transaction block; does not block writes.
+  -- A failed build leaves an INVALID index. Undo, or clean up: DROP INDEX CONCURRENTLY <name>;
   CREATE INDEX CONCURRENTLY idx_orders_status_created
     ON orders (status, created_at);
+
+  -- Aborts ANY longer statement of the role, migrations included, from its next session on.
+  -- Undo: ALTER ROLE <role> RESET statement_timeout;
+  ALTER ROLE app_user       SET statement_timeout = '30s';
+  ALTER ROLE reporting_user SET statement_timeout = '5min';
   ```
 
-  **Verification:** `pg_stat_statements.mean_exec_time` for the previously slow query drops to milliseconds; Step 7 shows no `active` queries with `xact_duration` greater than the configured `statement_timeout`; application p95 latency returns to baseline.
+  **Verification:** Step 9's plan uses the index; where the `pg_stat_statements` extension is loaded, `mean_exec_time` (`mean_time` on PostgreSQL 12 and earlier) of the statement falls; Step 2 shows no queue behind it.
 
 ### Cause D: Recurring deadlocks from inconsistent lock-acquisition order
 
@@ -314,24 +319,21 @@ Expected output: zero rows during normal traffic. A row with `CREATE INDEX` (wit
 **Chain:**
 - root: Multiple code paths touch the same objects but acquire their locks in different orders (T1 locks R1 in A then wants R2 in B; T2 locks R2 in B then wants R1 in A).
 - s1: Under concurrency each transaction waits on a lock the other holds, forming a cycle.
-- s2: The deadlock detector wakes after `deadlock_timeout` (default 1s), spots the cycle, and aborts the lowest-cost transaction with `ERROR: deadlock detected`; application retry hits the next concurrent collision and recurs.
+- s2: The deadlock detector wakes after `deadlock_timeout` (default 1s), spots the cycle, and aborts one of the transactions (which one is not predictable) with `ERROR: deadlock detected`; application retry hits the next concurrent collision and recurs.
 - D: Recurring aborts and retries surface as elevated error rates and latency (see Symptom Recognition).
 **Indicators:**
 - s2: [Symptom] server log contains `ERROR: deadlock detected` lines.
 - s2: [Step 5] `pg_stat_database.deadlocks` is non-zero and growing across successive checks.
 - root: [Step 6] log `DETAIL:` lines show the same pair of queries / tables involved.
 **Interventions:**
-- **mitigation** (s2): confirm the detector is active and tuned; rely on application retry-with-backoff to absorb individual aborts.
+- **mitigation** (s2): read the detector's timeout; rely on application retry-with-backoff to absorb individual aborts.
 
   ```sql
-  -- Confirm the deadlock detector is active and the timeout is sane (default 1s):
+  -- The deadlock check runs after a lock wait of deadlock_timeout (default 1s):
   SHOW deadlock_timeout;
-  -- Optionally raise it on heavily-loaded servers where deadlock checks
-  -- themselves add measurable overhead — never below 100ms:
-  SET deadlock_timeout = '1s';
   ```
 
-  **Risk:** Low. The detector self-resolves each deadlock by aborting one side; retry-with-backoff catches the abort cleanly, but each abort wastes the losing transaction's work. **Duration:** Per-session; apply the application-side fix in the same incident — raising `deadlock_timeout` only changes detection speed, not the deadlock itself. **Verification:** `SHOW deadlock_timeout` returns the intended value; aborts continue to self-resolve while the durable fix is deployed.
+  **Risk:** Low, read-only. The detector resolves each deadlock by aborting one side; retry-with-backoff catches the abort, but each abort wastes the losing transaction's work. **Duration:** Until the application-side fix is deployed — changing `deadlock_timeout` changes detection speed, not the deadlock, so this runbook does not change it. **Verification:** `SHOW deadlock_timeout` returns the configured value; aborts continue to self-resolve while the durable fix is deployed.
 - **remediation** (root): make every multi-object code path acquire locks in one canonical order; enforce it in code review.
 
   ```sql
@@ -347,34 +349,36 @@ Expected output: zero rows during normal traffic. A row with `CREATE INDEX` (wit
   COMMIT;
   ```
 
-  For queue-like workloads, replace explicit `LOCK TABLE` and `SELECT ... FOR UPDATE` with `FOR UPDATE SKIP LOCKED` so workers do not contend on the same head-of-queue row. **Verification:** server log stops emitting `deadlock detected` lines for the patched path; `pg_stat_database.deadlocks` plateaus within one traffic cycle; application error rate for the endpoint drops to zero.
+  For queue-like workloads, replace explicit `LOCK TABLE` and `SELECT ... FOR UPDATE` with `FOR UPDATE SKIP LOCKED` so workers do not contend on the same head-of-queue row. **Verification:** server log stops emitting `deadlock detected` lines for the patched path; `pg_stat_database.deadlocks` plateaus within one traffic cycle.
 
 ### Cause E: Explicit LOCK TABLE in application code serialises traffic
 
-**Statement:** Application code issues `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` (or `EXCLUSIVE`/`SHARE`) to coordinate work, but the lock blocks every concurrent reader or writer of the table for the duration of the holding transaction.
+**Statement:** Application code issues `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` (or `EXCLUSIVE`/`SHARE`) to coordinate work, but the lock blocks every concurrent writer of the table (and, with `ACCESS EXCLUSIVE`, every reader) until the holding transaction ends.
 **Chain:**
 - root: Application code uses `LOCK TABLE` (`ACCESS EXCLUSIVE`/`EXCLUSIVE`/`SHARE ROW EXCLUSIVE`) for application-level coordination (singleton job, leader election, cache rebuild) — the wrong tool for the job.
 - s1: The strong table lock conflicts with other table-level locks (`ACCESS EXCLUSIVE` even conflicts with the `AccessShareLock` of a plain `SELECT`; weaker explicit modes still conflict with `RowExclusiveLock`).
-- s2: While the lock is held, all DML/DDL against the table queues for the duration of the holding transaction.
+- s2: While the lock is held, conflicting statements on the table queue until the transaction ends.
 - D: Serialised traffic surfaces as latency and timeouts (see Symptom Recognition).
 **Indicators:**
-- s1: [Step 3] `AccessExclusiveLock` or `ExclusiveLock` present on `relation` lock types from an application backend.
+- s1: [Step 3] `AccessExclusiveLock`, `ExclusiveLock` or `ShareRowExclusiveLock` granted; [Step 2] the blocker is an application session.
 - root: [Step 8] no DDL statement is active, yet a long-running session holds the strong table lock.
 **Interventions:**
 - **mitigation** (s2): cancel the lock-holding session to release the table (the application must be safe to retry).
 
   ```sql
-  -- Identify the holder from Step 2 / Step 3, then:
+  -- Identify the holder from Step 2 (blocking_pid, blocking_state), then:
   SELECT pg_cancel_backend(<pid>);
+  -- Cancel only stops a running query. If blocking_state is 'idle in transaction':
+  SELECT pg_terminate_backend(<pid>);
   ```
 
-  **Risk:** Medium. Aborts whatever the application was coordinating; the application must be safe to retry. **Duration:** Immediate. **Verification:** re-run Step 3 — the strong `relation` lock from the application backend is gone; re-run Step 2 — no blocked sessions from the coordination path.
+  **Risk:** Medium. The holder's transaction is rolled back and its client gets an error (terminate also closes the session); the application must be safe to retry. **Duration:** Immediate. **Verification:** re-run Step 3 — the strong `relation` lock from the application backend is gone; re-run Step 2 — no blocked sessions from the coordination path.
 - **remediation** (root): replace `LOCK TABLE` with a targeted coordination primitive.
 
   ```sql
   -- (1) Application-level singleton: use a transaction-scoped advisory lock.
   BEGIN;
-  SELECT pg_advisory_xact_lock(hashtext('job:cache-rebuild'));
+  SELECT pg_advisory_xact_lock(4711);   -- 4711: a bigint key the application reserves for this job
   -- ... do coordinated work, no other session can take the same key ...
   COMMIT;   -- lock auto-released
 
@@ -392,95 +396,83 @@ Expected output: zero rows during normal traffic. A row with `CREATE INDEX` (wit
 
   Advisory locks live in the same `pg_locks` view (`locktype = 'advisory'`) but never conflict with DML on real tables. **Verification:** re-run Step 3 — no more `ExclusiveLock`/`AccessExclusiveLock` from application backends; application throughput for the affected endpoint rises as parallelism is restored.
 
-### Cause F: Sequential scan on large table widens lock footprint
+### Cause F: Bulk write locks a wide set of rows until it commits
 
-**Statement:** A query lacking an index forces PostgreSQL into a sequential scan, which acquires row-level locks (under `FOR UPDATE` or implicit `UPDATE`) on every row visited rather than just the matching rows, multiplying the lock footprint and contention surface.
+**Statement:** One transaction updates, deletes or locks a very large number of rows at once; every row it touches stays locked until it ends, so each concurrent write to any of those rows waits for the whole bulk operation.
 **Chain:**
-- root: An `UPDATE`/`DELETE` with a `WHERE` predicate that has no supporting index is planned as a sequential scan.
-- s1: Each visited row receives a tuple-level lock during the scan; on a large table the scan touches and locks millions of rows, holding them until commit.
-- s2: Concurrent transactions trying to update any of those rows wait on `wait_event = tuple` against the same relation.
-- D: The widened lock footprint accumulates waiters and surfaces as latency/timeouts (see Symptom Recognition).
+- root: A backfill, purge or batch job changes many rows in one transaction instead of in small batches.
+- s1: Each row changed is row-locked and stays locked until the transaction ends, so the locked set keeps growing during the run.
+- s2: Transactions that update, delete or lock one of those rows wait for the bulk transaction to end, usually with `wait_event = 'transactionid'`; plain `SELECT`s are not blocked.
+- D: The waiting writes surface as latency/timeouts (see Symptom Recognition).
 **Indicators:**
-- s1: [Step 4] one relation shows a disproportionately large count of `RowExclusiveLock` rows compared to its expected write rate.
-- s2: [Step 2] multiple blocked sessions are waiting on tuple-level locks against the same relation.
+- root: [Step 9] the blocker's plan shows a very large estimated `rows` below its `Update`/`Delete`/`LockRows` node (few rows from a `Seq Scan` with a `Filter` is a missing index, not this cause).
+- s2: [Step 2] one `active` `blocking_pid` running that statement blocks several sessions that write the same table.
 **Interventions:**
-- **mitigation** (s1): confirm the scan with EXPLAIN, then narrow the query (tighter `WHERE`/`LIMIT`) or cancel the scan.
+- **mitigation** (s1): ask the job's owner whether it can finish soon; if not, cancel it.
 
   ```sql
-  -- Confirm the scan via EXPLAIN (do NOT use EXPLAIN ANALYZE on a live UPDATE):
-  EXPLAIN UPDATE orders SET status = 'shipped' WHERE order_date < now() - interval '30 days';
-  -- Look for "Seq Scan on orders" with a high estimated row count.
+  -- <blocking_pid> from Step 2; check whose job it is and how long it has run:
+  SELECT usename, application_name, now() - xact_start AS xact_age, query
+  FROM pg_stat_activity WHERE pid = <blocking_pid>;
+  SELECT pg_cancel_backend(<blocking_pid>);
   ```
 
-  **Risk:** Low. Adding a `LIMIT` and tighter `WHERE` reduces the lock footprint immediately if the application can be patched; otherwise cancelling via `pg_cancel_backend` is the only short-term lever. **Duration:** EXPLAIN is read-only — safe on production. **Verification:** the new plan no longer shows `Seq Scan` for the patched query; Step 4 hotspot count drops.
-- **remediation** (root): add the supporting index so the query plans an index scan, locking only matching rows.
+  **Risk:** Medium. The statement fails with an error in the job's client and the whole transaction rolls back: everything it changed so far is lost and the job starts again from zero. **Duration:** Immediate, until the job is run again. **Verification:** re-run Step 2; nothing waits behind that pid.
+- **remediation** (root): run the change in small batches, each its own transaction.
 
   ```sql
-  -- Identify sequential-scan-heavy tables:
-  SELECT schemaname, relname,
-         seq_scan, idx_scan,
-         seq_tup_read, idx_tup_fetch
-  FROM pg_stat_user_tables
-  WHERE seq_scan > idx_scan
-    AND seq_tup_read > 100000
-  ORDER BY seq_tup_read DESC
-  LIMIT 20;
-
-  -- Add the supporting index without blocking:
-  CREATE INDEX CONCURRENTLY idx_orders_status_order_date
-    ON orders (status, order_date);
-
-  -- Verify the new plan uses Index Scan / Index Only Scan, not Seq Scan:
-  EXPLAIN UPDATE orders SET status = 'shipped' WHERE order_date < now() - interval '30 days';
+  -- Run outside BEGIN and repeat until it reports UPDATE 0. The WHERE must exclude rows already
+  -- changed (here: status), or the loop never ends. id is the primary key.
+  WITH batch AS (
+    SELECT id FROM orders
+    WHERE status = 'pending' AND order_date < DATE '2026-12-01'
+    ORDER BY id
+    LIMIT 5000
+    FOR UPDATE
+  )
+  UPDATE orders SET status = 'shipped'
+  FROM batch WHERE orders.id = batch.id;
   ```
 
-  **Verification:** `pg_stat_user_tables.seq_scan` for the table plateaus while `idx_scan` rises; re-run Step 4 — the relation no longer dominates the lock count; concurrent `UPDATE` throughput rises.
+  **Risk:** Each batch is final once committed: stopping midway leaves the change half applied, and there is no rollback. Confirm the application tolerates that, and save the ids and old values first if it may have to be reverted. **Verification:** during the run Step 2 shows at most short waits; Step 9 on the batch shows no more than 5000 rows.
 
-### Cause G: Foreign-key check serialises updates to the parent row
+### Cause G: Foreign-key checks wait on a locked parent row
 
-**Statement:** An `UPDATE`/`INSERT` on a child table triggers a foreign-key check that acquires `FOR KEY SHARE` on the referenced parent row; many concurrent child writes against the same parent row queue on that shared lock.
+**Statement:** An `UPDATE`/`INSERT` on a child table triggers a foreign-key check that acquires `FOR KEY SHARE` on the referenced parent row; while another transaction holds that row `FOR UPDATE`, every child write that references it waits.
 **Chain:**
-- root: A long parent-side transaction holds `FOR UPDATE`/`FOR NO KEY UPDATE` on a hot parent row.
+- root: A long parent-side transaction holds a `FOR UPDATE` row lock on a hot parent row (`SELECT ... FOR UPDATE`, a `DELETE`, or an `UPDATE` of a key column).
 - s1: Each child INSERT/FK-column UPDATE acquires `FOR KEY SHARE` on the referenced parent row to prevent the key changing mid-transaction.
-- s2: `FOR KEY SHARE` conflicts with the parent-side `FOR UPDATE`/`FOR NO KEY UPDATE`, so every concurrent child write blocks until the parent transaction commits — symptoms look like unrelated child rows being randomly slow.
+- s2: `FOR KEY SHARE` conflicts only with `FOR UPDATE`, not with the `FOR NO KEY UPDATE` of an ordinary `UPDATE`, so every concurrent child write blocks until the parent transaction ends.
 - D: The serialised child writes surface as latency/timeouts (see Symptom Recognition).
 **Indicators:**
 - s2: [Step 2] blocked sessions are running INSERT/UPDATE on a child table; the blocker holds a lock on the parent.
-- s1: [Step 3] `RowShareLock` or `ShareLock` counts are elevated against the parent relation.
+- s1: [Step 4] the `RowShareLock` count is elevated on the parent relation.
 **Interventions:**
 - **mitigation** (root): find and cancel the long parent-side `FOR UPDATE` transaction; do not drop the FK as a panic measure.
 
   ```sql
-  -- Find the parent-side blocker (long FOR UPDATE / FOR NO KEY UPDATE transaction):
-  SELECT pid, now() - xact_start AS dur, left(query, 200)
-  FROM pg_stat_activity
-  WHERE state IN ('active', 'idle in transaction')
-    AND query ILIKE '%for update%'
-    AND now() - xact_start > interval '30 seconds';
-
-  -- Cancel the offender once identified:
+  -- The parent-side blocker is blocking_pid in Step 2. Cancel its running query:
   SELECT pg_cancel_backend(<pid>);
+  -- Cancel only stops a running query. If blocking_state is 'idle in transaction':
+  SELECT pg_terminate_backend(<pid>);
   ```
 
-  **Risk:** Low. Shortening the parent-side transaction is the only safe quick fix; dropping the FK changes data-integrity guarantees. **Duration:** Immediate. **Verification:** re-run Step 2 — child INSERT/UPDATE no longer blocks on the parent lock.
-- **remediation** (root): commit the parent-side transaction before child writes, split long parent transactions, or make the FK deferred where real-time integrity is not required.
+  **Risk:** Medium. The parent-side transaction is rolled back and its client gets an error (terminate also closes the session). Do not drop the FK instead: that removes the integrity guarantee. **Duration:** Immediate. **Verification:** re-run Step 2 — child INSERT/UPDATE no longer blocks on the parent lock.
+- **remediation** (root): keep the parent-side transaction short; where it does not change the key or delete the row, lock it with `SELECT ... FOR NO KEY UPDATE`, which does not block `FOR KEY SHARE`. Otherwise make the FK deferred where integrity at commit is enough.
 
   ```sql
   -- Make the FK deferred so the check runs at COMMIT rather than at statement time.
-  -- Child writes no longer block on the parent's FOR KEY SHARE during long transactions.
+  -- The wait for a locked parent row moves to COMMIT; it is not removed.
+  SET lock_timeout = '2s';
   ALTER TABLE order_items
-    DROP CONSTRAINT order_items_order_id_fkey;
-  ALTER TABLE order_items
-    ADD CONSTRAINT order_items_order_id_fkey
-      FOREIGN KEY (order_id) REFERENCES orders(id)
-      DEFERRABLE INITIALLY DEFERRED;
+    ALTER CONSTRAINT order_items_order_id_fkey DEFERRABLE INITIALLY DEFERRED;
   ```
 
-  Deferred FKs still enforce integrity at commit time but report violations at `COMMIT` — application error handling must catch FK violations there, not just on the offending statement. `DROP CONSTRAINT` takes a brief `AccessExclusiveLock` on the child table. **Verification:** re-run Step 2 during the same workload — child INSERT/UPDATE no longer blocks on parent locks; application throughput on the child table rises in proportion to the removed serialisation.
+  Deferred FKs still enforce integrity at commit time but report violations at `COMMIT` — application error handling must catch FK violations there, not just on the offending statement. `ALTER CONSTRAINT` changes the constraint in place (no drop, no re-validation) but takes a table lock on the child (assume `ACCESS EXCLUSIVE`), hence the `lock_timeout`. Undo: `ALTER CONSTRAINT ... NOT DEFERRABLE`. **Verification:** re-run Step 2 during the same workload — child INSERT/UPDATE statements no longer wait mid-transaction on parent locks.
 
 ### Cause Z: Unidentified
 
-**Statement:** Diagnostic steps do not produce a clear signal — no obvious blocker in `pg_stat_activity`, no DDL in flight, no recurring deadlocks, no sequential-scan hotspots — yet the application reports query timeouts and lock-related latency.
+**Statement:** Diagnostic steps do not produce a clear signal — no obvious blocker in `pg_stat_activity`, no DDL in flight, no recurring deadlocks, no slow or bulk write in the way — yet the application reports query timeouts and lock-related latency.
 **Indicators:**
 - [Default]
 **Interventions:**
@@ -505,27 +497,31 @@ Expected output: zero rows during normal traffic. A row with `CREATE INDEX` (wit
   WHERE backend_type = 'autovacuum worker';
   ```
 
-  Escalate to the database SRE/DBA on call with the snapshots above, the time window of the application incident, and the dominant `wait_event_type` / `wait_event` pair observed; add a follow-up runbook for the new failure mode once root cause is identified. **Risk:** Diagnostic only — read-only, no system-state change. **Duration:** Read-only; safe to leave running. **Verification:** escalation acknowledged with snapshots attached; an incident review captures the new pattern.
+  Escalate to the database SRE/DBA on call with the snapshots above, the time window of the application incident, and the dominant `wait_event_type` / `wait_event` pair observed; add a follow-up runbook for the new failure mode once root cause is identified. **Risk:** Diagnostic only — no system-state change; the files hold query text, which can contain personal data. **Duration:** Read-only; safe to leave running. **Verification:** escalation acknowledged with snapshots attached; an incident review captures the new pattern.
 
 ## Prevention
 
-1. **Set `idle_in_transaction_session_timeout` server-wide.** Configure to `5min` via `ALTER SYSTEM`. Automatically terminates abandoned transactions before they can pile up lock waiters.
-2. **Set `lock_timeout` on DDL sessions and migration tooling.** A 2–5 second `SET lock_timeout` in every migration script means a stuck migration fails fast instead of head-of-queueing every reader on the table.
-3. **Set `statement_timeout` per role.** `ALTER ROLE app_user SET statement_timeout = '30s'`; `ALTER ROLE reporting_user SET statement_timeout = '5min'`. Caps the blast radius of a single runaway query.
+1. **Set `idle_in_transaction_session_timeout` server-wide.** Configure to `5min` via `ALTER SYSTEM`. Automatically terminates abandoned transactions before they can pile up lock waiters; it ends any session idle in a transaction that long, operators and batch jobs included.
+2. **Set `lock_timeout` on DDL sessions and migration tooling.** A 2–5 second `SET lock_timeout` in every migration script means a stuck migration fails fast instead of head-of-queueing every reader on the table. Do not apply it to `CREATE INDEX CONCURRENTLY` or `REINDEX ... CONCURRENTLY`, whose waits for older transactions would then fail the build and leave an INVALID index.
+3. **Set `statement_timeout` per role.** `ALTER ROLE app_user SET statement_timeout = '30s'`; `ALTER ROLE reporting_user SET statement_timeout = '5min'`. Caps the blast radius of a single runaway query; applies from the role's next session and aborts any longer statement.
 4. **Enable `log_lock_waits = on`.** Logs one line per lock wait exceeding `deadlock_timeout` (default 1 s). Cheap, low-volume, and indispensable for post-incident analysis.
 5. **Enforce consistent lock-acquisition order in code review.** Document the canonical order (e.g., "always lock accounts in ascending `id` order before transfer"); require all multi-row update paths to use `ORDER BY ... FOR UPDATE`.
-6. **Use `CREATE INDEX CONCURRENTLY` and `REINDEX CONCURRENTLY` for online schema changes.** Take the runtime penalty (2–3× slower) to keep readers and writers unblocked.
+6. **Use `CREATE INDEX CONCURRENTLY` and `REINDEX CONCURRENTLY` for online schema changes (`REINDEX CONCURRENTLY` needs PostgreSQL 12+).** They take significantly longer than the plain forms but keep readers and writers unblocked.
 7. **Prefer `ADD CONSTRAINT ... NOT VALID` followed by `VALIDATE CONSTRAINT`.** Splits a single `AccessExclusiveLock` operation into a quick metadata-only catalog change plus a longer `SHARE UPDATE EXCLUSIVE` scan that does not block DML.
 8. **Replace `LOCK TABLE` with advisory locks or `FOR UPDATE SKIP LOCKED`.** Application-level coordination should never reach for table-wide locks.
 9. **Alert on lock waits.** Fire when `count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND now() - query_start > interval '10 seconds'` is non-zero for more than two consecutive minutes.
 10. **Monitor `pg_stat_database.deadlocks`.** Any non-zero increment is worth a post-hoc review; sustained growth is an open bug in application lock ordering.
+11. **Run bulk `UPDATE`/`DELETE` in small batches.** Commit each batch (a few thousand rows) so that row locks are released between them.
 
 ## Sources
 
 - [PostgreSQL Documentation: Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html) — Priority 1. Authoritative for the table-level lock conflict matrix (`AccessShareLock` through `AccessExclusiveLock`), row-level lock modes, advisory locks, and the consistent-ordering recommendation for deadlock prevention.
 - [PostgreSQL Documentation: pg_locks View](https://www.postgresql.org/docs/current/view-pg-locks.html) — Priority 1. Authoritative for `pg_locks` columns (`locktype`, `mode`, `granted`, `pid`, `waitstart`) and the recommended use of `pg_blocking_pids()` over manual `pg_locks` self-joins.
 - [PostgreSQL Documentation: The Cumulative Statistics System](https://www.postgresql.org/docs/current/monitoring-stats.html) — Priority 1. Authoritative for `pg_stat_activity` columns (`state`, `wait_event_type`, `wait_event`, `xact_start`, `state_change`, `backend_type`) and `pg_stat_database.deadlocks`.
-- [PostgreSQL Documentation: Lock Management Configuration](https://www.postgresql.org/docs/current/runtime-config-locks.html) — Priority 1. Authoritative for `deadlock_timeout` (default 1 s), `max_locks_per_transaction` (default 64), and `log_lock_waits` interaction with `deadlock_timeout`.
+- [PostgreSQL Documentation: Lock Management Configuration](https://www.postgresql.org/docs/current/runtime-config-locks.html) — Priority 1. Authoritative for `deadlock_timeout` (default 1 s), `max_locks_per_transaction` (default 64 through PostgreSQL 18, 128 on the current page), and `log_lock_waits` interaction with `deadlock_timeout`.
 - [PostgreSQL Documentation: Client Connection Defaults](https://www.postgresql.org/docs/current/runtime-config-client.html) — Priority 1. Authoritative for `lock_timeout`, `statement_timeout`, `idle_in_transaction_session_timeout`, `idle_session_timeout` (PG 14+), and `transaction_timeout` (PG 17+) semantics, defaults, and interaction rules.
 - [PostgreSQL Documentation: ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html) — Priority 1. Authoritative for which `ALTER TABLE` clauses take `AccessExclusiveLock` vs `SHARE UPDATE EXCLUSIVE` vs `SHARE ROW EXCLUSIVE`, the `ADD COLUMN ... DEFAULT` metadata-only fast path, and `ADD CONSTRAINT ... NOT VALID` / `VALIDATE CONSTRAINT` split.
-- [PostgreSQL Wiki: Lock Monitoring](https://wiki.postgresql.org/wiki/Lock_Monitoring) — Priority 2. Community-maintained collection of lock-monitoring queries, including the `pg_blocking_pids()` join used in Step 2 and notes on log-based detection via `log_lock_waits`.
+- [PostgreSQL Documentation: CREATE INDEX](https://www.postgresql.org/docs/current/sql-createindex.html) — Priority 1. Authoritative for `CONCURRENTLY`, its waits, and the INVALID index a failed build leaves.
+- [PostgreSQL Documentation: UPDATE](https://www.postgresql.org/docs/current/sql-update.html) — Priority 1. Authoritative for the lock contention caused by updates of many rows and for the batch pattern (CTE with `LIMIT` and `FOR UPDATE`).
+- [PostgreSQL Documentation: EXPLAIN](https://www.postgresql.org/docs/current/sql-explain.html) — Priority 1. Authoritative for plan output without executing the statement, and for `GENERIC_PLAN` (PG 16+).
+- [PostgreSQL Wiki: Lock Monitoring](https://wiki.postgresql.org/wiki/Lock_Monitoring) — Priority 2 (community wiki, not vendor documentation; no claim in this runbook rests on it). Community-maintained collection of lock-monitoring queries, including the `pg_blocking_pids()` join used in Step 2 and notes on log-based detection via `log_lock_waits`.

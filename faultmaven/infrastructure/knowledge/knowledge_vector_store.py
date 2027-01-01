@@ -27,8 +27,8 @@ Hybrid search: Two-stage retrieval + reranking pipeline:
     - Term overlap, IDF-weighted (how much of the query's DISCRIMINATING
       vocabulary appears in the chunk — see :class:`CorpusTermStats`)
     - Metadata match (domain/service alignment with query context)
-    - Status signal (lifecycle: verified > in-review > draft > stale > deprecated)
-    - Staleness penalty (older content scores lower)
+    - Status and age, as a bounded tie-break only: they say how far to trust a
+      runbook, never whether it answers the question (``RERANK_MARGIN_*``)
     - Scope preference (personal > team > global tiebreaking)
 
 Two scores, deliberately different, both returned (#1272):
@@ -116,39 +116,47 @@ IDENTIFIER_PATTERNS = [
 # Scope tier ordering for tiebreaking (lower = higher priority)
 SCOPE_PRIORITY = {"personal": 0, "team": 1, "global": 2}
 
-# Reranker weights — how much each signal contributes to final score
+# Reranker weights — how much each RELEVANCE signal contributes to the score.
+# They need not sum to 1: ``rerank_score`` is compared only within one
+# candidate set.
 # Default reranker weights (natural language queries)
 RERANK_WEIGHT_VECTOR = 0.40
 RERANK_WEIGHT_TERM_OVERLAP = 0.25
 RERANK_WEIGHT_METADATA = 0.20
-RERANK_WEIGHT_FRESHNESS = 0.15
 
 # Shifted weights for identifier-heavy queries (error codes, service names)
 RERANK_WEIGHT_VECTOR_ID = 0.25
 RERANK_WEIGHT_TERM_OVERLAP_ID = 0.40
 RERANK_WEIGHT_METADATA_ID = 0.20
-RERANK_WEIGHT_FRESHNESS_ID = 0.15
+
+# The most that a runbook's status, and its age, can add to ``rerank_score``.
+# Neither says whether the runbook answers the question, so together they
+# settle only near-ties: no status and no date puts a chunk above one that is
+# more relevant by 0.015 or more. As full signals (weights .20 and .15) they
+# did: with ten of the 91 shipped runbooks verified, a right runbook came first
+# for 67 of the 91 runbook titles instead of 80. Sized on the shipped pack: the
+# right runbook beats the best wrong one by 0.021 at the 10th percentile, and
+# two texts of one runbook differ by 0.002 at the median. What the model should
+# make of a status or an age is on the section's label
+# (``kb_sections.section_label``).
+RERANK_MARGIN_TRUST = 0.010
+RERANK_MARGIN_FRESHNESS = 0.005
 
 # Staleness decay: score = 1 / (1 + days/HALF_LIFE)
 STALENESS_HALF_LIFE_DAYS = 365
 
-#: Lifecycle trust per frontmatter ``status``, one entry per ``RunbookStatus``
-#: member (a test pins the coverage, so a new lifecycle state cannot score as
-#: an unknown string by omission). Keyed by the enum; a chunk's plain-string
-#: status finds its entry because a ``str`` enum hashes and compares as its
-#: value.
-_STATUS_WEIGHTS: Dict[RunbookStatus, float] = {
-    RunbookStatus.DRAFT: -0.1,
-    RunbookStatus.IN_REVIEW: 0.1,
-    RunbookStatus.VERIFIED: 0.4,
-    RunbookStatus.STALE: -0.2,
-    RunbookStatus.DEPRECATED: -0.3,
+#: Lifecycle trust per frontmatter ``status`` on [0, 1], one entry per
+#: ``RunbookStatus`` member (a test pins the coverage, so a new lifecycle state
+#: cannot score as an unknown string by omission). Keyed by the enum; a chunk's
+#: plain-string status finds its entry because a ``str`` enum hashes and
+#: compares as its value.
+_STATUS_TRUST: Dict[RunbookStatus, float] = {
+    RunbookStatus.VERIFIED: 1.0,
+    RunbookStatus.IN_REVIEW: 0.75,
+    RunbookStatus.DRAFT: 0.5,
+    RunbookStatus.STALE: 0.25,
+    RunbookStatus.DEPRECATED: 0.0,
 }
-
-# Most negative sum ``_compute_metadata_score`` can reach (deprecated, no
-# domain/service match). The signal is mapped from [this, 1.0] onto [0, 1]
-# instead of being truncated at zero, so demotion survives.
-_METADATA_SCORE_MIN = min(_STATUS_WEIGHTS.values())
 
 # Collection name that requires scope filtering
 KB_COLLECTION = "faultmaven_kb"
@@ -925,12 +933,10 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
              This catches identifier matches (error codes, service names)
              that pure embedding search misses.
 
-        Stage 2 — Rerank: Scores each candidate chunk on four signals:
-          - Vector similarity (original cosine score, 40%)
-          - Term overlap (what fraction of query terms appear in chunk, 25%)
-          - Metadata match (domain/service alignment + verification, 20%)
-          - Freshness (staleness decay based on last_updated, 15%)
-        Ties broken by scope priority: personal > team > global.
+        Stage 2 — Rerank: orders the candidates by relevance (vector
+        similarity, term overlap, domain/service match), with lifecycle status
+        and age as a bounded tie-break; see :meth:`_rerank`. Equal scores are
+        broken by scope priority: personal > team > global.
 
         Args:
             collection_name: ChromaDB collection name.
@@ -1357,12 +1363,16 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
     ) -> List[Dict[str, Any]]:
         """Score and sort candidates using multiple retrieval signals.
 
-        Signals:
+        Relevance signals, which decide the order:
           1. Vector similarity (original cosine score from ChromaDB)
           2. Term overlap (IDF-weighted share of the query's discriminating
              vocabulary found in the chunk)
-          3. Metadata match (domain/service alignment + verification level)
-          4. Freshness (staleness penalty based on last_updated)
+          3. Metadata match (domain/service alignment)
+
+        Tie-break, at most ``RERANK_MARGIN_TRUST + RERANK_MARGIN_FRESHNESS``:
+          4. Trust (lifecycle status) and freshness (``last_updated``). They
+             choose between near-equal matches, such as two versions of one
+             runbook, and cannot reverse a larger gap in relevance.
 
         Dynamic weights: When the query names something rare in the corpus (or,
         with no statistics, something that LOOKS like an identifier), term
@@ -1405,12 +1415,10 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
             w_vector = RERANK_WEIGHT_VECTOR_ID
             w_term = RERANK_WEIGHT_TERM_OVERLAP_ID
             w_meta = RERANK_WEIGHT_METADATA_ID
-            w_fresh = RERANK_WEIGHT_FRESHNESS_ID
         else:
             w_vector = RERANK_WEIGHT_VECTOR
             w_term = RERANK_WEIGHT_TERM_OVERLAP
             w_meta = RERANK_WEIGHT_METADATA
-            w_fresh = RERANK_WEIGHT_FRESHNESS
 
         scored: List[tuple] = []
         # ``query`` is typed ``str`` with a "" default, but callers reach this
@@ -1425,7 +1433,7 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
             # Signal 1: Vector similarity — TRUE cosine, because `search` and
             # `_single_keyword_search` convert through
             # cosine_from_chroma_distance. The weights above are only
-            # meaningful against that scale: they blend this with three
+            # meaningful against that scale: they blend this with two other
             # genuine 0-1 signals, so feeding it the raw `1 - distance`
             # (= 2*cos - 1) silently doubled this signal's slope and made
             # RERANK_WEIGHT_VECTOR describe a blend it did not configure
@@ -1437,18 +1445,16 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
             # vocabulary is in this chunk
             term_overlap = cls._compute_term_overlap(query_terms, content, stats=stats)
 
-            # Signal 3: Metadata match — domain/service alignment + verification
+            # Signal 3: Metadata match — domain/service alignment
             metadata_score = cls._compute_metadata_score(metadata, context_metadata)
 
-            # Signal 4: Freshness — penalize stale content
-            freshness_score = cls._compute_freshness_score(metadata)
-
-            # Weighted combination
+            # Relevance, then the bounded tie-break on trust and age
             final_score = (
                 w_vector * vector_score
                 + w_term * term_overlap
                 + w_meta * metadata_score
-                + w_fresh * freshness_score
+                + RERANK_MARGIN_TRUST * cls._compute_trust_score(metadata)
+                + RERANK_MARGIN_FRESHNESS * cls._compute_freshness_score(metadata)
             )
 
             # The number the sort is about to happen on, kept ON the candidate.
@@ -1523,35 +1529,18 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         chunk_metadata: Dict[str, Any],
         context_metadata: Dict[str, str],
     ) -> float:
-        """Score based on metadata alignment and runbook lifecycle status.
+        """Score on [0, 1] for alignment with the caller's domain and service.
 
-        Components:
-          - Domain match: +0.3 if chunk domain matches the context domain
-          - Service match: +0.3 if chunk service matches the context service
-          - Status boost/penalty (frontmatter lifecycle values):
-              verified → +0.4, in-review → +0.1
-              stale → -0.2, draft → -0.1, deprecated → -0.3
+        Domain match +0.3, service match +0.3, nothing without a context.
 
-        Domain/service matching is case-insensitive and whitespace-trimmed:
-        the caller's value is free text (a page context reading "PostgreSQL"),
-        while chunk frontmatter is curated ("postgresql"). A raw ``==`` would
-        miss the most common real-world alignment. No live caller supplies
+        Matching is case-insensitive and whitespace-trimmed: the caller's value
+        is free text (a page context reading "PostgreSQL"), while chunk
+        frontmatter is curated ("postgresql"). A raw ``==`` would miss the most
+        common real-world alignment. No live caller supplies
         ``context_metadata`` today (#1880); the source the retrieval design
         names is the copilot's page context, which is not built.
-
-        The components sum on [-0.3, 1.0] and are mapped onto [0, 1] rather than
-        truncated at zero. Truncation destroyed the demotion half of the signal
-        outright: with no case context, ``draft`` (-0.1), ``stale`` (-0.2) and
-        ``deprecated`` (-0.3) all clamped to 0.0, so a runbook its author had
-        marked DEPRECATED scored exactly as well as one merely unreviewed, and
-        the lifecycle ordering this function documents held only above zero.
-        The map is affine, so every relative gap between the documented
-        components is preserved — only the floor moves.
         """
         score = 0.0
-
-        # Domain/service match against case context (if provided). Normalize
-        # both sides so free-text case context matches curated frontmatter.
         if context_metadata:
             ctx_domain = context_metadata.get("domain", "").strip().lower()
             ctx_service = context_metadata.get("service", "").strip().lower()
@@ -1563,16 +1552,18 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
                 score += 0.3
             if ctx_service and chunk_service == ctx_service:
                 score += 0.3
+        return score
 
-        # Runbook lifecycle status → trust signal (``_STATUS_WEIGHTS``); a
-        # status outside the vocabulary contributes nothing.
-        status = chunk_metadata.get("status", "")
-        if isinstance(status, str):
-            score += _STATUS_WEIGHTS.get(status, 0.0)
-
-        return (max(_METADATA_SCORE_MIN, min(1.0, score)) - _METADATA_SCORE_MIN) / (
-            1.0 - _METADATA_SCORE_MIN
-        )
+    @staticmethod
+    def _compute_trust_score(metadata: Dict[str, Any]) -> float:
+        """Lifecycle trust on [0, 1] (``_STATUS_TRUST``). A chunk with no status,
+        or one outside the vocabulary, counts as a draft: nobody vouched for it.
+        """
+        status = metadata.get("status")
+        unvouched = _STATUS_TRUST[RunbookStatus.DRAFT]
+        if not isinstance(status, str):
+            return unvouched
+        return _STATUS_TRUST.get(status, unvouched)
 
     @staticmethod
     def _compute_freshness_score(metadata: Dict[str, Any]) -> float:

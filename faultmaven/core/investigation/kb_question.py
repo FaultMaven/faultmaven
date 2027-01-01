@@ -15,7 +15,7 @@ The lookup runs in the engine before the prompt is built, so it needs no tool
 and works on every route — the single-shot one included, which is given none.
 
 Status is decided in two steps, because the score alone cannot decide "found".
-Measured on the shipped pack through the real hybrid path (2026-11-14,
+Measured on the shipped pack through the real hybrid path (2027-01-01,
 ``tests/eval/kb_retrieval/question-lookups.json``, replayed through this lookup
 by ``test_kb_question_floor_recording.py``): for 16 bare topics the pack covers,
 the covering runbook's best chunk scored 0.585–0.724 (raw cosine); for 6 it

@@ -26,9 +26,9 @@ Each cross-cutting topic has one canonical document. Other documents reference i
 | KB pack format, `KB_PACK_DIR`, build (toolkit), offline delivery (local/cloud) | [kb-pack-architecture.md](./kb-pack-architecture.md) |
 | Federated search — access control, team-membership resolution | [knowledge-base-architecture.md](./knowledge-base-architecture.md) |
 | Embedding model (BGE-M3) + dimensions reference | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
-| Two-stage hybrid search + four-signal reranker mechanics | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
+| Two-stage hybrid search + reranker mechanics | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
 | Chunking parameters (KB structure-aware; evidence target-vs-current) | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
-| Staleness on a section's label (`section_label`) and the freshness signal | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
+| Staleness on a section's label (`section_label`) and the status and age tie-break | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
 | Federated-search tool implementation (`kb_qa`) | [vector-retrieval-architecture.md](./vector-retrieval-architecture.md) |
 | Runbook template (per-Cause structure, sub-fields, frontmatter) | [runbook-content-architecture.md](./runbook-content-architecture.md) |
 | Taxonomy (domain / service / symptom_class vocabulary) | [runbook-content-architecture.md](./runbook-content-architecture.md) |
@@ -39,7 +39,7 @@ Each cross-cutting topic has one canonical document. Other documents reference i
 
 - **[Knowledge Base Architecture](./knowledge-base-architecture.md)** — KB storage design: single-collection (`faultmaven_kb`), 3-tier scope model, the filter-presence check, access control, ingestion workflow.
 - **[KB Ingestion Architecture](./kb-ingestion-architecture.md)** — The two ingestion paths (startup bootstrap for pre-deployed runbooks; conversion-drafts verify flow for case-generated/uploaded content), the failure contract (row-checked retrieval: an incomplete row or vectors no row admits are never served; the incomplete-ingest sweep removes a stale incomplete row with its vectors, armed on the standalone web startup and report-only in `kb_seed` until armed; a built-in's leftover vectors are removed by the next pack-loading bootstrap's reconcile, an authored document's vectors with no row only by the authored-orphan sweep once an operator arms it), idempotency, and the bug history that drove the current design.
-- **[Vector Retrieval Architecture](./vector-retrieval-architecture.md)** — Shared vector infrastructure: BGE-M3 embeddings, two-stage hybrid search, four-signal reranker, KB vs. evidence chunking strategies, implementation status.
+- **[Vector Retrieval Architecture](./vector-retrieval-architecture.md)** — Shared vector infrastructure: BGE-M3 embeddings, two-stage hybrid search, reranker, KB vs. evidence chunking strategies, implementation status.
 - **[Runbook Content Architecture](./runbook-content-architecture.md)** — What goes INTO the KB: v4 template (per-Cause subsections), taxonomy, quality gates, lifecycle governance, RAG-optimized authoring rules.
 - **[Document-to-Runbook Conversion](./document-to-runbook-conversion.md)** — Converting uploaded documents into template-compliant runbooks: preprocessing pipeline, `KNOWLEDGE_PROVIDER` LLM, draft management API, Verify workflow.
 
@@ -47,5 +47,5 @@ Each cross-cutting topic has one canonical document. Other documents reference i
 
 - **Vector Database**: ChromaDB (single `faultmaven_kb` collection for KB; per-case `case_{id}` collections for evidence)
 - **Embeddings**: BGE-M3 (1024 dims, multilingual) via sentence-transformers — shared by KB and evidence
-- **Retrieval Pipeline**: Two-stage hybrid search (vector + binary keyword recall → four-signal reranker) for KB; pure vector search for evidence
+- **Retrieval Pipeline**: Two-stage hybrid search (vector + binary keyword recall → reranker) for KB; pure vector search for evidence
 - **Scope Safety**: `KnowledgeVectorStore` enforces scope filter invariant — unscoped KB queries raise `ValueError`

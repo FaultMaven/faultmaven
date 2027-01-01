@@ -78,7 +78,7 @@ The table is canonical for the six closed vocabularies — `domain`, `symptom_cl
 | `difficulty` | enum | No | `beginner`, `intermediate`, `advanced`, `expert` |
 | `version` | string | Yes | Semantic version of the runbook content |
 | `last_updated` | date | Yes | ISO 8601 date — drives staleness detection |
-| `verified_by` | string | Yes | SME who authored or approved the content |
+| `verified_by` | string | Yes | Who verified the content; may be empty on a draft. On a shipped runbook: the reviewer and the method, never a bare name or a team ([runbook-verification.md](../../development/runbook-verification.md)). On a runbook verified in the Dashboard: the verifier's display name |
 | `status` | enum | Yes | Lifecycle state: `draft`, `in-review`, `verified`, `stale`, `deprecated` |
 
 **Example frontmatter:**
@@ -96,7 +96,9 @@ tags: [pgbouncer, aws-rds]
 difficulty: intermediate
 version: "1.0.0"
 last_updated: 2026-03-21
-verified_by: sre_team
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
 status: verified
 ---
 ```
@@ -115,7 +117,7 @@ Atomic runbooks produce better retrieval because the entire document is relevant
 
 **`service` is the technology, not the team.** Teams change; technologies are stable identifiers. Tag by what the runbook diagnoses, not who owns it.
 
-**Taxonomy fields drive hybrid search filtering.** The `domain`, `service`, `symptom_class`, and `severity` fields are stored in ChromaDB metadata at ingestion time and consumed at query time by the four-signal reranker (metadata-match signal) and by the optional hard pre-filter mode (`filter_mode="hard"` injects domain/service into the ChromaDB `where` clause). See [vector-retrieval-architecture.md §3](./vector-retrieval-architecture.md#3-two-stage-retrieval-and-reranking-pipeline) for the implementation.
+**Taxonomy fields drive hybrid search filtering.** The `domain`, `service`, `symptom_class`, and `severity` fields are stored in ChromaDB metadata at ingestion time and consumed at query time by the reranker (metadata-match signal) and by the optional hard pre-filter mode (`filter_mode="hard"` injects domain/service into the ChromaDB `where` clause). See [vector-retrieval-architecture.md §3](./vector-retrieval-architecture.md#3-two-stage-retrieval-and-reranking-pipeline) for the implementation.
 
 ---
 
@@ -384,19 +386,19 @@ Knowledge degrades over time. Commands change, dashboards are renamed, services 
 |-------|------------|-------------|
 | **DRAFT** | Created, not yet submitted for review. | **Served today** (see below). Intended: withheld. |
 | **IN-REVIEW** | Submitted for SME or team admin review (supports the Personal → Team promotion workflow). | **Served today** (see below). Intended: withheld. |
-| **VERIFIED** | SME-approved, tested against real scenarios, current. | Fully searchable. Standard confidence weighting in retrieval. |
+| **VERIFIED** | Checked by whoever its `verified_by` names, current. A shipped runbook is checked against vendor documentation, with no command run: [runbook-verification.md](../../development/runbook-verification.md). | Fully searchable. |
 | **STALE** | `last_updated` > 6 months ago. Content may be outdated. Auto-tagged by `kb-stale-check` or set manually. | Still searchable. The prompt tells the model to prefer another section that fits, and to say the runbook is marked out of date when it proposes a change taken from it. The turn's `sources` carry the status and date. |
 | **DEPRECATED** | Replaced by a newer runbook or no longer applicable. | **Never served.** Every read refuses it (`WITHHELD_STATUSES` in `modules/knowledge/taxonomy.py`, applied in `infrastructure/knowledge/admission.py`). Its row and vectors stay, so it can still be opened and edited, and it is served again once its status changes. |
 
-> **DRAFT and IN-REVIEW are served today**, because every shipped runbook is a draft. A draft made by converting a case or a document is not in the knowledge base until a person verifies it. Withholding both states is adding them to `WITHHELD_STATUSES`, once enough runbooks are verified.
+> **DRAFT and IN-REVIEW are served today**, because most shipped runbooks are still drafts; they are being verified in batches. A draft made by converting a case or a document is not in the knowledge base until a person verifies it. Withholding both states is adding them to `WITHHELD_STATUSES`, once enough runbooks are verified.
 
 ### State Transitions
 
 - **DRAFT → IN-REVIEW**: Author submits for review (e.g., promoting a personal runbook to team KB, or requesting SME review).
-- **IN-REVIEW → VERIFIED**: Reviewer (SME or team admin) approves. Author sets `status: verified` and `verified_by` field. Triggers ingestion into ChromaDB on next `kb-ingest` run.
-- **DRAFT → VERIFIED**: Direct path when author is the SME. Sets `status: verified` and `verified_by`. Common for Global KB authoring by platform admin.
+- **IN-REVIEW → VERIFIED**: The reviewer (SME or team admin) approves and sets `status: verified` and `verified_by`. Triggers ingestion into ChromaDB on next `kb-ingest` run.
+- **DRAFT → VERIFIED**: Direct path, when a reviewer checks a draft. The reviewer sets `status: verified` and `verified_by`: for a shipped runbook after the check in [runbook-verification.md](../../development/runbook-verification.md), for a converted draft in the Dashboard.
 - **VERIFIED → STALE**: Automatic. `kb-stale-check` compares `last_updated` against current date. Transition at 6-month threshold. Can also be set manually.
-- **STALE → VERIFIED**: Author updates content, bumps `version`, sets new `last_updated`, sets `status: verified`. Re-ingested on next `kb-ingest` run.
+- **STALE → VERIFIED**: Author updates content, bumps `version` and sets a new `last_updated`; a reviewer reads the change and sets `status: verified`. Re-ingested on next `kb-ingest` run.
 - **VERIFIED/STALE → DEPRECATED**: Author sets `status: deprecated`. No read serves it once the edit is saved.
 
 ### Governance Practices
@@ -467,7 +469,7 @@ cause-`Statement` invariants (symptom-level phrasing + sibling MECE, #545/#557).
 | FaultMaven API `runbook_validator.py` v4 update | **Implemented** | `modules/knowledge/domain/services/runbook_validator.py` — v4 causal-chain schema + cause-`Statement` match-surface invariants (#545/#557) |
 | Regenerate the 59 built-in runbooks to v4 | **Implemented** | all 91 built-ins (59 + 32) are v4; the vendored pack ships 91/91 with `causes` |
 | Taxonomy fields stored in ChromaDB | Implemented | `domain`, `service`, `symptom_class`, `severity`, `scope`, `status`, `last_updated`, `tags` propagated per chunk |
-| Domain/service hard pre-filter; verification-weighted + staleness-aware retrieval | Implemented | four-signal reranker; `kb_sections.section_label` |
+| Domain/service hard pre-filter; status and age as a ranking tie-break and on the section's label | Implemented | reranker; `kb_sections.section_label` |
 | Semantic density check (LLM-driven) | **Not implemented** | Planned for Gate 3 |
 
 ### Implementation Priority

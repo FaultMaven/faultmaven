@@ -17,7 +17,7 @@ Read these before acting. One of the four canonical source-of-truth documents de
 
 1. **`docs/architecture/knowledge-and-ai/README.md`** — Start here. Declares reading order.
 2. **`docs/architecture/knowledge-and-ai/knowledge-base-architecture.md`** — Canonical. 3-tier KB (user/global/case), storage, retrieval, federated search.
-3. **`docs/architecture/knowledge-and-ai/vector-retrieval-architecture.md`** — Shared vector infrastructure: BGE-M3 embeddings (1024 dims, multilingual), two-stage hybrid search (vector + BM25), four-signal reranker, dynamic weighting, hard filters, fast mode.
+3. **`docs/architecture/knowledge-and-ai/vector-retrieval-architecture.md`** — Shared vector infrastructure: BGE-M3 embeddings (1024 dims, multilingual), two-stage hybrid search (vector + keyword recall), reranker, dynamic weighting, hard filters, fast mode.
 4. **`docs/architecture/knowledge-and-ai/runbook-content-architecture.md`** — Runbook structure as it relates to retrievability.
 5. **`docs/architecture/knowledge-and-ai/document-to-runbook-conversion.md`** — Conversion pipeline (cross-references retrieval).
 6. **`docs/architecture/data-and-storage/vector-storage.md`** — Vector DB implementation details (ChromaDB, HNSW cosine).

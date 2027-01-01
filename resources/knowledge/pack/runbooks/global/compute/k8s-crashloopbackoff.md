@@ -7,10 +7,12 @@ symptom_class:
   - crash_loop
 severity: high
 scope: global
-version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+version: "2.0.1"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags:
   - kubernetes
   - pods
@@ -34,11 +36,11 @@ difficulty: intermediate
 ## Applicability
 
 - Kubernetes 1.24 or newer on any distribution (vanilla, EKS, GKE, AKS, OpenShift, k3s).
-- Pods with `restartPolicy: Always` (default for Deployments, StatefulSets, DaemonSets, ReplicaSets) or `restartPolicy: OnFailure` (default for Jobs). `restartPolicy: Never` pods enter `Failed` instead and are out of scope.
+- Pods with `restartPolicy: Always` (default for Deployments, StatefulSets, DaemonSets, ReplicaSets) or `restartPolicy: OnFailure` (Jobs must set `OnFailure` or `Never`; there is no Job default). `restartPolicy: Never` pods enter `Failed` instead and are out of scope.
 - Requires `kubectl` access with `get`, `list`, `describe`, and `logs` verbs on `pods` in the target namespace, plus `get` on `configmaps` and `secrets` referenced by the pod.
 - `kubectl debug` (ephemeral containers / node debug) requires Kubernetes 1.25+ and cluster permission to create debug pods.
 - `kubectl top pod` requires the `metrics-server` add-on to be installed and healthy in `kube-system`.
-- Inspection of node-level kernel logs requires either SSH/SSM access to the node or `kubectl debug node/<node>` privilege.
+- Inspection of node-level kernel logs requires either SSH/SSM access to the node, or permission to create a privileged pod with `kubectl debug node/<node> --profile=sysadmin` (kubectl 1.30 or newer).
 
 ## Diagnostic Steps
 
@@ -73,7 +75,7 @@ Expected output: application output from the last (terminated) container instanc
 kubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .status.containerStatuses[*]}{.name}{"  exitCode="}{.lastState.terminated.exitCode}{"  reason="}{.lastState.terminated.reason}{"  signal="}{.lastState.terminated.signal}{"  message="}{.lastState.terminated.message}{"\n"}{end}'
 ```
 
-Expected output: one line per container with the exit code, machine-readable reason, signal (if killed), and any termination message written to `/dev/termination-log`. Common combinations: `exitCode=137 reason=OOMKilled` (cgroup OOM), `exitCode=1 reason=Error` (application failure), `exitCode=127 reason=ContainerCannotRun` (missing entrypoint binary), `exitCode=0 reason=Completed` (process exited cleanly — usually a misconfigured daemon).
+Expected output: one line per container with the exit code, machine-readable reason, signal (if killed), and any termination message written to `/dev/termination-log`. Common combinations: `exitCode=137 reason=OOMKilled` (cgroup OOM), `exitCode=1 reason=Error` (application failure), `exitCode=128 reason=StartError` (containerd could not start the entrypoint; the error is in `message=`), `exitCode=0 reason=Completed` (process exited cleanly — usually a misconfigured daemon).
 
 ### Step 5: Verify referenced ConfigMaps and Secrets exist with expected keys
 
@@ -90,7 +92,7 @@ Expected output: list of every ConfigMap / Secret (and specific keys) the pod de
 kubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .spec.containers[*]}{.name}{"  liveness="}{.livenessProbe}{"  startup="}{.startupProbe}{"\n"}{end}'
 ```
 
-Expected output: per-container JSON dump of probe definitions. Inspect `initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `failureThreshold`, and whether a `startupProbe` is present. Compare `initialDelaySeconds * failureThreshold` against the application's known cold-start time.
+Expected output: per-container JSON dump of probe definitions. Inspect `initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `failureThreshold`, and whether a `startupProbe` is present. Compare `initialDelaySeconds + failureThreshold * periodSeconds` against the application's known cold-start time.
 
 ### Step 7: Measure memory and CPU usage versus configured limits
 
@@ -115,19 +117,23 @@ Expected output: per-init-container exit codes (Step 4 only covers app container
 ```bash
 kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.spec.containers[*].image}{"\n"}'
 kubectl get node <node-name> -o jsonpath='{.status.nodeInfo.architecture}{"\n"}'
-# Inspect image manifest:
-crane manifest <image>:<tag> | jq '.manifests[]?.platform // .architecture'
+# Multi-arch image (an index): one platform per entry. A single-arch image prints nothing here.
+crane manifest <image>:<tag> | jq '.manifests[]?.platform'
+# Single-arch image: the architecture is in the image config.
+crane config <image>:<tag> | jq '{os, architecture}'
 ```
 
-Expected output: image reference, node CPU architecture (`amd64` or `arm64`), and the architectures published in the image manifest. Mismatch is a frequent CrashLoopBackOff cause on heterogeneous (Graviton + x86) clusters.
+Expected output: image reference, node CPU architecture (`amd64` or `arm64`), and the architectures the image is published for. Mismatch is a frequent CrashLoopBackOff cause on heterogeneous (Graviton + x86) clusters.
 
 ### Step 10: Pull node-level kernel log for the killed process
 
 ```bash
-kubectl debug node/<node-name> -it --image=busybox -- chroot /host sh -c "dmesg -T | grep -iE 'oom|killed process|segfault|traps:' | tail -40"
+kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- chroot /host sh -c "dmesg -T | grep -iE 'oom|killed process|segfault|traps:' | tail -40"
+# This leaves a pod node-debugger-<node-name>-<suffix> in the current namespace; delete that pod, and only that one, when finished:
+kubectl delete pod <node-debugger-pod-name>
 ```
 
-Expected output: kernel lines such as `Memory cgroup out of memory: Killed process ...` (cgroup OOM kill) or `segfault at ...` / `traps: ...` (native crash). Empty output means the kill was application-level, not kernel-level.
+Expected output: kernel lines such as `Memory cgroup out of memory: Killed process ...` (cgroup OOM kill) or `segfault at ...` / `traps: ...` (native crash). Empty output with no error only means no matching line is in the node's kernel log buffer now; older lines may be gone. `Operation not permitted` or a failed `chroot` means the step did not run and proves nothing. The `sysadmin` profile creates a privileged pod with the host's filesystem at `/host`: run only this read-only command in it. With kubectl older than 1.30, run `dmesg` on the node over SSH instead.
 
 ## Causes
 
@@ -158,14 +164,14 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
   kubectl rollout status deployment/<deployment-name> -n <namespace>
   ```
 
-  **Verification:** `kubectl get pod -l <selector> -n <namespace>` shows `STATUS: Running` and `RESTARTS: 0` for at least 10 minutes (the kubelet's backoff reset threshold).
+  **Risk:** Low. Starts a rolling update; undo with `kubectl rollout undo`. **Verification:** `kubectl get pod -l <selector> -n <namespace>` shows `STATUS: Running` and `RESTARTS: 0` for at least 10 minutes (the kubelet's backoff reset threshold).
 - **mitigation** (root): Roll the deployment back to the previous known-good ReplicaSet.
 
   ```bash
   kubectl rollout undo deployment/<deployment-name> -n <namespace>
   ```
 
-  **Risk:** Rolling back to a known-good image discards any new feature work since that release; verify the rollback target is acceptable before issuing. **Duration:** Permanent until the failing change is corrected and re-rolled out. **Verification:** rolled-back pods show `RESTARTS: 0` and reach their "ready" log line.
+  **Risk:** Only the pod template is rolled back: ConfigMaps, Secrets and database migrations stay as they are, so check that the older release still works with them (`kubectl rollout history` shows the target). Undo by rolling out the newer image again. **Duration:** Permanent until the failing change is corrected and re-rolled out. **Verification:** rolled-back pods show `RESTARTS: 0` and reach their "ready" log line.
 
 ### Cause B: Container OOMKilled because memory usage exceeds the configured limit
 
@@ -187,20 +193,21 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 - **remediation** (root): Right-size `limits.memory` from observed peak over 7 days plus 25-30% headroom; for managed runtimes (JVM/V8) also set container-aware heap flags.
 
   ```bash
-  # Right-size from observed peak over 7 days plus 25-30% headroom; for managed runtimes (JVM/V8) also set container-aware heap flags. See runbook k8s-oomkilled for memory-leak vs sidecar vs tmpfs differentiation.
-  kubectl set resources deployment/<deployment-name> -n <namespace> \
+  # Without -c the values go to every container in the pod, sidecars included.
+  # See runbook k8s-oomkilled for memory-leak vs sidecar vs tmpfs differentiation.
+  kubectl set resources deployment/<deployment-name> -n <namespace> -c=<container-name> \
     --limits=memory=<peak_bytes_times_1.25> --requests=memory=<peak_bytes>
   ```
 
-  **Verification:** `kubectl top pod -l <selector> -n <namespace>` working-set stabilizes at least 20% below the new limit for 30 minutes and `RESTARTS` remains 0.
+  **Risk:** Low. Restarts the pods in a rolling update; a larger request may leave pods `Pending` if no node has room. Undo with `kubectl rollout undo`. **Verification:** `kubectl top pod -l <selector> -n <namespace>` working-set stabilizes at least 20% below the new limit for 30 minutes and `RESTARTS` remains 0.
 - **mitigation** (root): Raise `limits.memory` as a stopgap to stop the immediate OOM kills.
 
   ```bash
-  kubectl set resources deployment/<deployment-name> -n <namespace> \
+  kubectl set resources deployment/<deployment-name> -n <namespace> -c=<container-name> \
     --limits=memory=<new-limit> --requests=memory=<new-request>
   ```
 
-  **Risk:** More node capacity is consumed and can starve other pods; if the cause is a leak, this only delays the next kill. **Duration:** Safe to leave permanently if sized from observed peak working-set; revisit if traffic patterns change. **Verification:** working-set stays below the new limit and `RESTARTS` stops climbing.
+  **Risk:** More node capacity is consumed and can starve other pods; if the cause is a leak, this only delays the next kill. Restarts the pods in a rolling update; undo with `kubectl rollout undo`. **Duration:** Safe to leave permanently if sized from observed peak working-set; revisit if traffic patterns change. **Verification:** working-set stays below the new limit and `RESTARTS` stops climbing.
 
 ### Cause C: Liveness probe kills the container before it finishes starting
 
@@ -214,16 +221,14 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 - D: The pod loops as CrashLoopBackOff, indistinguishable in logs from a healthy startup (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 6] `livenessProbe.initialDelaySeconds * livenessProbe.failureThreshold` is less than the application's documented startup time and no `startupProbe` is configured.
+- root: [Step 6] `livenessProbe.initialDelaySeconds + livenessProbe.failureThreshold * livenessProbe.periodSeconds` is less than the application's documented startup time and no `startupProbe` is configured.
 - s1: [Step 3] previous-container logs show the application mid-initialization (loading config, opening DB pool) with no fatal error before termination.
 - s2: [Step 2] events table contains `Liveness probe failed` immediately followed by `Killing container` and `Container failed liveness probe, will be restarted`.
 
 **Interventions:**
-- **defensive_fix** (root): Add a `startupProbe` that gates liveness/readiness while the application boots; its `failureThreshold * periodSeconds` must exceed worst-case cold start.
+- **defensive_fix** (root): Add a `startupProbe` that gates liveness/readiness while the application boots; its `failureThreshold * periodSeconds` must exceed the worst cold start.
 
   ```yaml
-  # Add a startupProbe that gates liveness/readiness while the application boots.
-  # failureThreshold * periodSeconds must exceed observed worst-case cold start.
   startupProbe:
     httpGet:
       path: /healthz
@@ -238,15 +243,16 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
     failureThreshold: 3
   ```
 
-  **Verification:** `kubectl describe pod -l <selector> -n <namespace>` events show `Started container` without any subsequent `Liveness probe failed`, and `RESTARTS=0` after 30 minutes.
+  **Risk:** Low. Rolling update; undo with `kubectl rollout undo`. **Verification:** pod events show a `Started` event without any later `Liveness probe failed`, and `RESTARTS=0` after 30 minutes.
 - **mitigation** (s2): Temporarily remove the liveness probe to stop the kubelet killing the still-starting container.
 
   ```bash
+  # <index>: the container's position in spec.containers (0-based, Step 6's order)
   kubectl patch deployment <deployment-name> -n <namespace> --type=json \
-    -p='[{"op":"remove","path":"/spec/template/spec/containers/0/livenessProbe"}]'
+    -p='[{"op":"remove","path":"/spec/template/spec/containers/<index>/livenessProbe"}]'
   ```
 
-  **Risk:** A genuinely deadlocked process will not be restarted; only safe while triaging. **Duration:** Hours, not days. Replace with a correctly sized startup probe as soon as possible. **Verification:** the container reaches its "ready" log line and `RESTARTS` stops climbing.
+  **Risk:** A deadlocked process will not be restarted; only safe while triaging. Undo with `kubectl rollout undo`. **Duration:** Hours, not days, until the startup probe is in place. **Verification:** the container reaches its "ready" log line and `RESTARTS` stops climbing.
 
 ### Cause D: Container image is missing or its tag/digest does not exist
 
@@ -254,28 +260,26 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 
 **Chain:**
 - root: The image reference is misspelled, points to a deleted tag, or is on an unreachable registry — or its entrypoint binary is missing inside the image.
-- s1: When the image cannot be pulled the pod enters `ImagePullBackOff`/`ErrImagePull`; when pulled but the entrypoint is missing the runtime exits code `127` with `reason=ContainerCannotRun` or `StartError`.
+- s1: When the image cannot be pulled the pod enters `ImagePullBackOff`/`ErrImagePull`; when pulled but the entrypoint cannot be started, containerd records `exitCode=128` with `reason=StartError` and puts the error in the status `message`.
 - s2: The kubelet enters the restart cycle, retrying the same failing pull or exec each time.
 - D: The pod loops as CrashLoopBackOff (operator-visible loop is the same; Symptom Recognition). See `k8s-imagepullbackoff.md` for image-pull-specific diagnosis.
 
 **Indicators:**
-- root: [Step 3] previous-container logs are empty or show `exec: "<binary>": executable file not found in $PATH`.
-- s1: [Step 4] container status reports `exitCode=127` with `reason=ContainerCannotRun` or `StartError`.
+- root: [Step 3] there are no previous-container logs, or they are empty (the process never started).
+- s1: [Step 4] `reason=StartError` with `exitCode=128` on containerd (other runtimes may use `ContainerCannotRun` and another code), and `message=` holds the error, e.g. `exec: "<binary>": executable file not found in $PATH`. (`exitCode=127` with `reason=Error` is a shell in a running container missing a command: an application startup error.)
 - s1: [Step 2] events table contains `Failed to pull image` or `ErrImagePull` or `manifest unknown` or `not found`.
 
 **Interventions:**
 - **remediation** (root): Confirm the tag exists, fix the Dockerfile entrypoint / push the missing tag / correct the spec, then roll out the correct image.
 
   ```bash
-  # 1. Confirm the tag exists in the registry
   crane ls <image-repo> | grep <expected-tag>
-  # 2. Fix the Dockerfile entrypoint / push the missing tag / correct the spec
   kubectl set image deployment/<deployment-name> -n <namespace> \
     <container-name>=<image>:<correct-tag>
   kubectl rollout status deployment/<deployment-name> -n <namespace>
   ```
 
-  **Verification:** `kubectl get pod -l <selector> -n <namespace> -o jsonpath='{.items[*].status.containerStatuses[*].image}'` shows the corrected image and `RESTARTS=0` after the new rollout completes.
+  **Risk:** Low. Rolling update; undo with `kubectl rollout undo`. Pushing over an existing tag changes what every other user of that tag pulls, so push a new tag. **Verification:** `kubectl get pod -l <selector> -n <namespace> -o jsonpath='{.items[*].status.containerStatuses[*].image}'` shows the corrected image and `RESTARTS=0` after the new rollout completes.
 - **mitigation** (root): Pin to a known-good tag as a stopgap to get the pod running again.
 
   ```bash
@@ -283,7 +287,7 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
     <container-name>=<image>:<known-good-tag>
   ```
 
-  **Risk:** Pinning to `:latest` masks the underlying issue and breaks reproducibility; only acceptable as a stopgap. **Duration:** Until the correct image / entrypoint is rebuilt. **Verification:** pod reaches `Running` on the known-good tag with `RESTARTS=0`.
+  **Risk:** An older tag drops whatever the newer image carried (fixes, config expectations) and masks the missing image; only acceptable as a stopgap. Never pin to `:latest`. Undo with `kubectl rollout undo`. **Duration:** Until the correct image / entrypoint is rebuilt. **Verification:** pod reaches `Running` on the known-good tag with `RESTARTS=0`.
 
 ### Cause E: Referenced ConfigMap, Secret, or volume does not exist or is missing a key
 
@@ -297,29 +301,27 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 
 **Indicators:**
 - root: [Step 5] one or more referenced ConfigMap/Secret names from the pod spec are absent from the `kubectl get configmap,secret` output.
-- s1: [Step 2] events table contains `configmap "<name>" not found`, `secret "<name>" not found`, or `couldn't find key "<key>" in ConfigMap`.
+- s1: [Step 2] events table contains `configmap "<name>" not found`, `secret "<name>" not found`, or `couldn't find key <key> in ConfigMap <namespace>/<name>` (or `in Secret ...`).
 - s2: [Step 3] previous-container logs (if any) show "config file not found", "missing required environment variable", or empty config values.
 
 **Interventions:**
-- **remediation** (root): Apply the correct ConfigMap/Secret manifest, then trigger a rollout so pods pick up the new resource (ConfigMap changes do not auto-reload existing pods).
+- **remediation** (root): Check and apply the correct ConfigMap/Secret manifest, then restart the rollout (ConfigMaps consumed as environment variables or through a `subPath` mount are not updated in running pods).
 
   ```bash
-  # 1. Apply the correct ConfigMap/Secret manifest
+  kubectl diff -f <configmap-or-secret>.yaml
   kubectl apply -f <configmap-or-secret>.yaml
-  # 2. Trigger a rollout so pods pick up the new resource (ConfigMap changes do not auto-reload existing pods)
   kubectl rollout restart deployment/<deployment-name> -n <namespace>
   ```
 
-  **Verification:** `kubectl describe pod -l <selector> -n <namespace>` contains no `CreateContainerConfigError` event, and `RESTARTS=0` after 10 minutes.
+  **Risk:** Low to medium. If the object exists, `apply` overwrites its values for every workload that uses it: save it first (`kubectl get configmap <name> -n <namespace> -o yaml`; a saved Secret is readable, so protect the file) and re-apply the copy to undo. **Verification:** `kubectl get pod -l <selector> -n <namespace>` shows no `CreateContainerConfigError`, and `RESTARTS=0` after 10 minutes.
 - **mitigation** (s1): Create a stub ConfigMap/Secret with placeholder values to satisfy the kubelet while the correct config is prepared.
 
   ```bash
   kubectl create configmap <name> -n <namespace> --from-literal=<key>=<placeholder>
-  # OR for secrets:
   kubectl create secret generic <name> -n <namespace> --from-literal=<key>=<placeholder>
   ```
 
-  **Risk:** A stub can satisfy the kubelet but fail at runtime if the application validates the values; flag the stub clearly. **Duration:** Hours, only while the correct config is being prepared. **Verification:** the `CreateContainerConfigError` event clears and the container starts.
+  **Risk:** The application starts with wrong values: never stub credentials, endpoints or anything that decides where data is written. `create` fails if the object already exists (then only the key is missing: add it). Undo by applying the real manifest and restarting. **Duration:** Hours, only while the correct config is being prepared. **Verification:** the `CreateContainerConfigError` event clears and the container starts.
 
 ### Cause F: Init container exits non-zero, blocking the main container
 
@@ -337,24 +339,24 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 - D: [Step 1] pod status string is `Init:CrashLoopBackOff` or `Init:Error`.
 
 **Interventions:**
-- **remediation** (root): Fix the dependency the init container waits on (start the DB, fix the migration, correct the wait script), then trigger a rollout to retry the init chain.
+- **remediation** (root): Fix the dependency the init container waits on (start the DB, fix the migration, correct the wait script), then restart the rollout.
 
   ```bash
-  # Fix the dependency the init container is waiting on (start the DB, fix the migration, correct the wait script),
-  # then trigger a rollout to retry the init chain.
   kubectl rollout restart deployment/<deployment-name> -n <namespace>
   kubectl get pod -l <selector> -n <namespace> -w
   ```
 
-  **Verification:** `kubectl get pod -l <selector> -n <namespace> -o jsonpath='{range .items[*]}{.metadata.name}{"  "}{.status.phase}{"  init="}{range .status.initContainerStatuses[*]}{.ready}{","}{end}{"\n"}{end}'` shows all init containers `ready=true` and pod phase `Running` for at least 10 minutes.
-- **mitigation** (s1): Temporarily remove the init container to let the main container start while triaging the dependency.
+  **Risk:** The init steps run again in every new pod, migrations included: check that they are safe to repeat and what a half-finished one left behind. **Verification:** `kubectl get pod -l <selector> -n <namespace> -o jsonpath='{range .items[*]}{.metadata.name}{"  "}{.status.phase}{"  init="}{range .status.initContainerStatuses[*]}{.ready}{","}{end}{"\n"}{end}'` shows all init containers `ready=true` and pod phase `Running` for at least 10 minutes.
+- **mitigation** (s1): Temporarily remove the failing init container to let the main container start while triaging the dependency.
 
   ```bash
+  # <index>: the failing container's position in spec.initContainers (0-based); list them first
+  kubectl get deployment <deployment-name> -n <namespace> -o jsonpath='{.spec.template.spec.initContainers[*].name}'
   kubectl patch deployment <deployment-name> -n <namespace> --type=json \
-    -p='[{"op":"remove","path":"/spec/template/spec/initContainers"}]'
+    -p='[{"op":"remove","path":"/spec/template/spec/initContainers/<index>"}]'
   ```
 
-  **Risk:** Disabling an init container can mask data-integrity steps (migrations, schema checks); only safe for wait-for-dependency probes, never for state-mutating init steps. **Duration:** Minutes-to-hours while triaging the dependency. **Verification:** the main container starts and reaches its "ready" state.
+  **Risk:** Disabling an init container can skip migrations or schema checks; only safe for wait-for-dependency probes, never for state-mutating steps. Remove only the failing entry: sidecars (`restartPolicy: Always`, on by default from Kubernetes 1.29) are entries of the same list. Undo with `kubectl rollout undo`. **Duration:** Minutes-to-hours while triaging the dependency. **Verification:** the main container starts and reaches its "ready" state.
 
 ### Cause G: Application binds to a port already in use inside the pod
 
@@ -375,21 +377,21 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 - **remediation** (root): Change the sidecar's listen port or enable `SO_REUSEADDR` in the application, confirm the port plan has no overlaps, then redeploy.
 
   ```bash
-  # Either change the sidecar's listen port or enable SO_REUSEADDR in the application,
-  # then redeploy. Confirm the resulting port plan has no overlaps.
   kubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .spec.containers[*]}{.name}{"  ports="}{.ports}{"\n"}{end}'
   kubectl set image deployment/<deployment-name> -n <namespace> <container>=<image>:<fixed-tag>
   ```
 
-  **Verification:** `kubectl logs <pod-name> -n <namespace> -c <container>` shows the application's "listening on :<port>" log line without errors and `RESTARTS=0` after 15 minutes.
+  **Risk:** Low. Rolling update; undo with `kubectl rollout undo`. Changing a port also means changing the Service, probes and clients that use it. **Verification:** `kubectl logs <pod-name> -n <namespace> -c <container>` shows the application's "listening on :<port>" log line without errors and `RESTARTS=0` after 15 minutes.
 - **mitigation** (s2): Scale the deployment to zero and back to release all held sockets.
 
   ```bash
+  # Note the current replica count first; it is not kept anywhere else
+  kubectl get deployment <deployment-name> -n <namespace> -o jsonpath='{.spec.replicas}'
   kubectl scale deployment/<deployment-name> -n <namespace> --replicas=0
   kubectl scale deployment/<deployment-name> -n <namespace> --replicas=<original>
   ```
 
-  **Risk:** Scaling to zero releases all sockets but interrupts service; do only during a maintenance window or for non-tier-1 workloads. **Duration:** Single-cycle hold (seconds to minutes). **Verification:** the application binds its port cleanly and `RESTARTS` stops climbing.
+  **Risk:** High: scaling to zero stops every pod, so the service is down until they are back, and their logs and `emptyDir` data are lost; do only during a maintenance window or for non-tier-1 workloads. **Duration:** Single-cycle hold (seconds to minutes). **Verification:** the application binds its port cleanly and `RESTARTS` stops climbing.
 
 ### Cause H: Volume mount obscures or has wrong permissions on a path the app needs
 
@@ -405,28 +407,29 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 **Indicators:**
 - root: [Step 2] `Mounts` block lists a volume at a path that overlaps the image's expected runtime data directory.
 - s1: [Step 3] previous-container logs contain `permission denied`, `read-only file system`, or `no such file or directory` referencing a path declared in `volumeMounts`.
-- s2: [Step 3] previous-container logs show the application starting but exiting immediately after touching its data path.
+- s2: [Step 3] previous-container logs show the application exiting right after touching its data path.
 
 **Interventions:**
-- **remediation** (root): Mount at a non-overlapping `subPath`, set `securityContext.fsGroup` so the kubelet chowns the volume, or pre-populate it via an init container.
+- **remediation** (root): Mount at a non-overlapping path, correct the volume's ownership, or pre-populate it via an init container.
 
   ```bash
-  # Option 1: mount the volume at a non-overlapping subPath so image content at the parent is preserved
-  # Option 2: set securityContext.fsGroup so the kubelet chowns the volume on first mount
-  # Option 3: switch to an initContainer that pre-populates the volume from the image, then mount in the main container
+  # Option 1: mount at a non-overlapping path or with subPath, so the image content is kept
+  # Option 2: set securityContext.fsGroup (only for volume types that support it)
+  # Option 3: pre-populate the volume from the image in an initContainer
   kubectl edit deployment <deployment-name> -n <namespace>
   kubectl rollout status deployment/<deployment-name> -n <namespace>
   ```
 
-  **Verification:** `kubectl exec <pod-name> -n <namespace> -- ls -la <mount-path>` returns the expected content with appropriate ownership, and `RESTARTS=0` after 15 minutes.
-- **mitigation** (s1): Set `fsGroup` so the kubelet chowns the volume, unblocking the permission failure.
+  **Risk:** Medium. Rolling update; `kubectl rollout undo` restores the spec, but not ownership already changed or files already written on the volume. A copying init container can overwrite data there. **Verification:** `kubectl exec <pod-name> -n <namespace> -- ls -la <mount-path>` returns the expected content with appropriate ownership, and `RESTARTS=0` after 15 minutes.
+- **mitigation** (s1): Set `fsGroup` so the volume is made owned and writable by that group at mount.
 
   ```bash
+  # <gid>: the group that should own the volume, e.g. 1000
   kubectl patch deployment <deployment-name> -n <namespace> --type=strategic \
-    -p='{"spec":{"template":{"spec":{"securityContext":{"fsGroup":1000}}}}}'
+    -p='{"spec":{"template":{"spec":{"securityContext":{"fsGroup":<gid>}}}}}'
   ```
 
-  **Risk:** Setting `fsGroup` or making the volume world-writable widens the security boundary; only acceptable for workloads with non-sensitive data. **Duration:** Permanent once verified, but revisit if the workload's threat model changes. **Verification:** the application reads/writes its data path without `permission denied` and `RESTARTS=0`.
+  **Risk:** Medium. Every process in the pod gets group write access, and other users of the volume see the new ownership; removing `fsGroup` later does not restore it. No effect on volume types without ownership management (usually hostPath and NFS: fix ownership on the storage). Slow on large volumes. **Duration:** Permanent once verified. **Verification:** the application reads/writes its data path without `permission denied` and `RESTARTS=0`.
 
 ### Cause I: Container image architecture does not match the node's CPU architecture
 
@@ -434,7 +437,7 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 
 **Chain:**
 - root: A single-arch image is scheduled onto a node of the opposite CPU architecture on a heterogeneous cluster.
-- s1: The runtime cannot execute the entrypoint — containerd reports `no match for platform in manifest` at pull time; Docker/Moby surfaces `exec format error` at exec time, exiting `exitCode=1` immediately.
+- s1: The kernel refuses to execute the entrypoint binary (`ENOEXEC`); the runtime surfaces it as `exec <path>: exec format error` and the container exits at once, typically with `exitCode=1`.
 - s2: The kubelet restarts the container on the same wrong-arch node and the exec fails again.
 - D: The pod CrashLoopBackOffs on wrong-arch nodes while pods on matching-arch nodes run normally (partial-fleet; Symptom Recognition).
 
@@ -447,21 +450,21 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 - **remediation** (root): Build and push a multi-arch manifest list so the right variant runs on each node, then roll out.
 
   ```bash
-  # Build and push a multi-arch manifest list so the right variant runs on each node.
-  docker buildx build --platform=linux/amd64,linux/arm64 -t <image>:<tag> --push .
-  kubectl set image deployment/<deployment-name> -n <namespace> <container>=<image>:<tag>
+  docker buildx build --platform=linux/amd64,linux/arm64 -t <image>:<new-tag> --push .
+  kubectl set image deployment/<deployment-name> -n <namespace> <container>=<image>:<new-tag>
   kubectl rollout status deployment/<deployment-name> -n <namespace>
   ```
 
-  **Verification:** `kubectl get pod -l <selector> -n <namespace> -o wide` shows pods running on nodes of both architectures with `RESTARTS=0` after 15 minutes.
+  **Risk:** Low. Rolling update; undo with `kubectl rollout undo`. Push a new tag: pushing over an existing one replaces what others pull. **Verification:** `kubectl get pod -l <selector> -n <namespace> -o wide` shows pods running on nodes of both architectures with `RESTARTS=0` after 15 minutes.
 - **mitigation** (root): Pin the workload to the image's architecture via `nodeSelector` so it only schedules onto compatible nodes.
 
   ```bash
+  # <image-arch>: the architecture the image is built for (Step 9's `crane config` output), e.g. amd64 or arm64
   kubectl patch deployment <deployment-name> -n <namespace> --type=strategic \
-    -p='{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/arch":"amd64"}}}}}'
+    -p='{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/arch":"<image-arch>"}}}}}'
   ```
 
-  **Risk:** Pinning to one architecture reduces scheduling flexibility and may push pressure onto a smaller node pool. **Duration:** Permanent until a multi-arch image is published. **Verification:** all pods schedule onto matching-arch nodes and run with `RESTARTS=0`.
+  **Risk:** Pinning to one architecture reduces scheduling flexibility and may push pressure onto a smaller node pool; pods stay `Pending` if it has no room. Rolling update; undo with `kubectl rollout undo`. **Duration:** Permanent until a multi-arch image is published. **Verification:** all pods schedule onto matching-arch nodes and run with `RESTARTS=0`.
 
 ### Cause J: Pod exits cleanly with code 0 but restartPolicy Always keeps restarting it
 
@@ -484,20 +487,21 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
   ```bash
   # Option A: Fix the entrypoint so it stays in the foreground (`exec <daemon>` without `&`).
   kubectl set image deployment/<deployment-name> -n <namespace> <container>=<image>:<fixed-tag>
-  # Option B: Convert to a Job if the workload is meant to run once.
-  kubectl delete deployment <deployment-name> -n <namespace>
+  # Option B: convert to a Job. Keep a copy, and delete the Deployment only when the Job has completed.
+  kubectl get deployment <deployment-name> -n <namespace> -o yaml > /tmp/<name>-deployment.yaml
   kubectl apply -f <job-manifest>.yaml
+  kubectl delete deployment <deployment-name> -n <namespace>
   ```
 
-  **Verification:** for a corrected Deployment, `kubectl get pod -l <selector> -n <namespace>` shows `STATUS: Running` with `RESTARTS=0` for at least 30 minutes; for a converted Job, `kubectl get job` shows `COMPLETIONS: 1/1`.
-- **mitigation** (root): Capture the manifest and convert it to a `kind: Job` if the workload is genuinely batch.
+  **Risk:** Option A is a rolling update; undo with `kubectl rollout undo`. Option B removes the Deployment, its rollout history and its pods; re-create it from the copy. Scale it to zero first if running its work beside the Job is not safe. **Verification:** for a corrected Deployment, `kubectl get pod -l <selector> -n <namespace>` shows `STATUS: Running` with `RESTARTS=0` for at least 30 minutes; for a converted Job, `kubectl get job` shows `COMPLETIONS: 1/1`.
+- **mitigation** (root): Capture the manifest and prepare a `kind: Job` version if the workload is genuinely batch.
 
   ```bash
   kubectl get deployment <deployment-name> -n <namespace> -o yaml > /tmp/<name>.yaml
-  # Edit to kind: Job and apply the new manifest; delete the old Deployment.
+  # Edit a copy to kind: Job; apply it as in Option B above
   ```
 
-  **Risk:** Converting a Deployment to a Job changes its lifecycle semantics (no rolling update, no replica autoscaling); only correct if the workload is genuinely batch. **Duration:** Permanent — the workload kind should match its lifecycle. **Verification:** `kubectl get job` shows `COMPLETIONS: 1/1` with no restart loop.
+  **Risk:** None from this command (read only). A Job has no rolling update or replica autoscaling: convert only a genuinely batch workload. **Duration:** Until the Job replaces the Deployment. **Verification:** the saved file holds the full Deployment.
 
 ### Cause Z: Unidentified
 
@@ -510,11 +514,13 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 - **mitigation** (D): Capture a full diagnostic snapshot (Steps 1–10) and escalate to the application owner / platform on-call with the failure-mode summary. Optionally roll back to a known-good revision as a holding action.
 
   ```bash
-  kubectl rollout undo deployment/<deployment-name> -n <namespace>
+  # Capture first: a rollback replaces the pod, and its logs go with it
   kubectl get events -n <namespace> --sort-by='.lastTimestamp' --field-selector involvedObject.name=<pod-name>
+  kubectl logs <pod-name> -n <namespace> -c <container-name> --previous > /tmp/<pod>-previous.log
+  kubectl rollout undo deployment/<deployment-name> -n <namespace>
   ```
 
-  **Risk:** Rolling back to a previous revision can mask data-integrity changes if the new revision included migrations; verify the diff before reverting. **Duration:** Use only as a holding action while engaging the application owner with the gathered diagnostic artefacts. **Verification:** hand-off acknowledged by the receiving engineer; an incident ticket is opened with the captured artefacts attached and a follow-up owner assigned.
+  **Risk:** Only the pod template is rolled back: if the new revision ran migrations, the old code meets the new schema. Check the difference before reverting; undo by rolling out the newer revision again. **Duration:** Use only as a holding action while engaging the application owner with the gathered diagnostic artefacts. **Verification:** hand-off acknowledged by the receiving engineer; an incident ticket is opened with the captured artefacts attached and a follow-up owner assigned.
 
 ## Prevention
 
@@ -530,11 +536,11 @@ Expected output: kernel lines such as `Memory cgroup out of memory: Killed proce
 
 ## Sources
 
-- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — Priority 1. Container states (Waiting, Running, Terminated), terminated reasons (Error, OOMKilled, ContainerCannotRun), restartPolicy semantics, CrashLoopBackOff display.
+- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — Priority 1. Container states (Waiting, Running, Terminated), restartPolicy semantics, CrashLoopBackOff display.
 - [Kubernetes — Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/) — Priority 1. `kubectl describe pod`, restart count interpretation, event log fields, debugging procedure for crashing pods.
 - [Kubernetes — Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Priority 1. `kubectl logs --previous`, ephemeral debug containers, `kubectl debug node`, and copying files in/out of failed containers.
 - [Kubernetes — Debug Pods (general)](https://kubernetes.io/docs/tasks/debug/debug-application/) — Priority 1. Overall diagnostic flow for unhealthy pods, where CrashLoopBackOff documentation is rooted.
 - [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/) — Priority 1. Probe configuration parameters (initialDelaySeconds, periodSeconds, failureThreshold), startup-probe pattern for slow-starting apps, examples of aggressive probes causing restart loops.
 - [Kubernetes — Determine the Reason for Pod Failure](https://kubernetes.io/docs/tasks/debug/debug-application/determine-reason-pod-failure/) — Priority 1. `terminationMessagePath`, `terminationMessagePolicy: FallbackToLogsOnError`, `lastState.terminated` fields (exitCode, reason, signal, message).
 - [Kubernetes — ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) — Priority 1. envFrom / valueFrom.configMapKeyRef / volume references, `CreateContainerConfigError` failure mode, namespace and key-name constraints.
-- [AWS — Amazon EKS Troubleshooting](https://docs.aws.amazon.com/eks/latest/userguide/troubleshooting.html) — Priority 1 (vendor). EKS-specific CrashLoopBackOff contributors (aws-auth ConfigMap, IRSA token expiry, CNI not ready), exit-code interpretation on EKS optimized AMIs.
+- [containerd — CRI container start](https://github.com/containerd/containerd/blob/main/internal/cri/server/helpers.go) — Priority 1 (vendor source). `StartError` and exit code 128 for a container that cannot be started.

@@ -32,7 +32,7 @@ FaultMaven's browser extension provides rich implicit context that most RAG syst
 
 **Pre-retrieval filtering on this context should be the default path, not an optimization.** Every design decision should be evaluated through the lens of "does this exploit the context we uniquely have access to?" The `context_metadata` parameter in `hybrid_search()` exists for this purpose. Its designed source (#188) is the copilot's page context (copilot page-comprehension → API request body → `ToolContext` → `KBToolAdapter`). That source would justify the **hard** pre-filter (`filter_mode="hard"`) as well as the soft boost, and its cross-repo wiring is deferred. No live caller passes `context_metadata` today. A case-derived soft boost (#709) read `ProblemVerification.affected_services`. It never fired, because nothing wrote that field, and it would not have matched if it had: the field recorded the user's own service ("checkout"), while a runbook's `service` is the technology ("postgresql"). It was removed in #1880, along with `ToolContext.kb_context_metadata` and its pass-through. The copilot path wires the agent side when it is built.
 
-Neither live hybrid caller passes `context_metadata`. `kb_qa` and the question lookup (through `KnowledgeService.search_knowledge`, which is hybrid-only) take the same two-stage hybrid route (keyword recall + IDF reranker, #1272). Both get the reranker's vector/term/status/freshness blend, and the metadata signal scores lifecycle status alone.
+Neither live hybrid caller passes `context_metadata`. `kb_qa` and the question lookup (through `KnowledgeService.search_knowledge`, which is hybrid-only) take the same two-stage hybrid route (keyword recall + IDF reranker, #1272). Both get the reranker's vector/term blend with its status and age tie-break; the metadata signal is zero without a context.
 
 ```text
 ChromaDB Instance
@@ -101,14 +101,13 @@ Results from both queries are merged by deduplication, keeping the higher cosine
 
 ### Stage 2: Reranking
 
-Each candidate chunk is scored across four weighted signals:
+Each candidate chunk is scored on three weighted relevance signals, plus a bounded tie-break on status and age (below):
 
 | Signal | Weight | Computation |
 |--------|--------|-------------|
 | Vector similarity | 40% | Cosine score from ChromaDB, converted per §above (see note) |
 | Term overlap | 25% | Share of the query's **IDF-weighted** non-stop-word mass found in chunk text (no TF component) |
-| Metadata match | 20% | Domain/service alignment with `context_metadata` + verification status bonus/penalty |
-| Freshness | 15% | Half-life decay: `1 / (1 + age_days / 365)` based on `last_updated` |
+| Metadata match | 20% | Domain/service alignment with `context_metadata` |
 
 **The 40% is only 40% now.** Signal 1 reads the store's score directly, so before #1072 it carried `2·cos − 1`. The `−1` is constant across candidates and drops out of the ordering, but the *slope* did not: the vector signal moved the composite by `0.8·cos` while the other three — genuine 0–1 quantities — moved it by their stated weights. The vector signal was effectively double-weighted, and these four numbers never described the blend they configured. Correcting the conversion makes them accurate for the first time; measured against the shipped KB, top-5 ordering changes on roughly a third of queries, always as a reshuffle within the same document set rather than a different set of runbooks.
 
@@ -120,19 +119,16 @@ The weights have **not** been retuned on the corrected scale, deliberately. Pick
 
 **`rerank_score` rides with each result.** The blended score a hybrid hit was ordered by is written back on the hit, so a consumer can see and explain the ordering; it is relative to one candidate set and no admission floor may be expressed in it (that is `score`, the raw cosine). Two further fields once rode along for the KB cause seeder's grounding gate and were removed with it (fm#1295; see "Grounding, and the consumer that needed it" below).
 
-**Metadata match scoring details:**
+**Metadata match scoring details:** chunk domain matches the context's domain, +0.30; chunk service matches the context's service, +0.30; nothing without a context.
 
-| Condition | Score delta |
-|-----------|-------------|
-| Chunk domain matches case context domain | +0.30 |
-| Chunk service matches case context service | +0.30 |
-| Status is `verified` | +0.40 |
-| Status is `in-review` | +0.10 |
-| Status is `draft` | -0.10 |
-| Status is `stale` | -0.20 |
-| Status is `deprecated` | -0.30 |
+**Status and age are a tie-break, not relevance.** They say how far to trust a runbook, not whether it answers the question, so they add at most 0.015 to `rerank_score`:
 
-The components sum on `[-0.3, 1.0]` and are mapped **affinely** onto `[0, 1]`, not truncated at zero. Truncation destroyed the demotion half of the signal outright: with no case context (the shipped state — every pack runbook is `draft`) `draft`, `stale` and `deprecated` all clamped to `0.0`, so a runbook its author had marked DEPRECATED scored exactly as well as an unreviewed one, and the lifecycle ordering this table documents held only above zero (#1272). The map preserves every relative gap above; only the floor moves.
+| Tie-break | Most it adds | Value |
+|-----------|--------------|-------|
+| Trust (`status`) | 0.010 (`RERANK_MARGIN_TRUST`) | `verified` 1.0, `in-review` 0.75, `draft` or none 0.5, `stale` 0.25, `deprecated` 0 |
+| Freshness (`last_updated`) | 0.005 (`RERANK_MARGIN_FRESHNESS`) | `1 / (1 + age_days / 365)`; 0.5 with no date |
+
+No status and no date puts a chunk above one that is more relevant by 0.015 or more; between near-equal matches, such as two versions of one runbook, the verified or newer one wins. Until 2027-01 both were full signals (weights .20 and .15). That went unnoticed while every shipped runbook was a `draft` of about the same age; with ten of the 91 verified, the right runbook came first for 12 of 16 topics, 11 of 16 problem statements and 67 of 91 runbook titles, against 14, 15 and 80 with the tie-break. The size was measured on the shipped pack: the right runbook beats the best wrong one by 0.021 at the 10th percentile, and two texts of one runbook differ by 0.002 at the median. `test_kb_ranking_on_shipped_pack.py` holds the counts under three assignments of status and date.
 
 **Context metadata: hard filter vs soft boost.** When the extension provides high-confidence context (e.g., the user is on a PostgreSQL dashboard), domain/service should be applied as a **hard pre-filter** in the ChromaDB `where` clause — like scope filtering. Irrelevant chunks (Kubernetes runbooks for a PostgreSQL issue) should never enter Stage 1. When confidence is low or context is ambiguous, fall back to the soft rerank boost (+0.30) described above. The `filter_mode` parameter on `hybrid_search()` is implemented — `"hard"` adds domain/service to the `where` clause (`_apply_hard_metadata_filter`), `"soft"` (default) applies the rerank boost only. Neither mode has a live caller. The case-derived soft boost was removed (#1880), and the copilot context that would feed both modes (copilot → API → `KBToolAdapter`) is not built. Once it is, a caller can select `"soft"` for ambiguous context, or `"hard"` for high-confidence context to drop irrelevant chunks pre-retrieval.
 
@@ -153,7 +149,7 @@ Currently only the deep path is implemented. The fast path would bypass Stage 2 
 
 ### Dynamic Hybrid Weights
 
-The natural-language reranker weights are 40/25/20/15. SRE queries vary widely: pasting `CrashLoopBackOff` is a lexical match problem (text weight should dominate), while asking "why is my service slow after deploying the new cache layer" is a semantic problem. A fixed ratio would underweight lexical match for the exact-identifier queries that are extremely common in SRE workflows.
+The natural-language reranker weights are 40/25/20. SRE queries vary widely: pasting `CrashLoopBackOff` is a lexical match problem (text weight should dominate), while asking "why is my service slow after deploying the new cache layer" is a semantic problem. A fixed ratio would underweight lexical match for the exact-identifier queries that are extremely common in SRE workflows.
 
 The reranker therefore detects whether the query names something specific and, when it does, shifts term overlap weight from 25% to 40% and reduces vector similarity from 40% to 25% (`_rerank`, `RERANK_WEIGHT_*_ID` constants).
 
@@ -206,12 +202,12 @@ The full list of fields stored on each chunk is canonical in [knowledge-base-arc
 | `enterprise_id` | `where` clause | Stamped on every KB chunk since #1168 (the row's tenant; `add_documents` refuses a KB chunk without it). `build_kb_scope_filter` conjuncts it inside each arm of the scope filter (#1775): the caller's enterprise on the owner and team arms, the caller's or the platform (Standalone) value on the global arm. The term index reads only platform-stamped global chunks |
 | `domain`, `service` | Reranker metadata-match signal + hard pre-filter (`filter_mode="hard"`); both mechanism only | Matched against `context_metadata`, which no live caller supplies: the case-derived boost was removed (#1880), and the copilot page context is not built |
 | `symptom_class`, `severity` | Reranker metadata-match signal | Boost chunks whose taxonomy aligns with the query's failure-mode classification |
-| `status` | Reranker status weighting | `verified` +0.40, `in-review` +0.10, `draft` -0.10, `stale` -0.20, `deprecated` -0.30 |
-| `last_updated` | Reranker freshness signal + section label | Half-life decay; `kb_qa` notes a section's age on its label (`kb_sections.section_label`) |
+| `status` | Reranker tie-break + section label | At most 0.010 of `rerank_score` (§3) |
+| `last_updated` | Reranker tie-break + section label | At most 0.005 of `rerank_score` (§3); `kb_qa` notes a section's age on its label (`kb_sections.section_label`) |
 
 ### Staleness on the section label
 
-`kb_qa` puts what bears on trusting a section on the section's own label (`kb_sections.section_label`): its scope, its match score, `status` when it is not `verified`, and its age from `last_updated` (noted past 90 days, "may be out of date" past 180). A `deprecated` runbook is penalised in the reranker and should be excluded from the collection by lifecycle governance.
+`kb_qa` puts what bears on trusting a section on the section's own label (`kb_sections.section_label`): its scope, its match score, `status` when it is not `verified`, and its age from `last_updated` (noted past 90 days, "may be out of date" past 180). A `deprecated` runbook is never served (`WITHHELD_STATUSES`).
 
 ### Grounding, and the consumer that needed it (removed)
 
@@ -251,7 +247,7 @@ Agent calls: kb_qa(question)                 or: kb_qa(section="kb2")
   │     Admission: drop every candidate whose parent row is not complete
   │       and published (one SELECT); a check that cannot run raises,
   │       and the adapter reports a tool failure (#943)
-  │     Stage 2: rerank with 4-signal scoring (no context: metadata scores status)
+  │     Stage 2: rerank by relevance (no context: metadata scores 0)
   │
   ├── KbCitations.number(): each section gets one id for the turn (kb1, kb2, …)
   │
@@ -284,7 +280,7 @@ Agent calls: kb_qa(question)                 or: kb_qa(section="kb2")
 
 0.5 rejects the adjacent-vocabulary case and clears the weakest on-topic observation by 0.09. It is biased low on purpose: a section of another subject that passes is judged by a model that knows the case. **Re-derive it against both populations if the embedding model or corpus changes — do not nudge it.** A relative test (top-1 vs top-k spread) was evaluated and rejected: off-topic spread measured *wider* than on-topic (0.061 vs 0.023), which inverts the signal.
 
-The score it reads is always the raw per-chunk cosine: `_rerank` computes its four-signal composite to sort by, so the keyword and term-overlap legs reorder results but cannot lift one over the floor. And the text for no result says only that nothing close enough was returned; it does **not** claim the KB lacks coverage. A similarity score is not evidence about what the KB contains (same rule as #943).
+The score it reads is always the raw per-chunk cosine: `_rerank` computes its composite to sort by, so the keyword and term-overlap legs reorder results but cannot lift one over the floor. And the text for no result says only that nothing close enough was returned; it does **not** claim the KB lacks coverage. A similarity score is not evidence about what the KB contains (same rule as #943).
 
 ---
 
@@ -387,7 +383,7 @@ This maps onto FaultMaven's existing hypothesis lifecycle (ACTIVE → VALIDATED/
 |---------|--------|-------|
 | Hybrid search (Stage 1 + Stage 2) | **Implemented** | `KnowledgeVectorStore.hybrid_search()` |
 | Binary keyword search | **Implemented** | `$contains` via `where_document`, case-insensitive since #1272 — presence only, not BM25 |
-| Four-signal reranker | **Implemented** | Vector, term overlap, metadata match, freshness. Blend returned as `rerank_score` beside the cosine (#1272) |
+| Reranker | **Implemented** | Vector, term overlap, metadata match; status and age as a bounded tie-break. Blend returned as `rerank_score` beside the cosine (#1272) |
 | Corpus IDF (term index) | **Implemented** | `CorpusTermStats` — per-collection inverted index; weights term overlap, orders keyword probes, and decides query specificity (#1272) |
 | Dynamic hybrid weights | **Implemented** | Queries naming something rare (`IDENTIFIER_DF_RATIO`, 2% of chunks) shift term overlap to 40%, vector to 25% |
 | Hybrid on the question lookup | **Implemented** | `search_knowledge(min_score=…)` (hybrid-only) from `look_up_kb_question`; the floor is applied at admission, before the top-k cut (#1272) |
