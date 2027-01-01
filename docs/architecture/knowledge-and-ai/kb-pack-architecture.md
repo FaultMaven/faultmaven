@@ -24,7 +24,7 @@ strategy and retrieval mechanics, see
 
 ## Why a pack? (the problem it solves)
 
-The KB contains 91 built-in runbooks → ~1319 structure-aware chunks. Embedding
+The built-in runbooks make over a thousand structure-aware chunks. Embedding
 those with BGE-M3 on a CPU-limited pod takes **~50–85 minutes** — and it is
 genuinely CPU-FLOPs-bound, so no thread/batch tuning gets it under a startup
 window. The original design ran that embedding **inside the FastAPI lifespan,
@@ -60,7 +60,7 @@ A pack is a directory (transported as `kb-pack-<version>.tar.gz`):
   "version": "<informational, e.g. a date or git sha>",
   "model": "BAAI/bge-m3",
   "dim": 1024,
-  "total_chunks": 1319,
+  "total_chunks": 1183,
   "vectors_sha256": "<sha256 of the vectors.npz bytes>",
   "runbooks": [
     {
@@ -234,6 +234,11 @@ which reads those public sources and produces the pack. (The toolkit's
 `data/runbooks/` is a symlink to the public sources, so there is a single physical
 copy and no drift.) The app *consumes* a vendored baseline snapshot of the pack.
 
+**Only a runbook with `status: verified` is packed.** `kb-build-pack` leaves every
+other one out, and `check_kb_pack.py` refuses a pack that holds one. A draft stays
+in the sources, where it can be read, edited and reviewed, and ships only after
+the review in [runbook-verification.md](../../development/runbook-verification.md).
+
 - Producer: `kb-build-pack` (toolkit) → `kb_toolkit/core/pack_builder.py`.
 - Chunking: **structure-aware**, matching the documented KB design (split on
   `##`/`###` headers + horizontal rules, 100–3000 char variable chunks — see
@@ -242,12 +247,12 @@ copy and no drift.) The app *consumes* a vendored baseline snapshot of the pack.
   (`kb_toolkit/core/structure_chunker.py`); its general-purpose fixed-size
   `DocumentChunker` is **not** used for the pack.
 - Freshness gate: `scripts/check_kb_pack.py` (this repo, pre-commit + CI) verifies
-  the committed pack is structurally valid **and in sync with the sources** under
-  `resources/knowledge/runbooks/`, in both directions by content hash. A source
-  runbook missing from the pack fails it, so a PR that edits a runbook without
-  rebuilding the pack fails CI (`kb-build-pack --check` makes this one check on
-  the toolkit side). So do a pack runbook that matches no source (deleted, or
-  edited without a rebuild), a missing sources directory, and a runbook whose
+  the committed pack is structurally valid **and holds exactly the verified
+  sources** under `resources/knowledge/runbooks/`, by content hash. A verified
+  source missing from the pack fails it, so a PR that edits a runbook without
+  rebuilding the pack fails CI. So do a pack runbook that is not verified, or
+  that matches no source (deleted, or edited without a rebuild)
+  (`kb-build-pack --check` makes these checks on the toolkit side), a missing sources directory, and a runbook whose
   `chunk_index` values do not run `0..n-1` in list order (which startup refuses).
   It also checks that each chunk's text is the text its vector was embedded from
   (#1286): per chunk, `text_sha256` (of the text) and `pair_sha256` (of that hash

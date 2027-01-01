@@ -2195,7 +2195,7 @@ def enforce_runbook_security(content: str) -> None:
     publishes: template, conversion and case drafts) and by
     ``update_document_metadata`` for a new body. The shipped pack is exempt
     (``shipped=True``, ``bootstrap/kb_init.py`` only): vendored, reviewed
-    source, and its 91 bodies hold no error here (pinned).
+    source, and its bodies hold no error here (pinned).
 
     Line endings are normalised for the check only, so a line number is the
     one the author sees.

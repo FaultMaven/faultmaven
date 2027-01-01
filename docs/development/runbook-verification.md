@@ -1,6 +1,7 @@
 # Verifying a shipped runbook
 
-What `status: verified` means on a runbook under `resources/knowledge/runbooks/`, and how one gets it. The runbook format is
+What `status: verified` means on a runbook under `resources/knowledge/runbooks/`, and how one gets it. Only a verified runbook
+ships: the pack build leaves every other status out, and CI refuses a pack that holds one. The runbook format is
 in [runbook-content-architecture.md](../architecture/knowledge-and-ai/runbook-content-architecture.md); the pack build is in
 [kb-pack-architecture.md](../architecture/knowledge-and-ai/kb-pack-architecture.md).
 

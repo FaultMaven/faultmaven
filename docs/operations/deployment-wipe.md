@@ -317,7 +317,7 @@ Those need different operator actions, so they are never collapsed — and the
 inventory refuses to say "all empty" about tables it did not read.
 
 `knowledge_items` is reported but never asserted: it is 0 immediately after the
-migrations and ~91 after `kb_seed`, and both are correct at their own point in
+migrations and the number of runbooks in the pack after `kb_seed`, and both are correct at their own point in
 the sequence. Under `TENANT_PROVIDER=multi` the startup KB bootstrap is skipped,
 so the pack comes from the audited `kb_seed` job — not from a restart.
 
