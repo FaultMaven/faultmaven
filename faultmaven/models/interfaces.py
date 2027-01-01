@@ -640,6 +640,16 @@ class IKnowledgeVectorStore(ABC):
         pass
 
     @abstractmethod
+    async def holds_any(self, where: Dict[str, Any]) -> bool:
+        """Whether any chunk matches ``where``. Not row-checked, so ``True``
+        promises no result, and nothing read is served.
+
+        Raises:
+            ValueError: ``where`` names no scope key.
+        """
+        pass
+
+    @abstractmethod
     async def delete_documents_by_parent_id(
         self, parent_document_id: str, *, retries: int = 2
     ) -> int:

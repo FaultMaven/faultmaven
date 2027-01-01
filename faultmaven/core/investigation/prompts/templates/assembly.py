@@ -785,7 +785,9 @@ def get_prompt_for_case(
 
         if case.state == CaseState.INQUIRY:
             return INQUIRY_TEMPLATE.format(
-                knowledge_help=inquiry_knowledge_help(given_tools, carried),
+                knowledge_help=inquiry_knowledge_help(
+                    given_tools, carried, builtin=case.runbook_use == "all"
+                ),
                 knowledge_check=inquiry_knowledge_check(given_tools, carried),
                 reading_uploaded_files=inquiry_reading_uploaded_files(
                     given_tools, carried

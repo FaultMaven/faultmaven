@@ -116,6 +116,7 @@ async def _turn(
     used=(),
     message="still behind",
     reply="Add consumers.",
+    knowledge=None,
     **kwargs,
 ):
     """One turn on the real engine: what it returned, and its prompt."""
@@ -124,7 +125,9 @@ async def _turn(
     repo.get = AsyncMock(return_value=None)
     llm = MagicMock()
     llm.supports_tool_calling = MagicMock(return_value=True)
-    engine = MilestoneEngine(llm, repo, investigation_tools=registry)
+    engine = MilestoneEngine(
+        llm, repo, investigation_tools=registry, knowledge_service=knowledge
+    )
     schema = (
         InquiryResponse
         if case.state == CaseState.INQUIRY
