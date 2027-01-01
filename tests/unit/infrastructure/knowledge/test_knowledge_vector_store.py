@@ -6,10 +6,8 @@ import pytest
 
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
     KB_COLLECTION,
-    RERANK_WEIGHT_FRESHNESS,
-    RERANK_WEIGHT_FRESHNESS_ID,
-    RERANK_WEIGHT_METADATA,
-    RERANK_WEIGHT_METADATA_ID,
+    RERANK_MARGIN_FRESHNESS,
+    RERANK_MARGIN_TRUST,
     RERANK_WEIGHT_TERM_OVERLAP,
     RERANK_WEIGHT_TERM_OVERLAP_ID,
     RERANK_WEIGHT_VECTOR,
@@ -18,6 +16,7 @@ from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
     SCOPE_PRIORITY,
     KnowledgeVectorStore,
 )
+from faultmaven.modules.knowledge.taxonomy import RunbookStatus
 from tests.utils import admit_every_parent
 
 #: The tenant stamp every KB chunk must carry since #1168 — ``add_documents``
@@ -149,36 +148,15 @@ class TestComputeMetadataScore:
         assert score >= 0.6
 
     def test_no_context_metadata(self):
-        """No case context means no domain/service boost.
-
-        "No boost" is now the NEUTRAL point of the mapped range, not 0.0. The
-        components sum on [-0.3, 1.0] and are mapped affinely onto [0, 1] so
-        that the demotion half of the status signal survives; 0.0 is reserved
-        for the most-demoted state (#1272). What this test pins is that an
-        unboosted chunk scores exactly what a status-less, context-less chunk
-        scores — no more, no less.
-        """
-        score = KnowledgeVectorStore._compute_metadata_score(
-            {"domain": "networking"}, {}
-        )
-        assert score == KnowledgeVectorStore._compute_metadata_score({}, {})
+        """No case context, no boost; the lifecycle status is not relevance."""
         assert (
-            0.0
-            < score
-            < KnowledgeVectorStore._compute_metadata_score({"status": "verified"}, {})
+            KnowledgeVectorStore._compute_metadata_score({"domain": "networking"}, {})
+            == 0.0
         )
-
-    def test_verified_status_boost(self):
-        score = KnowledgeVectorStore._compute_metadata_score({"status": "verified"}, {})
-        assert score >= 0.4
-
-    def test_deprecated_status_penalty(self):
-        """Deprecated content should score lower than no-status content."""
-        deprecated = KnowledgeVectorStore._compute_metadata_score(
-            {"status": "deprecated"}, {}
+        assert (
+            KnowledgeVectorStore._compute_metadata_score({"status": "verified"}, {})
+            == 0.0
         )
-        no_status = KnowledgeVectorStore._compute_metadata_score({}, {})
-        assert deprecated < no_status or deprecated == 0.0
 
     def test_domain_mismatch_no_boost(self):
         score = KnowledgeVectorStore._compute_metadata_score(
@@ -245,13 +223,13 @@ class TestComputeFreshnessScore:
 class TestRerank:
     """Tests for the full reranking pipeline."""
 
-    def test_verified_content_ranked_higher(self):
-        """Verified chunks should outrank unverified at similar vector scores."""
+    def test_verified_wins_between_near_equal_matches(self):
+        """Status settles a near-tie."""
         candidates = [
             _make_result("unverified", 0.85, content="memory leak troubleshooting"),
             _make_result(
                 "verified",
-                0.83,
+                0.845,
                 content="memory leak troubleshooting guide",
                 status="verified",
                 last_updated="2026-03-01",
@@ -284,15 +262,15 @@ class TestRerank:
         )
         assert reranked[0]["id"] == "right_domain"
 
-    def test_stale_content_ranked_lower(self):
-        """Very old content should rank below fresh content."""
+    def test_newer_wins_between_near_equal_matches(self):
+        """Age settles a near-tie."""
         candidates = [
             _make_result(
                 "stale", 0.85, content="how to fix OOM", last_updated="2020-01-01"
             ),
             _make_result(
                 "fresh",
-                0.83,
+                0.845,
                 content="how to fix OOM errors",
                 last_updated="2026-03-01",
             ),
@@ -300,6 +278,50 @@ class TestRerank:
         query_terms = ["fix", "oom"]
         reranked = KnowledgeVectorStore._rerank(candidates, query_terms, {})
         assert reranked[0]["id"] == "fresh"
+
+    @pytest.mark.parametrize("worse", list(RunbookStatus))
+    @pytest.mark.parametrize("better", list(RunbookStatus))
+    @pytest.mark.parametrize(
+        "query, weight",
+        [("", RERANK_WEIGHT_VECTOR), ("error 503", RERANK_WEIGHT_VECTOR_ID)],
+    )
+    def test_no_status_or_age_puts_a_worse_match_first(
+        self, worse, better, query, weight
+    ):
+        """A relevance gap of the two margins together is never reversed."""
+        gap = (RERANK_MARGIN_TRUST + RERANK_MARGIN_FRESHNESS) / weight
+        candidates = [
+            _make_result(
+                "worse",
+                0.80,
+                content="fix X",
+                status=worse.value,
+                last_updated="2999-01-01",
+            ),
+            _make_result(
+                "better",
+                0.80 + gap + 1e-6,
+                content="fix X",
+                status=better.value,
+                last_updated="2000-01-01",
+            ),
+        ]
+        reranked = KnowledgeVectorStore._rerank(candidates, ["fix"], {}, query=query)
+        assert reranked[0]["id"] == "better"
+
+    def test_equal_matches_follow_the_lifecycle(self):
+        order = ["verified", "in-review", "draft", "stale", "deprecated"]
+        candidates = [
+            _make_result(status, 0.80, content="fix X", status=status)
+            for status in reversed(order)
+        ]
+        reranked = KnowledgeVectorStore._rerank(candidates, ["fix"], {})
+        assert [c["id"] for c in reranked] == order
+
+    def test_an_unknown_status_counts_as_a_draft(self):
+        trust = KnowledgeVectorStore._compute_trust_score
+        assert trust({}) == trust({"status": "blessed"}) == trust({"status": "draft"})
+        assert trust({"status": ["verified"]}) == trust({"status": "draft"})
 
     def test_high_term_overlap_boosts(self):
         """Chunk containing all query terms should outrank one with fewer."""
@@ -351,24 +373,6 @@ class TestDeduplicateCandidates:
 
 class TestRerankWeights:
     """Verify reranker weight configuration."""
-
-    def test_default_weights_sum_to_one(self):
-        total = (
-            RERANK_WEIGHT_VECTOR
-            + RERANK_WEIGHT_TERM_OVERLAP
-            + RERANK_WEIGHT_METADATA
-            + RERANK_WEIGHT_FRESHNESS
-        )
-        assert abs(total - 1.0) < 0.001
-
-    def test_identifier_weights_sum_to_one(self):
-        total = (
-            RERANK_WEIGHT_VECTOR_ID
-            + RERANK_WEIGHT_TERM_OVERLAP_ID
-            + RERANK_WEIGHT_METADATA_ID
-            + RERANK_WEIGHT_FRESHNESS_ID
-        )
-        assert abs(total - 1.0) < 0.001
 
     def test_default_vector_is_largest(self):
         assert RERANK_WEIGHT_VECTOR > RERANK_WEIGHT_TERM_OVERLAP
