@@ -8,7 +8,9 @@ The databases, the storage, the gate and the steps are those of
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
+import json
 import logging
 import shutil
 from datetime import timedelta
@@ -168,6 +170,12 @@ async def test_a_trim_that_lands_in_a_check_leaves_it_unchecked(here):  # noqa: 
     assert [at for _, at in await _rows(here, case)] == [None]
 
 
+async def test_a_case_that_was_undone_since_the_list_was_read(here):  # noqa: F811
+    case = await _marked(here)
+    await _undo(here, case)
+    assert (await _check(here, case, renew=False)).kind == "later"
+
+
 @pytest.mark.parametrize("how", ["missing", "size", "content"])
 @pytest.mark.parametrize("name", ALL)
 async def test_an_untrimmed_case_gets_a_new_archive(here, name, how):  # noqa: F811
@@ -219,6 +227,21 @@ async def test_a_trimmed_case_is_reported_until_it_is_good(
     path.write_bytes(kept)
     run = await here.run()
     assert (dict(run.checks), run.failed) == ({"good": 1}, False)
+
+
+@pytest.mark.parametrize("trimmed", [False, True])
+async def test_a_manifest_that_cannot_be_used_is_not_good(here, trimmed):  # noqa: F811
+    """Its hash is right, and its format is none that this program knows."""
+    case = await _marked(here, trimmed)
+    path = _folder(here, case) / (await _rows(here, case))[0][0] / MANIFEST
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"format": 2}))
+    given = {"h": hashlib.sha256(path.read_bytes()).hexdigest(), "c": case}
+    await here.rows(
+        "UPDATE case_archives SET manifest_hash = :h WHERE case_id = :c", **given
+    )
+    run = await here.run()
+    assert run.checks["damaged" if trimmed else "renewed"] == 1
+    assert run.wrong[case].endswith("an unknown format")
 
 
 async def test_a_marked_case_without_a_row_loses_nothing(here):  # noqa: F811
