@@ -6,10 +6,12 @@ service: general
 symptom_class: [auth_failure, service_unavailable]
 severity: critical
 scope: global
-version: "2.0.1"
-last_updated: "2026-08-26"
-verified_by: "kb-researcher"
-status: draft
+version: "2.0.2"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [tls, ssl, certificates, x509, expiry, openssl, certbot, cert-manager, acme, lets-encrypt]
 difficulty: intermediate
 ---
@@ -19,7 +21,7 @@ difficulty: intermediate
 - `curl: (60) SSL certificate problem: certificate has expired` on any HTTPS endpoint
 - Browser errors: `NET::ERR_CERT_DATE_INVALID`, `SEC_ERROR_EXPIRED_CERTIFICATE`, `SSL_ERROR_EXPIRED_CERT_ALERT`
 - Application logs: `x509: certificate has expired or is not yet valid`, `TLS handshake error: remote error: tls: expired certificate`
-- Java applications: `javax.net.ssl.SSLHandshakeException: PKIX path validation failed: CERT_NOT_YET_VALID` or `CERT_EXPIRED`
+- Java applications: `javax.net.ssl.SSLHandshakeException` with `PKIX path validation failed: ... validity check failed`, caused by `CertificateExpiredException: NotAfter: <date>`
 - Kubernetes Ingress returning 502 or refusing TLS connections; `kubectl get certificates -A` shows `Ready=False`
 - `openssl s_client` verify return code is non-zero (e.g., `Verify return code: 10 (certificate has expired)`)
 - Service-mesh mTLS failures logged as `certificate verify failed` when either the client or server leaf cert has passed `notAfter`
@@ -27,7 +29,7 @@ difficulty: intermediate
 
 ## Applicability
 
-Applies to any service serving or validating X.509 TLS certificates: NGINX, Apache, HAProxy, Kubernetes Ingress controllers, AWS ALB/NLB, Istio/Envoy mTLS, and API gateways. Covers certificates from any CA: Let's Encrypt (90-day validity), commercial CAs (1-year validity), and private/internal CAs. Requires `openssl` CLI access and shell or `kubectl` access to the certificate-serving host or cluster. Emergency renewal requires credentials for the certificate authority or ACME client (certbot, cert-manager, ACM).
+Applies to any service serving or validating X.509 TLS certificates: NGINX, Apache, HAProxy, Kubernetes Ingress controllers, AWS ALB/NLB, Istio/Envoy mTLS, and API gateways. Covers certificates from any CA: Let's Encrypt (90 days by default, 6 days for opt-in short-lived certificates), commercial and cloud CAs (ACM public certificates: 198 days), and private/internal CAs. Requires `openssl` CLI access and shell or `kubectl` access to the certificate-serving host or cluster. Emergency renewal requires credentials for the certificate authority or ACME client (certbot, cert-manager, ACM). Commands and output labels were checked against the documentation of OpenSSL 3.0, Certbot 5.x (4.0.0 changed when a certificate is due, see Cause A), cert-manager 1.22 with `cmctl`, kubectl 1.38, ingress-nginx 1.15 (object names in Cause G), AWS CLI 2, chrony 4.5 and systemd 263 (`timedatectl`); older releases can print different labels.
 
 ## Diagnostic Steps
 
@@ -45,11 +47,12 @@ openssl x509 -in /path/to/cert.pem -noout -checkend 86400
 echo "Exit code: $?"
 ```
 
-Exit code 0 = valid for at least 24 h. Exit code 1 = expired or expiring within 24 h.
+Exit code 0 = valid for at least 24 h. A non-zero exit code = expired or expiring within 24 h.
 
 ### Step 2: Inspect the full chain for expired intermediates
 
 ```bash
+cd "$(mktemp -d)"    # an empty directory, so no existing file is touched
 openssl s_client -connect <host>:443 -servername <host> -showcerts </dev/null 2>/dev/null | \
   awk '/BEGIN CERT/,/END CERT/{print}' | \
   csplit -z -f cert- - '/BEGIN CERT/' '{*}' 2>/dev/null
@@ -57,10 +60,9 @@ for f in cert-*; do
   echo "=== $f ==="
   openssl x509 -in "$f" -noout -subject -issuer -dates
 done
-rm -f cert-*
 ```
 
-Expected output: each intermediate shows `notAfter` in the future. An expired intermediate (e.g., `DST Root CA X3`) will show a past `notAfter` and is the chain root cause.
+Expected output: the first certificate is the leaf; each certificate after it shows `notAfter` in the future.
 
 ### Step 3: Confirm the certificate covers the hostname
 
@@ -79,7 +81,7 @@ timedatectl status
 chronyc tracking 2>/dev/null || ntpq -p 2>/dev/null
 ```
 
-Expected output: `timedatectl` shows `NTP synchronized: yes` and system time matches UTC within a few minutes. `System time offset` reported by `chronyc tracking` should be under 1 second.
+Expected output: `timedatectl` shows `System clock synchronized: yes` and system time matches UTC within a few minutes. The `System time` line of `chronyc tracking` should be under 1 second.
 
 ### Step 5: Check automated renewal status
 
@@ -91,7 +93,7 @@ certbot certificates
 certbot renew --dry-run
 ```
 
-Expected output: `certbot.timer` is `active (waiting)` and `certbot certificates` shows a non-expired `VALID` date. If `--dry-run` fails, the ACME challenge path is broken.
+Expected output: `certbot.timer` is `active (waiting)` (where the package installs that timer; otherwise look for `certbot renew` in the crontab or `systemctl list-timers`) and `certbot certificates` shows `(VALID: N days)`. A failing `--dry-run` means renewal against the staging server does not work; its output names the reason.
 
 For cert-manager:
 
@@ -114,7 +116,7 @@ aws acm describe-certificate --certificate-arn <arn> \
   --query 'Certificate.[Status,NotAfter,RenewalSummary]'
 ```
 
-Expected output: `Status=ISSUED` and `RenewalStatus=SUCCESS`. If `RenewalStatus=FAILED`, DNS validation records were removed.
+Expected output: `Status=ISSUED` and `RenewalStatus=SUCCESS` (or `PENDING_AUTO_RENEWAL`). `RenewalStatus` of `PENDING_VALIDATION` or `FAILED` means ACM could not validate a domain name during renewal. Run it in the Region of the load balancer that uses the certificate.
 
 ### Step 6: Compare on-disk certificate against live endpoint
 
@@ -165,13 +167,14 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
 - D: the service is completely unreachable over HTTPS (points at Symptom Recognition)
 
 **Indicators:**
-- root: [Step 1] `notAfter` date is in the past
+- root: [Step 1] `notAfter` date is in the past, and [Step 6] the certificate on disk is the same expired one (same serial)
 - s2: [Symptom] `certificate has expired` in client or server logs
 
 **Interventions:**
-- **remediation** (root): enable the certbot timer and a deploy hook so renewals run automatically at the 30-day threshold.
+- **remediation** (root): enable the scheduled `certbot renew` task and a deploy hook so renewals run automatically (Certbot 4.0.0 and later renews when less than 1/3 of the lifetime remains; earlier versions at a fixed 30 days).
 
   ```bash
+  systemctl list-timers | grep -i certbot    # a timer may exist already; some packages use cron
   systemctl enable --now certbot.timer
   cat > /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh << 'HOOK'
   #!/bin/bash
@@ -181,17 +184,16 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
   certbot renew --dry-run
   ```
 
-  **Verification:** re-run Step 1; `notAfter` is ~90 days in the future and `certbot renew --dry-run` succeeds without errors.
-- **mitigation** (root): force an immediate renewal to restore service now.
+  **Risk:** Low. The `cat` line replaces an existing hook of that name: check first. Undo with `systemctl disable --now certbot.timer` and by removing the hook. The dry run uses the staging server and changes no certificate. **Verification:** `certbot renew --dry-run` succeeds without errors and the timer is listed.
+- **mitigation** (root): renew the expired certificate now.
 
   ```bash
-  certbot renew --force-renewal
-  # Or a specific domain
-  certbot certonly --force-renewal -d <domain>
-  systemctl reload nginx
+  certbot certificates                       # note the Certificate Name
+  certbot renew --cert-name <cert-name>      # an expired certificate is due, so nothing needs forcing
+  nginx -t && systemctl reload nginx
   ```
 
-  **Risk:** Certbot reuses the existing ACME account and domain config; rate-limited if multiple forced renewals were recently attempted. **Duration:** 1-5 minutes; ACME validation typically completes in under 60 seconds. **Verification:** re-run Step 1; `notAfter` is in the future.
+  **Risk:** Low. Certbot keeps the earlier certificate files beside the new ones. Do not use `certbot renew --force-renewal`: without `--cert-name` it renews every certificate on the host, and each counts against the CA's rate limits (Let's Encrypt: 5 certificates per identical set of names per 7 days), which can block the one you need. If renewal fails, fix what the error names before retrying. **Duration:** Usually minutes. **Verification:** re-run Step 1; `notAfter` is in the future.
 
 ---
 
@@ -219,7 +221,7 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
   chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
   ```
 
-  **Verification:** re-run Step 6; on-disk and live endpoint show the same serial and a future `notAfter`.
+  **Risk:** Low. Replaces an existing hook of that name: check first; undo by removing the file. Certbot runs it only after a successful renewal, so it does not fix the running server: use the mitigation for that. **Verification:** after the next renewal re-run Step 6; on-disk and live endpoint show the same serial and a future `notAfter`.
 - **mitigation** (s1): reload the running web server to pick up the on-disk certificate now.
 
   ```bash
@@ -249,7 +251,7 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
 
 **Indicators:**
 - s2: [Step 5] `kubectl get certificates -A` shows `READY=False`
-- s2: [Step 5] `kubectl describe certificate` shows a challenge failure reason or `Waiting for DNS-01 challenge propagation`
+- s1: [Step 5] `kubectl get challenges -A` (or `kubectl describe challenge`) shows a failure reason or stays at `Waiting for dns-01 challenge propagation` / `Waiting for http-01 challenge propagation`
 - root: [Step 7] port 80 connection refused or DNS TXT record absent
 
 **Interventions:**
@@ -260,22 +262,25 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
   kubectl describe clusterissuer <issuer-name>
   kubectl auth can-i create ingress --as=system:serviceaccount:cert-manager:cert-manager -n <namespace>
 
-  # For DNS-01 — check the DNS provider secret is current
-  kubectl get secret <dns-provider-secret> -n cert-manager -o yaml
+  # For DNS-01 — check the DNS provider secret exists and when it was made (shows key names and sizes, no values)
+  kubectl describe secret <dns-provider-secret> -n cert-manager
   ```
 
-  **Verification:** re-run Step 5; `kubectl get certificates -A -o wide` shows `READY=True` and `kubectl get orders,challenges -A` returns no pending items.
-- **mitigation** (s1): force re-issuance by deleting the stale CertificateRequest after fixing the challenge.
+  **Risk:** None from these commands (read only). Open only the challenge path on port 80, and keep the old DNS credential until the new one works. **Verification:** re-run Step 5; `kubectl get certificates -A -o wide` shows `READY=True` and `kubectl get orders,challenges -A` returns no pending items.
+- **mitigation** (s1): after fixing the challenge, trigger re-issuance of the one affected Certificate.
 
   ```bash
   kubectl get challenges -A
   kubectl describe challenge <challenge-name> -n <namespace>
+  cmctl renew <cert-name> -n <namespace>
 
-  # cert-manager recreates the CertificateRequest automatically
-  kubectl delete certificaterequest -n <namespace> --all
+  # Last resort, only if issuance stays stuck after cmctl renew: delete the latest
+  # CertificateRequest of this one Certificate (never --all)
+  kubectl get certificaterequest -n <namespace>
+  kubectl delete certificaterequest <latest-request-of-this-certificate> -n <namespace>
   ```
 
-  **Risk:** Low. Deleting stale CertificateRequest/Challenge resources causes cert-manager to re-attempt issuance. **Duration:** 2-10 minutes for ACME validation after the challenge is fixed. **Verification:** re-run Step 5; the Certificate goes `READY=True`.
+  **Risk:** Low. The current Secret is not deleted. Deleting a CertificateRequest cannot be undone; at worst it causes a duplicate issuance. Each issuance counts against the CA's rate limits (Let's Encrypt: 5 per identical set of names per 7 days), so fix the challenge before retrying. **Duration:** Usually minutes once the challenge works. **Verification:** re-run Step 5; the Certificate goes `READY=True`.
 
 ---
 
@@ -284,7 +289,7 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
 **Statement:** The leaf certificate is valid but an intermediate CA certificate in the served chain has passed its `notAfter` date, so chain validation fails on clients doing full-chain verification.
 
 **Chain:**
-- root: an intermediate CA certificate in the served chain has passed its `notAfter` (e.g. DST Root CA X3, expired Oct 2021)
+- root: an intermediate CA certificate in the served chain has passed its `notAfter` (e.g. Let's Encrypt R3, expired 2025-09-15)
 - s1: clients walk the chain leaf-to-root and hit the expired intermediate during path validation
 - s2: path validation terminates with `certificate has expired` / `PKIX path validation failed`, even though the leaf is still valid
 - D: clients performing full-chain verification reject the connection (points at Symptom Recognition)
@@ -294,15 +299,20 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
 - root: [Step 2] one of the intermediate certs shows a past `notAfter`
 
 **Interventions:**
-- **remediation** (root): replace the expired intermediate with the CA's current one and reload; ensure certbot/cert-manager always bundle the full chain (default for both).
+- **remediation** (root): replace the expired intermediate with the CA's current one and reload. If certbot or cert-manager manages the files, renew that one certificate instead (`certbot renew --cert-name <cert-name> --force-renewal` or `cmctl renew`): both write the full chain.
 
   ```bash
-  curl -o intermediate.pem https://letsencrypt.org/certs/lets-encrypt-r3.pem
+  openssl x509 -in /path/to/cert.pem -noout -issuer
+  # Download that issuer's PEM from the CA's own certificate page (Let's Encrypt: https://letsencrypt.org/certificates/);
+  # intermediates rotate, so never reuse a saved URL
+  curl -fLo intermediate.pem <pem-url-from-the-CA-page>
+  openssl x509 -in intermediate.pem -noout -subject -dates   # subject = the issuer above; notAfter in the future
+  cp -p /path/to/fullchain.pem /path/to/fullchain.pem.bak
   cat /path/to/cert.pem intermediate.pem > /path/to/fullchain.pem
   nginx -t && systemctl reload nginx
   ```
 
-  **Verification:** re-run Step 2; all intermediates show future `notAfter`. Run `openssl s_client -connect <host>:443 -servername <host> -verify_return_error </dev/null 2>&1 | grep "Verify return code"` and confirm `0 (ok)`.
+  **Risk:** Medium. Overwrites the served chain file, and a wrong intermediate breaks TLS for every client. Undo by copying the `.bak` file back and reloading. A forced renewal instead issues a new certificate and counts against the CA's rate limits. **Verification:** re-run Step 2; all intermediates show future `notAfter`. Run `openssl s_client -connect <host>:443 -servername <host> -verify_return_error </dev/null 2>&1 | grep "Verify return code"` and confirm `0 (ok)`.
 
 ---
 
@@ -317,8 +327,8 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
 - D: client- or server-side validation rejects the handshake as expired (points at Symptom Recognition)
 
 **Indicators:**
-- s2: [Step 1] `notAfter` appears in the past from the affected host, but a remote check confirms the certificate is valid
-- root: [Step 4] `timedatectl status` shows `NTP synchronized: no` or a significant offset
+- s2: [Step 1] `notAfter` is later than real UTC but earlier than `date -u` on the affected host ([Step 4]); `-checkend 0` fails on that host and passes on a host with a correct clock
+- root: [Step 4] `timedatectl status` shows `System clock synchronized: no`, or `date -u` is ahead of a trusted clock
 
 **Interventions:**
 - **remediation** (root): permanently enable NTP and confirm chrony is synchronized.
@@ -328,7 +338,7 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
   chronyc tracking
   ```
 
-  **Verification:** re-run Step 4; `timedatectl status` shows `NTP synchronized: yes`. Re-run Step 1 from the affected host; `notAfter` is in the future.
+  **Risk:** Medium. Starting time synchronization can step the clock backwards at once (see the mitigation). Undo with `timedatectl set-ntp false`; a step already made stays. **Verification:** re-run Step 4; `timedatectl status` shows `System clock synchronized: yes`. On the affected host `openssl x509 -in <cert> -noout -checkend 0` exits 0.
 - **mitigation** (root): force an immediate one-time hard time sync to clear the skew now.
 
   ```bash
@@ -339,7 +349,7 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
   timedatectl status
   ```
 
-  **Risk:** Correcting time can briefly confuse time-dependent processes (cron jobs, scheduled tasks); verify before and after. **Duration:** Immediate; `chronyc makestep` forces a one-time hard sync within seconds. **Verification:** re-run Step 4; offset is near zero and `NTP synchronized: yes`.
+  **Risk:** Medium. The clock jumps back at once and the jump cannot be undone; software that depends on time (databases, schedulers, anything measuring intervals) can be seriously affected, so stop or drain it on this host first. **Duration:** Immediate. **Verification:** re-run Step 4; offset is near zero and `System clock synchronized: yes`.
 
 ---
 
@@ -348,17 +358,17 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
 **Statement:** AWS Certificate Manager could not auto-renew a certificate because the CNAME DNS validation record it reuses for renewals was deleted from the hosted zone.
 
 **Chain:**
-- root: the `_<hash>.<domain>` CNAME validation record ACM reuses for renewals was removed (DNS migration, zone recreation, manual cleanup)
-- s1: ACM cannot prove domain ownership, so auto-renewal fails silently with no default CloudWatch alarm
-- s2: the certificate is left unrenewed and reverts to `PENDING_VALIDATION` / `RenewalStatus=FAILED` until it expires
+- root: the `_<hash>.<domain>` CNAME validation record ACM reuses for renewals was removed
+- s1: ACM cannot prove domain ownership, so auto-renewal does not complete; ACM only sends AWS Health and EventBridge events (from 30 days before expiry), unseen unless routed to an alert
+- s2: the certificate stays `ISSUED` with `RenewalStatus=PENDING_VALIDATION` until it expires, then shows `RenewalStatus=FAILED`
 - D: the ALB/NLB serves an expired certificate and clients reject it (points at Symptom Recognition)
 
 **Indicators:**
-- s2: [Step 5] `RenewalStatus=FAILED` in ACM describe output
-- s2: [Step 5] ACM console or CLI shows `PENDING_VALIDATION` on a certificate that was previously `ISSUED`
+- s2: [Step 5] `RenewalSummary.RenewalStatus` is `PENDING_VALIDATION` (certificate not yet expired) or `FAILED` (already expired)
+- root: [Step 5] the CNAME listed in the certificate's `DomainValidationOptions` does not resolve in public DNS (`dig CNAME <cname-name>`)
 
 **Interventions:**
-- **remediation** (root): re-add the required CNAME validation record so ACM can validate and auto-renew.
+- **remediation** (root): re-add the required CNAME validation record. This renews the certificate only while `RenewalStatus` is `PENDING_VALIDATION` and the certificate is in use by an AWS service. Once it is `FAILED` the certificate has expired: request a new one (mitigation).
 
   ```bash
   aws acm describe-certificate --certificate-arn <arn> \
@@ -368,19 +378,20 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
     --change-batch '{"Changes":[{"Action":"UPSERT","ResourceRecordSet":{"Name":"<cname-name>","Type":"CNAME","TTL":300,"ResourceRecords":[{"Value":"<cname-value>"}]}}]}'
   ```
 
-  **Verification:** re-run Step 5; `aws acm describe-certificate ... --query 'Certificate.[Status,RenewalSummary]'` shows `Status=ISSUED` and `RenewalStatus=SUCCESS`.
-- **mitigation** (s2): if the cert cannot be renewed in time, request a fresh one and swap the listener certificate.
+  **Risk:** Low. `UPSERT` replaces an existing record of the same name and type: note its value first. Undo by restoring that value, or deleting a new record. **Verification:** re-run Step 5; `Status=ISSUED` and `RenewalStatus=SUCCESS` (the status can take several hours to update).
+- **mitigation** (s2): request a fresh certificate and swap it into the listener.
 
   ```bash
   aws acm request-certificate --domain-name <domain> \
     --validation-method DNS --subject-alternative-names <san1> <san2>
 
-  # Once validated, swap the listener certificate
+  # Create its validation CNAME; only when its Status is ISSUED, note the listener's current ARN and swap
+  aws elbv2 describe-listeners --listener-arns <listener-arn> --query 'Listeners[].Certificates'
   aws elbv2 modify-listener --listener-arn <listener-arn> \
     --certificates CertificateArn=<new-cert-arn>
   ```
 
-  **Risk:** Low. Updating the listener certificate takes effect within seconds with zero downtime; roll back with `aws elbv2 modify-listener --listener-arn <arn> --certificates CertificateArn=<old-arn>`. **Duration:** 5-30 minutes for DNS propagation and ACM re-validation. **Verification:** `openssl s_client -connect <alb-dns>:443 -servername <domain> </dev/null 2>/dev/null | openssl x509 -noout -dates` confirms a future `notAfter`.
+  **Risk:** Medium. Replaces the listener's default certificate only (SNI certificates stay); request every name the old one had, or clients of a missing name fail. Undo with the same command and the old ARN, which brings the old certificate back. **Duration:** Depends on DNS propagation and ACM validation. **Verification:** Step 1 against `<alb-dns>:443` with `-servername <domain>` shows a future `notAfter`.
 
 ---
 
@@ -395,18 +406,20 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
 - D: clients are served the expired certificate and reject the connection (points at Symptom Recognition)
 
 **Indicators:**
-- s1: [Step 5] `kubectl get certificates -A` shows `READY=True` with a recent `notAfter`
+- s1: [Step 5] `kubectl get certificates -A` shows `READY=True` for the Certificate
 - s2: [Step 6] the Secret contains a valid cert but the live endpoint serves an expired cert (differing serials)
 
 **Interventions:**
-- **remediation** (root): force cert-manager to rewrite a fresh Secret so the controller's watch fires.
+- **remediation** (root): find out whether the controller can still read Secrets, and upgrade a controller whose watch is faulty. Do not delete the TLS Secret to force an update: it holds the only valid certificate and key, and cert-manager does not recommend deleting it.
 
   ```bash
-  kubectl delete secret <tls-secret-name> -n <namespace>
-  kubectl get certificate <cert-name> -n <namespace> -w
+  # ingress-nginx names; both must answer "yes"
+  kubectl auth can-i list secrets -n <namespace> --as=system:serviceaccount:ingress-nginx:ingress-nginx
+  kubectl auth can-i watch secrets -n <namespace> --as=system:serviceaccount:ingress-nginx:ingress-nginx
+  kubectl logs -n ingress-nginx deployment/ingress-nginx-controller --tail=200 | grep -i secret
   ```
 
-  **Verification:** re-run Step 6; the Secret and live endpoint serials match with a future `notAfter`.
+  **Risk:** None from these commands (read only). If an answer is "no", the controller lacks the `list` and `watch` on Secrets that its version ships with: take that to the cluster's RBAC owner, since this access exposes private keys; this runbook gives no RBAC change. **Verification:** both answers are "yes"; after the next renewal the Step 6 serials match without a restart.
 - **mitigation** (s2): restart the Ingress controller to force a full Secret re-read now.
 
   ```bash
@@ -414,7 +427,7 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
   kubectl rollout status deployment/ingress-nginx-controller -n ingress-nginx
   ```
 
-  **Risk:** Low. The restart causes a brief (< 5 s) reload pause during which new connections may fail; existing connections are not dropped. Roll back with `kubectl rollout undo deployment/ingress-nginx-controller -n ingress-nginx`. **Duration:** Under 2 minutes for the rollout to complete. **Verification:** re-run Step 6; live endpoint serial matches the Secret.
+  **Risk:** Medium. Every controller pod is replaced: a stopping pod gets TERM and, when its grace period ends, KILL, so expect connections still open through it to end. With the default `RollingUpdate` strategy old pods are stopped only after new ones are up; if the Deployment's `.spec.strategy.type` is `Recreate`, all pods stop first and nothing answers until the new ones are ready. Running connections cannot be restored, and there is nothing to roll back (`kubectl rollout undo` would only replace the pods again). **Duration:** Until the next renewal, if the watch stays broken. **Verification:** re-run Step 6; live endpoint serial matches the Secret.
 
 ---
 
@@ -430,21 +443,21 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
 
   ```bash
   openssl s_client -connect <host>:443 -servername <host> -showcerts </dev/null 2>/dev/null > /tmp/cert-chain.txt
-  openssl s_client -connect <host>:443 -servername <host> -verify_return_error </dev/null 2>&1 >> /tmp/cert-chain.txt
+  openssl s_client -connect <host>:443 -servername <host> -verify_return_error </dev/null >> /tmp/cert-chain.txt 2>&1
   cat /tmp/cert-chain.txt
   ```
 
-  **Risk:** Low; a temporary TLS bypass or traffic rerouting minimises impact while escalating — never leave TLS verification bypassed in production. **Duration:** Escalate immediately. **Verification:** confirm with the escalation team that a valid certificate is serving (`openssl s_client` verify return code `0 (ok)`).
+  **Risk:** Low; the commands read the served chain and write it to /tmp/cert-chain.txt, replacing a file of that name. Do not disable TLS verification on clients as a workaround. **Duration:** Escalate immediately. **Verification:** confirm with the escalation team that a valid certificate is serving (`openssl s_client` verify return code `0 (ok)`).
 
 ## Prevention
 
-- **Automate renewal with deploy hooks.** Configure certbot with `systemctl enable --now certbot.timer` and a deploy hook that reloads the web server. For cert-manager, set `renewBefore: 360h` (15 days) on every Certificate resource:
+- **Automate renewal with deploy hooks.** Configure certbot with `systemctl enable --now certbot.timer` and a deploy hook that reloads the web server. cert-manager renews at two thirds of the lifetime by default (30 days before expiry for a 90-day certificate); if you set `renewBefore`, do not go below that margin:
 
   ```yaml
   apiVersion: cert-manager.io/v1
   kind: Certificate
   spec:
-    renewBefore: 360h
+    renewBefore: 720h    # 30 days, for a 90-day certificate
   ```
 
 - **Alert at 30, 14, and 7 days before expiry.** Use Prometheus `blackbox_exporter` with the `probe_ssl_earliest_cert_expiry` metric:
@@ -475,15 +488,15 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
   done
   ```
 
-- **Prefer short-lived certificates (Let's Encrypt, 90-day).** Short validity forces regular automation testing and limits exposure from compromised private keys. Commercial 1-year certificates mask renewal pipeline failures for months before expiry.
+- **Prefer short-lived certificates (Let's Encrypt, 90-day).** Short validity forces regular automation testing and limits exposure from compromised private keys. Longer-lived certificates mask renewal pipeline failures for months before expiry.
 
-- **Verify renewal pipelines in staging.** Test the full renewal path using Let's Encrypt staging (`certbot certonly --staging -d <domain> --dry-run`) to catch firewall, DNS, and permission issues without consuming production rate limits.
+- **Verify renewal pipelines in staging.** Test the full renewal path using Let's Encrypt staging (`certbot certonly -d <domain> --dry-run`, which uses the staging server) to catch firewall, DNS, and permission issues without consuming production rate limits.
 
 - **Ensure deploy hooks cover all certificate consumers.** If multiple services (NGINX, HAProxy, a sidecar proxy) share a certificate directory, each must have its own reload hook. Missing one service silently leaves it serving the expired certificate.
 
 - **Protect DNS validation records.** Tag or comment ACM CNAME validation records in Route 53 so DNS engineers know not to delete them. For cert-manager, use a dedicated subdelegated DNS zone for `_acme-challenge.*` records.
 
-- **Monitor NTP synchronization.** Alert on `timedatectl status` showing `NTP synchronized: no` for more than 5 minutes. Clock skew causes spurious TLS failures that are difficult to distinguish from genuine expiry incidents.
+- **Monitor NTP synchronization.** Alert on `timedatectl status` showing `System clock synchronized: no` for more than 5 minutes. Clock skew causes spurious TLS failures that are difficult to distinguish from genuine expiry incidents.
 
 ## Sources
 
@@ -492,4 +505,7 @@ Expected output: HTTP-01 path returns any response (even 404) without connection
 - [Let's Encrypt Documentation](https://letsencrypt.org/docs/) — ACME protocol, challenge types, rate limits, chain of trust, and certificate lifecycle. Priority 1.
 - [Certbot User Guide](https://eff-certbot.readthedocs.io/en/stable/using.html) — Certificate issuance, renewal, deploy hooks, and troubleshooting. Priority 1.
 - [OpenSSL s_client Manual](https://docs.openssl.org/3.0/man1/openssl-s_client/) — Official reference for TLS connection testing, certificate chain inspection, and verification flags. Priority 1.
+- [cert-manager Certificate resource](https://cert-manager.io/docs/usage/certificate/) — Re-issuance with `cmctl renew`, warning against deleting the Secret, default renewal time. Priority 1.
+- [AWS ACM: Check a certificate's renewal status](https://docs.aws.amazon.com/acm/latest/userguide/check-certificate-renewal-status.html) — Meaning of `PENDING_VALIDATION` and `FAILED`. Priority 1.
+- [ingress-nginx RBAC](https://kubernetes.github.io/ingress-nginx/deploy/rbac/) — Service account and the Secret permissions the controller needs. Priority 1.
 - [Prometheus blackbox_exporter](https://github.com/prometheus/blackbox_exporter) — TLS certificate expiry monitoring via `probe_ssl_earliest_cert_expiry` metric. Priority 2.

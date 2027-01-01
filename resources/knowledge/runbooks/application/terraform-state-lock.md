@@ -6,10 +6,12 @@ service: terraform
 symptom_class: [timeout]
 severity: high
 scope: global
-version: "2.0.1"
-last_updated: "2026-08-17"
-verified_by: "kb-researcher"
-status: draft
+version: "2.0.2"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [terraform, state, lock, iac, infrastructure-as-code, dynamodb, s3-backend, terraform-cloud]
 difficulty: intermediate
 ---
@@ -18,16 +20,16 @@ difficulty: intermediate
 
 - `Error acquiring the state lock` with a `Lock Info` block containing `ID`, `Who`, `Operation`, `Created` fields
 - `ConditionalCheckFailedException: The conditional request failed` during S3+DynamoDB backend lock acquisition
-- Terraform commands hang indefinitely when `-lock-timeout` is not configured and another operation holds the lock
+- Terraform commands fail at once with the lock error when `-lock-timeout` is not set (the default is `0s`); with `-lock-timeout` set they retry for that long and then fail
 - CI/CD pipelines time out because a prior run was killed before releasing the lock
 - `Error: Error releasing the state lock` after a completed operation, leaving an orphaned entry for the next run
 - `ResourceNotFoundException` when the DynamoDB lock table does not exist
-- `Error: Backend initialization required: please run "terraform init"` when the lock table is misconfigured
 
 ## Applicability
 
 - Terraform v1.0 through v1.11+ and OpenTofu v1.6+
-- Any backend that supports locking: S3+DynamoDB, Azure Blob Storage, GCS, Consul, Terraform Cloud/Enterprise, or local filesystem
+- Any backend that supports locking: S3 (DynamoDB table or S3 lock file), Azure Blob Storage, GCS, Consul, Terraform Cloud/Enterprise, or local filesystem. With local state, `terraform force-unlock` cannot release a lock held by another process: ending that process is what releases it.
+- The DynamoDB commands (Step 4's `get-item`, Step 6, Cause C) apply only when the S3 backend sets `dynamodb_table`, which current Terraform documents as deprecated. With `use_lockfile = true` (Terraform 1.10 and later; experimental in 1.10) the lock is the S3 object `<key>.tflock` beside the state, and an empty DynamoDB lookup says nothing about it.
 - Requires shell access to the Terraform working directory, credentials for the state backend, and (for force-unlock) write access to the lock storage
 
 ## Diagnostic Steps
@@ -40,7 +42,7 @@ Record the full lock metadata from the error output. All downstream steps depend
 terraform plan 2>&1 | grep -A 10 "Lock Info:"
 ```
 
-Expected output: a block with `ID`, `Who`, `Operation`, `Created` fields. Note the `ID` value (needed for force-unlock) and the `Who` field (hostname/user that holds the lock).
+Expected output: a block with `ID`, `Path`, `Operation`, `Who`, `Version`, `Created` fields. Note the `ID` value (needed for force-unlock), the `Path` value (with S3+DynamoDB, the lock item's exact `LockID`) and the `Who` field (`user@hostname` of the lock holder).
 
 ### Step 2: Check whether the locking process is still alive
 
@@ -57,11 +59,11 @@ gh run list --workflow=terraform.yml --status=in_progress
 ps aux | grep '[t]erraform'
 ```
 
-Expected output: if any Terraform process is listed or a CI job shows `in_progress`, the lock is legitimate — do not force-unlock. An empty result means the lock is orphaned.
+Expected output: if any Terraform process is listed or a CI job shows `in_progress`, the lock is legitimate — do not force-unlock. An empty result counts only if you looked where the holder runs: the host (or container) named in `Who`, every CI system that runs this state, and the person named in `Who`. If the holder cannot be checked, treat the lock as live.
 
 ### Step 3: Calculate lock age
 
-Compare the `Created` timestamp from Step 1 to now. Locks older than 60 minutes with no active process are almost certainly orphaned.
+Compare the `Created` timestamp (UTC) from Step 1 to now. Age is a rule of thumb, not proof: a long apply can hold its lock for more than an hour.
 
 ```bash
 lock_created=$(date -d "2026-05-12 10:30:00 UTC" +%s)
@@ -70,7 +72,7 @@ age_minutes=$(( (now - lock_created) / 60 ))
 echo "Lock age: ${age_minutes} minutes"
 ```
 
-Expected output: `Lock age: N minutes`. Values above 60 with no active process (Step 2) confirm an orphaned lock.
+Expected output: `Lock age: N minutes`. A value far above the usual run time supports an orphaned lock only together with Step 2 showing that the holder is gone; age alone never justifies a force-unlock.
 
 ### Step 4: Inspect the backend lock entry directly
 
@@ -80,7 +82,8 @@ Query the lock storage to confirm the entry exists and retrieve its raw content.
 # S3+DynamoDB
 aws dynamodb get-item \
   --table-name terraform-locks \
-  --key '{"LockID": {"S": "<state-path>/terraform.tfstate"}}' \
+  --key '{"LockID": {"S": "<bucket>/<key>"}}' \
+  --consistent-read \
   --region <region>
 
 # Azure Blob
@@ -90,26 +93,29 @@ az storage blob show \
   --account-name <storage-account> \
   --query "properties.lease"
 
-# GCS
-gsutil stat gs://<bucket>/<state-path>
+# GCS: the lock is its own object beside the state, <prefix>/<workspace>.tflock
+# (default.tflock for the default workspace)
+gsutil stat gs://<bucket>/<prefix>/<workspace>.tflock
 ```
 
-Expected output: for DynamoDB, a JSON item with lock metadata if the lock is held; an empty response if already released. For Azure, a `leaseState: leased` value if held. An empty/missing result means the lock is already gone and the error may be transient.
+The DynamoDB `LockID` is the S3 bucket name, a slash, then the state's key (for example `my-terraform-state/production/terraform.tfstate`); it is the `Path` value from Step 1. A key without the bucket name matches nothing and reads as "no lock".
+
+Expected output: for DynamoDB, an `Item` whose `Info` attribute holds the lock metadata if the lock is held; no `Item` if already released. For Azure, a lease state of `leased` if held. For GCS, the `.tflock` object exists while the lock is held and is absent once it is released. An empty/missing result for the right key means the lock is already gone and the error may be transient.
 
 ### Step 5: Check for zombie Terraform processes on the local machine
 
-If `Who` in Step 1 points to the current machine, look for orphaned Terraform processes holding file descriptors on the state.
+If `Who` in Step 1 points to the current machine, look for Terraform processes that are still alive (suspended, backgrounded, or in a frozen shell).
 
 ```bash
 ps aux | grep '[t]erraform'
-lsof 2>/dev/null | grep terraform.tfstate
+lsof 2>/dev/null | grep terraform.tfstate   # local state only
 ```
 
-Expected output: if `lsof` shows open file handles on the state file, a local zombie process is holding the lock. Note the PID for resolution.
+Expected output: a listed Terraform process (a `T` in the `STAT` column means it is suspended). With local state, `lsof` shows its open handle on the state file; with a remote backend there is no local state file to hold, so an empty `lsof` rules nothing out. Note the PID for resolution.
 
 ### Step 6: Check whether the DynamoDB lock table exists
 
-Run this step only when the error message contains `ResourceNotFoundException` or `Backend initialization required`.
+Run this step only when the error message contains `ResourceNotFoundException`.
 
 ```bash
 aws dynamodb describe-table \
@@ -134,23 +140,22 @@ Expected output: `"ACTIVE"` if the table exists and is ready. A `ResourceNotFoun
 **Indicators:**
 - root: [Symptom] `Who` field identifies a CI runner hostname, not a developer workstation
 - s1: [Step 2] no active Terraform process found on the lock owner host and no CI job is `in_progress`
-- s1: [Step 3] lock age exceeds 60 minutes
+- s1: [Step 3] lock age is well beyond the pipeline's usual run time (over 60 minutes as a rule of thumb)
 
 **Interventions:**
-- **remediation** (root): force-unlock the orphaned lock record once Steps 2 and 3 confirm no active operation. The state metadata is the only thing modified; re-lock is automatic on the next operation, and a corrupted state can be restored with `terraform state push <backup.json>`.
+- **remediation** (root): stop runs from being killed while they hold the lock: set the CI job timeout well above the longest apply, run applies on non-preemptible runners, and do not cancel a job during `apply`. Clear the existing lock with the mitigation below. **Verification:** the next long apply finishes inside the job timeout and the following `terraform plan` reports no lock error.
+- **mitigation** (s1): force-unlock the orphaned lock record. **Precondition:** it is your own pipeline's lock, and Step 2 shows the run that took it has ended and nothing else is running on this state. If that cannot be shown, do not run it.
 
   ```bash
+  # Save the current state first
+  # The file holds any secrets in the state in plain text: keep it out of shared storage, delete it afterwards
+  terraform state pull > state-backup-$(date +%Y%m%d%H%M%S).json
+  # Only after Step 2 shows the lock holder is gone. Asks for confirmation;
+  # in a non-interactive shell add -force
   terraform force-unlock <lock-id-from-step-1>
   ```
 
-  **Verification:** run `terraform plan` and confirm it completes without a lock error, then run `aws dynamodb scan --table-name terraform-locks --region <region> --select COUNT` and confirm the count is 0.
-- **mitigation** (s1): clear the stale lock entry immediately to unblock the pipeline.
-
-  ```bash
-  terraform force-unlock <lock-id-from-step-1>
-  ```
-
-  **Risk:** force-unlocking while a legitimate operation is writing can corrupt state — confirm Steps 2 and 3 first. **Duration:** seconds to execute; lock is released immediately. **Verification:** re-run `terraform plan` and confirm no lock error.
+  **Risk:** the command removes only the lock and does not modify infrastructure, but it cannot be undone. If the holder was in fact still writing, two writers can corrupt the state. Restoring a backup with `terraform state push <backup.json>` is refused when the backup's lineage differs or the remote serial is higher; `-force` disables those checks, overwrites the remote state and is not recommended. The killed run may have applied only part of its changes: read the next plan before applying. **Duration:** the lock is released at once. **Verification:** `terraform plan` completes without a lock error. On S3+DynamoDB, `aws dynamodb get-item --table-name terraform-locks --key '{"LockID": {"S": "<bucket>/<key>"}}' --consistent-read --region <region>` returns no `Item`. Do not expect an empty table: Terraform keeps a `<bucket>/<key>-md5` digest item for each state, and other states' locks share the table.
 
 ---
 
@@ -166,15 +171,15 @@ Expected output: `"ACTIVE"` if the table exists and is ready. A `ResourceNotFoun
 **Indicators:**
 - root: [Symptom] error appears during a period of high commit/deployment activity
 - s1: [Step 2] an active Terraform process or an `in_progress` CI job is found for the lock owner
-- s1: [Step 3] lock age is recent (under 30 minutes)
+- s1: [Step 3] lock age is within the usual run time (under 30 minutes as a rule of thumb)
 
 **Interventions:**
 - **remediation** (root): add concurrency controls to the CI/CD pipeline to serialize Terraform operations so parallel triggers can never collide. Roll back by removing the `concurrency` / `resource_group` key.
 
   ```yaml
-  # GitHub Actions
+  # GitHub Actions: one group per state, not per branch
   concurrency:
-    group: terraform-${{ github.ref }}
+    group: terraform-production
     cancel-in-progress: false
   ```
 
@@ -183,7 +188,7 @@ Expected output: `"ACTIVE"` if the table exists and is ready. A `ResourceNotFoun
   resource_group: terraform-production
   ```
 
-  **Verification:** trigger two pipeline runs simultaneously and confirm the second queues behind the first rather than failing with a lock error.
+  With GitHub Actions only one run waits per group by default: a newer run cancels the one already pending. **Verification:** trigger two pipeline runs simultaneously and confirm the second queues behind the first rather than failing with a lock error.
 - **mitigation** (s1): wait out the active operation by extending the lock timeout instead of force-unlocking.
 
   ```bash
@@ -200,24 +205,15 @@ Expected output: `"ACTIVE"` if the table exists and is ready. A `ResourceNotFoun
 
 **Chain:**
 - root: the S3 backend's DynamoDB lock table is absent, was deleted, or was created with a key other than a `LockID` String hash key
-- s1: Terraform cannot read or write lock entries, raising `ResourceNotFoundException` or `ConditionalCheckFailedException`
+- s1: Terraform cannot read or write lock entries; an absent table raises `ResourceNotFoundException`
 - D: every Terraform operation against the workspace fails before acquiring a lock (points at Symptom Recognition)
 
 **Indicators:**
 - root: [Step 6] `ResourceNotFoundException` returned by `aws dynamodb describe-table`
-- s1: [Symptom] error message contains `ResourceNotFoundException` or `Backend initialization required`
+- s1: [Symptom] error message contains `ResourceNotFoundException` (not `ConditionalCheckFailedException`, which means the table works and the lock is held)
 
 **Interventions:**
-- **remediation** (root): create the lock table with the correct `LockID` hash key, confirm the backend block's `dynamodb_table` matches exactly, then re-initialize.
-
-  ```bash
-  aws dynamodb create-table \
-    --table-name terraform-locks \
-    --attribute-definitions AttributeName=LockID,AttributeType=S \
-    --key-schema AttributeName=LockID,KeyType=HASH \
-    --billing-mode PAY_PER_REQUEST \
-    --region <region>
-  ```
+- **remediation** (root): confirm the backend block's `dynamodb_table` and `region` name the table every other user of this state locks in, correct the block if they do not, then re-initialize. If the table never existed or was deleted, create it with the mitigation below.
 
   ```hcl
   terraform {
@@ -231,10 +227,10 @@ Expected output: `"ACTIVE"` if the table exists and is ready. A `ResourceNotFoun
   }
   ```
 
-  Run `terraform init -reconfigure` after fixing the backend block.
+  Run `terraform init -reconfigure` after fixing the backend block. **Precondition:** `bucket` and `key` are unchanged: `-reconfigure` ignores the earlier backend configuration and migrates no state. If they changed, use `terraform init -migrate-state`. `dynamodb_table` is deprecated in current Terraform; `use_lockfile = true` is the S3-native replacement.
 
   **Verification:** run `aws dynamodb describe-table --table-name terraform-locks --region <region> --query "Table.TableStatus"` and confirm `"ACTIVE"`, then run `terraform plan` and confirm it completes without a lock or initialization error.
-- **mitigation** (root): create the table immediately to unblock operations while the backend block is being corrected.
+- **mitigation** (root): create the missing table. **Precondition:** Step 6 was run against the account and region in the backend block and the table is absent there.
 
   ```bash
   aws dynamodb create-table \
@@ -245,43 +241,43 @@ Expected output: `"ACTIVE"` if the table exists and is ready. A `ResourceNotFoun
     --region <region>
   ```
 
-  **Risk:** low — creates a new table; does not modify existing state files. **Duration:** table becomes `ACTIVE` within 10–30 seconds. **Verification:** `aws dynamodb describe-table --table-name terraform-locks --region <region> --query "Table.TableStatus"` returns `"ACTIVE"`.
+  **Risk:** does not modify state files and can be undone by deleting the table. If colleagues lock in another table, two tables mean runs no longer see each other's locks. **Duration:** usable once the table is `ACTIVE`. **Verification:** `aws dynamodb describe-table --table-name terraform-locks --region <region> --query "Table.TableStatus"` returns `"ACTIVE"`.
 
 ---
 
 ### Cause D: Zombie Terraform process on local machine holding the lock
 
-**Statement:** A previously interrupted Terraform process on the local machine is still alive with open file descriptors on the state file, preventing the lock from being released even after the terminal session appears idle.
+**Statement:** A Terraform process on the local machine was suspended, backgrounded or left in a frozen shell and is still alive, so it still holds the state lock even though the terminal session appears idle.
 
 **Chain:**
 - root: a Terraform process is suspended (Ctrl-Z), backgrounded, or left in a frozen shell, retaining the state lock without making progress
-- s1: the process holds open file handles on the state file and keeps the backend lock record, while appearing detached from any active terminal
+- s1: the process keeps its lock (the backend lock record, or with local state a lock on the open state file) while appearing detached from any active terminal
 - D: new operations fail with `Error acquiring the state lock` despite an apparently idle session (points at Symptom Recognition)
 
 **Indicators:**
 - root: [Step 1] `Who` field contains the local machine hostname
-- s1: [Step 5] `lsof` shows open file handles on `terraform.tfstate`
-- s1: [Step 2] `ps aux` finds a Terraform process on the local machine with no associated terminal
+- s1: [Step 5] `ps aux` finds a Terraform process on the local machine that is suspended or that nobody is watching
+- s1: [Step 5] with local state only, `lsof` shows its open handle on `terraform.tfstate`
 
 **Interventions:**
-- **remediation** (root): back up the state, kill the zombie process, then force-unlock. Verify the backup matches expectations before re-running Terraform, because a resumed zombie could write with a stale lock and corrupt state.
+- **remediation** (root): end the process gracefully so that it releases its own lock. If its terminal is still reachable, bring it back (`fg`) and let it finish, or press Ctrl-C once. **Precondition:** the PID is a Terraform process of the user in `Who` from Step 1, running in this working directory, not another Terraform run.
 
   ```bash
+  # The file holds any secrets in the state in plain text: keep it out of shared storage, delete it afterwards
   terraform state pull > state-backup-$(date +%Y%m%d%H%M%S).json
-  kill <pid-from-step-5>
+  kill -TERM <pid-from-step-5>   # once: asks Terraform to shut down
+  kill -CONT <pid-from-step-5>   # a suspended process acts on it only when resumed
+  ps -p <pid-from-step-5>        # repeat until it is gone
+  ```
+
+  **Risk:** interrupting an apply cannot be undone and can leave its changes partly made. Wait for the exit: a second signal or `kill -9` ends Terraform at once and can lose state data. **Verification:** the process is gone, `terraform plan` reports no lock error and its changes are understood before the next apply.
+- **mitigation** (s1): remove a lock record the process left behind in a remote backend. **Precondition:** the process has exited (`ps -p` shows nothing) and the lock error remains.
+
+  ```bash
   terraform force-unlock <lock-id-from-step-1>
   ```
 
-  **Verification:** run `terraform plan` to confirm no lock error, then run `terraform state list | wc -l` and compare the resource count against the backup to confirm no resources were lost.
-- **mitigation** (s1): take a state backup before killing the process to bound the blast radius of a mid-apply interruption.
-
-  ```bash
-  terraform state pull > state-backup-$(date +%Y%m%d%H%M%S).json
-  kill <pid-from-step-5>
-  terraform force-unlock <lock-id-from-step-1>
-  ```
-
-  **Risk:** medium — killing a process mid-apply can leave partial state; take the state backup first. **Duration:** under 1 minute. **Verification:** `terraform plan` reports no lock error and `terraform state list` matches the backup.
+  **Risk:** cannot be undone; if the process is still alive it can write without the lock and corrupt the state. With local state the command does not work for another process's lock: that lock goes when the process ends. **Duration:** the lock is released at once. **Verification:** `terraform plan` reports no lock error.
 
 ---
 
@@ -290,35 +286,38 @@ Expected output: `"ACTIVE"` if the table exists and is ready. A `ResourceNotFoun
 **Statement:** The Terraform apply completed successfully but a transient backend error prevented the state lock from being released, leaving an orphaned lock entry despite the infrastructure changes being applied.
 
 **Chain:**
-- root: after writing the new state, Terraform's second call to delete the lock record fails (network blip, rate limit, or backend timeout)
+- root: after writing the new state, Terraform's call to delete the lock record fails (network blip, rate limit, or backend timeout)
 - s1: the lock record persists even though the apply is fully recorded and the state is intact and consistent
 - D: the next `terraform plan` or `apply` hits `Error acquiring the state lock` (points at Symptom Recognition)
 
 **Indicators:**
 - root: [Symptom] `Error: Error releasing the state lock` appears in the prior run's output immediately after `Apply complete!`
-- s1: [Step 4] lock entry exists in the backend but its `Operation` field shows `OperationTypeApply`
-- s1: [Step 3] lock age matches the time of the last successful apply
+- s1: [Step 4] lock entry still exists in the backend although the prior run printed `Apply complete!`
+- s1: [Step 3] the lock's `Created` time matches the start of that run
 
 **Interventions:**
-- **remediation** (root): force-unlock the stale record, then confirm state integrity. The state is already consistent, so this only removes the leftover lock.
+- **remediation** (root): force-unlock the stale record, then confirm state integrity. **Precondition:** the prior run printed `Apply complete!`, its process has exited (Step 2), and the lock `ID` is the one that run failed to release.
 
   ```bash
+  # Only after the run that took the lock has exited; asks for confirmation
   terraform force-unlock <lock-id-from-step-1>
   ```
+
+  **Risk:** removes only the lock, cannot be undone; if another run holds this lock, two writers can corrupt the state.
 
   ```bash
   terraform state list
   terraform show -json | jq '.terraform_version, .format_version'
   ```
 
-  **Verification:** run `terraform plan` and confirm it reports no changes (since the apply already completed) and no lock error, and confirm `aws dynamodb scan --table-name terraform-locks --region <region> --select COUNT` returns 0.
-- **mitigation** (root): remove the stale lock record immediately to unblock the next run.
+  **Verification:** run `terraform plan` and confirm it reports no changes (since the apply already completed) and no lock error. On S3+DynamoDB (`dynamodb_table` set), also confirm `aws dynamodb get-item --table-name terraform-locks --key '{"LockID": {"S": "<bucket>/<key>"}}' --consistent-read --region <region>` returns no `Item`; with `use_lockfile` the lock is the `<key>.tflock` object instead. The table is not empty after a release: the `<bucket>/<key>-md5` digest item stays.
+- **mitigation** (s1): while the precondition above is being checked, let the next run wait in case the lock clears.
 
   ```bash
-  terraform force-unlock <lock-id-from-step-1>
+  terraform plan -lock-timeout=5m
   ```
 
-  **Risk:** low — the state is already consistent; force-unlock simply removes a stale record. **Duration:** seconds. **Verification:** `terraform plan` completes without a lock error.
+  **Risk:** none to the state; the run fails after the timeout if the lock is still there. **Duration:** up to the timeout. **Verification:** the plan acquires the lock and completes.
 
 ---
 
@@ -345,7 +344,7 @@ Expected output: `"ACTIVE"` if the table exists and is ready. A `ResourceNotFoun
 
 ## Prevention
 
-- **Serialize Terraform operations in CI/CD.** Never allow parallel runs against the same state. Use GitHub Actions `concurrency` groups, GitLab CI `resource_group`, Jenkins `disableConcurrentBuilds()`, or Terraform Cloud workspace queuing.
+- **Serialize Terraform operations in CI/CD.** Never allow parallel runs against the same state. Use GitHub Actions `concurrency` groups, GitLab CI `resource_group`, Jenkins `disableConcurrentBuilds()`, or Terraform Cloud workspace queuing. With GitHub Actions, only one run waits per group by default: a newer run cancels the one already pending.
 
 - **Set `-lock-timeout` on all CI Terraform commands** to handle brief contention from near-simultaneous pipeline triggers:
 
@@ -364,20 +363,17 @@ Expected output: `"ACTIVE"` if the table exists and is ready. A `ResourceNotFoun
     --versioning-configuration Status=Enabled
   ```
 
-- **Monitor for stale lock entries.** Create a scheduled job that scans the DynamoDB table for items older than 1 hour and alerts the team:
+- **Monitor for stale lock entries.** Create a scheduled job that reads each lock item (`LockID` without the `-md5` suffix) and alerts when the `Created` time in its `Info` attribute is over 1 hour old. A bare item count is not a signal: digest items are always present.
 
-  ```bash
-  aws dynamodb scan \
-    --table-name terraform-locks \
-    --region <region> \
-    --select COUNT
-  ```
-
-- **Always use remote state with locking enabled.** Local state files offer no cross-machine protection. Configure S3+DynamoDB, Azure Blob, GCS, or Terraform Cloud as the backend.
+- **Always use remote state with locking enabled.** Local state files offer no cross-machine protection. Configure S3 (with `use_lockfile = true`, or a DynamoDB table on older versions), Azure Blob, GCS, or Terraform Cloud as the backend. S3 locking is opt-in: a bare S3 backend takes no lock.
 
 ## Sources
 
-- [Terraform Language: State Locking](https://developer.hashicorp.com/terraform/language/state/locking) — Priority 1. Official documentation on lock behavior, backend support matrix, lock timeout configuration, and `Lock Info` field descriptions.
+- [Terraform Language: State Locking](https://developer.hashicorp.com/terraform/language/state/locking) — Priority 1. Lock behavior, the multiple-writers warning, and when force-unlock may be used.
 - [Terraform CLI: force-unlock Command](https://developer.hashicorp.com/terraform/cli/commands/force-unlock) — Priority 1. Syntax, flags, usage, safety warnings, and when force-unlock is appropriate.
 - [Terraform Language: S3 Backend](https://developer.hashicorp.com/terraform/language/backend/s3) — Priority 1. DynamoDB lock table schema requirements (`LockID` string partition key), IAM/DynamoDB permissions, and backend configuration fields (`dynamodb_table`, `encrypt`, etc.).
+- [Terraform CLI: init Command](https://developer.hashicorp.com/terraform/cli/commands/init) — Priority 1. `-lock-timeout` default (`0s`), `-reconfigure` and `-migrate-state`.
+- [Terraform CLI: state push Command](https://developer.hashicorp.com/terraform/cli/commands/state/push) — Priority 1. Lineage and serial checks when restoring a state backup, and what `-force` disables.
+- [Terraform source v1.9.8: S3 backend client](https://github.com/hashicorp/terraform/blob/v1.9.8/internal/backend/remote-state/s3/client.go) — Priority 1. `LockID` is `<bucket>/<key>`; the `-md5` digest item.
+- [Terraform source v1.9.8: GCS backend state](https://github.com/hashicorp/terraform/blob/v1.9.8/internal/backend/remote-state/gcs/backend_state.go) — Priority 1. The lock is the `<prefix>/<workspace>.tflock` object.
 - [Terraform Language: Backend Configuration](https://developer.hashicorp.com/terraform/language/backend) — Priority 1. General backend initialization, reconfiguration, and locking support across all backends.

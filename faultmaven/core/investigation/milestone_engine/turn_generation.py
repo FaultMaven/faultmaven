@@ -209,13 +209,16 @@ async def _generate_turn_response(
     route_single_shot = bool(investigation_tools) and _route_toolless_turn_single_shot(
         processing_mode, case, force_tools
     )
+    if investigation_tools:
+        runbooks.withheld = await generator.why_no_runbook_search(case)
+        allowed = generator.allowed_tools(runbooks.withheld)
     # The turn's given set, computed ONCE: the first build, the #614 resize
     # and the tool loop's ``tools=`` all derive from the same registry, and a
     # single-shot turn is given nothing.
     given = (
         NO_TOOLS
         if route_single_shot or not investigation_tools
-        else generator.given_tools(allowed=generator.allowed_tools(case))
+        else generator.given_tools(allowed=allowed)
     )
     runbooks.offered = has(given, "kb_qa")
 
@@ -223,11 +226,11 @@ async def _generate_turn_response(
     # (``kb_pointers.py``). One that cannot gets the engine's own search, in this
     # prompt alone (``kb_turn_search.py``). Neither beside a question lookup,
     # which already shows what the knowledge base holds, nor for a question about
-    # the assistant itself, nor on a case that uses no runbooks.
+    # the assistant itself, nor when the case has no runbook to search.
     tool_context = None
     if (
         investigation_tools
-        and case.runbook_use != "none"
+        and not runbooks.withheld
         and kb_lookup is None
         and processing_mode != "agent_meta"
     ):
@@ -324,9 +327,7 @@ async def _generate_turn_response(
             min_output_tokens=TOOLLESS_INFERENCE_OUTPUT_FLOOR,
         )
     elif investigation_tools:
-        da_tools = generator.build_da_tool_schemas(
-            allowed=generator.allowed_tools(case)
-        )
+        da_tools = generator.build_da_tool_schemas(allowed=allowed)
         if tool_context is None:
             tool_context = await generator.build_tool_context(
                 case, user_id=user_id, redaction_ctx=redaction_ctx, given_tools=given

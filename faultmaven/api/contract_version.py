@@ -151,6 +151,24 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.15.1",
+        level="PATCH",
+        title=(
+            "A new case leaves the built-in runbooks out of its investigation, unless "
+            "the deployment or its creator chose otherwise."
+        ),
+        body=r"""`use_builtin_runbooks` is now false on a new case, and under `defaults` of
+`GET /auth/me/preferences`, where nothing set it: not all of the built-in runbooks have
+been reviewed yet. `use_runbooks` stays true. An existing case keeps its value, and so
+does a preference a user saved. A user who saved none follows the deployment, so their
+new cases change. `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT=true` restores the earlier
+default for a deployment.
+
+A question about the knowledge base itself still finds the built-in runbooks.
+
+PATCH: no field, type or status changes.""",
+    ),
+    ContractChange(
         version="19.15.0",
         level="MINOR",
         title=(

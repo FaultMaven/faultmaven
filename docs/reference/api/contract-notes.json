@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.15.0",
+  "contractVersion": "19.15.1",
   "entries": [
+    {
+      "body": "`use_builtin_runbooks` is now false on a new case, and under `defaults` of\n`GET /auth/me/preferences`, where nothing set it: not all of the built-in runbooks have\nbeen reviewed yet. `use_runbooks` stays true. An existing case keeps its value, and so\ndoes a preference a user saved. A user who saved none follows the deployment, so their\nnew cases change. `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT=true` restores the earlier\ndefault for a deployment.\n\nA question about the knowledge base itself still finds the built-in runbooks.\n\nPATCH: no field, type or status changes.",
+      "level": "PATCH",
+      "title": "A new case leaves the built-in runbooks out of its investigation, unless the deployment or its creator chose otherwise.",
+      "version": "19.15.1"
+    },
     {
       "body": "`metadata` of a `knowledge_base` entry in `sources` gains two keys, on a turn\nand in `GET /cases/{case_id}/messages`. Both are as they were on that turn.\n\n`status` is `draft`, `in-review`, `verified` or `stale`, or null when the runbook names\nnone of them. `last_updated` is the date in the runbook's text as YYYY-MM-DD, or null. Show a reader\nthat a source is `stale`: its runbook is marked out of date. A turn stored\nbefore this version has neither key, and a source the reader may not open\n(`metadata.access` is `restricted`) never has them.\n\nA runbook whose text says `status: deprecated` is no longer found: not by the\nassistant, by `POST /knowledge/search` or by the check for an existing runbook. It stays\nin the lists and in `POST /knowledge/documents/search`, the search for a document by its\nwords, and can be opened and edited. It is found again once its status changes.\n\nMINOR: two new keys in an open object. No shipped runbook is deprecated or stale.",
       "level": "MINOR",

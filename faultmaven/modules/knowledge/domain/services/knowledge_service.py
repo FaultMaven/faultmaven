@@ -3058,6 +3058,10 @@ class KnowledgeService(DocumentDeletionMixin):
         async with self._db_session_factory() as session:
             return await DatabaseKnowledgeItemRepository(session).builtin_item_ids()
 
+    async def holds_any(self, where: Dict[str, Any]) -> bool:
+        """See ``IKnowledgeService.holds_any``."""
+        return await self._vector_store.holds_any(where)
+
     async def admitted_generations(self, document_ids: Sequence[str]) -> Dict[str, str]:
         """Of ``document_ids``, each whose row is complete, published and not marked,
         mapped to the ``vector_generation`` it carries: the KB retrieval
