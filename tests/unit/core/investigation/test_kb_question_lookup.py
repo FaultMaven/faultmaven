@@ -209,6 +209,19 @@ class TestTheLookup:
         if use == "own":
             assert f"CANDIDATE 1 {marked}:" in block
 
+    @pytest.mark.parametrize("status", ["stale", "draft", "verified", None])
+    async def test_a_stale_candidate_is_marked_and_no_other_is(self, status):
+        """#3685: and what the turn cites carries the status and the date."""
+        known = {"status": status, "last_updated": "2026-06-24"}
+        deps = _deps([_hit("rb_a", 0.7).model_copy(update=known)])
+        question = {"kind": "lookup", "topic": "kafka", "from_context": False}
+        lookup = await look_up_kb_question(deps, _case(), question)
+        assert {k: lookup.entries[0][k] for k in known} == known
+        block = _render(lookup)
+        assert ("CANDIDATE 1 (marked stale):" in block) is (status == "stale")
+        assert ("marked out of date" in " ".join(block.split())) is (status == "stale")
+        assert "draft" not in block
+
     @pytest.mark.parametrize("use", ["all", "own", "none"])
     async def test_a_further_runbook_is_left_out_too(self, use):
         hits = [_hit(f"rb_{n}", 0.7 - n / 100) for n in range(5)]
