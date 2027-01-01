@@ -52,7 +52,7 @@ import unicodedata
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from chromadb.errors import NotFoundError
 
@@ -861,6 +861,34 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
             retries=2,
             retry_delay=1.0,
         )
+
+    async def read_documents(
+        self,
+        document_ids: Sequence[str],
+        *,
+        where: Dict[str, Any],
+        admit: AdmitParents,
+    ) -> List[Dict[str, Any]]:
+        """Known documents' chunks, under the caller's filter and row-checked
+        like a search. Nothing is embedded: that is most of a search's time."""
+        require_admit(admit, reader="KnowledgeVectorStore.read_documents")
+        self._require_kb_filter_present(KB_COLLECTION, where)
+        if not document_ids:
+            return []
+        named = {"parent_document_id": {"$in": list(document_ids)}}
+
+        def _read() -> List[Dict[str, Any]]:
+            got = self._get_or_create_collection(KB_COLLECTION).get(
+                where={"$and": [where, named]}, include=["documents", "metadatas"]
+            )
+            rows = zip(got["ids"], got["documents"], got["metadatas"])
+            return [{"id": i, "content": t, "metadata": m} for i, t, m in rows]
+
+        chunks = await self.call_external(
+            "read_documents", _read, timeout=10.0, retries=1
+        )
+        admitted = await admitted_hits(chunks, admit)
+        return sorted(admitted, key=lambda c: c["metadata"].get("chunk_index") or 0)
 
     # =========================================================================
     # Hybrid Search: Retrieval + Reranking Pipeline

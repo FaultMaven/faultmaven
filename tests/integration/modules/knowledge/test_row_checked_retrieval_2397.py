@@ -492,6 +492,26 @@ def _chunk_parents(kb) -> set[str]:
     return {md["parent_document_id"] for md in got["metadatas"]}
 
 
+async def _used_earlier(kb, *documents: str) -> List[str]:
+    """What the prompt lists of ``documents``, each used by an earlier reply."""
+    chunks = kb.chroma.get_collection(KB_COLLECTION).get(
+        where={"parent_document_id": {"$in": list(documents)}},
+        include=["metadatas", "documents"],
+    )
+    references = [
+        (md["parent_document_id"], text_)
+        for md, text_ in zip(chunks["metadatas"], chunks["documents"])
+    ]
+    assert {d for d, _ in references} == set(documents), "premise: vectors exist"
+    listed = await _registered_kb_qa(kb).find_used(references, _context())
+    return [c["metadata"]["parent_document_id"] for _, c in listed]
+
+
+async def test_a_stray_used_by_an_earlier_reply_is_not_listed(kb):
+    listed = await _used_earlier(kb, *STRAYS, REALS[0])
+    assert set(listed) == {REALS[0]}
+
+
 async def _no_door_serves(kb, item_id: str) -> None:
     assert item_id not in await _search_knowledge(kb)
     assert item_id not in await _documents(kb)

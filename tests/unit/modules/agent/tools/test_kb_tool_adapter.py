@@ -124,7 +124,7 @@ class TestKBToolAdapter:
         store = kb_store()
         result = await _adapter(store).execute_with_context({"section": "kb7"}, context)
         assert result.success is False
-        assert "No search of this turn" in result.error
+        assert "lists no section with that id" in result.error
         store.hybrid_search.assert_not_awaited()
 
     @pytest.mark.parametrize("section", [None, "", "none", "kb7"])

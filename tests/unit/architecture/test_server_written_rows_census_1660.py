@@ -179,6 +179,14 @@ OTHER_READERS: dict[tuple[str, str], tuple[int, str]] = {
         1,
         "the transcript API: a page of rows for a client to render",
     ),
+    (
+        "faultmaven/core/investigation/milestone_engine/kb_pointers.py",
+        "used_sections",
+    ): (
+        1,
+        "reads the sources stored with a row, never its words: a document id and "
+        "an excerpt, which only find the runbook section again",
+    ),
     ("faultmaven/modules/case/domain/models/archiving.py", "archive_notice"): (
         1,
         "the times of the user's rows (#3576); reads no message text",

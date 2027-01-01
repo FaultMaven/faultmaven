@@ -9,8 +9,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 
+from faultmaven.core.investigation.kb_question import section_heading, section_key
 from faultmaven.exceptions import RawModelContentRefused
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import KB_COLLECTION
 from faultmaven.models.interfaces import (
@@ -43,8 +44,8 @@ class KBToolAdapter(AgentTool):
     case driver's knowledge, #1919), never under anything the model supplies.
     It returns the sections themselves (``kb_sections.py``); no model writes an
     answer from them. A section it lists without showing is read with
-    ``section``, from what this turn's searches found, which the scope filter
-    and the admission check already passed.
+    ``section``, from what this turn's searches, or ``find_used``, found: the
+    scope filter and the admission check already passed it.
 
     ``admit`` is the knowledge module's admission check, bound when the
     adapter is built (``_create_investigation_tools``): every search the tool
@@ -88,7 +89,8 @@ class KBToolAdapter(AgentTool):
                     "type": "string",
                     "description": (
                         "Instead of a question: the id of a section an earlier "
-                        "result of this turn listed without showing it."
+                        "result of this turn listed without showing it, or one "
+                        "the prompt lists as used by an earlier reply."
                     ),
                 },
             },
@@ -116,11 +118,14 @@ class KBToolAdapter(AgentTool):
                     success=False,
                     data=None,
                     error=(
-                        "No search of this turn found a section with that id. "
+                        "This turn lists no section with that id. "
                         "Search with `question`."
                     ),
                 )
             citations.show([section_id])
+            logger.info(
+                "kb_qa section read: used_earlier=%s", section_id in citations.pointers
+            )
             return ToolResult(success=True, data=render_one(section_id, chunk))
 
         if not question:
@@ -191,6 +196,45 @@ class KBToolAdapter(AgentTool):
                     "it holds."
                 ),
             )
+
+    async def find_used(
+        self, references: Sequence[tuple[str, str]], context: ToolContext
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """The sections earlier replies used, as the knowledge base holds them
+        now, with this turn's ids: ``section`` then reads one whole.
+
+        ``references`` are document id and stored excerpt. A section is found
+        by the opening of its text, and after an edit by its heading, when only
+        one section has it. One the
+        case's scope or the admission check refuses, or that is gone, is left
+        out. Called by the engine, never by the model.
+        """
+        if context.kb_scope_filter is None:
+            return []
+        chunks = await self._vector_store.read_documents(
+            sorted({document_id for document_id, _ in references}),
+            where=context.kb_scope_filter,
+            admit=self._admit,
+        )
+        found = []
+        for document_id, excerpt in references:
+            own = [c for c in chunks if _parent(c) == document_id]
+            key, heading = section_key(document_id, excerpt), section_heading(excerpt)
+            same = [c for c in own if section_key(document_id, c["content"]) == key]
+            if not same and heading:
+                same = [c for c in own if section_heading(c["content"]) == heading]
+                if len(same) > 1:
+                    continue  # no telling which of them the reply used
+            match = same[0] if same else None
+            if match is not None and match not in found:
+                found.append(match)
+        listed = context.kb_citations.number(found)
+        context.kb_citations.pointers = frozenset(i for i, _ in listed)
+        return listed
+
+
+def _parent(chunk: dict[str, Any]) -> str:
+    return str((chunk.get("metadata") or {}).get("parent_document_id") or "")
 
 
 class CaseEvidenceQAAdapter(AgentTool):
