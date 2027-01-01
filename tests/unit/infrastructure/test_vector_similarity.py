@@ -143,7 +143,7 @@ class TestLoadBearingAssumptions:
 
 @pytest.mark.unit
 class TestRerankerConsumesTrueCosine:
-    """The reranker blends signal 1 with three genuine 0-1 signals.
+    """The reranker blends signal 1 with other genuine 0-1 signals.
 
     That only balances if signal 1 is one too. Under #1072 it carried
     ``2*cos - 1``, whose slope in the composite is double cosine's, so
@@ -205,7 +205,7 @@ class TestRerankerConsumesTrueCosine:
 
         The relevance threshold reads this score and is calibrated in cosine,
         so if `_rerank` ever starts writing its composite here, that threshold
-        silently moves into an uncalibrated four-signal space.
+        silently moves into an uncalibrated space.
         """
         from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
             KnowledgeVectorStore,

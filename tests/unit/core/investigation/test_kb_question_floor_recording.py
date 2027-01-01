@@ -105,7 +105,7 @@ async def test_a_covered_topic_reaches_its_runbook(row):
     assert _names(row, shown + list(lookup.other_titles))
     if not _names(row, shown):
         # Reached only through the further titles ("disk full on a linux
-        # server", whose runbook ranked sixth): the reply is told it may name
+        # server", whose runbook ranked fifth): the reply is told it may name
         # one of those.
         block = render_kb_lookup_block(lookup, PromptFence(mint_token()))
         assert "a further runbook's title plainly is" in block
