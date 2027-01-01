@@ -135,7 +135,7 @@ def test_it_needs_no_key_that_lists_the_deletion_records(deployment, monkeypatch
 def test_the_report_has_the_counts_and_each_case_that_needs_someone(
     deployment, monkeypatch, capsys
 ):
-    failed = ArchivingEnd("failed", "a storage error", storage_failed=True)
+    failed = ArchivingEnd("failed", "a storage error")
     deployment.archiver.due = {
         "case_1": ArchivingEnd("archived"),
         "case_2": ArchivingEnd("later"),
@@ -166,13 +166,14 @@ def test_the_report_has_the_checks(deployment, monkeypatch, capsys):
     deployment.settings.case.archiving_start_date = None  # it checks all the same
     assert _main(monkeypatch) == 1
     assert capsys.readouterr().out.splitlines()[2:] == [
-        "Archives checked: Good: 1  New: 1  Damaged: 1  Later: 1  Refused: 1  "
-        "Failed: 0  Left by the time: 0",
+        "Archives checked: Good: 1  Not good: 2  New: 1  Damaged: 1  Later: 1  "
+        "Refused: 1  Failed: 0  Left by the time: 0",
         "The archive not checked for longest: 3 days",
-        "Case case_4: its archive, the only copy, is not good, case.txt differs",
         "Case case_2: its archive was not good and a new one was written, "
         "case.txt missing",
-        "Case case_3: refused, uploads that are not in storage: file_1",
+        "Case case_3: its archive is not good, why; "
+        "refused, uploads that are not in storage: file_1",
+        "Case case_4: its archive, the only copy, is not good, case.txt differs",
     ]
 
 

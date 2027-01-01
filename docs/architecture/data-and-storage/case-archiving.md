@@ -94,7 +94,7 @@ anything. Stopped anywhere, the case is as it was, or it is archived.
 After an error before the commit of step 4, nothing can have been committed. The job tries to remove
 the three objects of its archive by their keys, and does not wait for the case's row again. What
 could not be removed is logged with the case's id. The report says it too where that storage error
-is the one told. An error that ends the run, of Redis or of the database, is told instead of it.
+is the one told. An error that ends the run is told instead of it.
 After an error of the commit itself, it first reads whether a row names the archive, under the
 case's lock, for which a commit under way has to finish. When that cannot be read, it removes
 nothing, and it does not let the gate go but stops renewing it. The gate then lapses by itself
@@ -112,14 +112,15 @@ How a case ends:
 | later | It is in use, or changed since step 2 | goes on |
 | refused | An upload is not in storage, or the content or its text cannot be archived | goes on, exit 1 |
 | failed | An error at this case, also a statement that the database refused for it | goes on, exit 1 |
-| failed, a storage error | Storage failed at an object of it | goes on, exit 1; ends at the third in a row |
+| failed, a storage error | Storage failed at an object of it, and still answers | goes on, exit 1 |
 
-Redis, or a database that does not answer, ends the run at once with exit 1. After an error before
-the commit, the job asks the database something that needs no case's row, to tell whether it still
-answers. The case at which a run ended is named with "the run ended at this case", except at the
-third storage error in a row, where it is named with that error. An operator can archive a case
-whose upload is lost, by its id (`--case`, `--accept-missing-uploads`); its archive names the upload
-as missing.
+Redis, a database or a file storage that does not answer ends the run at once with exit 1. After an
+error at a case, the job asks the database something that needs no case's row. After a storage error
+it then asks storage for an object that was never written, under a key that is no case's. A store
+that answers has not failed: the error is that case's alone, however many cases have one. When both
+have failed, the database is named, because it is asked first. The case at which a run ended is named
+with "the run ended at this case". An operator can archive a case whose upload is lost, by its id
+(`--case`, `--accept-missing-uploads`); its archive names the upload as missing.
 
 A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case
 that was not archived does not count towards the 300. Nothing bounds the time of one case but the
@@ -157,12 +158,15 @@ to be marked, not trimmed, not being deleted, and of an open enterprise. The old
 newest counts, and the 60 days start again. An upload that is not in storage is refused as for a case
 that is due, and `--case` with `--accept-missing-uploads` accepts it here too. The new archives are
 written after every other case was looked at, because each reads all uploads of its case again, and
-one that is refused is tried again at every run. Where the time ends before that, the case is
-reported as not good; `--case` takes that case alone.
+one that is refused is tried again at every run.
 
-Storage that fails says nothing about an object: it is the case's failure, and the third in a row
-ends the run, as above. After such a failure the next case is the one checked last, because those
-that fail at every run stay in front, and three of them would keep all others from their check.
+A storage error says nothing about an object: it is the case's failure, or ends the run, as above.
+
+A case is named with what is wrong with its archive as soon as that is found, and stays named when
+the run or its time ends before the new archive, or when the case is then in use. A new archive
+replaces those words, and a refusal or a failure is added to them. In the line of counts such a case
+is "Not good", and is counted once more by what became of its new archive. `--case` takes one case
+alone.
 
 The run exits 1 when an archive was not good, also when a new one was written, when a case failed or
 was refused, and when an archive that was not found good in this run was last found good, or else
@@ -205,15 +209,16 @@ they are. None of the three has the sidecar that the orphan clean-up reads, so i
 - **Repaired until the trim.** A marked case that is not trimmed gets a new archive, and its 60 days
   start again, when it has none that counts, or when the daily check finds an object the archive
   itself wrote missing or different. A lost upload is not repaired this way: see the trim.
-- **Without a row.** A run that was killed, a removal that failed or a commit whose outcome could not
-  be read can leave an archive, or part of one, that no row names. It is removed just before the case
-  gets its next archive, under the same gate. So what is left of a marked case stays while its archive
-  is good, and goes with its next one or with the case. The case's row is locked and its archives'
-  rows are read first. A run that still writes one has lost the gate by then: it has locked that row
-  already, and is waited for, or it gets no row. Of a trimmed case, and of a marked case without any
-  row, nothing is removed. A key that storage lists is used only if it is exactly that of an
-  archive's object of this case. A row that names another enterprise is hidden by row-level security
-  and protects nothing where the case has another row; the code writes none.
+- **Without a row.** A run that was killed, a removal that failed or a commit whose outcome could
+  not be read can leave an archive, or part of one, that no row names. It is removed just before the
+  case gets its next archive, under the same gate. So what is left of a marked case stays while its
+  archive is good, and goes with its next one or with the case. What storage cannot list or remove
+  then is logged with the case's id, and the case is archived all the same. The case's row is locked
+  and its archives' rows are read first. A run that still writes one has lost the gate by then: it
+  has locked that row already, and is waited for, or it gets no row. Of a trimmed case, and of a
+  marked case without any row, nothing is removed. A key that storage lists is used only if it is
+  exactly that of an archive's object of this case. A row that names another enterprise is hidden by
+  row-level security and protects nothing where the case has another row; the code writes none.
 
 Archiving never creates a runbook, and it leaves drafts and published runbooks alone.
 

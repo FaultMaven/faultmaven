@@ -112,10 +112,10 @@ def _print(run: Any, start: Any, named: Optional[str]) -> None:
         print(f"The oldest that waits: due {(run.now - run.oldest_due).days} days ago")
     if ends := run.checks:
         print(
-            f"Archives checked: Good: {ends['good']}  New: {ends['renewed']}  "
-            f"Damaged: {ends['damaged']}  Later: {ends['later']}  "
-            f"Refused: {ends['refused']}  Failed: {ends['failed']}  "
-            f"Left by the time: {ends['left']}"
+            f"Archives checked: Good: {ends['good']}  Not good: {ends['bad']}  "
+            f"New: {ends['renewed']}  Damaged: {ends['damaged']}  "
+            f"Later: {ends['later']}  Refused: {ends['refused']}  "
+            f"Failed: {ends['failed']}  Left by the time: {ends['left']}"
         )
     if run.oldest_unchecked:
         days = (run.now - run.oldest_unchecked).days

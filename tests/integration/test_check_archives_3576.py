@@ -285,7 +285,8 @@ async def test_a_case_whose_objects_a_failed_delete_cleared(here):  # noqa: F811
     shutil.rmtree(_folder(here, case).parent)
     for _ in range(2):
         run = await here.run()
-        lost = f"refused, uploads that are not in storage: {file_id}"
+        lost = f"its archive is not good, {MANIFEST} missing; "
+        lost += f"refused, uploads that are not in storage: {file_id}"
         assert (run.wrong, run.failed) == ({case: lost}, True)
         assert (_stored(here, case), len(await _rows(here, case))) == ({}, 1)
     run = await here.run(only=case, accept_missing=True)
@@ -335,7 +336,7 @@ async def test_no_upload_is_read_before_every_other_case_was_looked_at(
     _damage(_folder(here, bad) / (await _rows(here, bad))[0][0] / TEXT, "missing")
     run = await here.run(**_ticks(3))
     assert (run.checks["good"], run.checks["left"], run.failed) == (2, 1, True)
-    assert run.wrong == {bad: "its archive is not good, and no time was left"}
+    assert run.wrong == {bad: f"its archive is not good, {TEXT} missing"}
     here.steps.seen.clear()
     assert (await here.run()).checks["renewed"] == 1
     seen = here.steps.seen
@@ -354,20 +355,120 @@ async def test_it_checks_without_a_start_date_too(here):  # noqa: F811
 # ------------------------------------------------------------------ failures
 
 
-async def test_a_storage_error_is_no_missing_object(here):  # noqa: F811
-    """Three cases that fail every day, all in front, keep no other from its check."""
-    cases = [await _marked(here, checked=NOW - (9 - n) * DAY) for n in range(6)]
-    here.backend.broken = set(cases[:3])
+async def test_failing_cases_keep_no_other_from_its_turn(here):  # noqa: F811
+    """However many there are, due or marked, and wherever they stand in the order:
+    at both ends, and in front of the others that need a new archive."""
+    order = "fail good lost lost lost new good new fail fail".split()
+    cases = [await _marked(here, checked=NOW - (20 - n) * DAY) for n in range(10)]
+    of = {
+        kind: [c for c, k in zip(cases, order, strict=True) if k == kind]
+        for kind in order
+    }
+    for case in of["lost"] + of["new"]:
+        _damage(_folder(here, case) / (await _rows(here, case))[0][0] / TEXT, "size")
+    due = [await here.case() for _ in range(3)]
+    # Of "lost" and the due ones only the uploads cannot be read.
+    here.backend.broken = {*of["fail"], *(f"{c}/2" for c in of["lost"] + due)}
     run = await here.run()
-    assert (dict(run.checks), run.stopped) == ({"failed": 3, "good": 3}, "")
-    assert run.wrong == dict.fromkeys(cases[:3], "failed, a storage error")
-    here.backend.broken = {"/"}
-    here.steps.seen.clear()
-    run = await here.run()
-    assert (dict(run.checks), run.stopped) == ({"failed": 3}, "the file storage")
+    assert (dict(run.ends), run.stopped) == ({"failed": 3}, "")
+    assert dict(run.checks) == {"failed": 6, "good": 2, "bad": 5, "renewed": 2}
+    bad, failed = f"its archive is not good, {TEXT} differs", "failed, a storage error"
+    new = f"its archive was not good and a new one was written, {TEXT} differs"
+    assert run.wrong == (
+        dict.fromkeys(due + of["fail"], failed)
+        | dict.fromkeys(of["lost"], f"{bad}; {failed}")
+        | dict.fromkeys(of["new"], new)
+    )
     here.backend.broken = set()
+    for case, kind in zip(cases, order, strict=True):
+        rows = 2 if kind == "new" else 1  # an error is never a missing object
+        assert len(await _rows(here, case)) == len(_stored(here, case)) == rows
+
+
+@pytest.mark.parametrize("database_too", [False, True])
+@pytest.mark.parametrize("marked", [False, True])
+async def test_storage_that_is_gone_ends_the_run_at_the_first_case(
+    here, marked, database_too  # noqa: F811
+):
+    """The database is asked first, so it is named when both have failed."""
+    cases = [await (_marked(here) if marked else here.case()) for _ in range(2)]
+    root = here.backend.storage_root
+    away = root.rename(root.with_name("away"))
+
+    async def down():
+        raise _refused("the database is gone")
+
+    if database_too:
+        here.steps["answer"] = down
+    run = await here.run()
+    away.rename(root)
+    store = "the database" if database_too else "the file storage"
+    assert (run.stopped, run.failed) == (store, True)
+    assert list(run.wrong.values()) == ["the run ended at this case"]
+    assert not run.ends and not run.checks
     for case in cases:
-        assert len(await _rows(here, case)) == len(_stored(here, case)) == 1
+        assert await _is_good(here, case) if marked else not await _rows(here, case)
+
+
+@pytest.mark.parametrize("marked", [False, True])
+@pytest.mark.parametrize("what", ["list", "remove"])
+async def test_what_storage_will_not_remove_does_not_stop_the_case(
+    here, marked, what, caplog  # noqa: F811
+):
+    case = (await _bad(here))[0] if marked else await here.case()
+    named = {id for id, _ in await _rows(here, case)}
+    for id in set(_stored(here, case)) - named:
+        shutil.rmtree(_folder(here, case) / id)
+    left = sorted([_leftover(here, case), _leftover(here, case)])
+    here.backend.broken = {"list" if what == "list" else left[0]}
+    run = await here.run()
+    assert run.ends["archived"] + run.checks["renewed"] == 1 and not run.stopped
+    assert await _is_good(here, case)
+    rows = {id for id, _ in await _rows(here, case)}
+    stays = left if what == "list" else left[:1]  # the other one is still removed
+    assert set(_stored(here, case)) == rows | set(stays)
+    lines = [r for r in caplog.records if r.name == case_archiving.__name__]
+    said = {
+        "list": f"The archives of case {case} could not be listed",
+        "remove": f"Archive {left[0]} of case {case}, which no row names, may be left",
+    }
+    assert [(line.getMessage(), line.exc_info) for line in lines] == [
+        (said[what], None)
+    ]
+
+
+@pytest.mark.parametrize(
+    "then", ["in use", "the run ends before", "the run ends at it"]
+)
+async def test_a_bad_archive_is_named_from_the_first_look_on(here, then):  # noqa: F811
+    bad = await _marked(here, checked=NOW - 2 * DAY)
+    other = await _marked(here, checked=NOW - DAY)
+    _damage(_folder(here, bad) / (await _rows(here, bad))[0][0] / TEXT, "missing")
+    said, leases = f"its archive is not good, {TEXT} missing", []
+
+    async def use():
+        leases.append(await hold_case(here.redis, (here.enterprises[0], bad)))
+
+    async def down():
+        here.steps["answer"] = down
+        raise _refused("the database is gone")
+
+    async def first_look():
+        here.steps["case"] = down
+
+    if then == "in use":
+        here.steps["checked"] = use
+        ends, wrong = {"bad": 1, "good": 1, "later": 1}, {bad: said}
+    elif then == "the run ends before":
+        here.steps["case"] = first_look
+        ends, wrong = {"bad": 1}, {bad: said, other: "the run ended at this case"}
+    else:
+        here.steps["unnamed lock"] = down
+        ends = {"bad": 1, "good": 1}
+        wrong = {bad: f"{said}; the run ended at this case"}
+    run = await here.run()
+    assert (dict(run.checks), run.wrong, run.failed) == (ends, wrong, True)
+    assert run.stopped == ("" if then == "in use" else "the database")
 
 
 @pytest.mark.parametrize("store", ["Redis", "the database"])
@@ -378,7 +479,7 @@ async def test_a_store_that_ends_the_run_is_told_before_storage(
     _damage(_folder(here, case) / (await _rows(here, case))[0][0] / TEXT, "missing")
 
     async def down():
-        here.backend.broken = {"/"}
+        here.backend.broken = {""}
         if store == "Redis":
             here.redis.down = True
             return
@@ -388,7 +489,8 @@ async def test_a_store_that_ends_the_run_is_told_before_storage(
     here.steps["gate" if store == "Redis" else "record"] = down
     with caplog.at_level(logging.ERROR):
         run = await here.run()
-    assert (run.stopped, run.wrong) == (store, {case: "the run ended at this case"})
+    said = f"its archive is not good, {TEXT} missing; the run ended at this case"
+    assert (run.stopped, run.wrong) == (store, {case: said})
     lines = [r for r in caplog.records if r.name == case_archiving.__name__]
     said = [(line.getMessage(), line.exc_info) for line in lines]
     assert said == [(f"Objects of an archive of case {case} may be left", None)]

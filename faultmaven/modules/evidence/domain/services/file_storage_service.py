@@ -656,6 +656,17 @@ class FileStorageService(BaseService):
             return None
         return info.size_bytes
 
+    async def answer(self) -> None:
+        """Have storage answer something that belongs to no case: it reads an object
+        that was never written. An error means that storage itself has failed, and is
+        told by class only."""
+        try:
+            await self.backend.retrieve_file("never-written")
+        except Exception as e:
+            raise ServiceError(
+                f"Storage does not answer: {exception_class_chain(e)}"
+            ) from None
+
     async def _on_case_key(
         self, enterprise_id: str, case_id: str, key: str, call: Callable[[], Any]
     ) -> Any:

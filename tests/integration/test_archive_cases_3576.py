@@ -138,8 +138,9 @@ class _Storage(FilesystemStorageBackend):
         return await super().store_file(key, data, *args, **kwargs)
 
     async def retrieve_file(self, key):
-        *_, folder, _, name = key.split("/")
-        await self._use(key, f"read {name}" if folder == "archive" else "upload")
+        name = key.rsplit("/", 1)[-1]
+        step = f"read {name}" if "/archive/" in key else "upload"
+        await self._use(key, step if "/" in key else "ask")
         return await super().retrieve_file(key)
 
     async def get_file_info(self, key):
@@ -728,25 +729,25 @@ async def test_each_enterprise_is_read_bound_and_another_is_first_each_day(here)
 # ----------------------------------------------------------------- failures
 
 
-async def test_a_storage_error_is_that_cases_and_three_in_a_row_end_the_run(here):
+async def test_storage_errors_are_their_cases_alone_however_many(here):
     cases = [await here.case((120 - n) * DAY) for n in range(7)]
     here.backend.broken = {cases[n] for n in (0, 1, 3, 4, 5)}
 
     run = await here.run()
 
-    # The third is archived, so the count starts again.
-    assert dict(run.ends) == {"failed": 5, "archived": 1}
-    assert (run.stopped, run.failed, run.due) == ("the file storage", True, 6)
+    assert dict(run.ends) == {"failed": 5, "archived": 2}
+    assert (run.stopped, run.failed, run.due) == ("", True, 7)
+    assert here.steps.seen.count("ask") == 5
     # What it wrote could not be removed either, which is said with the case.
     left = "failed, a storage error; objects of its archive may be left there"
     assert run.wrong == {cases[n]: left for n in (0, 1, 3, 4, 5)}
     for n, case in enumerate(cases):
-        assert await here.state(case) == (ARCHIVED if n == 2 else UNTOUCHED)
+        assert await here.state(case) == (ARCHIVED if n in (2, 6) else UNTOUCHED)
 
     # One object that can never be read holds up nothing.
     here.backend.broken = {cases[0] + "/2"}
     run = await here.run()
-    assert (dict(run.ends), run.stopped) == ({"failed": 1, "archived": 5}, "")
+    assert (dict(run.ends), run.stopped) == ({"failed": 1, "archived": 4}, "")
     assert run.wrong == {cases[0]: "failed, a storage error"}
 
 
