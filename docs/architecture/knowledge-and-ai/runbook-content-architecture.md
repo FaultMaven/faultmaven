@@ -115,7 +115,7 @@ Atomic runbooks produce better retrieval because the entire document is relevant
 
 **`service` is the technology, not the team.** Teams change; technologies are stable identifiers. Tag by what the runbook diagnoses, not who owns it.
 
-**Taxonomy fields drive hybrid search filtering.** The `domain`, `service`, `symptom_class`, and `severity` fields are stored in ChromaDB metadata at ingestion time and consumed at query time by the four-signal reranker (metadata-match signal) and by the optional hard pre-filter mode (`filter_mode="hard"` injects domain/service into the ChromaDB `where` clause). See [vector-retrieval-architecture.md §3](./vector-retrieval-architecture.md#3-two-stage-retrieval-and-reranking-pipeline) for the implementation.
+**Taxonomy fields drive hybrid search filtering.** The `domain`, `service`, `symptom_class`, and `severity` fields are stored in ChromaDB metadata at ingestion time and consumed at query time by the reranker (metadata-match signal) and by the optional hard pre-filter mode (`filter_mode="hard"` injects domain/service into the ChromaDB `where` clause). See [vector-retrieval-architecture.md §3](./vector-retrieval-architecture.md#3-two-stage-retrieval-and-reranking-pipeline) for the implementation.
 
 ---
 
@@ -384,7 +384,7 @@ Knowledge degrades over time. Commands change, dashboards are renamed, services 
 |-------|------------|-------------|
 | **DRAFT** | Created, not yet submitted for review. | **Served today** (see below). Intended: withheld. |
 | **IN-REVIEW** | Submitted for SME or team admin review (supports the Personal → Team promotion workflow). | **Served today** (see below). Intended: withheld. |
-| **VERIFIED** | SME-approved, tested against real scenarios, current. | Fully searchable. Standard confidence weighting in retrieval. |
+| **VERIFIED** | SME-approved, tested against real scenarios, current. | Fully searchable. |
 | **STALE** | `last_updated` > 6 months ago. Content may be outdated. Auto-tagged by `kb-stale-check` or set manually. | Still searchable. The prompt tells the model to prefer another section that fits, and to say the runbook is marked out of date when it proposes a change taken from it. The turn's `sources` carry the status and date. |
 | **DEPRECATED** | Replaced by a newer runbook or no longer applicable. | **Never served.** Every read refuses it (`WITHHELD_STATUSES` in `modules/knowledge/taxonomy.py`, applied in `infrastructure/knowledge/admission.py`). Its row and vectors stay, so it can still be opened and edited, and it is served again once its status changes. |
 
@@ -467,7 +467,7 @@ cause-`Statement` invariants (symptom-level phrasing + sibling MECE, #545/#557).
 | FaultMaven API `runbook_validator.py` v4 update | **Implemented** | `modules/knowledge/domain/services/runbook_validator.py` — v4 causal-chain schema + cause-`Statement` match-surface invariants (#545/#557) |
 | Regenerate the 59 built-in runbooks to v4 | **Implemented** | all 91 built-ins (59 + 32) are v4; the vendored pack ships 91/91 with `causes` |
 | Taxonomy fields stored in ChromaDB | Implemented | `domain`, `service`, `symptom_class`, `severity`, `scope`, `status`, `last_updated`, `tags` propagated per chunk |
-| Domain/service hard pre-filter; verification-weighted + staleness-aware retrieval | Implemented | four-signal reranker; `kb_sections.section_label` |
+| Domain/service hard pre-filter; status and age as a ranking tie-break and on the section's label | Implemented | reranker; `kb_sections.section_label` |
 | Semantic density check (LLM-driven) | **Not implemented** | Planned for Gate 3 |
 
 ### Implementation Priority

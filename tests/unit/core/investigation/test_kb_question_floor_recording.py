@@ -61,6 +61,20 @@ def test_the_recording_was_made_the_way_the_lookup_searches():
     assert (len(COVERED), len(OFF_TOPIC)) == (16, 6)
 
 
+def test_the_recording_is_of_the_shipped_pack():
+    """A rebuilt pack needs ``record_question_lookups.py`` run again."""
+    pack = json.loads(
+        (
+            Path(__file__).resolve().parents[4]
+            / "resources"
+            / "knowledge"
+            / "pack"
+            / "pack.json"
+        ).read_text()
+    )
+    assert RECORDING["pack_vectors_sha256"] == pack["vectors_sha256"]
+
+
 async def _replay(row):
     results = [
         SearchResult(
@@ -105,7 +119,7 @@ async def test_a_covered_topic_reaches_its_runbook(row):
     assert _names(row, shown + list(lookup.other_titles))
     if not _names(row, shown):
         # Reached only through the further titles ("disk full on a linux
-        # server", whose runbook ranked sixth): the reply is told it may name
+        # server", whose runbook ranked fifth): the reply is told it may name
         # one of those.
         block = render_kb_lookup_block(lookup, PromptFence(mint_token()))
         assert "a further runbook's title plainly is" in block

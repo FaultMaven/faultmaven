@@ -267,8 +267,10 @@ Full producer-side docs:
 public sources in `resources/knowledge/runbooks/`. It ships in the image
 (`Dockerfile` `COPY resources/`) as the zero-config default. To refresh it after a
 runbook change: `kb-build-pack` in the toolkit (it reads the public sources) and
-copy the result into `resources/knowledge/pack/`, then commit. CI's
-`check_kb_pack.py` fails if the two ever drift.
+copy the result into `resources/knowledge/pack/`, re-record the labelled searches
+(`tests/eval/kb_retrieval/record_question_lookups.py`), then commit. CI's
+`check_kb_pack.py` fails if the two ever drift, and the unit tests fail if the
+recording is of another pack or a labelled query no longer finds its runbook.
 
 A vendored baseline is **baked into the image**, so it is live only in an image
 that contains it: the default stack runs the published GHCR image and mounts no
