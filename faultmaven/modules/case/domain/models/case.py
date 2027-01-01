@@ -307,31 +307,6 @@ class Case(BaseModel):
         ),
     )
 
-    kb_context: Optional[List[Dict[str, Any]]] = Field(
-        default=None,
-        description=(
-            "Deterministic KB pre-fetch results. Populated by the symptom "
-            "search (before each INQUIRY prompt once a problem statement is "
-            "proposed, at INQUIRY→INVESTIGATING and on a revised statement) "
-            "and when root_cause_identified completes (remediation search). "
-            "Included in the LLM context as suggestions, not absolute truths."
-        ),
-    )
-
-    kb_context_origin: Optional[Dict[str, Any]] = Field(
-        default=None,
-        description=(
-            "Where ``kb_context`` came from (ADR-020 D9): ``driver_id`` — the "
-            "effective driver it was fetched for — plus the ``query`` and "
-            "``trigger`` that produced it, so it can be re-run. Context whose "
-            "driver is not the case's current effective driver is never shown "
-            "(``kb_push.visible_kb_context``) and is re-fetched at the next "
-            "turn's start. ``None`` with context present means it was fetched "
-            "for the creator. With no context, the search that found nothing, "
-            "so a symptom search is not run again for the same query."
-        ),
-    )
-
     # ============================================================
     # Investigation Progress (SECONDARY - Internal Detail)
     # ============================================================

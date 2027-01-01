@@ -224,7 +224,6 @@ def _turn_engine(model_proposes: str | None, case: Case) -> MilestoneEngine:
     repo.save = AsyncMock(side_effect=lambda c, **_: c)
     repo.get = AsyncMock(side_effect=lambda cid: None)
     engine = MilestoneEngine(MagicMock(), repo, investigation_tools=MagicMock())
-    engine.kb_prefetcher.prefetch_kb_context = AsyncMock(return_value=None)
     state_updates = {
         "milestones": MilestoneUpdates(mitigation_verified=True),
         "evidence_to_add": [

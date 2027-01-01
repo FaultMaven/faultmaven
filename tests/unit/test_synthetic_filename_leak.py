@@ -877,7 +877,7 @@ async def test_uploaded_at_turn_is_immutable_across_a_deduped_reupload():
     }
     engine = MilestoneEngine.__new__(MilestoneEngine)
     engine.deps = EngineDeps()
-    engine.responses = ResponseApplier(deps=engine.deps, kb_prefetcher=None)
+    engine.responses = ResponseApplier(deps=engine.deps)
     await engine.responses.process_response_structured(
         case,
         "same content again",

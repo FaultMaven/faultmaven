@@ -199,18 +199,10 @@ async def test_the_transition_runs_once_before_the_call(consent):
         return await seam_call(prompt, schema_model, **kw)
 
     engine.generator.generate_structured_output.side_effect = _seam
-    engine.deps.knowledge_service = MagicMock()
-    engine.deps.knowledge_service.search_knowledge = AsyncMock(return_value=[])
-    engine.deps.team_service = None
-    engine.deps.share_repository = None
     result = await engine.process_turn(case, **consent, redaction_ctx=None)
 
     assert states_at_call == [CaseState.INVESTIGATING]
     engine.transitions._transition_to_investigating.assert_awaited_once()
-    # The statement is searched once, before the prompt: INQUIRY's search and
-    # the transition's push are the same search.
-    search = engine.deps.knowledge_service.search_knowledge
-    assert [c.kwargs["query"] for c in search.await_args_list] == [STATEMENT]
     assert case.state == CaseState.INVESTIGATING
     assert case.description == STATEMENT
     transitions = [

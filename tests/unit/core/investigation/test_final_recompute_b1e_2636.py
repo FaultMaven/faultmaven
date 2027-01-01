@@ -94,7 +94,6 @@ ORACLE = golden.json.loads(golden.GOLDEN.read_text())
 def _responses():
     return ResponseApplier(
         deps=SimpleNamespace(llm_provider=SimpleNamespace(provider_name="stub")),
-        kb_prefetcher=SimpleNamespace(prefetch_kb_context=AsyncMock()),
     )
 
 
@@ -136,8 +135,7 @@ async def test_the_final_recompute_drops_a_fallen_identification():
 
 async def test_the_final_recompute_takes_a_rising_edge_as_step_one_does():
     """An identification the final recompute raises records the milestone and
-    the validated hypothesis, re-derives the outcome and runs step 1's KB
-    warm-up (INV-35)."""
+    the validated hypothesis, and re-derives the outcome (INV-35)."""
     case, _root, hyp = _identified_case()
     case.progress.cause_state = CauseState.CANDIDATES
     hyp.state = HypothesisState.ACTIVE
@@ -148,9 +146,6 @@ async def test_the_final_recompute_takes_a_rising_edge_as_step_one_does():
     assert metadata["milestones_completed"] == ["root_cause_identified"]
     assert metadata["hypotheses_validated"] == [hyp.hypothesis_id]
     assert metadata["outcome"] != TurnOutcome.CONVERSATION
-    prefetch = responses.kb_prefetcher.prefetch_kb_context
-    prefetch.assert_awaited_once()
-    assert prefetch.await_args.args[2] == "root_cause"
 
 
 async def test_a_hypothesis_validated_then_retired_leaves_the_record():
@@ -190,7 +185,7 @@ async def test_a_replayed_identification_survives_the_final_recompute():
 async def test_a_turn_that_dips_and_recovers_identifies_nothing():
     """Review fix 3: the turn starts IDENTIFIED, step 1 dips to CANDIDATES
     (a contest a later decider resolves), and the final recompute recovers:
-    no milestone and no second KB prefetch."""
+    no milestone."""
     case, _root, _hyp = _identified_case()
     metadata = _cycle_metadata()
     metadata[CAUSE_STATE_AT_START_KEY] = CauseState.IDENTIFIED
@@ -199,7 +194,6 @@ async def test_a_turn_that_dips_and_recovers_identifies_nothing():
     await turn_application._final_recompute(responses, case, metadata)
     assert case.progress.cause_state == CauseState.IDENTIFIED, "premise"
     assert metadata["milestones_completed"] == []
-    responses.kb_prefetcher.prefetch_kb_context.assert_not_awaited()
 
 
 async def test_an_m6_refusal_and_the_grounding_trace_count_once_per_turn():

@@ -428,20 +428,6 @@ def _case_record_params(case: Case, last_activity_at: datetime) -> Dict[str, Any
                         if case.last_suggestions
                         else None
                     ),
-                    # The KB PUSH channel's payload (fm#1360) — see the
-                    # SQLite repository's writer for why it must round
-                    # trip. The falsy filter below drops it when empty,
-                    # which is the same "no context" the reader's
-                    # ``.get`` produces.
-                    "kb_context": (
-                        to_json_compatible(case.kb_context) if case.kb_context else None
-                    ),
-                    # Its origin (ADR-020 D9) — see the SQLite writer.
-                    "kb_context_origin": (
-                        to_json_compatible(case.kb_context_origin)
-                        if case.kb_context_origin
-                        else None
-                    ),
                     # Offers of chat-typed system output (#1930). Must round trip:
                     # a save click names its offer by id on a later request, and
                     # the record here is what keeps a block from being offered or

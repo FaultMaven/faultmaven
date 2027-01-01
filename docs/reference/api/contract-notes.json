@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.13.1",
+  "contractVersion": "19.13.2",
   "entries": [
+    {
+      "body": "The engine used to fetch runbooks at set points of a case, keep them on it and\nshow them in every later prompt, and each turn listed them. It no longer does. `sources`\nis what the reply cites: the sections it says it used, and those found for the user's own\nquestion about the knowledge base. So a list is shorter, and often empty.\n\n`metadata.trigger` `symptom` now marks a section the engine found for the problem\nstatement on a turn that gives the model no search of its own, and is listed only when\nthe reply used it. New turns carry no `root_cause` and no `metadata.also_pushed`, and\n`new_this_turn` is always true on them. Turns stored before keep what they have.\n\nThe `features` map of `GET /admin/config/status` loses the key `kb_prefetch`, with the\nsetting `KB_PREFETCH_ENABLED` it reported.\n\nPATCH: no field, type or status changes.",
+      "level": "PATCH",
+      "title": "A turn's `sources` no longer repeat runbooks the engine fetched ahead of time, and `GET /admin/config/status` no longer reports `kb_prefetch`.",
+      "version": "19.13.2"
+    },
     {
       "body": "A reply no longer ends with a `*Sources: ...*` line naming runbooks. `sources` is\nthe only citation of a runbook, and it is checked for each reader. A client that showed\nrunbooks from that line reads `sources` instead. Replies stored before this keep their\nline. Every section the reply used is listed: the cap of five, two per runbook, is gone.\n\nPATCH: no field, type or status changes.",
       "level": "PATCH",

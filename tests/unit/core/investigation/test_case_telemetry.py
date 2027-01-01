@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import pytest
 
 from faultmaven.core.investigation.case_telemetry import (
+    _MAX_SEQUENCE_LEN,
     CASE_TELEMETRY_SCHEMA_VERSION,
     FIELD_ALLOWLIST,
     PROGRESS_ARM_KEYS,
@@ -553,3 +554,28 @@ def test_emission_never_breaks_the_turn(caplog):
 
     emit_case_turn(Broken(), path=TurnPath.LLM)  # must not raise
     assert not [r for r in caplog.records if r.name == TELEMETRY_LOGGER_NAME]
+
+
+class TestTheRunbooksTheReplyCites:
+    def test_the_row_carries_their_ids(self):
+        event = build_case_turn_event(
+            _case(), path=TurnPath.LLM, kb_runbook_ids=["rb_a", "rb_b"]
+        )
+        assert event["kb_runbook_ids"] == ["rb_a", "rb_b"]
+
+    def test_a_turn_that_cites_none_says_so(self):
+        """Absent and empty read differently to a rule over the stream."""
+        event = build_case_turn_event(_case(), path=TurnPath.LLM)
+        assert event["kb_runbook_ids"] == []
+
+    def test_prose_among_the_ids_is_dropped_and_they_stay(self):
+        event = build_case_turn_event(
+            _case(), path=TurnPath.LLM, kb_runbook_ids=["rb_ok", "a title", "rb_2"]
+        )
+        assert event["kb_runbook_ids"] == ["rb_ok", "rb_2"]
+
+    def test_the_list_is_capped(self):
+        event = build_case_turn_event(
+            _case(), path=TurnPath.LLM, kb_runbook_ids=[f"rb_{i}" for i in range(100)]
+        )
+        assert len(event["kb_runbook_ids"]) == _MAX_SEQUENCE_LEN

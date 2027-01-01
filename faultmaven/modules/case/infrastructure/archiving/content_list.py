@@ -29,6 +29,7 @@ _REASONS = {
 }
 
 _METADATA_PATHS = {
+    # No longer written; a case not saved since still holds it.
     "kb_context_origin.driver_id": ACCOUNT,
     "offer_record.answers[].answered_by": ACCOUNT,
 }

@@ -124,9 +124,8 @@ def _refuse_declined_reask(metadata: dict[str, Any], side: str, **params: Any) -
 class TransitionManager:
     """Detects and executes the case-state transitions a turn's updates make available, most centrally INQUIRY to INVESTIGATING."""
 
-    def __init__(self, *, deps, kb_prefetcher) -> None:
+    def __init__(self, *, deps) -> None:
         self.deps = deps
-        self.kb_prefetcher = kb_prefetcher
 
     async def _transition_to_investigating(self, case: Case) -> None:
         """
@@ -212,11 +211,6 @@ class TransitionManager:
         # Post-010: no retroactive milestone attribution at INQUIRY→
         # INVESTIGATING. INQUIRY no longer creates Evidence rows, so
         # there is no INQUIRY-phase evidence to back-fill milestones for.
-        # KB pre-fetch: search for runbooks matching the confirmed problem.
-        # Deterministic, code-level — not an LLM tool call decision.
-        # Results are stored on the case and injected into context by
-        # context_builder so the LLM sees relevant runbooks from turn 1.
-        await self.kb_prefetcher.prefetch_symptom(case, case.description)
 
     async def transition_on_gate1(self, case: Case, metadata: dict[str, Any]) -> bool:
         """INQUIRY -> INVESTIGATING on a committed Gate 1, or nothing; returns

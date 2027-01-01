@@ -10,10 +10,9 @@ different matter: they are access-checked per viewer when they are read back
 
 The driver is the case's EFFECTIVE driver (ADR-020 D1):
 ``COALESCE(driver_id, user_id)`` — the creator unless the case was handed to
-someone. It is keyed HERE, in this one function: the pre-fetch (push),
-``kb_qa`` (pull), the lookup for a user's question about the knowledge base
-(``kb_question_lookup``) and the runbook dedup all take their scope from it,
-and the pre-fetch stamps the same key on ``kb_context_origin`` (ADR-020 D9).
+someone. It is keyed HERE, in this one function: ``kb_qa``, the lookup for a
+user's question about the knowledge base (``kb_question_lookup``) and the
+runbook dedup all take their scope from it.
 """
 
 import logging
@@ -24,9 +23,7 @@ logger = logging.getLogger(__name__)
 
 def retrieval_principal(case: Any) -> Optional[str]:
     """The account whose knowledge a case retrieves with: its effective driver
-    (ADR-020 D1/D9). The scope below keys on it, and the pre-fetch stamps it on
-    ``kb_context_origin`` so the stamp and the fetch always name the same
-    account."""
+    (ADR-020 D1/D9)."""
     return getattr(case, "effective_driver_id", None) or getattr(case, "user_id", None)
 
 
@@ -66,7 +63,7 @@ async def case_retrieval_scope(
     first — the engine's runbook dedup skips ("did not run"), the
     knowledge-base question lookup answers ``NOT_SEARCHABLE`` before it builds
     a scope, and ``kb_qa`` refuses through a ``None`` scope on its tool
-    context. The pre-fetch, which does not set it, reads the platform tier.
+    context.
     """
     from faultmaven.config.tenant_context import usable_tenant_id
     from faultmaven.modules.knowledge.domain.services.knowledge_service import (

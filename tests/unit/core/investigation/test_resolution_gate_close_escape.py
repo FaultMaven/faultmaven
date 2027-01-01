@@ -285,7 +285,6 @@ async def test_steps_zero_ready_reproposal_stands_on_a_real_turn(model_proposes)
     dropped (and said to be), not pivoted. Real ``process_turn``, stubbed
     generator."""
     engine = _engine()
-    engine.kb_prefetcher.prefetch_kb_context = AsyncMock(return_value=None)
     case = _needs_info_case()
     case.current_turn = 2
     _asked_last_turn(case)

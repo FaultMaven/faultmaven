@@ -19,9 +19,9 @@ def inquiry_knowledge_help(given: GivenTools, carried: bool = False) -> str:
     ``carried`` as in ``evidence_grounding_block``."""
     if carried:
         return (
-            "→ Answer or help: from a knowledge-base result in <tool_results> or a\n"
-            "    runbook in <knowledge_context> that covers the question,\n"
-            "    otherwise from your own knowledge (no mention of the search;\n"
+            "→ Answer or help: from a knowledge-base result in <tool_results> that\n"
+            "    covers the question, otherwise from your own knowledge (no mention\n"
+            "    of the search;\n"
             "    a KNOWLEDGE BASE LOOKUP section, when present, overrides that:\n"
             "    the user asked about the knowledge base itself)."
         )
@@ -34,10 +34,9 @@ def inquiry_knowledge_help(given: GivenTools, carried: bool = False) -> str:
             "    the user asked about the knowledge base itself)."
         )
     return (
-        "→ Answer or help. Use kb_qa for technical questions; ground in its\n"
-        "    results, or in a runbook in <knowledge_context> that covers the\n"
-        "    question, otherwise answer from your own knowledge (no mention of\n"
-        "    the search;\n"
+        "→ Answer or help. Use kb_qa for technical questions; ground in a\n"
+        "    result that covers the question, otherwise answer from your own\n"
+        "    knowledge (no mention of the search;\n"
         "    a KNOWLEDGE BASE LOOKUP section, when present, overrides that:\n"
         "    the user asked about the knowledge base itself). What the\n"
         "    knowledge base holds is troubleshooting runbooks for\n"
@@ -45,6 +44,23 @@ def inquiry_knowledge_help(given: GivenTools, carried: bool = False) -> str:
         + _TROUBLESHOOTING_DOMAINS
         + " — knowing that is what lets you judge whether a result is\n"
         "    relevant or merely shares its vocabulary."
+    )
+
+
+def inquiry_knowledge_check(given: GivenTools, carried: bool = False) -> str:
+    """``{knowledge_check}``: where a runbook for the symptom would be on this
+    turn; ``carried`` as in ``evidence_grounding_block``."""
+    if has(given, "kb_qa"):
+        return (
+            "When you propose a problem statement, you may\n"
+            "   search `kb_qa` for its symptom."
+        )
+    if carried:
+        return "Runbooks this turn's search found, if any, are in\n   <tool_results> above."
+    return (
+        "Runbooks the engine matched to the problem\n"
+        "   statement already proposed, if any, are in <knowledge_context> above;\n"
+        "   before a statement is proposed there are none."
     )
 
 
@@ -219,15 +235,13 @@ solving intent is clear.)
    is failing. Do NOT set proposed_problem_statement. Wait for the
    answer. If 1 triggers, stop here.
 
-2. KNOWLEDGE BASE CHECK. Runbooks the engine matched to the problem
-   statement already proposed, if any, are in <knowledge_context> above;
-   before a statement is proposed there are none.
+2. KNOWLEDGE BASE CHECK. {knowledge_check}
    - One plainly covers this symptom: say in agent_response that related
      guidance exists, without describing the fix (solutions come during
      INVESTIGATING, not INQUIRY), e.g., "I have a runbook that looks
      relevant — I'll bring it in once we confirm the problem and start
      investigating."
-   - None does, or there is no <knowledge_context>: proceed without
+   - None does, or you were shown none: proceed without
      mentioning the knowledge base. Never tell the user a lookup found
      nothing, and do not claim to have checked it.
      (A KNOWLEDGE BASE LOOKUP section, when present, overrides this: the
@@ -364,9 +378,10 @@ TURN WHERE USER CONFIRMS (user_confirmed_investigation=True):
 - CRITICAL: Check <evidence_collected> BEFORE asking for data.
   * Evidence exists: reference it — do NOT ask for re-upload.
   * No evidence: "What data can you share? Error logs, metrics, deployment diffs?"
-- If a runbook in <knowledge_context> covers the symptom, surface it now
-  (held back during INQUIRY per design) — see the DIAGNOSIS template's
-  USING RUNBOOKS section for Cause-attribution behaviour.
+- If a runbook you were shown on this turn covers the symptom, surface it
+  now (held back during INQUIRY per design) — see the DIAGNOSIS template's
+  USING RUNBOOKS section for Cause-attribution behaviour. Never describe one
+  from memory: look it up again if you can.
 - Begin the first investigative step directly — usually verifying the
   reported symptom. The investigation unfolds opportunistically from the
   evidence; don't pause to lay out a plan.
@@ -481,17 +496,7 @@ transition itself.
 # INVESTIGATING TEMPLATE (Adaptive)
 # =============================================================================
 #
-# ``{kb_results}`` — the KB PUSH channel's slot (fm#1360). It renders
-# ``<knowledge_context>``: the runbooks ``_prefetch_kb_context`` matched at a
-# case transition. Until this slot existed the block was assembled by
-# ``context_builder``, charged against the section budget, and then dropped on
-# the floor, because no template referenced the key — so the push had never
-# reached an investigation prompt.
-#
-# ``INQUIRY_TEMPLATE`` carries it too. It was removed from there in April 2026
-# as "always empty", which was true: the pre-fetch triggers fired only while a
-# response was applied, the symptom one on the very turn the case LEFT
-# inquiry, so no INQUIRY prompt was ever built after one. The engine now runs
-# INQUIRY's symptom search before the prompt is built
-# (``KbPrefetcher.prefetch_symptom``), which is what makes the slot worth
-# having there.
+# ``{kb_results}`` renders ``<knowledge_context>``: the runbook section the
+# engine found for the problem statement, on a turn that gives the model no
+# ``kb_qa`` (``core/investigation/kb_prompt.py``). Empty on every other turn.
+# ``INQUIRY_TEMPLATE`` carries it too.

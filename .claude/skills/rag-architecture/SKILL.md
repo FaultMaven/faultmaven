@@ -52,7 +52,7 @@ If the design docs and the existing code appear to contradict each other, **stop
 - Keyword/BM25 retrieval and fusion with vector results
 - Reranker signals, weights, and scoring
 - Hard filters (scope, tenancy, type)
-- Knowledge-base Q&A primitives (user_kb, global_kb, case_evidence_qa)
+- The search tools: `kb_qa` (runbook sections, every scope) and `case_evidence_search`
 - Federated search across the 3-tier KB
 
 **This skill does NOT govern:**

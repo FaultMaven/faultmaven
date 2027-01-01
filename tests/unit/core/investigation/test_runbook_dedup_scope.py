@@ -8,8 +8,8 @@ through ``MilestoneEngine._runbook_dedup_scope_resolver``.
 
 Two properties are pinned here that a green "no duplicate found" cannot prove:
 
-- **The resolver's failure surfaces.** Unlike the KB seeder pre-fetch, which
-  degrades a team-arm failure to global ∪ personal (correct for seeding), a
+- **The resolver's failure surfaces.** Unlike ``kb_qa``'s, which
+  degrades a team-arm failure to global ∪ personal (correct for finding help), a
   dedup search that silently narrowed would underpin a "checked, nothing
   similar" claim it did not establish. A resolver failure must take
   ``evaluate_runbook_suggestion``'s caveat branch, with NO search issued.
@@ -161,7 +161,7 @@ async def test_the_resolved_scope_filter_is_threaded_into_the_search():
 
 @pytest.mark.asyncio
 async def test_a_failing_scope_resolver_takes_the_caveat_branch_without_searching():
-    """The deliberate divergence from the seeder pre-fetch: a team-arm failure
+    """The deliberate divergence from ``kb_qa``'s scope: a team-arm failure
     is a FAILED dedup with a caveat, never a quietly narrowed search."""
     kb = _RecordingKB()
 
@@ -264,7 +264,7 @@ async def test_the_engine_resolver_includes_the_owners_team_shared_items():
 
 @pytest.mark.asyncio
 async def test_the_engine_resolver_does_not_swallow_a_team_arm_failure():
-    """The pre-fetch's ``except: degrade`` is deliberately ABSENT here. If the
+    """``case_retrieval_scope``'s ``except: degrade`` is deliberately ABSENT here. If the
     team arm cannot be resolved, the resolver raises, and the dedup caller
     takes its caveat branch — pinned above. A resolver that caught this and
     returned global ∪ personal would make dedup claim a scope it never

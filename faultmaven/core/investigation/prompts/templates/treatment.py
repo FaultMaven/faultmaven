@@ -19,8 +19,8 @@ def _mitigation_runbook_step(given: GivenTools, carried: bool = False) -> str:
             "     otherwise proceed from general knowledge of the stack.\n"
         )
     return (
-        "   - Before suggesting steps, use any runbook in <knowledge_context> below "
-        + ("or <tool_results> " if carried else "")
+        "   - Before suggesting steps, use any runbook in "
+        + ("<tool_results> " if carried else "<knowledge_context> below ")
         + "for known\n"
         "     workarounds; otherwise proceed from general knowledge of the stack.\n"
     )

@@ -1298,8 +1298,8 @@ def _filter_expressions(name: str, node: ast.Call) -> list[ast.AST]:
 _FILTER_ORIGINS = {
     ("modules/knowledge/domain/services/knowledge_service.py", "search_documents"),
     ("modules/knowledge/domain/services/knowledge_service.py", "search_knowledge"),
-    # The case driver's knowledge (#1919): the pre-fetch, kb_qa and the
-    # runbook dedup all take their filter from here.
+    # The case driver's knowledge (#1919): the question lookup, kb_qa
+    # and the runbook dedup all take their filter from here.
     (
         "core/investigation/milestone_engine/retrieval_scope.py",
         "case_retrieval_scope",
@@ -1330,14 +1330,13 @@ _KB_READ_SITES = {
         "modules/report/domain/services/report_recommendation_service.py",
         "_find_similar_runbooks",
     ),
-    # service reads: caller-supplied (the pre-fetch, from case_retrieval_scope)
+    # service reads: caller-supplied (the question lookup, from case_retrieval_scope)
     # or built in place
     ("modules/knowledge/domain/services/knowledge_service.py", "search_knowledge"),
     ("modules/knowledge/domain/services/knowledge_service.py", "search_documents"),
     # search_documents' scope filter, one batch of the row-narrowed ids
     # conjoined to it each, built there and forwarded as built
     ("modules/knowledge/domain/services/knowledge_service.py", "_search_narrowed"),
-    ("core/investigation/milestone_engine/kb_prefetch.py", "prefetch_kb_context"),
     # the user's question about the knowledge base (§5.6): case_retrieval_scope,
     # with raise_on_failure, so a failed team lookup cannot narrow it
     (

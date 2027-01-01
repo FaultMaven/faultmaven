@@ -224,31 +224,6 @@ def is_identification_edge(
     )
 
 
-def _kb_prefetch_query_on_identification(
-    prior_cause_state: "CauseState",
-    current_cause_state: "CauseState",
-    root_cause_conclusion,
-    working_conclusion,
-) -> "str | None":
-    """The KB-remediation warm-up query for the ``cause_state``→IDENTIFIED edge.
-
-    Returns the cause text to pre-fetch KB remediation for, but ONLY on the turn
-    ``cause_state`` newly crosses to IDENTIFIED (INV-35) — since cause_state is
-    engine-derived there is no milestone event to hang this on, so the caller
-    passes the pre-recompute value and the post-recompute value and this detects
-    the rising edge. Prefers the LLM conclusion's ``root_cause`` over the working
-    conclusion's ``statement``. Returns None when it is not the edge, or no cause
-    text is available yet.
-    """
-    if not is_identification_edge(prior_cause_state, current_cause_state):
-        return None
-    if root_cause_conclusion and getattr(root_cause_conclusion, "root_cause", None):
-        return root_cause_conclusion.root_cause
-    if working_conclusion and getattr(working_conclusion, "statement", None):
-        return working_conclusion.statement
-    return None
-
-
 def _recompute_cause_state_from_chain(
     case: "Case",
     *,

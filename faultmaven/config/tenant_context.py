@@ -210,8 +210,7 @@ def usable_tenant_id(enterprise_id: Optional[str]) -> Optional[str]:
     * **degrade** — the service-layer read paths (the case read allowlist, the
       KB and agent team arms) turn it into an empty allowlist, and the KB read
       scope (``build_kb_scope_filter``, #1775) into the platform tier alone for
-      the KB pre-fetch and ``POST /knowledge/search``: each narrows rather
-      than breaks;
+      ``POST /knowledge/search``: each narrows rather than breaks;
     * **refuse, at the service layer** — the KB reads whose empty answer is a
       claim: ``kb_qa``, the runbook dedup (engine and report route) and the
       lookup for a user's question about the knowledge base. Degrading is only

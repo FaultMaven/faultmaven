@@ -2061,9 +2061,7 @@ async def evaluate_runbook_suggestion(
             not be resolved), dedup is treated as FAILED — surfacing the
             failure rather than degrading to a narrower scope, because a
             silently narrowed search would underpin a "checked, nothing
-            similar" claim it did not establish. (Deliberate divergence from
-            the engine KB pre-fetch, which degrades — correct for prompt context,
-            wrong for a dedup verdict.)
+            similar" claim it did not establish.
     """
     # Factor 1: Content readiness (cheap, no I/O)
     readiness = assess_runbook_readiness(case)

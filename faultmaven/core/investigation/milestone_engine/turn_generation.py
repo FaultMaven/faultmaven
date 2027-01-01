@@ -3,6 +3,7 @@
 import logging
 from typing import Optional, Sequence
 
+from faultmaven.core.investigation.kb_prompt import PromptSection
 from faultmaven.core.investigation.kb_tool_citations import settle_reply_sources
 from faultmaven.core.investigation.milestone_engine.generation import (
     TOOLLESS_INFERENCE_OUTPUT_FLOOR,
@@ -15,6 +16,7 @@ from faultmaven.core.investigation.prompts.templates.assembly import get_prompt_
 from faultmaven.core.investigation.prompts.templates.tool_text import (
     NO_TOOLS,
     GivenTools,
+    has,
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
@@ -29,6 +31,7 @@ from faultmaven.modules.case.contracts import (
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.model_context import prompt_sizing_identity
 
+from .kb_turn_search import search_for_toolless_turn
 from .stage_gates import (
     _route_toolless_turn_single_shot,
     _should_force_tools,
@@ -129,6 +132,8 @@ async def _generate_turn_response(
     # event loop, because the prompt builds below only look the answers up.
     await prepare_paste_ends(case)
 
+    kb_sections: list[PromptSection] = []
+
     # Build the prompt for the tools this turn gives the model (#1939): every
     # tool the prompt names is in ``given``, and in directed-analysis turns
     # with search_file given, historical evidence is rendered as index+stub
@@ -148,7 +153,7 @@ async def _generate_turn_response(
         return get_prompt_for_case(
             case,
             user_message,
-            kb_results=None,
+            kb_results=kb_sections,
             provider_name=sizing_provider,
             model_name=sizing_model,
             processing_mode=processing_mode,
@@ -204,6 +209,26 @@ async def _generate_turn_response(
         else generator.given_tools()
     )
 
+    # A turn that gives the model no runbook search gets the engine's, in this
+    # prompt alone (``kb_turn_search.py``). Not beside a question lookup, which
+    # already shows what the knowledge base holds, nor for a question about the
+    # assistant itself.
+    tool_context = None
+    if (
+        investigation_tools
+        and not has(given, "kb_qa")
+        and kb_lookup is None
+        and processing_mode != "agent_meta"
+    ):
+        tool_context = await generator.build_tool_context(
+            case, user_id=user_id, redaction_ctx=redaction_ctx, given_tools=given
+        )
+        section = await search_for_toolless_turn(
+            investigation_tools, case, tool_context
+        )
+        if section is not None:
+            kb_sections.append(section)
+
     prompt = _build_prompt(given)
 
     # Determine schema based on status/stage. A turn whose Gate 1 section 0c
@@ -257,7 +282,6 @@ async def _generate_turn_response(
     # (typed instead of clicked), or a bare decline the model answers (#2223).
     # Forcing tools crashes the tool loop when the LLM has nothing to search
     # for.
-    da_context = None
     if route_single_shot:
         # fm#1116: nothing to search on this turn — take the single-shot
         # structured path with reasoning declared, instead of a tool
@@ -282,14 +306,15 @@ async def _generate_turn_response(
         )
     elif investigation_tools:
         da_tools = generator.build_da_tool_schemas()
-        da_context = await generator.build_tool_context(
-            case, user_id=user_id, redaction_ctx=redaction_ctx, given_tools=given
-        )
+        if tool_context is None:
+            tool_context = await generator.build_tool_context(
+                case, user_id=user_id, redaction_ctx=redaction_ctx, given_tools=given
+            )
         response_obj = await generator.generate_structured_output(
             prompt,
             schema_model,
             investigation_tools=da_tools,
-            tool_context=da_context,
+            tool_context=tool_context,
             force_tool_use=force_tools,
             redaction_ctx=redaction_ctx,
             case=case,
@@ -327,7 +352,7 @@ async def _generate_turn_response(
     settle_reply_sources(
         response_obj,
         kb_rendered,
-        da_context.kb_citations if da_context is not None else None,
+        tool_context.kb_citations if tool_context is not None else None,
     )
 
     # Debug: Log what type was actually returned

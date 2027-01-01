@@ -98,6 +98,14 @@ class KbCitations:
         """Every section this turn's searches found, shown or not."""
         return list(self._sections.values())
 
+    def best_shown(self) -> Optional[tuple[str, dict[str, Any]]]:
+        """The first section, best match first, a call has shown and no loop
+        has claimed: the engine's own search reads its result here."""
+        return next(
+            (item for item in self._sections.items() if item[0] in self._unattributed),
+            None,
+        )
+
     def show(self, section_ids: list[str]) -> None:
         self._unattributed.update(section_ids)
 

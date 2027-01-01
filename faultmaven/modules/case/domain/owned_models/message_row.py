@@ -85,12 +85,8 @@ MESSAGE_METADATA_AGENT_SYNTHESIZED = "agent_response_synthesized"
 #: saw, the answer followed by this note. Read through :func:`server_note_of`.
 MESSAGE_METADATA_SERVER_NOTE = "server_note"
 
-#: On an ASSISTANT row: the KB pre-fetch hits that entered the case's context
-#: ON THIS TURN, as published ``Source`` dicts. Absent on every other row.
-#:
-#: The turn response carries the case's whole standing context on every turn,
-#: because it is in every turn's prompt; this records only the turn the
-#: context was fetched, which is where a client shows it. ``GET .../messages``
+#: On an ASSISTANT row: the runbook sections the reply cites, as published
+#: ``Source`` dicts. Absent on every other row. ``GET .../messages``
 #: lifts it out of ``metadata`` into the typed ``Message.sources``, so a
 #: conversation read back from history renders it exactly as the live turn
 #: did. Written onto the reply row by ``_append_turn_messages``, committed with
