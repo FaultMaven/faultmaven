@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
-from faultmaven.exceptions import ServiceError
+from faultmaven.exceptions import CaseStorageError, ServiceError
 from faultmaven.infrastructure.persistence.database import transaction_settings
 from faultmaven.infrastructure.persistence.models import CaseArchiveModel
 from faultmaven.modules.case.infrastructure.archiving.content import (
@@ -242,23 +242,30 @@ async def own_damage(
 ) -> str:
     """Which of the archive's own three objects are missing or differ, in words, or
     "". The manifest is always read; the content and the text only ``in_full``, and
-    otherwise their sizes are compared. An error of storage is raised."""
+    otherwise their sizes are compared. An object that storage failed to read is
+    "not read" beside one that is not good; without one, its error is raised."""
     try:
         manifest, wrong = await _manifest(storage, archive)
     except ArchiveReadError as error:
         return str(error)
-    found = [f"{MANIFEST} {wrong}"] if wrong else []
+    found, unread = [f"{MANIFEST} {wrong}"] if wrong else [], []
     for name, entry in sorted(manifest.get("objects", {}).items()):
-        if in_full:
-            wrong = await _wrong(storage, archive, entry)
-        else:
-            size = await storage.case_object_size(
-                archive.enterprise_id, archive.case_id, entry["key"]
-            )
-            wrong = MISSING if size is None else DIFFERS
-            wrong = "" if size == entry["size"] else wrong
+        try:
+            if in_full:
+                wrong = await _wrong(storage, archive, entry)
+            else:
+                size = await storage.case_object_size(
+                    archive.enterprise_id, archive.case_id, entry["key"]
+                )
+                wrong = MISSING if size is None else DIFFERS
+                wrong = "" if size == entry["size"] else wrong
+        except CaseStorageError as error:
+            wrong = "not read"
+            unread.append(error)
         if wrong:
             found.append(f"{name} {wrong}")
+    if unread and len(unread) == len(found):
+        raise unread[0]
     return ", ".join(found)
 
 

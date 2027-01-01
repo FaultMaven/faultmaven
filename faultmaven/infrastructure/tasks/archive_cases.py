@@ -67,7 +67,7 @@ class ArchivingRun:
         self, ends: "Counter[str]", case_id: str, work: Awaitable[ArchivingEnd]
     ) -> str:
         """Do the work on the case, and count and report how it ended. What was said
-        of its archive at the first look stays, until a new archive is written."""
+        of its archive at the first look stays, unless this writes a new one."""
         before = f"{self.wrong[case_id]}; " if case_id in self.wrong else ""
         try:
             end = await work
@@ -98,7 +98,7 @@ async def archive_cases(
     ``only``: the case of that id alone.
 
     Without a ``start``, or before that day, it archives no case: it counts those
-    whose 90 days have passed. A store that fails ends the run."""
+    whose 90 days have passed. A store that does not answer ends the run."""
     now = clock()
     run = ArchivingRun(now, counting=start is None or now.date() < start)
     ends_at = timer() + max_seconds

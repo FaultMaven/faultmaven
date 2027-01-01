@@ -117,10 +117,12 @@ How a case ends:
 Redis, a database or a file storage that does not answer ends the run at once with exit 1. After an
 error at a case, the job asks the database something that needs no case's row. After a storage error
 it then asks storage for an object that was never written, under a key that is no case's. A store
-that answers has not failed: the error is that case's alone, however many cases have one. When both
-have failed, the database is named, because it is asked first. The case at which a run ended is named
-with "the run ended at this case". An operator can archive a case whose upload is lost, by its id
-(`--case`, `--accept-missing-uploads`); its archive names the upload as missing.
+that answers is taken not to have failed: the error is that case's, however many cases have one. So
+storage that answers and refuses writes, full or read-only, is not named. Every due case is tried
+and named as failed until the run's time ends, which can leave none for the checks, and the run exits
+1. When both stores have failed, the database is named, because it is asked first. The case at which
+a run ended is named with "the run ended at this case". An operator can archive a case whose upload
+is lost, by its id (`--case`, `--accept-missing-uploads`); its archive names the upload as missing.
 
 A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case
 that was not archived does not count towards the 300. Nothing bounds the time of one case but the
@@ -160,13 +162,20 @@ that is due, and `--case` with `--accept-missing-uploads` accepts it here too. T
 written after every other case was looked at, because each reads all uploads of its case again, and
 one that is refused is tried again at every run.
 
-A storage error says nothing about an object: it is the case's failure, or ends the run, as above.
+A storage error says nothing about an object. Where another object of the archive is not good, the
+one that could not be read is named beside it as not read. Otherwise the error is the case's failure,
+or ends the run, as above.
 
-A case is named with what is wrong with its archive as soon as that is found, and stays named when
-the run or its time ends before the new archive, or when the case is then in use. A new archive
-replaces those words, and a refusal or a failure is added to them. In the line of counts such a case
-is "Not good", and is counted once more by what became of its new archive. `--case` takes one case
+A case is named with what is wrong with its archive as soon as that is found, and stays named when a
+store ends the run or the time ends before the new archive, or when the case is then in use. Only a
+new archive that this run writes replaces those words, and a refusal or a failure is added to them.
+If another run wrote one between the two looks, the case is counted as good and stays named. In the
+line of counts it is "Damaged" alone if it is trimmed. Otherwise it is "Not good", and is counted
+once more by what became of its new archive, unless the run ended first. `--case` takes one case
 alone.
+
+A run that a signal ends prints no report, so it names no case. It exits 1. No check of an archive
+that was not good is recorded, so the next run with time for the checks looks at the case again.
 
 The run exits 1 when an archive was not good, also when a new one was written, when a case failed or
 was refused, and when an archive that was not found good in this run was last found good, or else

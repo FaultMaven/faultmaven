@@ -308,8 +308,8 @@ class CaseArchiver:
 
     async def _ask_the_stores(self, storage_too: bool) -> None:
         """``ArchivingStopped`` unless the database answers and, after a storage error,
-        storage does. Neither is asked about a case, so a store that answers has not
-        failed: the error was that case's."""
+        storage does. Neither is asked about a case, so a store that answers is taken
+        not to have failed, also storage that is full: the error was that case's."""
         store = "the database"
         try:
             async with get_db_session() as session:

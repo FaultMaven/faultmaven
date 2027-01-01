@@ -20,8 +20,8 @@ _OfACheck = Literal["good", "bad", "renewed", "damaged"]
 class ArchivingEnd(NamedTuple):
     """What became of a due case, or of the check of a marked one. ``left``: a limit
     of the run left it. ``later``: something else came first. ``refused``: it cannot
-    be archived as it is. ``failed``: an error at this case alone. ``reason`` says
-    what is wrong, with ids alone."""
+    be archived as it is. ``failed``: an error at this case. ``reason`` says what is
+    wrong, with ids alone."""
 
     kind: Literal["archived", "left", "later", "refused", "failed", _OfACheck]
     reason: str = ""

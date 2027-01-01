@@ -897,7 +897,7 @@ class ICaseArchiver(Protocol):
     ) -> ArchivingEnd:
         """Archive the case if it is due. ``accept_missing``: also when uploads of
         it are not in storage. Whatever happens, the case is as it was, or it is
-        archived. ``ArchivingStopped`` when a store that every case needs failed."""
+        archived. ``ArchivingStopped`` when a store does not answer."""
         ...
 
     async def marked_cases(self, enterprise_id: str) -> List[MarkedCase]: ...

@@ -797,7 +797,8 @@ def _refused(text="canceling statement due to statement timeout"):
 )
 async def test_an_error_of_the_database_at_one_case_is_that_cases(here, step):
     """A statement that it refuses for one very large case, say. ``RepositoryError``
-    is a ``ServiceError`` as storage's is, and is not taken for one."""
+    is a ``ServiceError`` as storage's is, and is not taken for one: storage is not
+    asked whether it answers."""
     errors = [_refused(), RepositoryError(SECRET), TimeoutError(), ValueError(SECRET)]
     cases = [await here.case((120 - n) * DAY) for n in range(5)]
     left = iter(errors)
@@ -814,6 +815,7 @@ async def test_an_error_of_the_database_at_one_case_is_that_cases(here, step):
     run = await here.run()
     assert (dict(run.ends), run.stopped) == ({"failed": 4, "archived": 1}, "")
     assert run.wrong == dict.fromkeys(cases[:4], "failed, an error, which the log has")
+    assert "answer" in here.steps.seen and "ask" not in here.steps.seen
     states = [await here.state(case) for case in cases]
     assert states == [UNTOUCHED] * 4 + [ARCHIVED]
 

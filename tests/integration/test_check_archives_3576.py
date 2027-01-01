@@ -385,6 +385,37 @@ async def test_failing_cases_keep_no_other_from_its_turn(here):  # noqa: F811
         assert len(await _rows(here, case)) == len(_stored(here, case)) == rows
 
 
+@pytest.mark.parametrize("trimmed", [False, True])
+@pytest.mark.parametrize(
+    "damaged, unread", [(TEXT, CONTENT), (CONTENT, TEXT), (None, CONTENT)]
+)
+async def test_an_object_that_is_not_read_hides_no_damage(
+    here, trimmed, damaged, unread, caplog  # noqa: F811
+):
+    """Whichever is first. Without damage it is an error, and nothing is written."""
+    case = await _marked(here, trimmed)
+    ((old, _),) = await _rows(here, case)
+    if damaged:
+        _damage(_folder(here, case) / old / damaged, "missing")
+    here.backend.broken = {f"{old}/{unread}"}
+    run = await here.run()
+    what = f"{damaged} missing, {unread} not read"
+    if damaged == CONTENT:
+        what = f"{unread} not read, {damaged} missing"
+    if not damaged:
+        ends, said = {"failed": 1}, "failed, a storage error"
+    elif trimmed:
+        said = f"its archive, the only copy, is not good, {what}"
+        ends = {"damaged": 1}
+    else:
+        said = f"its archive was not good and a new one was written, {what}"
+        ends = {"bad": 1, "renewed": 1}
+    assert (dict(run.checks), run.wrong) == (ends, {case: said})
+    assert (run.stopped, run.failed) == ("", True)
+    assert len(await _rows(here, case)) == (2 if "renewed" in ends else 1)
+    assert "secret-host" not in caplog.text and old not in caplog.text
+
+
 @pytest.mark.parametrize("database_too", [False, True])
 @pytest.mark.parametrize("marked", [False, True])
 async def test_storage_that_is_gone_ends_the_run_at_the_first_case(
@@ -438,7 +469,7 @@ async def test_what_storage_will_not_remove_does_not_stop_the_case(
 
 
 @pytest.mark.parametrize(
-    "then", ["in use", "the run ends before", "the run ends at it"]
+    "then", ["in use", "storage goes", "the run ends before", "the run ends at it"]
 )
 async def test_a_bad_archive_is_named_from_the_first_look_on(here, then):  # noqa: F811
     bad = await _marked(here, checked=NOW - 2 * DAY)
@@ -453,12 +484,19 @@ async def test_a_bad_archive_is_named_from_the_first_look_on(here, then):  # noq
         here.steps["answer"] = down
         raise _refused("the database is gone")
 
+    async def storage_goes():
+        here.backend.broken = {""}
+
     async def first_look():
         here.steps["case"] = down
 
     if then == "in use":
         here.steps["checked"] = use
         ends, wrong = {"bad": 1, "good": 1, "later": 1}, {bad: said}
+    elif then == "storage goes":  # in the look, with the damage found
+        here.steps[f"size {CONTENT}"] = storage_goes
+        said = f"{said}, {CONTENT} not read"
+        ends, wrong = {"bad": 1}, {bad: said, other: "the run ended at this case"}
     elif then == "the run ends before":
         here.steps["case"] = first_look
         ends, wrong = {"bad": 1}, {bad: said, other: "the run ended at this case"}
@@ -468,7 +506,8 @@ async def test_a_bad_archive_is_named_from_the_first_look_on(here, then):  # noq
         wrong = {bad: f"{said}; the run ended at this case"}
     run = await here.run()
     assert (dict(run.checks), run.wrong, run.failed) == (ends, wrong, True)
-    assert run.stopped == ("" if then == "in use" else "the database")
+    stops = {"in use": "", "storage goes": "the file storage"}
+    assert run.stopped == stops.get(then, "the database")
 
 
 @pytest.mark.parametrize("store", ["Redis", "the database"])
