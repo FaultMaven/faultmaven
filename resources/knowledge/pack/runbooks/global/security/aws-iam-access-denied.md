@@ -8,9 +8,11 @@ symptom_class:
 severity: high
 scope: global
 version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: kb-researcher
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags:
   - aws
   - iam
@@ -31,19 +33,19 @@ difficulty: intermediate
 
 - AWS SDK, CLI, or console returns an HTTP 403 with `errorCode=AccessDenied`, `Client.UnauthorizedOperation`, or `AccessDeniedException`; service-specific codes include `UnauthorizedOperation` (EC2), `AccessDeniedException` (Lambda, STS, Secrets Manager, ECS, EKS, KMS, SageMaker), and `AuthorizationError` (SNS).
 - Same-account callers receive the enhanced-context message in the format `User <arn> is not authorized to perform: <action> on resource: <resource-arn> because <context>` or `... with an explicit deny in a <policy-type>`; the `<context>` clause names exactly which policy layer denied the request.
-- The enhanced-context strings are stable and machine-matchable. Implicit-deny phrasings: `because no identity-based policy allows the <action> action`, `because no resource-based policy allows the <action> action`, `because no VPC endpoint policy allows the <action> action`, `because no permissions boundary allows the <action> action`, `because no service control policy allows the <action> action`, `because no session policy allows the <action> action`, `because no role trust policy allows the sts:AssumeRole action`.
+- The strings below are the documented forms; not every AWS service returns them, and the wording can vary with the service that makes the authorization request. Implicit-deny phrasings: `because no identity-based policy allows the <action> action`, `because no resource-based policy allows the <action> action`, `because no VPC endpoint policy allows the <action> action`, `because no permissions boundary allows the <action> action`, `because no service control policy allows the <action> action`, `because no session policy allows the <action> action`, `because no role trust policy allows the sts:AssumeRole action`.
 - Explicit-deny phrasings: `with an explicit deny in an identity-based policy`, `with an explicit deny in a resource-based policy`, `with an explicit deny in a service control policy`, `with an explicit deny in a resource control policy`, `with an explicit deny in a VPC endpoint policy`, `with an explicit deny in a permissions boundary`, `with an explicit deny in a session policy`, `with an explicit deny in the role trust policy`. Each may optionally append `: <policy-arn>` naming the offending policy.
 - `iam:PassRole` failures surface during service-configuration calls (e.g., `ec2:RunInstances` with `IamInstanceProfile`, `lambda:CreateFunction`/`lambda:UpdateFunctionConfiguration` with `Role`, `ecs:RegisterTaskDefinition` with `taskRoleArn`/`executionRoleArn`, `codepipeline:CreatePipeline`, `rds:CreateDBInstance` with monitoring role) with the message `User: <arn> is not authorized to perform: iam:PassRole on resource: <role-arn>`.
 - CloudTrail records the failed call with `errorCode=AccessDenied` (or service-specific equivalent), `errorMessage` containing the enhanced context string, and `eventSource` identifying the called service (e.g., `ec2.amazonaws.com`, `lambda.amazonaws.com`, `ecs.amazonaws.com`, `sts.amazonaws.com`, `secretsmanager.amazonaws.com`); the `userIdentity` block names the calling principal.
-- Cross-account or cross-organization callers receive a generic `Access Denied` with no `<context>` clause; the enhanced message is only emitted to the resource owner's account or organization, so external callers must coordinate with the resource owner to read the detailed CloudTrail entry.
-- Intermittent denial immediately after a policy change is the signature of IAM eventual consistency — the same call succeeds 30–120 seconds later with no further intervention.
+- Callers outside the resource owner's account and organization can receive a generic `Access Denied` with no `<context>` clause (Amazon S3 documents this: enhanced messages only for same-account or same-organization requests), so external callers must coordinate with the resource owner to read the detailed CloudTrail entry.
+- Intermittent denial right after a policy change points to IAM eventual consistency: the same call succeeds a little later with no further intervention. AWS states no propagation time; seconds to a couple of minutes is a rule of thumb.
 
 ## Applicability
 
 - All AWS commercial and GovCloud Regions, every AWS service that uses IAM authorization (effectively all services except a small set of anonymous-allowed S3 operations).
 - AWS CLI v2.x, AWS SDK v2/v3 in any language, console, Cognito-federated and IAM Identity Center sessions, EKS IRSA/Pod Identity, ECS task roles, Lambda execution roles, and EC2 instance profiles.
 - Diagnostic permissions required on the investigator: `iam:Get*`, `iam:List*`, `iam:SimulatePrincipalPolicy`, `iam:SimulateCustomPolicy`, `cloudtrail:LookupEvents`, `organizations:ListPoliciesForTarget` and `organizations:DescribePolicy` (only when SCP/RCP is suspected), `ec2:DescribeVpcEndpoints` (only when VPC endpoint is suspected), `sts:GetCallerIdentity` for the caller's session.
-- Tooling: `aws` CLI (v2.x), `jq` for JSON parsing, `python3` for pretty-printing. Network reachability to `iam.amazonaws.com`, `sts.amazonaws.com`, and the called service's regional endpoint.
+- Tooling: `aws` CLI (v2.x), `jq` for JSON parsing, `python3` for pretty-printing, GNU `date` (the `date -u -d '...'` forms fail on macOS/BSD). Network reachability to `iam.amazonaws.com`, `sts.amazonaws.com`, and the called service's regional endpoint.
 - Out of scope: S3-specific denial paths (Block Public Access, Object Ownership, bucket policies, KMS-on-S3) — see runbook `aws-s3-access-denied`. STS-specific assume-role trust-policy failures — see runbook `aws-iam-role-assumption-failure`.
 
 ## Diagnostic Steps
@@ -57,7 +59,7 @@ aws <service> <operation> <args> 2>&1 | tee /tmp/aws-error.txt
 aws cloudtrail lookup-events \
   --lookup-attributes AttributeKey=EventName,AttributeValue=<OperationName> \
   --start-time "$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)" \
-  --max-results 20 \
+  --max-items 20 \
   --query 'Events[?contains(CloudTrailEvent, `AccessDenied`)].CloudTrailEvent' \
   --output text | head -200
 ```
@@ -85,7 +87,7 @@ aws iam simulate-principal-policy \
   --output json
 ```
 
-Expected output: a JSON array with one entry per action. `Decision=allowed` means every policy layer the simulator can see permits the action. `Decision=implicitDeny` means no identity-based policy grants the action (no matching Allow); the request hits IAM's default-deny. `Decision=explicitDeny` means an attached identity-based policy, permissions boundary, or SCP explicitly blocks it; `MatchedStatements` names the policy. The `OrganizationsDecisionDetail.AllowedByOrganizations` flag is `false` when an SCP denies the call; `PermissionsBoundaryDecisionDetail.AllowedByPermissionsBoundary` is `false` when a boundary blocks it.
+Expected output: a JSON array with one entry per action. `Decision=allowed` means the policies the simulator evaluates permit the action: the caller's identity-based policies, its permissions boundary and the account's SCPs. It does not retrieve resource-based policies, does not support RCPs, does not use the real request's context key values and can differ from live behaviour for VPC endpoint policies and role chaining, so `allowed` does not prove the live call is allowed. `Decision=implicitDeny` means no identity-based policy grants the action (no matching Allow). `Decision=explicitDeny` means an identity-based policy, the permissions boundary or an SCP explicitly blocks it; `MatchedStatements` names statements of identity-based policies only, never an SCP's. `OrganizationsDecisionDetail.AllowedByOrganizations` is `false` when the SCPs do not allow the call; `PermissionsBoundaryDecisionDetail.AllowedByPermissionsBoundary` is `false` when a boundary blocks it. `--policy-source-arn` takes a user, group or role ARN (`arn:aws:iam::<account>:role/<name>`), not the assumed-role session ARN that Step 2 prints; the call needs `iam:SimulatePrincipalPolicy`.
 
 ### Step 4: List and inspect every identity-based policy attached to the caller
 
@@ -124,10 +126,17 @@ Expected output: either `null` (no boundary, skip Cause C) or `{"PermissionsBoun
 
 ```bash
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-aws organizations list-policies-for-target --target-id "$ACCOUNT_ID" --filter SERVICE_CONTROL_POLICY \
-  --query 'Policies[].{Id:Id,Name:Name,AwsManaged:AwsManaged}'
-aws organizations list-policies-for-target --target-id "$ACCOUNT_ID" --filter RESOURCE_CONTROL_POLICY \
-  --query 'Policies[].{Id:Id,Name:Name,AwsManaged:AwsManaged}' 2>&1
+# list-policies-for-target returns only what is attached directly to the target:
+# run it for the account and for each parent up to the root.
+TARGET="$ACCOUNT_ID"
+while [ -n "$TARGET" ] && [ "$TARGET" != "None" ]; do
+  echo "=== target: $TARGET ==="
+  aws organizations list-policies-for-target --target-id "$TARGET" --filter SERVICE_CONTROL_POLICY \
+    --query 'Policies[].{Id:Id,Name:Name,AwsManaged:AwsManaged}'
+  aws organizations list-policies-for-target --target-id "$TARGET" --filter RESOURCE_CONTROL_POLICY \
+    --query 'Policies[].{Id:Id,Name:Name,AwsManaged:AwsManaged}' 2>&1
+  TARGET=$(aws organizations list-parents --child-id "$TARGET" --query 'Parents[0].Id' --output text 2>/dev/null)
+done
 # Retrieve each non-FullAWSAccess policy's content
 for POLICY_ID in <scp-or-rcp-id>; do
   aws organizations describe-policy --policy-id "$POLICY_ID" --query 'Policy.Content' --output text \
@@ -135,7 +144,7 @@ for POLICY_ID in <scp-or-rcp-id>; do
 done
 ```
 
-Expected output: the list of SCPs and RCPs in effect for the account, then each policy document. `AWSFullAccess` (`p-FullAWSAccess`) is the default permissive SCP; any other policy may restrict. Look for `"Effect": "Deny"` statements whose `Action` and (for RCP) `Resource` match the failing call, or for `"Effect": "Allow"` lists that omit the action (implicit deny against an allow-list SCP). `AccessDeniedException` from `list-policies-for-target` means the caller lacks `organizations:*` permissions; ask an Organizations admin to run this step.
+Expected output: for the account and for each parent OU up to the root, the SCPs and RCPs attached there, then each policy document. `list-policies-for-target` shows direct attachments only, and a policy attached to a parent OU or the root applies to the account too, so an empty list for the account alone excludes nothing. `FullAWSAccess` (`p-FullAWSAccess`) is the default permissive SCP; any other policy may restrict. Look for `"Effect": "Deny"` statements whose `Action` and (for RCP) `Resource` match the failing call, or for a level whose `"Effect": "Allow"` statements omit the action (an SCP Allow is needed at every level from the root to the account). RCPs act on the account that owns the resource: for a resource in another account, run this step for that account. These calls work only from the organization's management account or a delegated administrator account; elsewhere they fail with `AccessDeniedException`, which says nothing about the failing call: ask an Organizations admin to run this step.
 
 ### Step 7: Check VPC endpoint policy when the caller is inside a VPC
 
@@ -145,7 +154,7 @@ aws cloudtrail lookup-events \
   --lookup-attributes AttributeKey=EventName,AttributeValue=<OperationName> \
   --start-time "$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)" \
   --query 'Events[?contains(CloudTrailEvent, `AccessDenied`)].CloudTrailEvent' --output text \
-  | python3 -m json.tool | grep -E '"vpcEndpointId"|"sourceIPAddress"'
+  | tr '\t' '\n' | grep -oE '"(vpcEndpointId|sourceIPAddress)":"[^"]*"' || echo "no_event_found"
 # Inspect the endpoint's policy
 aws ec2 describe-vpc-endpoints \
   --filters Name=service-name,Values=com.amazonaws.<region>.<service> \
@@ -154,23 +163,23 @@ aws ec2 describe-vpc-endpoints \
 grep -nE '"Effect"\s*:\s*"Deny"|"Action"|"Resource"' /tmp/vpce.json || echo "no_explicit_deny"
 ```
 
-Expected output: the `vpcEndpointId` of the endpoint that handled the call (from CloudTrail), and the JSON policy document of every same-service endpoint in the region. The default endpoint policy is `Action: "*"` on `Resource: "*"`; a custom policy that omits the resource ARN from `Resource` (implicit deny) or includes a `Deny` for the action (explicit deny) blocks any call routed through the endpoint. `null` `vpcEndpointId` in CloudTrail means the call went over the public internet — VPC endpoints are not in scope, skip Cause F.
+Expected output: the `vpcEndpointId` of the endpoint that handled the call (from CloudTrail), and the JSON policy document of every same-service endpoint in the region. The default endpoint policy grants full access (`Action: "*"` on `Resource: "*"`); a custom policy that omits the resource ARN from `Resource` (implicit deny) or includes a `Deny` for the action (explicit deny) blocks any call routed through the endpoint. An event with a `sourceIPAddress` and no `vpcEndpointId` suggests the call did not come through a VPC endpoint. `no_event_found` proves nothing: the lookup reads one Region and management events only, and a denial by an endpoint policy may not be logged in this account when the endpoint belongs to another one. Skip Cause F only when the event is found without the field and the Step 1 message does not say `VPC endpoint policy`.
 
 ### Step 8: Check for an active session policy on the caller's STS session
 
 ```bash
-# Look up the AssumeRole event that minted the current session
+# Look up the AssumeRole event that minted the current session (one event per line)
 aws cloudtrail lookup-events \
   --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRole \
-  --start-time "$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)" \
-  --max-results 50 \
+  --start-time "$(date -u -d '12 hours ago' +%Y-%m-%dT%H:%M:%SZ)" \
   --query 'Events[?contains(CloudTrailEvent, `<caller-session-name>`)].CloudTrailEvent' \
-  --output text | python3 -m json.tool > /tmp/assume-role-event.json
-# Search the event for inline or managed session policies
-grep -nE '"policy"|"policyArns"' /tmp/assume-role-event.json || echo "no_session_policy_passed"
+  --output text | tr '\t' '\n' > /tmp/assume-role-event.json
+# No event found is not the same as no session policy
+grep -q roleSessionName /tmp/assume-role-event.json || echo "no_assume_role_event_found"
+grep -nE '"policy"|"policyArns"' /tmp/assume-role-event.json || echo "no_policy_field_in_the_events_found"
 ```
 
-Expected output: the AssumeRole CloudTrail event JSON, with any `requestParameters.policy` (inline session policy document) or `requestParameters.policyArns` (managed session policy ARNs) populated. Empty `no_session_policy_passed` means the caller's permissions are bounded only by the role's identity policies — skip Cause E. A populated `policy` field means the effective permissions are the intersection of the role's identity-based policies AND the session policy; any action missing from the session policy is implicitly denied.
+Expected output: the AssumeRole event(s) of the session, one JSON document per line, and any line carrying a `policy` (inline session policy) or `policyArns` (managed session policies) request parameter. `no_assume_role_event_found` excludes nothing: `lookup-events` reads one Region and only management events of the last 90 days (a call to the global STS endpoint is logged in US East (N. Virginia)), and a session can also come from `AssumeRoleWithSAML`, `AssumeRoleWithWebIdentity` or `GetFederationToken`. Skip Cause E only when the event is found without either field and the Step 1 message does not say `session policy`. With a session policy the effective permissions are the intersection of the role's identity-based policies AND the session policy; any action missing from the session policy is implicitly denied.
 
 ### Step 9: Inspect condition keys on attached policies for context-based denials
 
@@ -179,7 +188,7 @@ Expected output: the AssumeRole CloudTrail event JSON, with any `requestParamete
 for p in $(aws iam list-attached-role-policies --role-name <role-name> --query 'AttachedPolicies[].PolicyArn' --output text); do
   VER=$(aws iam get-policy --policy-arn "$p" --query 'Policy.DefaultVersionId' --output text)
   aws iam get-policy-version --policy-arn "$p" --version-id "$VER" --query 'PolicyVersion.Document'
-done | python3 -m json.tool > /tmp/all-identity-policies.json
+done > /tmp/all-identity-policies.json
 grep -nE 'aws:SourceVpc|aws:SourceVpce|aws:SourceIp|aws:RequestTag|aws:ResourceTag|aws:PrincipalOrgID|aws:PrincipalTag|aws:MultiFactorAuthPresent|aws:SecureTransport|aws:CurrentTime|aws:RequestedRegion' /tmp/all-identity-policies.json
 ```
 
@@ -193,10 +202,10 @@ aws cloudtrail lookup-events \
   --lookup-attributes AttributeKey=EventName,AttributeValue=<OperationName> \
   --start-time "$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)" \
   --query 'Events[?contains(CloudTrailEvent, `AccessDenied`)].CloudTrailEvent' --output text \
-  | python3 -m json.tool | grep -E '"roleArn"|"iamInstanceProfile"|"executionRoleArn"|"taskRoleArn"|"iam:PassRole"'
+  | tr '\t' '\n' | grep -oE '"(roleArn|executionRoleArn|taskRoleArn|monitoringRoleArn)":"[^"]*"|"iamInstanceProfile":\{[^}]*\}|iam:PassRole'
 # Verify the caller has iam:PassRole on the referenced role
 aws iam simulate-principal-policy \
-  --policy-source-arn <caller-arn> \
+  --policy-source-arn <caller-role-or-user-arn> \
   --action-names iam:PassRole \
   --resource-arns <role-arn-being-passed> \
   --context-entries ContextKeyName=iam:PassedToService,ContextKeyValues=<service>.amazonaws.com,ContextKeyType=string \
@@ -223,37 +232,13 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
 - D: [Step 1] error message contains `because no identity-based policy allows`.
 
 **Interventions:**
-- **remediation** (root): author a targeted inline Allow scoped to the action and resource.
+- **remediation** (root): the fix is an Allow for the action on the resource in one of the caller's identity-based policies. That is a grant, and the owner of the role or user decides it. This runbook gives no command that writes or attaches a policy. Hand the owner this evidence:
+  - the error text from Step 1 and the caller from Step 2;
+  - the policies found in Step 4 and the Step 3 result.
 
-  ```bash
-  cat > /tmp/targeted-allow.json <<'EOF'
-  {
-    "Version": "2012-10-17",
-    "Statement": [
-      {
-        "Effect": "Allow",
-        "Action": ["<service:Operation>"],
-        "Resource": ["<resource-arn>"]
-      }
-    ]
-  }
-  EOF
-  aws iam put-role-policy \
-    --role-name <caller-role-name> \
-    --policy-name AllowTargetedAction \
-    --policy-document file:///tmp/targeted-allow.json
-  ```
+  The change, in words: one statement allowing `<service:Operation>` on `<resource-arn>` and nothing more. **Risk:** an inline policy written under a name the role already uses replaces that policy; a service-wide managed policy (`*FullAccess`) grants every action of the service on every resource and is not needed to restore one call, also not as a stopgap.
 
-  **Verification:** `aws iam simulate-principal-policy --policy-source-arn <caller-arn> --action-names <service:Operation> --resource-arns <resource-arn>` returns `Decision: allowed`; re-running the original call succeeds with HTTP 200 and CloudTrail records it with no `errorCode`.
-- **mitigation** (root): attach a broad managed policy while the targeted Allow is authored.
-
-  ```bash
-  aws iam attach-role-policy \
-    --role-name <caller-role-name> \
-    --policy-arn arn:aws:iam::aws:policy/<ServiceFullAccessPolicy>
-  ```
-
-  **Risk:** `<service>FullAccess` (e.g., `AmazonEC2FullAccess`, `AWSLambda_FullAccess`) grants every action in the service, exceeding least-privilege. **Duration:** Up to 24 hours, removed once the targeted policy is in place (`aws iam detach-role-policy --role-name <caller-role-name> --policy-arn arn:aws:iam::aws:policy/<ServiceFullAccessPolicy>`). **Verification:** the original call succeeds; remove and confirm the targeted Allow alone still returns `Decision: allowed`.
+  **Verification:** after the owner's change, the original call succeeds and CloudTrail records it with no `errorCode`.
 
 ### Cause B: Identity-based policy explicit deny
 
@@ -270,21 +255,15 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
 - D: [Step 1] error message contains `with an explicit deny in an identity-based policy`.
 
 **Interventions:**
-- **remediation** (root): publish a corrected policy version with the Deny removed or its Condition narrowed so the caller no longer matches.
+- **remediation** (root): the fix is to take the Deny out or change its Condition so that it no longer matches the caller. That widens access exactly as an Allow does, and the policy's owner decides it. This runbook gives no command that writes a policy. Take the backup below and hand the owner:
+  - the error text from Step 1 and the Step 4 statement;
+  - who else the policy covers: `aws iam list-entities-for-policy --policy-arn <deny-policy-arn>`.
 
-  ```bash
-  # Edit /tmp/policy-fixed.json: delete the Deny statement, or narrow its Condition
-  # so the caller no longer matches (e.g., add the caller's ARN to a NotPrincipal list).
-  aws iam create-policy-version \
-    --policy-arn <deny-policy-arn> \
-    --policy-document file:///tmp/policy-fixed.json \
-    --set-as-default
-  # Old version remains available for rollback until manually deleted.
-  aws iam list-policy-versions --policy-arn <deny-policy-arn>
-  ```
+  The change, in words: a new default version without the Deny, or with a Condition that exempts the caller (`NotPrincipal` is not allowed in an identity-based policy). **Risk:** the new default version is in effect for every user, group and role listed; a managed policy keeps at most five versions. The earlier version stays, so the owner can make it the default again.
 
-  **Verification:** `aws iam simulate-principal-policy ...` now returns `Decision: allowed`; the original call succeeds; `aws iam get-policy --policy-arn <deny-policy-arn> --query 'Policy.DefaultVersionId'` shows the new version is in effect. Rollback with `aws iam set-default-policy-version --policy-arn <deny-policy-arn> --version-id <prior-version-id>`.
-- **mitigation** (root): back up the current default version before editing the live policy.
+  **Verification:** after the owner's change, Step 4 shows the new default version and the original call succeeds.
+
+- **mitigation** (root): back up the current default version for the owner, before any change.
 
   ```bash
   POLICY_ARN=<deny-policy-arn>
@@ -293,7 +272,7 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
     --query 'PolicyVersion.Document' > /tmp/policy-backup.json
   ```
 
-  **Risk:** Removing a Deny may re-enable access the security team intentionally restricted; coordinate with the policy owner before editing the live default version. **Duration:** Backup only — keep until the corrected version is verified. **Verification:** `/tmp/policy-backup.json` contains the pre-edit document and can restore it.
+  **Risk:** none, read-only; the Deny may be a restriction the security team set on purpose. **Duration:** Backup only — keep until the corrected version is verified. **Verification:** `/tmp/policy-backup.json` contains the pre-edit document and can restore it.
 
 ### Cause C: Permissions boundary excludes the action
 
@@ -311,30 +290,14 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
 - D: [Step 1] error message contains `permissions boundary`.
 
 **Interventions:**
-- **remediation** (root): update the boundary policy to include the missing action.
+- **remediation** (root): the fix is a boundary that allows the action. That loosens a permissions boundary, a change of who may do what, and the boundary's owner (the security team that set it) decides it. This runbook gives no command that writes, replaces or removes a permissions boundary. Hand the owner:
+  - the error text from Step 1 and the caller from Step 2;
+  - the boundary's ARN and current document from Step 5, and who else it bounds: `aws iam list-entities-for-policy --policy-arn <boundary-arn> --policy-usage-filter PermissionsBoundary`.
 
-  ```bash
-  BOUNDARY_ARN=$(aws iam get-role --role-name <caller-role-name> \
-    --query 'Role.PermissionsBoundary.PermissionsBoundaryArn' --output text)
-  cat > /tmp/boundary-updated.json <<'EOF'
-  {
-    "Version": "2012-10-17",
-    "Statement": [
-      {
-        "Effect": "Allow",
-        "Action": ["<existing-allowed-actions>", "<service:Operation>"],
-        "Resource": "*"
-      }
-    ]
-  }
-  EOF
-  aws iam create-policy-version \
-    --policy-arn "$BOUNDARY_ARN" \
-    --policy-document file:///tmp/boundary-updated.json \
-    --set-as-default
-  ```
+  The change, in words: add the one action, on the resources the work needs, to the current document and keep every other statement, its Deny statements above all. **Risk:** the new default version of a managed policy is in effect for every user and role it bounds or is attached to; a document written afresh drops the boundary's other limits; a managed policy keeps at most five versions.
 
-  **Verification:** `aws iam simulate-principal-policy ...` returns `AllowedByPermissionsBoundary: true` and `Decision: allowed`; the original call succeeds. Rollback with `aws iam set-default-policy-version --policy-arn "$BOUNDARY_ARN" --version-id <prior-version-id>`.
+  **Verification:** after the owner's change, Step 5 shows the new document and the original call succeeds.
+
 - **mitigation** (root): capture the current boundary for restoration before changing it.
 
   ```bash
@@ -342,7 +305,7 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
     > /tmp/boundary-backup.json
   ```
 
-  **Risk:** Detaching the boundary removes the entire guardrail; never detach in production without security-team approval. **Duration:** Backup only. **Verification:** `/tmp/boundary-backup.json` holds the prior boundary reference for `aws iam put-role-permissions-boundary --role-name <caller-role-name> --permissions-boundary <prior-boundary-arn>`.
+  **Risk:** none, read-only. **Duration:** Backup only. **Verification:** `/tmp/boundary-backup.json` holds the boundary's type and ARN as they were, for the owner; its document is the Step 5 output.
 
 ### Cause D: Policy Condition excludes the request context
 
@@ -360,23 +323,19 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
 - D: [Step 1] error message contains `because no identity-based policy allows`.
 
 **Interventions:**
-- **remediation** (root): satisfy the Condition via a matching context, add the required tag, or (with security review) narrow the Condition.
+- **remediation** (root): send the request from a context that satisfies the Condition. Two other fixes change who may do what, and this runbook gives no command for them: adding the tag a Condition requires (the tag is what grants access, to every principal whose policy keys on it; the resource's owner decides) and loosening the Condition (the policy's owner decides; a managed policy's new default version is in effect for every identity it is attached to). Hand the owner the Step 1 error and the Step 9 statement.
 
   ```bash
-  # Option A: Submit from a context matching the Condition (preferred).
+  # Submit from a context matching the Condition.
   aws --region <region-from-allow-list> <service> <operation>
-  # Option B: Add a tag the policy requires.
-  aws <service> tag-resource --resource-arn <arn> --tags Key=Environment,Value=production
-  # Option C: Narrow an over-restrictive Condition (policy version edit).
-  aws iam create-policy-version --policy-arn <policy-arn> \
-    --policy-document file:///tmp/policy-with-broader-condition.json --set-as-default
   ```
 
-  **Verification:** re-run the original call with the corrected context; it returns HTTP 200. `aws iam simulate-principal-policy ... --context-entries ...aws:SourceVpc...` returns `Decision: allowed` when the simulated context matches. Option C rollback: `aws iam set-default-policy-version --policy-arn <policy-arn> --version-id <prior-version-id>`.
+  **Verification:** re-run the original call with the corrected context; it returns HTTP 200.
 - **mitigation** (s1): re-establish the request context the Condition expects without changing any policy.
 
   ```bash
-  # Re-establish the request context (MFA session shown; also region / source VPC):
+  # MFA shown (also region / source VPC). get-session-token needs an IAM user's long-term
+  # credentials; use the temporary credentials it returns for the retry.
   aws sts get-session-token --serial-number <mfa-arn> --token-code <code>
   aws --region <required-region> <service> <operation>
   ```
@@ -398,17 +357,17 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
 - D: [Step 1] error message contains `session policy`.
 
 **Interventions:**
-- **remediation** (root): edit the caller (CI script, SDK wrapper, Identity Center permission set) to drop or broaden the session policy to include the missing action.
+- **remediation** (root): edit the caller (CI script, SDK wrapper) so that its session policy includes the missing action. The workload's owner decides; for a federated or Identity Center session, its administrator.
 
   ```bash
-  # Example boto3 fix — broaden (or drop) the session policy:
+  # Example boto3 fix: the current session policy plus the one action
   python3 - <<'EOF'
   import boto3, json
   sts = boto3.client('sts')
   session_policy = {
       "Version": "2012-10-17",
       "Statement": [
-          {"Effect": "Allow", "Action": ["<existing-actions>", "<service:Operation>"], "Resource": "*"}
+          {"Effect": "Allow", "Action": ["<existing-actions>", "<service:Operation>"], "Resource": ["<existing-resources>", "<resource-arn>"]}
       ]
   }
   sts.assume_role(
@@ -420,10 +379,9 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
   ```
 
   **Verification:** a fresh AssumeRole produces a session whose restrictions no longer exclude the action; re-run the failing call within it — HTTP 200. Rollback by reverting the CI/SDK change; existing sessions pick up prior behavior on next AssumeRole.
-- **mitigation** (s1): re-assume the role with no session policy as a stopgap.
+- **mitigation** (s1): re-assume the role with no session policy as a stopgap, if the role's owner agrees.
 
   ```bash
-  # Re-assume the role with no session policy
   aws sts assume-role \
     --role-arn <role-arn> \
     --role-session-name <session-name> \
@@ -449,35 +407,22 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
 - D: [Step 1] error message contains `VPC endpoint policy`.
 
 **Interventions:**
-- **remediation** (root): add the action and resource to the endpoint policy.
+- **remediation** (root): the fix is an endpoint policy that allows the action on the resource. That changes who may reach what through the endpoint, and the owner of the VPC's network policy decides it. This runbook gives no command that writes or resets a VPC endpoint policy. Take the backup below and hand the owner:
+  - the error text from Step 1 and the `vpcEndpointId` from Step 7;
+  - the endpoint's current policy (`/tmp/vpce-policy.backup.json`) and its VPC and subnets from `aws ec2 describe-vpc-endpoints --vpc-endpoint-ids <vpce-id>`: every caller there uses this policy.
 
-  ```bash
-  cat > /tmp/vpce-policy.fixed.json <<'EOF'
-  {
-    "Version": "2012-10-17",
-    "Statement": [
-      {
-        "Effect": "Allow",
-        "Principal": "*",
-        "Action": ["<service:Operation>", "<existing-allowed-actions>"],
-        "Resource": ["<resource-arn>", "<existing-allowed-resources>"]
-      }
-    ]
-  }
-  EOF
-  aws ec2 modify-vpc-endpoint --vpc-endpoint-id <vpce-id> \
-    --policy-document file:///tmp/vpce-policy.fixed.json
-  ```
+  The change, in words: add the action and the resource to the current document and keep its other statements. **Risk:** an endpoint has a single policy; what the new document leaves out stops working for every caller through the endpoint, and statements merged into one allow every listed action on every listed resource. To undo it, the owner restores the saved document.
 
-  **Verification:** `aws ec2 describe-vpc-endpoints --vpc-endpoint-ids <vpce-id> --query 'VpcEndpoints[0].PolicyDocument'` shows the updated policy; a test call from inside the VPC succeeds and CloudTrail shows the same `vpcEndpointId` with no `errorCode`. Rollback with `aws ec2 modify-vpc-endpoint --vpc-endpoint-id <vpce-id> --policy-document file:///tmp/vpce-policy.backup.json`.
-- **mitigation** (root): back up the endpoint's current policy before editing.
+  **Verification:** after the owner's change, the backup command below shows the new policy and a test call from inside the VPC succeeds.
+
+- **mitigation** (root): back up the endpoint's current policy for the owner, before any change.
 
   ```bash
   aws ec2 describe-vpc-endpoints --vpc-endpoint-ids <vpce-id> \
     --query 'VpcEndpoints[0].PolicyDocument' --output text > /tmp/vpce-policy.backup.json
   ```
 
-  **Risk:** Resetting an endpoint policy to allow-all temporarily exposes every resource reachable via the endpoint; only acceptable in a controlled change window with the network/security team. **Duration:** Backup only; do not roll forward without the corrected policy ready. **Verification:** `/tmp/vpce-policy.backup.json` holds the pre-edit document for rollback.
+  **Risk:** none, read-only. Resetting the policy to full access is no stopgap: it opens every resource reachable through the endpoint. **Duration:** Backup only. **Verification:** `/tmp/vpce-policy.backup.json` holds the document as it was, for the owner.
 
 ### Cause G: SCP or RCP denies the action
 
@@ -487,27 +432,23 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
 - root: an SCP up the caller's OU hierarchy (or an RCP on the resource account) carries a `Deny` matching the action, or an allow-list SCP omits it.
 - s1: SCPs cap the maximum permissions for every principal in the member account and RCPs scope what the resource side can permit; an action must clear every such layer.
 - s2: the action is denied at the Organizations layer regardless of how permissive the identity-based policies are.
-- D: AWS returns HTTP 403 with `because no service control policy allows` / `with an explicit deny in a service control policy` (or the `resource control policy` equivalent) (Symptom Recognition).
+- D: AWS returns HTTP 403 with `because no service control policy allows` / `with an explicit deny in a service control policy` or `with an explicit deny in a resource control policy` (Symptom Recognition).
 
 **Indicators:**
 - root: [Step 6] an SCP or RCP on the account contains a `"Effect": "Deny"` matching the action, or an Allow-list SCP omits it.
-- s2: [Step 3] `simulate-principal-policy` returns `OrganizationsDecisionDetail.AllowedByOrganizations: false`.
-- D: [Step 1] error message contains `service control policy`.
+- s2: [Step 3] `simulate-principal-policy` returns `OrganizationsDecisionDetail.AllowedByOrganizations: false` (SCPs only: the simulator does not support RCPs).
+- D: [Step 1] error message contains `service control policy` or `resource control policy`.
 
 **Interventions:**
-- **remediation** (root): after the Organizations admin updates the policy content, apply and verify the corrected SCP/RCP.
+- **remediation** (root): the fix is a change to the SCP or RCP content or attachment. That changes what every principal (SCP) or resource (RCP) under the policy's targets may do, and the organization's administrators decide it. This runbook gives no command that writes, attaches or detaches an Organizations policy. Hand the administrators:
+  - the error text from Step 1 and the caller from Step 2;
+  - the policy id and content from Step 6, and its targets: `aws organizations list-targets-for-policy --policy-id <scp-or-rcp-id>`.
 
-  ```bash
-  # After the Organizations admin updates the policy content:
-  aws organizations update-policy --policy-id <scp-or-rcp-id> \
-    --content file:///tmp/scp-fixed.json
-  # Verify the policy is reattached and propagated
-  aws organizations list-policies-for-target --target-id "$ACCOUNT_ID" \
-    --filter SERVICE_CONTROL_POLICY
-  ```
+  The change, in words: remove or narrow the Deny, or add the action to the allow list at every level from the root to the account. **Risk:** it takes effect for every account under each target; the administrators save the current content first.
 
-  **Verification:** `aws iam simulate-principal-policy ...` now returns `AllowedByOrganizations: true` and `Decision: allowed`; the original call succeeds and CloudTrail records no further `AccessDenied`. Rollback with `aws organizations update-policy --policy-id <id> --content file:///tmp/scp.backup.json`.
-- **mitigation** (root): identify the offending non-default SCP and escalate to the Organizations admin (no safe live policy change exists).
+  **Verification:** after their change, the original call succeeds.
+
+- **mitigation** (root): identify the offending non-default SCP and escalate to the Organizations admin. The command lists the account's direct attachments only; Step 6 walks up to the root.
 
   ```bash
   ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
@@ -516,7 +457,7 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
     --query 'Policies[?Name!=`FullAWSAccess`].{Id:Id,Name:Name}'
   ```
 
-  **Risk:** SCP/RCP changes apply organization-wide and must go through the security/governance team; do not bypass. **Duration:** Read-only command; no live mitigation appropriate — coordinate with the Organizations admin. **Verification:** the offending policy is named and a ticket is opened with the Organizations admin.
+  **Risk:** SCP/RCP changes apply organization-wide and must go through the security/governance team; do not bypass. **Duration:** read-only command; nothing to undo. **Verification:** the offending policy is named and a ticket is opened with the Organizations admin.
 
 ### Cause H: Caller lacks iam:PassRole for the role being attached
 
@@ -533,33 +474,13 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
 - D: [Step 1] error message contains `iam:PassRole`.
 
 **Interventions:**
-- **remediation** (root): grant scoped `iam:PassRole` on the specific role ARN bound to the target service via `iam:PassedToService`.
+- **remediation** (root): the fix is an Allow for `iam:PassRole` on the one role being passed, limited to the target service with `iam:PassedToService`. That is a grant, and the owner of the caller's role decides it with the owner of the role being passed. This runbook gives no command that writes a policy. Hand the owner:
+  - the error text from Step 1, the caller from Step 2 and the parent call;
+  - the role ARN being passed and the Step 10 result.
 
-  ```bash
-  cat > /tmp/allow-passrole.json <<'EOF'
-  {
-    "Version": "2012-10-17",
-    "Statement": [
-      {
-        "Effect": "Allow",
-        "Action": ["iam:PassRole", "iam:GetRole"],
-        "Resource": "<role-arn-being-passed>",
-        "Condition": {
-          "StringEquals": {
-            "iam:PassedToService": "<service>.amazonaws.com"
-          }
-        }
-      }
-    ]
-  }
-  EOF
-  aws iam put-role-policy \
-    --role-name <caller-role-name> \
-    --policy-name AllowPassRoleToService \
-    --policy-document file:///tmp/allow-passrole.json
-  ```
+  The change, in words: one statement allowing `iam:PassRole` on that role ARN with `iam:PassedToService` equal to `<service>.amazonaws.com`. **Risk:** a caller who may pass a role to a service can act through that service with the role's permissions, so never `Resource: "*"` and never a role with more permissions than the caller should have; an inline policy written under a name the role already uses replaces that policy. A role can be passed only to a service in the same account.
 
-  **Verification:** `aws iam simulate-principal-policy --policy-source-arn <caller-arn> --action-names iam:PassRole --resource-arns <role-arn> --context-entries ContextKeyName=iam:PassedToService,ContextKeyValues=<service>.amazonaws.com,ContextKeyType=string` returns `Decision: allowed`; the original `RunInstances`/`CreateFunction`/`RegisterTaskDefinition` call succeeds. Rollback with `aws iam delete-role-policy --role-name <caller-role-name> --policy-name AllowPassRoleToService`. Never grant `iam:PassRole` on `Resource: "*"` — it enables privilege escalation.
+  **Verification:** after the owner's change, the original `RunInstances`/`CreateFunction`/`RegisterTaskDefinition` call succeeds.
 
 ### Cause I: IAM eventual consistency — change not yet propagated
 
@@ -586,12 +507,11 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
     aws <service> <operation> <args> && break
     sleep $((2 ** i))
   done
-  # In application code, configure the AWS SDK's standard retry mode with adaptive retries.
-  export AWS_RETRY_MODE=adaptive
-  export AWS_MAX_ATTEMPTS=5
+  # AWS_RETRY_MODE / AWS_MAX_ATTEMPTS do not help here: the SDK retry modes return an
+  # access-denied error at once, so the retry has to be in the caller's own code.
   ```
 
-  **Verification:** a scripted re-run after 60 seconds succeeds; `aws iam simulate-principal-policy` shows `allowed` both immediately and on retry, and the call's success on retry confirms propagation completed. Rollback by removing the retry loop or reverting `AWS_RETRY_MODE`; the underlying authorization is unchanged.
+  **Verification:** a scripted re-run a little later succeeds with no other change made. Rollback by removing the retry loop; the underlying authorization is unchanged. AWS's advice is to keep IAM changes out of critical code paths and to verify that a change has propagated before production depends on it.
 - **mitigation** (root): wait out the propagation window and retry once.
 
   ```bash
@@ -599,7 +519,7 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
   sleep 60 && aws <service> <operation> <args>
   ```
 
-  **Risk:** Retrying with backoff carries no risk; do not add a broader policy to "work around" the propagation delay. **Duration:** ≤2 minutes typical; rarely up to 5 minutes for ABAC tag propagation. **Verification:** the retried call after the wait succeeds with HTTP 200.
+  **Risk:** Retrying with backoff carries no risk; do not add a broader policy to "work around" the propagation delay. **Duration:** usually seconds to a couple of minutes (rule of thumb; AWS states no figure). **Verification:** the retried call after the wait succeeds with HTTP 200.
 
 ### Cause Z: Unidentified
 
@@ -613,7 +533,7 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
 
   ```bash
   # Capture the full SDK debug log and a configuration snapshot
-  AWS_DEBUG=1 aws <service> <operation> <args> --debug 2> /tmp/aws-debug.log
+  aws <service> <operation> <args> --debug 2> /tmp/aws-debug.log
   aws sts get-caller-identity > /tmp/diag-identity.json 2>&1
   aws iam list-attached-role-policies --role-name <caller-role-name> > /tmp/diag-attached.json 2>&1
   aws iam list-role-policies --role-name <caller-role-name> > /tmp/diag-inline.json 2>&1
@@ -621,11 +541,11 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
   aws cloudtrail lookup-events \
     --lookup-attributes AttributeKey=Username,AttributeValue=<caller-name> \
     --start-time "$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)" \
-    --max-results 50 > /tmp/diag-cloudtrail.json 2>&1
+    --max-items 50 > /tmp/diag-cloudtrail.json 2>&1
   grep -E "x-amz-request-id|x-amzn-RequestId" /tmp/aws-debug.log | head -5
   ```
 
-  **Risk:** Capturing more diagnostic context is read-only and safe; CloudTrail data events may incur small storage costs when enabled for diagnostics. **Duration:** Minutes; bundle the artifacts for handoff. Package the `/tmp/diag-*.json`, `/tmp/aws-debug.log`, the CloudTrail JSON from Step 1, and both `x-amz-request-id` and `x-amzn-RequestId` values; open an AWS Support case (Business/Enterprise for production) with the caller ARN, action, resource ARN, error message verbatim, and request IDs. For cross-account paths, also escalate to the resource owner's security team. **Verification:** handoff acknowledged with a ticket number and an owner assigned; AWS Support replies referencing the request IDs.
+  **Risk:** Capturing more diagnostic context is read-only and safe; CloudTrail data events may incur small storage costs when enabled for diagnostics. **Duration:** Minutes; bundle the artifacts for handoff. Package the `/tmp/diag-*.json`, `/tmp/aws-debug.log`, the CloudTrail JSON from Step 1, and both `x-amz-request-id` and `x-amzn-RequestId` values; read the debug log first and remove tokens and payload data; open an AWS Support case (Business/Enterprise for production) with the caller ARN, action, resource ARN, error message verbatim, and request IDs. For cross-account paths, also escalate to the resource owner's security team. **Verification:** handoff acknowledged with a ticket number and an owner assigned; AWS Support replies referencing the request IDs.
 
 ## Prevention
 
@@ -633,19 +553,19 @@ Expected output: the role ARN being passed (from CloudTrail `requestParameters`)
 - Enable IAM Access Analyzer at the organization level: `aws accessanalyzer create-analyzer --analyzer-name org-analyzer --type ORGANIZATION`. It flags cross-account and public access in resource-based policies before a regression reaches production.
 - For high-traffic principals, run `aws accessanalyzer start-policy-generation --policy-generation-details '{"principalArn": "<role-arn>"}'` periodically and review the suggested least-privilege policy against the current grant to identify over-permissioning.
 - Configure CloudWatch metric filters and alarms on CloudTrail for `{ ($.errorCode = "AccessDenied") || ($.errorCode = "AccessDeniedException") || ($.errorCode = "UnauthorizedOperation") }`; page on a 5-minute increase above baseline so denial regressions are caught before users open tickets.
-- Require all production IAM roles to carry a permissions boundary; enforce via SCP (`Deny iam:CreateRole, iam:PutRolePolicy unless aws:RequestTag/PermissionsBoundary matches the org-standard boundary ARN`).
+- Require all production IAM roles to carry a permissions boundary; enforce via SCP (`Deny iam:CreateRole, iam:PutRolePolicy unless the iam:PermissionsBoundary condition key equals the org-standard boundary ARN`).
 - For every service-configuration call (RunInstances, CreateFunction, RegisterTaskDefinition, CreatePipeline, CreateDBInstance), grant `iam:PassRole` scoped to a specific role ARN and bound to the target service via `iam:PassedToService`; never grant `iam:PassRole` on `Resource: "*"`.
-- Configure SDK clients with `AWS_RETRY_MODE=adaptive` and `AWS_MAX_ATTEMPTS=5` so IAM eventual-consistency windows do not surface as production failures.
+- Do not rely on SDK retry settings for IAM eventual consistency: the retry modes return access-denied errors without retrying. Keep IAM changes out of critical code paths, make them in a separate setup step, and verify that they have propagated before a workload depends on them.
 - For workloads that traverse VPC endpoints, document the endpoint policy alongside the bucket/service the workload depends on; add new resource ARNs to the endpoint policy as part of the same change that adds the IAM Allow.
-- When deploying SCPs/RCPs, stage in a non-production OU first and validate every workload still functions before promoting. Use the AWS Organizations policy-simulator (preview) or `iam:SimulatePrincipalPolicy` from each workload account against the new SCP.
+- When deploying SCPs/RCPs, stage in a non-production OU first and validate every workload still functions before promoting. In an account of that OU, run the workloads' own calls; `iam:SimulatePrincipalPolicy` evaluates SCPs but not RCPs.
 - Audit session-policy usage: search for `requestParameters.policy` and `requestParameters.policyArns` in CloudTrail AssumeRole events. Document each call site so changes to the role's identity policies are mirrored in the session policy.
-- For cross-account access, prefer resource-based policies that grant directly to the foreign role's ARN over wide `aws:PrincipalOrgID` conditions; the explicit ARN form yields better error messages and is easier to audit.
+- For cross-account access, prefer resource-based policies that grant directly to the foreign role's ARN over wide `aws:PrincipalOrgID` conditions; the explicit ARN form is easier to audit.
 - Tag every IAM role and resource with `Owner`, `Environment`, and `CostCenter`; use `aws:ResourceTag/<key>` conditions sparingly because they amplify the troubleshooting surface for Cause D.
 
 ## Sources
 
-- [Troubleshoot access denied error messages - AWS IAM User Guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot_access-denied.html) - Priority 1. Exact enhanced-context error string formats for identity-based / resource-based / VPC endpoint / SCP / RCP / permissions boundary / session policy / role-trust-policy denials (both implicit and explicit); the `User: <arn> is not authorized to perform: <action> on resource: <arn> because <context>` template; CloudTrail field guidance.
+- [Troubleshoot access denied error messages - AWS IAM User Guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot_access-denied.html) - Priority 1. Exact enhanced-context error string formats for identity-based / resource-based / VPC endpoint / SCP / RCP / permissions boundary / session policy / role-trust-policy denials (implicit and explicit); CloudTrail field guidance.
 - [Policy evaluation logic - AWS IAM User Guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html) - Priority 1. The evaluation order across SCPs, RCPs, identity-based, resource-based, permissions boundaries, and session policies; explicit-deny precedence; intersection semantics for boundaries/SCPs and union semantics for identity-plus-resource policies within an account.
-- [Troubleshoot IAM - AWS IAM User Guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot.html) - Priority 1. IAM eventual consistency model (recommendations against critical-path IAM changes), the iam:DeleteVirtualMFADevice explicit-deny example, links to per-service troubleshooting guides for EC2, S3, and SAML.
+- [Troubleshoot IAM - AWS IAM User Guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot.html) - Priority 1. IAM eventual consistency model (recommendations against critical-path IAM changes).
 - [Permissions boundaries for IAM entities - AWS IAM User Guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html) - Priority 1. Permissions-boundary semantics, the intersection rule for boundary + identity policy, boundary interaction with resource-based policies (user-ARN vs role-ARN vs session-ARN grants), and the NotPrincipal/Deny pitfall.
 - [Grant a user permissions to pass a role to an AWS service - AWS IAM User Guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_use_passrole.html) - Priority 1. iam:PassRole semantics, the iam:PassedToService condition key, the rule that PassRole is a permission (not an API call) so it has no dedicated CloudTrail event, and example scoped-PassRole policies for EC2 and RDS Enhanced Monitoring.
