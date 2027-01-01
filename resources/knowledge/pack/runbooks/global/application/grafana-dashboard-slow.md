@@ -7,9 +7,11 @@ symptom_class: [latency]
 severity: medium
 scope: "global"
 version: "2.0.1"
-last_updated: "2026-08-26"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [grafana, dashboard, observability, query-performance, prometheus, rendering]
 difficulty: intermediate
 ---
@@ -20,7 +22,7 @@ Dashboards take more than 5–10 seconds to render or time out entirely. Individ
 
 ## Applicability
 
-Applies to Grafana OSS and Grafana Enterprise 9.x–11.x and Grafana Cloud. Requires Grafana admin or editor role to access Query Inspector and dashboard JSON. Direct API or shell access to the underlying data source (Prometheus, InfluxDB, Loki, Elasticsearch, or SQL database) is needed for backend-side steps. For Kubernetes-deployed Grafana, `kubectl` access to the `monitoring` namespace is required.
+Applies to Grafana OSS and Grafana Enterprise 9.x–11.x (checked against 9.0 and the current main, 13.x) and Grafana Cloud. Requires Grafana admin or editor role to access Query Inspector and dashboard JSON. Direct API or shell access to the underlying data source (Prometheus, InfluxDB, Loki, Elasticsearch, or SQL database) is needed for backend-side steps. For Kubernetes-deployed Grafana, `kubectl` access to the `monitoring` namespace is required; there the settings come from `GF_<SECTION>_<KEY>` variables, a ConfigMap or Helm values, so a `grafana.ini` edit or `systemctl` command below is made in that source instead.
 
 ## Diagnostic Steps
 
@@ -29,14 +31,15 @@ Applies to Grafana OSS and Grafana Enterprise 9.x–11.x and Grafana Cloud. Requ
 Open the slow dashboard, click a panel title, and select **Inspect > Query**. Record query execution time and data-point count from the Stats tab.
 
 ```bash
-# Alternatively via API — replace UID and panel ID
+# Alternatively via API — replace the data source UID and the query.
+# First, as a command of its own: `read -rs GRAFANA_TOKEN`, then paste a service-account token (never on a command line)
 curl -s -H "Authorization: Bearer $GRAFANA_TOKEN" \
   "http://localhost:3000/api/ds/query" \
   -H "Content-Type: application/json" \
   -d '{"queries":[{"datasource":{"uid":"<DS_UID>"},"expr":"<QUERY>","range":true}],"from":"now-1h","to":"now"}'
 ```
 
-Expected output: `"executionTime"` field in milliseconds; `frames[].schema.meta.stats` shows `"Rows"` count. Values under 1000 ms and under 10 000 rows indicate a healthy panel query.
+Expected output: the Stats tab shows the request timing and the response size (the labels differ by version and data source). For the API call, add `-o /dev/null -w '%{time_total}s\n'` to read the time. A request under 1 second that returns under 10 000 rows indicates a healthy panel query.
 
 ### Step 2:
 
@@ -44,8 +47,9 @@ Time a representative slow query directly against the data source to isolate whe
 
 ```bash
 # Prometheus
-time curl -s \
-  'http://prometheus:9090/api/v1/query_range?query=sum(rate(http_requests_total[5m]))by(service)&start=now-1h&end=now&step=60s' \
+time curl -sG 'http://prometheus:9090/api/v1/query_range' \
+  --data-urlencode 'query=sum(rate(http_requests_total[5m]))by(service)' \
+  --data-urlencode "start=$(date -d '1 hour ago' +%s)" --data-urlencode "end=$(date +%s)" --data-urlencode 'step=60s' \
   | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d['data']['result']), 'series')"
 ```
 
@@ -65,7 +69,7 @@ curl -s http://localhost:3000/metrics \
 kubectl top pod -l app.kubernetes.io/name=grafana -n monitoring
 ```
 
-Expected output: CPU below 80 % and memory within configured limits. `grafana_datasource_request_duration_seconds` p99 bucket label `le="2"` should carry the majority of requests.
+Expected output: CPU below 80 % and memory within configured limits. `grafana_datasource_request_duration_seconds` p99 bucket label `le="2.5"` should carry the majority of requests.
 
 ### Step 4:
 
@@ -96,7 +100,7 @@ Identify expensive queries via the Prometheus query log (requires `query_log_fil
 
 cat /var/log/prometheus/query.log \
   | jq -r 'select(.stats.timings.evalTotalTime > 2)
-      | "\(.stats.timings.evalTotalTime | tostring | .[0:5])s  \(.query.query)"' \
+      | "\(.stats.timings.evalTotalTime | tostring | .[0:5])s  \(.params.query)"' \
   | sort -rn | head -20
 ```
 
@@ -107,26 +111,27 @@ Expected output: Ranked list of queries over 2 seconds. PromQL with `{__name__=~
 Check Grafana data-proxy and connection-pool configuration.
 
 ```bash
-grep -E 'max_conns_per_host|max_idle_conn|idle_conn_timeout|timeout|concurrent_render' \
-  /etc/grafana/grafana.ini 2>/dev/null \
-  || kubectl exec -n monitoring deploy/grafana -- \
-     grep -E 'max_conns_per_host|max_idle_conn|timeout|concurrent_render' \
-     /etc/grafana/grafana.ini
+# Only the [dataproxy] and [rendering] sections; a leading `;` means commented out (the default applies)
+awk '/^\[/{f=/^\[(dataproxy|rendering)\]/; if(f)print} f && /^;?(max_conns_per_host|max_idle_conn|idle_conn_timeout|timeout|concurrent_render)/' \
+  /etc/grafana/grafana.ini
+# Kubernetes: the same file in the container, and the variables that override it
+kubectl exec -n monitoring deploy/grafana -- grep -nE '^\[dataproxy\]|^;?(timeout|max_conns_per_host)' /etc/grafana/grafana.ini
+kubectl exec -n monitoring deploy/grafana -- printenv GF_DATAPROXY_TIMEOUT GF_DATAPROXY_MAX_CONNS_PER_HOST
 ```
 
-Expected output: `[dataproxy]` section visible. Default values: `max_conns_per_host = 0` (unlimited), `timeout = 30`, `concurrent_render_request_limit = 0`.
+Expected output: `[dataproxy]` section visible. Default values: `max_conns_per_host = 0` (unlimited), `timeout = 30`; `concurrent_render_request_limit = 30` is under `[rendering]`.
 
 ### Step 7:
 
 Check whether Grafana's backend database is SQLite and whether it is under write contention.
 
 ```bash
-grep -E '^type\s*=|^path\s*=|^host\s*=|^name\s*=' /etc/grafana/grafana.ini \
-  | grep -A4 '\[database\]' || \
-  sqlite3 /var/lib/grafana/grafana.db "PRAGMA journal_mode; PRAGMA wal_checkpoint;"
+awk '/^\[database\]/{f=1;next} /^\[/{f=0} f && /^;?(type|path|host|name) *=/' /etc/grafana/grafana.ini
+# A commented-out or absent `type` means the default, sqlite3, unless GF_DATABASE_TYPE is set for the service.
+sqlite3 /var/lib/grafana/grafana.db "PRAGMA journal_mode;"
 ```
 
-Expected output: `type = sqlite3` indicates the embedded database is in use. Under concurrent users, SQLite serialises writes and creates queueing delays for dashboard-save and session operations.
+Expected output: `type = sqlite3`, a commented-out `;type` or no `type` line indicates the embedded database is in use; `journal_mode` prints `delete` (the default) or `wal`. Under concurrent users, SQLite serialises writes and creates queueing delays for dashboard-save and session operations.
 
 ## Causes
 
@@ -142,10 +147,10 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
 
 **Indicators:**
 - root: [Step 2] direct data-source timing for the panel query exceeds 2 seconds
-- s2: [Step 1] Query Inspector Stats tab shows `"Rows"` exceeding 10 000 or execution time exceeding 2 000 ms
+- s2: [Step 1] the Query Inspector's Stats tab shows more than 10 000 rows or a request time above 2 000 ms
 
 **Interventions:**
-- **remediation** (root): create a Prometheus recording rule for the expensive aggregation so per-query CPU drops on every scrape. The recording rule is cluster-wide; a bad expr produces zero data until corrected (roll back by removing the rule block, reloading Prometheus, and restoring the original panel query).
+- **remediation** (root): create a Prometheus recording rule for the expensive aggregation so the dashboard reads a pre-computed series. The rule is cluster-wide; a bad expr gives no data until corrected (roll back: remove the rule, reload Prometheus, restore the panel query).
 
   ```bash
   # Create a Prometheus recording rule for the expensive aggregation
@@ -155,23 +160,27 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
       interval: 60s
       rules:
         - record: http_requests:rate5m_by_service
-          expr: sum by (service) (rate(http_requests_total{env="production"}[5m]))
+          expr: sum by (service) (rate(http_requests_total{<LABEL_SELECTOR>}[5m]))
   EOF
+  # `>>` on an existing file adds a second `groups:` key: merge by hand. Operator: a PrometheusRule.
+  promtool check rules /etc/prometheus/rules/dashboard-opt.yml
+  # Prometheus' owner agrees. Needs --web.enable-lifecycle (else SIGHUP); then
+  # prometheus_config_last_reload_successful is 1.
   curl -X POST http://prometheus:9090/-/reload
   # Update dashboard panel query to reference recording-rule metric name
   ```
 
-  **Verification:** Query Inspector execution time drops below 1 000 ms and `"Rows"` count drops below 5 000; the browser tab no longer freezes during panel render.
+  **Verification:** Query Inspector request time drops below 1 000 ms and the row count drops below 5 000; the browser tab no longer freezes during panel render.
 - **mitigation** (s2): narrow the query with a label selector and cap returned points to keep the result under the browser rendering threshold.
 
   ```bash
   # Add label selector to restrict cardinality — example for Prometheus
   # Change: sum(rate(http_requests_total[5m])) by (service)
-  # To:     sum(rate(http_requests_total{env="production"}[5m])) by (service)
+  # To:     sum(rate(http_requests_total{<LABEL_SELECTOR>}[5m])) by (service)
   # Also set Max data points = 1000 in panel Query Options via UI
   ```
 
-  **Risk:** Narrowing the query reduces historical visibility; ensure oncall engineers are aware of changed panel scope. **Duration:** Immediate; revert by removing the label filter. **Verification:** Query Inspector `"Rows"` count drops and the panel renders without the tab freezing.
+  **Risk:** Narrowing the query reduces historical visibility; ensure oncall engineers are aware of changed panel scope. **Duration:** Immediate; revert by removing the label filter. **Verification:** Query Inspector row count drops and the panel renders without the tab freezing.
 
 ---
 
@@ -205,9 +214,10 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
   # Via dashboard JSON: set includeAll=false and set current.value to a specific subset
   curl -s -H "Authorization: Bearer $GRAFANA_TOKEN" \
     "http://localhost:3000/api/dashboards/uid/<UID>" \
-    | jq '.dashboard.templating.list[] |= if .name == "<VAR_NAME>" then .includeAll = false | .current.value = ["svc-a","svc-b"] else . end' \
+    | jq '.dashboard.templating.list[] |= if .name == "<VAR_NAME>" then .includeAll = false | .current.value = ["<VALUE_1>","<VALUE_2>"] else . end' \
     > /tmp/patched.json
-  # Then POST the patched dashboard JSON back via /api/dashboards/db
+  # Review it; the dashboard's owner agrees. Then POST {"dashboard": ..., "folderUid": ...} to /api/dashboards/db
+  # with the folderUid from the `meta` part of the file: without it the dashboard moves to the General folder.
   ```
 
   **Risk:** Restricting the default selection requires users to manually choose the full set; communicate the change in a team channel. **Duration:** Immediate; revert by re-enabling `includeAll` in dashboard JSON. **Verification:** Step 4 `multi_all_vars` shows resolved count under 20 and dashboard load time is constant.
@@ -236,19 +246,15 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
   ```
 
   **Verification:** Each resulting dashboard loads in under 3 seconds; Step 4 shows `panel_count` below 20 per dashboard.
-- **mitigation** (s1): collapse non-critical rows so Grafana only queries panels in expanded (visible) rows, cutting the concurrent burst.
+- **mitigation** (s1): collapse non-critical rows so that fewer panels load at once, cutting the concurrent burst.
 
   ```bash
-  # Collapse secondary metric rows using Grafana row grouping
-  # In dashboard JSON, set row.collapsed=true for non-critical sections
-  # Grafana only queries panels in expanded (visible) rows
-  curl -s -H "Authorization: Bearer $GRAFANA_TOKEN" \
-    "http://localhost:3000/api/dashboards/uid/<UID>" \
-    | jq '.dashboard.panels[] |= if .type == "row" and .title != "Key Metrics" then .collapsed = true else . end' \
-    > /tmp/collapsed.json
+  # In the dashboard's edit mode: group the secondary panels in rows, collapse those rows and save.
+  # The dashboard's owner agrees first. Do it in the UI: setting `collapsed` alone in the JSON is not documented.
+  # Reload with the browser Network tab open: fewer /api/ds/query requests are sent.
   ```
 
-  **Risk:** Splitting/collapsing changes the at-a-glance view; use Grafana dashboard links to preserve navigation. **Duration:** Immediate; rows can be expanded on demand without triggering a full reload. **Verification:** Step 3 `grafana_datasource_request_duration_seconds` p99 drops and panels load without queueing.
+  **Risk:** Splitting/collapsing changes the at-a-glance view; use Grafana dashboard links to preserve navigation. **Duration:** Immediate; revert through the dashboard's version history. **Verification:** the Network tab shows fewer `/api/ds/query` requests on load, Step 3 `grafana_datasource_request_duration_seconds` p99 drops and panels load without queueing.
 
 ---
 
@@ -272,11 +278,10 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
   # /etc/grafana/grafana.ini
   # [dataproxy]
   # timeout = 90
-  # dial_timeout = 10
-  # keep_alive_seconds = 30
-  sudo sed -i 's/^;timeout = .*/timeout = 90/' /etc/grafana/grafana.ini \
-    || echo "timeout = 90" | sudo tee -a /etc/grafana/grafana.ini
-  sudo systemctl restart grafana-server
+  sudo cp -p /etc/grafana/grafana.ini /etc/grafana/grafana.ini.bak-$(date +%s)
+  sudo sed -i 's/^;timeout = .*/timeout = 90/' /etc/grafana/grafana.ini
+  grep -n '^timeout = 90' /etc/grafana/grafana.ini || echo "unchanged: edit timeout under [dataproxy] by hand"
+  sudo systemctl restart grafana-server  # only if the grep matched; in-flight queries fail, its owner agrees first
   ```
 
   **Verification:** Step 1 Query Inspector no longer returns `context deadline exceeded` and panels complete within the new timeout.
@@ -284,9 +289,10 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
 
   ```bash
   # Temporarily widen the data-proxy deadline (revert once the query is optimized)
-  sudo sed -i 's/^;timeout = .*/timeout = 90/' /etc/grafana/grafana.ini \
-    || echo "timeout = 90" | sudo tee -a /etc/grafana/grafana.ini
-  sudo systemctl restart grafana-server
+  sudo cp -p /etc/grafana/grafana.ini /etc/grafana/grafana.ini.bak-$(date +%s)
+  sudo sed -i 's/^;timeout = .*/timeout = 90/' /etc/grafana/grafana.ini
+  grep -n '^timeout = 90' /etc/grafana/grafana.ini || echo "unchanged: edit timeout under [dataproxy] by hand"
+  sudo systemctl restart grafana-server  # only if the grep matched; in-flight queries fail, its owner agrees first
   ```
 
   **Risk:** Increasing the timeout lets slow queries consume Grafana worker threads longer; monitor concurrent-request depth. **Duration:** Temporary — apply until the underlying slow query is optimized or a recording rule is in place. **Verification:** Step 1 Query Inspector no longer returns `context deadline exceeded` and panels complete within the new timeout.
@@ -303,34 +309,33 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
 - D: panel response-processing and serialization queue, so panels render slowly even when data sources respond quickly (see Symptom Recognition)
 
 **Indicators:**
-- root: [Step 3] `kubectl top pod` shows CPU throttling (`cpu` at or above request limit) or memory near the resource limit
+- root: [Step 3] `kubectl top pod` shows `cpu` at or near the CPU limit, or memory near the memory limit
 - s1: [Step 2] direct data-source queries are fast but Step 1 panel load times are slow
 
 **Interventions:**
-- **remediation** (root): scale Grafana horizontally (multiple replicas behind a load balancer) after migrating the backend database from SQLite to PostgreSQL or MySQL, configuring `GF_DATABASE_TYPE`, `GF_DATABASE_HOST`, and `GF_DATABASE_NAME`. Horizontal scaling requires shared (database-backed) session storage; test login flows after migration (roll back by scaling to 1 replica and, if DB migration occurred, restoring from the pre-migration backup).
+- **remediation** (root): scale Grafana horizontally (replicas behind a load balancer) once its backend database is a shared PostgreSQL or MySQL; on SQLite, Cause F's remediation comes first. Sessions live in that database, so any replica serves any user (roll back by scaling to the former count).
 
   ```bash
-  # After migrating the backend DB to PostgreSQL/MySQL, scale replicas
-  kubectl scale deployment/grafana -n monitoring --replicas=3
-  # Confirm the backend is NOT sqlite before scaling (SQLite has no multi-writer):
+  # First confirm the backend is NOT sqlite (a commented-out type is sqlite3):
+  kubectl exec -n monitoring deploy/grafana -- printenv GF_DATABASE_TYPE
   kubectl exec -n monitoring deploy/grafana -- \
     grep -A5 '\[database\]' /etc/grafana/grafana.ini | grep type
+  # Only then scale: read the current count, set a higher one (an autoscaler or Helm value is changed there)
+  kubectl get deployment/grafana -n monitoring -o jsonpath='{.spec.replicas}{"\n"}'
+  kubectl scale deployment/grafana -n monitoring --current-replicas=<CURRENT> --replicas=<NEW>
   ```
 
   **Verification:** Step 3 `kubectl top pod` shows CPU below 70 % during peak load; Step 1 panel query times drop proportionally with reduced server-side processing load.
-- **mitigation** (root): raise CPU/memory limits (and optionally replicas) to relieve saturation on the existing deployment.
+- **mitigation** (root): raise CPU/memory limits to relieve saturation on the existing deployment; Grafana's owner agrees.
 
   ```bash
-  # Kubernetes: increase CPU/memory limits and optionally scale replicas
-  kubectl set resources deployment/grafana -n monitoring \
-    --requests='cpu=500m,memory=512Mi' \
-    --limits='cpu=2000m,memory=2Gi'
-  # Verify database is PostgreSQL before scaling replicas:
-  kubectl exec -n monitoring deploy/grafana -- \
-    grep -A5 '\[database\]' /etc/grafana/grafana.ini | grep type
+  # Read the current values; set only higher ones, on the grafana container. The change rolls the pod.
+  kubectl get deployment/grafana -n monitoring -o jsonpath='{.spec.template.spec.containers[*].resources}'
+  kubectl set resources deployment/grafana -n monitoring -c grafana \
+    --requests='cpu=<CPU>,memory=<MEM>' --limits='cpu=<CPU_LIMIT>,memory=<MEM_LIMIT>'
   ```
 
-  **Risk:** Increasing replicas requires a shared PostgreSQL/MySQL backend; SQLite does not support multiple writers. **Duration:** Immediate after pod restart; monitor for 15 minutes to confirm CPU drops below 70 %. **Verification:** Step 3 `kubectl top pod` shows CPU below 70 % during peak load.
+  **Risk:** The change rolls the pod: with one replica Grafana can be down meanwhile. **Duration:** Immediate after pod restart; monitor for 15 minutes to confirm CPU drops below 70 %. **Verification:** Step 3 `kubectl top pod` shows CPU below 70 % during peak load.
 
 ---
 
@@ -345,31 +350,33 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
 - D: panels and dashboards render slowly, correlated with concurrent user count (see Symptom Recognition)
 
 **Indicators:**
-- root: [Step 7] `grep type` in the `[database]` section returns `sqlite3`
+- root: [Step 7] `type` in the `[database]` section is `sqlite3`, commented out or absent (the default), and `GF_DATABASE_TYPE` is not set
 - s1: [Symptom] slowness correlates with the number of concurrent active Grafana users rather than with data-source query complexity
 
 **Interventions:**
-- **remediation** (root): migrate the backend from SQLite to PostgreSQL (back up first; Grafana auto-runs schema migrations on first startup against the new DB). Requires Grafana downtime; all dashboard versions, users, and annotations migrate via Grafana's built-in tooling (roll back by restoring the SQLite dump and setting `GF_DATABASE_TYPE=sqlite3`).
+- **remediation** (root): move Grafana to a PostgreSQL or MySQL database; its documentation advises against SQLite in production. Pointing Grafana at a new database copies nothing: it starts there without the existing dashboards, users, data sources and annotations. Grafana's pages describe no copy from SQLite, so this runbook gives no command that moves the data. Grafana's owner decides how it is moved or re-created, tests that on a second instance and plans the downtime. Roll back by restoring the former `[database]` settings; what was saved meanwhile stays in the new database.
 
   ```bash
-  # Migrate to PostgreSQL — backup first
-  sqlite3 /var/lib/grafana/grafana.db .dump > /tmp/grafana-backup-$(date +%F).sql
-  # Configure GF_DATABASE_TYPE=postgres, GF_DATABASE_HOST, GF_DATABASE_USER,
-  # GF_DATABASE_PASSWORD, GF_DATABASE_NAME in Grafana's environment
-  # Grafana auto-runs schema migrations on first startup against the new DB
+  # Back up with Grafana stopped (an outage its owner agrees to); the copy holds users and data-source secrets
+  sudo systemctl stop grafana-server
+  sudo cp -p /var/lib/grafana/grafana.db /var/lib/grafana/grafana.db.bak-$(date +%s)
+  sudo systemctl start grafana-server
+  # Settings of the move: GF_DATABASE_TYPE, _HOST, _NAME, _USER; the password through GF_DATABASE_PASSWORD__FILE (container)
   ```
 
-  **Verification:** Step 7 `grep type` returns `postgres` or `mysql`; dashboard API response times remain stable as concurrent user count scales (`sqlite3 PRAGMA wal_checkpoint` is no longer applicable).
-- **mitigation** (s1): enable WAL journal mode for short-term read-concurrency relief while the PostgreSQL migration is prepared.
+  **Verification:** Step 7 shows `type` as `postgres` or `mysql`, the dashboards and users are there, and response times stay stable as users are added.
+- **mitigation** (s1): enable WAL journal mode for read-concurrency relief while the move is prepared.
 
   ```bash
-  # Enable WAL mode for short-term relief (read concurrency improvement)
+  # Grafana is down for every user meanwhile: its owner agrees.
+  # Copy the database while stopped. Where `[database] wal` exists (not in 9.0), set `wal = true` instead.
   sudo systemctl stop grafana-server
-  sqlite3 /var/lib/grafana/grafana.db "PRAGMA journal_mode=WAL;"
+  sudo cp -p /var/lib/grafana/grafana.db /var/lib/grafana/grafana.db.bak-$(date +%s)
+  sudo sqlite3 /var/lib/grafana/grafana.db "PRAGMA journal_mode=WAL;"   # prints wal
   sudo systemctl start grafana-server
   ```
 
-  **Risk:** None for read-only WAL enablement; a full migration risks data loss if a backup is not taken first. **Duration:** WAL mode persists across restarts; provides relief until the PostgreSQL migration is complete. **Verification:** Dashboard API response times improve under concurrent reads while `grep type` still returns `sqlite3`.
+  **Risk:** The PRAGMA writes to the database file and Grafana is down while it runs; keep the copy until Grafana has started cleanly. **Duration:** persists across restarts. **Verification:** Step 7 `journal_mode` prints `wal`; response times improve under concurrent reads.
 
 ---
 
@@ -387,16 +394,13 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
 - s1: [Step 4] `total_queries` exceeds the configured `max_conns_per_host` value
 
 **Interventions:**
-- **defensive_fix** (root): raise `max_conns_per_host` (and the idle-pool settings) so the data-proxy can fan out panel queries in parallel.
+- **defensive_fix** (root): raise `max_conns_per_host` so the data-proxy can fan out panel queries in parallel.
 
   ```bash
-  sudo tee -a /etc/grafana/grafana.ini <<'EOF'
-  [dataproxy]
-  max_conns_per_host = 25
-  max_idle_conns = 25
-  idle_conn_timeout_seconds = 90
-  EOF
-  sudo systemctl restart grafana-server
+  grep -n 'max_conns_per_host' /etc/grafana/grafana.ini
+  # Edit that line under [dataproxy] by hand to 25 (0, the default, means no limit), or set
+  # GF_DATAPROXY_MAX_CONNS_PER_HOST; do not append a second [dataproxy] section.
+  sudo systemctl restart grafana-server  # in-flight queries fail; Grafana's owner agrees first
   ```
 
   **Verification:** Panels that previously loaded sequentially now load in parallel; the browser Network tab shows `/api/ds/query` requests overlapping rather than starting one after another, and Step 3 Grafana metrics show reduced p99 latency.
@@ -404,13 +408,10 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
 
   ```bash
   # Quick relief: widen the data-proxy pool, then watch data-source CPU
-  sudo tee -a /etc/grafana/grafana.ini <<'EOF'
-  [dataproxy]
-  max_conns_per_host = 25
-  max_idle_conns = 25
-  idle_conn_timeout_seconds = 90
-  EOF
-  sudo systemctl restart grafana-server
+  grep -n 'max_conns_per_host' /etc/grafana/grafana.ini
+  # Edit that line under [dataproxy] by hand to 25 (0, the default, means no limit), or set
+  # GF_DATAPROXY_MAX_CONNS_PER_HOST; do not append a second [dataproxy] section.
+  sudo systemctl restart grafana-server  # in-flight queries fail; Grafana's owner agrees first
   ```
 
   **Risk:** Increasing the connection limit may overload the data source if it cannot handle additional concurrent connections; monitor data-source CPU after the change. **Duration:** Immediate after restart. **Verification:** Step 4 `total_queries` is now within the new `max_conns_per_host` and panels load in parallel.
@@ -428,26 +429,27 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
 - **mitigation** (D): capture a full diagnostic snapshot (Grafana server logs for the slow period, the slow-panel Query Inspector JSON export, and a browser HAR file) and escalate to the SME. Escalate to Grafana support (Enterprise) or open a GitHub issue with the collected HAR file, Grafana server logs, and Query Inspector JSON export.
 
   ```bash
-  # Collect Grafana server logs covering the slow period
+  # Collect Grafana server logs covering the slow period; files readable by you only
+  umask 077
   journalctl -u grafana-server --since "1 hour ago" > /tmp/grafana-recent.log
   # Export slow panel query via Query Inspector JSON (click Download button in UI)
   # Capture browser HAR file: DevTools > Network > Export HAR
   grep -E 'error|warn|timeout|deadline' /tmp/grafana-recent.log | tail -50
   ```
 
-  **Risk:** Escalating without a clear cause may delay resolution; collect all diagnostic artifacts first. **Duration:** Diagnostic only; no configuration change applied. **Verification:** Escalation initiated with full diagnostic artifacts (HAR file, server logs, Query Inspector JSON) attached.
+  **Risk:** A HAR file holds session cookies and the query data, and the logs hold user names: remove them before anything is attached, above all to a public issue. **Duration:** Diagnostic only; no configuration change applied. **Verification:** Escalation initiated with full diagnostic artifacts (HAR file, server logs, Query Inspector JSON) attached.
 
 ## Prevention
 
 - Set a dashboard performance budget of 3 seconds maximum load time; review dashboards quarterly using Query Inspector.
 - Use Prometheus recording rules by default for any aggregation queried across more than 1 000 time series or referenced by more than one dashboard.
-- Keep dashboards under 20 panels; use collapsed row grouping for secondary metrics. Grafana queries only panels in expanded rows.
+- Keep dashboards under 20 panels; use collapsed row grouping for secondary metrics.
 - Set `Max data points = 1000` and `Min interval` (matching the scrape interval, e.g., `15s`) on every panel to prevent unbounded data-point returns.
 - Set auto-refresh intervals proportional to time range: 10 s for a 5-minute window, 1 minute for a 1-hour window, 5 minutes or more for a 24-hour-plus window. Never use 5-second refresh on panels with expensive queries.
 - Disable `includeAll` on high-cardinality template variables; default to a specific selection of 10–20 values and provide a linked detail dashboard for full enumeration.
-- Monitor Grafana's own metrics: alert when `grafana_datasource_request_duration_seconds` p95 exceeds 3 seconds or `grafana_api_response_status_total{code="5xx"}` is non-zero.
+- Monitor Grafana's own metrics: alert when `grafana_datasource_request_duration_seconds` p95 exceeds 3 seconds or `grafana_api_response_status_total{code="500"}` grows.
 - Use PostgreSQL or MySQL as the Grafana backend database in any deployment with more than two concurrent editors.
-- Enable Grafana query result caching (Enterprise feature) or place a caching reverse proxy (e.g., Nginx proxy_cache) in front of Prometheus for dashboards with identical repeated queries from multiple users.
+- Enable Grafana query result caching (Grafana Enterprise and Grafana Cloud only) or place a caching reverse proxy (e.g., Nginx proxy_cache) in front of Prometheus for dashboards with identical repeated queries from multiple users.
 
 ## Sources
 
@@ -456,4 +458,5 @@ Expected output: `type = sqlite3` indicates the embedded database is in use. Und
 - [Grafana — Configure Grafana](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/) — `[dataproxy]`, `[rendering]`, and `[database]` section reference with default values; priority 1
 - [Prometheus — Recording Rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/) — Pre-aggregation configuration for reducing query-time computation; priority 1
 - [Prometheus — Query Logging](https://prometheus.io/docs/guides/query-log/) — Identifying expensive queries at the data-source level via `query_log_file`; priority 1
-- [Grafana Labs Blog — Tips for Optimizing Query Performance](https://grafana.com/blog/grafana-dashboards-tips-for-optimizing-query-performance/) — PromQL optimization, recording rules, shared query results, and panel consolidation; priority 2
+- [Grafana — Back up Grafana](https://grafana.com/docs/grafana/latest/administration/back-up-grafana/) — SQLite backup with Grafana stopped; priority 1
+- [Grafana — Set up Grafana for high availability](https://grafana.com/docs/grafana/latest/setup-grafana/set-up-for-high-availability/) — shared MySQL or PostgreSQL database for more than one replica; priority 1

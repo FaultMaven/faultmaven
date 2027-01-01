@@ -18,10 +18,10 @@ Status is decided in two steps, because the score alone cannot decide "found".
 Measured on the shipped pack through the real hybrid path (2027-01-01,
 ``tests/eval/kb_retrieval/question-lookups.json``, replayed through this lookup
 by ``test_kb_question_floor_recording.py``): for 16 bare topics the pack covers,
-the covering runbook's best chunk scored 0.584–0.724 (raw cosine); for 6 it
-does not cover, the closest chunk scored 0.493–0.551, and all but one
+the covering runbook's best chunk scored 0.584–0.721 (raw cosine); for 6 it
+does not cover, the closest chunk scored 0.505–0.550, and every one
 cleared ``kb_qa``'s 0.5 floor ("SAP HANA backup failures" → a MySQL runbook at
-0.551). So:
+0.550). So:
 
 * below :data:`KB_QUESTION_CANDIDATE_FLOOR` nothing is shown and the reply says
   plainly that nothing was found — nothing under it was on topic;
