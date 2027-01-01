@@ -7,9 +7,11 @@ symptom_class: [service_unavailable]
 severity: critical
 scope: global
 version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [kafka, broker, under-replicated-partitions, leader-election, isr, kraft, zookeeper]
 difficulty: advanced
 ---
@@ -20,29 +22,27 @@ difficulty: advanced
 - `OfflinePartitionsCount` JMX metric (`kafka.controller:type=KafkaController,name=OfflinePartitionsCount`) is non-zero on the active controller
 - `ActiveControllerCount` (`kafka.controller:type=KafkaController,name=ActiveControllerCount`) briefly drops to 0 during controller re-election
 - Producers receive `NotLeaderOrFollowerException`, `NetworkException`, or `TimeoutException` for partitions whose leader was on the failed broker
-- Consumers see `coordinator load in progress` or `not coordinator` errors when the failed broker hosted the group coordinator
+- Consumers see `The coordinator is loading and hence can't process requests.` (`COORDINATOR_LOAD_IN_PROGRESS`) or `This is not the correct coordinator.` (`NOT_COORDINATOR`) when the failed broker hosted the group coordinator
 - `IsrShrinksPerSec` (`kafka.server:type=ReplicaManager,name=IsrShrinksPerSec`) spikes then returns to 0 as the cluster re-stabilises
 - Broker process absent from `jps` output; systemd status shows `inactive (dead)` or `failed`
 - `KafkaStorageException` or `IOException` appearing in the broker's `server.log` before process exit
 
 ## Applicability
 
-Applies to Apache Kafka 2.8+ (ZooKeeper and KRaft mode) and Confluent Platform 6.0+. Requires SSH access to broker hosts and Kafka CLI tools (`kafka-topics.sh`, `kafka-broker-api-versions.sh`, `kafka-log-dirs.sh`, `kafka-leader-election.sh`, `kafka-reassign-partitions.sh`, `kafka-configs.sh`). For KRaft-mode clusters, `kafka-metadata.sh` replaces ZooKeeper CLI commands for cluster state inspection. JMX access or a Prometheus/Grafana stack is needed for metric-based Causes.
+Applies to Apache Kafka 2.8+ in ZooKeeper mode (Kafka up to 3.9) and in KRaft mode, and to Confluent Platform 6.0+. Requires SSH access to broker hosts and Kafka CLI tools (`kafka-topics.sh`, `kafka-broker-api-versions.sh`, `kafka-log-dirs.sh`, `kafka-leader-election.sh`, `kafka-reassign-partitions.sh`, `kafka-configs.sh`). ZooKeeper-mode clusters also need `zookeeper-shell.sh`; KRaft clusters `kafka-metadata-quorum.sh` (Kafka 3.3+). Log strings quoted below are those of Kafka 3.x. Paths (`/var/log/kafka`, `/var/kafka-logs`) and the unit name `kafka` are examples: use your installation's. JMX access or a Prometheus/Grafana stack is needed for metric-based Causes.
 
 ## Diagnostic Steps
 
 ### Step 1: Identify the failed broker
 
 ```bash
-# List all brokers registered in the cluster (ZooKeeper mode)
+# Brokers that answer now, either mode; one line each: host:port (id: N rack: R) -> (
 kafka-broker-api-versions.sh \
   --bootstrap-server kafka1:9092,kafka2:9092,kafka3:9092 2>&1 \
-  | grep -E "id [0-9]+"
+  | grep -E "\(id: [0-9]+ rack:"
 
-# KRaft mode: inspect cluster metadata snapshot
-kafka-metadata.sh \
-  --snapshot /var/kafka-logs/__cluster_metadata-0/00000000000000000000.log \
-  --broker-list
+# KRaft mode (3.3+): controller quorum, its leader, voters and observers (brokers are observers)
+kafka-metadata-quorum.sh --bootstrap-server kafka1:9092 describe --status
 
 # Check process and service state on the suspected host
 systemctl status kafka
@@ -76,15 +76,18 @@ Expected output: under-replicated lines list the failed broker ID in `Replicas` 
 tail -100 /var/log/kafka/server.log
 
 # Search for fatal signals
-grep -E "FATAL|OutOfMemoryError|KafkaStorageException|IOException|broker leaving" \
+grep -E "FATAL|OutOfMemoryError|KafkaStorageException|IOException|Too many open files|Stopping serving logs|Shutdown broker|Halting broker|Session expired|Unable to send (a|broker) heartbeat" \
   /var/log/kafka/server.log | tail -30
 
 # Check for OOM-kill in kernel ring buffer
 dmesg | grep -i "oom\|killed process" | tail -10
 journalctl -k --since "1 hour ago" | grep -i "oom\|killed"
+
+# GC pauses (kafka-server-start.sh writes the GC log as kafkaServer-gc.log in the log directory)
+grep "Pause" /var/log/kafka/kafkaServer-gc.log | tail -20
 ```
 
-Expected output: `OutOfMemoryError` in server.log indicates JVM heap exhaustion; `KafkaStorageException` indicates a disk failure; `dmesg` shows `Out of memory: Kill process <pid> (java)` for kernel OOM-kills.
+Expected output: `java.lang.OutOfMemoryError` in server.log means the JVM itself ran out of memory; `KafkaStorageException` with `Stopping serving logs in dir` a failed log directory, and `Shutdown broker because all log dirs in ... have failed` the halt that follows when none is left; `dmesg` shows `Out of memory: Killed process <pid> (java)` when the kernel's OOM killer ended the process (which leaves nothing in server.log). GC pause lines end with the pause time in ms.
 
 ### Step 4: Assess disk health on the failed broker
 
@@ -98,25 +101,23 @@ dmesg | grep -iE "error|fault|failed" | grep -iE "sd|nvme|disk" | tail -10
 # I/O saturation
 iostat -xz 1 3
 
-# Per-log-directory health reported by the broker
+# Per-log-directory state, for a broker that still runs (JBOD with one directory offline)
 kafka-log-dirs.sh \
   --bootstrap-server kafka1:9092 \
-  --broker-list <failed-broker-id> --describe 2>&1 \
-  | grep -i "error\|offline"
+  --broker-list <broker-id> --describe 2>&1 \
+  | grep -o '"error":[^,}]*' | sort | uniq -c
 ```
 
-Expected output: `df -h` shows available space; `%util` in `iostat` below 90%; no disk errors in `dmesg`; `kafka-log-dirs.sh` returns `LogDirResult` with an `error` field if the directory has failed.
+Expected output: `df -h` shows available space; `%util` in `iostat` below 90%; no disk errors in `dmesg`; `kafka-log-dirs.sh` prints one JSON document in which each log directory has `"error":null` when healthy and the class name of an exception (for example `org.apache.kafka.common.errors.KafkaStorageException`) when offline. For a broker that is down the tool answers `ERROR: The given brokers do not exist from --broker-list`.
 
 ### Step 5: Check controller status and ISR metrics
 
 ```bash
-# Active controller (ZooKeeper mode)
-echo dump | nc localhost 2181 | grep controller
+# Active controller (ZooKeeper mode): the /controller znode names the broker id
+zookeeper-shell.sh zookeeper1:2181 get /controller
 
-# Active controller (KRaft mode)
-kafka-metadata.sh \
-  --snapshot /var/kafka-logs/__cluster_metadata-0/00000000000000000000.log \
-  --controller
+# Active controller (KRaft mode, 3.3+): LeaderId
+kafka-metadata-quorum.sh --bootstrap-server kafka1:9092 describe --status
 
 # Poll ISR shrink/expand and offline partition counters (JMX via curl+jolokia or jmxterm)
 # kafka.server:type=ReplicaManager,name=IsrShrinksPerSec
@@ -134,56 +135,47 @@ kafka-topics.sh --bootstrap-server kafka1:9092 --describe \
   | grep -oP 'Replicas: \K[0-9,]+' \
   | tr ',' '\n' | sort | uniq -c | sort -rn
 
-# Check file-descriptor limit vs open files
-ssh <failed-broker-host> "cat /proc/\$(pgrep -f kafka.Kafka)/limits | grep 'open files'"
-ssh <failed-broker-host> "ls /proc/\$(pgrep -f kafka.Kafka)/fd 2>/dev/null | wc -l"
+# Check file-descriptor limit vs open files. The backslash in the pattern keeps pgrep
+# from matching the remote shell that runs this very command line
+ssh <failed-broker-host> "grep 'open files' /proc/\$(pgrep -of 'kafka\.Kafka')/limits"
+ssh <failed-broker-host> "ls /proc/\$(pgrep -of 'kafka\.Kafka')/fd | wc -l"
 ```
 
-Expected output: ZooKeeper-mode clusters should show ≤4,000 partition replicas per broker; KRaft-mode ≤14,000. Open file count approaching the `Max open files` limit indicates file-descriptor exhaustion.
+Expected output: replica counts per broker, to compare the brokers with each other; Kafka's documentation gives no fixed per-broker limit. A broker needs at least (partitions × segments per partition) file descriptors plus its connections, and the documentation recommends allowing at least 100000. The two `/proc` commands work only while the process runs, and listing `fd` needs root or the broker's own user (otherwise an error and a count of 0); an open-file count near `Max open files` indicates file-descriptor exhaustion.
 
 ## Causes
 
-### Cause A: JVM Heap Exhaustion (OOM-Kill)
+### Cause A: Broker Out of Memory (JVM Heap or Kernel OOM Kill)
 
-**Statement:** The broker's JVM ran out of heap memory, causing the Linux kernel to send SIGKILL to the process.
+**Statement:** The broker process ended for lack of memory: either the JVM ran out of heap and threw `OutOfMemoryError`, or the Linux kernel's OOM killer killed the process because the host or its cgroup ran out of memory.
 
 **Chain:**
-- root: misconfigured `KAFKA_HEAP_OPTS` or excessive partition count exhausts the JVM heap
-- s1: full GC cannot reclaim enough memory; JVM throws `OutOfMemoryError` and/or RSS exceeds the cgroup/host memory limit
-- s2: the kernel OOM-killer sends SIGKILL and the broker process terminates abruptly
-- D: broker offline, partitions whose leaders lived on it become under-replicated or offline (Symptom Recognition)
+- root: the heap (`KAFKA_HEAP_OPTS`; `kafka-server-start.sh` defaults to `-Xmx1G -Xms1G`) is too small for the broker's load, or the host or cgroup has too little memory for the heap plus everything else
+- s1: heap case: collections cannot free enough and the JVM throws `java.lang.OutOfMemoryError: Java heap space`
+- s2: kernel case: the kernel's OOM killer sends SIGKILL; the broker writes nothing to its own log
+- D: broker offline; partitions it led get new leaders or go offline, the others are under-replicated (Symptom Recognition)
 
 **Indicators:**
-- root: [Step 6] partition replica count on the broker is unusually high, or heap is undersized relative to load
-- s1: [Step 3] `OutOfMemoryError` present in `/var/log/kafka/server.log`
-- s2: [Step 3] `Out of memory: Kill process` matching the Kafka PID in `dmesg` output
+- s1: [Step 3] `java.lang.OutOfMemoryError` in `server.log` before the process ended
+- s2: [Step 3] `dmesg` shows `Out of memory: Killed process <pid> (java)` for the Kafka PID, and `server.log` ends with no shutdown message
+- root: [Step 6] the broker carries many more partition replicas than its peers, or runs with the default 1 GB heap
 
 **Interventions:**
-- **remediation** (root): set heap in `kafka-env.sh` or a systemd drop-in and add G1GC flags so the heap is sized correctly and GC overhead stays bounded.
+- **mitigation** (s1): heap case only: raise the heap and start the broker.
 
   ```bash
-  # Durable fix: set heap in kafka-env.sh or systemd drop-in, add G1GC flags
-  # In /opt/kafka/bin/kafka-env.sh or equivalent:
-  # export KAFKA_HEAP_OPTS="-Xms6g -Xmx6g"
-  # export KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseG1GC -XX:MaxGCPauseMillis=20 \
-  #   -XX:InitiatingHeapOccupancyPercent=35 -XX:+ExplicitGCInvokesConcurrent \
-  #   -Xlog:gc*:file=/var/log/kafka/gc.log:time,tags:filecount=10,filesize=100m"
-  systemctl restart kafka
-  ```
-
-  **Verification:** after restart confirm `UnderReplicatedPartitions` returns to 0 within 10 minutes (re-run Step 2); monitor `jstat -gcutil <pid> 5s` to confirm GC overhead stays below 5%.
-- **mitigation** (s1): raise the heap and restart the broker to clear the immediate OOM condition.
-
-  ```bash
-  # Edit the systemd override or kafka-env.sh to raise heap
-  systemctl edit kafka
-  # Add under [Service]:
-  # Environment="KAFKA_HEAP_OPTS=-Xms6g -Xmx6g"
+  # What the unit sets now (note it: it is the undo)
+  systemctl show kafka -p Environment
+  # Add a drop-in with `systemctl edit kafka`, under [Service]:
+  #   Environment="KAFKA_HEAP_OPTS=-Xms6g -Xmx6g"
   systemctl daemon-reload
   systemctl start kafka
   ```
 
-  **Risk:** restarting without increasing heap causes an immediate repeat OOM; follower catch-up after restart generates a replication traffic spike. **Duration:** restart takes 30–120 s; ISR catch-up minutes to hours depending on lag volume. **Verification:** broker re-registers (Step 1) and `UnderReplicatedPartitions` trends to 0 (Step 2).
+  **Risk:** the heap must fit in the host's or container's memory with room left for the page cache that Kafka reads and writes through; a heap raised past that turns a Java OOM into a kernel OOM kill. After the start the followers catch up and replication traffic rises. Undo: remove the drop-in and restart. **Duration:** the start takes seconds to minutes; catching up minutes to hours, by lag. **Verification:** the broker is listed again (Step 1) and `UnderReplicatedPartitions` falls to 0 (Step 2).
+- **remediation** (root): size memory for the load. Kafka's documentation gives `-Xmx6g -Xms6g` with G1 as typical arguments for a busy cluster, and the start script already selects G1. In the kernel case a larger heap makes it worse: find what else uses the host's memory (`ps aux --sort=-rss | head`), then give the host or container more memory or lower the heap; the host's or the cluster's owner decides.
+
+  **Verification:** no new `OutOfMemoryError` in `server.log` and no new `Killed process` line in `dmesg` over the following days; `UnderReplicatedPartitions` stays 0 (Step 2).
 
 ### Cause B: Disk Full or I/O Error on Log Directory
 
@@ -197,37 +189,25 @@ Expected output: ZooKeeper-mode clusters should show ≤4,000 partition replicas
 
 **Indicators:**
 - root: [Step 4] `df -h` shows 100% utilisation on `/var/kafka-logs`, or `dmesg` contains disk error strings (`I/O error`, `failed command`)
-- s1: [Step 3] `KafkaStorageException` present in `/var/log/kafka/server.log`
-- s2: [Step 4] `kafka-log-dirs.sh` reports the directory with an `error`/`offline` field
+- s1: [Step 3] `KafkaStorageException` and `Stopping serving logs in dir` in `/var/log/kafka/server.log`, with no `Too many open files` before them
+- s2: [Step 4] `kafka-log-dirs.sh` shows an exception class instead of `null` as the directory's `error`, or [Step 3] `Shutdown broker because all log dirs in ... have failed`
 
 **Interventions:**
-- **remediation** (root): expand the volume or add a JBOD log directory, then restore the original retention once space is reclaimed.
+- **remediation** (root): give the broker more disk: grow the volume and its filesystem, or add a directory on a new disk to `log.dirs` in `server.properties` and restart the broker; replace a disk that returns I/O errors. Moving replicas to other brokers with `kafka-reassign-partitions.sh` also frees space and is a planned change for the cluster's owner.
+
+  **Verification:** `df -h /var/kafka-logs` shows free space (Step 4); `kafka-log-dirs.sh` shows `"error":null` for every directory; `UnderReplicatedPartitions` returns to 0 (Step 2).
+- **mitigation** (root): show what fills the directory, and hand the decision about deleting data to the owner of the topics. This runbook gives no command that lowers a topic's retention or deletes log segments.
 
   ```bash
-  # Durable: expand the volume or add a JBOD log directory, then restore retention
-  # 1. Expand EBS / add disk, mount at /var/kafka-logs2
-  # 2. Add to server.properties:  log.dirs=/var/kafka-logs,/var/kafka-logs2
-  # 3. Restart broker
-  # 4. Restore topic retention to original value after space reclaimed:
-  kafka-configs.sh --bootstrap-server kafka1:9092 \
-    --entity-type topics --entity-name <topic-name> \
-    --alter --delete-config retention.ms
-  ```
-
-  **Verification:** `df -h /var/kafka-logs` shows ≥20% free (Step 4); `kafka-log-dirs.sh` returns no `error` fields; `UnderReplicatedPartitions` returns to 0 (Step 2).
-- **mitigation** (root): cut retention on the highest-volume topics so the log cleaner frees space immediately.
-
-  ```bash
-  # Identify largest topic log directories
+  df -h /var/kafka-logs
+  # Largest partition directories
   du -sh /var/kafka-logs/*/ | sort -rh | head -20
-
-  # Reduce retention on high-volume topics to free space (immediate)
+  # A topic's retention overrides (add --all for the values in effect)
   kafka-configs.sh --bootstrap-server kafka1:9092 \
-    --entity-type topics --entity-name <topic-name> \
-    --alter --add-config retention.ms=3600000
+    --entity-type topics --entity-name <topic-name> --describe
   ```
 
-  **Risk:** deleting log segments causes data loss if retention is still needed; expanding the volume may not be instant on cloud providers. **Duration:** the log cleaner purges old segments within minutes of the retention change; verify with `du`. **Verification:** `df -h` shows reclaimed space (Step 4).
+  Lowering `retention.ms` or `retention.bytes` on a topic makes every broker discard, for good, the closed segments beyond the new limit: consumers that have not read that data lose it, and setting the old value back returns nothing. A broker that is down frees nothing until it runs again. With I/O errors in `dmesg` the disk is failing and no retention change helps. **Risk:** none from the three read-only commands. **Duration:** until the owner decides. **Verification:** the owner has the largest topics and their retention settings.
 
 ### Cause C: Network Partition Isolating the Broker
 
@@ -235,163 +215,149 @@ Expected output: ZooKeeper-mode clusters should show ≤4,000 partition replicas
 
 **Chain:**
 - root: a switch failure, NIC bonding misconfiguration, or firewall change severs the broker's network path to peers and ZooKeeper/KRaft
-- s1: the broker misses heartbeats beyond `zookeeper.session.timeout.ms` (default 18 s) or the KRaft `replica.lag.time.max.ms` equivalent
+- s1: the broker's session lapses: in ZooKeeper mode after `zookeeper.session.timeout.ms` (default 18000) without contact, in KRaft mode after `broker.session.timeout.ms` (default 9000) without a heartbeat reaching the controller
 - s2: the cluster removes the broker from ISR and triggers leader election without the broker actually crashing
 - D: producers/consumers fail for the affected partitions; survivors report under-replicated partitions (Symptom Recognition)
 
 **Indicators:**
-- root: [Step 1] broker process is running (`jps` shows the PID, `systemctl status kafka` active) but absent from the registered broker list
-- s1: [Step 3] `server.log` contains `ZooKeeper session expired`, `Lost connection to ZooKeeper`, or KRaft `Disconnected from controller quorum`
+- root: [Step 1] broker process is running (`jps` shows the PID, `systemctl status kafka` active) but absent from the registered broker list; a broker that was just started and still recovers its logs looks the same, so first rule out `Recovering ... logs` lines at the end of `server.log` [Step 3]
+- s1: [Step 3] `server.log` has `Session expired.` from `ZooKeeperClient` (ZooKeeper mode) or repeated `Unable to send a heartbeat because the RPC got timed out before it could be sent.` or `Unable to send broker heartbeat` lines (KRaft), and the GC log shows no pause near the session timeout at that time
 
 **Interventions:**
-- **remediation** (root): restore the network path (switch/firewall/NIC fix — environment-specific), then restart the broker for a clean reconnection.
+- **remediation** (root): the network's owner restores the path (switch, NIC, firewall rule). This runbook gives no command that changes a firewall rule or a route. No restart is needed: once the broker reaches ZooKeeper or the controllers again it opens a new session and registers by itself.
 
   ```bash
-  # Restore network path (switch/firewall/NIC fix — environment-specific)
-  # Then restart the broker to force a clean reconnection:
-  systemctl restart kafka
-  # Verify re-registration:
   kafka-broker-api-versions.sh --bootstrap-server kafka1:9092 2>&1 | grep "<broker-hostname>"
   ```
 
-  **Verification:** `kafka-broker-api-versions.sh` shows the broker re-registered (Step 1); `UnderReplicatedPartitions` returns to 0 as the recovered broker re-joins all ISR sets (Step 2).
-- **mitigation** (s1): confirm the connectivity break from the isolated broker so you target the right network fault before reconnecting.
+  Records the broker accepted as a leader from producers with `acks` below `all`, and had not replicated when it was cut off, are lost.
+
+  **Verification:** the broker is listed again (Step 1); `UnderReplicatedPartitions` returns to 0 as it rejoins the ISR of its partitions (Step 2).
+- **mitigation** (s1): confirm the break from the isolated broker, so the right network fault is fixed.
 
   ```bash
-  # Verify connectivity from the isolated broker to peer brokers
+  # From the isolated broker: a peer, then ZooKeeper (KRaft: a controller's host and port)
   nc -zv kafka2 9092
   nc -zv zookeeper1 2181
-
-  # Test MTU and packet loss
-  ping -c 20 -s 8192 kafka2
+  # Packet loss on the path
+  ping -c 20 kafka2
   ```
 
-  **Risk:** reconnecting the isolated broker while its data is stale may trigger ISR divergence for writes that committed to only the ISR without it. **Duration:** once the network is restored the broker re-registers within one ZooKeeper session-timeout cycle (~18 s). **Verification:** `nc -zv` to peers and ZooKeeper succeeds.
+  **Risk:** none: the three commands only read. **Duration:** minutes. **Verification:** the failing hop is identified and handed to the network's owner.
 
-### Cause D: GC Pause Exceeding ZooKeeper Session Timeout
+### Cause D: GC Pause Longer Than the Broker's Session Timeout
 
-**Statement:** A prolonged stop-the-world GC pause caused the broker to miss ZooKeeper heartbeats, triggering a session expiry and broker eviction while the process was still alive.
+**Statement:** A stop-the-world garbage collection pause longer than the session timeout made the cluster treat a live broker as gone: its session expired, its partitions got new leaders, and it rejoined when the pause ended.
 
 **Chain:**
-- root: an oversized heap on G1GC, or CMS on a multi-GB heap, produces a long stop-the-world GC pause
-- s1: the GC pause halts the ZooKeeper client heartbeat thread for longer than `zookeeper.session.timeout.ms` (default 18 s)
-- s2: ZooKeeper expires the ephemeral session, removes the broker from metadata, and triggers leader election
-- s3: the broker observes its session is gone and shuts itself down
-- D: broker offline; survivors report under-replicated/offline partitions (Symptom Recognition)
+- root: the JVM pauses all threads for many seconds (a heap far too large or too small for the load, or the default GC settings replaced)
+- s1: during the pause nothing is sent: in ZooKeeper mode past `zookeeper.session.timeout.ms` (default 18000), in KRaft mode past `broker.session.timeout.ms` (default 9000)
+- s2: the session expires, the controller moves leadership away and the broker drops out of every ISR
+- s3: after the pause the broker opens a new session and registers again; it does not shut down
+- D: a burst of leader elections and under-replicated partitions while the broker process keeps running (Symptom Recognition)
 
 **Indicators:**
-- s1: [Step 3] `/var/log/kafka/gc.log` shows pause times exceeding 10 s
-- s2: [Step 3] `server.log` contains `ZooKeeper session expired` or `Expiring session` immediately following GC log entries
+- s1: [Step 3] the GC log shows a pause longer than the session timeout at the time of the eviction
+- s2: [Step 3] right after it `server.log` has `Session expired.` from `ZooKeeperClient` (ZooKeeper mode) or `Unable to send a heartbeat because the RPC got timed out before it could be sent.` or `Unable to send broker heartbeat` lines (KRaft)
 
 **Interventions:**
-- **remediation** (root): replace CMS/ParallelGC with G1GC and a pause target so GC pauses stay short; optionally widen the session timeout if topology warrants.
+- **remediation** (root): bring the pauses down, then restart the broker.
 
   ```bash
-  # In kafka-env.sh, replace CMS/ParallelGC with G1GC:
-  # export KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseG1GC -XX:MaxGCPauseMillis=20 \
-  #   -XX:InitiatingHeapOccupancyPercent=35 \
-  #   -Xlog:gc*:file=/var/log/kafka/gc.log:time,tags:filecount=10,filesize=100m"
-  # In server.properties, increase session timeout if cluster topology warrants it:
-  # zookeeper.session.timeout.ms=30000
+  # Longest pauses (JDK 9+ GC log)
+  grep -oP 'Pause.* \K[0-9]+\.[0-9]+(?=ms)' /var/log/kafka/kafkaServer-gc.log | sort -n | tail -5
+  # Heap and GC flags the process runs with
+  ps -o args= -p "$(pgrep -of kafka.Kafka)" | tr ' ' '\n' | grep -E '^-X'
+  # After the environment is corrected (see below): restart only when Step 2 lists no under-replicated partition
   systemctl restart kafka
   ```
 
-  **Verification:** monitor `/var/log/kafka/gc.log` for 24 h post-change — GC pause times stay below `MaxGCPauseMillis`; no further `ZooKeeper session expired` entries (Step 3).
-- **defensive_fix** (s1): widen `zookeeper.session.timeout.ms` so a transient long pause no longer trips a session expiry while GC tuning takes effect.
+  Kafka's start script already selects G1 (`-XX:+UseG1GC -XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35`) unless `KAFKA_JVM_PERFORMANCE_OPTS` replaces it: remove such a replacement and size the heap (`KAFKA_HEAP_OPTS`) for the load. The restart moves this broker's leaderships away and back. Undo: put the previous environment back and restart.
 
-  ```bash
-  # Confirm worst-case GC pause, then restart with G1GC / higher timeout applied
-  grep -oP 'Pause.*? \K[0-9]+\.[0-9]+ms' /var/log/kafka/gc.log | sort -n | tail -5
-  systemctl restart kafka
-  ```
+  **Verification:** over 24 h the GC log shows no pause near the session timeout and `server.log` no new `Session expired.` (Step 3).
+- **defensive_fix** (s1): in ZooKeeper mode, raise `zookeeper.session.timeout.ms` in `server.properties` above the longest pause seen and restart the broker. In KRaft the setting is `broker.session.timeout.ms` and the controllers apply it, not the broker: it is changed in the controllers' configuration and takes a restart of each controller, one at a time. A longer timeout delays by as much the detection of a broker that is really dead, so it is a stopgap while the pauses are fixed; the cluster's owner decides.
 
-  **Verification:** worst-case pause in `gc.log` is below the configured `zookeeper.session.timeout.ms`; no `Expiring session` entries recur (Step 3).
+  **Verification:** no session expiry recurs for pauses below the new timeout (Step 3).
 
 ### Cause E: Partition Count Overload and File-Descriptor Exhaustion
 
 **Statement:** The broker hosted too many partition replicas relative to its OS file-descriptor limit, causing it to fail when it could not open new log segment files.
 
 **Chain:**
-- root: the broker hosts too many partition replicas relative to its OS `nofile` limit (each replica needs ≥2 FDs: active log segment + index)
-- s1: the broker cannot open new segment files and logs `Too many open files`
-- s2: the broker shuts down once it can no longer service partitions
+- root: the broker needs more open files than its `nofile` limit allows: at least partitions × segments per partition for the logs, plus its connections
+- s1: the broker cannot open new segment files or accept connections and logs `Too many open files`
+- s2: the failed file operation counts as an I/O error on the log directory, which goes offline; with no directory left the broker halts
 - D: broker offline; survivors report under-replicated/offline partitions (Symptom Recognition)
 
 **Indicators:**
-- root: [Step 6] partition replica count on the failed broker is near or above 4,000 (ZooKeeper) or 14,000 (KRaft)
+- root: [Step 6] the open-file count of a running broker is near `Max open files`, and it carries many partition replicas
 - s1: [Step 3] `server.log` contains `Too many open files`
 
 **Interventions:**
-- **remediation** (root): after raising the FD limit, reassign excess partitions off the broker to bring its replica count back within bounds.
+- **remediation** (root): move partitions off the broker so that what it carries fits its limits.
 
   ```bash
-  # After raising the FD limit, reassign excess partitions to other brokers:
+  # topics.json: {"topics":[{"topic":"<topic>"}],"version":1}
+  # Prints the current assignment, then the proposed one
   kafka-reassign-partitions.sh --bootstrap-server kafka1:9092 \
     --topics-to-move-json-file topics.json \
-    --broker-list "1,2,4" --generate > reassignment.json
-
+    --broker-list "<target-broker-ids>" --generate | tee generate.out
+  # Save the JSON under "Current partition replica assignment" as current.json (the rollback)
+  # and the JSON under "Proposed partition reassignment configuration" as proposed.json
   kafka-reassign-partitions.sh --bootstrap-server kafka1:9092 \
-    --reassignment-json-file reassignment.json \
-    --execute --throttle 50000000
-
+    --reassignment-json-file proposed.json --execute --throttle 50000000
   kafka-reassign-partitions.sh --bootstrap-server kafka1:9092 \
-    --reassignment-json-file reassignment.json --verify
+    --reassignment-json-file proposed.json --verify
   ```
 
-  **Verification:** `kafka-topics.sh --describe` shows the formerly overloaded broker with fewer replicas (Step 6); `ls /proc/<pid>/fd | wc -l` is well below `LimitNOFILE`.
-- **mitigation** (s1): raise the OS file-descriptor limit so the broker can open new segments and come back up immediately.
+  Every partition of the listed topics is reassigned, not only those on this broker: read `proposed.json` before `--execute`. The copying loads source and target brokers; `--throttle` (bytes per second) limits it, and the throttle stays until `--verify` is run after completion. Undo: `--execute` with `current.json`. The cluster's owner agrees to the move.
+
+  **Verification:** Step 6 shows fewer replicas on the broker and its open-file count well below the limit.
+- **mitigation** (s1): raise the process's open-file limit and start the broker.
 
   ```bash
-  # Raise OS file-descriptor limit for the Kafka process (immediate, no restart)
-  # Add to /etc/security/limits.d/kafka.conf:
-  # kafka soft nofile 1000000
-  # kafka hard nofile 1000000
-  # Or for systemd-managed service:
-  systemctl edit kafka
-  # Add under [Service]: LimitNOFILE=1000000
+  # The limit in force (note it: it is the undo)
+  systemctl show kafka -p LimitNOFILE
+  # Add a drop-in with `systemctl edit kafka`, under [Service]:
+  #   LimitNOFILE=<above the value in force>
   systemctl daemon-reload && systemctl restart kafka
   ```
 
-  **Risk:** reassigning partitions generates significant inter-broker replication traffic; throttle appropriately. **Duration:** the limit change takes effect at next process start. **Verification:** `cat /proc/<pid>/limits | grep 'open files'` reflects the new limit and the broker stays up (Step 1).
+  **Risk:** a new limit applies only to a newly started process, so this restarts the broker; if it was still up, its leaderships move. Kafka's documentation recommends at least 100000. Undo: remove the drop-in and restart. **Duration:** the restart. **Verification:** `grep 'open files' /proc/<pid>/limits` shows the new limit and the broker stays up (Step 1).
 
 ### Cause F: Unclean Shutdown or Corrupted Log Segment During Rolling Upgrade
 
-**Statement:** A broker that was not cleanly shut down during a rolling upgrade left partially written log segments, causing log recovery to fail or take excessively long on restart.
+**Statement:** The broker was stopped without a clean shutdown (kill, power loss, failed rolling restart), so on start it must check and rebuild its unflushed log segments before it serves, and it stays out of the cluster for that time.
 
 **Chain:**
-- root: the broker was stopped without controlled shutdown (SIGKILL, power loss, or `controlled.shutdown.max.retries` exhausted), often during a failed rolling upgrade
-- s1: `.log` files are left without a matching `.index`/`.timeindex`, forcing a lengthy log-recovery scan on next startup
-- s2: in extreme cases a corrupt segment raises `CorruptRecordException` and prevents the broker from coming online
-- D: broker fails to (re)join the cluster; partitions stay under-replicated/offline (Symptom Recognition)
+- root: the process ended without a controlled shutdown, so no clean-shutdown marker was written
+- s1: on start the broker recovers its logs: for segments not known to be flushed it checks each message's CRC and rebuilds the index files
+- s2: with many partitions or large segments this takes long; invalid data found at the end of a segment is truncated
+- D: the process runs but the broker is not yet registered; its partitions stay under-replicated or offline until recovery ends (Symptom Recognition)
 
 **Indicators:**
-- root: [Step 1] broker was last stopped without `controlled.shutdown.enable=true` or during a failed rolling upgrade
-- s2: [Step 3] `server.log` contains `CorruptRecordException` or `Recovering unflushed producer state`
+- root: [Step 3] `server.log` of the current start has `Recovering <n> logs from <dir> since no clean shutdown file was found`
+- s1: [Step 3] a run of `Recovering unflushed segment <offset>. <x>/<y> recovered for <topic-partition>.` lines with rising counters
+- s2: [Step 3] `Found a corrupted index file` or `Corruption found in segment` warnings, after which recovery goes on
 
 **Interventions:**
-- **remediation** (root): ensure controlled shutdown is enabled and wait for `UnderReplicatedPartitions=0` before stopping each broker in a rolling upgrade.
+- **mitigation** (s1): let recovery finish. Do not kill the broker while it recovers: that is one more unclean stop.
 
   ```bash
-  # Durable: ensure controlled shutdown is enabled in server.properties:
-  # controlled.shutdown.enable=true
-  # controlled.shutdown.max.retries=3
-  # controlled.shutdown.retry.backoff.ms=5000
-  # For rolling upgrades, wait for UnderReplicatedPartitions=0 before shutting down each broker:
-  watch -n 5 'kafka-topics.sh --bootstrap-server kafka1:9092 \
-    --describe --under-replicated-partitions | wc -l'
+  journalctl -u kafka -f | grep -iE "Recovering|Corruption|corrupted|Loading"
   ```
 
-  **Verification:** broker starts and joins the cluster with `UnderReplicatedPartitions` returning to 0 (Step 2); no `CorruptRecordException` in `server.log` for new segments (Step 3).
-- **mitigation** (s1): let log recovery complete on startup (or delete a confirmed-corrupt segment) so the broker can come online.
+  **Risk:** none from watching. This runbook gives no command that deletes or edits a segment file: a hand edit of a log directory can lose data that no other replica holds, and the cluster's owner decides it. **Duration:** minutes to much longer, by the amount of unflushed data and `num.recovery.threads.per.data.dir` (default 1). **Verification:** the recovery lines stop, the broker is listed (Step 1) and `UnderReplicatedPartitions` falls (Step 2).
+- **remediation** (root): stop brokers with a controlled shutdown (SIGTERM through the service manager; `controlled.shutdown.enable=true` is the default), and in a rolling restart wait until no partition is under-replicated before stopping the next broker.
 
   ```bash
-  # Allow log recovery to complete (may take several minutes for large logs)
-  systemctl start kafka
-  # Watch for recovery progress in server.log
-  journalctl -u kafka -f | grep -i "recover\|Loading\|corrupt"
+  # Prints nothing when no partition is under-replicated
+  kafka-topics.sh --bootstrap-server kafka1:9092 --describe --under-replicated-partitions
   ```
 
-  **Risk:** deleting a corrupt segment causes data loss for messages in that segment; only proceed if the segment is confirmed corrupt and the loss is acceptable or recoverable from producers. **Duration:** log recovery typically takes 1–10 minutes per log directory; corrupt-segment deletion is near-instant. **Verification:** recovery completes and the broker registers (Step 1).
+  A higher `num.recovery.threads.per.data.dir` shortens recovery after a crash at the price of more disk load during the start.
+
+  **Verification:** after a planned restart `server.log` has `Skipping recovery of <n> logs from <dir> since clean shutdown file was found`.
 
 ### Cause Z: Unidentified Broker Failure
 
@@ -401,32 +367,34 @@ Expected output: ZooKeeper-mode clusters should show ≤4,000 partition replicas
 - [Default]
 
 **Interventions:**
-- **mitigation** (D): collect a full diagnostic bundle (thread dump, heap histogram, logs), attempt a restart, and escalate to the Kafka cluster owner with the bundle and the failure-window `server.log`.
+- **mitigation** (D): collect a diagnostic bundle (thread dump, logs, kernel messages), attempt one start, and escalate to the Kafka cluster owner with the bundle and the failure-window `server.log`.
 
   ```bash
-  # Collect a full diagnostic bundle before attempting restart
-  # 1. Capture broker thread dump if process still running
-  kill -3 $(pgrep -f kafka.Kafka) && journalctl -u kafka --since "2 hours ago" > /tmp/kafka-diagnostics.txt
-  # 2. Capture heap histogram if OOM suspected
-  jmap -histo $(pgrep -f kafka.Kafka) >> /tmp/kafka-diagnostics.txt 2>&1
-  # 3. Attempt restart and observe logs
+  OUT=$(mktemp -d)
+  # Thread dump, only if the process still runs: the JVM prints it to its stdout (the journal)
+  kill -3 "$(pgrep -of kafka.Kafka)"
+  journalctl -u kafka --since "2 hours ago" > "$OUT/journal.txt"
+  cp /var/log/kafka/server.log "$OUT/"
+  dmesg -T | tail -200 > "$OUT/dmesg.txt"
+  echo "$OUT"
+  # Then one start attempt, watching the log
   systemctl start kafka
   journalctl -u kafka -f
   ```
 
-  **Risk:** restarting a broker whose failure cause is unknown may result in a repeat failure. **Duration:** diagnostic collection takes 2–5 minutes; the restart outcome determines the next step. **Verification:** `UnderReplicatedPartitions` returns to 0 after restart and no recurrence within the monitoring window; otherwise escalate to the Kafka cluster owner with `/tmp/kafka-diagnostics.txt` and the full `server.log`.
+  **Risk:** the thread dump stops the JVM for the moment it is written. The files hold host names, topic names and configuration: keep the directory private. A broker whose failure is not understood may fail again on start. **Duration:** a few minutes to collect; the result of the start decides the next step. **Verification:** `UnderReplicatedPartitions` returns to 0 after the start and the failure does not recur; otherwise escalate to the Kafka cluster's owner with the collected directory.
 
 ## Prevention
 
 - Set replication factor to 3 for all production topics to tolerate a single broker failure without data loss or partition unavailability.
 - Set `min.insync.replicas=2` with `acks=all` (producers) so writes are acknowledged only after at least 2 replicas confirm, preventing silent data loss during ISR shrinkage.
-- Keep `unclean.leader.election.enable=false` (default since Kafka 0.11) to prevent out-of-sync replicas from becoming leaders and causing data loss.
+- Keep `unclean.leader.election.enable=false` (the default) to prevent out-of-sync replicas from becoming leaders and causing data loss.
 - Enable `controlled.shutdown.enable=true` (default) and confirm it is not overridden in environment-specific configs before any rolling maintenance.
 - Alert on `UnderReplicatedPartitions > 0` for more than 5 minutes — any sustained non-zero value indicates a broker is absent from one or more ISR sets.
 - Alert on `OfflinePartitionsCount > 0` on the active controller — offline partitions are immediately impacting producers and consumers.
 - Alert on `ActiveControllerCount != 1` — a cluster without a controller cannot handle leader election.
-- Configure JVM heap at 6 GB with G1GC (`-XX:+UseG1GC -XX:MaxGCPauseMillis=20`) for most broker workloads; raise to 8 GB for brokers with >2,000 partition replicas.
-- Set `LimitNOFILE=1000000` in the systemd service unit; keep partition replicas per broker below 4,000 (ZooKeeper mode) or 14,000 (KRaft mode).
+- Size the broker heap for its load and leave the rest of the host's memory to the page cache; Kafka's documentation gives `-Xmx6g -Xms6g` with G1 (`-XX:MaxGCPauseMillis=20 -XX:InitiatingHeapOccupancyPercent=35`) as typical arguments.
+- Allow at least 100000 open files for the broker process (`LimitNOFILE`), and watch `vm.max_map_count` as partition counts grow: each log segment uses two map areas.
 - Monitor disk utilisation; alert at 70% and 85% on Kafka log directories. Use JBOD (`log.dirs` with multiple paths) so a single disk failure does not bring down the entire broker.
 - Run `kafka-leader-election.sh --election-type PREFERRED --all-topic-partitions` after any broker restart to rebalance partition leaders.
 - Enable SMART monitoring on broker disks and integrate alerts with your on-call system.

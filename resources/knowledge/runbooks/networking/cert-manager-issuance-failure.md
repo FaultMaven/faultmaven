@@ -9,9 +9,11 @@ symptom_class:
 severity: high
 scope: global
 version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags:
   - cert-manager
   - acme
@@ -30,16 +32,16 @@ difficulty: intermediate
 ## Symptom Recognition
 
 - `kubectl get certificate -n <ns>` shows `READY=False` for one or more Certificate resources; `kubectl describe certificate <name>` lists a Condition with `Status: False` and a Message such as `Issuing certificate as Secret does not exist`, `Waiting on certificate issuance from order <name>: "pending"`, or `The certificate request has failed to complete and will be retried`.
-- The dependent workload serves a stale TLS secret, a self-signed kubelet certificate, or terminates handshakes with `tls: internal error` — the application has not been changed, only the certificate failed to renew.
+- The dependent workload serves an expired or stale certificate, or the ingress controller's default certificate — the application has not been changed, only the certificate failed to renew.
 - A child `CertificateRequest`, `Order`, or `Challenge` resource exists with `status.state` of `pending`, `errored`, `invalid`, or `expired`; `kubectl describe challenge <name>` carries a `Reason` such as `Waiting for HTTP-01 challenge propagation: failed to perform self check GET request`, `Waiting for DNS-01 challenge propagation: NS <ns> returned REFUSED for _acme-challenge.<domain>`, or an ACME error URN.
-- cert-manager controller log (`kubectl logs -n cert-manager deploy/cert-manager`) emits ACME-protocol error strings: `acme: error: 429 :: urn:ietf:params:acme:error:rateLimited :: Error creating new order :: too many certificates already issued for "<domain>"`, `urn:ietf:params:acme:error:rateLimited :: too many failed authorizations recently`, `acme: authorization error for <domain>: 400 urn:ietf:params:acme:error:unauthorized :: Invalid response from http://<domain>/.well-known/acme-challenge/<token>`, `context deadline exceeded`, `propagation check failed: NS <ns> returned REFUSED`, or `Failed to update ACME account: 400 urn:ietf:params:acme:error:invalidEmail`.
-- `kubectl get clusterissuer` (or `kubectl get issuer -n <ns>`) shows `READY=False`; describe output reports `Failed to register ACME account`, `Failed to verify ACME account`, or `acmeAccountVerificationFailed`.
+- cert-manager controller log (`kubectl logs -n cert-manager deploy/cert-manager`) emits ACME-protocol error strings: `429 urn:ietf:params:acme:error:rateLimited` with a detail such as `too many certificates (50) already issued for "<registered-domain>" in the last 168h0m0s, retry after <time>` or `too many failed authorizations (5) for "<domain>" in the last 1h0m0s, retry after <time>`, `403 urn:ietf:params:acme:error:unauthorized: <address>: Invalid response from http://<domain>/.well-known/acme-challenge/<token>: <status>`, `context deadline exceeded`, `propagation check failed: NS <ns> returned REFUSED`, or `Failed to update ACME account: 400 urn:ietf:params:acme:error:invalidEmail`.
+- `kubectl get clusterissuer` (or `kubectl get issuer -n <ns>`) shows `READY=False`; describe output reports `Failed to register ACME account`, `Failed to verify ACME account` or `Failed to update ACME account` (reasons `ErrRegisterACMEAccount`, `ErrVerifyACMEAccount`, `ErrUpdateACMEAccount`).
 - `kubectl get pods -n cert-manager` shows the `cert-manager` controller, `cert-manager-webhook`, or `cert-manager-cainjector` pod in `CrashLoopBackOff`, `OOMKilled`, or `0/1 Running` with not-ready status; `kubectl apply` of a Certificate manifest fails with `failed calling webhook "webhook.cert-manager.io": ... connection refused` or `... context deadline exceeded`.
-- ACME validation HTTP responses include `503 Service Unavailable` with a `Retry-After` header (Let's Encrypt rate-limit signal) or a 4xx body containing a `urn:ietf:params:acme:error:*` URN.
+- ACME responses carry a 4xx status and a `urn:ietf:params:acme:error:*` URN; a rate-limit refusal is `429` with a `Retry-After` header and the words `retry after <time>`. A `503 Service Unavailable` with `Retry-After` means too many requests per second from one IP address, not an issuance limit.
 
 ## Applicability
 
-- cert-manager v1.13+ installed in the `cert-manager` namespace on Kubernetes 1.25+, using ACME `Issuer` or `ClusterIssuer` resources backed by Let's Encrypt (production `https://acme-v02.api.letsencrypt.org/directory` or staging `https://acme-staging-v02.api.letsencrypt.org/directory`).
+- cert-manager v1 installed in the `cert-manager` namespace (the log strings, flags and Helm values quoted here were read at v1.17.0 only; on another release a string may differ, so match on its key words), using ACME `Issuer` or `ClusterIssuer` resources backed by Let's Encrypt (production `https://acme-v02.api.letsencrypt.org/directory` or staging `https://acme-staging-v02.api.letsencrypt.org/directory`).
 - `kubectl` configured with read access to `Certificate`, `CertificateRequest`, `Order`, `Challenge`, `Issuer`, `ClusterIssuer`, `Secret`, and `Pod` resources cluster-wide; write access in the affected workload namespace and in `cert-manager`.
 - `cmctl` (cert-manager CLI) on the operator's host, matching the controller minor version.
 - For HTTP-01 diagnosis: external reachability of the cluster on TCP/80 from the public internet, and `dig`, `curl`, or equivalent.
@@ -76,11 +78,11 @@ Expected output: each parent resource references its child by name. The terminal
 ```bash
 kubectl logs -n cert-manager -l app.kubernetes.io/name=cert-manager --tail=400 \
   | grep -iE "error|rateLimited|urn:ietf:params:acme|propagation|self check|failed|invalidEmail|unauthorized"
-kubectl logs -n cert-manager -l app.kubernetes.io/name=cert-manager --since=1h \
+kubectl logs -n cert-manager -l app.kubernetes.io/name=cert-manager --since=1h --tail=-1 \
   | grep -E "<cert-name>|<order-name>|<challenge-name>"
 ```
 
-Expected output: steady-state logs print `Found relevant CertificateRequest resource for Certificate` and `Issuing certificate as Secret does not exist` (one-time, during initial issuance) without `error`. A failing reconcile prints one of the canonical ACME strings — `acme: error: 429 :: urn:ietf:params:acme:error:rateLimited`, `urn:ietf:params:acme:error:invalidEmail`, `urn:ietf:params:acme:error:unauthorized`, `urn:ietf:params:acme:error:dns`, `failed to perform self check GET request`, or `context deadline exceeded` — each maps directly to one Cause below.
+Expected output: steady-state logs print `Found relevant CertificateRequest resource for Certificate` and `Issuing certificate as Secret does not exist` (one-time, during initial issuance) without `error`. A failing reconcile prints one of the canonical ACME strings — `429 urn:ietf:params:acme:error:rateLimited`, `urn:ietf:params:acme:error:invalidEmail`, `urn:ietf:params:acme:error:unauthorized`, `urn:ietf:params:acme:error:dns`, `failed to perform self check GET request`, or `context deadline exceeded` — each maps directly to one Cause below.
 
 ### Step 4: Verify Issuer / ClusterIssuer is Ready and the ACME account is registered
 
@@ -89,7 +91,7 @@ kubectl get clusterissuer -o wide
 kubectl get issuer -A -o wide
 kubectl describe clusterissuer <issuer-name>
 kubectl get clusterissuer <issuer-name> -o jsonpath='{.spec.acme.server}{"\n"}{.status.acme.uri}{"\n"}'
-kubectl get secret -n cert-manager <privateKeySecretRef-name> -o jsonpath='{.data.tls\.key}' | head -c 40
+kubectl get secret -n cert-manager <privateKeySecretRef-name> -o jsonpath='{.metadata.name}{"\t"}{.metadata.creationTimestamp}{"\n"}'
 ```
 
 Expected output: `READY=True`; `status.acme.uri` is a non-empty URL such as `https://acme-v02.api.letsencrypt.org/acme/acct/<id>`; the private-key Secret exists in the `cert-manager` namespace (for `ClusterIssuer`) or in the issuer's namespace (for `Issuer`). A Ready=False issuer with Message `Failed to register ACME account: 400 urn:ietf:params:acme:error:invalidEmail` or `Failed to verify ACME account` blocks every Certificate that references it.
@@ -113,7 +115,7 @@ curl -sI "http://<domain>/.well-known/acme-challenge/test" | head -3
 dig +short A <domain>
 ```
 
-Expected output: solver Pod is `Running`, solver Service has endpoints, solver Ingress is admitted with an `ADDRESS` and an `ingressClassName` that matches one of the cluster's `IngressClass` resources. The `curl` GET returns `HTTP/1.1 200 OK` and a body equal to the challenge key authorization. A `connection refused`, `connection timed out`, `404 Not Found` body, redirect to HTTPS, or a different IP from `dig` than the cluster's external load balancer points at one of Causes B, C, or D.
+Expected output: solver Pod is `Running`, solver Service has endpoints, solver Ingress is admitted with an `ADDRESS` and an `ingressClassName` that matches one of the cluster's `IngressClass` resources. The `curl` GET returns `HTTP/1.1 200 OK` and a body equal to the challenge key authorization. `connection refused` or a timeout with the right IP from `dig` points at Cause B; a `404 Not Found` at Cause C; an IP from `dig` that is not the cluster's external load balancer at Cause D. A redirect alone is not a failure: Let's Encrypt follows up to 10 redirects, to `http:` or `https:`.
 
 ### Step 6: Diagnose DNS-01 challenge propagation and provider credentials
 
@@ -142,7 +144,7 @@ Expected output: `status.presented=true` indicates cert-manager successfully cal
 ### Step 7: Check Let's Encrypt rate-limit headroom
 
 ```bash
-kubectl logs -n cert-manager -l app.kubernetes.io/name=cert-manager --since=24h \
+kubectl logs -n cert-manager -l app.kubernetes.io/name=cert-manager --since=24h --tail=-1 \
   | grep -iE "rateLimited|too many certificates|too many failed authorizations|503 Service Unavailable|Retry-After"
 kubectl get order -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.metadata.name}{"\t"}{.status.state}{"\t"}{.status.reason}{"\n"}{end}' \
   | grep -E "errored|invalid"
@@ -151,7 +153,7 @@ kubectl get order -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.
 curl -s "https://crt.sh/?q=<domain>&output=json" | jq '[.[] | select(.entry_timestamp > "'$(date -d '7 days ago' -Iseconds)'")] | length'
 ```
 
-Expected output: no `rateLimited` lines in the last 24 hours; CT-log query returns a number well below 50 (the per-registered-domain weekly cap) and below 5 for any duplicate identifier set. A controller log containing `urn:ietf:params:acme:error:rateLimited :: Error creating new order :: too many certificates already issued for "<registered-domain>": see https://letsencrypt.org/docs/rate-limits/` indicates Cause F; `urn:ietf:params:acme:error:rateLimited :: too many failed authorizations recently` indicates Cause G.
+Expected output: no `rateLimited` lines in the last 24 hours; CT-log query returns a number well below 50 (the per-registered-domain weekly cap) and below 5 for any duplicate identifier set. The crt.sh count is only an indication; the figure that counts, and the time to retry, are in the refusal itself. A `rateLimited` error whose detail contains `too many certificates (` indicates Cause F; one that contains `too many failed authorizations (` indicates Cause G. Both end in `retry after <date and time> UTC`.
 
 ### Step 8: Inspect cert-manager controller, webhook, and cainjector health
 
@@ -178,54 +180,42 @@ echo | openssl s_client -connect <domain>:443 -servername <domain> 2>/dev/null \
   | openssl x509 -noout -subject -issuer -dates
 ```
 
-Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openssl x509` prints the expected `subject`, an issuer of `O = Let's Encrypt, CN = R3` (or current intermediate), a `notAfter` ~90 days out, and a `subjectAltName` that contains every `spec.dnsNames` entry from the Certificate. A missing Secret, an issuer of `(STAGING) Let's Encrypt` when production was intended, or an SAN list that doesn't include the requested name confirms the issuance never completed against the intended ACME server.
+Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openssl x509` prints the expected `subject`, an issuer with `O = Let's Encrypt` and the name of a current intermediate, a `notAfter` in the future, and a `subjectAltName` that contains every `spec.dnsNames` entry from the Certificate. A missing Secret, an issuer whose name begins with `(STAGING)` when production was intended, or an SAN list that doesn't include the requested name confirms the issuance never completed against the intended ACME server.
 
 ## Causes
 
-### Cause A: ACME account registration failed (invalid email or unaccepted ToS)
+### Cause A: ACME account registration failed (contact email rejected)
 
-**Statement:** The `(Cluster)Issuer` cannot register an ACME account with Let's Encrypt because the configured email is invalid, blocked, or the Terms of Service were not accepted on the configured server.
+**Statement:** The `(Cluster)Issuer` cannot register or update its ACME account with Let's Encrypt because the server rejects the contact address in `spec.acme.email` (malformed, or on a domain the server forbids such as `example.com`).
 
 **Chain:**
-- root: The configured `spec.acme.email` is malformed, blocklisted, or its ToS unaccepted, so the ACME `new-account` POST is rejected.
-- s1: Let's Encrypt returns `400 urn:ietf:params:acme:error:invalidEmail` (or `:badPublicKey`/`:agreementRequired`); the Issuer never reaches `Ready=True` and `status.acme.uri` stays empty.
-- s2: With no registered account, cert-manager cannot POST an Order for any Certificate that references the issuer.
-- D: Every dependent Certificate stalls at `Reason: Waiting for issuance` before an Order is created (Symptom Recognition).
+- root: The configured `spec.acme.email` is malformed or on a forbidden domain, so the ACME server rejects the account request.
+- s1: The server returns `400 urn:ietf:params:acme:error:invalidEmail` (`invalidContact` on newer servers); the Issuer is `Ready=False` with reason `ErrRegisterACMEAccount` or `ErrUpdateACMEAccount`.
+- s2: While the issuer is not Ready, cert-manager creates no Order for a Certificate that references it.
+- D: Every dependent Certificate stays `Ready=False` with no Order (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 4] `kubectl describe clusterissuer` shows `Ready: False` and Message contains `urn:ietf:params:acme:error:invalidEmail` (or `:badPublicKey`, `:agreementRequired`)
-- s1: [Step 3] controller logs contain `Failed to register ACME account`
-- s2: [Step 4] `status.acme.uri` is empty on the (Cluster)Issuer
+- root: [Step 4] `kubectl describe clusterissuer` shows `Ready: False` and a Message containing `urn:ietf:params:acme:error:invalidEmail` or `invalidContact`
+- s1: [Step 3] controller logs contain `Failed to register ACME account` or `Failed to update ACME account`
+- s2: [Step 4] `status.acme.uri` is empty when the account was never registered
 
 **Interventions:**
-- **remediation** (root): Replace the email with a valid, monitored mailbox and force a fresh account-key Secret so cert-manager re-registers.
+- **remediation** (root): Set a contact address the ACME server accepts: a real mailbox on a domain you own. The first command shows the address set now and the issuer's message; the merge patch changes only `spec.acme.email`, and cert-manager then retries the registration by itself. For a namespaced Issuer use `issuer -n <ns>`.
 
   ```bash
-  # Replace the email with a valid, monitored mailbox on a real domain.
+  kubectl get clusterissuer <issuer-name> -o jsonpath='{.spec.acme.email}{"\n"}{.status.conditions[*].message}{"\n"}'
   kubectl patch clusterissuer <issuer-name> --type merge -p \
-    '{"spec":{"acme":{"email":"<sre-alerts>@<your-domain>"}}}'
-
-  # Force a fresh account-key Secret (cert-manager will re-register on next reconcile).
-  kubectl delete secret -n cert-manager <privateKeySecretRef-name>
-  kubectl annotate clusterissuer <issuer-name> cert-manager.io/force-reconcile="$(date +%s)" --overwrite
+    '{"spec":{"acme":{"email":"<team-mailbox>@<your-domain>"}}}'
   ```
 
-  **Verification:** `kubectl get clusterissuer <issuer-name>` reports `READY=True`; `kubectl get clusterissuer <issuer-name> -o jsonpath='{.status.acme.uri}'` prints a non-empty URL; a test Certificate progresses through CertificateRequest → Order → Challenge within 5 minutes.
-- **mitigation** (root): Point the issuer at the staging ACME server with a valid email so registration succeeds for diagnosis.
-
-  ```bash
-  kubectl patch clusterissuer <issuer-name> --type merge -p \
-    '{"spec":{"acme":{"server":"https://acme-staging-v02.api.letsencrypt.org/directory","email":"<valid-team-address>@<your-domain>"}}}'
-  ```
-
-  **Risk:** Staging produces untrusted certificates; clients hit `x509: certificate signed by unknown authority` until the issuer is pointed back at production. **Duration:** Minutes — flip back to production after correcting the email. **Verification:** `kubectl get clusterissuer <issuer-name>` reports `READY=True` and `status.acme.uri` is non-empty on the staging endpoint.
+  Do not delete the account-key Secret (`privateKeySecretRef`) to force a new registration: it is the account's identity, and once it is lost the certificates issued with that account can no longer be revoked. Do not point a shared issuer at the staging server either: every Certificate renewed through it would get an untrusted chain. **Undo:** the same patch with the address read before. **Verification:** `kubectl get clusterissuer <issuer-name>` reports `READY=True`; `kubectl get clusterissuer <issuer-name> -o jsonpath='{.status.acme.uri}'` prints a non-empty URL; a waiting Certificate then gets an Order.
 
 ### Cause B: HTTP-01 self-check fails — solver endpoint unreachable from the public internet
 
-**Statement:** Let's Encrypt's validation servers cannot reach `http://<domain>/.well-known/acme-challenge/<token>` because TCP/80 is blocked, the public A record does not point at the cluster load balancer, or no ingress serves the solver path.
+**Statement:** The challenge URL `http://<domain>/.well-known/acme-challenge/<token>` cannot be reached although DNS points at the cluster: TCP/80 is blocked on the way to the ingress, so neither cert-manager's self check nor Let's Encrypt gets an answer.
 
 **Chain:**
-- root: TCP/80 to the ingress is blocked (ISP/firewall/security-group), OR the public A record points at an old environment, OR a CDN/WAF strips `/.well-known/`.
+- root: TCP/80 to the ingress is blocked (ISP, firewall, security group, or a load balancer with no port-80 listener) while the public A record is correct.
 - s1: cert-manager's in-cluster self check GET against the challenge URL never returns a 200 with the key authorization.
 - s2: The Challenge stays `pending` with `Waiting for HTTP-01 challenge propagation`.
 - D: Validation never completes, so the Certificate stays `Ready=False` (Symptom Recognition).
@@ -233,29 +223,22 @@ Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openss
 **Indicators:**
 - s1: [Step 3] controller log contains `failed to perform self check GET request`
 - s2: [Step 2] Challenge `status.reason` contains `Waiting for HTTP-01 challenge propagation`
-- root: [Step 5] `curl -v http://<domain>/.well-known/acme-challenge/<token>` returns `connection refused`, a timeout, a 404, or an HTTPS redirect
-- root: [Step 5] `dig +short A <domain>` returns an address that is not the cluster's ingress external IP
+- root: [Step 5] `curl -v http://<domain>/.well-known/acme-challenge/<token>` ends in `connection refused` or a timeout (not a 404)
+- root: [Step 5] `dig +short A <domain>` returns the cluster's ingress external IP
 
 **Interventions:**
-- **remediation** (root): Restore public-side reachability (A record, TCP/80, solver ingress class), then re-issue.
+- **remediation** (root): Find the layer that drops TCP/80, have it opened, then re-issue. These commands only read; `ingress-nginx` and the AWS call are examples (port 80 is open where a `tcp` rule's range contains 80 or the protocol is `-1`):
 
   ```bash
-  # 1) Confirm public DNS points at the ingress IP; fix the A record if not.
-  kubectl get svc -n ingress-nginx ingress-nginx-controller -o jsonpath='{.status.loadBalancer.ingress[0].ip}'
+  kubectl get svc -n ingress-nginx ingress-nginx-controller -o jsonpath='{.status.loadBalancer.ingress[0]}{"\n"}{.spec.ports[*].port}{"\n"}'
   dig +short A <domain>
-
-  # 2) Open TCP/80 on every layer in front of the ingress (LB, SG, ACL, firewall).
-  aws ec2 describe-security-groups --group-ids <ingress-sg> --query "SecurityGroups[].IpPermissions[?FromPort==\`80\`]"
-  gcloud compute firewall-rules list --filter="targetTags~ingress AND allowed.ports:80"  # GCP equivalent
-
-  # 3) Align the solver Ingress class, then re-issue.
-  kubectl patch clusterissuer <issuer-name> --type=json \
-    -p='[{"op":"replace","path":"/spec/acme/solvers/0/http01/ingress/ingressClassName","value":"nginx"}]'
-  cmctl renew -n <ns> <cert-name>
+  aws ec2 describe-security-groups --group-ids <ingress-sg> --query "SecurityGroups[].IpPermissions"
   ```
 
-  **Verification:** `curl -v http://<domain>/.well-known/acme-challenge/test` reaches the ingress (200/404 with `server: nginx`, not refused/timeout); a fresh Challenge moves `pending`→`valid` within 2 minutes; logs no longer show `failed to perform self check GET request`.
-- **mitigation** (s2): Issue a temporary self-signed certificate so the workload keeps serving TLS.
+  Allowing inbound TCP/80 from the internet (security group, network ACL, cloud or host firewall, load-balancer listener) changes who can reach the cluster: the network's owner decides and makes it. This runbook gives no command that opens a port. HTTP-01 is validated on port 80 only. Afterwards run `cmctl renew -n <ns> <cert-name>` once.
+
+  **Verification:** `curl -v http://<domain>/.well-known/acme-challenge/test` reaches the ingress (200/404 with `server: nginx`, not refused/timeout); a fresh Challenge moves `pending`→`valid` within 2 minutes.
+- **mitigation** (s2): Have cert-manager put a temporary self-signed certificate in the Secret while the real one is pending. It acts only when the Secret does not exist yet or holds no valid certificate and key; a valid one is left alone. Undo: the same command with `cert-manager.io/issue-temporary-certificate-`.
 
   ```bash
   kubectl annotate certificate -n <ns> <cert-name> cert-manager.io/issue-temporary-certificate="true" --overwrite
@@ -270,39 +253,26 @@ Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openss
 **Chain:**
 - root: The HTTP-01 solver omits `ingressClassName` or names a class that no ingress controller claims, so no controller picks up the solver Ingress.
 - s1: Requests to `/.well-known/acme-challenge/<token>` fall through to the cluster's default backend, which returns `404 Not Found`.
-- s2: cert-manager logs `failed to perform self check GET request ...: unexpected HTTP status: 404` and the Challenge stays `pending` until it times out.
+- s2: cert-manager's self check fails with `wrong status code '404', expected '200'` and the Challenge stays `pending`.
 - D: Validation never completes, so the Certificate stays `Ready=False` (Symptom Recognition).
 
 **Indicators:**
 - root: [Step 5] solver Ingress is present (`acme.cert-manager.io/http01-solver=true`) but its `ingressClassName` is empty or names an IngressClass that does not exist in `kubectl get ingressclass`
 - s1: [Step 5] `curl -v http://<domain>/.well-known/acme-challenge/<token>` returns `HTTP/1.1 404 Not Found` from the cluster ingress controller
-- s2: [Step 3] controller log contains `unexpected HTTP status: 404`
+- s2: [Step 2] Challenge `status.reason` contains `wrong status code '404', expected '200'`
 
 **Interventions:**
-- **remediation** (root): Set the solver `ingressClassName` to the actual in-cluster ingress controller (optionally edit-in-place), then re-issue.
+- **remediation** (root): Set the solver's `ingressClassName` to a class that a controller in the cluster serves, then re-issue. The first two commands only read: the classes that exist, and the issuer's solvers in order with their HTTP-01 settings. Replace `<i>` with the position (counted from 0) of the solver to change and `<class>` with a name from the first list.
 
   ```bash
+  kubectl get ingressclass -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.controller}{"\n"}{end}'
+  kubectl get clusterissuer <issuer-name> -o jsonpath='{range .spec.acme.solvers[*]}{.http01.ingress}{"\n"}{end}'
   kubectl patch clusterissuer <issuer-name> --type=json \
-    -p='[{"op":"replace","path":"/spec/acme/solvers/0/http01/ingress/ingressClassName","value":"nginx"}]'
-
-  # Optionally, for ingress controllers that handle multiple resources on one host,
-  # let cert-manager edit the existing user Ingress instead of creating a new one:
-  kubectl annotate ingress -n <ns> <app-ingress> \
-    acme.cert-manager.io/http01-edit-in-place="true" --overwrite
-
-  # Trigger a fresh attempt:
+    -p='[{"op":"add","path":"/spec/acme/solvers/<i>/http01/ingress/ingressClassName","value":"<class>"}]'
   cmctl renew -n <ns> <cert-name>
   ```
 
-  **Verification:** Newly created solver Ingresses show `kubectl get ingress -n <ns> -l acme.cert-manager.io/http01-solver=true -o wide` with a non-empty `ADDRESS` and the corrected class; the curl from Step 5 returns 200; the Challenge moves to `valid`.
-- **mitigation** (root): Discover the actual ingress class so the correct value can be set without guessing.
-
-  ```bash
-  # Discover the actual ingress class:
-  kubectl get ingressclass -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.controller}{"\n"}{end}'
-  ```
-
-  **Risk:** Editing the live (Cluster)Issuer triggers re-evaluation of every Challenge that references it; in-flight Challenges may move from `pending` to `errored` and have to be retried. **Duration:** Minutes — diagnostic only. **Verification:** the listed class names confirm the in-cluster controller before any patch is applied.
+  `add` sets the field whether or not it exists. If the listing shows the older `class` field, change that field instead. **Risk:** a ClusterIssuer is shared: every Certificate that uses this solver gets the new class at its next challenge, and a wrong class breaks them all; the issuer's owner decides. **Undo:** the same patch with the value read before, or `"op":"remove"` on the path if there was none. **Verification:** Newly created solver Ingresses show `kubectl get ingress -n <ns> -l acme.cert-manager.io/http01-solver=true -o wide` with a non-empty `ADDRESS` and the corrected class; the curl from Step 5 returns 200; the Challenge moves to `valid`.
 
 ### Cause D: DNS A/CNAME records point away from the cluster (CDN, proxy, or stale record)
 
@@ -311,11 +281,11 @@ Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openss
 **Chain:**
 - root: Public A/CNAME records resolve to a CDN edge (proxy mode) or a pre-migration IP, not the cluster ingress load balancer.
 - s1: Let's Encrypt connects to that intermediate, which terminates the connection and serves its own 404/503 — the challenge token is never reached.
-- s2: The Challenge ends `invalid` with `403 urn:ietf:params:acme:error:unauthorized :: Invalid response from http://<domain>/.well-known/acme-challenge/<token>` (in-cluster self check may still pass, masking the public failure).
+- s2: The Challenge ends `invalid` with `403 urn:ietf:params:acme:error:unauthorized` and `Invalid response from http://<domain>/.well-known/acme-challenge/<token>` (in-cluster self check may still pass, masking the public failure).
 - D: Validation fails, so the Certificate stays `Ready=False` (Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 3] controller log contains `urn:ietf:params:acme:error:unauthorized :: Invalid response from http://`
+- s2: [Step 2] the `invalid` Challenge's reason, or [Step 3] the controller log, contains `Invalid response from http://<domain>/.well-known/acme-challenge/<token>`
 - root: [Step 5] `dig +short A <domain>` returns an address that is not the cluster ingress external IP
 - root: [Step 5] `curl -sI http://<domain>/.well-known/acme-challenge/test` returns a `server:` header that does not match the cluster's ingress controller (e.g., `server: cloudflare`, `server: AmazonS3`)
 
@@ -336,11 +306,12 @@ Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openss
 - **mitigation** (root): Switch the Certificate to a DNS-01 solver to remove the dependency on public HTTP reachability.
 
   ```bash
+  kubectl get certificate -n <ns> <cert-name> -o jsonpath='{.spec.issuerRef}{"\n"}'
   kubectl patch certificate -n <ns> <cert-name> --type merge -p \
     '{"spec":{"issuerRef":{"name":"<dns01-clusterissuer>","kind":"ClusterIssuer"}}}'
   ```
 
-  **Risk:** Requires a cert-manager-supported DNS provider with credentials to write `_acme-challenge` TXT records. **Duration:** Until DNS routing is corrected; consider keeping DNS-01 long-term. **Verification:** the DNS-01 Challenge reaches `valid` and the Certificate becomes `Ready=True` independent of the misrouted A record.
+  **Risk:** Requires an existing, Ready issuer with a DNS-01 solver for this zone; the change starts a new issuance at once. **Undo:** the same patch with the `issuerRef` read before. **Duration:** Until DNS routing is corrected; consider keeping DNS-01 long-term. **Verification:** the DNS-01 Challenge reaches `valid` and the Certificate becomes `Ready=True` independent of the misrouted A record.
 
 ### Cause E: DNS-01 challenge fails — provider credentials, zone, or propagation
 
@@ -353,53 +324,38 @@ Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openss
 - D: Validation never completes, so the Certificate stays `Ready=False` (Symptom Recognition).
 
 **Indicators:**
-- s1: [Step 6] `status.presented` is `false` or `status.reason` contains `Failed to create TXT record` / `Access Denied`
+- s1: [Step 6] `status.presented` is `false` and `status.reason` (event `Error presenting challenge:`) carries the DNS provider's refusal
 - s2: [Step 3] controller log contains `propagation check failed` or `NS <ns> returned REFUSED`
 - s2: [Step 6] `dig +short TXT _acme-challenge.<domain> @8.8.8.8` is empty while the authoritative dig returns the value
 - s2: [Step 6] `dig` is empty against every public resolver yet `status.presented` claims `true`
 
 **Interventions:**
-- **remediation** (root): Fix the DNS-provider credentials and pin the zone-id, then renew.
+- **remediation** (root): Correct what the DNS provider refuses, then renew. Step 6 prints the DNS-01 solvers in order. More rights for the credential, or a new key, come from the owner of the DNS account, who also stores it in the Secret (from a file, never on a command line); this runbook gives no command for that. Route53 needs `route53:GetChange`, `ChangeResourceRecordSets`, `ListResourceRecordSets`, and `ListHostedZonesByName` unless `hostedZoneID` is set.
 
   ```bash
-  # 1) Rotate DNS-provider credentials (Route53 IAM needs change-record + list-zones perms).
-  kubectl create secret generic <dns-provider-secret> -n cert-manager \
-    --from-literal=secret-access-key='<new-secret>' --dry-run=client -o yaml | kubectl apply -f -
-
-  # 2) Pin the zone-id (avoid SOA-discovery surprises), then renew.
-  kubectl patch clusterissuer <issuer-name> --type=json -p='[
-    {"op":"replace","path":"/spec/acme/solvers/0/dns01/route53/hostedZoneID","value":"<Z123EXAMPLE>"}
-  ]'
+  # Pin the zone on solver <i> (position from 0 in Step 6), then renew.
+  kubectl patch clusterissuer <issuer-name> --type=json \
+    -p='[{"op":"add","path":"/spec/acme/solvers/<i>/dns01/route53/hostedZoneID","value":"<zone-id>"}]'
   cmctl renew -n <ns> <cert-name>
   ```
 
-  **Verification:** `dig +short TXT _acme-challenge.<domain> @8.8.8.8` returns the published value; the Challenge reaches `valid`; logs no longer show `propagation check failed`.
-- **defensive_fix** (s2): Force cert-manager to use public recursive nameservers matching Let's Encrypt's view.
-
-  ```bash
-  kubectl patch deployment cert-manager -n cert-manager --type=json -p='[
-    {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--dns01-recursive-nameservers=8.8.8.8:53,1.1.1.1:53"},
-    {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--dns01-recursive-nameservers-only"}
-  ]'
-  kubectl rollout status -n cert-manager deploy/cert-manager
-  ```
-
-  **Verification:** after rollout, propagation checks pass and the Challenge reaches `valid`; on split-horizon DNS, confirm the record is visible to them first.
+  **Risk:** the issuer is shared: a wrong zone stops the DNS-01 challenges of every Certificate on this solver; its owner decides. **Undo:** `"op":"remove"` on the same path. **Verification:** `dig +short TXT _acme-challenge.<domain> @8.8.8.8` returns the published value; the Challenge reaches `valid`.
+- **defensive_fix** (s2): Have cert-manager check propagation through public recursive nameservers only: add `--dns01-recursive-nameservers-only` and `--dns01-recursive-nameservers=8.8.8.8:53,1.1.1.1:53` to the controller's arguments in its Helm values (`extraArgs`). **Risk:** applies to every DNS-01 challenge and restarts the controller; on split-horizon DNS every check then fails. The owner of the install decides. **Undo:** remove the flags. **Verification:** `kubectl get deploy cert-manager -n cert-manager -o jsonpath='{.spec.template.spec.containers[0].args}'` shows both flags; the Challenge reaches `valid`.
 
 ### Cause F: Let's Encrypt rate limit — Certificates per Registered Domain or Duplicate Certificate
 
-**Statement:** Let's Encrypt rejects the new-order request with HTTP 503 and `urn:ietf:params:acme:error:rateLimited` because the registered domain issued more than 50 certificates in the trailing 7 days, or the same identifier set was issued more than 5 times in 7 days.
+**Statement:** Let's Encrypt rejects the new order with HTTP 429 and `urn:ietf:params:acme:error:rateLimited`: the registered domain has had 50 certificates issued within 7 days, or the exact same set of names has had 5 within 7 days.
 
 **Chain:**
 - root: A CI loop (or per-deploy Helm/Kustomize bundle) recreates the Certificate, pushing the registered domain past 50 certs/7 days or the identifier set past 5 duplicates/7 days.
-- s1: The ACME new-order endpoint returns HTTP 503 + `Retry-After` with `rateLimited :: too many certificates already issued`.
-- s2: cert-manager backs off and retries, but the underlying Order stays `errored` until the 7-day window clears.
+- s1: The ACME new-order endpoint returns HTTP 429 with `Retry-After` and `rateLimited`, detail `too many certificates (<n>) already issued for ...`.
+- s2: cert-manager retries after a growing delay (1 to 32 hours by default); orders are refused until the `retry after` time.
 - D: The Certificate stays `Ready=False` (Symptom Recognition).
 
 **Indicators:**
 - s1: [Step 3] controller log contains `urn:ietf:params:acme:error:rateLimited`
-- s1: [Step 3] controller log contains `too many certificates already issued`
-- root: [Step 7] CT-log query `https://crt.sh/?q=<registered-domain>` returns >50 certs in the last 7 days (per-domain limit) or >5 for an identical SAN set (duplicate limit)
+- s1: [Step 3] the detail reads `too many certificates (<n>) already issued for` the registered domain or `this exact set of identifiers`
+- root: [Step 7] the refusal names the limit (`for "<registered-domain>"`: 50 in 7 days; `for this exact set of identifiers`: 5 in 7 days); the crt.sh count is an indication only
 
 **Interventions:**
 - **remediation** (root): Stop the loop recreating the Certificate, wait for the 7-day window, then re-issue from production.
@@ -410,71 +366,64 @@ Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openss
   kubectl get events -A --field-selector involvedObject.kind=Certificate \
     --sort-by=.lastTimestamp | tail -20
 
-  # 2) Wait 7 days from the earliest over-budget issuance (exact reset is in Retry-After), then re-issue.
-  curl -s "https://crt.sh/?q=<registered-domain>&output=json" \
-    | jq '[.[] | select(.entry_timestamp > "'$(date -d '7 days ago' -Iseconds)'")] | length'
+  # 2) Wait until the time after "retry after" in the error, then re-issue once. Nothing resets a limit sooner;
+  #    it refills by 1 certificate per 202 minutes (registered domain) or per 34 hours (exact set of names).
 
-  # 3) For sustained high volume, request an override: https://isrg.formstack.com/forms/rate_limit_adjustment_request.
+  # 3) An override exists for the registered-domain limit only, and takes weeks:
+  #    https://isrg.formstack.com/forms/rate_limit_adjustment_request
   ```
 
-  **Verification:** a test Certificate against the production issuer reaches `Ready=True` without `rateLimited`; the rolling 7-day CT-log count drops below 50.
-- **mitigation** (root): Switch the Certificate to the staging issuer for non-production hostnames while the window clears.
+  **Verification:** a test Certificate against the production issuer reaches `Ready=True` without `rateLimited`.
+- **mitigation** (root): Switch the Certificate to the staging issuer for non-production hostnames while the window clears. Note the issuer it has now first (the undo): `kubectl get certificate -n <ns> <cert-name> -o jsonpath='{.spec.issuerRef}'`.
 
   ```bash
   kubectl patch certificate -n <ns> <cert-name> --type merge -p \
     '{"spec":{"issuerRef":{"name":"<letsencrypt-staging-issuer>","kind":"ClusterIssuer"}}}'
   ```
 
-  **Risk:** Staging produces an untrusted chain — use only on non-production hostnames. **Duration:** Up to 7 days. **Verification:** the Certificate issues against staging (`Ready=True`); flip back to `<letsencrypt-prod-issuer>` afterward.
+  **Risk:** Staging produces an untrusted chain, and the new issuance replaces at once the certificate now in the Secret, even a valid one — use only on non-production hostnames. **Undo:** the same patch with the `issuerRef` noted before. **Duration:** Up to 7 days. **Verification:** the Certificate issues against staging (`Ready=True`).
 
 ### Cause G: Let's Encrypt rate limit — too many failed authorizations recently
 
 **Statement:** Let's Encrypt is rejecting new authorization attempts because the account has exceeded 5 failed validation attempts per identifier per hour, so even a fixed configuration cannot proceed until the hourly window clears.
 
 **Chain:**
-- root: Repeated `invalid` Challenges for an identifier (from an unfixed Cause B-E) trip the per-`(account, identifier)` failed-validation counter — 5 per hour, refilling 1 per 12 minutes.
-- s1: Every new Order for that identifier on the same account is rejected at the new-authorization step with `urn:ietf:params:acme:error:rateLimited :: too many failed authorizations recently`.
+- root: Repeated `invalid` Challenges for an identifier (an HTTP-01 or DNS-01 validation failure left unfixed) use up the per-`(account, identifier)` failed-authorization limit: 5 per hour, refilling 1 per 12 minutes.
+- s1: Every new Order for that identifier on the same account is refused with `urn:ietf:params:acme:error:rateLimited`, detail `too many failed authorizations (5) for "<domain>" in the last 1h0m0s, retry after <time>`.
 - s2: Even after the underlying issue is fixed, the account stays locked out of that identifier for up to an hour.
 - D: The Certificate stays `Ready=False` until the hourly window clears (Symptom Recognition).
 
 **Indicators:**
-- s1: [Step 3] controller log contains `too many failed authorizations recently`
-- root: [Step 3] controller log contains `urn:ietf:params:acme:error:rateLimited` together with at least 5 `invalid` Challenges for the same `dnsNames` in the last hour
-- root: [Step 7] `kubectl get challenges -A` shows 5+ `invalid` entries for the same identifier within a 60-minute window
+- s1: [Step 3] controller log contains `too many failed authorizations (`
+- root: [Step 2] the latest attempt's Challenge or Order for that name is `invalid` with the validation failure as its reason; earlier failed attempts need not still be listed
 
 **Interventions:**
-- **remediation** (root): Fix the underlying validation failure, pause retries to stop burning the counter, then renew once after 60 minutes.
+- **remediation** (root): Fix the validation failure first, then wait for the time Let's Encrypt names and renew once.
 
   ```bash
-  # 1) Fix the underlying validation failure (Cause B, C, D, or E) before retrying production.
-  # 2) Pause the Certificate so cert-manager stops retrying and burning the counter further.
-  kubectl annotate certificate -n <ns> <cert-name> \
-    cert-manager.io/issue-temporary-certificate="true" --overwrite
-
-  # 3) Wait at least 60 minutes from the last invalid Challenge, then renew once.
-  date
-  kubectl get challenge -A --sort-by=.metadata.creationTimestamp \
-    | grep invalid | tail -5
-  sleep 3600
+  # 1) The refusal ends in "retry after <time>" (the log search of Step 7 prints it).
+  # 2) See when the last validations failed:
+  kubectl get challenge -A --sort-by=.metadata.creationTimestamp | grep invalid | tail -5
+  # 3) After that time, and only with the validation failure fixed:
   cmctl renew -n <ns> <cert-name>
   ```
 
-  **Verification:** After the hourly window passes and the underlying cause is fixed, the next Order's Challenge transitions to `valid`; the controller log no longer contains `too many failed authorizations recently`; CertificateRequest `READY=True`.
-- **loop_break** (s2): Switch to the staging server so the underlying fix can be validated against a fresh authorization counter without re-tripping production.
+  After a failed issuance cert-manager waits by itself, 1 hour and then longer up to 32 hours, before the next attempt; what uses up the limit is renewing by hand before the time given. **Verification:** After that time, with the cause fixed, the next Order's Challenge becomes `valid`; the controller log has no new `too many failed authorizations`.
+- **loop_break** (s2): Switch to the staging server so the underlying fix can be validated against a fresh authorization counter without re-tripping production. Note the current issuer first (the undo): `kubectl get certificate -n <ns> <cert-name> -o jsonpath='{.spec.issuerRef}'`.
 
   ```bash
   kubectl patch certificate -n <ns> <cert-name> --type merge -p \
     '{"spec":{"issuerRef":{"name":"<letsencrypt-staging-issuer>","kind":"ClusterIssuer"}}}'
   ```
 
-  **Risk:** Staging certs are untrusted; keep the swap until 1 hour after the last failed validation, then flip back. **Duration:** 1-2 hours until the failed-authorization counter refills. **Verification:** the fix validates green against staging; after the hour, flipping back to production yields a `valid` Challenge without re-tripping the limit.
+  **Risk:** Staging certs are untrusted and replace at once the certificate now in the Secret, even a valid one; keep the swap until 1 hour after the last failed validation. **Undo:** the same patch with the `issuerRef` noted before. **Duration:** 1-2 hours until the failed-authorization counter refills. **Verification:** the fix validates green against staging; after the hour, flipping back to production yields a `valid` Challenge without re-tripping the limit.
 
 ### Cause H: cert-manager controller, webhook, or cainjector pod is unhealthy
 
 **Statement:** A cert-manager control-plane component (`cert-manager`, `cert-manager-webhook`, or `cert-manager-cainjector`) is unhealthy, halting reconciliation cluster-wide or rejecting every cert-manager CRD apply.
 
 **Chain:**
-- root: A control-plane pod fails — webhook evicted/OOMKilled, a firewall blocks the webhook port, or cainjector lost leader election and stopped re-injecting the CA bundle.
+- root: A control-plane pod fails (evicted, OOMKilled, crash loop), or a firewall blocks the API server's way to the webhook port.
 - s1: A down controller silently halts reconciliation; a down/unreachable webhook fails every CRD apply (`failed calling webhook "webhook.cert-manager.io"`, `x509: certificate signed by unknown authority`).
 - s2: Issuance stops cluster-wide, or no new Certificate manifests can be admitted.
 - D: Certificates fail to issue or renew (Symptom Recognition).
@@ -482,28 +431,19 @@ Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openss
 **Indicators:**
 - root: [Step 8] `kubectl get pods -n cert-manager` shows a cert-manager Pod `CrashLoopBackOff`/`Pending`/`OOMKilled`/not Ready
 - s1: [Step 8] `kubectl get endpoints -n cert-manager cert-manager-webhook` returns no `<ip>:<port>` pair
-- s1: [Step 8] `kubectl apply` of a Certificate returns `failed calling webhook "webhook.cert-manager.io"`
-- s1: [Step 8] `kubectl apply` returns `x509: certificate signed by unknown authority`
+- s1: [Step 8] `kubectl apply` of a Certificate returns `failed calling webhook "webhook.cert-manager.io"` or `x509: certificate signed by unknown authority`
 
 **Interventions:**
-- **remediation** (root): Restore the failed component (memory if OOMKilled, webhook port in private clusters, or cainjector re-inject).
+- **remediation** (root): Restore the failed component. This command only reads: why the pod last stopped.
 
   ```bash
-  # 1) If OOMKilled, raise memory limits proportional to the cluster's Certificate count.
-  kubectl set resources -n cert-manager deploy/cert-manager \
-    --limits=cpu=500m,memory=512Mi --requests=cpu=100m,memory=256Mi
-
-  # 2) If the webhook is unreachable in a private cluster, open its port to the API server
-  #    (GKE: authorized-networks + firewall TCP/10250; EKS custom CNI: hostNetwork + securePort).
-  helm upgrade cert-manager jetstack/cert-manager -n cert-manager \
-    --reuse-values --set webhook.hostNetwork=true --set webhook.securePort=10260
-
-  # 3) If the x509 chain is broken, force cainjector to re-inject.
-  kubectl rollout restart -n cert-manager deploy/cert-manager-cainjector
+  kubectl describe pod -n cert-manager <failing-pod> | sed -n '/Last State/,/Ready:/p;/^Events/,$p'
   ```
 
-  **Verification:** all three Deployments show `RESTARTS=0`; webhook endpoints are ready; a test `kubectl apply` succeeds and the Certificate reaches `Ready=True`.
-- **mitigation** (root): Scale up the webhook and controller to ride out a single pod failure.
+  If the pod was `OOMKilled`, raise its memory limit in the Helm values cert-manager is installed from. If the webhook has endpoints and the API server still gets `i/o timeout` or `context deadline exceeded`, the control plane cannot reach the webhook port (`webhook.securePort`, default 10250). Allowing that traffic or moving the webhook to the host network (`webhook.hostNetwork=true` with `webhook.securePort=10260`) changes who can reach what: the cluster's network owner decides and makes it; this runbook gives no command for it. For a crash loop, the pod's log (Step 8) names the reason. For the `x509` error, `cmctl check api` says whether the webhook's CA bundle is injected (cainjector does that).
+
+  **Verification:** all three Deployments are ready and restarts have stopped; webhook endpoints are ready; a test `kubectl apply` succeeds and the Certificate reaches `Ready=True`.
+- **mitigation** (root): Scale up the webhook and controller to ride out a single pod failure. It helps only where pods can start; `kubectl get deploy -n cert-manager` shows the counts now (the undo).
 
   ```bash
   kubectl scale deploy -n cert-manager cert-manager-webhook --replicas=2
@@ -520,30 +460,29 @@ Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openss
 **Chain:**
 - root: The issuer's `spec.acme.server` targets the wrong environment, OR its `solvers[].selector` excludes the failing Certificate's namespace/dnsNames.
 - s1: With no matching solver, the Certificate stays `Ready: False` with `no configured challenge solvers can be used`; with the wrong server, issuance succeeds against the wrong (untrusted) endpoint.
-- s2: Either the Certificate never creates an Order, or it serves a chain issued by `(STAGING) Pretend Pear X1` and clients hit `x509: certificate signed by unknown authority`.
+- s2: Either no Challenge is created for the Certificate, or it serves a certificate whose issuer name begins with `(STAGING)` and clients hit `x509: certificate signed by unknown authority`.
 - D: The Certificate is operationally broken even when it looks "fine" at the resource level (Symptom Recognition).
 
 **Indicators:**
 - root: [Step 4] `spec.acme.server` does not match the intended environment
 - s1: [Step 2] CertificateRequest / Order condition contains `no configured challenge solvers can be used`
-- s2: [Step 9] `openssl x509 ... -issuer` prints `(STAGING) Pretend Pear X1` when production was intended
+- s2: [Step 9] `openssl x509 ... -issuer` prints a name beginning with `(STAGING)` when production was intended
 
 **Interventions:**
-- **remediation** (root): Point the issuer at the correct ACME server + fresh account-key Secret and widen the solver, then re-issue.
+- **remediation** (root): Correct the issuer's server or solver selector, then re-issue. Read first the server and account-key Secret in use and the Certificates that depend on the issuer.
 
   ```bash
-  # 1) Point the issuer at the correct ACME server + fresh account-key Secret.
-  #    Merge patch preserves existing solvers (e.g. a dns01 solver for wildcards).
+  kubectl get clusterissuer <issuer-name> -o jsonpath='{.spec.acme.server}{"\n"}{.spec.acme.privateKeySecretRef.name}{"\n"}'
+  kubectl get certificate -A -o jsonpath='{range .items[?(@.spec.issuerRef.name=="<issuer-name>")]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'
+  # Wrong server (only these two fields change):
   kubectl patch clusterissuer <issuer-name> --type merge -p \
     '{"spec":{"acme":{"server":"https://acme-v02.api.letsencrypt.org/directory","privateKeySecretRef":{"name":"letsencrypt-prod-account-key"}}}}'
-
-  # 2) If a solver selector excludes the failing Certificate, widen it in place
-  #    (keeps existing http01/dns01 solvers), then re-issue.
+  # Selector too narrow: widen it in place.
   kubectl edit clusterissuer <issuer-name>
   cmctl renew -n <ns> <cert-name>
   ```
 
-  **Verification:** `kubectl get clusterissuer <issuer-name>` shows `READY=True` and `spec.acme.server` matches the intended environment; a renewed Certificate's `openssl x509 ... -issuer` prints `O = Let's Encrypt, CN = R10`.
+  **Risk:** every Certificate listed is issued from the new server at its next renewal; the issuer's owner decides. **Undo:** the same patch with the old values. **Verification:** the issuer is `READY=True`; a renewed Certificate's `-issuer` prints `O = Let's Encrypt` with no `(STAGING)`.
 - **mitigation** (root): Survey every ClusterIssuer's server URL and readiness before patching.
 
   ```bash
@@ -554,36 +493,32 @@ Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openss
 
 ### Cause Z: Unidentified
 
-**Statement:** The Certificate is not Ready but the gathered evidence does not match the Indicators for Causes A through I.
+**Statement:** The Certificate is not Ready but the gathered evidence matches none of the causes this runbook describes.
 
 **Indicators:**
 - [Default]
 
 **Interventions:**
-- **mitigation** (D): Capture a full diagnostic snapshot (chain state, controller logs at `--v=6`, issuer manifests, Let's Encrypt status) and escalate to the platform/security SME.
+- **mitigation** (D): Capture a diagnostic snapshot (chain state, controller logs, issuer manifests) and escalate to the platform/security SME.
 
   ```bash
-  kubectl patch deployment cert-manager -n cert-manager --type=json -p='[
-    {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--v=6"}
-  ]'
-  kubectl rollout status -n cert-manager deploy/cert-manager
-  # Capture artefacts:
-  kubectl logs -n cert-manager -l app.kubernetes.io/name=cert-manager --tail=2000 > /tmp/cert-manager.log
-  cmctl status certificate -n <ns> <cert-name> > /tmp/cmctl-status.txt
-  kubectl get certificate,certificaterequest,order,challenge -n <ns> -o yaml > /tmp/cert-manager-chain.yaml
-  kubectl get clusterissuer,issuer -A -o yaml > /tmp/cert-manager-issuers.yaml
-  curl -s https://letsencrypt.status.io/api/v2/summary.json > /tmp/letsencrypt-status.json
+  umask 077; d=$(mktemp -d)
+  kubectl logs -n cert-manager -l app.kubernetes.io/name=cert-manager --tail=2000 > "$d/cert-manager.log"
+  cmctl status certificate -n <ns> <cert-name> > "$d/cmctl-status.txt"
+  kubectl get certificate,certificaterequest,order,challenge -n <ns> -o yaml > "$d/chain.yaml"
+  kubectl get clusterissuer,issuer -A -o yaml > "$d/issuers.yaml"
+  echo "$d"
   ```
 
-  **Risk:** Bumping log verbosity to `--v=6` is read-only but generates substantial output; on a busy cluster (>500 Certificates) it can fill node stdout buffers within minutes. **Duration:** Minutes — remove `--v=6` once the capture is complete. **Verification:** the artefact set is packaged and an incident ticket is opened with a follow-up owner assigned; escalate to platform/security on-call or open a cert-manager issue at https://github.com/cert-manager/cert-manager/issues.
+  **Risk:** Read-only; nothing in the cluster changes. The files name domains, issuers and the ACME account and hold current challenge tokens, but no private key; only you can read them. Raising the controller's log level would restart it, so this capture does not. **Duration:** one capture. **Verification:** the artefact set is packaged and an incident ticket is opened with a follow-up owner assigned; escalate to platform/security on-call or open a cert-manager issue at https://github.com/cert-manager/cert-manager/issues.
 
 ## Prevention
 
 - Use `ClusterIssuer` (not per-namespace `Issuer`) for shared Let's Encrypt configuration so the ACME server URL, account email, and solver definitions live in one auditable place; pin the server URL and `privateKeySecretRef` in git.
-- Always validate new issuer or solver configuration against `https://acme-staging-v02.api.letsencrypt.org/directory` first; only promote to production once a staging Certificate reaches `Ready=True` end-to-end. Staging has 30,000-cert weekly headroom versus 50 in production.
+- Always validate new issuer or solver configuration against `https://acme-staging-v02.api.letsencrypt.org/directory` first; only promote to production once a staging Certificate reaches `Ready=True` end-to-end. Staging's limits are far higher (for example 200 failed authorizations per identifier per hour against 5), and its accounts are separate from production's.
 - Keep Certificate resources out of per-deploy Helm releases or Kustomize overlays — wrap them in a long-lived bundle so CI does not delete-and-recreate the resource on every push (the dominant trigger for the Duplicate-Certificate rate-limit).
 - For DNS-01, set the controller flags `--dns01-recursive-nameservers-only --dns01-recursive-nameservers=8.8.8.8:53,1.1.1.1:53` so propagation checks see the same view Let's Encrypt does (skip on clusters that rely on split-horizon DNS for `_acme-challenge.*`).
-- Scope DNS-provider IAM to the specific hosted zone; for Route53 use a permissions boundary that allows `route53:GetChange`, `route53:ChangeResourceRecordSets`, and `route53:ListHostedZonesByName` only against the target zone-id.
+- Scope the DNS provider's credential to the hosted zone; for Route53 the vendor's policy allows `route53:GetChange`, and `route53:ChangeResourceRecordSets` with `route53:ListResourceRecordSets` on that zone (TXT records only), plus `route53:ListHostedZonesByName` unless `hostedZoneID` is set in the solver.
 - Run cert-manager with at least two `cert-manager-webhook` replicas (`replicaCount: 2` in the Helm values) on different nodes so a single eviction does not cause `failed calling webhook` errors during issuance.
 - Alert on `certmanager_certificate_ready_status{condition="True"} == 0` per Certificate, sustained for 15 minutes; alert on `certmanager_certificate_expiration_timestamp_seconds - time() < 1209600` (14 days) for renewal-stall detection. Both metrics are exposed on the controller pod's `:9402/metrics`.
 - Alert on `rate(certmanager_acme_client_request_count{status=~"4..|5.."}[5m]) > 0` to catch ACME-error bursts before they exhaust the failed-authorization budget.
@@ -597,5 +532,5 @@ Expected output: the Secret exists with non-empty `tls.crt` / `tls.key`; `openss
 - [cert-manager ACME Troubleshooting](https://cert-manager.io/docs/troubleshooting/acme/) — Priority 1. HTTP-01 self-check failures (`failed to perform self check GET request`), DNS-01 propagation/SOA issues, `cert-manager.io/issue-temporary-certificate` and `acme.cert-manager.io/http01-edit-in-place` annotations, exact ACME error URNs including `urn:ietf:params:acme:error:invalidEmail`.
 - [cert-manager Webhook Troubleshooting](https://cert-manager.io/docs/troubleshooting/webhook/) — Priority 1. Webhook failure modes (`failed calling webhook ... connection refused`, `i/o timeout`, `x509: certificate signed by unknown authority`, `no endpoints available for service`), GKE/EKS private-cluster firewall requirements, cainjector failure surface.
 - [cert-manager ACME Configuration](https://cert-manager.io/docs/configuration/acme/) — Priority 1. Issuer fields (`email`, `server`, `privateKeySecretRef`, `solvers`), HTTP-01 (`ingressClassName`) and DNS-01 (Route53/Cloudflare/Google/Akamai/RFC2136/Webhook) solver shapes, External Account Binding, profile selection.
-- [Let's Encrypt Rate Limits](https://letsencrypt.org/docs/rate-limits/) — Priority 1. Exact thresholds: 50 certs per Registered Domain per 7 days, 5 Duplicate Certificates per 7 days, 5 Failed Validations per identifier per hour, 300 New Orders per 3 hours, 10 new accounts per IP per 3 hours; HTTP 503 + `Retry-After` response signal; staging environment as remediation.
+- [Let's Encrypt Rate Limits](https://letsencrypt.org/docs/rate-limits/) — Priority 1. Exact thresholds: 50 certs per Registered Domain per 7 days, 5 Duplicate Certificates per 7 days, 5 Failed Validations per identifier per hour, 300 New Orders per 3 hours, 10 new accounts per IP per 3 hours; a `Retry-After` header and the words `retry after <time>` on every rate-limit error (503 only for the per-IP overall request limits); refill rates; staging environment for troubleshooting.
 - [Let's Encrypt Challenge Types](https://letsencrypt.org/docs/challenge-types/) — Priority 1. HTTP-01 mechanics (port 80, `/.well-known/acme-challenge/<TOKEN>`, 10-redirect follow), DNS-01 mechanics (`_acme-challenge.<domain>` TXT, ~1h propagation), TLS-ALPN-01 surface, wildcard restriction to DNS-01.

@@ -60,7 +60,7 @@ A pack is a directory (transported as `kb-pack-<version>.tar.gz`):
   "version": "<informational, e.g. a date or git sha>",
   "model": "BAAI/bge-m3",
   "dim": 1024,
-  "total_chunks": 1183,
+  "total_chunks": 1409,
   "vectors_sha256": "<sha256 of the vectors.npz bytes>",
   "runbooks": [
     {

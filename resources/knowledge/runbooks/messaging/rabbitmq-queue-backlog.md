@@ -7,9 +7,11 @@ symptom_class: [latency, throughput_degradation]
 severity: high
 scope: global
 version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [rabbitmq, queue, backlog, dead-letter, dlx, prefetch, consumer, quorum]
 difficulty: intermediate
 ---
@@ -20,36 +22,38 @@ difficulty: intermediate
 - `rabbitmqctl list_queues` shows queues with high `messages` count and zero or very few `consumers`
 - End-to-end message latency (publish timestamp to consumer acknowledgment) grows beyond SLA threshold
 - Dead-letter queue depth increases — indicating repeated consumer rejections or TTL expiry
-- Prometheus metric `rabbitmq_queue_messages` grows monotonically for specific queues
-- Publisher connections enter `flow` or `blocked` state if backlog triggers a memory alarm
+- Prometheus metric `rabbitmq_queue_messages` keeps growing (per queue only where per-object metrics are scraped; the default endpoint aggregates across queues)
+- Publisher connections show `blocking` or `blocked` once the backlog has set a memory or disk alarm (`flow` alone is per-connection flow control and appears with no alarm)
 - Consumer `basic.nack` or `basic.reject` rate increases in Management UI statistics tab
 - Consumer application logs show processing errors, downstream timeouts, or unhandled exceptions
 - `redeliver_details.rate` is elevated relative to `ack_details.rate` — indicating retry loops
 
 ## Applicability
 
-Applies to RabbitMQ 3.10+ (classic queues, quorum queues, and stream queues). Requires CLI access to `rabbitmqctl` and `rabbitmq-diagnostics`, plus HTTP access to the RabbitMQ Management API (default port 15672). Consumer applications must use manual acknowledgment mode (`basic.ack` / `basic.nack` / `basic.reject`). Does not cover MQTT or STOMP protocol consumers.
+Applies to RabbitMQ 3.10+, classic and quorum queues. Streams are not covered: reading a stream removes nothing from it, and streams do not dead-letter. Requires CLI access to `rabbitmqctl` and `rabbitmq-diagnostics`, plus HTTP access to the RabbitMQ Management API (default port 15672). `rabbitmqctl list_queues`, `list_consumers`, `list_policies` and `set_policy` act on one virtual host, `/` unless `-p <vhost>` is given: repeat them for each virtual host in use. Consumer applications must use manual acknowledgment mode (`basic.ack` / `basic.nack` / `basic.reject`). Does not cover MQTT or STOMP protocol consumers.
 
 ## Diagnostic Steps
 
 ### Step 1: Identify queues with growing backlogs
 
 ```bash
-rabbitmqctl list_queues name messages messages_ready messages_unacknowledged consumers memory \
-  --sort-by messages
+# name comes last so that a queue name with a blank cannot shift the numeric columns
+rabbitmqctl list_queues --no-table-headers messages messages_ready messages_unacknowledged consumers memory name \
+  | sort -k1,1nr | head -20
 ```
 
-Expected output: Queues sorted by total message count. Queues with high `messages_ready` and low `consumers` are accumulating. Queues with `consumers=0` are fully stalled.
+Expected output: The 20 deepest queues, as `messages messages_ready messages_unacknowledged consumers memory name`. Queues with high `messages_ready` and low `consumers` are accumulating. Queues with `consumers=0` are fully stalled.
 
 ### Step 2: Check publish rate vs acknowledge rate per queue
 
 ```bash
-curl -s -u guest:guest \
-  "http://localhost:15672/api/queues?sort=messages&sort_reverse=true&page_size=20" | \
+# <netrc-file>: a file only you can read, one line "machine localhost login <user> password <password>"
+curl -s --netrc-file <netrc-file> \
+  "http://localhost:15672/api/queues?sort=messages&sort_reverse=true" | \
   python3 -c "
 import sys, json
 queues = json.load(sys.stdin)
-for q in queues:
+for q in queues[:20]:
     pub = q.get('message_stats', {}).get('publish_details', {}).get('rate', 0)
     ack = q.get('message_stats', {}).get('ack_details', {}).get('rate', 0)
     redeliver = q.get('message_stats', {}).get('redeliver_details', {}).get('rate', 0)
@@ -62,10 +66,12 @@ Expected output: Queues where publish rate exceeds ack rate are actively accumul
 ### Step 3: Check consumer prefetch count per channel
 
 ```bash
-rabbitmqctl list_channels name messages_unacknowledged prefetch_count consumer_count
+rabbitmqctl list_channels pid name messages_unacknowledged prefetch_count consumer_count
+# Which queue each channel consumes from: channel_pid is the pid in the first column above
+rabbitmqctl list_consumers queue_name channel_pid consumer_tag prefetch_count
 ```
 
-Expected output: Each row shows one channel. If `messages_unacknowledged` equals `prefetch_count` for many channels, consumers are prefetch-saturated and processing is stalled. A `prefetch_count` of 1 is the throughput bottleneck indicator.
+Expected output: Each row of the first command shows one channel; the second names the queue behind each channel. If `messages_unacknowledged` equals `prefetch_count` for many channels, consumers are prefetch-saturated and processing is stalled. A `prefetch_count` of 1 is the throughput bottleneck indicator.
 
 ### Step 4: Inspect dead-letter queue configuration and depth
 
@@ -77,7 +83,7 @@ rabbitmqctl list_queues name arguments | grep -i "dead-letter\|x-dead-letter"
 rabbitmqctl list_queues name messages consumers | grep -iE "dlq|dead|\.error|\.retry"
 
 # Check cluster-level redeliver and return rates
-curl -s -u guest:guest http://localhost:15672/api/overview | \
+curl -s --netrc-file <netrc-file> http://localhost:15672/api/overview | \
   python3 -c "
 import sys, json
 data = json.load(sys.stdin)
@@ -106,17 +112,14 @@ Expected output: Specific error classes (database connection failures, downstrea
 ### Step 6: Check queue configuration for TTL, length limits, and overflow policy
 
 ```bash
-# Show queue arguments including TTL, max-length, overflow, and DLX settings
-rabbitmqctl list_queues name type durable arguments
+# Queue arguments, and the one policy that applies to each queue with the keys in effect
+rabbitmqctl list_queues name type arguments policy effective_policy_definition
 
-# Check applied policies
+# All policies, with pattern and priority
 rabbitmqctl list_policies
-
-# Cross-check overflow behavior (drop-head causes silent message loss)
-rabbitmqctl list_queues name arguments | grep -E "x-message-ttl|x-max-length|x-overflow"
 ```
 
-Expected output: Queues with `x-overflow: drop-head` discard old messages silently when full. Queues with `x-message-ttl` shorter than consumer processing time will expire messages before they are consumed. Absence of `x-dead-letter-exchange` means rejected or expired messages are discarded permanently.
+Expected output: TTL, length limit, overflow and dead-lettering come either from the queue's `x-` arguments (fixed when the queue was declared) or from the keys of the one policy that applies (`message-ttl`, `max-length`, `overflow`, `dead-letter-exchange`). A queue with a length limit and no overflow setting uses `drop-head`: the oldest messages are dropped, or dead-lettered when a dead-letter exchange is set. A message TTL shorter than the time messages wait in the queue expires them before they are consumed. With no dead-letter exchange, rejected and expired messages are discarded for good.
 
 ## Causes
 
@@ -135,24 +138,21 @@ Expected output: Queues with `x-overflow: drop-head` discard old messages silent
 - s1: [Step 1] `consumers` count is low (1–2) while `messages_ready` is in the thousands or growing
 
 **Interventions:**
-- **remediation** (root): set a permanent replica count via deployment manifest or autoscaling policy so consumer capacity tracks load.
+- **remediation** (root): make the higher consumer count permanent in the deployment's own manifest or autoscaling policy, through the normal change process, so capacity tracks load.
+
+  **Verification:** `messages_ready` on the affected queue falls over 5–10 minutes; ack rate in Step 2 exceeds publish rate.
+- **mitigation** (s1): scale the consumer deployment up to drain the existing backlog.
 
   ```bash
-  kubectl apply -f consumer-hpa.yaml
-  ```
-
-  **Verification:** `messages_ready` on the affected queue decreases monotonically over 5–10 minutes; ack rate in Step 2 exceeds publish rate.
-- **mitigation** (s1): scale the consumer deployment up immediately to drain the existing backlog.
-
-  ```bash
-  # Scale consumer deployment (Kubernetes example)
-  kubectl scale deployment my-consumer --replicas=10
+  # Note the current replica count first: it is the undo
+  kubectl get deployment <consumer> -o jsonpath='{.spec.replicas}'
+  kubectl scale deployment <consumer> --replicas=<n>
 
   # Verify new consumers registered
-  rabbitmqctl list_consumers queue_name consumer_tag | grep "my-queue"
+  rabbitmqctl list_consumers queue_name consumer_tag | grep -F "<queue>"
   ```
 
-  **Risk:** Adding consumers increases broker connection and channel count cluster-wide; ensure broker `max_connections` headroom and monitor `rabbitmq_connections_total`. **Duration:** Consumer registration is immediate; keep scaled until backlog drains, then revert via `kubectl scale deployment my-consumer --replicas=<previous>`. **Verification:** ack rate in Step 2 rises above publish rate; `messages_ready` trends down.
+  **Risk:** each consumer adds a connection and channels on the broker (`rabbitmq_connections`) and load on whatever the consumers call: check both have room. **Duration:** keep scaled until the backlog drains, then undo with `kubectl scale deployment <consumer> --replicas=<noted count>`. **Verification:** ack rate in Step 2 rises above publish rate; `messages_ready` trends down.
 
 ### Cause B: Consumer prefetch count set too low
 
@@ -169,12 +169,12 @@ Expected output: Queues with `x-overflow: drop-head` discard old messages silent
 - s1: [Step 3] `messages_unacknowledged` is 1 per channel (matching the low prefetch)
 
 **Interventions:**
-- **remediation** (root): set prefetch in consumer application code and redeploy (50–100 for throughput-oriented consumers; use 1 only when strict per-message ordering is required).
+- **remediation** (root): set prefetch in consumer application code and redeploy (the vendor's guide gives 100 through 300 as the range that usually offers optimal throughput; 1 is the most conservative value and the slowest).
 
   ```bash
   # Set prefetch in consumer application code, redeploy
-  # Python pika: channel.basic_qos(prefetch_count=50)
-  # Java:        channel.basicQos(50)
+  # Python pika: channel.basic_qos(prefetch_count=100)
+  # Java:        channel.basicQos(100)
   ```
 
   **Verification:** `messages_unacknowledged` per channel rises to ~prefetch_count; ack rate in Step 2 increases proportionally; Step 3 shows the new prefetch value.
@@ -182,18 +182,18 @@ Expected output: Queues with `x-overflow: drop-head` discard old messages silent
 
   ```bash
   # Update consumer application configuration (code-level change)
-  # Set prefetch_count to 50, then restart consumer to apply
+  # Set prefetch_count to 100, then restart consumer to apply
   ```
 
-  **Risk:** Higher prefetch means more in-flight messages in consumer memory; on consumer crash they are redelivered (not lost if the queue is durable), increasing redelivery-storm risk. **Duration:** Effective immediately after consumer restart; keep as the new baseline. **Verification:** Step 3 shows the higher prefetch and `messages_unacknowledged` rising toward it.
+  **Risk:** Higher prefetch means more in-flight messages in consumer memory; when a consumer's channel or connection closes, its unacknowledged deliveries are requeued and delivered again, so a crash redelivers up to that many messages. **Duration:** Effective immediately after consumer restart; keep as the new baseline. **Verification:** Step 3 shows the higher prefetch and `messages_unacknowledged` rising toward it.
 
 ### Cause C: Consumer requeue loop — nack with requeue=true without retry limit
 
-**Statement:** Consumers issue `basic.nack` with `requeue=true` on every failure, sending messages back to the queue head indefinitely and creating a tight retry loop that starves other messages.
+**Statement:** Consumers requeue every failed delivery (`basic.nack` or `basic.reject` with `requeue=true`) with no limit, so a message that cannot be processed is redelivered again and again in a loop that starves other messages.
 
 **Chain:**
-- root: consumer code issues `basic.nack(requeue=true)` on every failure with no retry/attempt limit
-- s1: a persistently failing message (DB unavailability, deserialization error) is requeued to the head and re-delivered immediately
+- root: consumer code requeues on every failure with no retry or attempt limit
+- s1: a persistently failing message (dependency down, payload that cannot be parsed) goes back to its original position when possible and is ready for redelivery at once
 - s2: the poison message cycles at broker delivery rate, burning consumer CPU and blocking downstream messages; `redeliver_details.rate` approaches `deliver_details.rate`
 - D: backlog grows for later messages and latency exceeds SLA (Symptom Recognition)
 
@@ -203,23 +203,17 @@ Expected output: Queues with `x-overflow: drop-head` discard old messages silent
 - s2: [Step 4] DLQ depth is zero despite consumer errors (no DLX configured, or nack requeues instead of routing to DLX)
 
 **Interventions:**
-- **remediation** (root): implement retry-with-backoff using the `x-death` header count; after N attempts route the poison pill to a permanent DLQ via `basic.nack(requeue=false)`.
+- **remediation** (root): bound the retries in the consumer. A requeue leaves no count on the message: the broker adds `x-death` only when a message is dead-lettered. So the consumer counts redeliveries itself, or the retry goes through a dead-letter exchange and the consumer reads `count` in `x-death`; after N attempts it rejects with `requeue=false`. On quorum queues the broker can enforce it: a `delivery-limit` (default 20 from 4.0, none before) dead-letters or drops a message returned too often; which returns count depends on the version (Quorum Queues guide, "Poison Message Handling").
+
+  **Verification:** Step 2 shows the `redeliver` rate near zero; the DLQ in Step 4 starts to receive the poison messages.
+- **loop_break** (s1): see where a rejected message will go, then deploy the consumer change that rejects the failing message with `requeue=false`.
 
   ```bash
-  # Permanent fix: implement retry-with-backoff in consumer
-  # Use x-death header count to detect poison pills after N retries
-  # Route to permanent DLQ after max retries via basic.nack(requeue=false)
+  # A dead-letter exchange comes from an x-argument or from the policy in effect
+  rabbitmqctl list_queues name arguments effective_policy_definition | grep -F "<queue>"
   ```
 
-  **Verification:** Step 2 shows `redeliver` rate drops to near zero; DLQ in Step 4 begins receiving messages (poison pill routed, not looping).
-- **loop_break** (s1): deploy consumer code that stops requeuing the poison message by dead-lettering after N attempts; confirm a DLX exists first so it is not discarded.
-
-  ```bash
-  # Verify DLX is configured before deploying the fix:
-  rabbitmqctl list_queues name arguments | grep "x-dead-letter-exchange"
-  # Deploy updated consumer: catch exceptions, increment x-death,
-  # and basic.nack(requeue=false) after N attempts.
-  ```
+  With neither an `x-dead-letter-exchange` argument nor a `dead-letter-exchange` policy key, a message rejected with `requeue=false` is discarded for good: the owner of the queue's data decides whether that is acceptable before the deploy.
 
   **Verification:** Step 2 redeliver rate falls toward zero; the repeated error in Step 5 stops recurring.
 
@@ -248,20 +242,20 @@ Expected output: Queues with `x-overflow: drop-head` discard old messages silent
   ```
 
   **Verification:** DLQ depth in Step 4 decreases; an alert fires when DLQ depth exceeds 0 going forward.
-- **mitigation** (s2): drain the accumulated DLQ now — inspect messages, then redrive back to the original queue with the Shovel plugin if safe.
+- **mitigation** (s2): look at what is in the DLQ; move the messages back to the source queue only when the failure that dead-lettered them is fixed and the owner of the data agrees.
 
   ```bash
-  # Start a dedicated DLQ inspector consumer that logs and acks each message
-  # Or use the Management UI to peek at DLQ content (Get Messages)
-
-  # Redrive DLQ messages back to original queue using Shovel plugin (if safe):
-  rabbitmqctl set_parameter shovel my-dlq-redrive \
-    '{"src-protocol":"amqp091","src-uri":"amqp://","src-queue":"my-queue.dlq",
-      "dest-protocol":"amqp091","dest-uri":"amqp://","dest-queue":"my-queue",
+  # What would move (the whole DLQ), and that the target queue exists under this name
+  rabbitmqctl list_queues name messages consumers | grep -F "<queue>"
+  # Needs the rabbitmq_shovel plugin enabled
+  rabbitmqctl set_parameter shovel dlq-redrive \
+    '{"src-protocol":"amqp091","src-uri":"amqp://","src-queue":"<queue>.dlq",
+      "dest-protocol":"amqp091","dest-uri":"amqp://","dest-queue":"<queue>",
       "src-delete-after":"queue-length"}'
+  rabbitmqctl shovel_status
   ```
 
-  **Risk:** Redriving messages whose root cause is unfixed re-creates the original failure; only redrive once the consumer-side error is resolved. **Duration:** Shovel redrive completes when DLQ depth reaches zero; remove it afterward with `rabbitmqctl clear_parameter shovel my-dlq-redrive`. **Verification:** DLQ depth in Step 4 reaches zero and the shovel parameter is cleared.
+  **Risk:** the shovel moves as many messages as the DLQ held when it started, whatever put them there; consumers process them again, and with the cause unfixed they are dead-lettered again. A `dest-queue` that does not exist is declared by the shovel as a classic durable queue: check the name. A move cannot be reversed. Stop early with `rabbitmqctl clear_parameter shovel dlq-redrive`. **Duration:** until the counted messages are moved; the shovel then deletes itself. **Verification:** Step 4 shows the DLQ at zero and `shovel_status` no longer lists `dlq-redrive`.
 
 ### Cause E: Downstream dependency failure causing consumer processing stalls
 
@@ -275,7 +269,7 @@ Expected output: Queues with `x-overflow: drop-head` discard old messages silent
 
 **Indicators:**
 - root: [Step 5] consumer logs contain downstream errors: `connection refused`, `timeout`, `ECONNREFUSED`, or `upstream connect error`
-- s2: [Step 3] `messages_unacknowledged` equals `prefetch_count` across all channels for the affected queue
+- s2: [Step 3] `messages_unacknowledged` equals `prefetch_count` across all channels for the affected queue, and [Step 2] the ack rate is at or near zero (consumers that are only too few still acknowledge steadily)
 
 **Interventions:**
 - **remediation** (root): add a circuit breaker plus explicit connection timeout (e.g. 5s) to all downstream calls in consumer code; on open circuit, fast-fail with `nack(requeue=false)` to the DLX.
@@ -287,17 +281,18 @@ Expected output: Queues with `x-overflow: drop-head` discard old messages silent
   ```
 
   **Verification:** After downstream recovery, `messages_unacknowledged` drops from prefetch_count to normal; ack rate in Step 2 recovers to match publish rate.
-- **mitigation** (s2): once the downstream is restored, force-close stalled consumer connections to free up the saturated prefetch slots.
+- **mitigation** (s2): once the downstream is healthy again, let the consumers recover on their own; close a consumer's connection only if it stays stuck.
 
   ```bash
-  # Confirm the downstream is healthy first:
-  curl -s --max-time 5 http://downstream-service/health
-
-  # Force-close stalled consumer connections to free up queue slots:
-  rabbitmqctl close_connection <conn_name> "upstream recovered"
+  # Channels at their prefetch limit, with the pid of the connection each is on
+  rabbitmqctl list_channels connection name messages_unacknowledged prefetch_count consumer_count
+  # Whose connection that pid is
+  rabbitmqctl list_connections pid name user peer_host
+  # Closes exactly one connection: the pid listed above, in quotes
+  rabbitmqctl close_connection "<connection-pid>" "downstream recovered, reconnect"
   ```
 
-  **Risk:** Restarting or force-closing consumers before the downstream is fixed just re-stalls them; fix the dependency first. **Duration:** Recovery is automatic once the downstream is restored; this only accelerates slot release. **Verification:** Step 3 `messages_unacknowledged` falls below `prefetch_count`; Step 2 ack rate recovers.
+  **Risk:** closing a connection closes every channel on it, including any the application publishes on; its unacknowledged deliveries are requeued and delivered again, so consumers must tolerate duplicates. A client that does not reconnect by itself stays down until restarted: the owner of the consumer application decides. Closing before the downstream is fixed only stalls the consumers again. **Duration:** one-off, per stuck connection. **Verification:** Step 3 `messages_unacknowledged` falls below `prefetch_count`; Step 2 ack rate recovers.
 
 ### Cause F: Message TTL too short — messages expire before consumers process them
 
@@ -314,61 +309,49 @@ Expected output: Queues with `x-overflow: drop-head` discard old messages silent
 - s2: [Step 4] DLQ depth grows rapidly even when consumers are active and `messages_ready` is low
 
 **Interventions:**
-- **remediation** (root): set TTL from the business SLA, not implementation convenience; if messages must never expire, remove the TTL policy and add `x-max-length` with `reject-publish` as a safety valve.
+- **remediation** (root): set the TTL from the business deadline of the message, with room for slow consumers. For an `x-message-ttl` argument that is an application change: the queue is declared without it, or with the right value, under a new name, or again after its owner has drained and deleted the old one. This runbook gives no command that deletes a queue.
+
+  **Verification:** Step 6 shows the intended TTL or none; Step 4 shows no new expiry-driven dead-lettering.
+- **mitigation** (root): where the TTL comes from a policy, raise `message-ttl` in that policy. Where it is the queue's own `x-message-ttl` argument, no policy can raise it: the argument takes precedence over a policy and is fixed when the queue is declared.
 
   ```bash
-  # Set TTL based on business SLA; if messages must not expire, remove it:
-  rabbitmqctl clear_policy ttl-fix
-  ```
-
-  **Verification:** DLQ growth rate in Step 4 drops to near zero; Step 6 shows the updated TTL; consumers process without expiry-related dead-lettering.
-- **mitigation** (root): widen the TTL immediately via policy (no queue deletion required) so in-flight traffic stops expiring.
-
-  ```bash
-  # Update TTL via policy (preferred — does not require queue deletion)
-  rabbitmqctl set_policy ttl-fix "^my-queue$" \
-    '{"message-ttl": 3600000}' --apply-to queues
-
-  # Verify policy applied
+  # Where the TTL comes from: arguments, or the policy in effect (note the old value)
+  rabbitmqctl list_queues name arguments policy effective_policy_definition | grep -F "<queue>"
   rabbitmqctl list_policies
+  # Policy case: declare THAT policy again (same name, pattern, priority,
+  # apply-to) with its other keys and the new TTL in milliseconds
+  rabbitmqctl set_policy <policy-name> "<its-pattern>" \
+    '{<its-other-keys>,"message-ttl":<ms>}' \
+    --apply-to queues --priority <its-priority>
   ```
 
-  **Risk:** Longer TTL keeps messages in-queue longer, raising memory pressure during bursts; existing messages keep their original TTL. **Duration:** Applies to new messages immediately; roll back with `rabbitmqctl set_policy ttl-fix "^my-queue$" '{"message-ttl": <old_value>}' --apply-to queues`. **Verification:** Step 6 shows the wider TTL and Step 4 DLQ growth slows.
+  **Risk:** a policy under a new name would not add to the one in force: the higher priority applies alone and the other's keys (dead-lettering, limits) stop applying. A longer TTL keeps more messages queued: watch memory and disk. Undo: `set_policy` again with the old value. **Duration:** from the moment the policy is set. **Verification:** Step 6 shows the new `message-ttl` in `effective_policy_definition`; Step 4 DLQ growth slows.
 
 ### Cause G: Queue overflow set to drop-head — silent message loss masking the real backlog
 
-**Statement:** The queue `x-overflow` policy is set to `drop-head`, causing the oldest messages to be silently discarded when the queue reaches `x-max-length`, masking the true accumulation rate.
+**Statement:** A queue with a length limit overflows by `drop-head`, the default, so the oldest messages are dropped or dead-lettered whenever it is full, and the queue depth hides how far consumers are behind.
 
 **Chain:**
-- root: the queue `x-overflow` policy is set to `drop-head` with an `x-max-length` limit
-- s1: at the length limit, the broker silently drops the oldest message from the head for each new arrival
-- s2: `messages_ready` appears bounded and publishers/consumers see no errors, so the real accumulation is masked as silent data loss
-- D: downstream data inconsistencies surface instead of visible backlog (Symptom Recognition)
+- root: the queue has `max-length` or `max-length-bytes` (argument or policy) and overflow is `drop-head`, set or by default
+- s1: at the limit, each new message pushes the oldest one out: dropped, or dead-lettered with reason `maxlen` when a dead-letter exchange is set
+- s2: `messages_ready` stays at the limit and neither publishers nor consumers see an error
+- D: missing data downstream or a growing DLQ, with no visible growth of the backlog (Symptom Recognition)
 
 **Indicators:**
-- root: [Step 6] `x-overflow: drop-head` is present in queue arguments or applied policy
-- s1: [Step 6] `x-max-length` is set and `messages_ready` is exactly at that limit
+- root: [Step 6] a length limit is set and overflow is `drop-head` or not set at all
+- s1: [Step 1] `messages_ready` sits at the limit while [Step 2] the publish rate stays above the ack rate
 
 **Interventions:**
-- **remediation** (root): switch overflow to `reject-publish-dlx` so over-limit messages are preserved to a DLX and publishers receive correct backpressure.
+- **mitigation** (root): show the owner of the queue's data what is being lost and let them choose. This runbook gives no command that changes the overflow behaviour, because each choice loses different messages.
 
   ```bash
-  # Permanent: use reject-publish-dlx if messages must not be lost
-  rabbitmqctl set_policy overflow-fix "^my-queue$" \
-    '{"overflow": "reject-publish-dlx", "dead-letter-exchange": "my-exchange.dlx"}' \
-    --apply-to queues
+  rabbitmqctl list_queues name type messages_ready arguments policy effective_policy_definition | grep -F "<queue>"
   ```
 
-  **Verification:** Step 6 shows the new overflow mode; publishers handle `basic.return` / publisher-confirm failures when the queue is full, confirming backpressure is visible.
-- **mitigation** (root): immediately stop the silent loss by switching overflow to `reject-publish`, surfacing the real backlog pressure to publishers.
+  `drop-head` loses the oldest messages. `reject-publish` discards the newest instead, and only a publisher that uses confirms is told (`basic.nack`). `reject-publish-dlx` also dead-letters them and is not supported by quorum queues. An `x-overflow` argument on a classic queue takes precedence over a policy and is fixed at declaration. Changing `overflow` by policy means declaring the policy that already applies again with all its keys: a policy under a new name replaces it. **Risk:** none from the listing. **Duration:** until the owner decides. **Verification:** the owner has the queue's limit, its overflow setting and the two rates.
+- **remediation** (root): remove the cause of the overflow: add consumer capacity so the queue stays below its limit, and have publishers use confirms before any `reject-publish` setting is adopted.
 
-  ```bash
-  # Change overflow to reject-publish to apply backpressure instead of losing data
-  rabbitmqctl set_policy overflow-fix "^my-queue$" \
-    '{"overflow": "reject-publish"}' --apply-to queues
-  ```
-
-  **Risk:** Publishers will now receive `basic.return` for rejected messages or hit channel errors when the queue is full — intended, but unprepared publishers may error. **Duration:** Effective immediately for new messages; roll back with `rabbitmqctl clear_policy overflow-fix`. **Verification:** Step 6 shows `x-overflow: reject-publish`; publishers log message-return events when the queue is full.
+  **Verification:** Step 1 shows `messages_ready` below the limit; Step 2 shows the ack rate at or above the publish rate.
 
 ### Cause Z: Unidentified
 
@@ -397,12 +380,12 @@ Expected output: Queues with `x-overflow: drop-head` discard old messages silent
 
 - Configure a dead-letter exchange (`x-dead-letter-exchange`) on every production queue to capture rejected and expired messages instead of discarding them silently.
 - Deploy a DLQ consumer for every dead-letter queue that logs, alerts, and optionally retries messages with exponential backoff; never leave a DLQ unmonitored.
-- Set `basic.qos` prefetch count to 50–100 for throughput-oriented consumers; a prefetch of 1 limits single-consumer throughput to one round-trip per message.
-- Implement retry limits in consumer logic using the `x-death` header count; never use `basic.nack(requeue=true)` without a maximum retry counter.
-- Set queue overflow to `reject-publish` or `reject-publish-dlx` — not `drop-head` — to surface backpressure to publishers rather than discarding messages silently.
+- Set `basic.qos` prefetch for throughput-oriented consumers in the range the vendor's guide gives as usually optimal, 100 through 300; a prefetch of 1 limits single-consumer throughput to one round-trip per message.
+- Bound retries: count redeliveries in the consumer, or retry through a dead-letter exchange and read `count` in `x-death` (the broker adds it only on dead-lettering); on quorum queues set a `delivery-limit`. Never requeue without a limit.
+- Choose queue overflow knowingly: `drop-head` (the default) loses the oldest messages; `reject-publish` loses the newest unless publishers use confirms and send again; `reject-publish-dlx` is not supported by quorum queues.
 - Monitor `rabbitmq_queue_messages_ready` per queue and alert when depth exceeds a threshold (e.g., 5 minutes of production throughput equivalent).
 - Monitor dead-letter queue depth and alert on any non-zero value within 1 minute.
-- Use quorum queues for durability-critical queues; they provide built-in replication and better memory management than classic mirrored queues.
+- Use quorum queues for durability-critical queues: they replicate through a Raft log and write all data to disk.
 - Set message TTL based on actual business SLAs; validate that consumer processing time is comfortably below the TTL value under degraded conditions.
 - Implement publisher confirms to detect when the broker cannot accept messages; treat rejected publishes as a signal to pause and alert.
 - Plan consumer capacity for 2–3× normal throughput to absorb burst traffic and allow catch-up after maintenance windows.
@@ -413,6 +396,10 @@ Expected output: Queues with `x-overflow: drop-head` discard old messages silent
 - [RabbitMQ Documentation — Dead Lettering](https://www.rabbitmq.com/docs/dlx) — DLX configuration, x-death headers, triggers for dead-lettering, priority 1
 - [RabbitMQ Documentation — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch) — basic.qos semantics, channel vs connection prefetch, throughput impact, priority 1
 - [RabbitMQ Documentation — Queue Length Limits](https://www.rabbitmq.com/docs/maxlength) — x-max-length, x-max-length-bytes, overflow modes (drop-head, reject-publish, reject-publish-dlx), priority 1
-- [RabbitMQ Documentation — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — quorum queue durability, replication, and memory behavior vs classic queues, priority 1
+- [RabbitMQ Documentation — Policies](https://www.rabbitmq.com/docs/policies) — at most one policy applies to a queue; arguments take precedence over a policy, priority 1
+- [RabbitMQ Documentation — Time-To-Live](https://www.rabbitmq.com/docs/ttl) — message TTL by policy and by argument, priority 1
+- [RabbitMQ Documentation — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — requeueing, automatic requeue on channel close, publisher confirms, priority 1
+- [RabbitMQ Documentation — Dynamic Shovels](https://www.rabbitmq.com/docs/shovel-dynamic) — shovel parameters, `src-delete-after`, priority 1
+- [RabbitMQ Documentation — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — replication, `delivery-limit` and poison message handling, priority 1
 - [RabbitMQ Documentation — Monitoring](https://www.rabbitmq.com/docs/monitoring) — Management API endpoints, key metrics (messages_ready, messages_unacknowledged, redeliver_details), priority 1
 - [RabbitMQ Documentation — Troubleshooting](https://www.rabbitmq.com/docs/troubleshooting) — CLI diagnostics, alarms, cluster status, priority 1
