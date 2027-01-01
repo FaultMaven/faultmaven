@@ -1,7 +1,7 @@
 """Built cases for the evidence fill (#3683), and what ``main`` gave for them.
 
 ``evidence_fill_oracle_3683.json`` holds ``captured()`` as ``main`` gave it at
-fb4fc65f2: run there, with this file copied into a ``git archive`` extract of
+ef8d1c589: run there, with this file copied into a ``git archive`` extract of
 that commit, by ``python -m
 tests.unit.core.investigation.prompts.evidence_fill_cases_3683 OUT.json``.
 Nothing in it is typed by hand.

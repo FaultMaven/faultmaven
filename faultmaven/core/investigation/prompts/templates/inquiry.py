@@ -365,7 +365,7 @@ TURN WHERE USER CONFIRMS (user_confirmed_investigation=True):
   "What data can you share? Error logs, metrics, deployment diffs?"
 - If a runbook in <knowledge_context> covers the symptom, surface it now
   (held back during INQUIRY per design) — see the DIAGNOSIS template's
-  KNOWLEDGE & RUNBOOK AUTHORITY section for Cause-attribution behaviour.
+  USING RUNBOOKS section for Cause-attribution behaviour.
 - Begin the first investigative step directly — usually verifying the
   reported symptom. The investigation unfolds opportunistically from the
   evidence; don't pause to lay out a plan.

@@ -272,8 +272,8 @@ def _build_da_system_instruction(
             )
         if has_kb:
             priority_parts.append(
-                "2. Check knowledge base (kb_qa) for documented solutions "
-                "when evidence alone doesn't explain the issue."
+                "2. Search the knowledge base (kb_qa) when a runbook could change "
+                "your next step, and again when the leading cause changes."
             )
         if has_web:
             priority_parts.append(
