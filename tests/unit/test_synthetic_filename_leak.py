@@ -512,7 +512,7 @@ class TestCitationInstructions:
             SCHEMA_INSTRUCTIONS,
         )
 
-        assert "cite its label or data_type" in INVESTIGATION_BASE
+        assert "cite its label and turn" in INVESTIGATION_BASE
         assert "Reference evidence by its label attribute" in SCHEMA_INSTRUCTIONS
         assert "Never invent a filename" in SCHEMA_INSTRUCTIONS
 
