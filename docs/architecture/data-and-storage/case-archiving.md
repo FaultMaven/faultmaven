@@ -115,15 +115,15 @@ How a case ends:
 | failed, a storage error | Storage failed at an object of it, and still answers | goes on, exit 1 |
 
 Redis, a database or a file storage that is found not to answer ends the run at once with exit 1.
-After an error at a case, the job asks the database something that needs no case's row. After a
-storage error, except one beside damage (*The check of the archives*), it then asks storage for an
-object that was never written, under a key that is no case's. A store that answers is taken not to
-have failed: the error is that case's, however many cases have one. So storage that answers and
-refuses writes, full or read-only, is not named. Every due case is tried and named as failed until
-the run's time ends, which can leave none for the checks, and the run exits 1. When both stores have
-failed, the database is named, because it is asked first. The case at which a run ended is named with
-"the run ended at this case". An operator can archive a case whose upload is lost, by its id
-(`--case`, `--accept-missing-uploads`); its archive names the upload as missing.
+After an error at a case, except a storage error beside damage (*The check of the archives*), the
+job asks the database something that needs no case's row. After a storage error it then asks storage
+for an object that was never written, under a key that is no case's. A store that answers is taken
+not to have failed: the error is that case's, however many cases have one. So storage that answers
+and refuses writes, full or read-only, is not named. Every due case is tried and named as failed
+until the run's time ends, which can leave none for the checks, and the run exits 1. When both
+stores have failed, the database is named, because it is asked first. The case at which a run ended
+is named with "the run ended at this case". An operator can archive a case whose upload is lost, by
+its id (`--case`, `--accept-missing-uploads`); its archive names the upload as missing.
 
 A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case
 that was not archived does not count towards the 300. Nothing bounds the time of one case but the
