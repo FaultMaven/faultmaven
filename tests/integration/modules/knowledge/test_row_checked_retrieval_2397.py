@@ -45,6 +45,9 @@ from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.container.providers.services import _create_investigation_tools
 from faultmaven.core.investigation import terminal_transitions as tt
 from faultmaven.core.investigation.milestone_engine.dependencies import EngineDeps
+from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
+    investigation_scope,
+)
 from faultmaven.exceptions import DatabaseTimeout
 from faultmaven.infrastructure.knowledge.admission import MAX_DEEPENING
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
@@ -78,6 +81,7 @@ from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repo
 )
 from faultmaven.modules.knowledge.taxonomy import KnowledgeScope
 from faultmaven.utils.runbook_id import item_id_from_runbook_id
+from tests.case_builders import make_case
 from tests.chroma_clients import closed_at_teardown
 from tests.deletion_records import RecordsInMemory
 from tests.integration.security.test_case_kb_scope_and_source_gate import (
@@ -116,6 +120,7 @@ UNPUBLISHED = item_id_from_runbook_id("stray-unpublished")
 STRAYS = {NO_ROW: "no-row", INCOMPLETE: "incomplete", UNPUBLISHED: "unpublished"}
 AUTHORED_LATE = "kb_" + "c" * 16
 PACK_LATE = item_id_from_runbook_id("pack-late-write")
+OWN_RUNBOOK = "kb_" + "d" * 16
 
 
 def _text(marker: str) -> str:
@@ -510,6 +515,52 @@ async def _used_earlier(kb, *documents: str) -> List[str]:
 async def test_a_stray_used_by_an_earlier_reply_is_not_listed(kb):
     listed = await _used_earlier(kb, *STRAYS, REALS[0])
     assert set(listed) == {REALS[0]}
+
+
+async def test_a_case_without_the_built_ins_searches_only_the_others(kb):
+    """``own``: the ids come from the rows and the store applies them, in the
+    vector and the keyword arm and in the read by id."""
+    await _index_with_no_ingest(kb.service, OWN_RUNBOOK, "own")
+    async with kb.factory() as session:
+        await DatabaseKnowledgeItemRepository(session).create(
+            KnowledgeItem(
+                item_id=OWN_RUNBOOK,
+                enterprise_id=STANDALONE_ENTERPRISE_ID,
+                title="Runbook own",
+                content=_text("own"),
+                item_type=KnowledgeItemType.RUNBOOK,
+                scope=KnowledgeScope.GLOBAL,
+                ingest_complete=True,
+                vector_generation="1f" * 16,
+            )
+        )
+    assert await kb.service.builtin_document_ids() == sorted([*REALS, UNPUBLISHED])
+
+    async def found(**switches) -> set[str]:
+        case = make_case(
+            user_id=OWNER, enterprise_id=STANDALONE_ENTERPRISE_ID, **switches
+        )
+        scope = await investigation_scope(
+            case,
+            team_service=None,
+            share_repository=None,
+            knowledge_service=kb.service,
+        )
+        admit = kb.service.admitted_generations
+        hits = await kb.store.hybrid_search(
+            KB_COLLECTION, f"{QUERY} MARKER::own::", k=25, where=scope, admit=admit
+        )
+        read = await kb.store.read_documents(
+            [OWN_RUNBOOK, *REALS], where=scope, admit=admit
+        )
+        by_search, by_id = (
+            {h["metadata"]["parent_document_id"] for h in rows} for rows in (hits, read)
+        )
+        assert by_search == by_id
+        return by_id
+
+    assert await found() == {OWN_RUNBOOK, *REALS}
+    assert await found(use_builtin_runbooks=False) == {OWN_RUNBOOK}
 
 
 async def _no_door_serves(kb, item_id: str) -> None:

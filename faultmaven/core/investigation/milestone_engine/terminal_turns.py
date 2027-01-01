@@ -487,8 +487,9 @@ class TerminalTurnHandler:
 
         # The tools this turn gives the model (#1939): the registered ones in
         # TERMINAL_QA_TOOLS (#1964), the same set the tool loop below sends.
+        allowed = self.generator.allowed_tools(case, TERMINAL_QA_TOOLS)
         given = (
-            self.generator.given_tools(allowed=TERMINAL_QA_TOOLS)
+            self.generator.given_tools(allowed=allowed)
             if self.deps.investigation_tools
             else NO_TOOLS
         )
@@ -539,7 +540,7 @@ class TerminalTurnHandler:
         # are sent, so the turn takes the non-tool path and no DA system
         # message is built.
         tools_kwargs: dict[str, Any] = {}
-        terminal_tools = self.generator.build_da_tool_schemas(allowed=TERMINAL_QA_TOOLS)
+        terminal_tools = self.generator.build_da_tool_schemas(allowed=allowed)
         if terminal_tools:
             tools_kwargs["investigation_tools"] = terminal_tools
             tools_kwargs["tool_context"] = await self.generator.build_tool_context(

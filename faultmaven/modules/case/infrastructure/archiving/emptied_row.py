@@ -23,7 +23,7 @@ CASE_ROW = {
     "kept": "case_id enterprise_id organization_id user_id driver_id title state "
     "source closure_reason turns_without_progress created_at updated_at "
     "last_activity_at resolved_at closed_at deleting_since archived_at "
-    "archive_undone_at".split(),
+    "archive_undone_at use_runbooks use_builtin_runbooks".split(),
     "null": "problem_verification working_conclusion root_cause_conclusion "
     "escalation_state disposition_eligibility investigation_strategy".split(),
     "{}": "inquiry documentation metadata".split(),

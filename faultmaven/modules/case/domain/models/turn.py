@@ -255,6 +255,30 @@ class PromptAllocation(BaseModel):
     )
 
 
+class TurnRunbooks(BaseModel):
+    """What a turn's investigation did with runbooks: counts, never a title or
+    an id (the reply's ``sources`` hold those). For comparing cases with and
+    without them. Telemetry only: never rendered into a prompt and on no API
+    schema. Plain types, as on ``PromptAllocation``."""
+
+    use: str = Field(default="all", description="Case.runbook_use: all | own | none")
+    offered: bool = Field(default=False, description="The model was given kb_qa")
+    engine_searched: bool = Field(
+        default=False, description="The engine searched, for a turn without kb_qa"
+    )
+    searches: int = Field(default=0, description="The engine's search included")
+    shown: int = Field(default=0, description="Sections in front of the reply")
+    declared: int = Field(
+        default=0,
+        description="Sections the reply says it used; none when the engine wrote it",
+    )
+    refused: int = Field(default=0, description="Of those, not in front of it")
+    pointers_listed: int = 0
+    pointers_read: int = Field(
+        default=0, description="Counted like searches: in an abandoned attempt too"
+    )
+
+
 class TurnProgress(BaseModel):
     """
     Record of what happened in one turn.
@@ -420,6 +444,14 @@ class TurnProgress(BaseModel):
         description=(
             "How the turn's prompt fit its budget (#3411); None on a turn "
             "that built no prompt and on a record from before it existed"
+        ),
+    )
+
+    runbooks: Optional[TurnRunbooks] = Field(
+        default=None,
+        description=(
+            "What the turn did with runbooks; None on a turn that asked no "
+            "model and on a record from before it existed"
         ),
     )
 

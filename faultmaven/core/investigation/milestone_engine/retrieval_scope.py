@@ -18,6 +18,8 @@ runbook dedup all take their scope from it.
 import logging
 from typing import Any, Dict, List, Optional
 
+from faultmaven.utils.exception_name import exception_log_name
+
 logger = logging.getLogger(__name__)
 
 
@@ -25,6 +27,46 @@ def retrieval_principal(case: Any) -> Optional[str]:
     """The account whose knowledge a case retrieves with: its effective driver
     (ADR-020 D1/D9)."""
     return getattr(case, "effective_driver_id", None) or getattr(case, "user_id", None)
+
+
+async def investigation_scope(
+    case: Any,
+    *,
+    team_service: Optional[Any],
+    share_repository: Optional[Any],
+    knowledge_service: Optional[Any],
+) -> Optional[Dict[str, Any]]:
+    """What the case's INVESTIGATION may search: :func:`case_retrieval_scope`,
+    less what the case's switches leave out (``Case.runbook_use``).
+
+    ``None``, no scope at all, when it may search none, when the case has no
+    usable enterprise (#1775), and when the built-in runbooks it leaves out
+    could not be listed: each reader then refuses, and never searches more than
+    the case allows. A user's own question about the knowledge base and the
+    runbook duplicate check are not the investigation: they use the whole scope.
+    """
+    from faultmaven.config.tenant_context import usable_tenant_id
+
+    if case.runbook_use == "none":
+        return None
+    if not usable_tenant_id(getattr(case, "enterprise_id", "")):
+        return None
+    scope = await case_retrieval_scope(
+        case, team_service=team_service, share_repository=share_repository
+    )
+    if case.runbook_use != "own":
+        return scope
+    try:
+        builtin = await knowledge_service.builtin_document_ids()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Built-in runbooks could not be listed, so the case searches none: %s",
+            exception_log_name(exc),
+        )
+        return None
+    if not builtin:
+        return scope
+    return {"$and": [scope, {"parent_document_id": {"$nin": builtin}}]}
 
 
 async def case_retrieval_scope(

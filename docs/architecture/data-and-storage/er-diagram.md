@@ -1,6 +1,6 @@
 # FaultMaven Database ER Diagram
 
-> **Auto-generated** from SQLAlchemy models on 2026-12-31 14:44 UTC.
+> **Auto-generated** from SQLAlchemy models on 2027-01-01 02:33 UTC.
 > Do not edit manually — run `python scripts/generate_er_diagram.py --update` to regenerate.
 > Render with any Mermaid-compatible viewer (GitHub, VS Code, Mermaid Live Editor).
 
@@ -15,7 +15,7 @@
 | `case_entities` | 9 | `case_id, entity_type, entity_value, evidence_id` | cases, enterprises, evidence, organizations |
 | `case_messages` | 11 | `message_id` | cases, enterprises, organizations |
 | `case_tags` | 6 | `tag_id` | cases, enterprises, organizations |
-| `cases` | 31 | `case_id` | enterprises, organizations, users |
+| `cases` | 33 | `case_id` | enterprises, organizations, users |
 | `causal_edges` | 10 | `edge_id` | cases, causal_nodes, enterprises, organizations |
 | `causal_node_evidence` | 9 | `node_id, evidence_id` | causal_nodes, enterprises, evidence, organizations |
 | `causal_nodes` | 22 | `node_id` | cases, enterprises, organizations |
@@ -54,7 +54,7 @@
 | `turn_usage` | 5 | `enterprise_id, billing_subject_kind, billing_subject_id, usage_date` | enterprises |
 | `uploaded_files` | 20 | `file_id` | cases, enterprises, organizations, users |
 | `user_audit_log` | 14 | `audit_id` | enterprises, organizations, users |
-| `users` | 22 | `user_id` | enterprises |
+| `users` | 24 | `user_id` | enterprises |
 
 ## ER Diagram
 
@@ -120,6 +120,8 @@ erDiagram
         VARCHAR organization_id FK
         VARCHAR user_id FK
         VARCHAR driver_id FK
+        BOOLEAN use_runbooks
+        BOOLEAN use_builtin_runbooks
         DATETIME deleting_since
         DATETIME archived_at
         DATETIME archive_undone_at
@@ -721,6 +723,8 @@ erDiagram
         TEXT dev_roles
         VARCHAR account_kind
         VARCHAR service_channel
+        BOOLEAN use_runbooks
+        BOOLEAN use_builtin_runbooks
     }
     cases ||--o{ case_actions : ""
     cases ||--o{ case_archives : ""

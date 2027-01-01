@@ -263,6 +263,14 @@ class CaseService(CaseDriverMixin, ICaseService):
             )
         else:
             self.max_cases_per_user = max_cases_per_user
+        #: What a new case starts with (``Case.runbook_use``).
+        knowledge = getattr(settings, "knowledge", None)
+        self.runbook_defaults = {
+            "use_runbooks": getattr(knowledge, "investigation_runbooks_default", True),
+            "use_builtin_runbooks": getattr(
+                knowledge, "investigation_builtin_runbooks_default", True
+            ),
+        }
 
     @trace("case_service_create_case")
     async def create_case(
@@ -385,6 +393,7 @@ class CaseService(CaseDriverMixin, ICaseService):
                 enterprise_id=resolved_enterprise_id,
                 organization_id=resolved_organization_id,
                 source=source if source in ("copilot", "slack", "api") else "copilot",
+                **self.runbook_defaults,
             )
 
             # The initial message, if there is one, is turn 1. A blank one —
