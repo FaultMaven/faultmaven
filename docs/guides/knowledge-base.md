@@ -36,7 +36,7 @@ Two switches decide what a case's investigation may search:
 | Switch | On | Off |
 |---|---|---|
 | Use runbooks | It searches the runbooks the case's driver can read | It searches none, and works from the case's evidence and the model's own knowledge |
-| Include the built-in runbooks | That search includes the runbooks FaultMaven ships | It searches only the driver's own runbooks and their teams' |
+| Include the built-in runbooks | That search includes the runbooks FaultMaven ships | It searches every runbook the driver can read except the ones FaultMaven ships |
 
 - **For one case:** on the case's page in the Dashboard, the "Runbooks" line says what it
   uses. The case's driver can change it while the case is open, from the next message on.
