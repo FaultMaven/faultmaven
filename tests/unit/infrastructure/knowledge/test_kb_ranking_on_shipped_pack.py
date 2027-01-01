@@ -35,7 +35,7 @@ COVERED_TOPICS = [(topic, titles) for topic, titles in TOPICS if titles]
 
 #: How many of the 16 of each set find a right runbook first.
 TOPICS_FLOOR = 14
-STATEMENTS_FLOOR = 14
+STATEMENTS_FLOOR = 15
 
 
 def _as_shipped(n: int) -> dict[str, str]:

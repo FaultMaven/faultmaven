@@ -923,12 +923,10 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
              This catches identifier matches (error codes, service names)
              that pure embedding search misses.
 
-        Stage 2 — Rerank: Scores each candidate chunk on four signals:
-          - Vector similarity (original cosine score, 40%)
-          - Term overlap (what fraction of query terms appear in chunk, 25%)
-          - Metadata match (domain/service alignment + verification, 20%)
-          - Freshness (staleness decay based on last_updated, 15%)
-        Ties broken by scope priority: personal > team > global.
+        Stage 2 — Rerank: orders the candidates by relevance (vector
+        similarity, term overlap, domain/service match), with lifecycle status
+        and age as a bounded tie-break; see :meth:`_rerank`. Equal scores are
+        broken by scope priority: personal > team > global.
 
         Args:
             collection_name: ChromaDB collection name.
@@ -1364,7 +1362,7 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         Tie-break, at most ``RERANK_MARGIN_TRUST + RERANK_MARGIN_FRESHNESS``:
           4. Trust (lifecycle status) and freshness (``last_updated``). They
              choose between near-equal matches, such as two versions of one
-             runbook, and never put a worse match first.
+             runbook, and cannot reverse a larger gap in relevance.
 
         Dynamic weights: When the query names something rare in the corpus (or,
         with no statistics, something that LOOKS like an identifier), term

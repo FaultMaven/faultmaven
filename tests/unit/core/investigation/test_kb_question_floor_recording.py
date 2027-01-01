@@ -61,6 +61,20 @@ def test_the_recording_was_made_the_way_the_lookup_searches():
     assert (len(COVERED), len(OFF_TOPIC)) == (16, 6)
 
 
+def test_the_recording_is_of_the_shipped_pack():
+    """A rebuilt pack needs ``record_question_lookups.py`` run again."""
+    pack = json.loads(
+        (
+            Path(__file__).resolve().parents[4]
+            / "resources"
+            / "knowledge"
+            / "pack"
+            / "pack.json"
+        ).read_text()
+    )
+    assert RECORDING["pack_vectors_sha256"] == pack["vectors_sha256"]
+
+
 async def _replay(row):
     results = [
         SearchResult(
