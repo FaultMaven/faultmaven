@@ -108,6 +108,8 @@ async def archive_cases(args: argparse.Namespace) -> int:
 
 def _print(run: Any, start: Any, named: Optional[str]) -> None:
     """The run in counts, then by id each case that needs someone."""
+    if run.stopped:
+        print("Ended early: each count is of what the run had seen until then.")
     if run.counting:
         when = f"the first day is {start}" if start else "no start date is set"
         print(f"Nothing is archived: {when}.")

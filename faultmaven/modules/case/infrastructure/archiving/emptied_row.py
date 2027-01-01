@@ -54,10 +54,13 @@ OUTCOME_TEXTS: dict[str, Any] = {
     "closure": {"statement"},
 }
 
-#: SQL on ``cases c``: the row is what ``emptied_case_row`` left, both of them written
-#: in one statement. A save never stores such metadata.
+#: SQL on ``cases c``: the case's content is gone. The row is what ``emptied_case_row``
+#: left, both of them written in one statement, and a save never stores such metadata.
+#: Or an older row was put back: a turn is saved with its message, and none is left.
 IS_EMPTIED = (
-    f"c.description = '{ARCHIVED_DESCRIPTION}' AND CAST(c.metadata AS TEXT) = '{{}}'"
+    f"c.description = '{ARCHIVED_DESCRIPTION}' AND CAST(c.metadata AS TEXT) = '{{}}' "
+    "OR c.current_turn > 0 AND NOT EXISTS "
+    "(SELECT 1 FROM case_messages m WHERE m.case_id = c.case_id)"
 )
 
 

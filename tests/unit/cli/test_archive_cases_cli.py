@@ -246,6 +246,31 @@ def test_what_an_undo_left_is_in_the_report(deployment, monkeypatch, capsys):
     assert "Case case_2: failed, a storage error" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("start", [True, False])
+@pytest.mark.parametrize("at", ["the clean-up", "the counting", "the checks", None])
+def test_counts_of_a_run_that_ended_early_do_not_read_as_all(
+    deployment, monkeypatch, capsys, at, start
+):
+    def down(*_, **__):
+        raise ArchivingStopped("the file storage")
+
+    if not start:
+        deployment.settings.case.archiving_start_date = None
+    archiver = deployment.archiver
+    archiver.undone = {"case_1": ArchivingEnd("cleared")}
+    archiver.marked = {"case_2": ArchivingEnd("good")}
+    step = {"the clean-up": "clear_undone", "the counting": "without_an_end"}
+    if at:
+        monkeypatch.setattr(
+            archiver, step.get(at, "check"), AsyncMock(side_effect=down)
+        )
+    assert _main(monkeypatch) == (1 if at else 0)
+    said = capsys.readouterr()
+    early = "Ended early: each count is of what the run had seen until then."
+    assert (said.out.splitlines()[0] == early) == bool(at)
+    assert ("the file storage failed" in said.err) == bool(at)
+
+
 def test_a_named_case(deployment, monkeypatch, capsys):
     ends = {"case_1": ArchivingEnd("archived"), "case_2": ArchivingEnd("archived")}
     deployment.archiver.due = ends

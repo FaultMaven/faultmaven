@@ -492,7 +492,7 @@ a role that row security does not bind.
 | Exit | Meaning |
 |------|---------|
 | 0 | The run ended. Due or archived cases in use, or left by a limit, wait for the next one |
-| 1 | It refused to run, a store failed, a signal ended it, or something needs you: a case that was refused or failed, one more than 14 days late, an archive that was not good or was not checked for 7 days, what an undo left that was not removed, also because the case was in use or the time had ended. The output names the cases, except when a signal ended the run |
+| 1 | It refused to run, a store failed, a signal ended it, or something needs you: a case that was refused or failed, one more than 14 days late, an archive that was not good or was not checked for 7 days, what an undo left that was not removed, also because the case was in use or the time had ended. The output names the cases, except when a signal ended the run. When a store ended it, the output says so first, its counts are of what the run had seen until then, and it does not name the cases that still wait |
 | 2 | Wrong arguments |
 
 > **A deployment has to alert on the time of the last successful run**, and not

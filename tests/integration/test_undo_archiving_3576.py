@@ -12,7 +12,7 @@ import json
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -319,6 +319,115 @@ async def test_a_case_without_its_content_is_trimmed_whatever_its_rows_say(
         assert end.kind == "refused" and "it is trimmed" in end.reason
     await _remove(here, case)
     assert await _whole(here, case) == before
+
+
+async def _put_back(here, case, *tables):  # noqa: F811
+    """Trim the case, then put its rows of these tables back from before the trim."""
+    async with here.world.engine.begin() as conn:
+        rows = {
+            name: [
+                dict(row)
+                for row in (
+                    await conn.execute(
+                        select(_TABLES[name]).where(_TABLES[name].c.case_id == case)
+                    )
+                ).mappings()
+            ]
+            for name in tables
+        }
+    await _emptied(here, case)
+    async with here.world.engine.begin() as conn:
+        for name in sorted(tables):  # case_archives first: the others are refused
+            table = _TABLES[name]
+            if name == "cases":
+                mine = update(table).where(table.c.case_id == case)
+                await conn.execute(mine.values(rows[name][0]))
+                continue
+            await conn.execute(delete(table).where(table.c.case_id == case))
+            await conn.execute(insert(table), rows[name])
+
+
+@pytest.mark.parametrize("asides", [(), (1, 2)])
+async def test_a_case_whose_own_row_was_put_back_without_its_messages_is_trimmed(
+    here, asides  # noqa: F811
+):
+    """Beside one of which all that the undo needs was put back: it has its content."""
+    rows = ("cases", "case_archives")
+    case, whole = await _with_turns(here, asides), await _with_turns(here, asides)
+    await _put_back(here, case, *rows)
+    await _put_back(here, whole, *rows, "case_messages")
+    row = "SELECT description, current_turn FROM cases WHERE case_id = :c"
+    assert await here.rows(row, c=case) == await here.rows(row, c=whole)
+    trimmed = "SELECT trimmed_at FROM case_archives WHERE case_id = :c"
+    assert await here.rows(trimmed, c=case) == [(None,)]
+    _leftover(here, case)
+    before = await _whole(here, case)
+
+    said = "its archive, the only copy, is not good, "
+    said += "no archive's row says that the case is trimmed"
+    for _ in range(2):
+        here.now += DAY
+        run = await here.run()
+        assert (run.checks, run.wrong) == ({"damaged": 1, "good": 1}, {case: said})
+        assert run.failed
+    for end in (await _look(here, case), await _undo(here, case)):
+        assert end.kind == "refused" and "it is trimmed" in end.reason
+    await _remove(here, case)
+    assert await _whole(here, case) == before
+    assert (await _undo(here, whole)).kind == "undone"
+
+
+async def test_a_trimmed_case_is_known_by_the_words_its_row_has(here):  # noqa: F811
+    """These, not the constant: another wording must still know the rows that have it."""
+    case = await _with_turns(here)
+    words = "This case is archived. Its content is not shown here."
+    emptied = "UPDATE cases SET description = :d, metadata = '{}' WHERE case_id = :c"
+    assert (await _look(here, case)).kind == "good"
+    await here.rows(emptied, d=words, c=case)
+    assert "it is trimmed" in (await _look(here, case)).reason
+
+
+@pytest.mark.parametrize("lost", ["the row", "its time"])
+async def test_how_an_operator_repairs_the_rows_of_a_trimmed_case(
+    here, lost  # noqa: F811
+):
+    """In the steps of ``case-archiving.md``, and what comes without the first."""
+    case = await _with_turns(here)
+    if lost == "the row":
+        only_copy = await _emptied(here, case)
+        row = "SELECT manifest_hash, written_at FROM case_archives WHERE case_id = :c"
+        ((manifest, written),) = await here.rows(row, c=case)
+        await _no_row(here, case)
+        here.now += DAY
+        await _archive_of_what_is_there(here, case)
+        here.now += DAY
+    else:
+        ((only_copy, _),) = await _rows(here, case)
+        await _put_back(here, case, "cases", "case_archives")
+
+    async def repair():
+        if lost == "its time":
+            return await _trim(here, case)
+        back = "INSERT INTO case_archives (archive_id, enterprise_id, case_id, "
+        back += "manifest_hash, written_at, trimmed_at) VALUES (:a, :e, :c, :m, :w, :t)"
+        of_it = {"a": only_copy, "e": here.enterprises[0], "c": case, "m": manifest}
+        await here.rows(back, w=_time(written), t=here.now, **of_it)
+
+    text = _folder(here, case) / only_copy / TEXT
+    kept = text.read_bytes()
+    text.write_bytes(kept.swapcase())  # only the look of a trimmed case finds it
+    if lost == "the row":
+        await repair()
+        for _ in range(2):
+            here.now += DAY
+            run = await here.run()  # the later row counts: nothing reads the only copy
+            assert (run.checks, run.wrong) == ({"later": 1}, {})
+        await _no_row(here, case)
+    await repair()
+    assert (await _check(here, case)).kind == "damaged"
+    text.write_bytes(kept)
+    assert await _check(here, case) == ("good", "")
+    assert (await _undo(here, case)).kind == "refused"
 
 
 @pytest.mark.parametrize("like", ["description", "metadata"])

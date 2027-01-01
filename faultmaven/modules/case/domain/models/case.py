@@ -37,7 +37,8 @@ from .turn import InvestigationMomentum, TurnOutcome, TurnProgress
 
 logger = logging.getLogger(__name__)
 
-#: What an archived case's description reads as (ADR-014).
+#: What an archived case's description reads as (ADR-014). ``IS_EMPTIED`` knows a
+#: trimmed case by it, so another wording has to leave the rows with this one known.
 ARCHIVED_DESCRIPTION = "This case is archived. Its content is not shown here."
 
 # Cap synthetic SKIPPED inserts per turn_history gap; a larger gap signals
