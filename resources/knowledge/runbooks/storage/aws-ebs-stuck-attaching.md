@@ -184,7 +184,7 @@ Expected output: `AttachVolume` or `DetachVolume` events; inspect the `CloudTrai
 **Indicators:**
 - root: [Step 5] `nvme list` does not show the volume (serial number = volume ID without the hyphen)
 - s1: [Step 4] Console output contains NVMe messages such as `nvme: I/O timeout` or `controller is down`
-- D: [Step 1] Volume `AttachState` is `attaching` and has not progressed for more than 10 minutes (rule of thumb) while Step 2 shows both checks `ok`, the device name is not in use or recently force-detached (Cause D), and, for a volume encrypted with a customer managed KMS key, the principal that attached it has the key's permissions (without them the attach fails silently and stays in `attaching`: that is for the key's owner to settle, not for a reboot)
+- D: [Step 1] Volume `AttachState` is `attaching` and has not progressed for more than 10 minutes (rule of thumb) while Step 2 shows both checks `ok`, the device name is not in use or recently force-detached (Cause D), and, for a volume encrypted with a customer managed KMS key, the key is usable (with an invalid key the attach fails, and EBS emits an `attachVolume` event with the result `failed` and the key as its cause: that is for the key's owner to settle, not for a reboot)
 
 **Interventions:**
 - **mitigation** (root): Reboot the instance so that the operating system discovers its devices again. Do not unload the NVMe kernel modules instead: on a Nitro instance the EBS root volume is an NVMe device too. **Precondition:** the applications on the instance can be interrupted and have been stopped cleanly.
@@ -388,3 +388,4 @@ Expected output: `AttachVolume` or `DetachVolume` events; inspect the `CloudTrai
 - [Amazon CloudWatch metrics for Amazon EBS — AWS EBS User Guide](https://docs.aws.amazon.com/ebs/latest/userguide/using_cloudwatch_ebs.html) — `VolumeQueueLength` (read/write requests waiting to complete), used in Symptom Recognition and the Prevention alarm (Priority 1)
 - [Amazon EBS and NVMe on Linux — AWS EBS User Guide](https://docs.aws.amazon.com/ebs/latest/userguide/nvme-ebs-volumes.html) — NVMe device naming (`/dev/nvme[0-26]n1`) and reordering vs the block device mapping (Priority 1)
 - [Map Amazon EBS volumes to NVMe device names — AWS EBS User Guide](https://docs.aws.amazon.com/ebs/latest/userguide/identify-nvme-ebs-device.html) — the volume ID is the NVMe serial number; `nvme id-ctrl` / `ebsnvme-id` / `lsblk -o +SERIAL`, used in Step 5 (Priority 1)
+- [Amazon EventBridge events for Amazon EBS — AWS EBS User Guide](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-cloud-watch-events.html) — `attachVolume` with the result `failed` when the volume's KMS key is invalid, used in Cause C (Priority 1)
