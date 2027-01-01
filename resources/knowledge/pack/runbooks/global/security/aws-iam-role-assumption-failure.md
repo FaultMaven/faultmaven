@@ -339,7 +339,7 @@ Expected output: the issuer URL returned by `describe-cluster` corresponds to on
 
 ### Cause G: OIDC provider mismatch for federated assumption
 
-**Statement:** No OIDC provider is registered in the account owning the web-identity target role, or its issuer URL or thumbprint does not match the token the federated caller presents, rejecting `AssumeRoleWithWebIdentity`. (Audience mismatch is Cause I.)
+**Statement:** No OIDC provider is registered in the account owning the web-identity target role, or its issuer URL or thumbprint does not match the token the federated caller presents, rejecting `AssumeRoleWithWebIdentity`.
 
 **Chain:**
 - root: no provider is registered in the account owning the role the web-identity call targets, or its URL, thumbprint, or the trust policy `sub` condition does not match the token the federated caller presents.
@@ -347,7 +347,7 @@ Expected output: the issuer URL returned by `describe-cluster` corresponds to on
 - D: `AssumeRoleWithWebIdentity` is denied with `AccessDenied` or `InvalidIdentityToken` (points at Symptom Recognition).
 
 **Indicators:**
-- root: [Step 8] no provider in that account has a `URL` matching the token issuer (a thumbprint counts only for an issuer no AWS-trusted CA signed)
+- root: [Step 8] no provider in that account has a `URL` matching the token issuer (a thumbprint counts only for an issuer no AWS-trusted CA signed); an audience mismatch is Cause I
 - s1: [Step 2] Trust policy `Condition` `StringEquals` subject values differ from what the provider token contains
 
 **Interventions:**

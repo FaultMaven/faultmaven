@@ -1,6 +1,6 @@
 {
  "pack_version": "2027-01-01",
- "pack_vectors_sha256": "aa30ddcd89aa4eca50c09653e0f2a49212e274dad4bdbafda3c72107b24910ba",
+ "pack_vectors_sha256": "6e60d8ed51a9adec8038d6aab0b8dfec0d44c7ba16e715e4f1acfe6c7a115a44",
  "fetch_limit": 10,
  "admission_floor": 0.45,
  "rows": [
@@ -491,8 +491,8 @@
     {
      "title": "Kubernetes ImagePullBackOff",
      "parent_document_id": "kb_8a20f91458d4",
-     "score": 0.5426,
-     "rerank_score": 0.5507,
+     "score": 0.5423,
+     "rerank_score": 0.5506,
      "head": "### Cause B: Missing or unattached imagePullSecret for a private registry\n\n**Statement:** No credential for the registry host reaches the runtime, so the kubele"
     },
     {
@@ -519,8 +519,8 @@
     {
      "title": "Kubernetes ImagePullBackOff",
      "parent_document_id": "kb_8a20f91458d4",
-     "score": 0.5339,
-     "rerank_score": 0.5485,
+     "score": 0.5347,
+     "rerank_score": 0.5487,
      "head": "### Cause C: imagePullSecret credentials are revoked or expired\n\n**Statement:** A pull secret for the registry host is attached to the pod, but its credential h"
     },
     {
