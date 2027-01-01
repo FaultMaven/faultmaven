@@ -37,7 +37,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
-    _STATUS_WEIGHTS,
+    _STATUS_TRUST,
 )
 from faultmaven.infrastructure.persistence.models import Base
 from faultmaven.modules.auth.contracts import DevUser
@@ -308,7 +308,7 @@ def test_the_create_request_schema_publishes_the_vocabularies():
 
 
 def test_the_reranker_weights_every_lifecycle_status():
-    assert set(_STATUS_WEIGHTS) == set(RunbookStatus)
+    assert set(_STATUS_TRUST) == set(RunbookStatus)
 
 
 def test_the_published_contract_carries_every_vocabulary_the_request_uses():

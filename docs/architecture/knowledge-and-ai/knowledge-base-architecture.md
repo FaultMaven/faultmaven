@@ -346,8 +346,8 @@ runbooks found at case transitions stood in every later prompt.
 Three principles govern KB retrieval. The retrieval-pipeline mechanics are canonical in [vector-retrieval-architecture.md](./vector-retrieval-architecture.md); KB-arch describes the storage-layer surface only.
 
 1. **Federated Search** — One knowledge tool, not three. The backend resolves user scope (global + personal + team) and merges results via one `$or` filter. See [Federated Search: Implementation](#federated-search-implementation) below for the scope-filter construction.
-2. **Hybrid Search** — Two-stage retrieval (vector + keyword recall → four-signal reranker). See [vector-retrieval-architecture.md §3](./vector-retrieval-architecture.md#3-two-stage-retrieval-and-reranking-pipeline) for signal weights, dynamic reweighting, and the optional `filter_mode="hard"` pre-filter.
-3. **Staleness shown** — Each section's label carries its age and status; freshness signal in the reranker. See [vector-retrieval-architecture.md §4](./vector-retrieval-architecture.md#staleness-on-the-section-label).
+2. **Hybrid Search** — Two-stage retrieval (vector + keyword recall → reranker). See [vector-retrieval-architecture.md §3](./vector-retrieval-architecture.md#3-two-stage-retrieval-and-reranking-pipeline) for signal weights, dynamic reweighting, and the optional `filter_mode="hard"` pre-filter.
+3. **Staleness shown** — Each section's label carries its age and status; in the reranker both only break ties. See [vector-retrieval-architecture.md §4](./vector-retrieval-architecture.md#staleness-on-the-section-label).
 
 ### Federated Search: Implementation
 
@@ -397,7 +397,7 @@ The `DocumentQATool` base class writes an answer from a store's chunks and takes
 
 ### Hybrid Search and Reranking
 
-The full hybrid pipeline (parallel vector + keyword recall, four-signal reranker, hard pre-filter mode, dynamic weights, scope tiebreaking) lives in `infrastructure/knowledge/knowledge_vector_store.py`. See [vector-retrieval-architecture.md §3](./vector-retrieval-architecture.md#3-two-stage-retrieval-and-reranking-pipeline) for the full pipeline definition. KB-specific behaviour worth flagging here:
+The full hybrid pipeline (parallel vector + keyword recall, reranker, hard pre-filter mode, dynamic weights, scope tiebreaking) lives in `infrastructure/knowledge/knowledge_vector_store.py`. See [vector-retrieval-architecture.md §3](./vector-retrieval-architecture.md#3-two-stage-retrieval-and-reranking-pipeline) for the full pipeline definition. KB-specific behaviour worth flagging here:
 
 - The taxonomy fields (`domain`, `service`, `symptom_class`, `severity`) propagated at ingestion drive the metadata-match signal in the reranker and the optional `filter_mode="hard"` pre-filter.
 - No live caller supplies filter values today. The source the retrieval design names is the copilot's page context (copilot → API → `ToolContext` → `KBToolAdapter`), which is not built. A case-derived soft boost, reading `ProblemVerification.affected_services`, was removed with that field in #1880: the field recorded the user's own service ("checkout"), while a runbook's `service` is the technology ("postgresql"), so the two never matched. Nothing wrote the field anyway.
@@ -540,7 +540,7 @@ An unpublish is one targeted `UPDATE … SET is_published = false` that writes n
 
 The update path's own row write is targeted too, so an unpublish that commits during an edit is never reverted; the vectors the edit wrote are then never served.
 
-**Search path**: `hybrid_search()` queries ChromaDB with explicit BGE-M3 embeddings (1024 dims). Two-stage: vector + keyword recall, then 4-signal reranker. Row-checked: before the rerank and the top-k cut, a candidate is dropped unless its parent has a complete, published row (#2397).
+**Search path**: `hybrid_search()` queries ChromaDB with explicit BGE-M3 embeddings (1024 dims). Two-stage: vector + keyword recall, then the reranker. Row-checked: before the rerank and the top-k cut, a candidate is dropped unless its parent has a complete, published row (#2397).
 
 ### API Endpoints
 
@@ -660,10 +660,10 @@ Results are honest KB-item references (`item_id` = `parent_document_id`, `title`
 
 `KnowledgeItem` carries a `VerificationLevel` integer enum (`EXPERIMENTAL=0`, `COMMUNITY=1`, `ADMIN_VERIFIED=2`) that tracks the authority of the knowledge's source. This is separate from the frontmatter `status` field (lifecycle: `draft` → `verified` → `stale` → `deprecated`). The two model **different axes** and are deliberately not merged:
 
-- **`status` is the ranking signal.** The four-signal reranker reads frontmatter `status` (verified +0.40 / in-review +0.10 / draft −0.10 / stale −0.20 / deprecated −0.30). This is the *editorial lifecycle* of a document and is what tunes retrieval relevance.
-- **`verification_level` is source provenance only.** It records *who validated* the underlying knowledge (experimental / community / admin-verified) and is surfaced as a trust label in the API/UI (`is_admin_verified`, `/knowledge` responses). It is intentionally **not** a reranker input — provenance should not, on its own, reorder retrieval; a stale admin-verified runbook must still decay by `status`.
+- **`status` decides whether a runbook is served, and breaks ties.** It is the *editorial lifecycle* of a document. A withheld status is never served; among those served, the reranker uses frontmatter `status` only to choose between near-equal matches ([vector-retrieval-architecture.md §3](./vector-retrieval-architecture.md#3-two-stage-retrieval-and-reranking-pipeline)), and the section's label tells the model what it is.
+- **`verification_level` is source provenance only.** It records *who validated* the underlying knowledge (experimental / community / admin-verified) and is surfaced as a trust label in the API/UI (`is_admin_verified`, `/knowledge` responses). It is intentionally **not** a reranker input — provenance should not, on its own, reorder retrieval.
 
-So there is one ranking authority (`status`) and one provenance record (`verification_level`); they are complementary, not competing.
+So there is one lifecycle authority (`status`) and one provenance record (`verification_level`); they are complementary, not competing.
 
 ### Reasoning-Context Retrieval APIs — Superseded (removed)
 
