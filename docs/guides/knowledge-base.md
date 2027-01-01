@@ -1,6 +1,6 @@
 # Knowledge Base Guide
 
-**Last Updated:** 2026-04-18
+**Last Updated:** 2027-01-01
 
 This guide is a navigation pointer. The previous content (template, taxonomy, three-system framing, ingestion model, directory layout) was materially out of date and has been superseded by the architecture documents listed below.
 
@@ -14,6 +14,7 @@ This guide is a navigation pointer. The previous content (template, taxonomy, th
 | Convert an existing document or resolved case into runbook drafts | [Document-to-Runbook Conversion](../architecture/knowledge-and-ai/document-to-runbook-conversion.md) |
 | Bulk-author and validate runbooks via CLI | [`faultmaven-kb-toolkit`](https://github.com/FaultMaven/faultmaven-kb-toolkit) |
 | Manage the KB through the web UI | Dashboard → KB page (Documents, Drafts, Convert) |
+| Choose whether investigations use runbooks | [Runbooks in investigations](#runbooks-in-investigations) |
 
 ## Ingestion in one paragraph
 
@@ -23,11 +24,38 @@ There are two ingestion paths, by source. **Pre-deployed runbooks** ship in the 
 
 The 91 built-in runbooks ship pre-chunked and pre-embedded in the KB pack and are ingested automatically on startup — no Dashboard step is required. To add or update pre-deployed runbooks, rebuild the pack in the [KB Toolkit](../architecture/knowledge-and-ai/kb-pack-architecture.md) (`kb-build-pack`) and deliver it — either vendor it as the committed baseline (live only in an image built with it: `./faultmaven.sh stop && ./faultmaven.sh start --build` with `KB_PACK_DIR` unset, not a restart of the published image) or point a running deployment's `KB_PACK_DIR` at it (local bind-mount / Kubernetes MinIO) with no app-image rebuild. Under `TENANT_PROVIDER=multi` only the `kb_seed` Job ingests the pack, from its own image. See [KB Pack Architecture](../architecture/knowledge-and-ai/kb-pack-architecture.md) §Delivery.
 
+## Runbooks in investigations
+
+An investigation looks runbooks up when one could change its next step. They are not
+added to every prompt. On a turn where the model has no tools, the engine searches once
+in its place. Under each reply are the runbooks it used, and those found for a question
+you asked about the knowledge base.
+
+Two switches decide what a case's investigation may search:
+
+| Switch | On | Off |
+|---|---|---|
+| Use runbooks | It searches the runbooks the case's driver can read | It searches none, and works from the case's evidence and the model's own knowledge |
+| Include the built-in runbooks | That search includes the runbooks FaultMaven ships | It searches only the driver's own runbooks and their teams' |
+
+- **For one case:** on the case's page in the Dashboard, the "Runbooks" line says what it
+  uses. The case's driver can change it while the case is open, from the next message on.
+- **For your new cases:** set your default in the Dashboard's account menu, under "New
+  cases". Cases you already have keep their own setting.
+- **For a deployment:** `INVESTIGATION_RUNBOOKS_DEFAULT` and
+  `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT` apply where a user saved no default. Both are
+  on unless you set them
+  ([environment variables](../development/environment-variables.md)).
+
+The switches are for the investigation only. If you ask what the knowledge base holds, it
+is still searched, and the reply says which of the runbooks it names the case leaves out.
+How it works: [Knowledge Base Architecture](../architecture/knowledge-and-ai/knowledge-base-architecture.md).
+
 ## Tools the agent uses during investigation
 
 | Tool (registered name) | Purpose |
 |-----------------------|---------|
-| `kb_qa` | Searches global + personal + team runbooks via metadata `$or` filter and returns the matching sections |
+| `kb_qa` | Searches global + personal + team runbooks via metadata `$or` filter and returns the matching sections. Not given on a case that uses no runbooks |
 | `case_evidence_search` | Forensic Q&A on per-case evidence in the `case_{case_id}` collection |
 
 The agent does not pick a tier — `KBToolAdapter` resolves the user's authorized scopes from `ToolContext` automatically.

@@ -33,7 +33,6 @@ This document defines the investigation architecture for FaultMaven's investigat
 - INQUIRY phase and two-step confirmation for entering INVESTIGATING
 - User-Agent Handshake for disposition transitions (RESOLVED/CLOSED)
 - Hypothesis lifecycle (ACTIVE → VALIDATED/REFUTED/INCONCLUSIVE/RETIRED), formed only on a verified problem
-- Knowledge base pre-check and fast-track resolution
 - Input sanitization and token budget management
 
 ---
@@ -1195,8 +1194,6 @@ stateDiagram-v2
         Exploring --> ProblemProposed: Agent generates<br/>problem statement
         ProblemProposed --> ProblemConfirmed: User confirms
         ProblemProposed --> Exploring: User provides<br/>corrections
-        Exploring --> KBMatch: KB search finds<br/>high-confidence match
-        KBMatch --> ProblemProposed: Match held back —<br/>agent proposes problem statement
     }
 
     INQUIRY --> INVESTIGATING: problem_statement_confirmed
@@ -1375,7 +1372,6 @@ new.action_attempts = []
 | User-Agent Handshake for disposition actions | Unchanged |
 | TERMINAL template | Unchanged |
 | Hypothesis lifecycle and evidence linking | Unchanged |
-| Knowledge base pre-check and fast-track | Unchanged |
 | Progress monitoring and milestone tracking | Updated — `StagnationDetector`/`StagnationBreaker` replaced by `ProgressMonitor`; progress definition broadened; stagnation nudges are prompt hints, not mode changes |
 | Evidence creation pipeline (classify → create) | Unchanged |
 | Preprocessing service (Tier 0+1) | Unchanged |
