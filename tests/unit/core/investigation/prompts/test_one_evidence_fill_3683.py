@@ -620,6 +620,16 @@ def test_a_step_that_cannot_search_counts_in_the_text_it_shows(tools):
     }.get(tools, "call `search_file` for the authoritative count AND")
 
 
+@pytest.mark.parametrize("tools", cases.TOOL_SETS)
+def test_the_id_line_does_not_say_only_marked_items_can_be_read(tools):
+    """A counted file carries no mark, and search_file reads it by its id."""
+    prompt = " ".join(cases.fixed_prompt("cause", "triage", tools).split())
+    line = re.search(r"When calling [^,]*search_file[^,]*, (.*?) marked `", prompt)
+    assert bool(line) is ("search_file" in cases.TOOL_SETS[tools])
+    if line:
+        assert line[1] == "pass the id of an item"
+
+
 def test_the_fixed_text_is_no_longer_than_it_was():
     now = cases.fixed_tokens()
     longer = {

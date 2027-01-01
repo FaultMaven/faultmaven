@@ -843,8 +843,8 @@ def get_prompt_for_case(
             # what made "what model are you" a request for deployment manifests.
             waive_grounding = processing_mode == "knowledge_query" or is_agent_meta
             # Waiving grounding used to take the TIME ATTRIBUTES definition
-            # with it, while the rule that CONSUMES fresh_this_turn ("user
-            # implies new data but no item carries it → ask for the file")
+            # with it, while the rule that CONSUMES fresh_this_turn ("User
+            # implies new data … ask for it, as LISTED FILES says, unless …")
             # sits unconditionally in INVESTIGATION_BASE. Both modes still
             # render <evidence_collected> with the attribute on it, so the
             # model was handed the rule and no statement of which turn the
