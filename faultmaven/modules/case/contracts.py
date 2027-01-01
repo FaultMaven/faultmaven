@@ -558,6 +558,7 @@ class CaseDTO:
 from faultmaven.modules.case.domain.models.archiving import (
     ArchivingEnd,
     ArchivingStopped,
+    MarkedCase,
 )
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.causal import (
@@ -918,7 +919,16 @@ class ICaseArchiver(Protocol):
     ) -> ArchivingEnd:
         """Archive the case if it is due. ``accept_missing``: also when uploads of
         it are not in storage. Whatever happens, the case is as it was, or it is
-        archived. ``ArchivingStopped`` when Redis or the database failed."""
+        archived. ``ArchivingStopped`` when a store does not answer."""
+        ...
+
+    async def marked_cases(self, enterprise_id: str) -> List[MarkedCase]: ...
+
+    async def check(
+        self, case_id: str, enterprise_id: str, *, renew: bool, accept_missing: bool
+    ) -> ArchivingEnd:
+        """Look at the archive that counts of a marked case. With ``renew``, write a
+        new one if it needs one: ``accept_missing`` is then as for ``archive``."""
         ...
 
 
@@ -990,6 +1000,7 @@ __all__ = [
     # Case domain models
     "ArchivingEnd",
     "ArchivingStopped",
+    "MarkedCase",
     "BeforeCommit",
     "Case",
     "CaseAction",

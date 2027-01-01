@@ -12,15 +12,30 @@ ARCHIVE_AFTER = timedelta(days=90)
 NOTICE_BEFORE = timedelta(days=14)
 
 
-class ArchivingEnd(NamedTuple):
-    """What became of a due case. ``left``: a limit of the run left it. ``later``:
-    something else came first. ``refused``: it cannot be archived as it is.
-    ``failed``: an error, and ``storage_failed`` when the file storage raised it.
-    ``reason`` says why for the last two, with ids alone."""
+#: Of a check. ``bad``: the case needs a new archive. ``renewed``: it got one.
+#: ``damaged``: the case is trimmed, and gets none.
+_OfACheck = Literal["good", "bad", "renewed", "damaged"]
 
-    kind: Literal["archived", "left", "later", "refused", "failed"]
+
+class ArchivingEnd(NamedTuple):
+    """What became of a due case, or of the check of a marked one. ``left``: a limit
+    of the run left it. ``later``: something else came first. ``refused``: it cannot
+    be archived as it is. ``failed``: an error at this case. ``reason`` says what is
+    wrong, with ids alone."""
+
+    kind: Literal["archived", "left", "later", "refused", "failed", _OfACheck]
     reason: str = ""
-    storage_failed: bool = False
+
+
+class MarkedCase(NamedTuple):
+    """A marked case in the order of the checks: whether its newest archive was ever
+    checked, and when that was. Else ``since`` is when that archive was written or,
+    without one, when the case was marked."""
+
+    checked: bool
+    since: datetime
+    case_id: str
+    enterprise_id: str
 
 
 class ArchivingStopped(Exception):

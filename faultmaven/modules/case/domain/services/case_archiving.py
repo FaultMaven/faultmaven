@@ -1,5 +1,5 @@
-"""Archives one finished case (#3576): ``docs/architecture/data-and-storage/
-case-archiving.md``, "The mark".
+"""Archives one finished case, and checks the archive of one (#3576):
+``docs/architecture/data-and-storage/case-archiving.md``.
 
 Under the case's gate the archive is written first, and one transaction then marks
 the case and records the archive. Stopped anywhere, the case is as it was, or it is
@@ -25,17 +25,23 @@ from faultmaven.modules.case.domain.models.archiving import (
     ARCHIVE_AFTER,
     ArchivingEnd,
     ArchivingStopped,
+    MarkedCase,
     archive_due_from_rows,
 )
 from faultmaven.modules.case.infrastructure.archiving import marking
 from faultmaven.modules.case.infrastructure.archiving.archive import (
     Archive,
+    ArchiveReadError,
     ArchiveStorage,
     UploadsMissingError,
+    archive_that_counts,
+    own_damage,
     remove_archive,
+    stored_archives,
     write_archive,
 )
 from faultmaven.modules.case.infrastructure.archiving.content import ArchiveContentError
+from faultmaven.utils.exception_name import exception_class_chain
 
 logger = logging.getLogger(__name__)
 
@@ -87,14 +93,111 @@ class CaseArchiver:
     async def archive(
         self, case_id: str, enterprise_id: str, start: date, *, accept_missing: bool
     ) -> ArchivingEnd:
+        case = (enterprise_id, case_id)
+
+        async def work(gate: CaseTombstone) -> ArchivingEnd:
+            await self.remove_unnamed_archives(case, gate)
+            await self._mark(case, gate, start, accept_missing)
+            return ArchivingEnd("archived")
+
+        return await self._under_the_gate(case, work)
+
+    async def marked_cases(self, enterprise_id: str) -> List[MarkedCase]:
+        async with get_db_session() as session:
+            rows = await marking.marked_cases(session, enterprise_id)
+        return [MarkedCase(*row) for row in rows]
+
+    async def check(
+        self, case_id: str, enterprise_id: str, *, renew: bool, accept_missing: bool
+    ) -> ArchivingEnd:
+        case = (enterprise_id, case_id)
+
+        async def look(session: Any) -> marking.CaseArchives:
+            found = await marking.case_archives(session, *case)
+            if not found or not found.marked or found.trimmed:
+                raise _Later()
+            return found
+
+        async def record(session: Any, archive: Archive, seen: Any) -> None:
+            await marking.record_archive(session, archive, self.clock())
+
+        async def work(gate: CaseTombstone) -> ArchivingEnd:
+            trimmed, wrong = await self._look_at_the_archive(case)
+            if not wrong or trimmed or not renew:
+                kind = "damaged" if trimmed else "bad"
+                return ArchivingEnd(kind if wrong else "good", wrong)
+            await self.remove_unnamed_archives(case, gate)
+            await self._write_and_record(case, gate, look, record, accept_missing)
+            return ArchivingEnd("renewed", wrong)
+
+        return await self._under_the_gate(case, work, checking=True)
+
+    async def _look_at_the_archive(self, case: CaseKey) -> Tuple[bool, str]:
+        """Whether the marked case is trimmed, and what is wrong with the archive that
+        counts. When nothing is, its row gets the time of the check."""
+        async with get_db_session() as session:
+            found = await marking.case_archives(session, *case)
+            if not found or not found.marked:
+                raise _Later()
+            try:
+                archive = await archive_that_counts(session, *case)
+            except ArchiveReadError as error:
+                return found.trimmed, str(error)
+        if archive is None:
+            return found.trimmed, "it has none"
+        wrong = await own_damage(self.storage, archive, in_full=found.trimmed)
+        if not wrong:
+            async with get_db_session() as session:
+                seen = (archive, found.trimmed, self.clock())
+                if not await marking.record_check(session, *seen):
+                    raise _Later()
+        return found.trimmed, wrong
+
+    async def remove_unnamed_archives(self, case: CaseKey, gate: CaseTombstone) -> None:
+        """Remove each archive of the case in storage that no row names, while the
+        caller holds the gate. Of a case that is not found, is being deleted or is
+        trimmed, or that is marked and has no row, nothing is removed. What storage
+        cannot list or remove is logged and left: the case does not wait for it.
+
+        An archive that another run still writes is safe. Either that run has locked
+        the case's row, which this waits for, or it finds the gate lost and gets no row.
+        """
+        enterprise_id, case_id = case
+        async with get_db_session() as session:
+            await marking.lock_case(session, case_id)
+            found = await marking.case_archives(session, *case)
+        if not found or found.trimmed or (found.marked and not found.archive_ids):
+            return
+        try:
+            stored = await stored_archives(self.storage, case_id, enterprise_id)
+        except CaseStorageError:
+            logger.error("The archives of case %s could not be listed", case_id)
+            return
+        for archive_id in sorted(stored - found.archive_ids):
+            if not await gate.held():
+                raise _Later()
+            try:
+                await remove_archive(self.storage, case_id, enterprise_id, archive_id)
+            except CaseStorageError:
+                what = "Archive %s of case %s, which no row names, may be left"
+                logger.error(what, archive_id, case_id)
+
+    async def _under_the_gate(
+        self,
+        case: CaseKey,
+        work: Callable[[CaseTombstone], Awaitable[ArchivingEnd]],
+        *,
+        checking: bool = False,
+    ) -> ArchivingEnd:
+        """Take the case's gate, do the work, and say how it ended."""
         if self.storage is None:
             raise ArchivingStopped("the file storage")
-        case = (enterprise_id, case_id)
+        case_id = case[1]
         try:
             gate = await self.gate.begin_archiving(case)
             known = True
             try:
-                await self._mark(case, gate, start, accept_missing)
+                return await work(gate)
             except _OutcomeUnknown:
                 known = False  # the commit can still land: keep writes out meanwhile
                 raise
@@ -110,10 +213,14 @@ class CaseArchiver:
         except ArchivingStopped:
             raise
         except Exception as error:
-            # The frames say which check refused it, or where it failed.
-            logger.error("Case %s was not archived", case_id, exc_info=error)
+            await self._ask_the_stores(isinstance(error, CaseStorageError))
+            if checking:
+                why = exception_class_chain(error)
+                logger.error("Archive of case %s was not checked: %s", case_id, why)
+            else:
+                # The frames say which check refused it, or where it failed.
+                logger.error("Case %s was not archived", case_id, exc_info=error)
             return _end_of(error)
-        return ArchivingEnd("archived")
 
     async def _mark(
         self, case: CaseKey, gate: CaseTombstone, start: date, accept_missing: bool
@@ -137,7 +244,7 @@ class CaseArchiver:
         self,
         case: CaseKey,
         gate: CaseTombstone,
-        look: Callable[[Any], Awaitable[marking.FinishedCase]],
+        look: Callable[[Any], Awaitable[Any]],
         record: Callable[[Any, Archive, Any], Awaitable[None]],
         accept_missing: bool,
     ) -> None:
@@ -182,8 +289,6 @@ class CaseArchiver:
             except CaseStorageError as not_removed:
                 logger.error("Objects of an archive of case %s may be left", case_id)
                 left = _ObjectsLeft(str(not_removed))
-            if not committing:
-                await self._ask_the_database()
             if left and not isinstance(error, CaseDeleteUnavailable):
                 raise left from error  # an error that ends the run is told first
             if isinstance(error, ArchiveContentError) and not await gate.held():
@@ -201,14 +306,19 @@ class CaseArchiver:
             logger.error("Whether case %s was archived could not be read", case_id)
             raise _OutcomeUnknown("the database") from error
 
-    async def _ask_the_database(self) -> None:
-        """``ArchivingStopped`` unless it answers, which waits for no case's row. If
-        it does, it has not failed: the error was that case's."""
+    async def _ask_the_stores(self, storage_too: bool) -> None:
+        """``ArchivingStopped`` unless the database answers and, after a storage error,
+        storage does. Neither is asked about a case, so a store that answers is taken
+        not to have failed, also storage that is full: the error was that case's."""
+        store = "the database"
         try:
             async with get_db_session() as session:
                 await marking.answer(session)
+            if storage_too:
+                store = "the file storage"
+                await self.storage.answer()
         except Exception as error:
-            raise ArchivingStopped("the database") from error
+            raise ArchivingStopped(store) from error
 
 
 def _due_at(case: marking.FinishedCase, start: date) -> datetime:
@@ -226,5 +336,5 @@ def _end_of(error: Exception) -> ArchivingEnd:
     if isinstance(error, CaseStorageError):
         left = isinstance(error, _ObjectsLeft)
         what = "a storage error" + left * "; objects of its archive may be left there"
-        return ArchivingEnd("failed", what, storage_failed=True)
+        return ArchivingEnd("failed", what)
     return ArchivingEnd("failed", "an error, which the log has")
