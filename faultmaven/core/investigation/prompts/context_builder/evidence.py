@@ -1593,8 +1593,9 @@ def _render_evidence_block(
         )
         result += floor
         head = len(result)
-        # The counter gives 1 for an empty text, and an empty head costs nothing.
-        total += (measure(floor) if floor else 0) + extra
+        # A case with no file at all pays nothing for its empty head: the counter
+        # gives 1 for an empty text.
+        total += (measure(floor) if files else 0) + extra
         omitted_this_turn = [str(uf.file_id) for uf in left_out]
         shown_ids, _ = _fit_omitted_marker(
             fence,

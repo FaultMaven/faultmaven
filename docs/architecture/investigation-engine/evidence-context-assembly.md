@@ -195,10 +195,15 @@ during a turn are appended to the end (#1609).
 
 ### 2.3 No cliff — graceful degradation
 
-An item that does not fit is skipped and the fill goes on. Only the name lines, and the
-files of a search step before the first row, stop at the first that does not fit, newest
-first, so that the newest files are named. Elsewhere a large item never drops what ranks
-below it. What is left out is always accounted for:
+An item that does not fit is skipped and the fill goes on, so a large item never drops
+what ranks below it. Only three kinds stop at the first that does not fit:
+
+- **this turn's files**, whose stubs are placed in upload order, those sent for the first
+  time before those sent again, and stop at the first past the head limit (§2.1);
+- the **name lines**, newest first, so that the newest files are named;
+- the **files of a search step before the first row**, newest first, for the same reason.
+
+What is left out is always accounted for:
 
 - an **earlier file** with a usable index or a row is named, or is counted in the grouped
   line or, as the last point says, in the marker. Naming every file has the first claim:
@@ -326,7 +331,8 @@ same turn or a later one.
   and the section allocator does not cut it. No share of the cap is held back for historical
   evidence.
 - **INV-EC-2 (no cliff):** an oversized item is skipped and the fill continues;
-  it does not `break` and drop every lower-ranked item behind it.
+  it does not `break` and drop every lower-ranked item behind it. §2.3 names the
+  three kinds that do stop.
 - **INV-EC-3 (graceful degrade):** a row whose file's text cannot be shown keeps its
   summary line, a current-turn orphan that cannot fit the allotment degrades to a
   summary stub, and every earlier file with a usable index or a row is named in the

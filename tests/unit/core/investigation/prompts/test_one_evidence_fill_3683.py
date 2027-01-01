@@ -494,8 +494,8 @@ def test_where_no_file_is_left_out_the_search_step_is_as_it_was():
     assert cases.built_sections() == ORACLE["built"]
 
 
-def test_a_step_with_no_file_has_all_the_room_it_had():
-    assert cases.inference_sections() == ORACLE["inferences"]
+def test_a_step_with_no_new_file_has_the_room_it_had():
+    assert cases.empty_head_sections() == ORACLE["empty head"]
 
 
 # --- The instructions --------------------------------------------------------

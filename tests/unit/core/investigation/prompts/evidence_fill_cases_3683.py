@@ -1,7 +1,7 @@
 """Built cases for the evidence fill (#3683), and what ``main`` gave for them.
 
 ``evidence_fill_oracle_3683.json`` holds ``captured()`` as ``main`` gave it at
-d6435f055: run there, with this file copied into a ``git archive`` extract of
+aec0780af: run there, with this file copied into a ``git archive`` extract of
 that commit, by ``python -m
 tests.unit.core.investigation.prompts.evidence_fill_cases_3683 OUT.json``.
 Nothing in it is typed by hand.
@@ -215,16 +215,21 @@ def built_sections() -> dict[str, dict[str, int]]:
     return found
 
 
-def inference_sections() -> dict[str, int]:
-    """The same step's section on a case of six inferences and no file: each
-    size at which it changes, with what it then is."""
-    a_case = case(9, [], [row(n, None, turn=n) for n in range(1, 7)])
-    found: dict[str, int] = {}
-    last = None
-    for allotment in range(100, 700):
-        digest = _digest(section(a_case, allotment, DEFAULT_GIVEN))
-        if digest != last:
-            found[str(allotment)] = last = digest
+def empty_head_sections() -> dict[str, dict[str, int]]:
+    """The same step's section on two cases with no file sent this turn, where it
+    leaves no file out: each size at which it changes, with what it then is."""
+    files = [file(1, 1, output(1)), file(2, 2, output(2))]
+    inferences = [row(n, None, turn=n) for n in range(1, 7)]
+    cited = [row(n, files[n % 2], turn=n) for n in range(1, 7)]
+    found: dict[str, dict[str, int]] = {"no file": {}, "two files": {}}
+    for name, a_case in zip(found, (case(9, [], inferences), case(9, files, cited))):
+        last = None
+        for allotment in range(100, 1100):
+            text = section(a_case, allotment, DEFAULT_GIVEN)
+            digest = None if unnamed(text, a_case) else _digest(text)
+            if digest and digest != last:
+                found[name][str(allotment)] = digest
+            last = digest
     return found
 
 
@@ -280,7 +285,7 @@ def captured() -> dict:
     return {
         "recorded": recorded_sections(),
         "built": built_sections(),
-        "inferences": inference_sections(),
+        "empty head": empty_head_sections(),
         "fixed_tokens": fixed_tokens(),
     }
 
