@@ -5,9 +5,9 @@ masked by another:
 
 1. ``_rerank`` computed a blend, sorted on it and threw it away, so no consumer
    could see or act on the quantity that had ordered the list.
-2. ``_compute_metadata_score`` clamped at zero, which erased the whole demotion
-   half of the lifecycle signal — ``deprecated`` scored exactly as well as
-   ``draft``.
+2. The lifecycle signal (now ``_compute_trust_score``) was clamped at zero,
+   which erased its whole demotion half — ``deprecated`` scored exactly as well
+   as ``draft``.
 3. Term overlap weighted every query term equally, so a word in 6% of the
    corpus counted as much as one in 0.8% of it.
 4. The keyword arm passed the user's own capitalisation to a CASE-SENSITIVE
@@ -123,35 +123,18 @@ class TestTermOverlapIsIdfWeighted:
         ) == pytest.approx(0.0)
 
 
-class TestMetadataScoreDemotionSurvives:
+class TestTrustDemotionSurvives:
     def test_lifecycle_states_are_strictly_ordered(self):
-        score = KnowledgeVectorStore._compute_metadata_score
-        verified = score({"status": "verified"}, {})
-        in_review = score({"status": "in-review"}, {})
-        unknown = score({}, {})
-        draft = score({"status": "draft"}, {})
-        stale = score({"status": "stale"}, {})
-        deprecated = score({"status": "deprecated"}, {})
-        assert verified > in_review > unknown > draft > stale > deprecated, (
+        trust = KnowledgeVectorStore._compute_trust_score
+        scores = [
+            trust({"status": status})
+            for status in ("verified", "in-review", "draft", "stale", "deprecated")
+        ]
+        assert scores == sorted(set(scores), reverse=True), (
             "a DEPRECATED runbook must not score the same as a draft one — "
-            "the old max(0.0, ...) clamp collapsed the bottom three to 0.0"
+            "a max(0.0, ...) clamp once collapsed the bottom three to 0.0"
         )
-
-    def test_output_stays_in_unit_range(self):
-        score = KnowledgeVectorStore._compute_metadata_score
-        best = score(
-            {"status": "verified", "domain": "compute", "service": "linux"},
-            {"domain": "compute", "service": "linux"},
-        )
-        worst = score({"status": "deprecated"}, {})
-        assert 0.0 <= worst < best <= 1.0
-
-    def test_relative_gaps_between_components_are_preserved(self):
-        score = KnowledgeVectorStore._compute_metadata_score
-        # The documented components are +0.4 verified vs -0.1 draft: a gap of
-        # 0.5 on a range of 1.3.
-        gap = score({"status": "verified"}, {}) - score({"status": "draft"}, {})
-        assert gap == pytest.approx(0.5 / 1.3)
+        assert (scores[0], scores[-1]) == (1.0, 0.0)
 
 
 class TestRerankWritesBackTheScoreItRankedBy:
