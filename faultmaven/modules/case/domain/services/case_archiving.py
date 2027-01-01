@@ -1,9 +1,12 @@
-"""Archives one finished case, and checks the archive of one (#3576):
+"""Archives one finished case, checks the archive of one and trims one (#3576):
 ``docs/architecture/data-and-storage/case-archiving.md``.
 
 Under the case's gate the archive is written first, and one transaction then marks
 the case and records the archive. Stopped anywhere, the case is as it was, or it is
 archived. At most, objects that no row names are left in storage.
+
+One transaction trims a case: it removes the live data if all of it is in the
+archive that was just read in full.
 """
 
 import logging
@@ -23,12 +26,13 @@ from faultmaven.infrastructure.concurrency.inflight import (
 from faultmaven.infrastructure.persistence.database import get_db_session, get_engine
 from faultmaven.modules.case.domain.models.archiving import (
     ARCHIVE_AFTER,
+    TRIM_AFTER,
     ArchivingEnd,
     ArchivingStopped,
     MarkedCase,
     archive_due_from_rows,
 )
-from faultmaven.modules.case.infrastructure.archiving import marking
+from faultmaven.modules.case.infrastructure.archiving import marking, trimming
 from faultmaven.modules.case.infrastructure.archiving.archive import (
     Archive,
     ArchiveReadError,
@@ -38,6 +42,7 @@ from faultmaven.modules.case.infrastructure.archiving.archive import (
     own_damage,
     remove_archive,
     stored_archives,
+    verify_archive,
     write_archive,
 )
 from faultmaven.modules.case.infrastructure.archiving.content import ArchiveContentError
@@ -47,6 +52,10 @@ logger = logging.getLogger(__name__)
 
 #: How many finished cases are read at a time.
 PAGE = 200
+
+#: What a case's delete clears and the trim does not, by the eraser's name. The
+#: uploads' eraser removes the case's whole prefix, and the archive is under it.
+KEPT_BY_THE_TRIM = {"uploads", "runbook_conversion"}
 
 
 class _Later(Exception):
@@ -67,6 +76,8 @@ class CaseArchiver:
 
     storage: Optional[ArchiveStorage]
     gate: CaseDeleteGate
+    #: The case delete's, without those of ``KEPT_BY_THE_TRIM``.
+    erasers: List[Any]
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
 
     async def without_an_end(self, enterprise_id: str) -> List[str]:
@@ -108,7 +119,13 @@ class CaseArchiver:
         return [MarkedCase(*row) for row in rows]
 
     async def check(
-        self, case_id: str, enterprise_id: str, *, renew: bool, accept_missing: bool
+        self,
+        case_id: str,
+        enterprise_id: str,
+        *,
+        renew: bool,
+        accept_missing: bool,
+        wrong: str = "",
     ) -> ArchivingEnd:
         case = (enterprise_id, case_id)
 
@@ -122,15 +139,104 @@ class CaseArchiver:
             await marking.record_archive(session, archive, self.clock())
 
         async def work(gate: CaseTombstone) -> ArchivingEnd:
-            trimmed, wrong = await self._look_at_the_archive(case)
-            if not wrong or trimmed or not renew:
+            trimmed, found = False, wrong
+            if not wrong:
+                trimmed, found = await self._look_at_the_archive(case)
+            if not found or trimmed or not renew:
                 kind = "damaged" if trimmed else "bad"
-                return ArchivingEnd(kind if wrong else "good", wrong)
+                return ArchivingEnd(kind if found else "good", found)
             await self.remove_unnamed_archives(case, gate)
             await self._write_and_record(case, gate, look, record, accept_missing)
-            return ArchivingEnd("renewed", wrong)
+            return ArchivingEnd("renewed", found)
 
-        return await self._under_the_gate(case, work, checking=True)
+        failed = "Archive of case %s was not checked: %s"
+        return await self._under_the_gate(case, work, failed)
+
+    async def trim(
+        self, case_id: str, enterprise_id: str, *, remove: bool
+    ) -> ArchivingEnd:
+        case = (enterprise_id, case_id)
+
+        async def work(gate: CaseTombstone) -> ArchivingEnd:
+            written_by = self.clock() - TRIM_AFTER
+            async with get_db_session() as session:
+                archive = await trimming.archive_to_trim(session, case, written_by)
+            if archive is None:
+                raise _Later()
+            try:
+                check = await verify_archive(self.storage, archive)
+            except ArchiveReadError as error:
+                return ArchivingEnd("bad", str(error))
+            found = [*check.own.items(), *check.uploads.items()]
+            wrong = ", ".join(f"{name} {what}" for name, what in found)
+            if check.uploads:
+                return ArchivingEnd("refused", f"not trimmed: {wrong}")
+            if not wrong and check.returned:
+                wrong = f"it names as missing and has {' '.join(check.returned)}"
+            if not wrong:
+                given = (gate, archive, check.manifest, remove)
+                wrong = await self._compare_and_remove(*given)
+            equal = "trimmed" if remove else "trimmable"
+            return ArchivingEnd("bad" if wrong else equal, wrong)
+
+        return await self._under_the_gate(case, work, "Case %s was not trimmed: %s")
+
+    async def _compare_and_remove(
+        self, gate: CaseTombstone, archive: Archive, manifest: Any, remove: bool
+    ) -> str:
+        """Lock all of the case and say how it differs from its archive. If it does not,
+        and with ``remove``, remove its live data in the same transaction."""
+        case, committing = (archive.enterprise_id, archive.case_id), False
+        try:
+            async with get_db_session() as session:
+                await trimming.bound_lock_waits(session)
+                # In this order, as in ``_write_and_record``. Every read comes last.
+                there = await marking.lock_case(session, case[1])
+                if not there or not await gate.held():
+                    raise _Later()
+                locked, now = await trimming.lock_rows(session, case[1]), self.clock()
+                by = now - TRIM_AFTER
+                if await trimming.archive_to_trim(session, case, by) != archive:
+                    raise _Later()
+                wrong = await trimming.difference(session, archive, manifest, locked)
+                if wrong or not remove:
+                    await session.rollback()
+                    return wrong
+                await trimming.remove_rows(session, archive, locked, now)
+                committing = True  # last: an error before it committed nothing
+        except Exception as error:
+            last = (case[1], archive.archive_id, True)
+            if committing and await self._is_recorded(*last):
+                return ""  # it was committed, and only the answer was lost
+            if trimming.was_busy(error):
+                raise _Later() from error
+            raise
+        return ""
+
+    async def clear(self, case_id: str, enterprise_id: str) -> ArchivingEnd:
+        case = (enterprise_id, case_id)
+
+        async def work(gate: CaseTombstone) -> ArchivingEnd:
+            async with get_db_session() as session:
+                found = await marking.case_archives(session, *case)
+            if not found or not found.trimmed:
+                raise _Later()
+            for eraser in self.erasers:
+                try:
+                    await eraser.erase_case(case_id, enterprise_id)
+                except Exception as error:
+                    name, why = eraser.store_name, exception_class_chain(error)
+                    logger.error("Could not clear %s for %s: %s", name, case_id, why)
+                    try:  # of a case that is none: does the store answer?
+                        await eraser.erase_case(f"probe_{uuid4().hex}", enterprise_id)
+                    except Exception as down:
+                        raise ArchivingStopped(name) from down
+                    return ArchivingEnd("failed", f"{name} was not cleared")
+            async with get_db_session() as session:
+                await marking.record_clearing(session, case_id, self.clock())
+            return ArchivingEnd("cleared")
+
+        return await self._under_the_gate(case, work, "Case %s was not cleared: %s")
 
     async def _look_at_the_archive(self, case: CaseKey) -> Tuple[bool, str]:
         """Whether the marked case is trimmed, and what is wrong with the archive that
@@ -186,10 +292,10 @@ class CaseArchiver:
         self,
         case: CaseKey,
         work: Callable[[CaseTombstone], Awaitable[ArchivingEnd]],
-        *,
-        checking: bool = False,
+        failed: str = "",
     ) -> ArchivingEnd:
-        """Take the case's gate, do the work, and say how it ended."""
+        """Take the case's gate, do the work, and say how it ended. ``failed`` is what
+        the log says of an error, for the case's id and the error's name."""
         if self.storage is None:
             raise ArchivingStopped("the file storage")
         case_id = case[1]
@@ -214,9 +320,8 @@ class CaseArchiver:
             raise
         except Exception as error:
             await self._ask_the_stores(isinstance(error, CaseStorageError))
-            if checking:
-                why = exception_class_chain(error)
-                logger.error("Archive of case %s was not checked: %s", case_id, why)
+            if failed:
+                logger.error(failed, case_id, exception_class_chain(error))
             else:
                 # The frames say which check refused it, or where it failed.
                 logger.error("Case %s was not archived", case_id, exc_info=error)
@@ -295,15 +400,18 @@ class CaseArchiver:
                 raise _Later() from error  # a delete can have taken the rows
             raise
 
-    async def _is_recorded(self, case_id: str, archive_id: str) -> bool:
+    async def _is_recorded(
+        self, case_id: str, archive_id: str, trimmed: bool = False
+    ) -> bool:
         """Whether the last transaction was committed. A commit that was not answered
         can still land: it holds the case's row until then, and this waits for it."""
         try:
             async with get_db_session() as session:
                 await marking.lock_case(session, case_id)
-                return await marking.is_recorded(session, archive_id)
+                return await marking.is_recorded(session, archive_id, trimmed=trimmed)
         except Exception as error:
-            logger.error("Whether case %s was archived could not be read", case_id)
+            what = "trimmed" if trimmed else "archived"
+            logger.error("Whether case %s was %s could not be read", case_id, what)
             raise _OutcomeUnknown("the database") from error
 
     async def _ask_the_stores(self, storage_too: bool) -> None:

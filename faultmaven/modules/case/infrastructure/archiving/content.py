@@ -58,7 +58,12 @@ class CaseContent:
 
 
 async def build_case_content(
-    conn: AsyncConnection, case_id: str, enterprise_id: str, listed: dict
+    conn: AsyncConnection,
+    case_id: str,
+    enterprise_id: str,
+    listed: dict,
+    *,
+    every_row_is_locked: bool = False,
 ) -> CaseContent:
     """The case's content as ``listed`` defines it.
 
@@ -68,11 +73,18 @@ async def build_case_content(
     an earlier write: neither SQLAlchemy nor the driver begins one for a
     ``SELECT``.
 
+    ``every_row_is_locked``: the caller got one state by locks. On PostgreSQL its
+    transaction is ``READ COMMITTED`` and holds ``FOR UPDATE`` the case's row, then
+    every row of the case in each listed table, the parents before the rows that
+    name them: then none can be changed, go or, as it would need a lock on its
+    parent, come. On SQLite it began with ``BEGIN IMMEDIATE``. Only the level is
+    checked here.
+
     Every row of the case is read by the case's key alone, and one that names
     another enterprise is refused. Row-level security hides such a row before
     this check can see it: a session bound to an enterprise leaves it out.
     """
-    await _require_one_state(conn)
+    await _require_one_state(conn, by_locks=every_row_is_locked)
     tables = listed["tables"]
     missing: list[str] = []
     for name, entry in tables.items():
@@ -126,13 +138,16 @@ async def refuse_account_ids(
         raise ArchiveContentError(f"account id in {', '.join(sorted(places))}")
 
 
-async def _require_one_state(conn: AsyncConnection) -> None:
+async def _require_one_state(conn: AsyncConnection, *, by_locks: bool = False) -> None:
     """The level alone is not enough: it can be the session's default, with each
-    read in a transaction, and so a snapshot, of its own."""
+    read in a transaction, and so a snapshot, of its own. ``by_locks``: a snapshot
+    would be older than the locks, and lack what was committed while they waited."""
     driver = (await conn.get_raw_connection()).driver_connection
     if conn.dialect.name == "postgresql":
         level = text("SELECT current_setting('transaction_isolation')")
-        one_state = await conn.scalar(level) in ("repeatable read", "serializable")
+        snapshots = ("repeatable read", "serializable")
+        levels = ("read committed",) if by_locks else snapshots
+        one_state = await conn.scalar(level) in levels
         # Asked after a read: SQLAlchemy begins the transaction with the first.
         one_state = one_state and driver.is_in_transaction()
     else:

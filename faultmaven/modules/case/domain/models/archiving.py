@@ -10,20 +10,27 @@ from faultmaven.utils.datetime import parse_utc_timestamp
 
 ARCHIVE_AFTER = timedelta(days=90)
 NOTICE_BEFORE = timedelta(days=14)
-
+#: How long the live data stays after the archive that counts was written, and for
+#: how long after the trim the other stores are cleared again at every run.
+TRIM_AFTER = timedelta(days=60)
+CLEARED_FOR = timedelta(days=60)
 
 #: Of a check. ``bad``: the case needs a new archive. ``renewed``: it got one.
 #: ``damaged``: the case is trimmed, and gets none.
 _OfACheck = Literal["good", "bad", "renewed", "damaged"]
 
+#: Of a trim, which can be ``bad`` too. ``trimmable``: it would have been trimmed.
+#: ``cleared``: the other stores were cleared of a trimmed case.
+_OfATrim = Literal["trimmed", "trimmable", "cleared"]
+
 
 class ArchivingEnd(NamedTuple):
-    """What became of a due case, or of the check of a marked one. ``left``: a limit
+    """What became of a due case, or of the check or trim of a marked one. ``left``: a limit
     of the run left it. ``later``: something else came first. ``refused``: it cannot
     be archived as it is. ``failed``: an error at this case. ``reason`` says what is
     wrong, with ids alone."""
 
-    kind: Literal["archived", "left", "later", "refused", "failed", _OfACheck]
+    kind: Literal["archived", "left", "later", "refused", "failed", _OfACheck, _OfATrim]
     reason: str = ""
 
 
@@ -36,6 +43,11 @@ class MarkedCase(NamedTuple):
     since: datetime
     case_id: str
     enterprise_id: str
+    #: Of the newest archive: when it was written, the case was trimmed, and the
+    #: other stores were last cleared.
+    written_at: Optional[datetime] = None
+    trimmed_at: Optional[datetime] = None
+    cleared_at: Optional[datetime] = None
 
 
 class ArchivingStopped(Exception):

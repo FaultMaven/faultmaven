@@ -132,12 +132,15 @@ class ArchiveCheck:
     could be checked and it is the only one.
 
     ``never_held`` has the file ids of the uploads that the manifest itself names
-    as missing when it was written. Storage that was not there then can look like
-    that, so what removes live data has to look at these as well."""
+    as missing when it was written, and ``returned`` those of them that are in
+    storage now: storage that was not there then can look like that. ``manifest``
+    is the one that was read."""
 
     own: dict[str, str]
     uploads: dict[str, str]
     never_held: list[str] = field(default_factory=list)
+    returned: list[str] = field(default_factory=list)
+    manifest: dict = field(default_factory=dict, repr=False, compare=False)
 
 
 async def write_archive(
@@ -270,9 +273,8 @@ async def own_damage(
 
 
 async def verify_archive(storage: ArchiveStorage, archive: Archive) -> ArchiveCheck:
-    """Look at every object the manifest names, one at a time. An upload that it
-    names as missing is in ``never_held``, and not looked for; one that has no
-    key is not named.
+    """Look at every object the manifest names, one at a time. Of an upload that it
+    names as missing only the size is asked for; one that has no key is not named.
 
     An error of storage is raised: it says nothing about the object.
 
@@ -282,13 +284,16 @@ async def verify_archive(storage: ArchiveStorage, archive: Archive) -> ArchiveCh
     manifest, wrong = await _manifest(storage, archive)
     if wrong:
         return ArchiveCheck({MANIFEST: wrong}, {})
-    check = ArchiveCheck({}, {})
+    check = ArchiveCheck({}, {}, manifest=manifest)
+    case = (archive.enterprise_id, archive.case_id)
     for name, entry in manifest["objects"].items():
         if wrong := await _wrong(storage, archive, entry):
             check.own[name] = wrong
     for entry in manifest["uploads"]:
         if entry["status"] == "missing":
             check.never_held.append(entry["file_id"])
+            if await storage.case_object_size(*case, entry["key"]) is not None:
+                check.returned.append(entry["file_id"])
         elif entry["status"] == "stored" and (
             wrong := await _wrong(storage, archive, entry)
         ):

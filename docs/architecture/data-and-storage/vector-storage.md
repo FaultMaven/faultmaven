@@ -317,7 +317,7 @@ No query result or embedding is cached; the stores are in the [store registry](.
 
 ### 5.2 Case Collections (`case_{case_id}`)
 
-**Lifecycle**: collections exist for as long as the case exists in the database. Cleanup is triggered by **case deletion** (immediate) and by a **scheduled background sweep** (every 6 hours, as a safety net for missed deletions). RESOLVED, CLOSED, and archived cases retain their evidence collections — they remain queryable via the `answer_from_case_evidence` tool.
+**Lifecycle**: collections exist for as long as the case exists in the database. Cleanup is triggered by **case deletion** (immediate) and by a **scheduled background sweep** (every 6 hours, as a safety net for missed deletions). The collection of an archived case goes when its live data is trimmed ([Case Archiving](case-archiving.md#the-trim)). RESOLVED and CLOSED cases retain their evidence collections — they remain queryable via the `answer_from_case_evidence` tool.
 
 **Creation**:
 

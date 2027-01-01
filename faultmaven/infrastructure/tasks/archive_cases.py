@@ -1,6 +1,7 @@
 """One run of the archiving of finished cases (#3576), for ``fm-archive-cases``, as
-the application's role: archive the cases that are due, each enterprise in turn, then
-check the archives. ``ICaseArchiver`` does either for one case."""
+the application's role: clear the stores of the trimmed cases, archive the cases that
+are due, trim those archived long enough ago, then check the archives.
+``ICaseArchiver`` does each for one case."""
 
 import logging
 import time
@@ -18,6 +19,8 @@ from faultmaven.config.tenant_context import (
 from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.infrastructure.persistence.models import EnterpriseModel
 from faultmaven.modules.case.contracts import (
+    CLEARED_FOR,
+    TRIM_AFTER,
     ArchivingEnd,
     ArchivingStopped,
     ICaseArchiver,
@@ -51,6 +54,9 @@ class ArchivingRun:
     ends: "Counter[str]" = field(default_factory=Counter)  # by ArchivingEnd.kind
     wrong: Dict[str, str] = field(default_factory=dict)  # what, by the case's id
     oldest_due: Optional[datetime] = None  # of the cases that wait for the next run
+    trims: "Counter[str]" = field(default_factory=Counter)  # by ArchivingEnd.kind
+    trimmable: List[str] = field(default_factory=list)  # not trimmed: only compared
+    clears: "Counter[str]" = field(default_factory=Counter)  # by ArchivingEnd.kind
     checks: "Counter[str]" = field(default_factory=Counter)  # by ArchivingEnd.kind
     oldest_unchecked: Optional[datetime] = None  # since when; of those not found good
     stopped: str = ""  # the store whose failure ended the run
@@ -65,7 +71,7 @@ class ArchivingRun:
 
     async def end_of(
         self, ends: "Counter[str]", case_id: str, work: Awaitable[ArchivingEnd]
-    ) -> str:
+    ) -> ArchivingEnd:
         """Do the work on the case, and count and report how it ended. What was said
         of its archive at the first look stays, unless this writes a new one."""
         before = f"{self.wrong[case_id]}; " if case_id in self.wrong else ""
@@ -79,7 +85,7 @@ class ArchivingRun:
             self.wrong[case_id] = f"{_SAID[end.kind]}, {end.reason}"
         elif end.reason:
             self.wrong[case_id] = f"{before}{end.kind}, {end.reason}"
-        return end.kind
+        return end
 
 
 async def archive_cases(
@@ -90,21 +96,38 @@ async def archive_cases(
     max_seconds: float,
     only: Optional[str] = None,
     accept_missing: bool = False,
+    trim: bool = False,
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     timer: Callable[[], float] = time.monotonic,
 ) -> ArchivingRun:
-    """Archive the cases that are due, ``max_cases`` at most, then check the archives
-    of the marked ones. Begin none after ``max_seconds``. The rest are counted.
-    ``only``: the case of that id alone.
+    """Archive the cases that are due, compare those archived 60 days ago with their
+    archives, then check the archives of the marked ones. ``trim``: remove the live
+    data of those that are equal, and first clear the stores of the trimmed ones.
+    Archive, trim and clear ``max_cases`` each at most. Begin none after
+    ``max_seconds``. The rest are counted. ``only``: the case of that id alone.
 
-    Without a ``start``, or before that day, it archives no case: it counts those
-    whose 90 days have passed. A store found not to answer ends the run."""
+    Without a ``start``, or before that day, it archives and trims no case: it counts
+    those whose 90 days have passed. A store found not to answer ends the run."""
     now = clock()
     run = ArchivingRun(now, counting=start is None or now.date() < start)
     ends_at = timer() + max_seconds
     bound = get_current_enterprise_id()
+
+    def may_begin(done: int) -> bool:
+        return done < max_cases and timer() < ends_at
+
+    async def marked_cases() -> List[MarkedCase]:
+        marked: List[MarkedCase] = []
+        for enterprise_id in enterprises:
+            set_current_enterprise_id(enterprise_id)
+            of_it = await archiver.marked_cases(enterprise_id)
+            marked += [case for case in of_it if only in (None, case.case_id)]
+        return marked
+
     try:
         enterprises = await _open_enterprises(now.date())
+        if trim:
+            await _clear(archiver, run, await marked_cases(), may_begin)
         for enterprise_id in enterprises:
             # Every transaction from here on reads this enterprise's rows alone.
             set_current_enterprise_id(enterprise_id)
@@ -120,21 +143,20 @@ async def archive_cases(
                 run.due += 1
                 if run.counting:
                     continue
-                if run.ends["archived"] < max_cases and timer() < ends_at:
+                if may_begin(run.ends["archived"]):
                     work = archiver.archive(
                         case_id, enterprise_id, start, accept_missing=accept_missing
                     )
-                    end = await run.end_of(run.ends, case_id, work)
+                    end = (await run.end_of(run.ends, case_id, work)).kind
                 else:
                     run.ends[end := "left"] += 1
                 if end in ("later", "left"):
                     run.oldest_due = min(run.oldest_due or due_at, due_at)
-        marked: List[MarkedCase] = []
-        for enterprise_id in enterprises:
-            set_current_enterprise_id(enterprise_id)
-            of_it = await archiver.marked_cases(enterprise_id)
-            marked += [case for case in of_it if only in (None, case.case_id)]
-        await _check(archiver, run, marked, accept_missing, lambda: timer() < ends_at)
+        marked = await marked_cases()
+        if not run.counting:
+            how = {"remove": trim, "accept_missing": accept_missing}
+            await _trim(archiver, run, marked, may_begin, **how)
+        await _check(archiver, run, marked, accept_missing, lambda: may_begin(0))
     except ArchivingStopped as error:
         run.stopped = error.store
         logger.error("The archiving run ended early", exc_info=error)
@@ -144,6 +166,57 @@ async def archive_cases(
     finally:
         set_current_enterprise_id(bound)
     return run
+
+
+async def _clear(
+    archiver: ICaseArchiver,
+    run: ArchivingRun,
+    marked: List[MarkedCase],
+    may_begin: Callable[[int], bool],
+) -> None:
+    """Clear the other stores of the trimmed cases: those never cleared first, then
+    those trimmed in the last 60 days, the one cleared longest ago in front."""
+    oldest = run.now - CLEARED_FOR
+    trimmed = [c for c in marked if c.trimmed_at]
+    due = [c for c in trimmed if not c.cleared_at or c.trimmed_at >= oldest]
+    due.sort(key=lambda c: (bool(c.cleared_at), c.cleared_at or c.trimmed_at))
+    for case in due:
+        if may_begin(run.clears["cleared"]):
+            set_current_enterprise_id(case.enterprise_id)
+            work = archiver.clear(case.case_id, case.enterprise_id)
+            await run.end_of(run.clears, case.case_id, work)
+        else:
+            run.clears["left"] += 1
+
+
+async def _trim(
+    archiver: ICaseArchiver,
+    run: ArchivingRun,
+    marked: List[MarkedCase],
+    may_begin: Callable[[int], bool],
+    *,
+    remove: bool,
+    accept_missing: bool,
+) -> None:
+    """Trim the cases archived 60 days ago, or without ``remove`` only compare them,
+    the one archived first in front. One whose archive is not good gets a new one."""
+    last = run.now - TRIM_AFTER
+    due = [c for c in marked if c.written_at and not c.trimmed_at]
+    due = [c for c in due if c.written_at <= last]
+    for case in sorted(due, key=lambda c: c.written_at):
+        if not may_begin(run.trims["trimmed"] + run.trims["trimmable"]):
+            run.trims["left"] += 1
+            continue
+        set_current_enterprise_id(case.enterprise_id)
+        id, it = case.case_id, (case.case_id, case.enterprise_id)
+        end = await run.end_of(run.trims, id, archiver.trim(*it, remove=remove))
+        if end.kind == "trimmable":
+            run.trimmable.append(id)
+        elif end.kind == "trimmed":
+            await run.end_of(run.clears, id, archiver.clear(*it))
+        elif end.kind == "bad":
+            how = {"accept_missing": accept_missing, "wrong": end.reason}
+            await run.end_of(run.checks, id, archiver.check(*it, renew=True, **how))
 
 
 async def _check(
@@ -164,7 +237,7 @@ async def _check(
                 set_current_enterprise_id(case.enterprise_id)
                 how = {"renew": renew, "accept_missing": accept_missing}
                 work = archiver.check(id, case.enterprise_id, **how)
-                end = await run.end_of(run.checks, id, work)
+                end = (await run.end_of(run.checks, id, work)).kind
             else:
                 run.checks[end] += 1
             if end == "bad":

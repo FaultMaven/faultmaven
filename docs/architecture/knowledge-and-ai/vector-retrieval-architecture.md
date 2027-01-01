@@ -294,7 +294,7 @@ Evidence retrieval is governed by the data preprocessing architecture and is doc
 
 ### Collection Strategy
 
-Each case gets its own ChromaDB collection: `case_{case_id}`. A collection exists as long as its case: the case's delete removes it, and archiving a case leaves it as it is ([Case Archiving](../data-and-storage/case-archiving.md)).
+Each case gets its own ChromaDB collection: `case_{case_id}`. A collection exists as long as its case: the case's delete removes it. Archiving a case leaves it as it is, and the trim of an archived case removes it ([Case Archiving](../data-and-storage/case-archiving.md)).
 
 ### Chunking Parameters
 

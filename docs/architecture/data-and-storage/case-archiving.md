@@ -1,8 +1,8 @@
 # Case Archiving
 
-**Status:** being built. *The mark*, *The job*, *The archive* and *Reading the record* describe what
-the code does. The trim and the undo are not built. No case is archived yet: no start date is set,
-and nothing schedules the job. The work is
+**Status:** being built. *The mark*, *The job*, *The archive*, *Reading the record* and *The trim*
+describe what the code does. The undo is not built, and until it is, `--trim` is not to be used. No
+case is archived yet: no start date is set, and nothing schedules the job. The work is
 [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
 stays so: the hosted service switches it on after the last stage.
 
@@ -126,7 +126,8 @@ is named with "the run ended at this case". An operator can archive a case whose
 its id (`--case`, `--accept-missing-uploads`); its archive names the upload as missing.
 
 A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case
-that was not archived does not count towards the 300. Nothing bounds the time of one case but the
+that was not archived does not count towards the 300. The trim and the clearing of the stores have a
+limit of 300 each of their own. Nothing bounds the time of one case but the
 limits of its statements and of its calls to storage and to Redis. One of those to Redis is made
 while the case's row is locked.
 
@@ -140,7 +141,7 @@ same, for the cases that are marked.
 
 ### The check of the archives
 
-When the cases that are due are done, and in the time that is left of the 30 minutes, the run looks
+When the trim is done too, and in the time that is left of the 30 minutes, the run looks
 at the archive that counts of each marked case. It reads the list of them from every open enterprise
 first, and then goes over all of them in one order: those never checked, then the one checked
 longest ago. So the order holds across enterprises, and every case is looked at bound to its own.
@@ -327,30 +328,60 @@ Three things are not offered:
 ## The trim
 
 The live data stays for 60 days after the archive that counts was written, which is longer than any
-backup can be restored.
+backup can be restored. Then `fm-archive-cases` compares the case with that archive. Only with
+`--trim` does it remove anything. Without it, it goes to the end of the comparison, rolls back and
+names the cases that would be trimmed. Before the start date, or without one, it does neither.
 
-1. **Check.** Every object the manifest names must be there and match its hash, uploads included,
-   except those it names as missing. If one is not, the job removes nothing and raises an alert. An
-   upload lost since the archive was written is put back from a backup, or the operator undoes the
-   archiving, and the next archive names it as missing. The check also gives the uploads that the
-   manifest names as missing, and the job has to look at them before it removes anything: storage
-   that was not there when the archive was written can look the same.
-2. **One transaction,** at `READ COMMITTED` and without a savepoint. The first statement that touches
-   the case locks its row `FOR UPDATE`; then it locks the case's other rows. Only after that does it
-   read or delete anything of the case. It checks that the case is marked and not trimmed. It builds the
-   content again from the live rows, with the tables, columns and left-out paths that the manifest
-   lists, and compares its hash. If they are equal, it deletes the case's child rows, empties the
-   case's own row, raises its version and last records the trim. All of it commits, or none.
-3. **Clear the stores.** After the commit, the job clears the stores that a case's delete clears,
-   except the uploads, the archive and the runbook drafts. Every run does this again for each case
-   trimmed in the last 60 days, which repairs a run that stopped here.
+A run goes in this order: it clears the stores of the cases already trimmed (with `--trim`), archives
+the cases that are due, trims, and checks the archives. Of one case, under its gate:
+
+1. **Check.** Every object the manifest names must be there and match its hash, uploads included.
+   Nothing is removed otherwise.
+
+   | What is found | What the job does |
+   |---|---|
+   | An object the archive itself wrote is missing or differs | it writes a new archive |
+   | An upload that the manifest names as missing is in storage: storage that was not there when the archive was written looks the same | it writes a new archive |
+   | An upload that the manifest names as missing still is | it goes on |
+   | Any other upload is missing or differs | it reports the case as refused, at every run |
+
+   An upload lost since the archive was written is put back from a backup, or the operator undoes the
+   archiving, and the next archive names it as missing.
+2. **One transaction,** at `READ COMMITTED` and without a savepoint.
+   1. It locks the case's row `FOR UPDATE`, asks whether it still holds the gate, and locks every
+      other row of the case, in each table after the ones that its rows name. A new row needs a lock
+      on the row it names, so from then on none can come, change or go. A lock that is not had within
+      0.8 seconds, divided among the tables, or a deadlock leaves the case for the next run. SQLite
+      has one writer, and the transaction begins as that.
+   2. It reads the case again: marked, not trimmed, not being deleted, of an open enterprise, and with
+      the archive of step 1 as the one that counts.
+   3. It builds the content again from the live rows, with the tables, columns and left-out paths that
+      the manifest lists, and compares its hash. The list has to name every table that the code names.
+   4. If they are equal, it deletes the rows of each table, the link rows before those they link and
+      the evidence before the uploads it names. It compares the rows that were locked, in the content
+      and deleted, table by table, and rolls back if they are not as many. It empties the case's own
+      row and raises its version. Last it writes `trimmed_at`, on exactly the archive of step 1.
+
+   All of it commits, or none. After an error of the commit itself it reads `trimmed_at` under the
+   case's lock, as the job does after writing an archive. Where that cannot be read, the run ends.
+3. **Clear the stores.** After the commit, the job clears the stores that a case's delete clears:
+   traces, session pointers, vectors, redaction placeholders and stored answers. Two are left out by
+   name: the uploads, whose eraser would take the archive too, and the runbook drafts. Then it writes
+   `cleared_at`. Where a store fails, that time stays as it was. Every run with `--trim` begins with
+   the cases that were never cleared, and then clears again those trimmed in the last 60 days, the
+   one cleared longest ago first. That repairs a run that stopped here.
 
 **If the content differs,** the transaction changes nothing. The job writes a new archive from the
-live case and the 60 days start again. Any such case raises an alert. The replaced archive and its
-row stay, and go only with the case or an undo, so that a damaged live case can still be compared
-with it and repaired. A new column that is not listed does not count as a difference. A listed table
-that does not exist does, and so do a listed column that the snapshot does not show and a migration
-that rewrites content.
+live case, as the check of the archives does, and the 60 days start again. The run names the case
+and exits 1. The replaced archive and its row stay, and go only with the case or an undo, so that a
+damaged live case can still be compared with it and repaired. A listed table or column that is gone
+counts as a difference, and so does a migration that rewrites content, and a table that the code's
+list gained since.
+
+**What goes without a copy:** the receipts of turns and the rows of spend per turn, which the list
+leaves out by name, and every column that the archive's own list does not name. A column added after
+the archive was written is one: it is not a difference, and what a migration put into it is lost
+([Database Migrations](../../guides/database-migrations.md)).
 
 **What stays:** the case's row; the case's shares, so that links still lead to the record; the
 uploads and the archive. The orphan clean-up passes over every upload of a marked case. It asks the
@@ -366,9 +397,14 @@ The row holds what `GET /cases/{id}` shows of an archived case:
   milestones and the closing line are made from its codes, ids and turn numbers.
 - **Emptied:** every other column that holds something of the case.
 
-One function (`archiving/emptied_row.py`) decides this for every column; nothing calls it yet. Tests
-fail for a new column, and for a new string field of the record, until it is classed. The operator's
-list and the usage figures read the row too, so they then count the case's turns without its asides.
+One function (`archiving/emptied_row.py`) decides this for every column. Tests fail for a new column,
+and for a new string field of the record, until it is classed.
+
+**What the operator sees afterwards.** The list of cases shows the turn number without the asides;
+its other fields are as before. The gauge of cases by state still counts the case. The two gauges of
+turns and duration look at cases that ended in the last 7 days, which a trimmed one never did. The
+usage totals per day stay. The spend per turn is kept for 90 days by default, and the last user turn
+of a trimmed case is at least 150 days old.
 
 **What the database refuses for a trimmed case.** Triggers refuse a new row in every table whose
 rows name the case and go with it, a new archive row included, and an update of the case's own row

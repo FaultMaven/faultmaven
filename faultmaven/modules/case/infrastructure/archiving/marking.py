@@ -39,7 +39,7 @@ _RECORD = """
 """
 _WITH_ARCHIVES = """
     SELECT c.case_id, c.version, c.archived_at,
-        a.archive_id, a.written_at, a.trimmed_at, a.checked_at
+        a.archive_id, a.written_at, a.trimmed_at, a.cleared_at, a.checked_at
     FROM cases c JOIN enterprises e ON e.enterprise_id = c.enterprise_id
     LEFT JOIN case_archives a ON a.case_id = c.case_id
     WHERE c.enterprise_id = :enterprise_id AND c.deleting_since IS NULL
@@ -49,6 +49,15 @@ _CHECKED = """
     UPDATE case_archives SET checked_at = :now
     WHERE archive_id = :archive_id AND manifest_hash = :manifest_hash
     AND (trimmed_at IS NOT NULL) = :trimmed
+"""
+_TRIMMED = """
+    UPDATE case_archives SET trimmed_at = :now
+    WHERE archive_id = :archive_id AND manifest_hash = :manifest_hash
+    AND case_id = :case_id AND trimmed_at IS NULL
+"""
+_CLEARED = """
+    UPDATE case_archives SET cleared_at = :now
+    WHERE case_id = :case_id AND trimmed_at IS NOT NULL
 """
 
 
@@ -115,9 +124,7 @@ async def _with_user_turns(session: Any, rows: Any) -> List[FinishedCase]:
     return [FinishedCase(*row, tuple(turns[row.case_id])) for row in rows]
 
 
-async def marked_cases(
-    session: Any, enterprise_id: str
-) -> List[Tuple[bool, datetime, str, str]]:
+async def marked_cases(session: Any, enterprise_id: str) -> List[Tuple[Any, ...]]:
     """The fields of a ``MarkedCase`` for each marked case."""
     query = f"{_WITH_ARCHIVES} c.archived_at IS NOT NULL"
     query += " ORDER BY a.written_at, a.archive_id"
@@ -125,6 +132,7 @@ async def marked_cases(
     newest = {row.case_id: row for row in rows}  # a case's last row stays
     return [
         (bool(r.checked_at), _utc(since), id, enterprise_id)
+        + tuple(at and _utc(at) for at in (r.written_at, r.trimmed_at, r.cleared_at))
         for id, r in newest.items()
         if (since := r.checked_at or r.written_at or r.archived_at)
     ]
@@ -144,14 +152,16 @@ async def case_archives(
     return CaseArchives(rows[0].version, bool(rows[0].archived_at), ids, trimmed)
 
 
-async def lock_case(session: Any, case_id: str) -> None:
+async def lock_case(session: Any, case_id: str) -> bool:
     """Keep every other writer off the case until the transaction ends. It has to be
-    the first statement: then what is read next is what the last writer left."""
+    the first statement: then what is read next is what the last writer left. False
+    when there is no such case, and nothing is locked."""
+    query = "SELECT 1 FROM cases WHERE case_id = :case_id"
     if session.get_bind().dialect.name == "postgresql":
-        query = "SELECT 1 FROM cases WHERE case_id = :case_id FOR UPDATE"
-        await _run(session, query, case_id=case_id)
+        query += " FOR UPDATE"
     else:  # SQLite has one writer for the whole database.
         await _run(session, "BEGIN IMMEDIATE")
+    return bool((await _run(session, query, case_id=case_id)).scalar())
 
 
 async def mark_archived(session: Any, case: FinishedCase, now: datetime) -> None:
@@ -179,8 +189,21 @@ async def record_check(
     return bool(result.rowcount)
 
 
-async def is_recorded(session: Any, archive_id: str) -> bool:
+async def record_trim(session: Any, archive: Archive, now: datetime) -> None:
+    """Write that the case was trimmed, on the row of the archive that was read."""
+    given = {"archive_id": archive.archive_id, "manifest_hash": archive.manifest_hash}
+    await _write_one(session, _TRIMMED, now=now, case_id=archive.case_id, **given)
+
+
+async def record_clearing(session: Any, case_id: str, now: datetime) -> None:
+    """Write when the other stores were cleared of a trimmed case."""
+    await _write_one(session, _CLEARED, now=now, case_id=case_id)
+
+
+async def is_recorded(session: Any, archive_id: str, *, trimmed: bool = False) -> bool:
+    """Whether the archive has a row, or one that says ``trimmed``."""
     query = "SELECT 1 FROM case_archives WHERE archive_id = :archive_id"
+    query += " AND trimmed_at IS NOT NULL" * trimmed
     return bool((await _run(session, query, archive_id=archive_id)).scalar())
 
 

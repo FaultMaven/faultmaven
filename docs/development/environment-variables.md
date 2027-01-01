@@ -479,8 +479,9 @@ as `session_ttl_seconds`.
 archived in the hosted service only
 ([Case Archiving](../architecture/data-and-storage/case-archiving.md#the-mark)).
 With a date set, a case shows from 14 days before when it will be archived. From
-that date on, `fm-archive-cases` archives the cases that are due. With or
-without a date it checks the archives there are. Nothing
+that date on, `fm-archive-cases` archives the cases that are due, and with `--trim`
+removes the live data of those archived 60 days ago. With or without a date it
+checks the archives there are. Nothing
 schedules the command yet, and an archived case cannot be taken back yet: the
 undo is not built. `GET /admin/config/status` reports the date as
 `case_archiving_start_date`.
