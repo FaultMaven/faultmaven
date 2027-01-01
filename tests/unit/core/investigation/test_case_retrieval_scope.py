@@ -121,6 +121,7 @@ def _case(user_id: Optional[str] = DRIVER, enterprise_id: Optional[str] = ENT) -
         case_id="case-1",
         user_id=user_id,
         enterprise_id=enterprise_id,
+        runbook_use="all",
         progress=None,
     )
 

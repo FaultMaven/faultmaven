@@ -27,6 +27,7 @@ from faultmaven.core.investigation.kb_question import (
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
     case_retrieval_scope,
 )
+from faultmaven.utils.runbook_id import is_builtin_item_id
 
 logger = logging.getLogger(__name__)
 
@@ -195,10 +196,21 @@ async def look_up_kb_question(deps: Any, case: Any, question: dict) -> KbLookup:
     for r in ranked:
         if r.title not in shown_titles and r.title not in others:
             others.append(r.title)
+    use = case.runbook_use
     return KbLookup(
         status=KbLookupStatus.CANDIDATES,
         query=query,
         query_source=source,
         entries=entries,
         other_titles=tuple(others[:KB_QUESTION_MAX_OTHER_TITLES]),
+        all_left_out=use == "none",
+        left_out=frozenset(
+            e["parent_document_id"]
+            for e in entries
+            if e["parent_document_id"]
+            and (
+                use == "none"
+                or (use == "own" and is_builtin_item_id(e["parent_document_id"]))
+            )
+        ),
     )

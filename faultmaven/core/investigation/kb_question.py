@@ -125,6 +125,11 @@ class KbLookup:
     entries: tuple[dict, ...] = field(default_factory=tuple)
     #: Further runbook titles at or above the floor that were not shown.
     other_titles: tuple[str, ...] = field(default_factory=tuple)
+    #: Ids of the entries' runbooks that the case's settings leave out of its
+    #: investigation (``Case.runbook_use``). The user's question still finds them.
+    left_out: frozenset[str] = frozenset()
+    #: The settings leave every runbook out, ``other_titles`` too.
+    all_left_out: bool = False
 
 
 def kb_question_of(intent_data: Optional[Mapping[str, Any]]) -> Optional[dict]:
@@ -322,7 +327,15 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
         "excerpt is actually about it."
     )
     for n, entry in enumerate(lookup.entries, start=1):
-        lines.append(f"CANDIDATE {n}:")
+        out = entry.get("parent_document_id") in lookup.left_out
+        lines.append(
+            f"CANDIDATE {n}"
+            + (
+                " (this case's settings leave it out of the investigation):"
+                if out
+                else ":"
+            )
+        )
         lines.append(fence.element("kb_runbook_title", str(entry.get("title") or "")))
         lines.append(
             fence.element("kb_runbook_excerpt", str(entry.get("summary") or ""))
@@ -330,6 +343,16 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
     if lookup.other_titles:
         lines.append("Further runbooks the search returned, not shown above:")
         lines.append(fence.element("kb_runbook_titles", "\n".join(lookup.other_titles)))
+    if lookup.left_out:
+        lines.append(
+            "When you name a candidate marked as left out, add that this case's "
+            "investigation does not use it, by the case's settings."
+            + (
+                " The same goes for a further runbook."
+                if lookup.all_left_out and lookup.other_titles
+                else ""
+            )
+        )
     lines.append(
         "HOW TO ANSWER: If a candidate is about what was asked, name it by its "
         "title and answer from its excerpt; say these are excerpts and that "

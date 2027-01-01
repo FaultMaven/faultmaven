@@ -30,7 +30,7 @@ from faultmaven.core.investigation.milestone_engine.dependencies import (
 )
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
-    case_retrieval_scope,
+    investigation_scope,
 )
 from faultmaven.core.investigation.milestone_engine.structured_output import (
     _fix_enum_violations,
@@ -118,6 +118,7 @@ from faultmaven.infrastructure.security.secrets.reading import longest_wait
 from faultmaven.modules.agent.tools.kb_configs.case_evidence_config import (
     is_empty_result,
 )
+from faultmaven.modules.case.contracts import Case
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.model_context import prompt_sizing_identity
@@ -1806,6 +1807,19 @@ class StructuredOutputGenerator:
         except Exception:
             return False
 
+    def allowed_tools(
+        self, case: Case, allowed: Optional[GivenTools] = None
+    ) -> Optional[GivenTools]:
+        """``allowed`` less the runbook search when the case uses no runbooks;
+        ``None`` is every registered tool."""
+        if case.runbook_use != "none":
+            return allowed
+        if allowed is None:
+            allowed = frozenset(
+                tool.name for tool in self.deps.investigation_tools.get_all_tools()
+            )
+        return allowed - {"kb_qa"}
+
     def given_tools(self, allowed: Optional[GivenTools] = None) -> GivenTools:
         """The tool names a tool-loop turn gives the model (#1939).
 
@@ -1873,7 +1887,7 @@ class StructuredOutputGenerator:
         ``"system"`` sentinel.
 
         The KB scope ``kb_qa`` reads is keyed on the CASE, not on this
-        principal: the case driver's knowledge (``case_retrieval_scope``,
+        principal: the case driver's knowledge (``investigation_scope``,
         #1919), the same scope the runbook dedup uses. The
         driver is the case's effective driver (ADR-020), the only user who may
         submit a turn, so on a turn the two coincide.
@@ -1913,17 +1927,13 @@ class StructuredOutputGenerator:
             case_id=case.case_id,
             enterprise_id=enterprise_id,
             user_id=user_id,
-            # No usable enterprise: no scope at all, so ``kb_qa`` refuses
-            # rather than answer from the platform tier as if it were the
-            # driver's knowledge (#1775).
-            kb_scope_filter=(
-                await case_retrieval_scope(
-                    case,
-                    team_service=self.deps.team_service,
-                    share_repository=self.deps.share_repository,
-                )
-                if usable_tenant_id(enterprise_id)
-                else None
+            # ``None`` is no scope at all: ``kb_qa`` then refuses rather than
+            # answer from more than the case may search.
+            kb_scope_filter=await investigation_scope(
+                case,
+                team_service=self.deps.team_service,
+                share_repository=self.deps.share_repository,
+                knowledge_service=self.deps.knowledge_service,
             ),
             case_repository=self.deps.repository,
             metadata=metadata,

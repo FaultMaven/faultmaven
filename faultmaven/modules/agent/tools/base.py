@@ -72,6 +72,7 @@ class KbCitations:
     in_reply: frozenset[str] = frozenset()
     #: The ids the prompt lists as used by earlier replies.
     pointers: frozenset[str] = frozenset()
+    pointers_read: set[str] = field(default_factory=set)
     _sections: dict[str, dict[str, Any]] = field(default_factory=dict)
     _ids: dict[tuple[str, str], str] = field(default_factory=dict)
     _unattributed: set[str] = field(default_factory=set)

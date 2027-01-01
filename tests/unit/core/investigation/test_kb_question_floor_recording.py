@@ -86,6 +86,7 @@ async def _replay(row):
         effective_driver_id="user_driver",
         user_id="user_driver",
         enterprise_id="ent_1",
+        runbook_use="all",
     )
     return await look_up_kb_question(
         deps, case, {"kind": "lookup", "topic": row["topic"], "from_context": False}

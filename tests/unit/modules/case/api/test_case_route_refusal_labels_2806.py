@@ -88,6 +88,11 @@ READ_ROUTES = [
 #: route. The turn's driver refusal is the service's, pinned below.
 DRIVER_ROUTES = [
     ("PUT", "/cases/{id}", {"title": "Renamed"}),
+    (
+        "PUT",
+        "/cases/{id}/runbook-use",
+        {"use_runbooks": False, "use_builtin_runbooks": False},
+    ),
     ("POST", "/cases/{id}/title", None),
     ("POST", "/cases/sessions/s1/resume/{id}", None),
     ("POST", "/cases/{id}/reports", {"report_types": ["closure_summary"]}),

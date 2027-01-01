@@ -478,6 +478,8 @@ async def _row_to_case(
         "case_id": row.case_id,
         "user_id": row.user_id,
         "driver_id": row.driver_id,
+        "use_runbooks": row.use_runbooks,
+        "use_builtin_runbooks": row.use_builtin_runbooks,
         "deleting_since": row.deleting_since,
         "archived_at": row.archived_at,
         "archive_undone_at": row.archive_undone_at,

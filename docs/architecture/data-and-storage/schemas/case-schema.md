@@ -266,6 +266,8 @@ class Case(BaseModel):
     case_id: str                    # Primary key
     user_id: Optional[str]          # FK to users (RESTRICT, #1923) — the CREATOR (ADR-020)
     driver_id: Optional[str]        # FK to users (SET NULL) — the DRIVER; NULL = the creator drives (ADR-020)
+    use_runbooks: bool              # the investigation may search runbooks; no full-row save writes it
+    use_builtin_runbooks: bool      # and the built-in ones; read both through Case.runbook_use
     enterprise_id: str              # FK to enterprises (CASCADE) — the isolation key (ADR-017)
     organization_id: Optional[str]  # FK to organizations (SET NULL) — billing attribution only
     title: str                      # Max 200 chars
@@ -388,6 +390,11 @@ CREATE TABLE cases (
     -- The DRIVER (ADR-020, migration 012): who holds the investigation writes.
     -- NULL = the creator drives (effective driver = COALESCE(driver_id, user_id)).
     driver_id VARCHAR(36) REFERENCES users(user_id) ON DELETE SET NULL,
+
+    -- What the investigation may search (Case.runbook_use). Written by the INSERT
+    -- and by PUT /cases/{case_id}/runbook-use, never by a full-row save.
+    use_runbooks BOOLEAN NOT NULL DEFAULT TRUE,
+    use_builtin_runbooks BOOLEAN NOT NULL DEFAULT TRUE,
     title VARCHAR(200) NOT NULL,
     description TEXT NOT NULL DEFAULT '',
 

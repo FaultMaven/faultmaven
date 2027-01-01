@@ -13,7 +13,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import jwt
 import pytest
@@ -375,6 +375,18 @@ async def test_an_uncontended_change_is_stored_alone(accounts, field):
     assert after == user and after.updated_at > before.updated_at
     moved = {f for f in User.model_fields if getattr(after, f) != getattr(before, f)}
     assert moved == {field, "updated_at"}
+
+
+async def test_a_runbook_preference_is_stored_and_cleared(accounts):
+    """NULL is the deployment's default, so clearing one stores NULL."""
+    service = UserService(user_repo=accounts.repo, auth_service=MagicMock())
+    for on, built_in in ((False, True), (True, False), (None, None)):
+        await service.set_runbook_preferences(
+            U, use_runbooks=on, use_builtin_runbooks=built_in
+        )
+        stored = await accounts.repo.get(U)
+        assert (stored.use_runbooks, stored.use_builtin_runbooks) == (on, built_in)
+    assert (await accounts.row())["use_runbooks"] is None
 
 
 @pytest.mark.parametrize("field", ["email", "username"])

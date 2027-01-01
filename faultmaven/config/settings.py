@@ -2401,6 +2401,19 @@ class KnowledgeSettings(BaseSettings):
     enable_web_search: bool = Field(default=True)
     tavily_api_key: Optional[SecretStr] = Field(default=None)
 
+    # What a new case starts with. Read when a case is created, so a change here
+    # reaches no case that exists.
+    investigation_runbooks_default: bool = Field(
+        default=True,
+        validation_alias="INVESTIGATION_RUNBOOKS_DEFAULT",
+        description="Whether a new case's investigation may search runbooks.",
+    )
+    investigation_builtin_runbooks_default: bool = Field(
+        default=True,
+        validation_alias="INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT",
+        description="Whether that search includes the built-in runbooks.",
+    )
+
     # KB upload, update and verify index inside the request (#2055), so behind
     # a proxy read timeout a document that takes longer is cut off after all
     # the work. Set below that timeout, the window refuses such a document

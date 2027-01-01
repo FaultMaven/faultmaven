@@ -64,13 +64,15 @@ from faultmaven.exceptions import (
     DUPLICATE_REQUEST,
     EnterpriseUnavailableError,
     FaultMavenException,
+    NotFoundError,
     UserLookupFailed,
 )
 from faultmaven.infrastructure.concurrency.bounded import wait_within
 from faultmaven.infrastructure.logging.coordinator import current_correlation_id
 from faultmaven.infrastructure.observability.tracing import trace
+from faultmaven.models.api_models import conflict_response
 from faultmaven.models.interfaces_user import IOrganizationRepository
-from faultmaven.modules.auth.contracts import IUserQuery
+from faultmaven.modules.auth.contracts import IUserPreferences, IUserQuery
 from faultmaven.modules.auth.domain.models.api_auth import (
     AuthenticationRequiredError,
     AuthError,
@@ -79,10 +81,13 @@ from faultmaven.modules.auth.domain.models.api_auth import (
     LogoutResponse,
     OrganizationSummary,
     RevokeUserTokensResponse,
+    RunbookDefaults,
     TokenRefreshRequest,
     TokenRefreshResponse,
     TokenValidationError,
     UserInfoResponse,
+    UserPreferences,
+    UserPreferencesUpdate,
     UserProfile,
 )
 from faultmaven.modules.auth.domain.models.auth import DevUser, TokenStatus
@@ -1554,6 +1559,66 @@ async def get_current_user_profile(
     except Exception as e:
         logger.error(f"Get user profile failed: {exception_log_name(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Could not retrieve user profile")
+
+
+def _preferences_service(
+    user_service: Optional[IUserPreferences] = Depends(get_user_service_optional),
+) -> IUserPreferences:
+    """The account store behind the preferences, which cannot be answered
+    without it: 503, never a default passed off as the caller's choice."""
+    if user_service is None:
+        raise HTTPException(status_code=503, detail="User service not available")
+    return user_service
+
+
+def _preferences_of(user: Any) -> UserPreferences:
+    knowledge = get_settings().knowledge
+    return UserPreferences(
+        use_runbooks=user.use_runbooks,
+        use_builtin_runbooks=user.use_builtin_runbooks,
+        defaults=RunbookDefaults(
+            use_runbooks=knowledge.investigation_runbooks_default,
+            use_builtin_runbooks=knowledge.investigation_builtin_runbooks_default,
+        ),
+    )
+
+
+@router.get("/me/preferences", response_model=UserPreferences)
+@trace("auth_get_preferences")
+async def get_preferences(
+    current_user: DevUser = Depends(require_authentication),
+    user_service: IUserPreferences = Depends(_preferences_service),
+) -> UserPreferences:
+    """What the caller's new cases start with, and the deployment's defaults."""
+    user = await user_service.get_user(current_user.user_id)
+    if user is None:
+        raise NotFoundError("User", current_user.user_id)
+    return _preferences_of(user)
+
+
+@router.put(
+    "/me/preferences",
+    response_model=UserPreferences,
+    responses=conflict_response(
+        DUPLICATE_REQUEST,
+        lead="This request changed nothing: send it after `Retry-After`. ",
+    ),
+)
+@trace("auth_set_preferences")
+async def set_preferences(
+    request: UserPreferencesUpdate,
+    current_user: DevUser = Depends(require_authentication),
+    user_service: IUserPreferences = Depends(_preferences_service),
+) -> UserPreferences:
+    """Save what the caller's new cases start with.
+
+    Both values are sent; null is the deployment's default. No existing case
+    changes: a case's own values are set with `PUT /cases/{case_id}/runbook-use`.
+    """
+    user = await user_service.set_runbook_preferences(
+        current_user.user_id, **request.model_dump()
+    )
+    return _preferences_of(user)
 
 
 class AvailableScopesResponse(BaseModel):

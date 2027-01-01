@@ -123,9 +123,8 @@ class KBToolAdapter(AgentTool):
                     ),
                 )
             citations.show([section_id])
-            logger.info(
-                "kb_qa section read: used_earlier=%s", section_id in citations.pointers
-            )
+            if section_id in citations.pointers:
+                citations.pointers_read.add(section_id)
             return ToolResult(success=True, data=render_one(section_id, chunk))
 
         if not question:

@@ -138,6 +138,9 @@ OPTIONAL_AUTH_DEPENDENCIES = frozenset(
 #: the gate.
 SERVICE_PROVIDER_DEPENDENCIES = frozenset(
     {
+        # 503 with no account store, whoever asks; both preference routes carry
+        # ``require_authentication`` beside it.
+        "faultmaven.modules.auth.api.auth._preferences_service",
         "faultmaven.api.middleware.auth.get_auth_service",
         "faultmaven.api.v1.auth_dependencies.get_user_store",
         "faultmaven.modules.auth.api.oauth.get_oauth_service",

@@ -386,3 +386,115 @@ async def test_deleting_the_drivers_account_hands_the_case_back(world):
     stored = await world.run("get", case.case_id)
     assert stored.driver_id is None
     assert stored.effective_driver_id == world.creator
+
+
+# --- the runbook switches, stored the same way -------------------------------
+
+
+async def _switches(world, case_id):
+    stored = await world.run("get", case_id)
+    return stored.use_runbooks, stored.use_builtin_runbooks
+
+
+@pytest.mark.parametrize("values", [(False, True), (True, False), (True, True)])
+async def test_the_runbook_switches_are_stored_when_a_case_is_created(world, values):
+    case = world.case(use_runbooks=values[0], use_builtin_runbooks=values[1])
+    await world.run("save", case)
+    assert await _switches(world, case.case_id) == values
+    listed, _ = await world.run("list", user_id=world.creator)
+    assert [
+        (c.use_runbooks, c.use_builtin_runbooks)
+        for c in listed
+        if c.case_id == case.case_id
+    ] == [values]
+
+
+async def test_a_turns_save_does_not_undo_a_switch_changed_meanwhile(world):
+    case = world.case()
+    await world.run("save", case)
+    held = await world.run("get", case.case_id)
+    async with world.Session() as session:
+        await session.execute(
+            text("UPDATE cases SET use_runbooks = :off WHERE case_id = :c"),
+            {"off": False, "c": case.case_id},
+        )
+        await session.commit()
+
+    held.title = "Saved by the turn that was running"
+    await world.run("save", held)
+
+    assert (await world.run("get", case.case_id)).title == held.title
+    assert await _switches(world, case.case_id) == (False, True)
+
+
+OFF = {"use_runbooks": False, "use_builtin_runbooks": False}
+
+
+async def test_the_driver_changes_the_switches_and_nothing_else(world):
+    case = world.case(driver_id=world.driver)
+    await world.run("save", case)
+    before = await world.run("get", case.case_id)
+
+    change = ("update_runbook_use", case.case_id)
+    assert not await world.run(*change, driver_id=world.creator, **OFF)
+    assert await _switches(world, case.case_id) == (True, True)
+
+    assert await world.run(*change, driver_id=world.driver, **OFF)
+    after = await world.run("get", case.case_id)
+    assert after == before.model_copy(update=OFF)
+    assert after.version == before.version
+
+
+@pytest.mark.parametrize(
+    "sets",
+    [
+        # A finished case needs its end too, which the schema checks.
+        "state = 'resolved', closed_at = CURRENT_TIMESTAMP",
+        "state = 'closed', closed_at = CURRENT_TIMESTAMP",
+        "deleting_since = CURRENT_TIMESTAMP",
+        "archived_at = CURRENT_TIMESTAMP",
+    ],
+)
+async def test_the_switches_change_only_while_the_case_is_open(world, sets):
+    """On a case its creator drives, where ``driver_id`` is NULL."""
+    case = world.case(description="Checkout is slow")
+    await world.run("save", case)
+    change = ("update_runbook_use", case.case_id)
+    on = {"use_runbooks": True, "use_builtin_runbooks": True}
+    assert await world.run(*change, driver_id=world.creator, **OFF)
+
+    async with world.Session() as session:
+        await session.execute(
+            text(f"UPDATE cases SET {sets} WHERE case_id = :c"), {"c": case.case_id}
+        )
+        await session.commit()
+
+    assert not await world.run(*change, driver_id=world.creator, **on)
+    async with world.Session() as session:
+        row = await session.execute(
+            text("SELECT use_runbooks FROM cases WHERE case_id = :c"),
+            {"c": case.case_id},
+        )
+        assert bool(row.scalar_one()) is False
+
+
+async def test_a_case_stored_without_the_switches_searches_every_runbook(world):
+    """A pod from before the columns does not name them in its INSERT."""
+    case_id = f"case_{uuid4().hex[:12]}"
+    async with world.Session() as session:
+        await session.execute(
+            text(
+                "INSERT INTO cases (case_id, user_id, enterprise_id, title) "
+                "VALUES (:c, :u, :e, 'Older pod')"
+            ),
+            {"c": case_id, "u": world.creator, "e": world.enterprise},
+        )
+        await session.commit()
+        row = await session.execute(
+            text(
+                "SELECT use_runbooks, use_builtin_runbooks FROM cases "
+                "WHERE case_id = :c"
+            ),
+            {"c": case_id},
+        )
+        assert [bool(v) for v in row.one()] == [True, True]

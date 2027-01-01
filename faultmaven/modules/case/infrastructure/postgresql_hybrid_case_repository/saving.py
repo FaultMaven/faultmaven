@@ -91,6 +91,8 @@ async def _upsert_case_record(is_pg, db, case: Case) -> None:
                 -- driver_id is NOT written here (ADR-020): its one writer
                 -- is the versioned reassign/release (case_driver_sql), so a
                 -- full-row save can never write a driver back.
+                -- Nor are use_runbooks and use_builtin_runbooks, so a change
+                -- made while a turn runs is not undone by its save.
                 enterprise_id = :enterprise_id,
                 organization_id = :organization_id,
                 title = :title,
@@ -139,6 +141,7 @@ async def _upsert_case_record(is_pg, db, case: Case) -> None:
         # New case — plain INSERT with version = 1.
         insert_query = text(f"""
                 INSERT INTO cases (
+                    use_runbooks, use_builtin_runbooks,
                     case_id, user_id, driver_id, enterprise_id, organization_id, title, description, investigation_strategy,
                     state, source, closure_reason, current_turn, turns_without_progress,
                     created_at, updated_at, last_activity_at, resolved_at, closed_at,
@@ -148,6 +151,7 @@ async def _upsert_case_record(is_pg, db, case: Case) -> None:
                     escalation_state, documentation, progress, metadata,
                     version
                 ) VALUES (
+                    :use_runbooks, :use_builtin_runbooks,
                     :case_id, :user_id, :driver_id, :enterprise_id, :organization_id, :title, :description, :investigation_strategy,
                     :state, :source, :closure_reason, :current_turn, :turns_without_progress,
                     :created_at, :updated_at, :last_activity_at, :resolved_at, :closed_at,

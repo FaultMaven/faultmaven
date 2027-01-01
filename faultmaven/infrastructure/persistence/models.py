@@ -376,6 +376,10 @@ class UserModel(Base):
     # ``account_kind`` so a second integration is a new value here rather than a
     # third account kind. NULL for an individual.
     service_channel = Column(String(20), nullable=True)
+    # What this user's new cases start with (``cases.use_runbooks``,
+    # ``cases.use_builtin_runbooks``). NULL is the deployment's default.
+    use_runbooks = Column(Boolean, nullable=True)
+    use_builtin_runbooks = Column(Boolean, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("sso_provider", "sso_provider_id", name="users_sso_unique"),
@@ -1482,6 +1486,11 @@ class CaseModel(Base):
         nullable=True,
         index=True,
     )
+    # What the investigation may search: runbooks at all, and the built-in ones
+    # (``Case.runbook_use``). Set when the case is created; no full-row save
+    # writes them, so a change made during a turn is not written back.
+    use_runbooks = Column(Boolean, nullable=False, server_default="1")
+    use_builtin_runbooks = Column(Boolean, nullable=False, server_default="1")
     # The durable mark of a case delete (ADR-022), set before anything is
     # erased. Once it is set, triggers (revision 027) refuse every write to
     # the row and to the case's rows, and only the delete itself follows.
@@ -2841,8 +2850,8 @@ class CaseArchiveModel(Base):
     # When that data was cleared; NULL until then. From then on the database
     # refuses the case new rows and new content (``case_trimmed``).
     trimmed_at = Column(DateTime(timezone=True), nullable=True)
-    # When the other stores were last cleared of the case, and when this archive
-    # was last checked. Nothing sets either yet.
+    # When the other stores were last cleared of the case, which nothing sets yet,
+    # and when this archive was last found good.
     cleared_at = Column(DateTime(timezone=True), nullable=True)
     checked_at = Column(DateTime(timezone=True), nullable=True)
 

@@ -630,6 +630,13 @@ class FileStorageService(BaseService):
         call = partial(self.backend.delete_file, key)
         await self._on_case_key(enterprise_id, case_id, key, call)
 
+    async def list_archive_keys(self, enterprise_id: str, case_id: str) -> List[str]:
+        """What storage lists under the prefix of the case's archives. A caller
+        checks each key before it uses it."""
+        folder = f"{self._case_prefix(enterprise_id, case_id)}archive"
+        call = partial(self.backend.list_keys, prefix=f"{folder}/")
+        return await self._on_case_key(enterprise_id, case_id, folder, call)
+
     async def read_case_object(
         self, enterprise_id: str, case_id: str, key: str
     ) -> Optional[bytes]:
@@ -648,6 +655,17 @@ class FileStorageService(BaseService):
             await self.read_case_object(enterprise_id, case_id, key)
             return None
         return info.size_bytes
+
+    async def answer(self) -> None:
+        """Have storage answer something that belongs to no case: it reads an object
+        that was never written. An error means that storage itself has failed, and is
+        told by class only."""
+        try:
+            await self.backend.retrieve_file("never-written")
+        except Exception as e:
+            raise ServiceError(
+                f"Storage does not answer: {exception_class_chain(e)}"
+            ) from None
 
     async def _on_case_key(
         self, enterprise_id: str, case_id: str, key: str, call: Callable[[], Any]

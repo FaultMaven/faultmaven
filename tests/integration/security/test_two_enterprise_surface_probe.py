@@ -5506,6 +5506,51 @@ async def test_a_teammate_can_neither_take_the_wheel_nor_list_the_candidates(
     assert await _driver_state(world, case_id) == before
 
 
+_RUNBOOKS_OFF = {"use_runbooks": False, "use_builtin_runbooks": False}
+
+
+async def _runbook_switches(world, case_id: str):
+    """Both switches as stored, read as the superuser."""
+    async with world.superuser_engine.begin() as conn:
+        row = await conn.execute(
+            text(
+                "SELECT use_runbooks, use_builtin_runbooks FROM cases "
+                "WHERE case_id = :c"
+            ),
+            {"c": case_id},
+        )
+        return tuple(row.one())
+
+
+async def test_the_runbook_switches_refuse_the_other_party(world):
+    """Across the wall (both arms) B's case is absent to A, and keeps its
+    switches. The control is B's own write, under row security."""
+    case_id = world.b.case.case_id
+    path = f"/api/v1/cases/{case_id}/runbook-use"
+
+    refused = await as_a(world, "PUT", path, json=_RUNBOOKS_OFF)
+    assert refused.status_code == 404, refused.text[:300]
+    assert_no_b_content(refused, f"PUT {path}")
+    assert await _runbook_switches(world, case_id) == (True, True)
+
+    own = await as_b(world, "PUT", path, json=_RUNBOOKS_OFF)
+    assert own.status_code == 200, f"control: {own.text[:300]}"
+    assert await _runbook_switches(world, case_id) == (False, False)
+
+
+async def test_a_teammate_cannot_set_the_runbook_switches(shared_world):
+    """B reads A's case through T and does not drive it: 403, nothing written."""
+    world = shared_world
+    case_id = world.shared_case.case_id
+    path = f"/api/v1/cases/{case_id}/runbook-use"
+
+    refused = await as_teammate(world, "PUT", path, json=_RUNBOOKS_OFF)
+    assert refused.status_code == 403, refused.text[:300]
+    assert refused.headers.get("x-error-code") == "CASE_NOT_DRIVER"
+    assert_no_private_content(refused, f"PUT {path}")
+    assert await _runbook_switches(world, case_id) == (True, True)
+
+
 async def test_a_hand_off_moves_the_investigation_writes_and_not_governance(
     shared_world,
 ):
@@ -5772,6 +5817,10 @@ SURFACE_INVENTORY: dict[tuple[str, str], tuple[str, str]] = {
     ("PUT", "/api/v1/cases/{case_id}/driver"): (
         _PROBED,
         "both walls, the teammate's takeover (403), a non-candidate (422); rows",
+    ),
+    ("PUT", "/api/v1/cases/{case_id}/runbook-use"): (
+        _PROBED,
+        "both walls (404) and the teammate (403); the stored switches",
     ),
     # --- evidence, files --------------------------------------------------
     ("GET", "/api/v1/cases/{case_id}/evidence"): (_PROBED, "evidence listing"),

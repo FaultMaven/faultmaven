@@ -14,7 +14,11 @@ import pytest
 from faultmaven.cli import archive_cases as cli
 from faultmaven.config.deployment_coherence import DeploymentCoherenceError
 from faultmaven.infrastructure.tasks import archive_cases as task
-from faultmaven.modules.case.contracts import ArchivingEnd, ArchivingStopped
+from faultmaven.modules.case.contracts import (
+    ArchivingEnd,
+    ArchivingStopped,
+    MarkedCase,
+)
 from tests.unit.cli.test_finish_deletes_cli import _settings
 
 pytestmark = pytest.mark.unit
@@ -24,10 +28,12 @@ YESTERDAY = TODAY - timedelta(days=1)
 
 
 class _Archiver:
-    """The cases that are due with the end each has, and those with no end time."""
+    """The cases that are due with the end each has, those with no end time, and the
+    marked ones with the end of their check, last checked ``since``."""
 
     def __init__(self):
         self.due, self.no_end, self.archived = {}, [], []
+        self.marked, self.since, self.checked = {}, YESTERDAY, []
 
     async def without_an_end(self, enterprise_id):
         return self.no_end
@@ -42,6 +48,16 @@ class _Archiver:
         if isinstance(end, Exception):
             raise end
         return await end() if callable(end) else end
+
+    async def marked_cases(self, enterprise_id):
+        return [MarkedCase(True, self.since, id, enterprise_id) for id in self.marked]
+
+    async def check(self, case_id, enterprise_id, *, renew, accept_missing):
+        self.checked.append((case_id, renew, accept_missing))
+        end = self.marked[case_id]
+        if end.kind in ("renewed", "refused") and not renew:
+            return ArchivingEnd("bad", "why")
+        return end
 
 
 @pytest.fixture
@@ -119,7 +135,7 @@ def test_it_needs_no_key_that_lists_the_deletion_records(deployment, monkeypatch
 def test_the_report_has_the_counts_and_each_case_that_needs_someone(
     deployment, monkeypatch, capsys
 ):
-    failed = ArchivingEnd("failed", "a storage error", storage_failed=True)
+    failed = ArchivingEnd("failed", "a storage error")
     deployment.archiver.due = {
         "case_1": ArchivingEnd("archived"),
         "case_2": ArchivingEnd("later"),
@@ -136,6 +152,48 @@ def test_the_report_has_the_counts_and_each_case_that_needs_someone(
         "Case case_3: refused, uploads that are not in storage: file_1",
         "Case case_4: failed, a storage error",
     ]
+
+
+def test_the_report_has_the_checks(deployment, monkeypatch, capsys):
+    deployment.archiver.marked = {
+        "case_1": ArchivingEnd("good"),
+        "case_2": ArchivingEnd("renewed", "case.txt missing"),
+        "case_3": ArchivingEnd("refused", "uploads that are not in storage: file_1"),
+        "case_4": ArchivingEnd("damaged", "case.txt differs"),
+        "case_5": ArchivingEnd("later"),
+    }
+    deployment.archiver.since = TODAY - timedelta(days=3)
+    deployment.settings.case.archiving_start_date = None  # it checks all the same
+    assert _main(monkeypatch) == 1
+    assert capsys.readouterr().out.splitlines()[2:] == [
+        "Archives checked: Good: 1  Not good: 2  New: 1  Damaged: 1  Later: 1  "
+        "Refused: 1  Failed: 0  Left by the time: 0",
+        "The archive not checked for longest: 3 days",
+        "Case case_2: its archive was not good and a new one was written, "
+        "case.txt missing",
+        "Case case_3: its archive is not good, why; "
+        "refused, uploads that are not in storage: file_1",
+        "Case case_4: its archive, the only copy, is not good, case.txt differs",
+    ]
+
+
+@pytest.mark.parametrize(
+    "kind, days, code",
+    [
+        ("good", 9, 0),
+        ("later", 6, 0),
+        ("later", 8, 1),
+        ("renewed", 1, 1),
+        ("damaged", 1, 1),
+        ("refused", 1, 1),
+        ("failed", 1, 1),
+    ],
+)
+def test_exit_codes_of_the_checks(deployment, monkeypatch, kind, days, code):
+    reason = "" if kind in ("good", "later") else "why"
+    deployment.archiver.marked = {"c": ArchivingEnd(kind, reason)}
+    deployment.archiver.since = TODAY - timedelta(days=days)
+    assert _main(monkeypatch) == code
 
 
 @pytest.mark.parametrize(
@@ -179,7 +237,13 @@ def test_a_named_case(deployment, monkeypatch, capsys):
     assert "not found" not in capsys.readouterr().out
 
     assert _main(monkeypatch, "--case", "case_3") == 0
-    assert "Case case_3: not due, or not found\n" in capsys.readouterr().out
+    nothing = "Case case_3: neither due nor archived, or not found\n"
+    assert nothing in capsys.readouterr().out
+
+    deployment.archiver.marked = {"case_3": ArchivingEnd("good"), "case_4": None}
+    assert _main(monkeypatch, "--case", "case_3", "--accept-missing-uploads") == 0
+    assert deployment.archiver.checked == [("case_3", False, True)]
+    assert "not found" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

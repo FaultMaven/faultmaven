@@ -25,6 +25,7 @@ _REASONS = {
     "tenancy": "whose data it is and who pays; the manifest names the enterprise",
     ACCOUNT: "an account id: who owns, drives or did something",
     "mark": "where the case is in archiving or deletion",
+    "setting": "what the investigation may use; it stays on the case's row",
     "bookkeeping": "written by the software for itself, not part of the case",
 }
 
@@ -96,6 +97,7 @@ CASE_CONTENT: dict[str, Any] = {
             account="user_id driver_id",
             mark="deleting_since archived_at archive_undone_at",
             bookkeeping="version last_activity_at updated_at",
+            setting="use_runbooks use_builtin_runbooks",
             more={"left_out_paths": {"metadata": _METADATA_PATHS}},
         ),
         "causal_edges": _table(

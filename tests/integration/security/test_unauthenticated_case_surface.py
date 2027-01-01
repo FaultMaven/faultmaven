@@ -167,6 +167,10 @@ DRIVEN: dict[tuple[str, str], dict] = {
         "url": "/api/v1/cases/c1/driver",
         "json": {"driver_id": "u1"},
     },
+    ("PUT", "/api/v1/cases/{case_id}/runbook-use"): {
+        "url": "/api/v1/cases/c1/runbook-use",
+        "json": {"use_runbooks": False, "use_builtin_runbooks": False},
+    },
     # Joins the set because the handler now asks the case service whether the
     # caller reads the case (ADR-020 D2).
     ("PATCH", "/api/v1/cases/{case_id}/evidence/{evidence_id}/classification"): {

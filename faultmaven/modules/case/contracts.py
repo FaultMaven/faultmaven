@@ -468,6 +468,22 @@ class ICaseRepository(Protocol):
         """
         ...
 
+    async def update_runbook_use(
+        self,
+        case_id: str,
+        *,
+        driver_id: str,
+        use_runbooks: bool,
+        use_builtin_runbooks: bool,
+    ) -> bool:
+        """Write the two runbook switches (``Case.runbook_use``) iff
+        ``driver_id`` is the effective driver and the case is open: not
+        finished, being deleted or archived. The one writer of them after
+        creation: ``save`` leaves them as stored. Bumps no version, so a turn
+        in flight ends under what it loaded. Returns whether it wrote.
+        """
+        ...
+
     async def release_driver(
         self, case_id: str, *, driver_id: str, change: "CaseDriverChange"
     ) -> bool:
@@ -542,6 +558,7 @@ class CaseDTO:
 from faultmaven.modules.case.domain.models.archiving import (
     ArchivingEnd,
     ArchivingStopped,
+    MarkedCase,
 )
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.causal import (
@@ -745,6 +762,7 @@ from faultmaven.modules.case.domain.models.turn import (
     TerminalConfirmedVia,
     TurnOutcome,
     TurnProgress,
+    TurnRunbooks,
 )
 
 # ============================================================
@@ -867,13 +885,18 @@ class ICaseStoreEraser(Protocol):
 
 class CaseAccount(Protocol):
     """The account fields the case module reads: names for the case rows
-    (ADR-020 D5) and the facts that make an account a driver candidate (D4).
+    (ADR-020 D5), the facts that make an account a driver candidate (D4), and
+    what its new cases start with.
     Never an email address."""
 
     user_id: str
     display_name: str
     is_active: bool
     account_kind: str
+    #: What this account's new cases start with; ``None``: the deployment's
+    #: default.
+    use_runbooks: Optional[bool]
+    use_builtin_runbooks: Optional[bool]
 
 
 class ICaseArchiver(Protocol):
@@ -896,7 +919,16 @@ class ICaseArchiver(Protocol):
     ) -> ArchivingEnd:
         """Archive the case if it is due. ``accept_missing``: also when uploads of
         it are not in storage. Whatever happens, the case is as it was, or it is
-        archived. ``ArchivingStopped`` when Redis or the database failed."""
+        archived. ``ArchivingStopped`` when a store does not answer."""
+        ...
+
+    async def marked_cases(self, enterprise_id: str) -> List[MarkedCase]: ...
+
+    async def check(
+        self, case_id: str, enterprise_id: str, *, renew: bool, accept_missing: bool
+    ) -> ArchivingEnd:
+        """Look at the archive that counts of a marked case. With ``renew``, write a
+        new one if it needs one: ``accept_missing`` is then as for ``archive``."""
         ...
 
 
@@ -968,6 +1000,7 @@ __all__ = [
     # Case domain models
     "ArchivingEnd",
     "ArchivingStopped",
+    "MarkedCase",
     "BeforeCommit",
     "Case",
     "CaseAction",
@@ -1121,6 +1154,7 @@ __all__ = [
     "TerminalConfirmedVia",
     "TurnOutcome",
     "TurnProgress",
+    "TurnRunbooks",
     "PromptAllocation",
     "PromptSectionCut",
     "FixCause",

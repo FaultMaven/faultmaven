@@ -111,6 +111,8 @@ class _Accounts:
                 display_name=f"Name of {uid}",
                 is_active=active,
                 account_kind=kind,
+                use_runbooks=None,
+                use_builtin_runbooks=None,
                 enterprise_id=enterprise,
                 email=f"{uid}@example.com",
             )

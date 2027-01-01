@@ -3041,6 +3041,21 @@ class KnowledgeService(DocumentDeletionMixin):
         hits.sort(key=lambda r: (-r.get("score", 0.0), str(r.get("id"))))
         return hits[:k] if len(batch_filters) > 1 else hits
 
+    async def builtin_document_ids(self) -> List[str]:
+        """The id of every built-in runbook with a row: what a case that leaves
+        them out excludes from its search.
+
+        Read each time, so a pack loaded by another pod counts at once. A row
+        this session may not read cannot matter: the admission check reads the
+        same table and refuses its chunks. Raises when the read fails.
+        """
+        from faultmaven.modules.knowledge.infrastructure.persistence.knowledge_item_repository import (  # noqa: E501
+            DatabaseKnowledgeItemRepository,
+        )
+
+        async with self._db_session_factory() as session:
+            return await DatabaseKnowledgeItemRepository(session).builtin_item_ids()
+
     async def admitted_generations(self, document_ids: Sequence[str]) -> Dict[str, str]:
         """Of ``document_ids``, each whose row is complete, published and not marked,
         mapped to the ``vector_generation`` it carries: the KB retrieval

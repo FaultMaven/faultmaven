@@ -616,10 +616,10 @@ async def test_the_turn_sends_the_answer_the_instruction(monkeypatch, splits):
         llm_provider=provider, repository=MagicMock(), investigation_tools=registry
     )
     monkeypatch.setattr(
-        engine.generator, "build_da_tool_schemas", lambda: [_SEARCH_TOOL]
+        engine.generator, "build_da_tool_schemas", lambda allowed: [_SEARCH_TOOL]
     )
     monkeypatch.setattr(
-        engine.generator, "given_tools", lambda: frozenset({"search_file"})
+        engine.generator, "given_tools", lambda allowed: frozenset({"search_file"})
     )
     monkeypatch.setattr(
         engine.generator,

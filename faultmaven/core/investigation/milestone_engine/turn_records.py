@@ -31,6 +31,7 @@ from faultmaven.modules.case.contracts import (
     TerminalConfirmedVia,
     TurnOutcome,
     TurnProgress,
+    TurnRunbooks,
 )
 from faultmaven.utils.loggable_key import loggable_id
 
@@ -117,10 +118,12 @@ def _create_turn_record(
     agent_response_synthesized: bool = False,
     cause_at_start: FixCause | None = None,
     prompt_allocation: PromptAllocation | None = None,
+    runbooks: TurnRunbooks | None = None,
 ) -> TurnProgress:
     """Create turn progress record. ``cause_at_start`` is the ``FixCause``
     the turn's live apply took when it started (#2036 D2.3);
-    ``prompt_allocation`` how its prompt fit the budget (#3411)."""
+    ``prompt_allocation`` how its prompt fit the budget (#3411); ``runbooks``
+    what it did with runbooks."""
     # Multiple backstops (path-conditional emission rejection, milestone
     # ordering, data-quality blockers, prompt-injection alerts, etc.) each
     # add a notice through ``_add_system_feedback``, and a single turn can
@@ -160,6 +163,7 @@ def _create_turn_record(
         repair_pattern=repair_pattern,
         validation_repairs=validation_repairs or [],
         prompt_allocation=prompt_allocation,
+        runbooks=runbooks,
     )
 
 

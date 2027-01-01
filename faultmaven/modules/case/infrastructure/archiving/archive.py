@@ -14,12 +14,12 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Protocol
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
-from faultmaven.exceptions import ServiceError
+from faultmaven.exceptions import CaseStorageError, ServiceError
 from faultmaven.infrastructure.persistence.database import transaction_settings
 from faultmaven.infrastructure.persistence.models import CaseArchiveModel
 from faultmaven.modules.case.infrastructure.archiving.content import (
@@ -98,6 +98,12 @@ class ArchiveStorage(Protocol):
     async def delete_archive_object(
         self, enterprise_id: str, case_id: str, key: str
     ) -> None: ...
+
+    async def list_archive_keys(
+        self, enterprise_id: str, case_id: str
+    ) -> list[str]: ...
+
+    async def answer(self) -> None: ...
 
     async def read_case_object(
         self, enterprise_id: str, case_id: str, key: str
@@ -211,6 +217,56 @@ async def remove_archive(
     for name in (MANIFEST, TEXT, CONTENT):
         key = storage.archive_key(enterprise_id, case_id, archive_id, name)
         await storage.delete_archive_object(enterprise_id, case_id, key)
+
+
+async def stored_archives(
+    storage: ArchiveStorage, case_id: str, enterprise_id: str
+) -> set[str]:
+    """The ids of the archives of which storage lists an object. Only a key that is
+    one of this case's archives, spelled as it is written, counts."""
+    ids = set()
+    for key in await storage.list_archive_keys(enterprise_id, case_id):
+        *_, archive_id, name = f"//{key}".split("/")
+        try:
+            formed = str(UUID(archive_id)) == archive_id
+        except ValueError:
+            continue
+        own = storage.archive_key(enterprise_id, case_id, archive_id, name)
+        if formed and key == own and name in (MANIFEST, TEXT, CONTENT):
+            ids.add(archive_id)
+    return ids
+
+
+async def own_damage(
+    storage: ArchiveStorage, archive: Archive, *, in_full: bool
+) -> str:
+    """Which of the archive's own three objects are missing or differ, in words, or
+    "". The manifest is always read; the content and the text only ``in_full``, and
+    otherwise their sizes are compared. An object that storage failed to read is
+    "not read" beside one that is not good; without one, its error is raised."""
+    try:
+        manifest, wrong = await _manifest(storage, archive)
+    except ArchiveReadError as error:
+        return str(error)
+    found, unread = [f"{MANIFEST} {wrong}"] if wrong else [], []
+    for name, entry in sorted(manifest.get("objects", {}).items()):
+        try:
+            if in_full:
+                wrong = await _wrong(storage, archive, entry)
+            else:
+                size = await storage.case_object_size(
+                    archive.enterprise_id, archive.case_id, entry["key"]
+                )
+                wrong = MISSING if size is None else DIFFERS
+                wrong = "" if size == entry["size"] else wrong
+        except CaseStorageError as error:
+            wrong = "not read"
+            unread.append(error)
+        if wrong:
+            found.append(f"{name} {wrong}")
+    if unread and len(unread) == len(found):
+        raise unread[0]
+    return ", ".join(found)
 
 
 async def verify_archive(storage: ArchiveStorage, archive: Archive) -> ArchiveCheck:
