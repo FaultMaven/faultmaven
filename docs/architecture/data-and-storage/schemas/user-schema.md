@@ -211,7 +211,7 @@ CREATE TABLE users (
     service_channel VARCHAR(20),
 
     -- What the user's new cases start with; NULL = the deployment's default.
-    -- Nothing reads or writes them yet.
+    -- Written by PUT /auth/me/preferences, read when the user creates a case.
     use_runbooks BOOLEAN,
     use_builtin_runbooks BOOLEAN,
 

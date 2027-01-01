@@ -1759,6 +1759,18 @@
             "title": "Updated At",
             "type": "string"
           },
+          "use_builtin_runbooks": {
+            "default": true,
+            "description": "Whether that includes the built-in runbooks. Without effect while `use_runbooks` is false.",
+            "title": "Use Builtin Runbooks",
+            "type": "boolean"
+          },
+          "use_runbooks": {
+            "default": true,
+            "description": "Whether the case's investigation searches runbooks. Set when the case is created, from its creator's preference or the deployment's default, and changed by its driver with `PUT /cases/{case_id}/runbook-use`.",
+            "title": "Use Runbooks",
+            "type": "boolean"
+          },
           "user_id": {
             "title": "User Id",
             "type": "string"
@@ -2147,6 +2159,28 @@
           "generation_time_ms"
         ],
         "title": "CaseReport",
+        "type": "object"
+      },
+      "CaseRunbookUse": {
+        "additionalProperties": false,
+        "description": "Which runbooks a case's investigation may search.",
+        "properties": {
+          "use_builtin_runbooks": {
+            "description": "Whether that includes the built-in runbooks. Kept, and without effect, while `use_runbooks` is false.",
+            "title": "Use Builtin Runbooks",
+            "type": "boolean"
+          },
+          "use_runbooks": {
+            "description": "Whether the investigation searches runbooks at all",
+            "title": "Use Runbooks",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "use_runbooks",
+          "use_builtin_runbooks"
+        ],
+        "title": "CaseRunbookUse",
         "type": "object"
       },
       "CaseSearchRequest": {
@@ -6848,6 +6882,25 @@
         "title": "RunbookCreateRequest",
         "type": "object"
       },
+      "RunbookDefaults": {
+        "description": "What a new case starts with when its creator chose nothing.",
+        "properties": {
+          "use_builtin_runbooks": {
+            "title": "Use Builtin Runbooks",
+            "type": "boolean"
+          },
+          "use_runbooks": {
+            "title": "Use Runbooks",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "use_runbooks",
+          "use_builtin_runbooks"
+        ],
+        "title": "RunbookDefaults",
+        "type": "object"
+      },
       "RunbookDifficulty": {
         "description": "``difficulty`` (optional): the expertise a runbook assumes.",
         "enum": [
@@ -8339,6 +8392,83 @@
         "title": "UserInfoResponse",
         "type": "object"
       },
+      "UserPreferences": {
+        "additionalProperties": false,
+        "description": "The caller's preferences, with what stands in for a null.",
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/RunbookDefaults",
+            "description": "The deployment's values, in force where a preference is null"
+          },
+          "use_builtin_runbooks": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether that includes the built-in runbooks. Null: the deployment's default.",
+            "title": "Use Builtin Runbooks"
+          },
+          "use_runbooks": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the investigation of a new case searches runbooks. Null: the deployment's default.",
+            "title": "Use Runbooks"
+          }
+        },
+        "required": [
+          "use_runbooks",
+          "use_builtin_runbooks",
+          "defaults"
+        ],
+        "title": "UserPreferences",
+        "type": "object"
+      },
+      "UserPreferencesUpdate": {
+        "additionalProperties": false,
+        "description": "What the caller's new cases start with. Both are sent; null is the\ndeployment's default.",
+        "properties": {
+          "use_builtin_runbooks": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether that includes the built-in runbooks. Null: the deployment's default.",
+            "title": "Use Builtin Runbooks"
+          },
+          "use_runbooks": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the investigation of a new case searches runbooks. Null: the deployment's default.",
+            "title": "Use Runbooks"
+          }
+        },
+        "required": [
+          "use_runbooks",
+          "use_builtin_runbooks"
+        ],
+        "title": "UserPreferencesUpdate",
+        "type": "object"
+      },
       "UserProfile": {
         "description": "Public user profile information\n\nRepresents user information safe for API responses.\nExcludes sensitive information like hashed passwords.",
         "example": {
@@ -8519,7 +8649,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "19.13.2"
+    "version": "19.14.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -10288,6 +10418,98 @@
           }
         ],
         "summary": "Get Available Scopes",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/me/preferences": {
+      "get": {
+        "description": "What the caller's new cases start with, and the deployment's defaults.",
+        "operationId": "get_preferences_api_v1_auth_me_preferences_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPreferences"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Preferences",
+        "tags": [
+          "authentication"
+        ]
+      },
+      "put": {
+        "description": "Save what the caller's new cases start with.\n\nBoth values are sent; null is the deployment's default. No existing case\nchanges: a case's own values are set with `PUT /cases/{case_id}/runbook-use`.",
+        "operationId": "set_preferences_api_v1_auth_me_preferences_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPreferencesUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPreferences"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "This request changed nothing: send it after `Retry-After`. Told apart by `x-error-code`: `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "DUPLICATE_REQUEST"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Preferences",
         "tags": [
           "authentication"
         ]
@@ -13257,6 +13479,118 @@
           }
         ],
         "summary": "Download Case Report",
+        "tags": [
+          "cases"
+        ]
+      }
+    },
+    "/api/v1/cases/{case_id}/runbook-use": {
+      "put": {
+        "description": "Which runbooks the case's investigation may search, from its next turn on: a turn already running ends under the earlier values. Both values are sent. Only the case's driver may change them, and only while the case is open. A question the user asks about the knowledge base itself is answered from every runbook they can read, whatever is set here. `GET /cases/{case_id}` shows the values. Going back to values sent moments ago answers 409 `DUPLICATE_REQUEST` and changes nothing: send them again after `Retry-After`.",
+        "operationId": "set_case_runbook_use_api_v1_cases__case_id__runbook_use_put",
+        "parameters": [
+          {
+            "description": "Case ID",
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "description": "Case ID",
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseRunbookUse"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseRunbookUse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "`x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.",
+            "headers": {
+              "x-error-code": {
+                "description": "Which refusal.",
+                "schema": {
+                  "enum": [
+                    "CASE_NOT_DRIVER"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.",
+            "headers": {
+              "x-error-code": {
+                "description": "Present when the CASE is what was not found.",
+                "schema": {
+                  "enum": [
+                    "CASE_NOT_FOUND"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict; nothing was changed. Told apart by `x-error-code`: `CASE_TERMINAL` (the case is already resolved or closed, and read-only); `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`: the case changed meanwhile; reload and retry); `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `CASE_ARCHIVED` (the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds, only on a conflict that says to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "x-error-code": {
+                "description": "Which conflict.",
+                "schema": {
+                  "enum": [
+                    "CASE_TERMINAL",
+                    "CASE_VERSION_CONFLICT",
+                    "CASE_DELETE_IN_PROGRESS",
+                    "CASE_ARCHIVED",
+                    "DUPLICATE_REQUEST"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Case Runbook Use",
         "tags": [
           "cases"
         ]

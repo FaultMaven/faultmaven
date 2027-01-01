@@ -461,6 +461,23 @@ class PostgreSQLHybridCaseRepository(CaseRepository):
             details=change.audit_details(),
         )
 
+    async def update_runbook_use(
+        self,
+        case_id: str,
+        *,
+        driver_id: str,
+        use_runbooks: bool,
+        use_builtin_runbooks: bool,
+    ) -> bool:
+        """The case's runbook switches alone, unversioned."""
+        return await case_driver_sql.update_runbook_use(
+            self.db,
+            case_id=case_id,
+            driver_id=driver_id,
+            use_runbooks=use_runbooks,
+            use_builtin_runbooks=use_builtin_runbooks,
+        )
+
     async def release_driver(
         self, case_id: str, *, driver_id: str, change: CaseDriverChange
     ) -> bool:

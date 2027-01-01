@@ -172,8 +172,8 @@ class Case(BaseModel):
         default=True,
         description=(
             "Whether the investigation may search runbooks. Written when the "
-            "case is created, never by a later save. Read through "
-            "``runbook_use``."
+            "case is created and by ``update_runbook_use``, never by a later "
+            "save. Read through ``runbook_use``."
         ),
     )
     use_builtin_runbooks: bool = Field(

@@ -467,6 +467,7 @@ def _build_registry() -> Dict[str, RegistryEntry]:
         ISSOOrgMappingRepository,
         ISSOPersonalEnterpriseRepository,
         ISSOTenantRetirementProvider,
+        IUserPreferences,
         IUserRepository,
     )
     from faultmaven.modules.auth.domain.services.auth_service import AuthService
@@ -474,6 +475,7 @@ def _build_registry() -> Dict[str, RegistryEntry]:
         AuthSessionService,
     )
     from faultmaven.modules.auth.domain.services.oauth_service import OAuthServiceImpl
+    from faultmaven.modules.auth.domain.services.user_service import UserService
     from faultmaven.modules.auth.infrastructure.repositories.oauth_code_repository import (  # noqa: E501
         InMemoryOAuthCodeRepository,
         PostgresOAuthCodeRepository,
@@ -551,6 +553,7 @@ def _build_registry() -> Dict[str, RegistryEntry]:
         # No stand-in: a case service is never built without a repository
         # (#2548), so nothing duck-types this surface.
         RegistryEntry(interface=ICaseService, reals=(CaseService,)),
+        RegistryEntry(interface=IUserPreferences, reals=(UserService,)),
         RegistryEntry(
             interface=ICaseRepository,
             reals=(

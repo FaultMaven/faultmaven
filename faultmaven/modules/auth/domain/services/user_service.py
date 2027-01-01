@@ -803,6 +803,26 @@ class UserService(BaseService):
 
         return updated_user
 
+    async def set_runbook_preferences(
+        self,
+        user_id: str,
+        *,
+        use_runbooks: Optional[bool],
+        use_builtin_runbooks: Optional[bool],
+    ) -> RepositoryUser:
+        """What the account's new cases start with; ``None`` is the
+        deployment's default. No existing case changes.
+
+        Raises:
+            NotFoundError: User not found
+        """
+        user = await self.user_repo.get(user_id)
+        if not user:
+            raise NotFoundError("User", user_id)
+        user.use_runbooks = use_runbooks
+        user.use_builtin_runbooks = use_builtin_runbooks
+        return await self.user_repo.update(user)
+
     # ============================================================
     # User Deactivation
     # ============================================================

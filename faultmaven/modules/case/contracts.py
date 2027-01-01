@@ -468,6 +468,22 @@ class ICaseRepository(Protocol):
         """
         ...
 
+    async def update_runbook_use(
+        self,
+        case_id: str,
+        *,
+        driver_id: str,
+        use_runbooks: bool,
+        use_builtin_runbooks: bool,
+    ) -> bool:
+        """Write the two runbook switches (``Case.runbook_use``) iff
+        ``driver_id`` is the effective driver and the case is open: not
+        finished, being deleted or archived. The one writer of them after
+        creation: ``save`` leaves them as stored. Bumps no version, so a turn
+        in flight ends under what it loaded. Returns whether it wrote.
+        """
+        ...
+
     async def release_driver(
         self, case_id: str, *, driver_id: str, change: "CaseDriverChange"
     ) -> bool:
@@ -868,13 +884,18 @@ class ICaseStoreEraser(Protocol):
 
 class CaseAccount(Protocol):
     """The account fields the case module reads: names for the case rows
-    (ADR-020 D5) and the facts that make an account a driver candidate (D4).
+    (ADR-020 D5), the facts that make an account a driver candidate (D4), and
+    what its new cases start with.
     Never an email address."""
 
     user_id: str
     display_name: str
     is_active: bool
     account_kind: str
+    #: What this account's new cases start with; ``None``: the deployment's
+    #: default.
+    use_runbooks: Optional[bool]
+    use_builtin_runbooks: Optional[bool]
 
 
 class ICaseArchiver(Protocol):

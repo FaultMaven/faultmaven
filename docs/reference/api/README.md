@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.13.2
+**Version:** 19.14.0
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -1040,6 +1040,49 @@ Scopes are returned narrowest-to-widest: ``personal | team | global``.
 **Responses:**
 
 - `200` — Successful Response ([`AvailableScopesResponse`](#availablescopesresponse))
+
+---
+
+### `/api/v1/auth/me/preferences`
+
+#### GET
+
+**Get Preferences**
+
+What the caller's new cases start with, and the deployment's defaults.
+
+**Tags:** `authentication`
+
+**Auth:** `HTTPBearer`
+
+**Responses:**
+
+- `200` — Successful Response ([`UserPreferences`](#userpreferences))
+
+---
+
+#### PUT
+
+**Set Preferences**
+
+Save what the caller's new cases start with.
+
+Both values are sent; null is the deployment's default. No existing case
+changes: a case's own values are set with `PUT /cases/{case_id}/runbook-use`.
+
+**Tags:** `authentication`
+
+**Auth:** `HTTPBearer`
+
+**Request body** (required):
+
+- `application/json` — [`UserPreferencesUpdate`](#userpreferencesupdate)
+
+**Responses:**
+
+- `200` — Successful Response ([`UserPreferences`](#userpreferences))
+- `409` — This request changed nothing: send it after `Retry-After`. Told apart by `x-error-code`: `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
+- `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
 
@@ -2338,6 +2381,36 @@ Returns:
 - `200` — Successful Response
 - `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
 - `409` — `x-error-code: CASE_ARCHIVED`: the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set.
+- `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
+
+---
+
+### `/api/v1/cases/{case_id}/runbook-use`
+
+#### PUT
+
+**Set Case Runbook Use**
+
+Which runbooks the case's investigation may search, from its next turn on: a turn already running ends under the earlier values. Both values are sent. Only the case's driver may change them, and only while the case is open. A question the user asks about the knowledge base itself is answered from every runbook they can read, whatever is set here. `GET /cases/{case_id}` shows the values. Going back to values sent moments ago answers 409 `DUPLICATE_REQUEST` and changes nothing: send them again after `Retry-After`.
+
+**Tags:** `cases`
+
+**Auth:** `HTTPBearer`
+
+**Parameters:**
+
+- `case_id` (path, required) — Case ID
+
+**Request body** (required):
+
+- `application/json` — [`CaseRunbookUse`](#caserunbookuse)
+
+**Responses:**
+
+- `200` — Successful Response ([`CaseRunbookUse`](#caserunbookuse))
+- `403` — `x-error-code: CASE_NOT_DRIVER`: the caller reads the case but does not drive it, and this write is the driver's. Nothing was written.
+- `404` — `x-error-code: CASE_NOT_FOUND`: the case does not exist, was deleted, or the caller cannot read it; the three are not told apart. A 404 for something inside the case (a file, evidence, a report) carries no `x-error-code`.
+- `409` — Conflict; nothing was changed. Told apart by `x-error-code`: `CASE_TERMINAL` (the case is already resolved or closed, and read-only); `CASE_VERSION_CONFLICT` (with `conflict_reason: concurrent_update`: the case changed meanwhile; reload and retry); `CASE_DELETE_IN_PROGRESS` (the case is being deleted, so a write was refused: reload it, and do not retry while it reads `deleting: true`; what this request had already saved goes with the case); `CASE_ARCHIVED` (the case is archived, so a write, or a read of its content, was refused: do not retry; `GET /cases/{case_id}` still answers, with `archive` set); `DUPLICATE_REQUEST` (this session sent the same request moments ago: wait, then reload; it may already have gone through).
 - `422` — Validation Error ([`HTTPValidationError`](#httpvalidationerror))
 
 ---
@@ -5222,6 +5295,8 @@ Detailed case information for single case view.
 - `title` (string, required)
 - `turns_without_progress` (integer, required)
 - `updated_at` (string, required)
+- `use_builtin_runbooks` (boolean, optional) — Whether that includes the built-in runbooks. Without effect while `use_runbooks` is false.
+- `use_runbooks` (boolean, optional) — Whether the case's investigation searches runbooks. Set when the case is created, from its creator's preference or the deployment's default, and changed by its driver with `PUT /cases/{case_id}/runbook-use`.
 - `user_id` (string, required)
 - `valid_next_states` (array, optional) — Case actions the USER may select from the status menu — selectability, not legality. Only CLOSED is ever listed, because closing is the one decision that needs no precondition. The two legal edges that never appear here are earned from case content and offered by the agent through a confirmation handshake: INQUIRY → INVESTIGATING by a confirmed problem statement (Gate 1), and INVESTIGATING → RESOLVED by a confirmed root-cause elimination. Requesting either is refused.
 
@@ -5346,6 +5421,17 @@ Supports DUAL runbook sources:
 - `title` (string, required) — Human-readable title
 - `updated_at` (object, optional) — ISO 8601 timestamp when report was last updated (None for new reports, set on update)
 - `version` (integer, optional) — Version number
+
+---
+
+### CaseRunbookUse
+
+Which runbooks a case's investigation may search.
+
+**Properties:**
+
+- `use_builtin_runbooks` (boolean, required) — Whether that includes the built-in runbooks. Kept, and without effect, while `use_runbooks` is false.
+- `use_runbooks` (boolean, required) — Whether the investigation searches runbooks at all
 
 ---
 
@@ -6861,6 +6947,17 @@ here rather than a draft that fails validation (#1886).
 
 ---
 
+### RunbookDefaults
+
+What a new case starts with when its creator chose nothing.
+
+**Properties:**
+
+- `use_builtin_runbooks` (boolean, required)
+- `use_runbooks` (boolean, required)
+
+---
+
 ### RunbookDifficulty
 
 ``difficulty`` (optional): the expertise a runbook assumes.
@@ -7305,6 +7402,30 @@ Includes additional metadata for the current user.
 - `roles` (array, optional) — User roles for access control (e.g., ['user'], ['user', 'admin'])
 - `user_id` (string, required) — Unique user identifier
 - `username` (string, required) — Username
+
+---
+
+### UserPreferences
+
+The caller's preferences, with what stands in for a null.
+
+**Properties:**
+
+- `defaults` (object, required) — The deployment's values, in force where a preference is null
+- `use_builtin_runbooks` (object, required) — Whether that includes the built-in runbooks. Null: the deployment's default.
+- `use_runbooks` (object, required) — Whether the investigation of a new case searches runbooks. Null: the deployment's default.
+
+---
+
+### UserPreferencesUpdate
+
+What the caller's new cases start with. Both are sent; null is the
+deployment's default.
+
+**Properties:**
+
+- `use_builtin_runbooks` (object, required) — Whether that includes the built-in runbooks. Null: the deployment's default.
+- `use_runbooks` (object, required) — Whether the investigation of a new case searches runbooks. Null: the deployment's default.
 
 ---
 

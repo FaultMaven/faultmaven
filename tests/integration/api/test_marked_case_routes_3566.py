@@ -72,6 +72,10 @@ pytestmark = [pytest.mark.integration]
 _BODIES = {
     "PUT /cases/{case_id}": {"title": "Renamed"},
     "PUT /cases/{case_id}/driver": {"driver_id": CREATOR},
+    "PUT /cases/{case_id}/runbook-use": {
+        "use_runbooks": False,
+        "use_builtin_runbooks": True,
+    },
     "POST /cases/{case_id}/reports": {"report_types": ["closure_summary"]},
     "POST /cases/{case_id}/team-shares": {"team_id": "t1"},
     "PATCH /cases/{case_id}/evidence/{evidence_id}/classification": {

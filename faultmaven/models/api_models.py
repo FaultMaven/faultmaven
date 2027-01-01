@@ -691,6 +691,22 @@ class CaseDetail(BaseModel):
         ),
     )
 
+    use_runbooks: bool = Field(
+        default=True,
+        description=(
+            "Whether the case's investigation searches runbooks. Set when the case "
+            "is created, from its creator's preference or the deployment's default, "
+            "and changed by its driver with `PUT /cases/{case_id}/runbook-use`."
+        ),
+    )
+    use_builtin_runbooks: bool = Field(
+        default=True,
+        description=(
+            "Whether that includes the built-in runbooks. Without effect while "
+            "`use_runbooks` is false."
+        ),
+    )
+
     def without_content(self) -> "CaseDetail":
         """This view with the case's content left out, as an archived case is
         shown to its readers: only what its row still gives once it is emptied
@@ -722,6 +738,8 @@ class CaseDetail(BaseModel):
             user_id=case.user_id,
             driver_id=case.effective_driver_id,
             enterprise_id=case.enterprise_id,
+            use_runbooks=case.use_runbooks,
+            use_builtin_runbooks=case.use_builtin_runbooks,
             organization_id=case.organization_id,
             source=getattr(case, "source", "copilot"),
             closure_reason=case.closure_reason,
@@ -1374,6 +1392,22 @@ class CaseDriverUpdateRequest(BaseModel):
             "The new driver: one of `GET /cases/{case_id}/driver-candidates`. "
             "Naming the creator hands the case back to them."
         ),
+    )
+
+
+class CaseRunbookUse(BaseModel):
+    """Which runbooks a case's investigation may search."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    use_runbooks: bool = Field(
+        description="Whether the investigation searches runbooks at all"
+    )
+    use_builtin_runbooks: bool = Field(
+        description=(
+            "Whether that includes the built-in runbooks. Kept, and without "
+            "effect, while `use_runbooks` is false."
+        )
     )
 
 

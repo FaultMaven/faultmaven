@@ -422,8 +422,9 @@ class TestGetCase:
     async def test_a_case_nobody_deletes_reads_todays_keys_and_deleting_false(
         self, client, mock_case_service, mock_case, headers
     ):
-        """#2510 adds ``deleting``, #3140 S4c-1 ``outcome`` and #3576 ``archive``
-        and ``archives_at`` to the detail read, and nothing else. A case with no
+        """#2510 adds ``deleting``, #3140 S4c-1 ``outcome``, #3576 ``archive``
+        and ``archives_at``, and contract 19.14.0 the two runbook switches to
+        the detail read, and nothing else. A case with no
         outcome record has none, one that is not archived has no ``archive``, and
         a server with no start date for archiving shows no ``archives_at``."""
         mock_case.progress.outcome = None
@@ -436,6 +437,8 @@ class TestGetCase:
             "outcome",
             "archive",
             "archives_at",
+            "use_runbooks",
+            "use_builtin_runbooks",
         }
         assert data["archive"] is None
         assert data["archives_at"] is None

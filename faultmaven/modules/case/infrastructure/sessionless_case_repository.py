@@ -254,6 +254,24 @@ class SessionlessCaseRepository(CaseRepository):
                 change=change,
             )
 
+    async def update_runbook_use(
+        self,
+        case_id: str,
+        *,
+        driver_id: str,
+        use_runbooks: bool,
+        use_builtin_runbooks: bool,
+    ) -> bool:
+        """The case's runbook switches alone, in a new session."""
+        async with get_db_session() as session:
+            repo = get_repository_for_session(session)
+            return await repo.update_runbook_use(
+                case_id,
+                driver_id=driver_id,
+                use_runbooks=use_runbooks,
+                use_builtin_runbooks=use_builtin_runbooks,
+            )
+
     async def release_driver(
         self, case_id: str, *, driver_id: str, change: CaseDriverChange
     ) -> bool:

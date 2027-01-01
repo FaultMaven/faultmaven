@@ -101,10 +101,11 @@ MARKS = [
 ]
 _GENERATE = CONTENT_WRITES[2:4]  # served for a closed case only
 #: Writes that hold no lease: each raises the case's version, or changes nothing
-#: that an archive holds.
+#: that an archive holds (the runbook switches, which only an open case takes).
 NO_LEASE = {
     ("PATCH", "/cases/{case_id}/evidence/{evidence_id}/classification"),
     ("PUT", "/cases/{case_id}/driver"),
+    ("PUT", "/cases/{case_id}/runbook-use"),
     ("POST", "/cases/{case_id}/team-shares"),
     ("DELETE", "/cases/{case_id}/team-shares/{team_id}"),
     ("POST", "/cases/sessions/{session_id}/resume/{case_id}"),

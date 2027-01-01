@@ -109,6 +109,17 @@ class User(BaseModel):
         ),
     )
 
+    use_runbooks: Optional[bool] = Field(
+        None,
+        description=(
+            "Whether this account's new cases use runbooks in the "
+            "investigation. None is the deployment's default."
+        ),
+    )
+    use_builtin_runbooks: Optional[bool] = Field(
+        None, description="The same, for the built-in runbooks among them"
+    )
+
     # ============================================================
     # Email Verification
     # ============================================================
@@ -756,6 +767,8 @@ class PostgreSQLUserRepository(UserRepository):
             roles=roles,
             account_kind=getattr(model, "account_kind", "individual"),
             service_channel=getattr(model, "service_channel", None),
+            use_runbooks=model.use_runbooks,
+            use_builtin_runbooks=model.use_builtin_runbooks,
         )
         user._read_columns = self._columns(user)
         user._read_dev_roles = getattr(model, "dev_roles", None)
@@ -798,6 +811,8 @@ class PostgreSQLUserRepository(UserRepository):
             "avatar_url": user.avatar_url,
             "timezone": user.timezone,
             "locale": user.locale,
+            "use_runbooks": user.use_runbooks,
+            "use_builtin_runbooks": user.use_builtin_runbooks,
             "hashed_password": user.hashed_password,
             "is_active": user.is_active,
             "is_email_verified": user.is_email_verified,

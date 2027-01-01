@@ -151,6 +151,24 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.14.0",
+        level="MINOR",
+        title=(
+            "A case can leave runbooks out of its investigation, or only the built-in "
+            "ones, and a user can choose what their new cases start with."
+        ),
+        body=r"""`PUT /cases/{case_id}/runbook-use` sets a case's `use_runbooks` and
+`use_builtin_runbooks`. The case's driver sends both, while the case is open. They take
+effect from the next turn. `CaseDetail` carries both.
+
+`GET` and `PUT /auth/me/preferences` read and save what the caller's new cases start
+with. Null is the deployment's default, which the answer carries under `defaults`. No
+existing case changes.
+
+MINOR: three new operations and two new response fields. A client that does nothing keeps
+today's behaviour: both are true unless the deployment or the user chose otherwise.""",
+    ),
+    ContractChange(
         version="19.13.2",
         level="PATCH",
         title=(
