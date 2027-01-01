@@ -1356,7 +1356,7 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
         Relevance signals, which decide the order:
           1. Vector similarity (original cosine score from ChromaDB)
           2. Term overlap (IDF-weighted share of the query's discriminating
-             vocabulary found in the chunk)
+             vocabulary found in the chunk or its document's title)
           3. Metadata match (domain/service alignment)
 
         Tie-break, at most ``RERANK_MARGIN_TRUST + RERANK_MARGIN_FRESHNESS``:
@@ -1432,8 +1432,13 @@ class KnowledgeVectorStore(BaseExternalClient, IKnowledgeVectorStore):
             vector_score = candidate.get("score", 0.0)
 
             # Signal 2: Term overlap — what share of the query's DISCRIMINATING
-            # vocabulary is in this chunk
-            term_overlap = cls._compute_term_overlap(query_terms, content, stats=stats)
+            # vocabulary is in this chunk, or in the title of the document it is
+            # a piece of: a section of "Linux Disk Full" seldom repeats "linux",
+            # and lost to other runbooks' sections that happen to say it.
+            title = metadata.get("title") or ""
+            term_overlap = cls._compute_term_overlap(
+                query_terms, f"{title}\n{content}", stats=stats
+            )
 
             # Signal 3: Metadata match — domain/service alignment
             metadata_score = cls._compute_metadata_score(metadata, context_metadata)
