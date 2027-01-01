@@ -535,21 +535,44 @@ _BEFORE = (
 )
 _PROMPTS = [(s, m) for s in cases.STAGES for m in cases.MODES]
 
+#: Every clause of LISTED FILES: in each prompt, with search_file, and without it.
+_LISTED_FILES = (
+    "LISTED FILES: <evidence_collected> lists files the user sent, by label;",
+    "some are only counted (<earlier_files>, <evidence_omitted>).",
+    "Each was received, shown or not.",
+    "Before asking for data, look for it in the listed files.",
+    "Shown: use it.",
+    "Not shown:",
+    "If the user says a new run printed the same, work from the earlier file.",
+    "You may ask for a new run:",
+    "say why the state may have changed.",
+    "Unsure which file the user means: ask.",
+)
+_LISTED_FILES_SEARCH = (
+    "read it with search_file by its id;",
+    "ask the user only for what the search cannot return.",
+    "A counted file's id: call search_file with any unlisted id; it returns the files"
+    " it can read.",
+)
+_LISTED_FILES_ASK = (
+    "say you have that file (its label, its turn if shown)",
+    "and ask for the lines or field you need;",
+    "a counted file may be the one: say so.",
+)
+
 
 @pytest.mark.parametrize("tools", cases.TOOL_SETS)
 @pytest.mark.parametrize("stage, mode", _PROMPTS)
 def test_the_instructions_ask_for_data_as_the_list_says(stage, mode, tools):
     prompt = " ".join(cases.fixed_prompt(stage, mode, tools).split())
     assert [words for words in _BEFORE if words in prompt] == []
-    assert prompt.count("LISTED FILES: <evidence_collected> lists files the user") == 1
     # A ban on a result cannot be followed: the model is told where to look first,
     # and may ask.
     assert "never ask for the same output again" not in prompt
-    assert "look for it in the listed files" in prompt
-    assert "Unsure which file the user means: ask." in prompt
     searches = "search_file" in cases.TOOL_SETS[tools]
-    assert ("read it with search_file by its id" in prompt) is searches
-    assert ("say you have that file (its label, " in prompt) is not searches
+    assert [c for c in _LISTED_FILES if prompt.count(c) != 1] == []
+    assert [c for c in _LISTED_FILES_SEARCH if (c in prompt) is not searches] == []
+    assert [c for c in _LISTED_FILES_ASK if (c in prompt) is searches] == []
     # The results can hold it: the model asks only when they do not.
     look = "look in <tool_results>; if not there, "
     for then in ("say you have that file", "see LISTED FILES."):
@@ -557,12 +580,16 @@ def test_the_instructions_ask_for_data_as_the_list_says(stage, mode, tools):
     assert prompt.count("look in <tool_results>") == 2 * (tools == "carried")
     if stage != "inquiry":
         assert (
-            "ask for the file, unless they say it printed the same (LISTED FILES)."
+            "ask for it, as LISTED FILES says, unless they say it printed the same, or"
+            " the message itself holds the output or reports the state. Do NOT"
             in prompt
         )
+    # It speaks of a file the context names, not of one it only counts.
+    unstored = "A file named without it has no stored raw file: answer from its"
+    assert (unstored in prompt) is (stage == "inquiry" and searches)
     assert "Acknowledge the gap" not in prompt
-    # After a failed fix with no output the reply asks for the re-check; the engine
-    # asks for an output only when the message itself reports the state.
+    # After a failed fix with no output the reply asks for the re-check; when the
+    # message reports the state without data, the request is left to the engine.
     recheck = re.search(r"Without that output the fix may [^.]*\.", prompt)
     revises = stage == "treatment" and mode in ("triage", "directed_analysis")
     assert bool(recheck) is revises
@@ -575,8 +602,22 @@ def test_the_instructions_ask_for_data_as_the_list_says(stage, mode, tools):
 def test_an_already_sent_claim_is_still_checked_before_agreeing(tools):
     prompt = " ".join(cases.fixed_prompt("cause", "triage", tools).split())
     assert "look for it among the listed files and cite its label" in prompt
-    assert "ask which file it was, or for the lines" in prompt
+    assert "A file not shown or only counted may be it: do as LISTED FILES" in prompt
     assert "If none can be it, say what you have and ask for it" in prompt
+
+
+@pytest.mark.parametrize("tools", cases.TOOL_SETS)
+def test_a_step_that_cannot_search_counts_in_the_text_it_shows(tools):
+    """The step that searches is told to search first (the tool message), and
+    keeps ``main``'s line."""
+    prompt = " ".join(cases.fixed_prompt("cause", "triage", tools).split())
+    line = prompt.split('- Count / "how many X" → ')[1].split(" read FILE SUMMARY")[0]
+    ask = "ask the user for the raw lines"
+    assert line == {
+        "none": f"if all its text is shown, count there; else {ask}; AND",
+        "carried": "if all its text is shown, count there; else take them from"
+        f" <tool_results> if they are there, else {ask}; AND",
+    }.get(tools, "call `search_file` for the authoritative count AND")
 
 
 def test_the_fixed_text_is_no_longer_than_it_was():

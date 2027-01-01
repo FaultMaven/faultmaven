@@ -379,8 +379,8 @@ _LISTED_FILES_RULE = (
     " only counted (<earlier_files>, <evidence_omitted>). Each was received, shown or"
     " not. Before asking for data, look for it in the listed files. Shown: use it. Not"
     " shown: {how} If the user says a new run printed the same, work from the earlier"
-    " file. Ask for a new run when the state may have changed, and say why. Unsure"
-    " which file the user means: ask."
+    " file. You may ask for a new run: say why the state may have changed. Unsure which"
+    " file the user means: ask."
 )
 _LISTED_FILES_ASK = (
     "say you have that file (its label, its turn if shown) and ask for the lines or"
@@ -388,7 +388,8 @@ _LISTED_FILES_ASK = (
 )
 _LISTED_FILES_SEARCH = (
     "read it with search_file by its id; ask the user only for what the search cannot"
-    " return. A counted file with no id: say it was received and ask for the lines."
+    " return. A counted file's id: call search_file with any unlisted id; it returns"
+    " the files it can read."
 )
 
 
@@ -1056,10 +1057,16 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
         f"  entity profile directly. {read_raw[0].upper() + read_raw[1:]} only when the "
         "search_map can't\n"
         "  answer.\n"
-        f'- Count / "how many X" → {read_raw} for the authoritative count AND\n'
-        "  read FILE SUMMARY for what the event type means; never report a count\n"
-        "  without its semantic context.\n"
-        "- Temporal distribution → use entity-profile `span:HH:MM:SS→HH:MM:SS (~Xh)`\n"
+        + (
+            '- Count / "how many X" → call `search_file` for the authoritative count AND\n'
+            "  read FILE SUMMARY for what the event type means; never report a count\n"
+            "  without its semantic context.\n"
+            if sf
+            else '- Count / "how many X" → if all its text is shown, count there; else'
+            f" {read_raw}; AND read FILE SUMMARY for what the event type means; never"
+            " report a count without its semantic context.\n"
+        )
+        + "- Temporal distribution → use entity-profile `span:HH:MM:SS→HH:MM:SS (~Xh)`\n"
         "  annotations as authoritative (they're computed from the full file).\n"
     )
     if sf:
@@ -1099,7 +1106,7 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
             else ""
         ) + (
             f"When calling {' or '.join(present(given, 'search_file', 'deep_analysis'))}, "
-            "only pass the id of an\n"
+            "pass the id of an\n"
             'item marked `file_backed="true"` below: the `id` of an <evidence> block or\n'
             "the `file_id` of an <uploaded_file> block.\n"
             "An engine inference (derived from other rows) is NOT\n"

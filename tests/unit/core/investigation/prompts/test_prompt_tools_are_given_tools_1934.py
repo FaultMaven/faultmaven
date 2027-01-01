@@ -1075,24 +1075,24 @@ def test_the_terminal_da_message_column_is_not_vacuous() -> None:
 #: ``kb_qa`` route, in the rows that have it; recaptured in the same rows when
 #: the knowledge-base line under "Tool priority" came to say when to search;
 #: recaptured for #3683, which took
-#: "which is how a file uploaded this turn appears" out of that paragraph, in
-#: the same seven rows. A change that edits this text on purpose recaptures these
+#: "which is how a file uploaded this turn appears" out of that paragraph, and
+#: the claim that only marked items can be searched, in the same seven rows. A change that edits this text on purpose recaptures these
 #: (the failure prints the digest).
 _MAIN_DA_INSTRUCTION_SHA256 = {
-    "entity": "b6cb30e028739f6a76df128dbad55c0fc23cca3974287c6f41cde7ae6caa1045",  # pragma: allowlist secret
+    "entity": "9f3fe0a2a39dfcea703b2648702ed1a027e5491d5e7e64b59cccdb746d0b98cd",  # pragma: allowlist secret
     "no_deep_analysis": (
-        "90e9e9bee1fbb24aa5623499a0a07eacf5e03b9faf7b67f6490e4a4e259415a5"  # pragma: allowlist secret
+        "ce4c84fd3cc67c25ab56302f56bcca2b35ef4b4c41b6240dc1da54f17da8a137"  # pragma: allowlist secret
     ),
-    "no_kb": "90dfda62bdf9d461f690a036c121ceefab13977be25e027012bab2f88643880d",  # pragma: allowlist secret
+    "no_kb": "b2d19f36a92be35540ffe1611acc21752844975afc1d46c908821b51e19e7893",  # pragma: allowlist secret
     "no_vector_stores": (
-        "cfbfe73acd47741839e19e6acefdd53de716d1a853d57b823e88e6fcd2bbeba6"  # pragma: allowlist secret
+        "1fe3251a197f1140d9d16498cacd23b99cabdd4fcf009a2c39ae1afb34c8b496"  # pragma: allowlist secret
     ),
     "no_web_search": (
-        "b13277a1550453fa013e63be6a1a669b854adeb4f91dbf68ff944aea251d442a"  # pragma: allowlist secret
+        "7aff9c57566803b4b02123c2bf5177177e7345e59958ed77fb5dc9f0a12f2ea9"  # pragma: allowlist secret
     ),
     "none": "d936321c73db0ef7610e8e6d7f4709540d1dcace70f7f0f60e4a2d268386ed5d",  # pragma: allowlist secret
-    "reclassify": "e224a3732e8d6ae836d650a4b0514c1cf513eb24178a782b40286dfbe38d5e2c",  # pragma: allowlist secret
-    "six": "6abb15a3a01af59eb314c199864a378601cef0e89fc04d02c818eba14430060d",  # pragma: allowlist secret
+    "reclassify": "bbda67fd5f8985b59431d0f7ccd8cbb63c8f19878f1bc2c2370fe1f557028902",  # pragma: allowlist secret
+    "six": "d3856bd0c582133af2550b507d5c140ea7c72bf43d591af98e9bef7c0b5307d2",  # pragma: allowlist secret
 }
 
 

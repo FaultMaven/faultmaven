@@ -412,7 +412,10 @@ class TestInstructionsKeyOnTheNewAttribute:
     def test_the_directed_analysis_instruction_keys_on_it(self):
         text = _build_da_system_instruction(["search_file"], "Schema")
 
-        assert f"items marked {FILE_BACKED}" in text
+        assert f"For an item marked {FILE_BACKED} in <evidence_collected>, pass" in text
+        assert "item WITHOUT this attribute has no file to search" in text
+        # A counted file is no item: its id comes from the tool (#3683).
+        assert "only searches" not in text
         # This turn's file is read by its file_id (#3596).
         assert (
             "the id of an <evidence> block, or the file_id of an <uploaded_file> "

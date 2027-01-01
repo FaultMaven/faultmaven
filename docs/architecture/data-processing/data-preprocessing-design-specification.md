@@ -1203,8 +1203,8 @@ def classify_query(user_message: str, has_attachments: bool) -> QueryClassificat
 **A cut, elided or omitted extract** is governed by the unseen-text rule,
 `unseen_text_rule` in `faultmaven/core/investigation/prompts/templates/blocks.py`
 (#2401), rendered in `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model
-describes only the part it was shown. The rule names `search_file` only for a
-`file_backed="true"` item, and only on a turn that gives that tool.
+describes only the part it was shown. The rule names `search_file` only on a turn that
+gives that tool.
 
 **Directed Analysis mode** has no prompt text of its own. The `DATA_ACCESS_*`
 constants and the `{data_access_strategy}` placeholder were removed in #997. A

@@ -99,7 +99,7 @@ parameter — the tool resolves either form:
   authoritative counts. Always search the raw file for counting questions.
 - For keyword/pattern searches: use output_format="excerpts" (default).
 A file marked file_backed="true" can be searched at any point during INQUIRY. A file
-without it has no stored raw file: answer from its <file_extract>, and say when a count
+named without it has no stored raw file: answer from its <file_extract>, and say when a count
 or a specific line would need the raw file."""
 
 

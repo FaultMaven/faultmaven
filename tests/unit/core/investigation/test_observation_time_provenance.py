@@ -224,7 +224,7 @@ def test_every_mode_that_states_the_rule_also_states_the_definition(processing_m
     which is where TIME ATTRIBUTES lived; the rule that CONSUMES the attribute
     is unconditional in ``INVESTIGATION_BASE``, and both modes still render
     ``<evidence_collected>`` with the attribute on it. So the model was handed
-    "no item carries fresh_this_turn → ask for the file" with nothing saying
+    "no item carries fresh_this_turn → ask for it" with nothing saying
     which turn the attribute names — and the reading that matters is the
     negative one, where a re-cited file carries nothing."""
 
@@ -262,7 +262,9 @@ def test_every_mode_that_states_the_rule_also_states_the_definition(processing_m
     assert "not the turn an evidence row cited it" in prompt
     # A byte-identical re-submission carries fresh_this_turn too (#3431): it
     # neither satisfies "the user implies new data" nor is filed again.
-    assert "and no identical_to_prior_upload_at_turn → ask for the file" in flat
+    assert (
+        "and no identical_to_prior_upload_at_turn → ask for it, as LISTED FILES" in flat
+    )
     assert "not a new reading" in prompt
     assert "no new evidence from it" in prompt
 
