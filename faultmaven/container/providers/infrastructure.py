@@ -392,8 +392,8 @@ def register_knowledge_vector_store(
     """Build the process's one KB vector store and register it.
 
     Set on ``container.knowledge_vector_store`` (None when none is built), where
-    ``register_tools`` (``kb_qa``) and ``register_services``
-    (``KnowledgeService``) read it: every consumer gets this instance, because
+    ``register_services`` (``KnowledgeService``, and ``kb_qa`` among the
+    investigation tools) reads it: every consumer gets this instance, because
     each store holds its own term-stats index and circuit breaker.
     """
     store = create_knowledge_vector_store(container.settings, kb_chromadb_client)

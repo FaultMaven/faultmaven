@@ -13,6 +13,7 @@ import aiohttp
 
 from faultmaven.exceptions import LLMErrorCategory, LLMException, declared_llm_category
 from faultmaven.infrastructure.llm.prompt_cache import cache_boundary_parts
+from faultmaven.infrastructure.llm.provider_timeout import client_timeout
 from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputCapability,
 )
@@ -1055,6 +1056,7 @@ class OpenAIProvider(BaseLLMProvider):
         response parsing, and so the retry is visibly ONE re-send of the SAME
         prepared payload rather than a second trip through payload assembly.
         """
+        timeout = client_timeout(self.config.timeout)
         try:
             async with aiohttp.ClientSession() as session:
                 async with post_waiting_out_rate_limits(
@@ -1062,7 +1064,7 @@ class OpenAIProvider(BaseLLMProvider):
                     f"{self.config.base_url.rstrip('/')}/chat/completions",
                     headers=headers,
                     json=payload,
-                    timeout=aiohttp.ClientTimeout(total=self.config.timeout),
+                    timeout=aiohttp.ClientTimeout(total=timeout),
                 ) as response:
 
                     if response.status != 200:
@@ -1152,7 +1154,7 @@ class OpenAIProvider(BaseLLMProvider):
                     )
         except asyncio.TimeoutError:
             raise LLMException(
-                f"{self.provider_name} API request timed out after {self.config.timeout}s "
+                f"{self.provider_name} API request timed out after {timeout}s "
                 f"(model: {effective_model})",
                 status_code=504,  # gateway timeout — transient/retryable
             )

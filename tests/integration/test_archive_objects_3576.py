@@ -148,10 +148,9 @@ class _Kept:
         await self.world.run(insert(_TABLES["uploaded_files"]).values(row))
         return file_id
 
-    async def write(self, storage=None) -> Archive:
-        enterprise_id, case_id = self.case
-        storage = storage or self.storage
-        return await write_archive(self.engine, storage, case_id, enterprise_id)
+    async def write(self, storage=None, **options) -> Archive:
+        case, storage = self.case[::-1], storage or self.storage
+        return await write_archive(self.engine, storage, *case, **options)
 
     def key(self, archive: Archive, name: str) -> str:
         return f"{'/'.join(self.case)}/archive/{archive.archive_id}/{name}"
@@ -282,7 +281,7 @@ async def test_an_upload_with_no_key_and_one_that_is_gone_are_told_apart(kept):
         {}, {lost: MISSING}
     )
 
-    later = await kept.write()
+    later = await kept.write(accept_missing=True)
     entries = {e["file_id"]: e for e in (await kept.manifest(later))["uploads"]}
     assert {i: entry["status"] for i, entry in entries.items()} == {
         kept.ids["file_id"]: "no_key",

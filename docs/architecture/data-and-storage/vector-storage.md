@@ -41,7 +41,7 @@ ChromaDB Evidence Instance (PersistentClient at data/chroma-evidence/ for local,
 
 **One adapter writes this collection for the service.** `KnowledgeService` is wired with `knowledge_vector_store` and nothing else: the `or vector_store` fallback to the plain `ChromaDBVectorStore` was removed in #1168, because that store checks no tenant stamp and was never selectable anyway (both factories are gated on the same `SKIP_SERVICE_CHECKS` flag). `KnowledgeVectorStore.add_documents` refuses, before any retry, a metadata key `VectorMetadata` does not declare (fm#1035) and a KB chunk with no non-blank `enterprise_id` (#1168); it does not otherwise normalize values through `VectorMetadata` — the caller, `KnowledgeService._index_document_in_vector_store`, builds its dict as `VectorMetadata(...).to_chroma_metadata()`. `KnowledgeVectorStore` is the only writer of the collection in this codebase. `ChromaDBVectorStore` has no method that writes a document (#1782): `container.vector_store` is one over `CHROMADB_COLLECTION` (default `faultmaven_kb`), read only by the vector-store health check (#2325), and runbook dedup builds its own over `KB_COLLECTION` (`RunbookKnowledgeBase.over_kb_collection`).
 
-`KnowledgeVectorStore` enforces a scope-invariant check that rejects any query to `faultmaven_kb` without a scope filter. `build_kb_scope_filter` (in `knowledge_service.py`) builds the combined filter the unified `answer_from_kb` tool uses, with the caller's enterprise `E` inside each arm (#1775):
+`KnowledgeVectorStore` enforces a scope-invariant check that rejects any query to `faultmaven_kb` without a scope filter. `build_kb_scope_filter` (in `knowledge_service.py`) builds the combined filter the unified `kb_qa` tool uses, with the caller's enterprise `E` inside each arm (#1775):
 
 ```python
 {"$or": [
@@ -104,14 +104,14 @@ CaseVectorStore(client=evidence_client)    # dynamic case_{id} collections
 **Lifecycle**: Permanent (user/admin-controlled deletion)
 **Implementation**: `faultmaven/infrastructure/knowledge/knowledge_vector_store.py` (`KnowledgeVectorStore`) — the only store `KnowledgeService` writes through, and the only writer of the collection in this codebase. `ChromaDBVectorStore` writes no documents (#1782); see above for its two instances.
 
-**Scope Isolation**: Metadata carries `scope`, `owner_id` and — on every chunk written since #1168; older chunks await #1777 — the tenant's `enterprise_id`, never `team_id` (see §1.1). The unified `answer_from_kb` tool automatically filters by the user's accessible scopes, resolving team visibility to an id allowlist at query time.
+**Scope Isolation**: Metadata carries `scope`, `owner_id` and — on every chunk written since #1168; older chunks await #1777 — the tenant's `enterprise_id`, never `team_id` (see §1.1). The unified `kb_qa` tool automatically filters by the user's accessible scopes, resolving team visibility to an id allowlist at query time.
 
 **Characteristics**:
 
 - Documents persist indefinitely (no TTL)
 - BGE-M3 embeddings for semantic search
 - Cross-scope relevance ranking (global and personal results compete on relevance)
-- Single tool (`answer_from_kb`) returns best results regardless of scope
+- Single tool (`kb_qa`) returns best results regardless of scope
 
 ### 2.2 Case Working Memory
 
@@ -404,25 +404,9 @@ await case_vector_store.add_documents(case_id, documents)
 
 ### 6.2 KB Query (via Tool)
 
-**Agent Tool**: `answer_from_kb` (unified — serves all scopes via metadata filter)
+**Agent Tool**: `kb_qa` (unified — serves all scopes via metadata filter)
 
-```python
-# Tool invocation (internal)
-result = await answer_from_kb.execute({
-    "question": "How to analyze Java thread dumps?",
-    "k": 5
-})
-
-# Returns:
-{
-    "answer": "To analyze Java thread dumps, follow these steps: ...",
-    "sources": [
-        {"article_id": "kb_042", "title": "Java Thread Dump Analysis"},
-        {"article_id": "kb_089", "title": "Common Thread Deadlock Patterns"}
-    ],
-    "confidence": 0.92
-}
-```
+It takes a `question`, or the id of a `section` an earlier search of the turn listed, and returns the matching runbook sections as text, each under its id. What a result holds and what a reply cites: [vector-retrieval-architecture.md](../knowledge-and-ai/vector-retrieval-architecture.md) §4.
 
 ---
 

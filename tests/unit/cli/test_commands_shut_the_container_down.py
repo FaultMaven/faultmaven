@@ -85,6 +85,7 @@ COMMANDS = {
         "backfill_case_outcome",
         "fm-backfill-case-outcome --dry-run",
     ),
+    "archive_cases": ("archive_cases", "fm-archive-cases"),
     "finish_deletes": ("finish_deletes", "fm-finish-deletes"),
     "erase_tenant": ("erase_tenant", "fm-erase-tenant --subject user_01HPLANTED"),
     "personal_tenant:retire": (

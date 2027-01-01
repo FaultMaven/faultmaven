@@ -481,7 +481,7 @@ HUGGINGFACE_API_KEY=hf_...
 OPENROUTER_API_KEY=sk-or-...
 
 # Optional: Separate providers for specific tasks
-SYNTHESIS_PROVIDER=openai        # RAG document queries
+SYNTHESIS_PROVIDER=openai        # answers from a case's vectorized evidence
 SYNTHESIS_MODEL=gpt-5.4-mini     # optional: the role's own model
 ```
 

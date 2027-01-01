@@ -5,6 +5,8 @@ the disjoint-bucket contract, and the honest unknown-model handling are all
 load-bearing. This module is dependency-free, so these tests run anywhere.
 """
 
+from datetime import date
+
 import pytest
 
 from faultmaven.infrastructure.llm import pricing
@@ -130,19 +132,41 @@ class TestEstimateCostUsd:
         assert cost == pytest.approx(1.775)
 
     @pytest.mark.parametrize("model", ["gemini-3.7-flash", "gemini-3.8-flash"])
-    def test_gemini_3_7_flash_priced_at_introductory_rate(self, model):
-        # Google's introductory rate ($0.75 in / $3.75 out / $0.075 cache read
-        # per 1M) runs through 2026-12-31 for both 3.7 and 3.8; the table
-        # entry documents the 2027-01-01 standard rate it must be bumped to.
-        cost, priced = estimate_cost_usd(
-            "gemini",
-            model,
-            input_tokens=1_000_000,
-            output_tokens=1_000_000,
-            cache_read_tokens=1_000_000,
-        )
+    @pytest.mark.parametrize(
+        "today, expected",
+        [
+            # Google's introductory rate, $0.75 in / $3.75 out / $0.075 cache
+            # read per 1M, runs through 2026-12-31 for both 3.7 and 3.8.
+            (date(2026, 12, 31), 0.75 + 3.75 + 0.075),
+            # The standard rate, $1.50 / $7.50 / $0.15, from the next day.
+            (date(2027, 1, 1), 1.50 + 7.50 + 0.15),
+        ],
+    )
+    def test_gemini_3_7_flash_priced_at_the_rate_of_the_day(
+        self, monkeypatch, model, today, expected
+    ):
+        # The day is the test's, never the clock's: read from the clock, the
+        # introductory case failed for everyone once 2027 began.
+        class _Day(date):
+            @classmethod
+            def today(cls):
+                return today
+
+        monkeypatch.setattr(pricing, "date", _Day)
+        reload_rates()
+        try:
+            cost, priced = estimate_cost_usd(
+                "gemini",
+                model,
+                input_tokens=1_000_000,
+                output_tokens=1_000_000,
+                cache_read_tokens=1_000_000,
+            )
+        finally:
+            monkeypatch.undo()
+            reload_rates()
         assert priced is True
-        assert cost == pytest.approx(0.75 + 3.75 + 0.075)
+        assert cost == pytest.approx(expected)
 
     def test_gemini_3_5_flash_lite_specific_rate_wins_over_3_5_flash(self):
         # "gemini-3.5-flash" is a substring of "gemini-3.5-flash-lite" — the

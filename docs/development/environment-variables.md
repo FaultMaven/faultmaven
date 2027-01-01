@@ -478,13 +478,15 @@ as `session_ttl_seconds`.
 `CaseSettings.archiving_start_date` (`settings.case`). Finished cases are
 archived in the hosted service only
 ([Case Archiving](../architecture/data-and-storage/case-archiving.md#the-mark)).
-The job that archives them is not built yet: a date only makes a case show when
-it will be archived, from 14 days before. `GET /admin/config/status` reports it
-as `case_archiving_start_date`.
+With a date set, a case shows from 14 days before when it will be archived. From
+that date on, `fm-archive-cases` archives the cases that are due. Nothing
+schedules the command yet, and an archived case cannot be taken back yet: the
+undo is not built. `GET /admin/config/status` reports the date as
+`case_archiving_start_date`.
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `CASE_ARCHIVING_START_DATE` | date (`YYYY-MM-DD`) | empty | The day, from 00:00 UTC, on which cases can first be archived. Empty: no case is archived and none shows a date. Anything but a date fails startup, and so does a value without `DEPLOYMENT_MODE=cloud`, in the server, the jobs and every `fm-*` command that reads the settings |
+| `CASE_ARCHIVING_START_DATE` | date (`YYYY-MM-DD`) | empty | The day, from 00:00 UTC, on which cases can first be archived. Empty: no case is archived and none shows a date. `fm-archive-cases` does the archiving; before this day it only counts the cases that are due. Anything but a date fails startup, and so does a value without `DEPLOYMENT_MODE=cloud`, in the server, the jobs and every `fm-*` command that reads the settings |
 
 ## Knowledge Base Indexing
 

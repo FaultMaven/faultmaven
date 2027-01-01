@@ -1,10 +1,10 @@
 # Case Archiving
 
-**Status:** being built. Nothing archives a case yet, so nothing takes the gate for archiving. The API
-already treats a case that carries the mark as *The mark* and *Reading the record* say, shows the date
-once one is set, and answers as listed below while archiving holds the gate. The work is
-[#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
-stays so: the hosted service switches it on after the last stage.
+**Status:** being built. *The mark*, *The job*, *The archive* and *Reading the record* describe what
+the code does, but for the repair and the removal of an archive that no row names. The trim and the
+undo are not built. No case is archived yet: no start date is set, and nothing schedules the job. The
+work is [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by
+default, and stays so: the hosted service switches it on after the last stage.
 
 A resolved or closed case becomes a read-only record after 90 days without a user turn. It is meant
 for the hosted service. A self-hosted server keeps export and delete, and archives nothing.
@@ -70,6 +70,67 @@ The mark is written only if the case's version is the one that was checked, and 
 version, so a save that began before it fails, and a save of a case loaded with the mark is refused.
 Until the trim, the database does not refuse other late writes; the trim's check catches them. From
 the trim on it does (*The trim*).
+
+## The job
+
+`fm-archive-cases` is one run. It goes through the enterprises one at a time, as the application's
+database role, and begins with another one each day. One that is closed or being erased is passed
+over. In each it takes the cases that are due, the one that ended first in front. For a case it:
+
+1. takes the gate;
+2. reads the case, and its version;
+3. writes the archive, all three objects;
+4. in one transaction, locks the case's row, looks whether it still holds the gate, and looks at the
+   case again: that it is due by its times now, has the same version, and neither it nor its
+   enterprise is being deleted or closed. Then it sets the mark and inserts the archive's row;
+5. lets the gate go.
+
+So a case is marked only together with the row of an archive that was written under the same gate.
+Whoever takes the gate after the job asked for it in step 4 cannot write to the case's row before
+that transaction has ended. A second job then finds the case marked. A write that had read the mark
+before lands after it, and is left to the trim, which compares the content before it removes
+anything. Stopped anywhere, the case is as it was, or it is archived.
+
+After an error before the commit of step 4, nothing can have been committed. The job tries to remove
+the three objects of its archive by their keys, and does not wait for the case's row again. What
+could not be removed is logged with the case's id. The report says it too where that storage error
+is the one told. An error that ends the run, of Redis or of the database, is told instead of it.
+After an error of the commit itself, it first reads whether a row names the archive, under the
+case's lock, for which a commit under way has to finish. When that cannot be read, it removes
+nothing, and it does not let the gate go but stops renewing it. The gate then lapses by itself
+within 30 seconds, and keeps writes out until then. A commit that lands later than that can come
+after a write that the archive lacks, which is left to the trim too, or after a delete, which clears
+the case's stores before it writes to the row. A run that is ended from outside lets the gate go at
+once. In steps 3 and 4 it can leave objects that no row names.
+
+How a case ends:
+
+| | What it means | The run |
+|---|---|---|
+| archived | It is marked | goes on |
+| later | It is in use, or changed since step 2 | goes on |
+| refused | An upload is not in storage, or the content or its text cannot be archived | goes on, exit 1 |
+| failed | An error at this case, also a statement that the database refused for it | goes on, exit 1 |
+| failed, a storage error | Storage failed at an object of it | goes on, exit 1; ends at the third in a row |
+
+Redis, or a database that does not answer, ends the run at once with exit 1. After an error before
+the commit, the job asks the database something that needs no case's row, to tell whether it still
+answers. The case at which a run ended is named with "the run ended at this case", except at the
+third storage error in a row, where it is named with that error. An operator can archive a case
+whose upload is lost, by its id (`--case`, `--accept-missing-uploads`); its archive names the upload
+as missing.
+
+A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case
+that was not archived does not count towards the 300. Nothing bounds the time of one case but the
+limits of its statements and of its calls to storage and to Redis. One of those to Redis is made
+while the case's row is locked.
+
+It reports by counts and ids alone: enterprises, cases due, how they ended, those a limit left, by
+id each case that needs someone, and how long ago the oldest that waits was due. It also exits 1
+when a finished case has no end time, when it saw no enterprise, and when a case that waits was due
+more than 14 days ago. Before the start date, or without one, it takes no gate and writes nothing.
+It says how many cases are past their 90 days, and exits 1 only for a store that failed or a case
+without an end time.
 
 ## The archive
 

@@ -1,7 +1,7 @@
-"""Write, check and read a case's archive in storage (#3576).
+"""Write, check, read and remove a case's archive in storage (#3576).
 
-Only the record of a case is read yet. Nothing here writes a row: a later stage
-records what :func:`write_archive` returns. The form is in
+Nothing here writes a row: ``marking.py`` records what :func:`write_archive`
+returns. The form is in
 ``docs/architecture/data-and-storage/case-archiving.md``.
 
 No error of this module holds a file's name, a key or a text of the case.
@@ -71,6 +71,14 @@ class ArchiveReadError(Exception):
         super().__init__(f"archive {archive_id}: {why}")
 
 
+class UploadsMissingError(ArchiveContentError):
+    """Uploads of the case are not in storage."""
+
+    def __init__(self, file_ids: list[str]):
+        self.file_ids = file_ids
+        super().__init__(f"not in storage: {', '.join(file_ids)}")
+
+
 class ArchiveStorage(Protocol):
     """What this module needs of storage: ``FileStorageService`` has it. An
     object that is not there is None; every failure is raised."""
@@ -85,6 +93,10 @@ class ArchiveStorage(Protocol):
 
     async def store_archive_object(
         self, enterprise_id: str, case_id: str, key: str, data: bytes, content_type: str
+    ) -> None: ...
+
+    async def delete_archive_object(
+        self, enterprise_id: str, case_id: str, key: str
     ) -> None: ...
 
     async def read_case_object(
@@ -123,17 +135,26 @@ class ArchiveCheck:
 
 
 async def write_archive(
-    engine: AsyncEngine, storage: ArchiveStorage, case_id: str, enterprise_id: str
+    engine: AsyncEngine,
+    storage: ArchiveStorage,
+    case_id: str,
+    enterprise_id: str,
+    *,
+    archive_id: str | None = None,
+    accept_missing: bool = False,
 ) -> Archive:
     """Write a new archive of the case, its manifest last.
 
-    Whatever stops it leaves objects whose manifest's hash was not returned. An
+    Whatever stops it leaves objects whose manifest's hash was not returned. A
+    caller that gave the ``archive_id`` can remove them (:func:`remove_archive`). An
     error of the database or of storage is raised as it is.
 
     Raises:
-        ArchiveContentError: the case as it is cannot be archived.
+        ArchiveContentError: the case as it is cannot be archived. It is an
+            ``UploadsMissingError`` for uploads that are not in storage, unless the
+            caller does ``accept_missing`` ones. Nothing was written.
     """
-    case, archive_id = (enterprise_id, case_id), str(uuid4())
+    case, archive_id = (enterprise_id, case_id), archive_id or str(uuid4())
     # Before the snapshot: it holds all that was committed until then.
     snapshot_at = datetime.now(timezone.utc)
     async with _one_state(engine, enterprise_id) as conn:
@@ -145,6 +166,9 @@ async def write_archive(
         )
     rows = _parse(content.data)["tables"]["uploaded_files"]
     uploads = [await _upload(storage, case, row) for row in rows]
+    missing = [entry["file_id"] for entry in uploads if entry["status"] == "missing"]
+    if missing and not accept_missing:
+        raise UploadsMissingError(missing)
 
     page = readable_text(content.data).encode()
     if len(page) > TEXT_LIMIT_BYTES:
@@ -178,6 +202,15 @@ async def write_archive(
         await storage.store_archive_object(*case, keys[name], data, content_type)
     manifest_hash = _measured(last)["sha256"]
     return Archive(archive_id, *case, manifest_hash, datetime.now(timezone.utc))
+
+
+async def remove_archive(
+    storage: ArchiveStorage, case_id: str, enterprise_id: str, archive_id: str
+) -> None:
+    """Remove what was written of an archive that no row names, by its own keys."""
+    for name in (MANIFEST, TEXT, CONTENT):
+        key = storage.archive_key(enterprise_id, case_id, archive_id, name)
+        await storage.delete_archive_object(enterprise_id, case_id, key)
 
 
 async def verify_archive(storage: ArchiveStorage, archive: Archive) -> ArchiveCheck:

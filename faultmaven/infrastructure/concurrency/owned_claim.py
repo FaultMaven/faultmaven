@@ -112,6 +112,10 @@ class OwnedClaim:
 
         self.renewal = asyncio.ensure_future(keep())
 
+    async def held(self) -> bool:
+        """Whether this holder still has it. Raises when the store does."""
+        return bool(await self._redis.get(self.name) == self._token)
+
     async def release(self) -> None:
         """Stop renewing, and give the claim up if this holder still has it.
         Safe to call more than once, and never raises: a claim that fails to
