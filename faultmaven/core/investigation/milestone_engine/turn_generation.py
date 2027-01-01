@@ -31,6 +31,7 @@ from faultmaven.modules.case.contracts import (
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.model_context import prompt_sizing_identity
 
+from .kb_pointers import find_pointers, used_sections
 from .kb_turn_search import search_for_toolless_turn
 from .stage_gates import (
     _route_toolless_turn_single_shot,
@@ -153,7 +154,10 @@ async def _generate_turn_response(
         return get_prompt_for_case(
             case,
             user_message,
-            kb_results=kb_sections,
+            # A pointer is read with ``kb_qa``, so a rebuild without it has none.
+            kb_results=[
+                s for s in kb_sections if s.chunk is not None or has(given, "kb_qa")
+            ],
             provider_name=sizing_provider,
             model_name=sizing_model,
             processing_mode=processing_mode,
@@ -209,25 +213,27 @@ async def _generate_turn_response(
         else generator.given_tools()
     )
 
-    # A turn that gives the model no runbook search gets the engine's, in this
-    # prompt alone (``kb_turn_search.py``). Not beside a question lookup, which
-    # already shows what the knowledge base holds, nor for a question about the
-    # assistant itself.
+    # A turn that can search is pointed to the sections earlier replies used
+    # (``kb_pointers.py``). One that cannot gets the engine's own search, in this
+    # prompt alone (``kb_turn_search.py``). Neither beside a question lookup,
+    # which already shows what the knowledge base holds, nor for a question about
+    # the assistant itself.
     tool_context = None
-    if (
-        investigation_tools
-        and not has(given, "kb_qa")
-        and kb_lookup is None
-        and processing_mode != "agent_meta"
-    ):
-        tool_context = await generator.build_tool_context(
-            case, user_id=user_id, redaction_ctx=redaction_ctx, given_tools=given
-        )
-        section = await search_for_toolless_turn(
-            investigation_tools, case, tool_context
-        )
-        if section is not None:
-            kb_sections.append(section)
+    if investigation_tools and kb_lookup is None and processing_mode != "agent_meta":
+        can_search = has(given, "kb_qa")
+        used = used_sections(case) if can_search else []
+        if used or not can_search:
+            tool_context = await generator.build_tool_context(
+                case, user_id=user_id, redaction_ctx=redaction_ctx, given_tools=given
+            )
+        if used:
+            kb_sections += await find_pointers(investigation_tools, used, tool_context)
+        elif not can_search:
+            section = await search_for_toolless_turn(
+                investigation_tools, case, tool_context
+            )
+            if section is not None:
+                kb_sections.append(section)
 
     prompt = _build_prompt(given)
 
