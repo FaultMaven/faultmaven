@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import insert
@@ -21,17 +22,21 @@ from faultmaven.infrastructure.concurrency.inflight import (
     CaseArchiveInProgress,
     hold_case,
 )
+from faultmaven.infrastructure.persistence.database import get_db_session, get_engine
 from faultmaven.modules.case.contracts import (
     ArchivingStopped,
     MessageRowKind,
     append_message_row,
 )
+from faultmaven.modules.case.domain.models.case import ARCHIVED_DESCRIPTION
 from faultmaven.modules.case.domain.services.archiving_undo import ArchivingUndo
 from faultmaven.modules.case.domain.services.case_service import CaseService
+from faultmaven.modules.case.infrastructure.archiving import marking
 from faultmaven.modules.case.infrastructure.archiving.archive import (
     CONTENT,
     MANIFEST,
     TEXT,
+    write_archive,
 )
 from tests.integration.test_archive_cases_3576 import (
     ARCHIVED,
@@ -51,15 +56,18 @@ from tests.integration.test_check_archives_3576 import (
     ALL,
     _bad,
     _check,
+    _folder,
     _lapse,
     _leftover,
     _marked,
+    _remove,
     _rows,
     _stored,
     _trim,
 )
 from tests.integration.test_deletion_mark_triggers import _TABLES, _World
 from tests.integration.test_deletion_records import db  # noqa: F401 - a fixture
+from tests.integration.test_emptied_case_row_3576 import _Row, _turns
 
 pytestmark = [pytest.mark.integration]
 
@@ -236,6 +244,97 @@ async def test_why_the_code_asks_whether_the_case_is_trimmed(here):  # noqa: F81
         await here.rows(clear, c=case)
     await _no_row(here, case)
     await here.rows(clear, c=case)  # an emptied case, live
+
+
+# ------------------------------------------- a case whose content is gone
+
+
+async def _with_turns(here, asides=(), **fields):  # noqa: F811
+    """An archived case with a message and two turns."""
+    case = await here.case(turns=[here.now - 101 * DAY])
+    set_current_enterprise_id(here.enterprises[0])
+    loaded = await here.repository.get(case)
+    update = {"turn_history": _turns(1, 2, asides=asides), "current_turn": 2}
+    await here.repository.save(loaded.model_copy(update=update | fields))
+    assert (await here.run(only=case)).ends == {"archived": 1}
+    return case
+
+
+async def _emptied(here, case):  # noqa: F811
+    """As the trim will: the rows, the case's own row, and last ``trimmed_at``."""
+    empties = object.__new__(_Row)
+    empties.engine = here.world.engine
+    await empties.empty(case)
+    newest = (await _rows(here, case))[-1][0]
+    trim = "UPDATE case_archives SET trimmed_at = :n WHERE archive_id = :a"
+    await here.rows(trim, n=here.now, a=newest)
+    return newest
+
+
+async def _archive_of_what_is_there(here, case):  # noqa: F811
+    """What the daily run wrote of an emptied case that had lost its row."""
+    set_current_enterprise_id(here.enterprises[0])
+    of_it = {"archive_id": str(uuid4()), "accept_missing": False}
+    archive = await write_archive(
+        get_engine(), here.files, case, here.enterprises[0], **of_it
+    )
+    async with get_db_session() as session:
+        await marking.record_archive(session, archive, here.now)
+
+
+@pytest.mark.parametrize("asides", [(), (1, 2)])  # the second leaves no turn to count
+@pytest.mark.parametrize("rows", ["none", "an older one", "one written since"])
+async def test_a_case_without_its_content_is_trimmed_whatever_its_rows_say(
+    here, rows, asides  # noqa: F811
+):
+    case = await _with_turns(here, asides)
+    if rows == "an older one":
+        ((old, _),) = await _rows(here, case)
+        text = _folder(here, case) / old / TEXT
+        kept = text.read_bytes()
+        text.unlink()
+        assert (await _check(here, case)).kind == "renewed"
+        text.write_bytes(kept)
+    only_copy = await _emptied(here, case)
+    turn = "SELECT current_turn FROM cases WHERE case_id = :c"
+    assert await here.rows(turn, c=case) == [(0 if asides else 2,)]
+    assert (await here.run()).checks == {"good": 1}  # while its row is there
+
+    await here.rows("DELETE FROM case_archives WHERE archive_id = :a", a=only_copy)
+    if rows == "one written since":
+        await _archive_of_what_is_there(here, case)
+    left = _leftover(here, case)
+    before = await _whole(here, case)
+    assert len(await _rows(here, case)) == (rows != "none")
+    assert {only_copy, left} <= set(before[1])
+
+    for _ in range(2):
+        here.now += DAY
+        run = await here.run()
+        said = "its archive, the only copy, is not good, "
+        said += "no archive's row says that the case is trimmed"
+        assert (run.checks, run.wrong) == ({"damaged": 1}, {case: said})
+        assert run.failed
+    for end in (await _look(here, case), await _undo(here, case)):
+        assert end.kind == "refused" and "it is trimmed" in end.reason
+    await _remove(here, case)
+    assert await _whole(here, case) == before
+
+
+@pytest.mark.parametrize("like", ["description", "metadata"])
+async def test_a_case_with_its_content_gets_an_archive_for_a_lost_row(
+    here, like  # noqa: F811
+):
+    """Also one that is like an emptied case in one thing: its user wrote the text
+    that such a case shows, or its row was written with the column's default."""
+    fields = {"description": ARCHIVED_DESCRIPTION} if like == "description" else {}
+    case = await _with_turns(here, **fields)
+    if like == "metadata":
+        await here.rows("UPDATE cases SET metadata = '{}' WHERE case_id = :c", c=case)
+    await _no_row(here, case)
+    assert "no archive of it" in (await _undo(here, case)).reason
+    assert (await here.run()).checks["renewed"] == 1
+    assert (await _undo(here, case)).kind == "undone"
 
 
 async def test_a_case_in_use_and_a_store_that_is_down(here):  # noqa: F811
@@ -495,7 +594,8 @@ async def test_what_storage_did_not_remove_is_said_until_it_is_gone(
 
 
 async def test_the_daily_run_removes_what_an_undo_left(here):  # noqa: F811
-    """For 30 days, each case bound to its own enterprise, in the time that is left."""
+    """For 30 days, each case bound to its own enterprise. A run that leaves one
+    fails: after the 30 days none looks at it again."""
     cases = [await _marked(here, enterprise=n) for n in (0, 1)]
     for n, case in enumerate(cases):
         assert (await _undo(here, case, enterprise=n)).kind == "undone"
@@ -503,7 +603,9 @@ async def test_the_daily_run_removes_what_an_undo_left(here):  # noqa: F811
     mine, theirs = [_folder_of(here, case, n) for n, case in enumerate(cases)]
 
     run = await here.run(max_seconds=0)
-    assert (run.undone, run.failed) == ({"left": 2}, False)
+    assert (run.undone, run.failed) == ({"left": 2}, True)
+    said = ", what an undo left of it was not removed"
+    assert run.wrong == {case: f"left{said}" for case in cases}
     here.backend.broken = {cases[0]}
     run = await here.run()
     assert (run.undone, run.failed, run.stopped) == (
@@ -515,7 +617,9 @@ async def test_the_daily_run_removes_what_an_undo_left(here):  # noqa: F811
     assert mine.exists() and not theirs.exists()
     here.backend.broken = set()
     lease = await hold_case(here.redis, (here.enterprises[0], cases[0]))
-    assert (await here.run()).undone == {"later": 1, "cleared": 1}
+    run = await here.run()
+    assert (run.undone, run.failed) == ({"later": 1, "cleared": 1}, True)
+    assert run.wrong == {cases[0]: f"later{said}"}
     await lease.release()
 
     here.now += INSTANT
@@ -523,6 +627,21 @@ async def test_the_daily_run_removes_what_an_undo_left(here):  # noqa: F811
     here.now -= INSTANT
     assert not (await here.run(None)).failed  # without a start date too
     assert not mine.exists()
+
+
+async def test_neither_the_archiving_nor_the_checks_take_its_time(
+    here,  # noqa: F811
+):
+    """The time of this run ends with the first case that it archives."""
+    case = await _marked(here)
+    await _undo(here, case)
+    left = _folder_of(here, case, 0)
+    await _marked(here)  # one to check
+    await here.case()  # one that is due
+    here.steps.seen.clear()
+    run = await here.run(timer=lambda: 9999 if "mark" in here.steps.seen else 0)
+    assert (run.undone, run.ends) == ({"cleared": 1}, {"archived": 1})
+    assert run.checks == {"left": 2} and not left.exists()
 
 
 def _folder_of(here, case, enterprise):  # noqa: F811

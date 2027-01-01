@@ -101,6 +101,6 @@ def _refusal(found: Optional[marking.CaseArchives]) -> str:
     if found.trimmed:
         return "it is trimmed: its archive is the only copy of its content"
     if found.marked and not found.archive_ids:
-        # The job writes both at once: a row was lost, perhaps of a trimmed case.
+        # The job writes both at once: a row was lost. Its next run writes one.
         return "it is archived, and no archive of it is recorded"
     return ""

@@ -139,6 +139,8 @@ class CaseArchiver:
             found = await marking.case_archives(session, *case)
             if not found or not found.marked:
                 raise _Later()
+            if found.unrecorded:  # a row that is there can be of an emptied case
+                return True, "no archive's row says that the case is trimmed"
             try:
                 archive = await archive_that_counts(session, *case)
             except ArchiveReadError as error:

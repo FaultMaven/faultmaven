@@ -1,14 +1,14 @@
 """One run of the archiving of finished cases (#3576), for ``fm-archive-cases``, as
-the application's role: archive the cases that are due, each enterprise in turn, then
-check the archives, then remove what an undo left. ``ICaseArchiver`` does each for
-one case."""
+the application's role: remove what an undo left, archive the cases that are due, each
+enterprise in turn, then check the archives. ``ICaseArchiver`` does each for one case.
+"""
 
 import logging
 import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Awaitable, Callable, Dict, List, Optional
 
 from sqlalchemy import select
 
@@ -98,8 +98,8 @@ async def archive_cases(
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     timer: Callable[[], float] = time.monotonic,
 ) -> ArchivingRun:
-    """Archive the cases that are due, ``max_cases`` at most, then check the archives
-    of the marked ones, then clear those undone of late. Begin none after
+    """Clear the cases undone of late, archive those that are due, ``max_cases`` at
+    most, then check the archives of the marked ones. Begin none after
     ``max_seconds``. The rest are counted. ``only``: the case of that id alone.
 
     Without a ``start``, or before that day, it archives no case: it counts those
@@ -110,6 +110,19 @@ async def archive_cases(
     bound = get_current_enterprise_id()
     try:
         enterprises = await _open_enterprises(now.date())
+        for enterprise_id in enterprises:
+            set_current_enterprise_id(enterprise_id)
+            for id in await archiver.undone_cases(enterprise_id, now - CLEARED_FOR):
+                if only not in (None, id):
+                    continue
+                end = "left"
+                if timer() < ends_at:
+                    work = archiver.clear_undone(id, enterprise_id)
+                    end = await run.end_of(run.undone, id, work)
+                else:
+                    run.undone[end] += 1
+                if end in ("later", "left"):  # no run does it after the 30 days
+                    run.wrong[id] = f"{end}, what an undo left of it was not removed"
         for enterprise_id in enterprises:
             # Every transaction from here on reads this enterprise's rows alone.
             set_current_enterprise_id(enterprise_id)
@@ -135,21 +148,11 @@ async def archive_cases(
                 if end in ("later", "left"):
                     run.oldest_due = min(run.oldest_due or due_at, due_at)
         marked: List[MarkedCase] = []
-        undone: List[Tuple[str, str]] = []
         for enterprise_id in enterprises:
             set_current_enterprise_id(enterprise_id)
             of_it = await archiver.marked_cases(enterprise_id)
             marked += [case for case in of_it if only in (None, case.case_id)]
-            ids = await archiver.undone_cases(enterprise_id, now - CLEARED_FOR)
-            undone += [(id, enterprise_id) for id in ids if only in (None, id)]
         await _check(archiver, run, marked, accept_missing, lambda: timer() < ends_at)
-        for case_id, enterprise_id in undone:
-            if timer() < ends_at:
-                set_current_enterprise_id(enterprise_id)
-                work = archiver.clear_undone(case_id, enterprise_id)
-                await run.end_of(run.undone, case_id, work)
-            else:
-                run.undone["left"] += 1
     except ArchivingStopped as error:
         run.stopped = error.store
         logger.error("The archiving run ended early", exc_info=error)

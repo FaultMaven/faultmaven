@@ -1,10 +1,10 @@
-"""Archive the finished cases that are due (#3576), in every enterprise, then check
-the archives and remove what an undo left of one, in the time that is left.
+"""Remove what an undo left (#3576), archive the finished cases that are due, in every
+enterprise, then check the archives in the time that is left.
 
 For the hosted service (``DEPLOYMENT_MODE=cloud``), with the API's settings and its
 database role: one run of ``faultmaven/infrastructure/tasks/archive_cases.py``.
 Without ``CASE_ARCHIVING_START_DATE``, or before it, it archives nothing and counts
-the cases whose 90 days have passed. The archives there are, it still checks.
+the cases whose 90 days have passed. The rest it does all the same.
 
 One case is bounded only by the time limits of its database statements and of its
 calls to storage and Redis. SIGTERM ends the run at once: its case is then as it was,
@@ -12,11 +12,12 @@ or archived.
 
 Exit codes
 ----------
-| 0 | the run ended; cases in use, or left by a limit, wait for the next one |
+| 0 | the run ended; due or archived cases in use, or left by a limit, wait |
 | 1 | refused (nothing done); ended early by a store's failure or SIGTERM; a case
       failed or was refused, as when an upload is not in storage; a finished case has
       no end time; an archive was not good, also when a new one was written, or was
-      not checked for 7 days; what an undo left was not removed; and, unless it only
+      not checked for 7 days; what an undo left was not removed, also as the case
+      was in use or the time had ended; and, unless it only
       counts, no enterprise was seen, or a case was left more than 14 days after it
       was due |
 | 2 | argparse usage error |
@@ -43,7 +44,7 @@ _SUMMARY = (
     "Archive the finished cases that are due, in every enterprise "
     "(DEPLOYMENT_MODE=cloud). Before CASE_ARCHIVING_START_DATE, or without one, "
     "archive nothing and count the cases whose 90 days have passed. Then check the "
-    "archives there are, in the time that is left."
+    "archives there are, in the time that is left. What an undo left is removed first."
 )
 
 

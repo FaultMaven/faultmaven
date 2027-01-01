@@ -472,8 +472,8 @@ reconcile removes them, at web startup (single-tenant) or in `kb_seed`.
 
 ### 1d. Case Archiving (`fm-archive-cases`, #3576)
 
-**Purpose:** Archive the finished cases whose 90 days have passed, check the
-archives there are, and remove what an undo left. Hosted service only
+**Purpose:** Remove what an undo left, archive the finished cases whose 90 days
+have passed, and check the archives there are. Hosted service only
 (`DEPLOYMENT_MODE=cloud`). What a run does:
 [Case Archiving](../architecture/data-and-storage/case-archiving.md#the-job).
 Nothing in this repository schedules it.
@@ -485,14 +485,14 @@ a role that row security does not bind.
 
 | Switch | Effect |
 |--------|--------|
-| `CASE_ARCHIVING_START_DATE` | No case is archived before this day, or without it. The checks run all the same |
+| `CASE_ARCHIVING_START_DATE` | No case is archived before this day, or without it. The clean-up after an undo and the checks run all the same |
 | `--limit`, `--minutes` | At most so many cases archived (300), and none begun after so many minutes (30) |
 | `--case`, `--accept-missing-uploads` | By hand: one case alone, and also when its uploads are lost |
 
 | Exit | Meaning |
 |------|---------|
-| 0 | The run ended. Cases in use, or left by a limit, wait for the next one |
-| 1 | It refused to run, a store failed, a signal ended it, or something needs you: a case that was refused or failed, one more than 14 days late, an archive that was not good or was not checked for 7 days, what an undo left and storage did not remove. The output names the cases, except when a signal ended the run |
+| 0 | The run ended. Due or archived cases in use, or left by a limit, wait for the next one |
+| 1 | It refused to run, a store failed, a signal ended it, or something needs you: a case that was refused or failed, one more than 14 days late, an archive that was not good or was not checked for 7 days, what an undo left that was not removed, also because the case was in use or the time had ended. The output names the cases, except when a signal ended the run |
 | 2 | Wrong arguments |
 
 > **A deployment has to alert on the time of the last successful run**, and not

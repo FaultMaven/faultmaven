@@ -138,7 +138,14 @@ when a finished case has no end time, when it saw no enterprise, and when a case
 more than 14 days ago. Before the start date, or without one, it archives no case, and takes the
 gate of none that is due. It says how many cases are past their 90 days. Of the reasons above, only a
 store that failed and a case without an end time then make it exit 1. The check below runs all the
-same, for the cases that are marked.
+same, for the cases that are marked, and so does the clean-up that comes first.
+
+Before the first case is archived, and in the same 30 minutes, the run removes what an undo left in
+storage, for each case that is not archived and whose archiving was undone in the last 30 days. It
+takes the case's gate and removes every archive of it that no row names. It comes first so that
+neither the archiving nor the checks can take its time. After the 30 days no run looks at the case
+again. So each case for which it was not done is named and the run exits 1, also when the case was in
+use or the time had ended.
 
 ### The check of the archives
 
@@ -155,6 +162,14 @@ Each look holds the case's gate.
 
 The uploads are not read. A content or a text that was changed and kept its size is therefore found
 for a trimmed case only. Until the trim the rows still hold the case, and the trim reads everything.
+
+**A case is trimmed when its content is gone, whatever the rows of its archives say.** The row that
+says so can be lost, by hand or in a partial restore. The case's own row then still shows it: it has
+the description and the empty `metadata` that the trim writes in one statement, and no save stores
+such `metadata`. Such a case is "Damaged" at every run, also if another row is there, because that
+can be of an older archive, or of one written after the content was gone. Nothing is written or
+removed, and it cannot be undone. An operator has to put the lost row back.
+
 A manifest that is not used (*The manifest*) is not good either.
 A good archive gets the time of the check (`checked_at`), and nothing else of the case changes.
 
@@ -181,11 +196,6 @@ alone.
 
 A run that a signal ends prints no report, so it names no case. It exits 1. No check of an archive
 that was not good is recorded, so the next run with time for the checks looks at the case again.
-
-When the checks are done, and in the time that is left, the run removes what an undo left in
-storage, for each case that is not archived and whose archiving was undone in the last 30 days. It
-takes the case's gate and removes every archive of it that no row names. A case for which storage
-failed is named, and the run exits 1.
 
 The run exits 1 when an archive was not good, also when a new one was written, when a case failed or
 was refused, and when an archive that was not found good in this run was last found good, or else
@@ -228,15 +238,15 @@ they are. None of the three has the sidecar that the orphan clean-up reads, so i
 - **Repaired until the trim.** A marked case that is not trimmed gets a new archive, and its 60 days
   start again, when it has none that counts, or when the daily check finds an object the archive
   itself wrote missing or different. A lost upload is not repaired this way: see the trim.
-- **Without a row.** A run that was killed, a removal that failed, a commit whose outcome could
-  not be read or an undo that stopped after its commit can leave an archive, or part of one, that no
-  row names. Nothing searches the storage for them: they are removed where their case is handled, just
-  before it gets its next archive, by an undo, and by each run for 30 days after an undo, always under
-  the case's gate. So what is left of a marked case stays while its
-  archive is good, and goes with its next one or with the case. What storage cannot list or remove
-  then is logged with the case's id, and the case is archived all the same. The case's row is locked
-  and its archives' rows are read first. A run that still writes one has lost the gate by then: it
-  has locked that row already, and is waited for, or it gets no row. Of a trimmed case, and of a
+- **Without a row.** A run that was killed, a removal that failed, a commit whose outcome could not
+  be read or an undo that stopped after its commit can leave an archive, or part of one, that no row
+  names. Nothing searches the storage for them: they are removed where their case is handled, just
+  before it gets its next archive, by an undo, and by each run for 30 days after an undo, always
+  under the case's gate. So what is left of a marked case stays while its archive is good, and goes
+  with its next one or with the case. What storage cannot list or remove then is logged with the
+  case's id, and the case is archived all the same. The case's row is locked and its archives' rows
+  are read first. A run that still writes one has lost the gate by then: it has locked that row
+  already, and is waited for, or it gets no row. Of a trimmed case, whatever its rows say, and of a
   marked case without any row, nothing is removed. A key that storage lists is used only if it is
   exactly that of an archive's object of this case. A row that names another enterprise is hidden by
   row-level security and protects nothing where the case has another row; the code writes none.
@@ -411,17 +421,16 @@ It takes the case's gate. One transaction then
 After the commit it removes the archives whose ids it read in that transaction, also if the gate was
 lost: no new row can name them. Then, if it still holds the gate, it removes every other archive of
 the case in storage. It prints the ids that it removed and those that may be left. In the latter case
-it exits 1, and running it again finishes it, as the daily run does for 30 days (*The check of the
-archives*).
+it exits 1, and running it again finishes it, as the daily run does for 30 days (*The job*).
 
 The case is served as before the mark, but for a higher version and a new date: its 90 days start
 again at the undo.
 
 | | What it does |
 |---|---|
-| The case is trimmed | Refused. Its archive is the only copy, and a restore from it is not built. The code asks before it writes: the database refuses to clear the mark of such a case, but not to delete the row that says that it is trimmed |
+| The case is trimmed | Refused. Its archive is the only copy, and a restore from it is not built. The code asks before it writes, and looks at the case's own row too: the database refuses to clear the mark of such a case, but not to delete the row that says that it is trimmed |
 | No such case in the enterprise, or it is being deleted | Refused |
-| The case is archived and has no archive's row | Refused. The mark and the row are one transaction, so a row was lost, and it may have said that the case is trimmed |
+| The case is archived and has no archive's row | Refused. The mark and the row are one transaction, so a row was lost. The next daily run writes a new archive, and then it can be undone |
 | The case is in use, or the job or a delete has its gate | It changes nothing and exits 1 |
 | The case is not archived | There is nothing to undo. It removes what storage still has of its archives, and exits 0 |
 | The commit was not answered | It reads under the case's lock whether the rows are gone, as the job does. When that cannot be read, it removes nothing, exits 1 and lets the gate lapse |
