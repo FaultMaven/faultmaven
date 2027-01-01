@@ -26,7 +26,9 @@ has been reviewed.
    vendor's documentation, for a version the runbook's Applicability names.
 2. **Risk.** Every step that changes something says what it can destroy or interrupt and whether it can be undone. A
    destructive step carries its precondition, and the check for it, in the same section as the command, because the copilot
-   quotes one section at a time.
+   quotes one section at a time. A step that deletes something first shows, with a command that only reads, exactly what
+   will go, and can reach nothing else; it says what is lost for good. Where that is data someone keeps (keys, rows,
+   volumes, files, a node's disks), it says that the owner decides and that it is not run without their agreement.
 3. **Indicators.** An indicator that separates one cause from another does not also fit the other.
 4. **Facts.** Defaults, limits, versions, error strings and column names match the vendor's page or source.
 5. **Sources.** Each claim is tied to a primary page read during the review. Blogs and Q&A sites support nothing.

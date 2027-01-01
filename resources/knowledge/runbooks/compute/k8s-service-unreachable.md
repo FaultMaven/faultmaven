@@ -366,6 +366,8 @@ Expected output: If any NetworkPolicy selects the backend pods for ingress (`pol
 
   ```bash
   kubectl logs <pod-name> -n <namespace> > <pod-name>.log
+  # Prints the controller, then any emptyDir. No controller: do not delete the pod
+  kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.metadata.ownerReferences[*].kind} {.spec.volumes[*].emptyDir}'
   kubectl delete pod <pod-name> -n <namespace>
   ```
 

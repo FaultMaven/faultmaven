@@ -185,10 +185,12 @@ Expected output: `notAfter` dates in the future for healthy certs. If `notAfter`
   ```bash
   sudo journalctl -u containerd -n 500 --no-pager > containerd-journal.txt
   kubectl cordon <node-name>
-  kubectl drain <node-name> --ignore-daemonsets --delete-emptydir-data --timeout=120s
+  # Evicts EVERY pod except DaemonSet and mirror pods. See the list first
+  kubectl drain <node-name> --ignore-daemonsets --dry-run=server
+  kubectl drain <node-name> --ignore-daemonsets --timeout=120s
   ```
 
-  **Risk:** High for data kept on the node. Drain deletes evicted pods' `emptyDir` data, and a rebuild loses everything on the node's disks (`hostPath`, local volumes); neither can be undone, so copy what matters first. Drain waits for pods to stop, which a dead runtime may not confirm, so it can time out; then power the node off, confirm it is off, and only then `kubectl delete node <node-name>`. `kubectl uncordon` undoes the cordon only. Never delete or edit files under `/var/lib/containerd`, `meta.db` included: containerd warns against tampering with it. **Verification:** workloads run on other nodes; the new node is `Ready`.
+  **Risk:** High for data kept on the node. Drain stops at pods with `emptyDir` volumes; a rebuild loses that data and everything else on the node's disks (`hostPath`, local volumes) for good. The owners of those pods decide and copy what matters first; only with their agreement add `--delete-emptydir-data`. Drain waits for pods to stop, which a dead runtime may not confirm, so it can time out; then power the node off. Whoever runs the machines confirms that it is off and decides the delete; only then `kubectl delete node <node-name>`. It cannot be undone: all the node's pods are removed from the API, and if the machine still runs, two pods hold one identity (split brain, data loss). `kubectl uncordon` undoes the cordon only. Never delete or edit files under `/var/lib/containerd`, `meta.db` included: containerd warns against tampering with it. **Verification:** workloads run on other nodes; the new node is `Ready`.
 
 ---
 
@@ -305,17 +307,15 @@ Expected output: `notAfter` dates in the future for healthy certs. If `notAfter`
   ```
 
   **Risk:** None; these commands only read. Do not force-delete the node's pods meanwhile: their containers may still be running. **Duration:** Until the path is found. **Verification:** the blocking rule, route or hop is identified.
-- **remediation** (root): restore the blocked route or remove the offending firewall rule.
+- **remediation** (root): take the blocking rule, route or hop to the network owner; this runbook gives no command that opens a firewall or changes a route.
 
   ```bash
-  # Keep a copy of the rules, then delete only the rule found above, written exactly as -S printed it:
-  sudo sh -c 'iptables-save > /root/iptables-before.txt'
-  sudo iptables -D OUTPUT -d <api-server-ip> -p tcp --dport 6443 -j DROP
-  # If a route is missing, restore it:
-  sudo ip route add <api-server-subnet> via <gateway-ip>
+  # Read only: the evidence the network owner needs
+  sudo iptables -S | grep -E '6443|DROP|REJECT'
+  ip route show
   ```
 
-  **Risk:** Medium. Removing a rule can open traffic someone blocked on purpose, and a wrong route can cut off the node, your SSH session included: agree it with the network owner and have console access. Undo by adding the rule back at its old position (`iptables -I OUTPUT <number> ...`) or with `ip route del` and the same arguments. Do not reload the whole saved file: it would overwrite rules kube-proxy and the CNI plugin have changed since. Both edits are lost at reboot unless also made in the firewall or network configuration. **Verification:** `curl -k https://<api-server-ip>:6443/livez` returns `ok`; the node becomes `Ready`.
+  **Risk:** None: the commands only read. Removing a firewall rule can open traffic that someone blocked on purpose, and a wrong route can cut off the node, an SSH session included: the network owner decides and makes the change, in the firewall or network configuration so that it survives a reboot. **Verification:** after that change, `curl -k https://<api-server-ip>:6443/livez` returns `ok`; the node becomes `Ready`.
 
 ---
 
@@ -430,10 +430,12 @@ Expected output: `notAfter` dates in the future for healthy certs. If `notAfter`
   # From a workstation
   kubectl cluster-info dump --namespaces kube-system > kube-system-dump.txt
   kubectl cordon <node-name>
-  kubectl drain <node-name> --ignore-daemonsets --delete-emptydir-data --timeout=120s
+  # Evicts EVERY pod except DaemonSet and mirror pods. See the list first
+  kubectl drain <node-name> --ignore-daemonsets --dry-run=server
+  kubectl drain <node-name> --ignore-daemonsets --timeout=120s
   ```
 
-  **Risk:** Medium. Drain evicts the node's pods and deletes their `emptyDir` data, which cannot be undone; leave out `--delete-emptydir-data` to make it stop at such pods. `kubectl uncordon <node-name>` makes the node schedulable again but brings no pod back. If the kubelet is unreachable, drain cannot confirm that pods stopped: they stay `Terminating`, may still be running, and the command times out. **Duration:** Minutes, depending on pod count and grace periods. **Verification:** workloads run on other nodes; the node is investigated or replaced before uncordoning. Also gather the cloud provider's instance status page for the SME.
+  **Risk:** Medium. Drain evicts the node's pods. It stops at pods with `emptyDir` volumes: the owners of those pods decide, and only with their agreement add `--delete-emptydir-data`, which deletes that data for good. It stops at pods without a controller too: do not force it, they are not recreated. `kubectl uncordon <node-name>` makes the node schedulable again but brings no pod back. If the kubelet is unreachable, drain cannot confirm that pods stopped: they stay `Terminating`, may still be running, and the command times out. **Duration:** Minutes, depending on pod count and grace periods. **Verification:** workloads run on other nodes; the node is investigated or replaced before uncordoning. Also gather the cloud provider's instance status page for the SME.
 
 ## Prevention
 

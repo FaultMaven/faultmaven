@@ -499,6 +499,7 @@ Expected output: the pod's declared `hostPort` values (if any), then a frequency
 - **mitigation** (D): test whether a bare pod can be scheduled, capture a full diagnostic snapshot and escalate to the SME.
 
   ```bash
+  # If this fails because a pod named probe already exists, that pod is not yours: stop, do not delete it
   kubectl run probe --image=registry.k8s.io/pause:3.9 --restart=Never -n <namespace>
   kubectl get pod probe -n <namespace> -o wide
   kubectl delete pod probe -n <namespace>

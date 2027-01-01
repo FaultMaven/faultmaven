@@ -146,7 +146,7 @@ Expected output: `AttachVolume` or `DetachVolume` events; inspect the `CloudTrai
 - s1: [Step 4] Console output shows NVMe or block I/O timeouts
 
 **Interventions:**
-- **remediation** (root): Stop the instance and start it again with the mitigation below; this also answers a scheduled retirement. Replace the instance only if it cannot be started again. **Precondition:** it is stopped, the AMI is `available`, and every volume to keep shows `DeleteOnTermination: false` or has a completed snapshot.
+- **remediation** (root): Stop the instance and start it again with the mitigation below; this also answers a scheduled retirement. Replace the instance only if it cannot be started again and the owner of its data agrees; if not, do not terminate it. **Precondition:** it is stopped, the AMI is `available`, and every volume to keep shows `DeleteOnTermination: false` or has a completed snapshot.
 
   ```bash
   # Which volumes would termination delete?

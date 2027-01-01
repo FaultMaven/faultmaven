@@ -78,7 +78,7 @@ The table is canonical for the six closed vocabularies — `domain`, `symptom_cl
 | `difficulty` | enum | No | `beginner`, `intermediate`, `advanced`, `expert` |
 | `version` | string | Yes | Semantic version of the runbook content |
 | `last_updated` | date | Yes | ISO 8601 date — drives staleness detection |
-| `verified_by` | string | Yes | Who checked the content and how, never a bare name or a team ([runbook-verification.md](../../development/runbook-verification.md)) |
+| `verified_by` | string | Yes | Who verified the content; may be empty on a draft. On a shipped runbook: the reviewer and the method, never a bare name or a team ([runbook-verification.md](../../development/runbook-verification.md)). On a runbook verified in the Dashboard: the verifier's display name |
 | `status` | enum | Yes | Lifecycle state: `draft`, `in-review`, `verified`, `stale`, `deprecated` |
 
 **Example frontmatter:**
@@ -386,7 +386,7 @@ Knowledge degrades over time. Commands change, dashboards are renamed, services 
 |-------|------------|-------------|
 | **DRAFT** | Created, not yet submitted for review. | **Served today** (see below). Intended: withheld. |
 | **IN-REVIEW** | Submitted for SME or team admin review (supports the Personal → Team promotion workflow). | **Served today** (see below). Intended: withheld. |
-| **VERIFIED** | Checked by the reviewer and method its frontmatter names, current. A shipped runbook is checked against vendor documentation, with no command run: [runbook-verification.md](../../development/runbook-verification.md). | Fully searchable. |
+| **VERIFIED** | Checked by whoever its `verified_by` names, current. A shipped runbook is checked against vendor documentation, with no command run: [runbook-verification.md](../../development/runbook-verification.md). | Fully searchable. |
 | **STALE** | `last_updated` > 6 months ago. Content may be outdated. Auto-tagged by `kb-stale-check` or set manually. | Still searchable. The prompt tells the model to prefer another section that fits, and to say the runbook is marked out of date when it proposes a change taken from it. The turn's `sources` carry the status and date. |
 | **DEPRECATED** | Replaced by a newer runbook or no longer applicable. | **Never served.** Every read refuses it (`WITHHELD_STATUSES` in `modules/knowledge/taxonomy.py`, applied in `infrastructure/knowledge/admission.py`). Its row and vectors stay, so it can still be opened and edited, and it is served again once its status changes. |
 
@@ -395,10 +395,10 @@ Knowledge degrades over time. Commands change, dashboards are renamed, services 
 ### State Transitions
 
 - **DRAFT → IN-REVIEW**: Author submits for review (e.g., promoting a personal runbook to team KB, or requesting SME review).
-- **IN-REVIEW → VERIFIED**: Reviewer (SME or team admin) approves. Author sets `status: verified` and `verified_by` field. Triggers ingestion into ChromaDB on next `kb-ingest` run.
-- **DRAFT → VERIFIED**: Direct path when author is the SME. Sets `status: verified` and `verified_by`. Common for Global KB authoring by platform admin.
+- **IN-REVIEW → VERIFIED**: The reviewer (SME or team admin) approves and sets `status: verified` and `verified_by`. Triggers ingestion into ChromaDB on next `kb-ingest` run.
+- **DRAFT → VERIFIED**: Direct path, when a reviewer checks a draft. The reviewer sets `status: verified` and `verified_by`: for a shipped runbook after the check in [runbook-verification.md](../../development/runbook-verification.md), for a converted draft in the Dashboard.
 - **VERIFIED → STALE**: Automatic. `kb-stale-check` compares `last_updated` against current date. Transition at 6-month threshold. Can also be set manually.
-- **STALE → VERIFIED**: Author updates content, bumps `version`, sets new `last_updated`, sets `status: verified`. Re-ingested on next `kb-ingest` run.
+- **STALE → VERIFIED**: Author updates content, bumps `version` and sets a new `last_updated`; a reviewer reads the change and sets `status: verified`. Re-ingested on next `kb-ingest` run.
 - **VERIFIED/STALE → DEPRECATED**: Author sets `status: deprecated`. No read serves it once the edit is saved.
 
 ### Governance Practices

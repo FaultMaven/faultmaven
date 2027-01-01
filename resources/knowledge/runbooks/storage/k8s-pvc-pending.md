@@ -337,7 +337,7 @@ Expected output: empty (no pre-binding — the PVC is using dynamic provisioning
 
   ```bash
   kubectl get pvc <pvc-name> -n <namespace> -o yaml > /tmp/pvc.yaml
-  # set spec.storageClassName to the other class, then, ONLY while the claim is Pending (no VOLUME):
+  # set spec.storageClassName to the other class, then, ONLY while the claim is Pending (`kubectl get pvc` shows no VOLUME):
   kubectl delete pvc <pvc-name> -n <namespace>
   kubectl apply -f /tmp/pvc.yaml
   ```
@@ -407,7 +407,7 @@ Expected output: empty (no pre-binding — the PVC is using dynamic provisioning
   # Size or type
   kubectl get pvc <pvc-name> -n <namespace> -o yaml > /tmp/pvc.yaml
   # correct spec.resources.requests.storage or spec.storageClassName, then, ONLY while the claim is
-  # Pending (no VOLUME): deleting a Bound claim with reclaim policy Delete destroys its data
+  # Pending (`kubectl get pvc` shows no VOLUME): deleting a Bound claim with reclaim policy Delete destroys its data
   kubectl delete pvc <pvc-name> -n <namespace>
   kubectl apply -f /tmp/pvc.yaml
 

@@ -1,6 +1,6 @@
 {
  "pack_version": "2027-01-01",
- "pack_vectors_sha256": "f12962176c4b9e4e30424bcac30e0f56250ce686c23dc9e009a192687bc010a9",
+ "pack_vectors_sha256": "956723ef6de7c5bb29c8d6d1512a2ea4e22d8355aeaee350684e3ed1c6fbf6cd",
  "fetch_limit": 10,
  "admission_floor": 0.45,
  "rows": [
@@ -563,21 +563,21 @@
      "title": "AWS EC2 Instance Unreachable via SSH or RDP",
      "parent_document_id": "kb_302aa3ae3586",
      "score": 0.5964,
-     "rerank_score": 0.4434,
+     "rerank_score": 0.4435,
      "head": "### Cause H: Root filesystem full, blocking sshd session spawning\n\n**Statement:** The instance's root filesystem has reached 100% capacity, preventing `sshd` fr"
     },
     {
      "title": "Redis Out of Memory (maxmemory exceeded)",
      "parent_document_id": "kb_ddeb0ff4ad80",
      "score": 0.558,
-     "rerank_score": 0.425,
+     "rerank_score": 0.4249,
      "head": "### Step 9: Check Linux memory overcommit configuration\n\n```bash\ncat /proc/sys/vm/overcommit_memory\ngrep -i swap /proc/$(pgrep -of redis-server)/smaps_rollup 2>"
     },
     {
      "title": "MySQL Replication Broken",
      "parent_document_id": "kb_126014d2b2d7",
      "score": 0.6002,
-     "rerank_score": 0.4242,
+     "rerank_score": 0.4241,
      "head": "### Cause F: Disk full on replica stalls the IO thread\n\n**Statement:** The filesystem holding the replica's relay logs is full, so the receiver waits for space "
     },
     {
@@ -591,7 +591,7 @@
      "title": "Kafka Broker Failure and Partition Unavailability",
      "parent_document_id": "kb_314e10076ad3",
      "score": 0.6013,
-     "rerank_score": 0.4179,
+     "rerank_score": 0.4178,
      "head": "### Cause B: Disk Full or I/O Error on Log Directory\n\n**Statement:** The broker's Kafka log directory filesystem reached 100% utilisation or a hardware-level I/"
     },
     {
@@ -605,28 +605,28 @@
      "title": "Redis Out of Memory (maxmemory exceeded)",
      "parent_document_id": "kb_ddeb0ff4ad80",
      "score": 0.5305,
-     "rerank_score": 0.3963,
+     "rerank_score": 0.3962,
      "head": "### Cause H: Replication buffers grow for a lagging or resyncing replica\n\n**Statement:** A lagging or resyncing replica makes the primary hold a large replica o"
     },
     {
      "title": "Linux Disk Full",
      "parent_document_id": "kb_dc601a7a98ff",
      "score": 0.5568,
-     "rerank_score": 0.3751,
+     "rerank_score": 0.3752,
      "head": "## Sources\n\n- [Linux man pages: df(1)](https://man7.org/linux/man-pages/man1/df.1.html) — Priority 1. Authoritative reference for filesystem disk space reportin"
     },
     {
      "title": "Linux Disk I/O Saturation",
      "parent_document_id": "kb_ab91b6988c67",
      "score": 0.5475,
-     "rerank_score": 0.3714,
+     "rerank_score": 0.3715,
      "head": "## Applicability\n\n- Linux kernel 4.18+ with any storage backend: local HDD, SSD, NVMe, AWS EBS, GCP Persistent Disk, Azure Managed Disks, SAN/NAS\n- Requires roo"
     },
     {
      "title": "Linux Disk I/O Saturation",
      "parent_document_id": "kb_ab91b6988c67",
      "score": 0.5704,
-     "rerank_score": 0.3694,
+     "rerank_score": 0.3695,
      "head": "### Cause D: Swap thrashing converting memory pressure into I/O saturation\n\n**Statement:** The system is actively paging anonymous memory to and from swap, gene"
     }
    ]
@@ -1574,8 +1574,8 @@
     {
      "title": "Kubernetes PersistentVolumeClaim Stuck in Pending",
      "parent_document_id": "kb_e0a60b6a0cde",
-     "score": 0.4858,
-     "rerank_score": 0.1857,
+     "score": 0.4824,
+     "rerank_score": 0.1849,
      "head": "### Cause G: PVC requests a size, type, or zone the provisioner cannot satisfy\n\n**Statement:** The PVC asks for a size outside the volume type's limits, an inva"
     },
     {
