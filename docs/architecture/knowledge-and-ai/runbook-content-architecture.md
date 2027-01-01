@@ -390,7 +390,7 @@ Knowledge degrades over time. Commands change, dashboards are renamed, services 
 | **STALE** | `last_updated` > 6 months ago. Content may be outdated. Auto-tagged by `kb-stale-check` or set manually. | Still searchable. The prompt tells the model to prefer another section that fits, and to say the runbook is marked out of date when it proposes a change taken from it. The turn's `sources` carry the status and date. |
 | **DEPRECATED** | Replaced by a newer runbook or no longer applicable. | **Never served.** Every read refuses it (`WITHHELD_STATUSES` in `modules/knowledge/taxonomy.py`, applied in `infrastructure/knowledge/admission.py`). Its row and vectors stay, so it can still be opened and edited, and it is served again once its status changes. |
 
-> **DRAFT and IN-REVIEW are served today**, because most shipped runbooks are still drafts; they are being verified in batches. A draft made by converting a case or a document is not in the knowledge base until a person verifies it. Withholding both states is adding them to `WITHHELD_STATUSES`, once enough runbooks are verified.
+> **DRAFT and IN-REVIEW are served today** for runbooks users add. No shipped runbook has either status: the KB pack holds only verified ones. A draft made by converting a case or a document is not in the knowledge base until a person verifies it. Withholding both states is adding them to `WITHHELD_STATUSES`; it holds for every scope, so it would hide users' own runbooks that carry them.
 
 ### State Transitions
 

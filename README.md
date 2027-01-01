@@ -95,7 +95,7 @@ cp .env.example .env
    the embedding model and a starter Knowledge Base, so indexing and retrieval
    need no model download at runtime) and starts the services.
 2. On first start (~1 minute) the API initializes the database, runs
-   migrations, loads the bundled embedding model, and seeds 91 curated
+   migrations, loads the bundled embedding model, and seeds the curated
    troubleshooting runbooks into the Knowledge Base. Restarts are faster — the
    database and vectors persist under `./data`.
 3. A default admin user is created: `admin` / `admin@local.faultmaven`

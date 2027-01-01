@@ -298,7 +298,7 @@ No query result or embedding is cached; the stores are in the [store registry](.
 **Creation**:
 
 ```bash
-# Automatic at deployment. On first startup, FaultMaven ingests the 91 built-in
+# Automatic at deployment. On first startup, FaultMaven ingests the built-in
 # runbooks from the KB pack (resources/knowledge/pack, or KB_PACK_DIR) — pre-
 # chunked + pre-embedded, no model load. See kb-pack-architecture.md.
 ```
