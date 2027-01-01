@@ -6,10 +6,12 @@ service: aws-ec2
 symptom_class: [service_unavailable]
 severity: high
 scope: global
-version: "2.0.2"
-last_updated: "2026-08-26"
-verified_by: "kb-researcher"
-status: draft
+version: "2.0.3"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [aws, ebs, volume, attaching, detaching, stuck, ec2, nvme, nitro, force-detach]
 difficulty: intermediate
 ---
@@ -20,15 +22,15 @@ difficulty: intermediate
 - Volume state remains `in-use` despite a detach API call completing without error
 - Instance is inaccessible or application fails because a data volume did not attach within the expected 30–60 second window
 - CloudWatch `VolumeQueueLength` spikes on the affected volume while I/O requests queue behind the stuck operation
-- EC2 console shows the volume in `attaching` or `detaching` state with an `AttachTime` that does not advance
+- Automation reports `RequestLimitExceeded` on `AttachVolume` or `DetachVolume` calls, and the volumes stay `available` (or attached) instead of changing state
 
 ## Applicability
 
-Applies to all AWS accounts using Amazon EBS volumes (gp2, gp3, io1, io2, st1, sc1) attached to EC2 instances. Requires IAM permissions: `ec2:DescribeVolumes`, `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus`, `ec2:DetachVolume`, `ec2:AttachVolume`, `cloudtrail:LookupEvents`. OS-level steps require SSH or AWS Systems Manager Session Manager access to the instance. Affects all instance families; NVMe-specific steps apply to Nitro-based instances only (C5, M5, R5, T3, and later).
+Applies to all AWS accounts using Amazon EBS volumes (gp2, gp3, io1, io2, st1, sc1) attached to EC2 instances. Requires IAM permissions: `ec2:DescribeVolumes`, `ec2:DescribeInstances`, `ec2:DescribeInstanceStatus`, `ec2:DetachVolume`, `ec2:AttachVolume`, `cloudtrail:LookupEvents`, and the permission for each further EC2 action you run (console output, snapshot, image, reboot, stop, start, terminate). OS-level steps require SSH or AWS Systems Manager Session Manager access to the instance. Affects all instance families; NVMe-specific steps apply to Nitro-based instances only (C5, M5, R5, T3, and later).
 
 ## Diagnostic Steps
 
-### Step 1: Confirm volume state and elapsed attach time
+### Step 1: Confirm volume and attachment state
 
 ```bash
 aws ec2 describe-volumes --volume-ids vol-0123456789abcdef0 \
@@ -36,16 +38,16 @@ aws ec2 describe-volumes --volume-ids vol-0123456789abcdef0 \
   --output json
 ```
 
-Expected output: `AttachState` is `attaching`, `detaching`, or `busy`; `AttachTime` more than 5 minutes in the past confirms the operation is stuck.
+Expected output: `AttachState` is `attaching`, `detaching`, or `busy`; an `attaching` volume whose `AttachTime` is more than 5 minutes in the past is stuck (rule of thumb). `AttachTime` is when the attachment was initiated, so for a detach take the time of the `DetachVolume` event in Step 6 instead.
 
 ### Step 2: Check EC2 instance system status
 
 ```bash
-aws ec2 describe-instance-status --instance-ids i-0123456789abcdef0 \
+aws ec2 describe-instance-status --instance-ids i-0123456789abcdef0 --include-all-instances \
   --query 'InstanceStatuses[].{InstanceState:InstanceState.Name,SystemCheck:SystemStatus.Status,InstanceCheck:InstanceStatus.Status,Events:Events}'
 ```
 
-Expected output: `running` state with both checks `ok`. `impaired` on either check indicates the underlying host has a hardware or hypervisor-level failure that blocks volume operations.
+Expected output: `running` state with both checks `ok`. Without `--include-all-instances` only running instances are returned, so a stopped instance gives an empty list. `impaired` on `SystemCheck` points to the systems that support the instance (hardware, network); `impaired` on `InstanceCheck` points to a problem inside the instance.
 
 ### Step 3: Check OS-level mount and open file handles (stuck detaching)
 
@@ -67,7 +69,7 @@ aws ec2 get-console-output --instance-id i-0123456789abcdef0 \
   --query 'Output' --output text | tail -100
 ```
 
-Expected output: look for kernel I/O errors (`blk_update_request`, `I/O error`), NVMe timeout messages (`nvme: I/O timeout`), or shutdown stalls (`A stop job is running`) that explain why the hypervisor cannot complete the volume operation.
+Expected output: look for kernel I/O errors (`blk_update_request`, `I/O error`), NVMe timeout messages (`nvme: I/O timeout`), or shutdown stalls (`A stop job is running`) that explain why the volume operation does not complete.
 
 ### Step 5: Verify NVMe device mapping on Nitro instances
 
@@ -77,7 +79,7 @@ sudo nvme list
 sudo nvme id-ctrl /dev/nvme1n1 | grep -i sn
 ```
 
-Expected output: `nvme list` shows volumes with their serial numbers (volume ID without `vol-` prefix). A missing or error-state entry indicates the NVMe driver has lost contact with the volume controller.
+Expected output: `nvme list` shows volumes with their serial numbers (the volume ID without the hyphen: `vol0123456789abcdef0` for `vol-0123456789abcdef0`). A missing entry means the operating system does not see the volume.
 
 ### Step 6: Check CloudTrail for the original API call and errors
 
@@ -89,77 +91,76 @@ aws cloudtrail lookup-events \
   --output json
 ```
 
-Expected output: `AttachVolume` or `DetachVolume` events; inspect the `CloudTrailEvent` JSON for `errorCode` fields such as `AttachmentLimitExceeded`, `IncorrectInstanceState`, or `RequestExpired` that reveal the API-layer cause.
+Expected output: `AttachVolume` or `DetachVolume` events; inspect the `CloudTrailEvent` JSON for `errorCode` and `errorMessage` fields that reveal the API-layer cause: a device name already in use (`InvalidParameterValue`), throttling (`RequestLimitExceeded`), or the instance's volume limit (`AttachmentLimitExceeded`: detach a volume or use a larger instance type).
 
 ## Causes
 
 ### Cause A: Filesystem still mounted when detach was requested
 
-**Statement:** An EBS volume cannot detach while its filesystem remains mounted on the instance, leaving the volume permanently in `busy` or `detaching` state.
+**Statement:** A detach requested while the volume's filesystem is still mounted on a reachable instance leaves the attachment in `busy` or `detaching` until the volume is unmounted, force-detached or the instance is rebooted.
 
 **Chain:**
-- root: The filesystem on the EBS device is still mounted with active references when `DetachVolume` is called.
-- s1: The OS-level filesystem holds an exclusive reference, so the block device never fully drains I/O.
-- s2: The hypervisor cannot acknowledge detachment and the attachment state hangs at `busy`/`detaching`.
+- root: The filesystem on the EBS device is still mounted when `DetachVolume` is called.
+- s1: Processes with open files on it keep the filesystem busy, so it cannot be unmounted.
 - D: The volume stays stuck in `detaching`/`busy` past the expected window (Symptom Recognition).
 
 **Indicators:**
 - root: [Step 3] `mount | grep` shows the device is still mounted (e.g., `/dev/xvdf on /mnt/data type xfs`)
 - s1: [Step 3] `lsof +D /mnt/data` or `fuser -vm /mnt/data` lists active PIDs with open file handles
-- D: [Step 1] `AttachState` is `detaching` or `busy` with `AttachTime` more than 5 minutes in the past
+- D: [Step 1] `AttachState` is `detaching` or `busy`, with the `DetachVolume` event (Step 6) more than 5 minutes old
 
 **Interventions:**
-- **remediation** (root): Always unmount before detaching — the durable fix is to make this sequence mandatory in all tooling.
+- **remediation** (root): Stop the applications that use the volume, unmount it, and only then detach. Make this sequence mandatory in all tooling. If a detach is already pending, the unmount is what lets it finish.
 
   ```bash
-  # Permanent: always follow this sequence before any detach operation
-  sudo sync
-  sudo umount /mnt/data
+  sudo umount /mnt/data   # fails with "target is busy" while files are open
+  # Only if Step 1 no longer shows a detach in progress:
   aws ec2 detach-volume --volume-id vol-0123456789abcdef0
   ```
 
-  **Verification:** `aws ec2 describe-volumes --volume-ids vol-0123456789abcdef0 --query 'Volumes[].State'` returns `"available"` within 60 seconds of the detach call.
-- **mitigation** (s1): Force-clear open handles and unmount, then detach, when processes will not release the filesystem.
+  **Verification:** `aws ec2 describe-volumes --volume-ids vol-0123456789abcdef0 --query 'Volumes[].State'` returns `"available"`.
+- **mitigation** (s1): Kill the processes that hold the filesystem, then unmount. **Precondition:** you have read the process list and every process on it may be killed; stop databases with their own shutdown command first.
 
   ```bash
-  sudo sync
-  sudo fuser -km /mnt/data
+  sudo fuser -v -M -m /mnt/data    # list; -M refuses if the path is not a mount point
+  sudo fuser -k -M -m /mnt/data    # sends SIGKILL to every process listed
   sudo umount /mnt/data
-  aws ec2 detach-volume --volume-id vol-0123456789abcdef0
   ```
 
-  **Risk:** Killing processes with open file handles may cause data loss in those processes; sync first to flush pending writes. **Duration:** Immediate after successful unmount. **Verification:** `mount | grep /mnt/data` returns nothing and `describe-volumes` shows the volume reaching `available`.
+  **Risk:** SIGKILL gives the processes no chance to save: data they have not yet written is lost, and this cannot be undone. Without `-M`, a path that is no longer a mount point would match every process on the filesystem that holds it, such as the root filesystem. **Duration:** Immediate after a successful unmount. **Verification:** `mount | grep /mnt/data` returns nothing and `describe-volumes` shows the volume reaching `available`.
 
 ---
 
-### Cause B: Underlying EC2 instance impairment blocking hypervisor operations
+### Cause B: Impaired host under the instance
 
-**Statement:** An impaired EC2 instance (failed system or instance status check) cannot complete volume attach or detach because the hypervisor layer is degraded.
+**Statement:** The systems that host the EC2 instance are impaired (failed system status check), and volume attach or detach operations on it do not complete.
 
 **Chain:**
-- root: The instance's virtualization layer (hypervisor or Nitro card) is impaired, failing a system or instance status check.
-- s1: The Nitro controller or Xen hypervisor cannot reliably communicate with the EBS control plane.
-- s2: The volume operation receives no host-side acknowledgment and never completes.
-- D: The volume remains in `attaching`/`detaching` indefinitely (Symptom Recognition).
+- root: The hardware or network that supports the instance is impaired, failing the system status check.
+- s1: I/O and volume operations on that host do not complete.
+- D: The volume remains in `attaching`/`detaching` (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 2] `SystemCheck` or `InstanceCheck` shows `impaired`
-- root: [Step 2] `Events` lists an `instance-retirement` or `system-maintenance` event
-- s1: [Step 4] Console output shows `nvme: I/O timeout` or kernel panics
-- D: [Step 1] Volume `AttachState` is `attaching`/`detaching` and not progressing
+- root: [Step 2] `SystemCheck` shows `impaired`
+- root: [Step 2] `Events` lists an `instance-retirement` event (AWS has detected irreparable failure of the underlying hardware)
+- s1: [Step 4] Console output shows NVMe or block I/O timeouts
 
 **Interventions:**
-- **remediation** (root): Stop/start migrates the instance to a new host, clearing the hypervisor state; if retirement is the underlying cause, rebuild from an AMI.
+- **remediation** (root): Stop the instance and start it again with the mitigation below; this also answers a scheduled retirement. Replace the instance only if it cannot be started again. **Precondition:** it is stopped, the AMI is `available`, and every volume to keep shows `DeleteOnTermination: false` or has a completed snapshot.
 
   ```bash
-  # If stop/start fails due to retirement, terminate and launch a replacement:
+  # Which volumes would termination delete?
+  aws ec2 describe-volumes --filters Name=attachment.instance-id,Values=i-0123456789abcdef0 \
+    --query 'Volumes[].Attachments[].{VolumeId:VolumeId,DeleteOnTermination:DeleteOnTermination}'
   aws ec2 create-image --instance-id i-0123456789abcdef0 --name "recovery-ami"
-  aws ec2 terminate-instances --instance-ids i-0123456789abcdef0
-  # Then launch new instance from the AMI and reattach the volume
+  # Irreversible; only after both checks above. The wait gives up after 10 minutes (exit 255);
+  # repeat it until it exits 0. `&&` keeps the termination from running before.
+  aws ec2 wait image-available --image-ids <ami-id> &&
+    aws ec2 terminate-instances --instance-ids i-0123456789abcdef0
   ```
 
-  **Verification:** `aws ec2 describe-instance-status --instance-ids i-0123456789abcdef0` shows both status checks `ok`; `describe-volumes` shows the volume is no longer in `attaching`/`detaching`.
-- **mitigation** (s1): Stop and start the instance to migrate it onto a healthy host and re-establish hypervisor-to-control-plane communication.
+  **Risk:** Termination is permanent. It deletes every attached volume with `DeleteOnTermination: true` and all instance store data. An instance launched from the AMI gets copies of the volumes, not the originals. **Verification:** the replacement shows both status checks `ok` and its data is present.
+- **mitigation** (s1): Stop and start the instance; in most cases it moves to a new host. **Precondition:** its root volume is an EBS volume, and nothing on its instance store volumes is needed.
 
   ```bash
   aws ec2 stop-instances --instance-ids i-0123456789abcdef0
@@ -167,167 +168,136 @@ Expected output: `AttachVolume` or `DetachVolume` events; inspect the `CloudTrai
   aws ec2 start-instances --instance-ids i-0123456789abcdef0
   ```
 
-  **Risk:** Stopping the instance causes downtime; instance store data is lost; EIP is retained but public IP may change if not using EIP. **Duration:** Stop/start takes 2–5 minutes; plan for application downtime. **Verification:** both status checks return `ok` and the volume leaves the `attaching`/`detaching` state.
+  **Risk:** Downtime. If the operating system does not shut down cleanly within a few minutes, EC2 performs a hard shutdown, and data not yet written to disk is lost. Instance store data is lost for good, and an auto-assigned public IPv4 address changes (an Elastic IP stays). An Auto Scaling group treats a stopped instance as unhealthy and replaces it. **Duration:** Minutes; plan for application downtime. **Verification:** both status checks return `ok` and the volume leaves the `attaching`/`detaching` state.
 
 ---
 
-### Cause C: NVMe driver lost contact with volume controller (Nitro instances)
+### Cause C: Attached volume has no NVMe device in the OS (Nitro instances)
 
-**Statement:** On Nitro-based EC2 instances the NVMe driver can lose its mapping to an EBS volume after a transient Nitro card error, leaving the attachment stuck without a device node visible to the OS.
+**Statement:** On a Nitro-based instance whose status checks pass, EC2 lists the volume as attaching or attached but the operating system shows no NVMe device for it.
 
 **Chain:**
-- root: The Nitro card encounters a transient error or the NVMe driver's state diverges from the EBS control plane (e.g., after a live migration).
-- s1: The OS NVMe driver holds a stale queue handle that never completes I/O commands.
-- s2: Attach/detach API calls hang waiting for an I/O drain that never arrives, and no device node appears.
-- D: The attachment stays stuck with no visible NVMe device (Symptom Recognition).
+- root: The operating system's NVMe driver has no working device for the volume.
+- s1: I/O to the volume times out or has no device to go to.
+- D: The attachment stays stuck, or the application cannot find its data volume (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 5] `nvme list` does not show the expected volume (identified by serial number matching the volume ID)
-- s1: [Step 4] Console output contains `nvme: I/O timeout` or `nvme nvme0: controller is down`
-- D: [Step 1] Volume `AttachState` is `attaching` and has not progressed in more than 10 minutes on a Nitro instance type
+- root: [Step 5] `nvme list` does not show the volume (serial number = volume ID without the hyphen)
+- s1: [Step 4] Console output contains NVMe messages such as `nvme: I/O timeout` or `controller is down`
+- D: [Step 1] Volume `AttachState` is `attaching` and has not progressed for more than 10 minutes (rule of thumb) while Step 2 shows both checks `ok`, the device name is not in use or recently force-detached (Cause D), and, for a volume encrypted with a customer managed KMS key, the principal that attached it has the key's permissions (without them the attach fails silently and stays in `attaching`: that is for the key's owner to settle, not for a reboot)
 
 **Interventions:**
-- **remediation** (root): Reboot via the AWS API so the Nitro card initializes fresh and re-establishes the NVMe mapping.
+- **mitigation** (root): Reboot the instance so that the operating system discovers its devices again. Do not unload the NVMe kernel modules instead: on a Nitro instance the EBS root volume is an NVMe device too. **Precondition:** the applications on the instance can be interrupted and have been stopped cleanly.
 
   ```bash
   aws ec2 reboot-instances --instance-ids i-0123456789abcdef0
   ```
 
-  **Verification:** After reboot, `sudo nvme list` on the instance shows the volume's serial number; `aws ec2 describe-volumes` shows `AttachState: attached`.
-- **mitigation** (s1): Reload the NVMe driver to clear the stale queue handle when the root volume is not NVMe; otherwise reboot.
-
-  ```bash
-  # Attempt driver reload if root volume is NOT NVMe:
-  sudo modprobe -r nvme_core
-  sudo modprobe nvme_core
-  # If driver reload is unsafe, reboot the instance:
-  aws ec2 reboot-instances --instance-ids i-0123456789abcdef0
-  ```
-
-  **Risk:** Reloading the NVMe module (`modprobe -r nvme`) will cause all NVMe devices (including the root volume on Nitro-only-NVMe instances) to disappear momentarily — only safe on instances with a non-NVMe root or via an instance reboot. **Duration:** Reboot takes 2–3 minutes; driver reload (when safe) is immediate. **Verification:** `sudo nvme list` shows the volume's serial number and the attachment progresses.
+  **Risk:** A reboot interrupts everything running on the instance. If the system does not shut down cleanly within a few minutes, EC2 performs a hard reboot, and data not yet written to disk is lost. Instance store data and IP addresses are kept. **Duration:** Until the instance is running again. **Verification:** `sudo nvme list` shows the volume's serial number and `aws ec2 describe-volumes` shows `AttachState: attached`. If it does not, stop and start the instance (Cause B mitigation, with its precondition and risk) or escalate (Cause Z).
 
 ---
 
 ### Cause D: Device name conflict at attachment time
 
-**Statement:** An `AttachVolume` call targeting a device name already in use by another volume or instance store device causes the attachment to fail or hang.
+**Statement:** The device name given to `AttachVolume` is already in use on the instance, so the attach request is rejected or the attachment does not complete.
 
 **Chain:**
-- root: The requested device name (e.g., `/dev/sdf`) is already assigned to an existing volume, instance store, or a ghost device from a prior failed attach.
-- s1: The EC2 block device layer's device-name reservation fails silently at the hypervisor/Nitro level.
-- s2: No error is propagated to the calling API, so the volume sits in `attaching` with no acknowledgment.
-- D: The volume remains stuck in `attaching` (Symptom Recognition).
+- root: The requested device name (e.g., `/dev/sdf`) is assigned to another volume, or is still held on the instance after an earlier stuck or forced detach.
+- s1: EC2 rejects the request with an error that the device is already in use; if only the operating system still holds the name, the attachment can be accepted and then not complete.
+- D: The volume stays `available` after the error, or remains in `attaching` (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 1] Volume `AttachState` is `attaching` with `Device: /dev/sdf` and the same device is visible in `lsblk` mapped to a different volume
-- s1: [Step 6] CloudTrail `AttachVolume` event contains `errorCode: AttachmentLimitExceeded` or the `Device` parameter matches a device already listed in `describe-instances` block device mappings
+- root: [Step 1] the `Device` requested for the volume is also in `describe-instances` block device mappings for another volume, or a volume was recently force-detached from that name
+- s1: [Step 6] CloudTrail `AttachVolume` event has `errorCode` `InvalidParameterValue` with a message that the device is already in use (`AttachmentLimitExceeded` is a different cause: the instance's volume limit)
 
 **Interventions:**
-- **remediation** (root): Force-detach the stuck volume and re-attach using a verified-free device name.
+- **remediation** (root): Attach the volume under a device name that is free. **Precondition for the detach:** Step 1 shows the volume still `attaching`, and `lsblk` on the instance does not show it mounted. Skip the detach when the volume is `available`.
 
   ```bash
-  # Cancel: force-detach the stuck volume
-  aws ec2 detach-volume --volume-id vol-0123456789abcdef0 --force
-  # List currently used device names on the instance
+  # Device names EC2 has assigned; compare with lsblk on the instance
   aws ec2 describe-instances --instance-ids i-0123456789abcdef0 \
     --query 'Reservations[].Instances[].BlockDeviceMappings[].DeviceName'
-  # Re-attach with a free device name
+  # Only if the volume is still attaching: normal detach, without --force
+  aws ec2 detach-volume --volume-id vol-0123456789abcdef0
+  aws ec2 wait volume-available --volume-ids vol-0123456789abcdef0
+  # Attach with a free device name
   aws ec2 attach-volume \
     --volume-id vol-0123456789abcdef0 \
     --instance-id i-0123456789abcdef0 \
     --device /dev/sdg
   ```
 
-  **Verification:** `aws ec2 describe-volumes --volume-ids vol-0123456789abcdef0 --query 'Volumes[].Attachments[].State'` returns `"attached"`; `lsblk` on the instance shows the new device node.
+  **Risk:** Detaching a volume that is mounted after all leaves it stuck in `detaching` (Cause A). If the detach does not complete, do not force it: reboot the instance (Cause C mitigation, with its precondition and risk), which interrupts everything running on it but also frees a held device name. **Verification:** `aws ec2 describe-volumes --volume-ids vol-0123456789abcdef0 --query 'Volumes[].Attachments[].State'` returns `"attached"`; `lsblk` on the instance shows the new device node.
 
 ---
 
-### Cause E: Force detach required after prolonged stuck state
+### Cause E: Failed instance cannot release the volume
 
-**Statement:** A volume stuck in `detaching` for more than 15 minutes with no OS-level unmount path available requires a forced detach via the `--force` flag, risking data corruption.
+**Statement:** The instance's operating system has crashed or is unreachable while its host is healthy, so the volume cannot be unmounted and the detach stays in `detaching`.
 
 **Chain:**
-- root: The instance is unresponsive (stopped, terminated, or crashed) but the EBS control plane still records an active attachment.
-- s1: The normal detach signal cannot be acknowledged by the instance and OS-level I/O queues never drain.
-- s2: Only a unilateral `--force` detach can mark the attachment detached, discarding any unflushed buffer-cache writes.
-- D: The volume remains stuck in `detaching` for more than 15 minutes (Symptom Recognition).
+- root: The operating system has crashed, hung or become unreachable (failed instance status check).
+- s1: Nobody can unmount the filesystem, and the instance does not release the device.
+- D: The volume remains stuck in `detaching` (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 2] `InstanceState` is `stopped`, `terminated`, or `shutting-down`
-- s1: [Step 4] Console output is empty or shows a crashed/panicked OS
-- D: [Step 1] Volume `AttachState` has been `detaching` for more than 15 minutes
+- root: [Step 2] `InstanceCheck` is `impaired` while `SystemCheck` is `ok`
+- s1: [Step 4] Console output shows a crashed or panicked OS, and SSH and Session Manager do not connect
+- D: [Step 1] `AttachState` is `detaching`, with the `DetachVolume` event (Step 6) more than 15 minutes old (rule of thumb)
 
 **Interventions:**
-- **remediation** (root): After a snapshot-protected force detach, run a filesystem check before remounting to confirm integrity.
+- **remediation** (root): Reboot the failed instance (`aws ec2 reboot-instances`); a reboot can release the volume without a forced detach. **Risk:** It interrupts anything still running there. If the system does not shut down cleanly within a few minutes, EC2 performs a hard reboot, and data not yet written to disk is lost; that cannot be undone. **Verification:** `InstanceCheck` returns `ok` and the volume reaches `available`.
+- **mitigation** (s1): if the reboot does not release the volume, snapshot it and escalate; this runbook gives no forced detach.
 
   ```bash
-  # After reattaching to any instance:
-  sudo fsck -n /dev/xvdf        # ext2/ext3/ext4 — dry run
-  sudo xfs_repair -n /dev/xvdf  # XFS — dry run
-  # If filesystem errors found, run repair (without -n flag)
+  aws ec2 create-snapshot --volume-id vol-0123456789abcdef0 \
+    --description "Stuck volume escalation snapshot"
   ```
 
-  **Verification:** `aws ec2 describe-volumes --volume-ids vol-0123456789abcdef0 --query 'Volumes[].State'` returns `"available"`; filesystem check exits with code 0 after repair.
-- **mitigation** (s1): Snapshot first, then force-detach to unilaterally release the attachment from the EBS control plane.
-
-  ```bash
-  aws ec2 create-snapshot \
-    --volume-id vol-0123456789abcdef0 \
-    --description "Pre-force-detach recovery snapshot"
-  # After snapshot reaches completed state:
-  aws ec2 detach-volume --volume-id vol-0123456789abcdef0 --force
-  ```
-
-  **Risk:** Force detach can cause filesystem corruption if writes were in flight; always take an EBS snapshot before force detaching a volume with unconfirmed data integrity. **Duration:** Snapshot may take minutes to hours depending on volume size; force detach itself completes within 1–2 minutes. **Verification:** `describe-volumes` shows the volume reaches `available`; restore from the pre-force-detach snapshot if corruption is later confirmed.
+  **Risk:** The snapshot changes nothing on the volume, but holds only data already written to it, not what the instance still has cached. A forced detach (`--force`) can lose data or corrupt the filesystem and cannot be undone: leave it to AWS Support or to an engineer who has done one. **Duration:** The snapshot can take minutes to hours. **Verification:** the snapshot reaches `completed` and the escalation is open (Cause Z).
 
 ---
 
-### Cause F: API throttling stalling concurrent attach/detach operations
+### Cause F: API throttling rejecting attach/detach requests
 
-**Statement:** High-volume concurrent attach or detach operations in the same AWS account trigger EC2 API rate limiting, causing individual operations to stall without a clear error.
+**Statement:** Automation exceeds the EC2 API request rate, so some attach or detach requests are rejected and those volumes never change state while the automation waits for them.
 
 **Chain:**
-- root: Automation issues many concurrent `AttachVolume`/`DetachVolume` calls, exhausting per-account/per-region EC2 API rate limits.
-- s1: Subsequent calls are throttled and the volume transitions to `attaching`/`detaching` then waits for a retry.
-- s2: Without exponential backoff in the caller, the retry never arrives and the operation is left waiting.
-- D: One or more volumes remain stuck in `attaching`/`detaching` (Symptom Recognition).
+- root: Automation issues many `AttachVolume`/`DetachVolume` and describe calls at once, exceeding the account's EC2 API request limits in the Region.
+- s1: EC2 rejects the excess calls with `RequestLimitExceeded`; a rejected call does nothing to the volume.
+- s2: The caller does not retry with backoff, or ignores the error, and keeps waiting.
+- D: The volumes stay `available` (attach) or attached (detach), and the automation times out (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 6] CloudTrail contains `errorCode: RequestLimitExceeded` or `Throttling` on `AttachVolume`/`DetachVolume` events within the same 5-minute window
-- s1: [Step 6] Multiple volumes on the same account show `attaching`/`detaching` simultaneously
+- root: [Step 6] `Client.RequestLimitExceeded` on `AttachVolume`/`DetachVolume` in CloudTrail or in the automation's own error output
+- s1: [Step 1] the affected volume has no attachment in `attaching` or `detaching`; its state is the one it had before the call
 
 **Interventions:**
-- **remediation** (root): Implement exponential backoff with jitter in all volume-management automation; target fewer than 5 concurrent attach/detach calls per region.
+- **remediation** (root): Retry throttled calls with exponential backoff, jitter and a maximum number of attempts, and check every call's exit status. The AWS CLI's `standard` retry mode retries `RequestLimitExceeded` with exponential backoff:
 
   ```bash
-  # Check how many volumes are currently in transitional states
+  export AWS_RETRY_MODE=standard AWS_MAX_ATTEMPTS=8
+  # Volumes really in transition (not throttled ones):
   aws ec2 describe-volumes \
-    --filters "Name=status,Values=attaching,detaching" \
-    --query 'length(Volumes[])' \
-    --output text
-  # Serialize remaining operations with waits
-  for vol in vol-aaa vol-bbb vol-ccc; do
-    aws ec2 attach-volume --volume-id "$vol" \
-      --instance-id i-0123456789abcdef0 --device /dev/sdf
-    aws ec2 wait volume-in-use --volume-ids "$vol"
-    sleep 5
-  done
+    --filters "Name=attachment.status,Values=attaching,detaching" \
+    --query 'length(Volumes[])'
   ```
 
-  **Verification:** CloudTrail shows no further `Throttling` errors; all volumes transition to `in-use` or `available` within expected time.
-- **mitigation** (s1): Serialize the remaining operations with explicit waits to stay under the rate limit until backoff is in place.
+  **Verification:** no further `RequestLimitExceeded` errors; every requested volume reaches `attached` or `available`.
+- **mitigation** (s2): Re-issue the rejected attaches one at a time. **Precondition:** each volume is `available` and each device name is free on the instance.
 
   ```bash
-  # Serialize remaining operations with waits between each
-  for vol in vol-aaa vol-bbb vol-ccc; do
+  # One free device name per volume
+  for pair in vol-aaa:/dev/sdf vol-bbb:/dev/sdg vol-ccc:/dev/sdh; do
+    vol="${pair%%:*}"; dev="${pair##*:}"
     aws ec2 attach-volume --volume-id "$vol" \
-      --instance-id i-0123456789abcdef0 --device /dev/sdf
+      --instance-id i-0123456789abcdef0 --device "$dev" || break
     aws ec2 wait volume-in-use --volume-ids "$vol"
     sleep 5
   done
   ```
 
-  **Risk:** No data risk; serializing operations adds latency to the fleet operation. **Duration:** Serialized operations add 30–60 seconds per volume; acceptable for non-emergency fleet operations. **Verification:** CloudTrail shows no further `Throttling` errors and each volume reaches `in-use`/`available`.
+  **Risk:** Attaching changes no data on the volume; undo with an unmount and a normal detach. Going one by one is slower. **Duration:** Until the loop ends. **Verification:** `aws ec2 describe-volumes` shows `Attachments[].State` `attached` for each volume.
 
 ---
 
@@ -339,24 +309,22 @@ Expected output: `AttachVolume` or `DetachVolume` events; inspect the `CloudTrai
 - [Default]
 
 **Interventions:**
-- **mitigation** (D): Snapshot the volume, capture a full diagnostic snapshot (volume ID, instance ID, AZ, timeline, CloudTrail event IDs), then escalate to AWS Support.
+- **mitigation** (D): Snapshot the volume, collect the facts (volume ID, instance ID, AZ, timeline, CloudTrail event IDs, steps already taken), then escalate to AWS Support or AWS re:Post.
 
   ```bash
-  # Last-resort: force detach after snapshotting
   aws ec2 create-snapshot \
     --volume-id vol-0123456789abcdef0 \
-    --description "Force-detach escalation snapshot"
-  aws ec2 detach-volume --volume-id vol-0123456789abcdef0 --force
+    --description "Stuck volume escalation snapshot"
   # Open an AWS Support case with the volume ID, instance ID, and timeline
   ```
 
-  **Risk:** Force detach risks filesystem corruption; take a snapshot first. **Duration:** One-time; open the support case in parallel. **Verification:** AWS Support confirms the volume returns to `available`; monitor with `aws ec2 describe-volumes` until the state transitions.
+  **Risk:** The snapshot changes nothing on the volume, but holds only data already written to it, not what the instance still has cached. Do not force-detach as a routine step: it can corrupt the filesystem, and AWS reserves it for a failed instance (Cause E) or a volume about to be deleted. **Duration:** One-time. **Verification:** AWS Support confirms the cause; monitor with `aws ec2 describe-volumes` until the volume reaches `available` or `attached`.
 
 ## Prevention
 
-1. **Always unmount before detaching.** Automate the three-step sequence in all tooling: `sync` → `umount` → `detach-volume`. Never issue a `DetachVolume` API call while the filesystem is mounted.
+1. **Always unmount before detaching.** Automate the sequence in all tooling: stop the application → `umount` → `detach-volume`. Never issue a `DetachVolume` API call while the filesystem is mounted.
 
-2. **Use systemd mount units with `RequiredBy=` shutdown ordering** so that EBS volumes are unmounted before the instance stops:
+2. **Mount EBS volumes through systemd mount units** so that they are unmounted in order when the instance shuts down:
 
    ```ini
    # /etc/systemd/system/mnt-data.mount
@@ -374,14 +342,16 @@ Expected output: `AttachVolume` or `DetachVolume` events; inspect the `CloudTrai
    WantedBy=multi-user.target
    ```
 
-3. **Poll after every attach/detach API call** using `aws ec2 wait volume-in-use` or `wait volume-available`. Raise an alert if the wait exceeds 2 minutes:
+3. **Check the attachment state after every attach/detach API call.** `aws ec2 wait volume-in-use` tests the volume's state, not the attachment's, so also confirm `attached`; after a detach use `wait volume-available`. Raise an alert if it takes more than 2 minutes (rule of thumb):
 
    ```bash
-   timeout 120 aws ec2 wait volume-in-use --volume-ids vol-0123456789abcdef0 \
-     || echo "ALERT: volume did not reach in-use within 2 minutes"
+   timeout 120 bash -c 'until [ "$(aws ec2 describe-volumes \
+     --volume-ids vol-0123456789abcdef0 \
+     --query "Volumes[].Attachments[].State" --output text)" = attached ]; do sleep 10; done' \
+     || echo "ALERT: volume did not reach attached within 2 minutes"
    ```
 
-4. **Serialize volume operations in automation.** Do not issue more than 5 concurrent `AttachVolume`/`DetachVolume` calls per region; add exponential backoff with jitter on `RequestLimitExceeded` errors.
+4. **Limit the request rate of volume automation.** Spread `AttachVolume`/`DetachVolume` and describe calls out, and add exponential backoff with jitter and a maximum number of retries on `RequestLimitExceeded` errors.
 
 5. **Set a CloudWatch alarm on VolumeQueueLength** to detect I/O saturation that may cause detach to hang:
 
@@ -407,7 +377,14 @@ Expected output: `AttachVolume` or `DetachVolume` events; inspect the `CloudTrai
 
 - [Detach an Amazon EBS volume — AWS EBS User Guide](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-detaching-volume.html) — unmount procedure, `busy` state description, force detach guidance (Priority 1)
 - [Attach an Amazon EBS volume — AWS EBS User Guide](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-attaching-volume.html) — attachment considerations, device naming, `AttachmentLimitExceeded` (Priority 1)
-- [Amazon EBS volume status checks — AWS EBS User Guide](https://docs.aws.amazon.com/ebs/latest/userguide/monitoring-volume-checks.html) — volume status-check states and `impaired` semantics (Priority 1)
+- [describe-instance-status — AWS CLI Command Reference](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-instance-status.html) — system and instance status values, scheduled events, `--include-all-instances`, used in Step 2 (Priority 1)
+- [describe-volumes — AWS CLI Command Reference](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-volumes.html) — `attachment.status` filter, `AttachTime`, `DeleteOnTermination` (Priority 1)
+- [Error codes for the Amazon EC2 API](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/errors-overview.html) — `InvalidParameterValue` for a device in use, `AttachmentLimitExceeded`, `RequestLimitExceeded` (Priority 1)
+- [xfs_repair(8)](https://man7.org/linux/man-pages/man8/xfs_repair.8.html), [e2fsck(8)](https://man7.org/linux/man-pages/man8/e2fsck.8.html) and [fuser(1)](https://man7.org/linux/man-pages/man1/fuser.1.html) — read-only checks, unmounted only, dirty log, `-L`; `fuser -k` sends SIGKILL, `-M` (Priority 1)
+- [AWS CLI retries](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-retries.html) — `AWS_RETRY_MODE`, `AWS_MAX_ATTEMPTS`, retried error codes (Priority 1)
+- [How EC2 instance stop and start works](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/how-ec2-instance-stop-start-works.html) — what is lost and kept, migration to a new host (Priority 1)
+- [Terminate Amazon EC2 instances](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/terminating-instances.html) — termination is irreversible; `DeleteOnTermination` volumes are deleted (Priority 1)
+- [Instance retirement](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-retirement.html) — stop/start migrates an EBS-backed instance to new hardware (Priority 1)
 - [Amazon CloudWatch metrics for Amazon EBS — AWS EBS User Guide](https://docs.aws.amazon.com/ebs/latest/userguide/using_cloudwatch_ebs.html) — `VolumeQueueLength` (read/write requests waiting to complete), used in Symptom Recognition and the Prevention alarm (Priority 1)
 - [Amazon EBS and NVMe on Linux — AWS EBS User Guide](https://docs.aws.amazon.com/ebs/latest/userguide/nvme-ebs-volumes.html) — NVMe device naming (`/dev/nvme[0-26]n1`) and reordering vs the block device mapping (Priority 1)
 - [Map Amazon EBS volumes to NVMe device names — AWS EBS User Guide](https://docs.aws.amazon.com/ebs/latest/userguide/identify-nvme-ebs-device.html) — the volume ID is the NVMe serial number; `nvme id-ctrl` / `ebsnvme-id` / `lsblk -o +SERIAL`, used in Step 5 (Priority 1)

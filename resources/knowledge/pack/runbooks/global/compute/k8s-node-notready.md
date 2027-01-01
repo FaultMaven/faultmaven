@@ -6,27 +6,29 @@ service: kubernetes
 symptom_class: [node_failure]
 severity: critical
 scope: global
-version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+version: "2.0.1"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [kubernetes, nodes, kubelet, resource-pressure, containerd, certificates]
 difficulty: intermediate
 ---
 
 ## Symptom Recognition
 
-Node reports `NotReady` status in `kubectl get nodes` output. The node controller marks `Ready` condition `Unknown` after `node-monitor-grace-period` (default 40 seconds) without a kubelet heartbeat. The control plane simultaneously taints the node with `node.kubernetes.io/unreachable:NoExecute` and `node.kubernetes.io/unreachable:NoSchedule`. After the toleration period (default 300 seconds), pods on the affected node enter `Terminating` and are rescheduled. Specific observable signals:
+Node reports `NotReady` status in `kubectl get nodes` output. The `Ready` condition is either `Unknown`: no kubelet heartbeat for `node-monitor-grace-period` (default 50 seconds from Kubernetes 1.32, 40 seconds up to 1.31), and the node is tainted `node.kubernetes.io/unreachable`; or `False`: the kubelet still reports but is unhealthy (for example its container runtime is down), and the taint is `node.kubernetes.io/not-ready`. After the toleration period (default 300 seconds) the pods on the node are evicted: Deployment pods are replaced on other nodes, StatefulSet pods are not replaced while the old pod object exists. Specific observable signals:
 
 - `kubectl get nodes` shows `STATUS: NotReady` for one or more nodes.
-- `kubectl describe node <name>` shows `Ready: Unknown` with `Reason: NodeStatusUnknown`.
-- Node events include `"Kubelet stopped posting node status"`.
+- `kubectl describe node <name>` shows `Ready: Unknown` with reason `NodeStatusUnknown` and message `Kubelet stopped posting node status.`
+- Or it shows `Ready: False` with reason `KubeletNotReady` and a message such as `container runtime is down` or `PLEG is not healthy`.
 - Pods on the node may show `Terminating` without progressing.
 - Alertmanager fires `KubernetesNodeNotReady` alert (if configured).
 
 ## Applicability
 
-Applies to Kubernetes 1.24+ clusters on any distribution (kubeadm, EKS, GKE, AKS, k3s, self-managed). Steps 1–3 require only `kubectl` access with `get`/`describe` rights on `nodes` and `pods`. Steps 4–8 require SSH access to the affected node and root or sudo privileges. Tools needed: `kubectl`, `systemctl`, `journalctl`, `openssl`, `crictl`, `df`, `free`, `ps`, `curl`.
+Applies to Kubernetes 1.24+ clusters on any distribution (kubeadm, EKS, GKE, AKS, k3s, self-managed). The file paths in Steps 7–8 (`/etc/kubernetes/kubelet.conf`, `/var/lib/kubelet/pki/`, `/etc/kubernetes/pki/ca.crt`), the kubelet config path `/var/lib/kubelet/config.yaml` and the certificate fix in Cause F are kubeadm's; on other distributions read the kubelet's paths from its command line (`--kubeconfig`, `--config`), and on managed node groups replace the node. Steps 1–3 require only `kubectl` access with `get`/`describe` rights on `nodes` and `pods`. Steps 4–8 require SSH access to the affected node and root or sudo privileges. Tools needed: `kubectl`, `systemctl`, `journalctl`, `openssl`, `crictl`, `df`, `free`, `ps`, `curl`.
 
 ## Diagnostic Steps
 
@@ -37,7 +39,7 @@ kubectl get nodes -o wide
 kubectl describe node <node-name>
 ```
 
-Expected output: `STATUS` column shows `NotReady`. The `Conditions` block in `describe` shows `Ready: Unknown` (kubelet silent) or `Ready: False` (kubelet reporting but unhealthy). Note last heartbeat timestamp and which pressure conditions are `True` or `Unknown`.
+Expected output: `STATUS` column shows `NotReady`. The `Conditions` block in `describe` shows `Ready: Unknown` (kubelet silent) or `Ready: False` (kubelet reporting but unhealthy). Note the last heartbeat timestamp, the message of the `Ready` condition and which pressure conditions are `True`. When the kubelet is silent every condition reads `Unknown`, so an `Unknown` pressure condition is not a sign of pressure.
 
 ### Step 2: Inspect node events and applied taints
 
@@ -46,7 +48,7 @@ kubectl get events --field-selector involvedObject.kind=Node,involvedObject.name
 kubectl get node <node-name> -o jsonpath='{.spec.taints}' | python3 -m json.tool
 ```
 
-Expected output: Events showing `"Kubelet stopped posting node status"` or `"Node <name> status is now: NodeNotReady"`. Taints include `node.kubernetes.io/unreachable:NoExecute`.
+Expected output: Events such as `"Node <name> status is now: NodeNotReady"`. Taints include `node.kubernetes.io/unreachable:NoExecute` when `Ready` is `Unknown`, or `node.kubernetes.io/not-ready:NoExecute` when it is `False`.
 
 ### Step 3: Check pod impact on the affected node
 
@@ -55,7 +57,9 @@ kubectl get pods --all-namespaces --field-selector spec.nodeName=<node-name> -o 
 kubectl get pods --all-namespaces --field-selector spec.nodeName=<node-name> | grep -E 'Terminating|Unknown'
 ```
 
-Expected output: List of pods; any stuck in `Terminating` need force-deletion if the node cannot recover. Pods managed by Deployments or StatefulSets will reschedule automatically once the taint eviction timer fires.
+Expected output: List of pods. Pods on an unreachable node show `Terminating` or `Unknown` after the toleration period and stay in the API until the kubelet responds again, the Node object is deleted, or they are force-deleted. Deployment pods are replaced on other nodes; a StatefulSet pod is not replaced while the old pod object exists.
+
+Do not force-delete a StatefulSet pod while its node may still be running: the old container can keep running beside its replacement with the same identity, which can lose data and cannot be undone. If the node is confirmed dead (powered off or permanently disconnected), delete the Node object instead; if it is only partitioned, restore the network.
 
 ### Step 4: Check kubelet service status on the node
 
@@ -64,7 +68,7 @@ sudo systemctl status kubelet
 sudo journalctl -u kubelet -n 200 --no-pager
 ```
 
-Expected output: `Active: active (running)` when healthy. Stopped kubelet shows `inactive (dead)` or `failed`. Journal reveals the last error: certificate expiry (`x509: certificate has expired`), API server unreachable (`connection refused`, `context deadline exceeded`), PLEG unhealthy (`PLEG is not healthy`), or container runtime failure (`failed to connect to containerd`).
+Expected output: `Active: active (running)` when healthy. Stopped kubelet shows `inactive (dead)` or `failed`. Journal reveals the last error: certificate expiry (`x509: certificate has expired` or `Unauthorized`), API server unreachable (`connection refused`, `context deadline exceeded`), PLEG unhealthy (`PLEG is not healthy`), or container runtime failure (`failed to connect to containerd`).
 
 ### Step 5: Check container runtime health
 
@@ -83,25 +87,25 @@ Expected output: `Active: active (running)` for containerd. `crictl ps` lists ru
 df -h
 df -hi
 free -h
-ps aux | wc -l
-cat /proc/sys/kernel/pid_max
+cat /proc/loadavg
+cat /proc/sys/kernel/pid_max /proc/sys/kernel/threads-max
 uptime
 dmesg | tail -30
 ```
 
-Expected output: `df -h` shows filesystem utilization percentages; values above 85% on `/` or `/var` can trigger DiskPressure. `free -h` shows available memory; low `available` column triggers MemoryPressure. `ps aux | wc -l` approaching `pid_max` triggers PIDPressure. `dmesg` may reveal OOM kills or hardware errors.
+Expected output: `df -h` shows filesystem utilization percentages; with the default thresholds DiskPressure is set when the kubelet's filesystem (usually holding `/var/lib/kubelet`) has less than 10% of its space or 5% of its inodes free, or the image filesystem less than 15% of its space. `free -h` shows available memory; MemoryPressure is set by default below 100Mi available. In `/proc/loadavg` the number after the slash in the fourth field is the count of processes and threads that exist now; compare it with the lower of `pid_max` and `threads-max`. `dmesg` may reveal OOM kills or hardware errors.
 
 ### Step 7: Test network connectivity from the node to the API server
 
 ```bash
 grep server /etc/kubernetes/kubelet.conf
-curl -k https://<api-server-ip>:6443/healthz
-nslookup kubernetes.default.svc.cluster.local
+nslookup <api-server-host>    # only if the server: line holds a name, not an IP
+curl -k https://<api-server-ip>:6443/livez
 ping -c 3 <api-server-ip>
 ip route show
 ```
 
-Expected output: `curl` returns `ok`, `nslookup` resolves, `ping` succeeds. Failures indicate a network partition, firewall rule, or routing change between the node and the control plane. A successful ping with a failed `curl` suggests a firewall or TLS issue on port 6443.
+Expected output: `curl` returns `ok` (any HTTP answer, even 401 or 403, proves the path is open), `nslookup` resolves, `ping` succeeds. Failures indicate a network partition, firewall rule, or routing change between the node and the control plane. A successful ping with a failed `curl` suggests a firewall or TLS issue on port 6443.
 
 ### Step 8: Check kubelet certificate validity
 
@@ -111,7 +115,7 @@ sudo openssl x509 -in /var/lib/kubelet/pki/kubelet.crt -noout -dates 2>/dev/null
 sudo openssl x509 -in /etc/kubernetes/pki/ca.crt -noout -dates
 ```
 
-Expected output: `notAfter` dates in the future for healthy certs. If `notAfter` is in the past, the certificate has expired and the kubelet cannot authenticate to the API server. The kubelet journal from Step 4 will also contain `x509: certificate has expired or not yet valid`.
+Expected output: `notAfter` dates in the future for healthy certs. If `notAfter` is in the past, the certificate has expired and the kubelet cannot authenticate to the API server. The kube-apiserver log then contains `x509: certificate has expired or is not yet valid`.
 
 ## Causes
 
@@ -120,71 +124,71 @@ Expected output: `notAfter` dates in the future for healthy certs. If `notAfter`
 **Statement:** The kubelet systemd service exited or was killed, so the node stopped sending heartbeats to the API server.
 
 **Chain:**
-- root: The kubelet systemd service exited (panic, OOM kill, config error, or failed upgrade).
-- s1: The kubelet stops posting Node status and renewing the kube-node-lease Lease every 10 seconds.
-- s2: After `node-monitor-grace-period` (default 40s) the node controller marks `Ready: Unknown` and taints the node.
+- root: The kubelet systemd service exited (panic, config error, or failed upgrade) and did not come back.
+- s1: The kubelet stops posting Node status and renewing its kube-node-lease Lease, which it normally does every 10 seconds.
+- s2: After `node-monitor-grace-period` (default 50s from Kubernetes 1.32, 40s up to 1.31) the node controller marks `Ready: Unknown` and taints the node.
 - D: The node reports NotReady (Symptom).
 
 **Indicators:**
-- root: [Step 4] `systemctl status kubelet` shows `Active: failed` or `Active: inactive (dead)`; journal shows `kubelet.service: Main process exited`.
-- D: [Symptom] node shows `NotReady` in `kubectl get nodes`.
+- root: [Step 4] `systemctl status kubelet` shows `Active: failed` or `Active: inactive (dead)`; journal shows `kubelet.service: Main process exited`; [Step 6] `dmesg` shows no OOM kill of the kubelet (if it does, the cause is memory exhaustion).
+- s2: [Step 1] `Ready: Unknown` with reason `NodeStatusUnknown`.
 
 **Interventions:**
-- **mitigation** (root): restart the kubelet to restore heartbeats without stopping running containers.
+- **mitigation** (root): restart the kubelet to restore heartbeats.
 
   ```bash
   sudo systemctl restart kubelet
   sudo systemctl status kubelet
   ```
 
-  **Risk:** Low. Running containers continue while kubelet is down; restarting kubelet reconnects without stopping containers. **Duration:** Kubelet reconnects and node transitions to Ready within 30–60 seconds. **Verification:** `kubectl get node <node-name>` shows `Ready` within 60 seconds.
-- **remediation** (root): find and fix the underlying exit cause so kubelet stays up.
+  **Risk:** Low. Nothing is deleted, and containers keep running under the container runtime while the kubelet restarts; the kubelet exits again if its config is still broken. **Duration:** Usually about a minute until the node is Ready. **Verification:** `kubectl get node <node-name>` shows `Ready` and stays so.
+- **remediation** (root): find and fix the underlying exit cause so the kubelet stays up.
 
   ```bash
-  # Identify why kubelet exited and fix root cause
-  sudo journalctl -u kubelet -n 500 --no-pager | grep -i "error\|panic\|fatal"
-  # For config errors: validate kubelet config
-  sudo kubelet --config /var/lib/kubelet/config.yaml --dry-run 2>&1 | head -20
+  # The kubelet has no dry-run or validate flag; the journal names the error or the rejected config field
+  sudo journalctl -u kubelet -n 500 --no-pager | grep -iE "error|panic|fatal|failed to|invalid"
+  # If a config field is rejected: keep a copy, correct the field (or restore the previous file), restart
+  sudo cp -a /var/lib/kubelet/config.yaml /var/lib/kubelet/config.yaml.bak
+  sudo systemctl restart kubelet
   ```
 
-  **Verification:** `kubectl get node <node-name>` shows `Ready`; `kubectl get lease <node-name> -n kube-node-lease -o jsonpath='{.spec.renewTime}'` is within the last 15 seconds. If a bad config caused the exit, restore the previous config from backup and restart.
+  **Risk:** Low. Undo a config edit by restoring the `.bak` copy and restarting the kubelet. **Verification:** `kubectl get node <node-name>` shows `Ready`; `kubectl get lease <node-name> -n kube-node-lease -o jsonpath='{.spec.renewTime}'` is within the last 15 seconds.
 
 ---
 
 ### Cause B: Container runtime (containerd) crashed or is unresponsive
 
-**Statement:** The containerd runtime crashed or hung, so the kubelet lost the CRI socket connection and reported NotReady.
+**Statement:** The containerd runtime crashed or hung, so the kubelet, itself still running, lost the CRI connection and reports the node as not ready.
 
 **Chain:**
 - root: containerd crashed or became unresponsive on the node.
 - s1: The kubelet loses the CRI socket and cannot list pods, create containers, or get PLEG events.
-- s2: The kubelet logs a PLEG health failure and stops reporting a healthy node status.
-- D: The control plane marks the node NotReady (Symptom).
+- s2: The kubelet reports `Ready: False` (`container runtime is down` or `PLEG is not healthy`), and the node gets the `not-ready` taint.
+- D: The node reports NotReady (Symptom).
 
 **Indicators:**
-- root: [Step 5] `systemctl status containerd` shows `Active: failed` or `Active: inactive`; `crictl ps` fails with `connect: no such file or directory`.
-- s2: [Step 4] kubelet journal contains `PLEG is not healthy` or `failed to connect to containerd`.
+- root: [Step 5] `systemctl status containerd` shows `Active: failed` or `Active: inactive`, or `crictl ps` fails or hangs.
+- s2: [Step 1] `Ready: False` with reason `KubeletNotReady` and a message naming the container runtime or PLEG; [Step 4] kubelet journal shows the same.
 
 **Interventions:**
-- **mitigation** (root): restart containerd and kubelet to re-establish the CRI connection.
+- **mitigation** (root): restart containerd, then the kubelet, to re-establish the CRI connection.
 
   ```bash
+  systemctl show containerd -p KillMode    # expect KillMode=process
   sudo systemctl restart containerd
   sudo systemctl restart kubelet
   ```
 
-  **Risk:** Medium. Restarting containerd briefly disrupts all containers on the node; containers with restart policies recover automatically. **Duration:** Containers are briefly disrupted; node should return Ready within 2–5 minutes. **Verification:** `sudo crictl ps` lists running containers; node transitions to `Ready`.
-- **remediation** (root): clear corrupted containerd metadata when it repeatedly fails to start.
+  **Risk:** Low to medium. With `KillMode=process` (containerd's documented unit setting) running containers stay up; with any other value the restart can kill every container on the node. No container can be started or inspected until containerd is back. **Duration:** Usually a few minutes until the node is Ready. **Verification:** `sudo crictl ps` lists running containers; the node is `Ready`.
+- **remediation** (root): if containerd repeatedly fails to start, leave its data directory alone, take the node out of service and rebuild or replace it.
 
   ```bash
-  sudo systemctl stop kubelet
-  sudo systemctl stop containerd
-  sudo rm -f /var/lib/containerd/io.containerd.metadata.v1.bolt/meta.db
-  sudo systemctl start containerd
-  sudo systemctl start kubelet
+  sudo journalctl -u containerd -n 500 --no-pager > containerd-journal.txt
+  kubectl cordon <node-name>
+  kubectl drain <node-name> --ignore-daemonsets --delete-emptydir-data --timeout=120s
   ```
 
-  **Verification:** `sudo crictl ps` lists running containers; PLEG health error disappears from kubelet journal; node transitions to `Ready`. Deleting `meta.db` forces containerd to rediscover running containers; restore the file from backup or restart containerd again if needed.
+  **Risk:** High for data kept on the node. Drain deletes evicted pods' `emptyDir` data, and a rebuild loses everything on the node's disks (`hostPath`, local volumes); neither can be undone, so copy what matters first. Drain waits for pods to stop, which a dead runtime may not confirm, so it can time out; then power the node off, confirm it is off, and only then `kubectl delete node <node-name>`. `kubectl uncordon` undoes the cordon only. Never delete or edit files under `/var/lib/containerd`, `meta.db` included: containerd warns against tampering with it. **Verification:** workloads run on other nodes; the new node is `Ready`.
 
 ---
 
@@ -194,34 +198,36 @@ Expected output: `notAfter` dates in the future for healthy certs. If `notAfter`
 
 **Chain:**
 - root: A node filesystem filled toward capacity (logs, images, ephemeral data).
-- s1: `nodefs.available` < `evictionHard.nodefs.available` (10%) or `imagefs.available` < threshold (15%); kubelet sets `DiskPressure: True`, evicts pods, prunes images.
+- s1: `nodefs.available` falls below its threshold (default 10%) or `imagefs.available` below its own (15%); the kubelet sets `DiskPressure: True`, deletes unused images and evicts pods.
 - s2: At 100% full, kubelet cannot write its own state files or container logs and becomes unresponsive.
 - D: The node transitions to NotReady (Symptom).
 
 **Indicators:**
 - s1: [Step 1] `kubectl describe node` shows `DiskPressure: True`.
-- root: [Step 6] `df -h` shows a filesystem at 90%+ on `/`, `/var`, or the containerd data directory.
+- root: [Step 6] `df -h` shows 90%+ used on the kubelet's filesystem or 85%+ on the one holding images, or `df -hi` shows 95%+ of inodes used.
 
 **Interventions:**
-- **mitigation** (root): reclaim disk by pruning images, exited containers, and vacuuming journal logs.
+- **mitigation** (root): find what filled the disk, then free space by pruning unused images and old journal files.
 
   ```bash
+  sudo sh -c 'du -xsh /var/log/* /var/lib/containerd /var/lib/kubelet' | sort -rh | head -10
   sudo crictl rmi --prune
-  sudo crictl rm $(sudo crictl ps -a -q --state exited)
+  # Deletes the oldest archived journal files for good; copy out what the investigation needs first
   sudo journalctl --vacuum-size=500M
-  sudo du -sh /var/log/* | sort -rh | head -10
   ```
 
-  **Risk:** Low to medium. Pruning images and exited containers is safe; removing log files requires care. **Duration:** DiskPressure clears within 60 seconds of the kubelet's next housekeeping cycle once disk is freed. **Verification:** `df -h` shows utilization below eviction threshold.
-- **remediation** (root): bound container log growth via kubelet log rotation to prevent recurrence.
+  **Risk:** Medium. Pruned images are pulled again at next use, so one no longer in its registry is lost. Vacuumed journals cannot be recovered. Do not remove exited containers by hand: that destroys the logs of crashed containers, and Kubernetes advises against external garbage collection (the kubelet does it every minute). Never delete files under `/var/lib/containerd` or `/var/lib/kubelet`. **Duration:** DiskPressure clears up to 5 minutes after space is freed (`evictionPressureTransitionPeriod` default). **Verification:** `df -h` shows usage below the eviction threshold and `DiskPressure` is `False`.
+- **remediation** (root): bound what grew: container logs in the kubelet config, pod scratch space with limits.
 
   ```yaml
-  # /var/lib/kubelet/config.yaml
-  containerLogMaxSize: "50Mi"
+  # /var/lib/kubelet/config.yaml; defaults are 10Mi and 5 files, about 50Mi per container
+  containerLogMaxSize: "10Mi"
   containerLogMaxFiles: 3
   ```
 
-  **Verification:** after `sudo systemctl restart kubelet`, `kubectl describe node <node-name> | grep DiskPressure` shows `False` and the node returns `Ready`. Log rotation limits apply to new container log files only; remove the fields and restart kubelet to roll back.
+  Values above the defaults raise the cap. For `emptyDir` and writable-layer growth set `resources.limits.ephemeral-storage` on the workload; the kubelet evicts a pod that exceeds it.
+
+  **Risk:** Low. Needs `sudo systemctl restart kubelet`; rotated-out log lines are gone, so ship logs off the node first. Undo by restoring the old values and restarting. **Verification:** `kubectl describe node <node-name> | grep DiskPressure` shows `False` and disk usage stays level.
 
 ---
 
@@ -231,42 +237,47 @@ Expected output: `notAfter` dates in the future for healthy certs. If `notAfter`
 
 **Chain:**
 - root: A workload or process drove node memory toward exhaustion.
-- s1: `memory.available` < `evictionHard.memory.available` (100Mi); kubelet sets `MemoryPressure: True` and evicts BestEffort/Burstable pods.
+- s1: `memory.available` falls below its threshold (default 100Mi); the kubelet sets `MemoryPressure: True` and evicts pods, first those using more than their requests, then by priority.
 - s2: If the kernel OOM killer fires first, it kills the kubelet or containerd process, immediately stopping heartbeats.
 - D: The node transitions to NotReady (Symptom), bypassing the eviction path if OOM-killed.
 
 **Indicators:**
-- s1: [Step 1] `kubectl describe node` shows `MemoryPressure: True` or `MemoryPressure: Unknown`.
+- s1: [Step 1] `kubectl describe node` shows `MemoryPressure: True` (`Unknown` only means the kubelet is silent).
 - s2: [Step 6] `dmesg | grep -i "oom"` shows `oom-kill` entries naming `kubelet` or `containerd`; `free -h` shows near-zero `available`.
 
 **Interventions:**
-- **mitigation** (s2): restart the OOM-killed processes and identify the memory consumer before pods respawn.
+- **mitigation** (s2): restart the OOM-killed processes, runtime first, and identify the memory consumer.
 
   ```bash
-  sudo systemctl restart kubelet
   sudo systemctl restart containerd
+  sudo systemctl restart kubelet
   kubectl top pods --all-namespaces --sort-by=memory | head -20
   ```
 
-  **Risk:** Low. Restarting processes after OOM kill is safe; identify the memory consumer before pods respawn and repeat the OOM cycle. **Duration:** Node returns Ready within 60–90 seconds after service restart, but pressure may persist if the root consumer is not removed. **Verification:** `free -h` shows healthy `available` memory; node returns `Ready`.
+  **Risk:** Low to medium. Running containers survive the containerd restart only if its unit has `KillMode=process` (`systemctl show containerd -p KillMode`). The OOM cycle repeats while the consumer runs. **Duration:** Minutes, until the consumer grows again. **Verification:** `free -h` shows healthy `available` memory; node returns `Ready`.
 - **remediation** (root): bound workload memory and reserve memory for node daemons.
 
   ```bash
-  # Set memory limits on workloads identified in kubectl top output
-  kubectl set resources deployment/<name> --limits=memory=512Mi --requests=memory=256Mi -n <namespace>
+  # Size from the observed peak; the values are examples
+  kubectl set resources deployment/<name> -n <namespace> -c=<container> --limits=memory=512Mi --requests=memory=256Mi
   ```
 
   ```yaml
-  # Reserve memory for system and kubelet in /var/lib/kubelet/config.yaml:
+  # /var/lib/kubelet/config.yaml, then restart the kubelet. List every evictionHard signal:
+  # once one is set, those left out become 0 (never evict) instead of keeping their default
   systemReserved:
     memory: "256Mi"
   kubeReserved:
     memory: "256Mi"
   evictionHard:
     memory.available: "200Mi"
+    nodefs.available: "10%"
+    nodefs.inodesFree: "5%"
+    imagefs.available: "15%"
+    imagefs.inodesFree: "5%"
   ```
 
-  **Verification:** `kubectl describe node <node-name> | grep MemoryPressure` shows `False`; `dmesg | grep oom` produces no new entries after fix. Reserved resources reduce allocatable capacity; remove or raise limits and reduce reserved values to roll back.
+  **Risk:** Medium. `set resources` restarts the Deployment's pods, and a limit below real use gets them OOM-killed; undo with `kubectl rollout undo`. Reservations shrink allocatable memory: change one node at a time; undo by restoring the old file and restarting the kubelet. **Verification:** `MemoryPressure` is `False`; `dmesg | grep -i oom` shows no new entries.
 
 ---
 
@@ -276,36 +287,35 @@ Expected output: `notAfter` dates in the future for healthy certs. If `notAfter`
 
 **Chain:**
 - root: A firewall, routing, or physical fault severed the node-to-API-server TCP path (HTTPS port 6443).
-- s1: The kubelet cannot renew the kube-node-lease or post status; it queues updates and retries with backoff but cannot reach the server.
+- s1: The running kubelet cannot renew its Lease or post status; it retries with backoff but cannot reach the server.
 - s2: The node controller receives no heartbeat and marks `Ready: Unknown` after the grace period; local containers keep running.
 - D: The node reports NotReady (Symptom).
 
 **Indicators:**
-- root: [Step 7] `curl -k https://<api-server-ip>:6443/healthz` times out or returns `connection refused`; `ping` fails or shows high loss.
-- s1: [Step 4] kubelet journal contains `connection refused` or `context deadline exceeded` contacting the API server.
+- root: [Step 7] `curl -k https://<api-server-ip>:6443/livez` from the node times out or is refused, while the API server answers from elsewhere; `ping` may fail or show high loss.
+- s1: [Step 4] the kubelet is `active (running)` and its journal contains `connection refused`, `i/o timeout` or `context deadline exceeded` contacting the API server.
 
 **Interventions:**
 - **mitigation** (root): inspect node firewall and routing to locate the blocked path.
 
   ```bash
-  # Check iptables rules on the node
-  sudo iptables -L -n | grep 6443
-  # Check routing
+  sudo iptables -S | grep -E '6443|DROP|REJECT'
   ip route show
   traceroute <api-server-ip>
   ```
 
-  **Risk:** Medium. Modifying firewall or routing rules can affect other traffic; verify before applying. **Duration:** Node returns Ready within 60 seconds of restoring network connectivity. **Verification:** `curl -k https://<api-server-ip>:6443/healthz` returns `ok`.
+  **Risk:** None; these commands only read. Do not force-delete the node's pods meanwhile: their containers may still be running. **Duration:** Until the path is found. **Verification:** the blocking rule, route or hop is identified.
 - **remediation** (root): restore the blocked route or remove the offending firewall rule.
 
   ```bash
-  # If an iptables rule is blocking port 6443, remove it:
+  # Keep a copy of the rules, then delete only the rule found above, written exactly as -S printed it:
+  sudo sh -c 'iptables-save > /root/iptables-before.txt'
   sudo iptables -D OUTPUT -d <api-server-ip> -p tcp --dport 6443 -j DROP
-  # If a routing change broke the path, restore the route:
+  # If a route is missing, restore it:
   sudo ip route add <api-server-subnet> via <gateway-ip>
   ```
 
-  **Verification:** `curl -k https://<api-server-ip>:6443/healthz` returns `ok`; node transitions to `Ready` within 60 seconds of kubelet reconnecting. Re-add the dropped rule or remove the restored route to roll back; coordinate firewall changes with the network team.
+  **Risk:** Medium. Removing a rule can open traffic someone blocked on purpose, and a wrong route can cut off the node, your SSH session included: agree it with the network owner and have console access. Undo by adding the rule back at its old position (`iptables -I OUTPUT <number> ...`) or with `ip route del` and the same arguments. Do not reload the whole saved file: it would overwrite rules kube-proxy and the CNI plugin have changed since. Both edits are lost at reboot unless also made in the firewall or network configuration. **Verification:** `curl -k https://<api-server-ip>:6443/livez` returns `ok`; the node becomes `Ready`.
 
 ---
 
@@ -314,79 +324,88 @@ Expected output: `notAfter` dates in the future for healthy certs. If `notAfter`
 **Statement:** The kubelet's TLS client certificate expired, so it cannot authenticate to the API server even though it is running and the network is reachable.
 
 **Chain:**
-- root: Certificate auto-rotation is disabled (or CSR approval is not running), so the kubelet client cert expired past its validity period.
-- s1: Every API server call fails with `x509: certificate has expired or not yet valid`.
+- root: Client certificate rotation is disabled or its CSRs are not approved, so the kubelet client cert passed its expiry date.
+- s1: The API server rejects the kubelet's calls, logging `x509: certificate has expired or is not yet valid`.
 - s2: Heartbeats stop reaching the control plane even though the kubelet process keeps running.
 - D: The node reports NotReady (Symptom).
 
 **Indicators:**
-- root: [Step 8] `openssl x509 -in /var/lib/kubelet/pki/kubelet-client-current.pem -noout -dates` shows `notAfter` in the past.
-- s1: [Step 4] kubelet journal contains `x509: certificate has expired or not yet valid`.
+- root: [Step 8] `kubelet-client-current.pem` shows `notAfter` in the past.
+- s1: [Step 4] kubelet journal shows `Unauthorized` or certificate-expired errors, while [Step 7] `curl` reaches the API server.
 
 **Interventions:**
-- **mitigation** (root): renew the certificates and restart kubelet to restore authentication.
+- **mitigation** (root): on kubeadm, issue the node a new kubelet kubeconfig. `kubeadm certs renew all` does not renew this certificate.
 
   ```bash
-  sudo kubeadm certs renew all
+  # 1. Failed node: back up, then (only if the copy worked) remove the old credentials
+  sudo sh -c 'mkdir -p -m 700 /root/kubelet-old && cp -a /etc/kubernetes/kubelet.conf /var/lib/kubelet/pki/kubelet-client* /root/kubelet-old/ && rm /etc/kubernetes/kubelet.conf /var/lib/kubelet/pki/kubelet-client*'
+  # 2. Control-plane node holding /etc/kubernetes/pki/ca.key:
+  sudo kubeadm kubeconfig user --org system:nodes --client-name system:node:<node-name> > kubelet.conf
+  # 3. Correct the cluster name and server in it, copy it to /etc/kubernetes/kubelet.conf on the failed node, then there:
+  sudo systemctl restart kubelet
+  # 4. When kubelet-client-current.pem exists again, replace client-certificate-data and client-key-data in kubelet.conf by
+  #    client-certificate: /var/lib/kubelet/pki/kubelet-client-current.pem
+  #    client-key: /var/lib/kubelet/pki/kubelet-client-current.pem
   sudo systemctl restart kubelet
   ```
 
-  **Risk:** Low. Renewing certificates on a kubeadm cluster does not disrupt running workloads. **Duration:** Node returns Ready within 60 seconds after certificate renewal and kubelet restart. **Verification:** `sudo openssl x509 -in /var/lib/kubelet/pki/kubelet-client-current.pem -noout -dates` shows `notAfter` well in the future.
-- **remediation** (root): enable certificate auto-rotation and confirm the CSR approval controller is active.
+  **Risk:** Medium. Step 1 removes the node's credentials (undo from `/root/kubelet-old`). The new file holds a private key: copy it securely and delete other copies. On EKS, GKE or AKS replace the node instead. **Duration:** Permanent if rotation works. **Verification:** Step 8 shows `notAfter` in the future; the node is `Ready`.
+- **remediation** (root): make rotation work so the certificate renews itself.
 
   ```bash
-  # Enable rotateCertificates: true in /var/lib/kubelet/config.yaml, then verify
-  # the CSR approval controller is active:
+  sudo grep rotateCertificates /var/lib/kubelet/config.yaml    # must be true; restart the kubelet after a change
   kubectl get csr --sort-by='.metadata.creationTimestamp' | tail -5
   ```
 
-  **Verification:** node transitions to `Ready`; new CSRs are auto-approved by controller-manager (`--cluster-signing-cert-file`/`--cluster-signing-key-file` set). Remove `rotateCertificates: true` and restart kubelet if rotation causes CSR storms.
+  **Risk:** Low. Approve a `Pending` CSR by hand only if its requestor is this `system:node:<node-name>`: approval grants that identity. **Verification:** new `kubernetes.io/kube-apiserver-client-kubelet` CSRs show `Approved,Issued` (kube-controller-manager approves them when `system:nodes` is bound to the `selfnodeclient` ClusterRole).
 
 ---
 
 ### Cause G: Node PID pressure (process ID exhaustion)
 
-**Statement:** The number of running processes on the node approached or exceeded the kernel `pid_max` limit, triggering PIDPressure and preventing new process creation.
+**Statement:** The number of processes and threads on the node approached the kernel limit (`pid_max`), triggering PIDPressure or preventing new process creation.
 
 **Chain:**
-- root: A PID leak (zombie processes or runaway forking workload) drove process count toward `pid_max`.
-- s1: Remaining PIDs fall below `evictionHard.pid.available` (1000); kubelet sets `PIDPressure: True` and evicts pods.
-- s2: At extreme exhaustion the kubelet cannot fork to check container status, stalls, and stops sending heartbeats.
+- root: A PID leak (zombie processes, runaway forking or thread growth in a workload) drove the task count toward `pid_max`.
+- s1: If an `evictionHard` `pid.available` threshold is configured (none is by default), the kubelet sets `PIDPressure: True` below it and evicts pods.
+- s2: At exhaustion the kubelet and runtime cannot create processes or threads, stall, and heartbeats stop.
 - D: The node transitions to NotReady (Symptom).
 
 **Indicators:**
-- s1: [Step 1] `kubectl describe node` shows `PIDPressure: True`.
-- root: [Step 6] `ps aux | wc -l` is within 10% of `cat /proc/sys/kernel/pid_max`.
+- s1: [Step 1] `kubectl describe node` shows `PIDPressure: True` (only where a threshold is configured).
+- root: [Step 6] the task count in `/proc/loadavg` is within 10% of the lower of `pid_max` and `threads-max`.
 
 **Interventions:**
-- **mitigation** (root): identify and reap leaked or zombie processes to free PIDs.
+- **mitigation** (root): find the process that leaks tasks and stop it.
 
   ```bash
-  # Find top process-owning users
-  ps -eo user | sort | uniq -c | sort -rn | head -10
-  # Find zombie processes
-  ps aux | awk '{if ($8 == "Z") print $0}'
-  # Kill the parent of zombie processes
-  kill -9 <parent-pid>
+  # Processes with the most threads, then zombies with their parent PID
+  ps -eo pid,ppid,nlwp,user,comm --sort=-nlwp | head -10
+  ps -eo pid,ppid,stat,comm | awk '$3 ~ /^Z/'
+  # Identify the process before stopping it
+  ps -o pid,ppid,user,args -p <pid>
+  sudo kill <pid>
   ```
 
-  **Risk:** Low. Identifying and killing leaked processes is safe; killing zombie parents is higher risk. **Duration:** PIDPressure clears within 60 seconds after process count drops below the eviction threshold. **Verification:** `ps aux | wc -l` is substantially below `pid_max`.
-- **remediation** (root): cap pods per namespace and reserve PIDs for system processes.
-
-  ```bash
-  # Set PID limits per namespace to prevent runaway pods:
-  kubectl create resourcequota pid-quota --hard=pods=100,count/pods=100 -n <namespace>
-  ```
+  **Risk:** Medium. The process loses its in-memory state; this cannot be undone. A zombie cannot be killed: stop its parent, and init then reaps it. Stop only a workload's own process, never PID 1, `kubelet`, `containerd` or a `containerd-shim`. Use `kill -9` only if it ignores plain `kill`: it gets no chance to clean up. Deleting the leaking pod is safer where the API still works. **Duration:** Until the workload leaks again; PIDPressure clears up to 5 minutes after the count falls. **Verification:** the task count is well below the limit.
+- **remediation** (root): cap PIDs per pod and reserve PIDs for system processes.
 
   ```yaml
-  # Reserve PIDs for system processes in /var/lib/kubelet/config.yaml:
+  # /var/lib/kubelet/config.yaml, then restart the kubelet. Numbers are examples.
+  podPidsLimit: 4096    # default -1: no per-pod limit
   systemReserved:
     pid: "1000"
+  # List every evictionHard signal: once one is set, those left out become 0 (never evict)
   evictionHard:
     pid.available: "500"
+    memory.available: "100Mi"
+    nodefs.available: "10%"
+    nodefs.inodesFree: "5%"
+    imagefs.available: "15%"
+    imagefs.inodesFree: "5%"
   ```
 
-  **Verification:** `kubectl describe node <node-name> | grep PIDPressure` shows `False`; node transitions to `Ready`. Delete the resourcequota and remove the reserved PID fields (then restart kubelet) to roll back.
+  **Risk:** Medium. A pod that needs more than `podPidsLimit` fails to create processes: check the largest workload first and change one node at a time. Undo by restoring the old file and restarting the kubelet. **Verification:** the task count stays level; `PIDPressure` is `False`.
 
 ---
 
@@ -402,17 +421,19 @@ Expected output: `notAfter` dates in the future for healthy certs. If `notAfter`
 - root: [Default] None of the above Cause A–G indicators match.
 
 **Interventions:**
-- **mitigation** (D): cordon and drain the node, then capture a full diagnostic snapshot and escalate to the infrastructure SME.
+- **mitigation** (D): capture a diagnostic snapshot, stop new pods landing on the node, then drain it and escalate to the infrastructure SME.
 
   ```bash
-  kubectl cordon <node-name>
-  kubectl drain <node-name> --ignore-daemonsets --delete-emptydir-data --timeout=120s
+  # On the node, if it still answers
   sudo dmesg | tail -100
   sudo journalctl -k -n 200
-  kubectl cluster-info dump --namespaces kube-system
+  # From a workstation
+  kubectl cluster-info dump --namespaces kube-system > kube-system-dump.txt
+  kubectl cordon <node-name>
+  kubectl drain <node-name> --ignore-daemonsets --delete-emptydir-data --timeout=120s
   ```
 
-  **Risk:** Medium. Draining the node safely migrates workloads before further investigation. **Duration:** Drain completes in 2–10 minutes depending on pod count and grace periods. **Verification:** workloads reschedule to other nodes after drain and cordon; the affected node is investigated or replaced before uncordoning. Also gather the cloud provider instance status page for the SME.
+  **Risk:** Medium. Drain evicts the node's pods and deletes their `emptyDir` data, which cannot be undone; leave out `--delete-emptydir-data` to make it stop at such pods. `kubectl uncordon <node-name>` makes the node schedulable again but brings no pod back. If the kubelet is unreachable, drain cannot confirm that pods stopped: they stay `Terminating`, may still be running, and the command times out. **Duration:** Minutes, depending on pod count and grace periods. **Verification:** workloads run on other nodes; the node is investigated or replaced before uncordoning. Also gather the cloud provider's instance status page for the SME.
 
 ## Prevention
 
@@ -452,7 +473,7 @@ groups:
           summary: "Node {{ $labels.node }} disk usage above 85%"
 ```
 
-Reserve system resources in kubelet configuration to prevent workloads from starving node daemons:
+Reserve system resources in kubelet configuration to prevent workloads from starving node daemons. List every `evictionHard` signal: once one is set, those left out become 0 (never evict). Change one node at a time and keep the old file. On kubeadm also change the `kubelet-config` ConfigMap: `kubeadm upgrade` overwrites the local file from it. The amounts are examples:
 
 ```yaml
 # /var/lib/kubelet/config.yaml
@@ -468,17 +489,20 @@ kubeReserved:
 evictionHard:
   memory.available: "200Mi"
   nodefs.available: "10%"
+  nodefs.inodesFree: "5%"
   imagefs.available: "15%"
+  imagefs.inodesFree: "5%"
   pid.available: "500"
 rotateCertificates: true
-containerLogMaxSize: "50Mi"
+containerLogMaxSize: "10Mi"
 containerLogMaxFiles: 3
 ```
 
-Deploy Node Problem Detector to surface hardware and kernel issues proactively:
+Deploy Node Problem Detector to surface hardware and kernel issues proactively. The example manifest is a privileged DaemonSet pinned to an old image (`v0.1`): set a current release before applying it:
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/kubernetes/node-problem-detector/master/deployment/npd.yaml
+curl -fLo node-problem-detector.yaml https://k8s.io/examples/debug/node-problem-detector.yaml
+kubectl apply -f node-problem-detector.yaml
 ```
 
 Use PodDisruptionBudgets and topology spread constraints to ensure single-node failures do not cause service outages:
@@ -500,4 +524,8 @@ spec:
 - [Kubernetes: Troubleshooting Clusters](https://kubernetes.io/docs/tasks/debug/debug-cluster/) — Priority 1. Official diagnostic guide for node and cluster issues; node SSH steps, kubelet checks.
 - [Kubernetes: Node Status](https://kubernetes.io/docs/reference/node/node-status/) — Priority 1. Official reference for node condition types, heartbeat intervals, lease objects, and grace period timings.
 - [Kubernetes: Nodes](https://kubernetes.io/docs/concepts/architecture/nodes/) — Priority 1. Node architecture, taint application on NotReady, eviction rate controls, capacity vs allocatable resources.
-- [Kubernetes: Troubleshooting kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/troubleshooting-kubeadm/) — Priority 1. kubeadm-specific certificate renewal (`kubeadm certs renew all`) and kubelet config validation.
+- [Kubernetes: Troubleshooting kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/troubleshooting-kubeadm/) — Priority 1. Recovery from a failed kubelet client certificate rotation (`kubeadm kubeconfig user`).
+- [Kubernetes: Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) — Priority 1. Eviction signals, default hard thresholds, eviction order, and what happens to signals left out of `evictionHard`.
+- [Kubernetes: Force Delete StatefulSet Pods](https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/) — Priority 1. Pods on unreachable nodes and the risk of force deletion.
+- [Kubernetes: Process ID Limits and Reservations](https://kubernetes.io/docs/concepts/policy/pid-limiting/) — Priority 1. `podPidsLimit` and PID reservations.
+- [containerd: Operations Guide](https://github.com/containerd/containerd/blob/main/docs/ops.md) — Priority 1. `KillMode=process`, and the warning against tampering with containerd's root and state directories.

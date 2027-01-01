@@ -384,11 +384,11 @@ Knowledge degrades over time. Commands change, dashboards are renamed, services 
 |-------|------------|-------------|
 | **DRAFT** | Created, not yet submitted for review. | **Served today** (see below). Intended: withheld. |
 | **IN-REVIEW** | Submitted for SME or team admin review (supports the Personal → Team promotion workflow). | **Served today** (see below). Intended: withheld. |
-| **VERIFIED** | SME-approved, tested against real scenarios, current. | Fully searchable. |
+| **VERIFIED** | Checked by the reviewer and method its frontmatter names, current. A shipped runbook is checked against vendor documentation, with no command run: [runbook-verification.md](../../development/runbook-verification.md). | Fully searchable. |
 | **STALE** | `last_updated` > 6 months ago. Content may be outdated. Auto-tagged by `kb-stale-check` or set manually. | Still searchable. The prompt tells the model to prefer another section that fits, and to say the runbook is marked out of date when it proposes a change taken from it. The turn's `sources` carry the status and date. |
 | **DEPRECATED** | Replaced by a newer runbook or no longer applicable. | **Never served.** Every read refuses it (`WITHHELD_STATUSES` in `modules/knowledge/taxonomy.py`, applied in `infrastructure/knowledge/admission.py`). Its row and vectors stay, so it can still be opened and edited, and it is served again once its status changes. |
 
-> **DRAFT and IN-REVIEW are served today**, because every shipped runbook is a draft. A draft made by converting a case or a document is not in the knowledge base until a person verifies it. Withholding both states is adding them to `WITHHELD_STATUSES`, once enough runbooks are verified.
+> **DRAFT and IN-REVIEW are served today**, because most shipped runbooks are still drafts; they are being verified in batches. A draft made by converting a case or a document is not in the knowledge base until a person verifies it. Withholding both states is adding them to `WITHHELD_STATUSES`, once enough runbooks are verified.
 
 ### State Transitions
 
