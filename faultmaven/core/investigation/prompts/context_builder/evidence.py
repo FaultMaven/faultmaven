@@ -1593,7 +1593,8 @@ def _render_evidence_block(
         )
         result += floor
         head = len(result)
-        total += measure(floor) + extra
+        # The counter gives 1 for an empty text, and an empty head costs nothing.
+        total += (measure(floor) if floor else 0) + extra
         omitted_this_turn = [str(uf.file_id) for uf in left_out]
         shown_ids, _ = _fit_omitted_marker(
             fence,
@@ -1669,15 +1670,12 @@ def _fill_to_search(
     does not name, and how many rows and inferences did not fit."""
     current_turn = getattr(case, "current_turn", 0) or 0
     if not case.evidence:
-        # Those left out are its last, the newest: the oldest give way instead.
-        text, dropped, left_out = "", 0, earlier
+        # Fitted newest first, so that the files left out are the oldest; then
+        # the others again, in upload order.
+        fitted = functools.partial(_render_files_fitted, one_in_full=False)
         args = (room, room, current_turn, fence, given, measure, {})
-        while left_out:
-            text, left_out, _ = _render_files_fitted(
-                earlier[dropped:], *args, one_in_full=False
-            )
-            dropped += len(left_out)
-        return text, earlier[:dropped], 0, 0
+        n_out = len(fitted(earlier[::-1], *args)[1])
+        return fitted(earlier[n_out:], *args)[0], earlier[:n_out], 0, 0
 
     result = ""
     rendered_full: set[int] = set()

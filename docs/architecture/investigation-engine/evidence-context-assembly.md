@@ -166,7 +166,7 @@ claim takes its room from what the ones before it leave:
    otherwise take the room of every earlier file's text.
 
 An earlier file that nothing in the block names is counted in **one grouped line**,
-on either kind of step:
+on either kind of step (or in the omission marker, where that line does not fit, §2.3):
 `<earlier_files count="N" first_turn="A" last_turn="B" note="received, not shown"/>`.
 Its room is set aside only when a file is left out, and it is set aside before the
 rows: the block is fitted without it, and fitted again with it when one is, as for the
@@ -195,16 +195,17 @@ during a turn are appended to the end (#1609).
 
 ### 2.3 No cliff — graceful degradation
 
-An item that does not fit is skipped and the fill goes on (only the name lines stop at
-the first that does not fit, so that the newest files are named). A large item
-never drops what ranks below it. What is left out is always accounted for:
+An item that does not fit is skipped and the fill goes on. Only the name lines, and the
+files of a search step before the first row, stop at the first that does not fit, newest
+first, so that the newest files are named. Elsewhere a large item never drops what ranks
+below it. What is left out is always accounted for:
 
-- an **earlier file** with a usable index or a row is named or is in the grouped line.
-  Naming every file has the first claim: on a step that leaves a file out, that line
-  can displace a row summary or a quote that fitted without it, and the omission marker
-  counts that row. The limit accepted for #3683, over the stored cases' steps with
-  `search_file`: at most one row summary fewer than without the line, and none on a
-  step that leaves no file unmentioned;
+- an **earlier file** with a usable index or a row is named, or is counted in the grouped
+  line or, as the last point says, in the marker. Naming every file has the first claim:
+  on a step that leaves a file out, that line can displace a row summary or a quote that
+  fitted without it, and the omission marker counts that row. The limit accepted for
+  #3683, over the stored cases' steps with `search_file`: at most one row summary fewer
+  than without the line, and none on a step that leaves no file unmentioned;
 - a **row** or one of **this turn's files** is counted in the omission marker
   (`<evidence_omitted>`), and the engine's inferences in a count of their own, because
   nobody sent them;

@@ -1,7 +1,8 @@
 """#3683: one fill for the evidence section, and one sentence on what it lists.
 
 On a step that reads files here, each earlier file has one place: its text in its
-own block, or a line that names it, or a count in the grouped line. Evidence rows
+own block, or a line that names it, or a count in the grouped line (or, where that
+does not fit, in the omission marker). Evidence rows
 are summaries beside them. A directed-analysis step that can search keeps its own
 render, and gains the grouped line. The instructions ask the user for data only as
 LISTED FILES says. Cases and ``main``'s output: ``evidence_fill_cases_3683``.
@@ -92,6 +93,20 @@ def test_a_row_says_when_its_files_text_is_not_shown():
     assert 'turn="1" text="not shown"' in cut
     assert 'turn="2"' in whole and "text=" not in whole
     assert not _tags(text, files[0]), "its row names it"
+
+
+@pytest.mark.parametrize("low", [4, 5], ids=["first row", "second row"])
+def test_one_low_confidence_row_is_enough_for_the_advisory(monkeypatch, low):
+    log = file(1, 1, output(1))
+    rows = [row(4, log, turn=4), row(5, log, turn=5)]
+    marker = (' confidence="low"', "[Low confidence.]")
+    monkeypatch.setattr(
+        evidence,
+        "_confidence_marker",
+        lambda ev: marker if ev.evidence_id == rows[low - 4].evidence_id else ("", ""),
+    )
+    text = section(case(6, [log], rows), ROOMY)
+    assert text.count("[Low confidence.]\n") == 1
 
 
 def test_a_file_with_no_index_is_listed_by_its_row_alone():
@@ -294,6 +309,58 @@ def test_the_grouped_line_takes_nothing_from_this_turns_files(
     assert lines
 
 
+@pytest.mark.parametrize("this_turn", [1, 2])
+def test_the_grouped_line_is_kept_where_the_marker_is_no_shorter(this_turn):
+    """This turn's files are past the allotment, and within the head limit."""
+    older = [file(n, n, output(n, 3000)) for n in range(1, 8 - this_turn)]
+    now = [file(20 + n, 8, output(20 + n, 3000)) for n in range(this_turn)]
+    text = section(case(8, older + now), 1000, head_limit=1900)
+    assert measure(text) > 1000
+    assert grouped(text) == (len(older), 1, len(older))
+
+
+@pytest.mark.parametrize("long_first", [True, False])
+def test_a_search_step_with_no_row_leaves_out_no_file_that_fits(long_first):
+    """The names differ in length: the files shown are the longest run of the
+    newest whose stubs fit beside the grouped line."""
+    files = [
+        file(
+            n,
+            n,
+            output(n, 3000),
+            filename=f"{'node-' * (20 if (n <= 12) is long_first else 0)}{n}.log",
+            upload_source="file_upload",
+        )
+        for n in range(1, 25)
+    ]
+    a_case = case(26, files)
+    fence = cases.fence.PromptFence(cases.TOKEN)
+    stubs = [
+        measure(
+            evidence._render_orphan_file_block(
+                uf, 26, summary_only=True, fence=fence, given=DEFAULT_GIVEN
+            )
+        )
+        for uf in files
+    ]
+    around = (
+        measure(evidence._open_evidence_collected(fence))
+        + measure(fence.close("evidence_collected"))
+        + measure(evidence._grouped_line(fence, [24] * 24))
+    )
+    partly = 0
+    for size in range(400, 3000, 37):
+        text = section(a_case, size, DEFAULT_GIVEN)
+        named = [uf for uf in files if uf.file_id in text]
+        left = len(files) - len(named)
+        assert named == files[left:], size
+        if left:
+            partly += bool(named)
+            assert around + sum(stubs[left:]) <= size
+            assert around + sum(stubs[left - 1 :]) > size, "one more would fit"
+    assert partly > 10
+
+
 def test_a_search_step_with_no_row_names_the_newest_files():
     files = [file(n, n, output(n, 100 + n * 977 % 3000)) for n in range(1, 31)]
     a_case = case(32, files)
@@ -425,6 +492,10 @@ def test_a_name_line_hides_what_the_file_hides(template):
 def test_where_no_file_is_left_out_the_search_step_is_as_it_was():
     assert cases.recorded_sections() == ORACLE["recorded"]
     assert cases.built_sections() == ORACLE["built"]
+
+
+def test_a_step_with_no_file_has_all_the_room_it_had():
+    assert cases.inference_sections() == ORACLE["inferences"]
 
 
 # --- The instructions --------------------------------------------------------

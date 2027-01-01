@@ -215,6 +215,19 @@ def built_sections() -> dict[str, dict[str, int]]:
     return found
 
 
+def inference_sections() -> dict[str, int]:
+    """The same step's section on a case of six inferences and no file: each
+    size at which it changes, with what it then is."""
+    a_case = case(9, [], [row(n, None, turn=n) for n in range(1, 7)])
+    found: dict[str, int] = {}
+    last = None
+    for allotment in range(100, 700):
+        digest = _digest(section(a_case, allotment, DEFAULT_GIVEN))
+        if digest != last:
+            found[str(allotment)] = last = digest
+    return found
+
+
 #: The tool sets a turn can be given, and the answer that carries the results of
 #: tools that ran before it.
 TOOL_SETS = {
@@ -267,6 +280,7 @@ def captured() -> dict:
     return {
         "recorded": recorded_sections(),
         "built": built_sections(),
+        "inferences": inference_sections(),
         "fixed_tokens": fixed_tokens(),
     }
 

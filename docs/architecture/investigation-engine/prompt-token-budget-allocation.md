@@ -134,7 +134,8 @@ Each rule is stated here only; other documents point here.
    - *Earlier files* (#3683): each is named by a row that cites it, by its own block
      or by a name line, or is counted in one grouped line that gives their number
      and their first and last turn
-     ([Evidence Context Assembly §2.2](./evidence-context-assembly.md)). Naming every
+     ([Evidence Context Assembly §2.2](./evidence-context-assembly.md)), or, where that
+     line does not fit, in the omission marker (§2.3 there). Naming every
      file has the first claim: that line's room is set aside only when a file is left
      out, and before the rows, so on such a step it can displace a row summary, which
      the omission marker counts
