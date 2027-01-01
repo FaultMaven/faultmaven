@@ -523,7 +523,7 @@ class IKnowledgeVectorStore(ABC):
     (each defaults to the KB collection) and ``hybrid_search``'s
     ``context_metadata`` / ``filter_mode``. With those two left out,
     ``hybrid_search`` takes ``min_score`` by keyword only, as every consumer
-    passes it. Both reads take ``admit`` (:data:`AdmitParents`) by
+    passes it. Every content read but the pack compare takes ``admit`` (:data:`AdmitParents`) by
     keyword only and with no default: the store keeps a hit only when its
     parent is admitted, and refuses a call without a callable check
     (:func:`require_admit`). The signature-conformance test holds the
@@ -619,6 +619,23 @@ class IKnowledgeVectorStore(ABC):
         Raises:
             ValueError: Metadata that is not a dict, carries an undeclared key,
                 or (KB collection) lacks ``enterprise_id``.
+        """
+        pass
+
+    @abstractmethod
+    async def read_documents(
+        self,
+        document_ids: Sequence[str],
+        *,
+        where: Dict[str, Any],
+        admit: AdmitParents,
+    ) -> List[Dict[str, Any]]:
+        """Every chunk of these documents that ``where`` lets the caller read
+        and ``admit`` passes, in document order; no query, so no score.
+
+        Raises:
+            TypeError: ``admit`` is not callable.
+            ValueError: ``where`` names no scope key.
         """
         pass
 

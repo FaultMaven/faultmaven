@@ -550,6 +550,49 @@ async def test_the_kb_tool_shows_the_model_only_the_callers_own_corpus(store):
 
 
 @pytest.mark.asyncio
+async def test_a_runbook_used_earlier_is_listed_only_for_a_driver_who_can_read_it(
+    store,
+):
+    """The references come from stored replies, which outlive a hand-off and an
+    unshare, so they can name a runbook the case's driver cannot open."""
+    every = store.client.get_collection(KB_COLLECTION).get(
+        include=["metadatas", "documents"]
+    )
+    references = [
+        (md["parent_document_id"], text)
+        for md, text in zip(every["metadatas"], every["documents"])
+    ]
+    assert {DOC_A_PERSONAL, DOC_B_PERSONAL, DOC_B_TEAM} < {d for d, _ in references}
+
+    async def read(user: str, enterprise: str) -> set[str]:
+        scope = build_kb_scope_filter(user, [], enterprise_id=enterprise)
+        # No embedding stub: a read that embedded would fail here.
+        listed = await _kb_tool(store).find_used(
+            references, _tool_context(kb_scope_filter=scope)
+        )
+        return {c["metadata"]["parent_document_id"] for _, c in listed}
+
+    assert await read(USER_A, ENTERPRISE_A) == {DOC_A_PERSONAL, DOC_PLATFORM}
+    assert await read(USER_B, ENTERPRISE_B) == {
+        DOC_B_PERSONAL,
+        DOC_B_TEAM,
+        DOC_PLATFORM,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_read_by_document_id_is_refused_without_a_scope(store):
+    """The ids it conjoins name a scope key, so the caller's own clause is the
+    one checked."""
+    with pytest.raises(ValueError, match="require scope filter"):
+        await store.read_documents(
+            [DOC_B_PERSONAL],
+            where={"enterprise_id": ENTERPRISE_B},
+            admit=admit_every_parent,
+        )
+
+
+@pytest.mark.asyncio
 async def test_a_prompt_injected_question_cannot_move_the_filter(store):
     """The question is model-controlled. Can it choose whose KB is read?
 
@@ -1243,6 +1286,7 @@ _KB_READ_METHODS = {
     "search_runbooks",
     "search_knowledge",
     "search_documents",
+    "read_documents",
 }
 _FILTER_KWARGS = {"where", "scope_filter", "filters"}
 
@@ -1324,6 +1368,7 @@ _KB_READ_SITES = {
     ("infrastructure/knowledge/runbook_kb.py", "search_runbooks._query"),
     # tool path: ToolContext.kb_scope_filter, built by case_retrieval_scope
     ("modules/agent/tools/kb_tool_adapter.py", "execute_with_context"),
+    ("modules/agent/tools/kb_tool_adapter.py", "find_used"),
     # dedup paths: case_retrieval_scope (engine) / _resolve_requester_scope (report)
     ("core/investigation/terminal_transitions.py", "_find_similar_runbooks_for_case"),
     (

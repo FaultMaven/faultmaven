@@ -267,8 +267,8 @@ The old per-scope KB tools (`global_kb_qa`, `user_kb_qa`) and the alternate `ans
 
 ### How knowledge reaches a turn
 
-Every runbook a turn shows the model comes from a search run for that turn. Nothing is
-kept on the case for later prompts.
+Every runbook text a turn shows the model comes from a search or a read run for that turn.
+No text is kept on the case for later prompts.
 
 | Search | When | Where the model reads it | `metadata.trigger` |
 | ------ | ---- | ------------------------ | ------------------ |
@@ -285,6 +285,19 @@ prompt has no room for it. It does not run
 beside a question lookup or for a question about the assistant, and a search that fails
 leaves the turn to go on without a runbook. It is on trial: it stays only if comparing cases
 with and without it shows a gain.
+
+**Sections earlier replies used.** A fix carried out over several turns outlives the
+reply that held its steps in the conversation history. So a turn that gives the model
+`kb_qa` lists, in `<knowledge_context>`, the last two sections replies declared
+(`milestone_engine/kb_pointers.py`): runbook title, heading and an id, which
+`kb_qa(section=id)` reads whole. The text is not repeated: nobody asked for it on that
+turn, and the prompt has little room. The references are the `sources` stored with the
+replies. Each is looked up again at the start of the turn, by document id, in the current
+driver's knowledge and under the published-row check, and matched by the opening of its
+text or, after an edit, by its heading when no other section has it. One that is gone or not readable is not listed, so
+its title never enters the prompt, and a failed read leaves the turn to go on. None is
+listed beside a question lookup, for a question about the assistant, or on a closed case.
+A listed section counts as shown, and can be cited, only once `kb_qa` has read it.
 
 **What a turn cites.** A search also returns sections about other problems, so being found
 is not being used. Each section carries a short id, the reply declares the ids it drew on
