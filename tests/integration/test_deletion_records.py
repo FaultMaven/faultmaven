@@ -48,9 +48,7 @@ from faultmaven.infrastructure.persistence import database
 from tests.integration.security.conftest import (
     _execute,
     alembic_on,
-    create_limited_role,
     database_of_its_own,
-    drop_limited_role,
     limited_url,
 )
 from tests.integration.test_deletion_mark_triggers import _TABLES, _World
@@ -82,17 +80,16 @@ async def _reopen(monkeypatch, url: str) -> None:
 
 
 @asynccontextmanager
-async def _database(kind, tmp_path, monkeypatch):
+async def _database(kind, tmp_path, monkeypatch, shared_role):
     enterprise, before = f"ent_{uuid4().hex[:8]}", get_current_enterprise_id()
-    owner, role = os.environ.get("DATABASE_URL"), f"fm_rec_{uuid4().hex[:8]}"
+    owner, role = os.environ.get("DATABASE_URL"), None
     if kind == "sqlite":
         owner = f"sqlite+aiosqlite:///{tmp_path / 'records.db'}"
         url = owner
         result = alembic_on(owner, "upgrade head")
         assert result.returncode == 0, result.stderr
     else:
-        await create_limited_role(owner, role, "fm_rec_pw")
-        await _execute(owner, f"GRANT {_GRANT} TO {role}")
+        role = await shared_role.ready(owner, "fm_rec_pw", _GRANT)
         url = limited_url(owner, role, "fm_rec_pw")
     await _reopen(monkeypatch, url)
     set_current_enterprise_id(enterprise)
@@ -101,14 +98,12 @@ async def _database(kind, tmp_path, monkeypatch):
     set_current_enterprise_id(before)
     monkeypatch.undo()
     reset_settings_singleton()
-    if kind == "postgresql":
-        await drop_limited_role(owner, role)
 
 
 @pytest.fixture(params=["sqlite", _POSTGRESQL])
-async def db(request, tmp_path, monkeypatch):
+async def db(request, tmp_path, monkeypatch, shared_role):
     """The application's engine on a migrated database, bound to a new enterprise."""
-    async with _database(request.param, tmp_path, monkeypatch) as db:
+    async with _database(request.param, tmp_path, monkeypatch, shared_role) as db:
         yield db
 
 
@@ -197,7 +192,8 @@ def bucket():
     server.answer, server.silent, server.released = None, False, threading.Event()
     server.checksums = {}
     server.read = lambda key, stored: (200, stored, None)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # It looks for the shutdown below this often: by default every half second.
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     yield server
     server.released.set()
     server.shutdown()
@@ -223,7 +219,7 @@ def _object_store(server, **changes):
 @pytest.fixture(
     params=["sqlite", _POSTGRESQL, pytest.param("object", marks=_REQUIRES_BOTO3)]
 )
-async def store(request, bucket, tmp_path, monkeypatch):
+async def store(request, bucket, tmp_path, monkeypatch, shared_role):
     """An adapter, the bodies it stored, and a way to make it refuse."""
     if request.param == "object":
 
@@ -238,7 +234,7 @@ async def store(request, bucket, tmp_path, monkeypatch):
         )
         return
 
-    async with _database(request.param, tmp_path, monkeypatch) as db:
+    async with _database(request.param, tmp_path, monkeypatch, shared_role) as db:
 
         async def bodies():
             rows = await _execute(

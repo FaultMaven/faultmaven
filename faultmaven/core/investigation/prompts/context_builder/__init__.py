@@ -8,7 +8,7 @@ Priority:
 2. Case Definition & Core Identity
 3. Recent Conversation History (Last N turns)
 4. Knowledge Base Search Results
-5. Evidence Context (Sliding Window: Tier A structural index + Tier B/C summaries)
+5. Evidence Context (rows as summaries, then the files' own text, every file named or counted)
 6. Older Conversation History (Truncated)
 
 Gap #6: Token Budget Dynamic Loading

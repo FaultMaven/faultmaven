@@ -15,6 +15,7 @@ its real case frame) and verbatim symptom-as-cause.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -112,6 +113,21 @@ def test_no_shipped_mechanism_statement_is_blocked():
     )
 
 
+def test_no_shipped_mechanism_statement_points_to_another_cause():
+    """A cause Statement is copied verbatim into a case's hypothesis, where a
+    runbook's Cause letter means nothing, and the pointer's words made sibling
+    causes read alike to the guard. The pointer belongs in the Indicators."""
+    pack = json.loads(PACK_JSON.read_text(encoding="utf-8"))
+    pointing = [
+        cause["cause_statement"]
+        for rb in pack["runbooks"]
+        for cause in rb.get("causes", [])
+        if not cause.get("is_fallback_cause")
+        and re.search(r"\b[Cc]auses? [A-Z]\b", cause.get("cause_statement") or "")
+    ]
+    assert pointing == []
+
+
 def test_incident_disjunction_root_is_blocked_against_its_frame():
     """TP pin: the #656 turn-6 root — a disjunction of the case's two ACTIVE
     hypotheses restating the symptom — is blocked against its real frame."""
@@ -178,7 +194,7 @@ def test_known_limit_filler_padding_escapes():
 def test_dilution_fp_bounded_under_realistic_sibling_frames():
     """Frame-dilution bound: with the HARSHEST realistic frame — every sibling
     cause of the same runbook standing simultaneously as unattached hypotheses
-    — the corpus FP rate stays ≤ 2% (measured 1.1%, dense-vocabulary IAM/RBAC
+    — the corpus FP rate stays ≤ 2% (measured 1.6%, dense-vocabulary IAM/RBAC
     tails). Under the entry-bar semantics this is an upper bound on validation
     DELAY, not a permanent block: an already-validated root is ruled by
     evidence alone, and the frame shrinks as siblings are refuted/retired."""

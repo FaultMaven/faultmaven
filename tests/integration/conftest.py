@@ -38,6 +38,7 @@ from faultmaven.modules.case.domain.services.case_service import CaseService
 from faultmaven.modules.case.infrastructure.sqlite_case_repository.repository import (
     SQLiteCaseRepository,
 )
+from tests.integration.security.conftest import SharedRole, drop_limited_role
 from tests.utils import seed_enterprises, seed_users
 
 # Configure pytest-asyncio to fix deprecation warnings
@@ -187,6 +188,15 @@ def pytest_sessionfinish(session, exitstatus):
     # more severe status; the banner is printed either way.
     if session.exitstatus == 0:
         session.exitstatus = 1
+
+
+@pytest.fixture(scope="session")
+def shared_role():
+    """The limited PostgreSQL role that tests share, made when one first asks."""
+    role = SharedRole()
+    yield role
+    if role.owner:
+        asyncio.run(drop_limited_role(role.owner, role.name))
 
 
 @pytest.fixture

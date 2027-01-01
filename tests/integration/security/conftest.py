@@ -150,6 +150,38 @@ async def drop_limited_role(superuser_url: str, role: str) -> None:
         await engine.dispose()
 
 
+#: What a role was granted by name on tables, sequences and functions.
+_GRANTS = """
+SELECT c.oid::regclass::text, a.privilege_type
+FROM pg_class c, aclexplode(c.relacl) a WHERE a.grantee = to_regrole(:role)
+UNION ALL
+SELECT p.oid::regprocedure::text, a.privilege_type
+FROM pg_proc p, aclexplode(p.proacl) a WHERE a.grantee = to_regrole(:role)
+"""
+
+
+class SharedRole:
+    """One limited role for every test that asks: a role of its own cost each test
+    a hundred grants and their removal. The role a test is given has the grants it
+    was made with: where a test before it changed them, it is made again."""
+
+    def __init__(self) -> None:
+        self.name, self.owner = f"fm_shared_{uuid.uuid4().hex[:8]}", None
+        self._granted: set = set()
+
+    async def ready(self, owner: str, password: str, *grants: str) -> str:
+        if not self._granted or await self._grants(owner) != self._granted:
+            self.owner = owner
+            await create_limited_role(owner, self.name, password)
+            await _execute(owner, *(f"GRANT {g} TO {self.name}" for g in grants))
+            self._granted = await self._grants(owner)
+        return self.name
+
+    async def _grants(self, owner: str) -> set:
+        rows = await _execute(owner, _GRANTS, params={"role": self.name})
+        return {tuple(row) for row in rows}
+
+
 def alembic_on(url: str, command: str) -> subprocess.CompletedProcess:
     """Run ``alembic <command>`` against ``url`` — that database and no other.
 

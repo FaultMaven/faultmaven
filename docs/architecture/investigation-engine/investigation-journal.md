@@ -18,7 +18,7 @@ The context builder can only fit a fraction of the agent's memory into each LLM 
 
 | What's lost | When | Why it matters |
 |---|---|---|
-| Specific details from early evidence | After Tier A eviction (~3 turns) | Agent can't cite specific error codes, timestamps, or patterns from early data |
+| Specific details from early evidence | Once the file's text no longer fits | Agent can't cite specific error codes, timestamps, or patterns from early data |
 | Conversation nuance | After turn 15 (state summary mode) | User's environment details, throwaway comments that matter later |
 | Rejected reasoning | When conversation turns are summarized | Agent may re-propose a hypothesis it already refuted |
 | User-provided context | When conversation turns are evicted | "We deployed last Tuesday," "this only happens in EU region" |
@@ -71,34 +71,34 @@ A standing entry is its own typed record: its type alone places it in `<standing
 ```python
 class JournalEntry(BaseModel):
     """A single entry in the investigation journal.
-    
+
     Captures a distilled insight, decision, or context that the agent
     needs to remember across the entire investigation. Entries are
     append-only. The prompt renders the journal under a token budget; how it
     is cut: ``prompt-token-budget-allocation.md`` §5.2.
     """
-    
+
     turn: int = Field(
         description="Turn number when this entry was created"
     )
-    
+
     entry_type: Literal[
-        "finding", "decision", "user_context", 
+        "finding", "decision", "user_context",
         "ruled_out", "blocker", "milestone"
     ] = Field(
         description="Type of journal entry"
     )
-    
+
     content: str = Field(
         description="The distilled insight (max 200 chars)",
         max_length=200
     )
-    
+
     evidence_id: Optional[str] = Field(
         default=None,
         description="Evidence ID this entry relates to, if any"
     )
-    
+
     hypothesis_id: Optional[str] = Field(
         default=None,
         description="Hypothesis ID this entry relates to, if any"
@@ -194,14 +194,14 @@ The journal is the primary architectural change. These improvements strengthen t
 
 ### 1. Richer Evidence Summaries
 
-**Problem:** Evidence summaries are generated at creation time and often vague ("Log file with errors"). Once the structural index falls out of Tier A, only the summary remains. A vague summary means permanent information loss.
+**Problem:** Evidence summaries are generated at creation time and often vague ("Log file with errors"). Once the structural index no longer fits, only the summary remains. A vague summary means permanent information loss.
 
 **Fix:** Update the evidence creation prompt to require specific summaries:
 
 ```text
 When creating evidence records, the summary MUST include specific values:
 - Counts: "142 errors" not "multiple errors"
-- Entity names: "service-A, host-B" not "several services"  
+- Entity names: "service-A, host-B" not "several services"
 - Time ranges: "14:02-16:45 UTC" not "afternoon"
 - Error identifiers: "OOM killed, exit code 137" not "crash errors"
 ```

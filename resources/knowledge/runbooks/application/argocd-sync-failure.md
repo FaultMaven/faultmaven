@@ -7,9 +7,11 @@ symptom_class: [deployment_failure]
 severity: high
 scope: global
 version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [argocd, gitops, kubernetes, sync-waves, resource-hooks]
 difficulty: intermediate
 ---
@@ -21,13 +23,13 @@ difficulty: intermediate
 - Sync operation log displays `ComparisonError` or `resource not found` during diff detection
 - Resource hooks (PreSync, Sync, PostSync) stuck in `Running` or transitioned to `Failed`
 - A sync wave blocks indefinitely waiting for a health check that never passes
-- Error messages include `the server could not find the requested resource`, `metadata.resourceVersion: Invalid value`, or `failed to load target state: ... unable to unmarshal`
+- Error messages include `the server could not find the requested resource`, `the object has been modified; please apply your changes to the latest version and try again`, or `failed to load target state: ... unable to unmarshal`
 - Application reports `OutOfSync` despite no visible diff between live state and desired state (phantom drift)
-- Repeated `app.kubernetes.io/instance` label conflicts when multiple Applications manage overlapping resources
+- A `SharedResourceWarning` condition (`<Kind>/<name> is part of applications <a> and <b>`) when multiple Applications manage overlapping resources
 
 ## Applicability
 
-- ArgoCD v2.6 through v2.14+
+- ArgoCD v2.6 through v2.14, with label-based resource tracking (the 2.x default). From 3.0 the default tracking method is the `argocd.argoproj.io/tracking-id` annotation: the `app.kubernetes.io/instance` label of Cause G and of the `-l app.kubernetes.io/instance=` selectors is then set only where `application.resourceTrackingMethod` is `label` or `annotation+label`
 - Requires `argocd` CLI authenticated against the ArgoCD API server
 - Requires `kubectl` access to the cluster running ArgoCD (read access to application namespace; cluster-admin or equivalent RBAC to inspect events and hook jobs)
 - Read access to the Git repository configured as the application source
@@ -50,7 +52,7 @@ Expected output: `operationState.phase` is `Failed` with a `message` field ident
 List all resources in the last sync operation with non-Synced status. This pinpoints which specific resource(s) caused the failure.
 
 ```bash
-argocd app get <APP_NAME> --output json | jq '.status.operationState.syncResult.resources[] | select(.status != "Synced") | {namespace, name, kind, status, message}'
+argocd app get <APP_NAME> --output json | jq '.status.operationState.syncResult.resources[] | select(.status != "Synced" or ((.hookPhase // "Succeeded") != "Succeeded")) | {namespace, name, kind, status, hookType, hookPhase, message}'
 ```
 
 Expected output: Each entry with `status` of `SyncFailed` includes a `message` with the Kubernetes API error — admission webhook denial, immutable field change, or resource quota violation.
@@ -60,7 +62,7 @@ Expected output: Each entry with `status` of `SyncFailed` includes a `message` w
 Inspect resource hook execution. Hooks run as Jobs annotated with `argocd.argoproj.io/hook`; a failed hook blocks the entire sync.
 
 ```bash
-kubectl get jobs -n <APP_NAMESPACE> -l app.kubernetes.io/instance=<APP_NAME> --sort-by=.metadata.creationTimestamp
+kubectl get jobs -n <APP_NAMESPACE> --sort-by=.metadata.creationTimestamp
 ```
 
 Then inspect the most recent hook job:
@@ -109,7 +111,7 @@ Expected output: `argocd app diff` showing only server-side defaulted fields (e.
 Check ArgoCD application controller logs for internal errors such as manifest generation failures, Helm template errors, or Kustomize build problems.
 
 ```bash
-kubectl logs -n argocd deployment/argocd-application-controller --tail=200 | grep -i -E "error|fail|<APP_NAME>"
+kubectl logs -n argocd statefulset/argocd-application-controller --tail=200 | grep -i -E "error|fail|<APP_NAME>"
 ```
 
 Expected output: `ComparisonError` indicates the desired manifest cannot be parsed or a CRD is missing. `context deadline exceeded` suggests the API server is overloaded or the Git repository is unreachable. `Failed to load target state` points to Helm/Kustomize generation failure.
@@ -132,7 +134,7 @@ helm template <RELEASE_NAME> <CHART_PATH> --values <VALUES_FILE> --namespace <NA
 kustomize build <KUSTOMIZE_PATH>
 ```
 
-Expected output: `connectionState.status` of `Successful` confirms repo access. Any non-zero exit from `helm template` or `kustomize build` confirms the issue is in source manifests rather than ArgoCD itself.
+Expected output: `connectionState.status` of `Successful` confirms repo access. A non-zero exit from `helm template` or `kustomize build` points to the source manifests rather than ArgoCD itself. The local tool version and options can differ from the repo-server's: `argocd app manifests <APP_NAME> --revision <REVISION>` is the render Argo CD itself makes.
 
 ## Causes
 
@@ -150,22 +152,23 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
 - s1: [Step 1] `operationState.phase` is `Failed` and `message` references a hook resource name
 
 **Interventions:**
-- **remediation** (root): Fix the underlying hook script or add a readiness check. If the hook depends on a service not yet available, add an init container or retry loop within the Job, or restructure the hook to a higher sync wave after its dependency. Update the hook manifest in Git to include `argocd.argoproj.io/hook-delete-policy: HookSucceeded` to prevent stale jobs blocking future syncs.
+- **remediation** (root): Fix the underlying hook script or add a readiness check. If the hook depends on a service not yet available, add an init container or retry loop within the Job, or restructure the hook to a higher sync wave after its dependency. In Git, leave the hook's `argocd.argoproj.io/hook-delete-policy` unset (the default is `BeforeHookCreation`) or include `BeforeHookCreation` in it: a named hook with `HookSucceeded` alone is not re-created after a failure. Argo CD reads the policy from the manifest in Git, not from the live Job; check what it renders:
 
   ```bash
-  kubectl annotate job <HOOK_JOB_NAME> -n <APP_NAMESPACE> \
-    argocd.argoproj.io/hook-delete-policy=HookSucceeded
+  argocd app manifests <APP_NAME> | grep -B8 'argocd.argoproj.io/hook'
   ```
 
   **Verification:** Run `argocd app sync <APP_NAME>` and confirm `argocd app get <APP_NAME> | grep "Sync Status"` returns `Synced`. Verify hook jobs complete: `kubectl get jobs -n <APP_NAMESPACE> -l app.kubernetes.io/instance=<APP_NAME> -o custom-columns=NAME:.metadata.name,STATUS:.status.conditions[0].type` shows `Complete`.
-- **mitigation** (s1): Delete the stuck hook Job so the sync can re-execute it on the next attempt.
+- **mitigation** (s1): Delete the failed hook Job so the next sync creates it again. This is needed only for a hook with a fixed name whose delete policy omits `BeforeHookCreation`; under the default policy Argo CD deletes the old hook itself.
 
   ```bash
+  kubectl get job <HOOK_JOB_NAME> -n <APP_NAMESPACE> -o wide
+  kubectl logs job/<HOOK_JOB_NAME> -n <APP_NAMESPACE> > hook-job.log
   kubectl delete job <HOOK_JOB_NAME> -n <APP_NAMESPACE>
   argocd app sync <APP_NAME>
   ```
 
-  **Risk:** Deleting the hook job bypasses pre-conditions (migrations, schema changes) or post-conditions (smoke tests). Verify the hook is non-critical or has already run successfully before deleting. **Duration:** One-time; the hook re-executes on the next sync. **Verification:** Re-run Step 3; the new hook Job reaches `Complete` and the sync proceeds.
+  **Risk:** The delete removes this one Job and its pods, with their logs, for good: save the logs first. It skips nothing: the hook RUNS AGAIN on the next sync, so a migration that half-applied runs a second time. The sync deploys the target revision (`argocd app diff <APP_NAME>` shows what changes). The application's owner decides; do not delete without that agreement. **Duration:** One-time. **Verification:** Re-run Step 3; the new hook Job reaches `Complete` and the sync proceeds.
 
 ---
 
@@ -174,13 +177,13 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
 **Statement:** A resource is applied before a prerequisite resource because sync wave annotations are missing or incorrectly ordered.
 
 **Chain:**
-- root: Sync-wave annotations assign a dependent resource (e.g. a Deployment, or a CustomResource) an equal or lower wave than the resource it requires (its ConfigMap/Secret, or its CRD).
+- root: Sync-wave annotations assign a dependent resource (e.g. a Deployment, or a CustomResource) a lower wave than the resource it requires (its ConfigMap/Secret, or its CRD).
 - s1: ArgoCD applies the dependent resource before its prerequisite exists, so it cannot mount the volume / read the env var, or the API type is not yet registered (`the server could not find the requested resource`).
 - D: The wave never becomes healthy and the sync operation fails (see Symptom Recognition).
 
 **Indicators:**
-- root: [Step 4] A resource's wave number is higher than (or equal to) a resource that depends on it
-- s1: [Step 2] `message` contains `the server could not find the requested resource` for a custom resource kind
+- root: [Step 4] A resource's wave number is higher than that of a resource that depends on it (within one wave Argo CD orders by kind: namespaces first, custom resources last)
+- s1: [Step 2] `message` contains `the server could not find the requested resource` for a custom resource kind AND Step 4 shows its CRD in a later wave. If the CRD is not among the Application's manifests (a controller creates it), this Cause does not apply: see `SkipDryRunOnMissingResource=true` in the Sync Options source
 
 **Interventions:**
 - **remediation** (root): Update the manifests in Git to assign correct wave annotations — CRDs and Namespaces at wave `-1` or lower, Services and ConfigMaps at wave `0`, Deployments and StatefulSets at wave `1` or higher. Commit the corrected annotations and let ArgoCD sync the updated revision. Rollback: revert the wave annotation commits in Git and trigger a sync.
@@ -202,7 +205,7 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
   argocd app sync <APP_NAME>
   ```
 
-  **Risk:** Changing wave annotations modifies apply order for all syncs; test in a non-production Application first. **Duration:** Until the corrected wave annotations are merged and synced from Git. **Verification:** Re-run Step 2; the `the server could not find the requested resource` error is gone and the resource syncs.
+  **Risk:** `kubectl apply` changes a cluster-wide CRD outside the sync. Apply the file of the Application's target revision only, after `kubectl apply --dry-run=server -f <CRD_MANIFEST_FILE>`; the cluster's owner agrees first. The sync then deploys the target revision: read `argocd app diff <APP_NAME>` before it. **Duration:** Until the corrected wave annotations are merged and synced from Git. **Verification:** Re-run Step 2; the `the server could not find the requested resource` error is gone and the resource syncs.
 
 ---
 
@@ -213,7 +216,7 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
 **Chain:**
 - root: A server-side controller (HPA on `spec.replicas`, Istio injecting sidecars, Kubernetes adding `metadata.managedFields` / defaulting `imagePullPolicy`) writes fields back to the live resource after ArgoCD applies it, and no `ignoreDifferences` rule excludes them.
 - s1: On the next reconciliation ArgoCD detects a diff between the Git-desired state and the mutated live state and marks the application `OutOfSync`.
-- D: Every reconciliation loop triggers a spurious sync attempt that can never converge (see Symptom Recognition phantom drift).
+- D: The Application stays `OutOfSync`; with automated sync and `selfHeal` each reconciliation re-attempts a sync that never converges (see Symptom Recognition phantom drift).
 
 **Indicators:**
 - root: [Step 5] `ignoreDifferences` returns `null` or `[]`
@@ -229,11 +232,10 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
         kind: Deployment
         jsonPointers:
           - /spec/replicas
-      - group: ""
-        kind: ""
+      - group: "*"
+        kind: "*"
         managedFieldsManagers:
           - kube-controller-manager
-          - istio-sidecar-injector
   ```
 
   Then enable the sync option:
@@ -243,33 +245,33 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
   ```
 
   **Verification:** Run `argocd app diff <APP_NAME>` — expected: no output (zero diff). Confirm `argocd app get <APP_NAME> | grep "Sync Status"` returns `Synced`.
-- **mitigation** (s1): Suppress the noisy field imperatively on the live Application to stop the flapping while the declarative rule is prepared.
+- **mitigation** (s1): Suppress the noisy field on the live Application while the declarative rule is prepared. `argocd app set` has no flag for it; patch the Application. A merge patch replaces the whole `ignoreDifferences` list: use it only when Step 5 returned `null` or `[]`.
 
   ```bash
-  argocd app set <APP_NAME> \
-    --ignore-difference group=apps,kind=Deployment,jsonPointers='["/spec/replicas"]'
-  argocd app sync <APP_NAME>
+  argocd app patch <APP_NAME> --type merge \
+    --patch '{"spec":{"ignoreDifferences":[{"group":"apps","kind":"Deployment","jsonPointers":["/spec/replicas"]}]}}'
+  argocd app get <APP_NAME> --refresh
   ```
 
-  **Risk:** Suppressing diffs on specific fields means genuine changes to those fields will also be ignored. Scope ignore rules as narrowly as possible using `jsonPointers`. **Duration:** Persists in the Application spec until reconciled with the Git-declared rules. **Verification:** Re-run Step 5; `argocd app diff` no longer reports the server-defaulted field.
+  **Risk:** Genuine changes to an ignored field are ignored too; keep the rule narrow. Do not sync to "clear" the drift: without `RespectIgnoreDifferences=true` a sync applies Git's value of the field as-is (for `spec.replicas`, over the HPA's count). **Duration:** Until the Git-declared rules replace it. **Verification:** Re-run Step 5; `argocd app diff` no longer reports the field.
 
 ---
 
 ### Cause D: Resource Version Conflict from Concurrent Controllers
 
-**Statement:** ArgoCD's sync fails with a `resourceVersion` conflict because another controller modified the resource between ArgoCD's read and patch operations.
+**Statement:** ArgoCD's sync fails with a `resourceVersion` conflict because another controller modified the resource between ArgoCD's read and its write.
 
 **Chain:**
-- root: A competing controller (HPA, VPA, Istio, or a manual `kubectl edit`) writes to a resource that ArgoCD also manages, between ArgoCD's read of `resourceVersion` and its client-side-apply patch.
-- s1: The API server rejects ArgoCD's patch with `metadata.resourceVersion: Invalid value` because the stale `resourceVersion` no longer matches.
+- root: A competing controller (HPA, VPA, Istio, or a manual `kubectl edit`) writes to a resource that ArgoCD also manages, between ArgoCD's read of `resourceVersion` and a write that carries it.
+- s1: The API server rejects the stale write with `409 Conflict`: `the object has been modified; please apply your changes to the latest version and try again`. (`metadata.resourceVersion: Invalid value ... must be specified for an update` is not this Cause: that update carried no `resourceVersion`.)
 - D: The sync operation fails — transiently or persistently depending on how frequently the competing controller writes (see Symptom Recognition).
 
 **Indicators:**
 - root: [Step 1] `operationState.phase` is `Failed` and the failing resource is also managed by HPA or another controller
-- s1: [Step 2] `message` contains `metadata.resourceVersion: Invalid value`
+- s1: [Step 2] `message` contains `the object has been modified; please apply your changes to the latest version and try again`
 
 **Interventions:**
-- **remediation** (root): Enable server-side apply so the API server uses field ownership instead of `resourceVersion` for conflict resolution. Rollback: `argocd app set <APP_NAME> --sync-option ServerSideApply=false` and re-sync.
+- **remediation** (root): Enable server-side apply so the API server uses field ownership instead of `resourceVersion` for conflict resolution. Argo CD applies with `--force-conflicts`: a field in Git that another manager owns is overwritten and becomes Argo CD's. Rollback: `argocd app set <APP_NAME> --sync-option ServerSideApply=false` and re-sync returns later syncs to client-side apply; it does not hand that ownership back.
 
   ```bash
   argocd app set <APP_NAME> --sync-option ServerSideApply=true
@@ -286,13 +288,14 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
   ```
 
   **Verification:** Trigger sync: `argocd app sync <APP_NAME>`. Confirm `argocd app get <APP_NAME> | grep "Sync Status"` returns `Synced` without `resourceVersion` errors in subsequent syncs over 15 minutes.
-- **mitigation** (s1): Force a bounded retry to push the patch through against the racing controller.
+- **mitigation** (s1): Read what the sync will apply, then retry it a bounded number of times, without force.
 
   ```bash
-  argocd app sync <APP_NAME> --force --retry-limit 3
+  argocd app diff <APP_NAME>
+  argocd app sync <APP_NAME> --retry-limit 3
   ```
 
-  **Risk:** Retrying a failed sync may loop indefinitely if the competing controller writes continuously. Force-sync replaces the resource unconditionally, causing a brief restart. **Duration:** 2–5 minutes; not a permanent fix without enabling server-side apply. **Verification:** Re-run Step 2; the `metadata.resourceVersion: Invalid value` error clears and the resource reaches `Synced`.
+  **Risk:** A sync deploys the target revision: read the diff first. The retries end after 3 and do not help while the other writer keeps writing. This runbook gives no command that force-syncs or replaces (`--force`, `--replace`): a force sync deletes and re-creates the resources it touches, an outage for a workload and the loss of what a PersistentVolumeClaim, Namespace or CRD holds. The application's owner decides on one. **Duration:** Minutes; not a permanent fix. **Verification:** Re-run Step 2; the conflict message is gone and the resource reaches `Synced`.
 
 ---
 
@@ -307,7 +310,7 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
 
 **Indicators:**
 - root: [Step 7] `helm template` or `kustomize build` exits non-zero locally
-- s1: [Step 6] Controller logs contain `Failed to load target state` or `ComparisonError`
+- s1: [Step 6] Controller logs contain `Failed to load target state` (2.14 and later) or the Application carries a `ComparisonError` condition (`argocd app get <APP_NAME>`, all versions)
 
 **Interventions:**
 - **remediation** (root): Fix the manifest errors in Git, validate locally, and push a corrected revision. ArgoCD auto-detects the new revision; trigger an explicit sync if auto-sync is disabled. Rollback: revert the broken commit in Git.
@@ -324,15 +327,16 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
   argocd app sync <APP_NAME>
   ```
 
-  **Verification:** `argocd app get <APP_NAME> --output json | jq '.status.operationState.phase'` returns `Succeeded`. Controller logs (`kubectl logs -n argocd deployment/argocd-application-controller --tail=50`) show no `ComparisonError`.
-- **mitigation** (s1): Roll back the Application to the last known-good revision so a working desired state can render while the broken commit is fixed.
+  **Verification:** `argocd app get <APP_NAME> --output json | jq '.status.operationState.phase'` returns `Succeeded`. Controller logs (`kubectl logs -n argocd statefulset/argocd-application-controller --tail=50`) show no `ComparisonError`.
+- **mitigation** (s1): Roll back the Application to the last known-good revision so a working desired state can render while the broken commit is fixed. Argo CD rejects a rollback while automated sync is enabled: check first.
 
   ```bash
+  argocd app get <APP_NAME> --output json | jq '.spec.syncPolicy.automated'
   argocd app history <APP_NAME>
   argocd app rollback <APP_NAME> <LAST_GOOD_HISTORY_ID>
   ```
 
-  **Risk:** Rolling back to a previously working Git revision reverts all changes in the broken commit, including unrelated fixes. **Duration:** Until the broken manifests are fixed in Git. **Verification:** Re-run Step 6; the `Failed to load target state` / `ComparisonError` entries are gone and the sync renders.
+  **Risk:** A rollback is a deployment: it re-applies every manifest of that history entry, so every change deployed since, unrelated fixes included, is reverted in the cluster. If the first command prints anything but `null`, automated sync is configured and the rollback is refused; turning it off is the application owner's decision, not a step of this mitigation. **Duration:** Until the broken manifests are fixed in Git. **Verification:** Re-run Step 6; the `Failed to load target state` / `ComparisonError` entries are gone and the sync renders.
 
 ---
 
@@ -357,9 +361,9 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
   argocd repo add git@github.com:<ORG>/<REPO>.git \
     --ssh-private-key-path ~/.ssh/argocd_deploy_key --upsert
 
-  # For HTTPS repos
+  # For HTTPS repos: given only --username, the CLI prompts for the token
   argocd repo add https://github.com/<ORG>/<REPO>.git \
-    --username <USERNAME> --password <TOKEN> --upsert
+    --username <USERNAME> --upsert
 
   # Verify connection
   argocd repo get <REPO_URL> --output json | jq '.connectionState'
@@ -372,13 +376,13 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
   argocd repo add <REPO_URL> --ssh-private-key-path <KEY_PATH> --upsert
   ```
 
-  **Risk:** Rotating credentials invalidates existing sessions. Brief period of continued failure until the new secret propagates. **Duration:** Immediate upon successful credential update. **Verification:** Re-run Step 7; `connectionState.status` returns to `Successful`.
+  **Risk:** `--upsert` overrides the stored repository entry with what this command gives: read the entry first (`argocd repo get <REPO_URL> --output json`) and repeat every option it had (`--project`, `--name`, `--proxy`, `--enable-lfs`). Use a credential of the same identity and scope as the one it replaces; a wider one is an access change that the repository's owner decides. **Duration:** Immediate upon successful credential update. **Verification:** Re-run Step 7; `connectionState.status` returns to `Successful`.
 
 ---
 
 ### Cause G: Overlapping Resource Ownership Between Applications
 
-**Statement:** Two ArgoCD Applications manage the same Kubernetes resource, causing label conflicts and repeated sync failures as each Application tries to own the resource.
+**Statement:** Two ArgoCD Applications manage the same Kubernetes resource, so each sync takes it over and the other Application turns `OutOfSync`.
 
 **Chain:**
 - root: Two Applications include the same Kubernetes resource (e.g. a shared ConfigMap or Namespace) in their managed set.
@@ -386,11 +390,11 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
 - D: A flip-flop loop forms where neither Application reaches a stable `Synced` state (see Symptom Recognition).
 
 **Indicators:**
-- root: [Step 2] Multiple Applications show the same resource in their sync failure list
-- s1: [Step 1] `operationState` message references label conflict or `app.kubernetes.io/instance`
+- root: [Step 2] Two Applications list the same resource (same kind, namespace and name) in their sync results
+- s1: [Step 1] The Application carries a `SharedResourceWarning` condition, `<Kind>/<name> is part of applications <a> and <b>` (`argocd app get <APP_NAME> --output json | jq '.status.conditions'`). The sync itself fails only where the `FailOnSharedResource=true` sync option is set
 
 **Interventions:**
-- **remediation** (root): Refactor so each Kubernetes resource is owned by exactly one ArgoCD Application. Move shared resources (Namespaces, CRDs, shared ConfigMaps) to a dedicated `shared-infra` Application and remove them from all but one Application in Git.
+- **remediation** (root): Give each Kubernetes resource one owning Application: in Git, keep a shared resource in one Application and remove it from the others. With `prune: true` an Application deletes a live resource that it tracks and no longer finds in Git, a Namespace with all in it. First add the annotation `argocd.argoproj.io/sync-options: Prune=false` to every copy of the resource in Git and sync those Applications: Argo CD reads it on the live resource, and a sync from a copy without it removes it.
 
   ```bash
   # Verify which Applications claim the resource
@@ -398,17 +402,15 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
     -o jsonpath='{.metadata.labels.app\.kubernetes\.io/instance}'
   ```
 
-  **Verification:** `argocd app get <APP_NAME> | grep "Sync Status"` returns `Synced` for all involved Applications. `kubectl get <KIND> <NAME> -n <NAMESPACE> -o jsonpath='{.metadata.labels.app\.kubernetes\.io/instance}'` shows a single Application name.
-- **mitigation** (s1): Exclude the shared resource from one Application to break the label flip-flop until ownership is split in Git.
+  **Verification:** `argocd app get <APP_NAME> | grep "Sync Status"` returns `Synced` for all involved Applications, and the label check above shows one Application name that no longer changes.
+- **mitigation** (s1): Turn automated sync off on ONE of the two Applications, the one that should not own the resource, so that it stops re-applying its label. Read its settings first: if `automated` is `null`, this changes nothing.
 
   ```bash
-  # Exclude the shared resource from one Application using resource exclusion
-  argocd app set <APP_NAME> \
-    --resource-exclusion 'group=*,kind=ConfigMap,name=<SHARED_CONFIGMAP>'
-  argocd app sync <APP_NAME>
+  argocd app get <APP_NAME> --output json | jq '{conditions: .status.conditions, automated: .spec.syncPolicy.automated}'
+  argocd app set <APP_NAME> --sync-policy none
   ```
 
-  **Risk:** Temporarily excluding a resource from one Application leaves it unmanaged; ensure the other Application maintains ownership. **Duration:** Until a permanent ownership split is implemented in Git. **Verification:** Re-run Step 1; the `app.kubernetes.io/instance` label conflict no longer appears and the excluding Application reaches `Synced`.
+  **Risk:** That Application stops deploying every change from Git, not only the shared resource: the owners of both Applications decide. Undo: `argocd app set <APP_NAME> --sync-policy automated`, with `--auto-prune`, `--self-heal` and `--allow-empty` only where the settings read first had `prune`, `selfHeal` or `allowEmpty`. If the Application is itself declared in Git, make the change there. **Duration:** Until the ownership split is merged in Git. **Verification:** The first command shows `automated` as `null`, and the remediation's label check keeps showing the other Application's name.
 
 ---
 
@@ -425,13 +427,13 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
   ```bash
   # Collect full application state for escalation
   argocd app get <APP_NAME> --output json > /tmp/argocd-app-state.json
-  kubectl logs -n argocd deployment/argocd-application-controller --tail=500 \
+  kubectl logs -n argocd statefulset/argocd-application-controller --tail=500 \
     > /tmp/argocd-controller.log
   kubectl logs -n argocd deployment/argocd-repo-server --tail=200 \
     > /tmp/argocd-repo-server.log
   ```
 
-  Escalate with the collected diagnostic bundle to the ArgoCD operator or open an issue at [github.com/argoproj/argo-cd/issues](https://github.com/argoproj/argo-cd/issues) with the full application state JSON and controller logs.
+  Escalate with the collected diagnostic bundle to the ArgoCD operator or open an issue at [github.com/argoproj/argo-cd/issues](https://github.com/argoproj/argo-cd/issues) with the application state JSON and controller logs. Redact them before they leave the organisation: the JSON holds the repository URL, the Helm parameters and values of the Application and its resource names, and the logs hold cluster and resource names.
 
   **Risk:** Collecting additional diagnostic data is low-risk. Avoid force-syncing without understanding the root cause. **Duration:** Diagnostic only; no change applied. **Verification:** N/A — escalation required.
 
@@ -439,7 +441,7 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
 
 - **Pin CRDs to sync-wave -1 or lower.** All CustomResourceDefinitions and Namespace resources must sync before any resources that depend on them. Enforce with a CI lint check on ArgoCD annotations.
 
-- **Set hook deletion policies.** Add `argocd.argoproj.io/hook-delete-policy: HookSucceeded` (or `BeforeHookCreation`) to all hook resources to prevent stale jobs from accumulating and blocking subsequent syncs.
+- **Set hook deletion policies.** Keep `BeforeHookCreation` (the default when `argocd.argoproj.io/hook-delete-policy` is unset) on every named hook, alone or with `HookSucceeded`, so that a failed hook is deleted and created again at the next sync.
 
 - **Enable Server-Side Apply for multi-controller applications.** Applications with HPA, VPA, or Istio injection benefit from `ServerSideApply=true` to avoid `resourceVersion` conflicts from field ownership contention.
 
@@ -460,7 +462,7 @@ Expected output: `connectionState.status` of `Successful` confirms repo access. 
           maxDuration: 3m
   ```
 
-- **Enforce single resource ownership.** Each Kubernetes resource must be managed by exactly one ArgoCD Application. Use resource exclusion filters or tracking annotations to prevent ownership conflicts.
+- **Enforce single resource ownership.** Each Kubernetes resource must be managed by exactly one ArgoCD Application. The `FailOnSharedResource=true` sync option makes a sync fail when it meets a resource another Application already applied.
 
 - **Monitor sync status with alerts.** Configure Prometheus alerts on `argocd_app_info{sync_status="OutOfSync"}` and `argocd_app_sync_total{phase="Failed"}` to detect failures promptly.
 

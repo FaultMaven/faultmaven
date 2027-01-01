@@ -9,9 +9,12 @@ Tier A: file-backed evidence (source_file_id IS NOT NULL)
 Tier B: Older data evidence → summary only.
 Tier C: USER_TEXT evidence → summary only, always.
 
+Since #3683 the tiers are the render of a directed-analysis step with
+``search_file`` (``_search_step`` below). Every other step shows a file's text
+in the file's own block: ``prompts/test_one_evidence_fill_3683.py``.
+
 Design Reference:
-- docs/working/IMPLEMENTATION-unified-ingestion-pipeline.md (Phase 6.3)
-- docs/architecture/data-processing/data-preprocessing-design-specification.md (Section 6)
+docs/architecture/investigation-engine/evidence-context-assembly.md §2
 """
 
 from datetime import UTC, datetime
@@ -178,6 +181,19 @@ def _make_case_with_evidence(evidence_list: list) -> Case:
         ),
         evidence=evidence_list,
         uploaded_files=uploaded_files,
+    )
+
+
+def _search_step(case: Case, **kwargs) -> str:
+    """The block on a directed-analysis step with ``search_file``. The files
+    are not stored, so their extract is not elided."""
+    for uf in case.uploaded_files:
+        uf.storage_ref = None
+    return _build_evidence_context(
+        case,
+        processing_mode="directed_analysis",
+        given_tools=DEFAULT_GIVEN,
+        **kwargs,
     )
 
 
@@ -371,12 +387,12 @@ class TestTierA:
             source_type=EvidenceSourceType.LOGS,
         )
         case = _make_case_with_evidence([ev])
-        result = _build_evidence_context(case)
+        result = _search_step(case)
 
         assert f'id="{ev.evidence_id}"' in result
         assert 'file_id="' in result
         assert 'data_type="logs"' in result
-        assert "<file_extract>" in strip_fence(result)
+        assert "<file_extract role=" in strip_fence(result)
         assert "CRIME SCENE EXTRACTION" in result
         assert "<summary>" in strip_fence(result)
 
@@ -570,7 +586,7 @@ class TestRelevanceOrder:
 
         # Room for two full renders and the third row's summary, not three
         # full renders — so exactly one downgrade is forced.
-        result = _build_evidence_context(case, token_budget=1875)
+        result = _search_step(case, token_budget=1875)
         assert sum(_full(result, m) for m in ("<OLD>", "<MID>", "<NEW>")) == 2
 
         assert _full(result, "<OLD>"), "the most relevant row lost its full render"
@@ -589,7 +605,7 @@ class TestRelevanceOrder:
             _as_loaded([old_log, mid_text, new_text], order)
         )
         case.current_turn = 3
-        result = _build_evidence_context(case)  # ample budget: all three full
+        result = _search_step(case)  # ample budget: all three full
         assert all(_full(result, m) for m in ("<OLD>", "<MID>", "<NEW>"))
         assert result.index("<OLD>") < result.index("<NEW>") < result.index("<MID>")
 
@@ -613,7 +629,7 @@ class TestRelevanceOrder:
         )
         case = _make_case_with_evidence(_as_loaded([earlier, later], order))
         case.current_turn = 2
-        result = _build_evidence_context(case, token_budget=1250)
+        result = _search_step(case, token_budget=1250)
 
         assert _full(result, "<LATER>") and not _full(result, "<EARLY>")
         assert "earlier" in result  # downgraded to its summary, not dropped
@@ -645,7 +661,7 @@ class TestRelevanceOrder:
         ]
         case = _make_case_with_evidence(_as_loaded(rows, order))
         case.current_turn = 5
-        result = _build_evidence_context(case, token_budget=2125)
+        result = _search_step(case, token_budget=2125)
 
         # Premise: two full renders, HI downgraded, and room for ONE summary.
         assert _full(result, "<H3>") and _full(result, "<H2>")
@@ -868,7 +884,7 @@ class TestTierDOrphanUploads:
         # _make_case_with_evidence with this same file_id. The Tier D
         # section must skip it because Evidence already references it.
 
-        result = _build_evidence_context(case)
+        result = _search_step(case)
 
         # The file_id should appear exactly once — on the <evidence> block,
         # not also on a duplicate <uploaded_file> block.
@@ -957,7 +973,7 @@ class TestTierDOrphanUploads:
             "EVIDENCE_CONTEXT_MAX_TOTAL_CHARS",
             squeezed_budget,
         ):
-            result = _build_evidence_context(case)
+            result = _search_step(case)
 
         # Newest must be present (highest priority).
         assert 'file_id="file_dddddddd0003"' in result, (
@@ -1200,9 +1216,9 @@ class TestVerbatimQuoteRendering:
             verbatim_quote="[14:02:15] OOM killer fired, pid=4321 service-a",
         )
         case = _make_case_with_evidence([ev])
-        result = _build_evidence_context(case)
+        result = _search_step(case)
 
-        assert "<file_extract>" in strip_fence(result)
+        assert "<file_extract role=" in strip_fence(result)
         assert "Structural index content for service-A.log" in result
         assert (
             "<verbatim_quote>[14:02:15] OOM killer fired, pid=4321 service-a"
@@ -1210,9 +1226,9 @@ class TestVerbatimQuoteRendering:
         )
         # Ordering: file_extract precedes verbatim_quote so the LLM reads
         # the orientation content first and the claim-grounding quote second.
-        assert strip_fence(result).find("<file_extract>") < strip_fence(result).find(
-            "<verbatim_quote>"
-        )
+        assert strip_fence(result).find("<file_extract role=") < strip_fence(
+            result
+        ).find("<verbatim_quote>")
 
     def test_tier_a_omits_verbatim_quote_when_extract_is_none(self):
         """File-backed evidence with no LLM quote → no <verbatim_quote>
@@ -1284,7 +1300,7 @@ class TestProcessingModeOrientation:
             extract="CRIME SCENE: 502 errors at 14:00",
         )
         case = _make_case_with_evidence([ev])
-        result = _build_evidence_context(case, processing_mode="directed_analysis")
+        result = _search_step(case)
 
         assert '<file_extract role="orientation">' in strip_fence(result)
         assert "CRIME SCENE: 502 errors" in result
@@ -1324,7 +1340,7 @@ class TestProcessingModeOrientation:
             for i in range(5)
         ]
         case = _make_case_with_evidence(evidence)
-        result = _build_evidence_context(case, processing_mode="directed_analysis")
+        result = _search_step(case)
 
         # Tier A (recent 3): should have role="orientation"
         assert '<file_extract role="orientation">' in strip_fence(result)
@@ -1697,7 +1713,7 @@ class TestFreshThisTurnAttribute:
         _set_file_turn(case, "file_0a0a0a0a0a01", 3)
         # Tight budget: the first item spends it, so the second degrades out of
         # Tier A into the summary-only Tier B render.
-        result = _build_evidence_context(case, token_budget=1500)
+        result = _search_step(case, token_budget=1500)
 
         recite_line = next(
             line for line in result.splitlines() if recite.evidence_id in line
@@ -1970,7 +1986,7 @@ class TestAReSubmittedCitedFile:
     def test_the_floor_renders_it_and_its_rows_are_unchanged(self):
         case, target = self._case(1, resubmitted=0, extract="PASTED_BYTES")
 
-        out = _build_evidence_context(case)
+        out = _search_step(case)
 
         lines = out.splitlines()
         ref = next(
@@ -2162,8 +2178,8 @@ class TestRule5NewDataClaimedButNotAttached:
         # WORK WITH WHAT YOU GET block. We assert both halves so a future
         # well-meaning rewrite of one without the other gets caught.
         assert 'fresh_this_turn="true"' in INVESTIGATION_BASE
-        assert "create new evidence_to_add rows from prior-turn files" in (
-            INVESTIGATION_BASE
+        assert "Do NOT create evidence_to_add rows from prior-turn files" in " ".join(
+            INVESTIGATION_BASE.split()
         )
 
 
@@ -2270,7 +2286,7 @@ class TestCurrentTurnFloor:
             "EVIDENCE_CONTEXT_MAX_TOTAL_CHARS",
             3000,
         ):
-            result = _build_evidence_context(case)
+            result = _search_step(case)
 
         assert 'file_id="file_bbbb00000001"' not in result
         assert 'file_id="file_5acc00000002"' in result, (
@@ -2463,7 +2479,7 @@ class TestCurrentTurnFloor:
             self._orphan("file_20c0c0c00002", uploaded_at_turn=2, extract="n" * 3000)
         )
 
-        result = _build_evidence_context(case, token_budget=1000)
+        result = _search_step(case, token_budget=1000)
 
         assert self._rendered_full(result, "file_20c0c0c00002")
         assert not self._rendered_full(result, "file_20c0c0c00001")
@@ -2679,12 +2695,12 @@ def test_evidence_omitted_marker_when_budget_drops_items():
 
 
 def test_the_omitted_marker_does_not_have_the_user_send_a_file_again():
-    """What did not fit was received (#3625): only a step that can search is
-    told how to reach it, and no step is told to ask for it."""
+    """What did not fit was received (#3625): the marker itself asks for nothing,
+    and points to the statement that says how to reach it."""
     toolless = _omitted_marker(PromptFence("t"), 3, [], frozenset())
     searching = _omitted_marker(PromptFence("t"), 3, [], frozenset({"search_file"}))
-    assert "received but not shown this turn; do not call it missing" in toolless
-    assert "use search_file to reach it" in searching
+    assert "received but not shown this turn: see LISTED FILES." in toolless
+    assert "did not fit this turn: see LISTED FILES." in searching
     for marker in (toolless, searching):
         assert "ask for" not in marker
 

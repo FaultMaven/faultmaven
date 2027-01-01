@@ -36,6 +36,7 @@ from faultmaven.modules.case.domain.models.evidence import (
     UploadedFile,
 )
 from tests.case_builders import investigating_case
+from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -385,7 +386,10 @@ class TestContextBuilderFlagIntegration:
 
         with _patch_flag(False):
             out = _build_evidence_context(
-                case, user_query="errors between 14:00 and 14:30"
+                case,
+                user_query="errors between 14:00 and 14:30",
+                processing_mode="directed_analysis",
+                given_tools=DEFAULT_GIVEN,
             )
 
         # Config appears (summary) but NOT with its structural_index
@@ -432,7 +436,10 @@ class TestContextBuilderFlagIntegration:
 
         with _patch_flag(True):
             out = _build_evidence_context(
-                case, user_query="errors between 14:00 and 14:30"
+                case,
+                user_query="errors between 14:00 and 14:30",
+                processing_mode="directed_analysis",
+                given_tools=DEFAULT_GIVEN,
             )
 
         # Anchored on the element, not on a fixed character window: the
@@ -469,7 +476,12 @@ class TestContextBuilderFlagIntegration:
         case = _case([matching_config] + fillers)
 
         with _patch_flag(True):
-            out = _build_evidence_context(case, user_query="what caused the issue?")
+            out = _build_evidence_context(
+                case,
+                user_query="what caused the issue?",
+                processing_mode="directed_analysis",
+                given_tools=DEFAULT_GIVEN,
+            )
 
         config_tag_start = out.find(f'id="{matching_config.evidence_id}"')
         local_window = out[config_tag_start : config_tag_start + 300]

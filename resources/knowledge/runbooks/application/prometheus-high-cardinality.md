@@ -9,9 +9,11 @@ symptom_class:
 severity: high
 scope: global
 version: "2.0.1"
-last_updated: "2026-08-26"
-verified_by: kb-researcher
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags:
   - prometheus
   - cardinality
@@ -29,17 +31,17 @@ difficulty: intermediate
 - `prometheus_tsdb_head_series` trends upward without plateau, often crossing 5M (warning) or 10M (likely problem) for a single instance.
 - PromQL queries time out or return `query processing would load too many samples into memory`.
 - Scrape durations grow: `scrape_duration_seconds` for affected jobs exceeds 80% of the scrape interval.
-- `scrape_samples_post_metric_relabeling` for one job jumps by 10x within minutes, or `scrape_series_added` rate stays high for hours.
-- Prometheus logs contain `out of memory`, `samples in batch dropped`, or `sample limit exceeded` for specific scrape targets.
-- Dashboards backed by Prometheus return empty panels or `error executing query: too many samples`; alert evaluation lags (`prometheus_rule_evaluation_duration_seconds` rising).
+- `scrape_samples_post_metric_relabeling` for one job jumps by 10x within minutes, or the sum of `scrape_series_added` per hour stays high for hours.
+- Scrape targets show `sample limit exceeded` as their last error (Step 7).
+- Dashboards backed by Prometheus return empty panels or query errors; alert evaluation lags (`prometheus_rule_evaluation_duration_seconds` rising).
 - New deployment or label change immediately precedes the spike (correlation in `scrape_series_added` with a `job` or `instance` label).
 
 ## Applicability
 
-- Prometheus 2.x or 3.x (TSDB-based; legacy Prometheus 1.x is out of scope).
+- Prometheus 2.45 or later, and 3.x (TSDB-based; legacy Prometheus 1.x is out of scope). Before 2.45 `/api/v1/status/tsdb` has no `limit` parameter and returns ten items per list.
 - Self-hosted Prometheus, kube-prometheus-stack, or Prometheus Operator deployments. Managed Prometheus services (Grafana Cloud, AMP, GMP) expose similar APIs but vendor consoles supersede some commands below.
 - Requires HTTP access to the Prometheus admin endpoints (`/api/v1/query`, `/api/v1/status/tsdb`, `/api/v1/targets`, `/-/reload`). The `--web.enable-lifecycle` flag must be set to use the `/-/reload` endpoint.
-- Requires write access to `prometheus.yml` and rule files, plus the ability to reload (HTTP POST `/-/reload`, `SIGHUP`, or Kubernetes ConfigMap update + pod restart).
+- Requires write access to `prometheus.yml` and rule files, plus the ability to reload (HTTP POST `/-/reload`, or `SIGHUP`). Run `promtool check config` (or `promtool check rules`) before every reload. If the new configuration is not well-formed it is not applied: confirm after each reload that `prometheus_config_last_reload_successful` is 1 (or read the log). In Kubernetes the configuration is a mounted ConfigMap or an Operator-generated Secret: an edit of the file inside the pod is lost. With the Prometheus Operator (kube-prometheus-stack) `prometheus.yml` is generated, so every "edit `prometheus.yml`" below goes into the `ServiceMonitor`/`PodMonitor` (`metricRelabelings`, `sampleLimit`), the `PrometheusRule`, or the Helm values, and the Operator's sidecar reloads. Where `--web.enable-lifecycle` is off, use `SIGHUP`; switching it on lets anyone who reaches the port reload or shut down the server, so the server's owner decides. This runbook gives no command that enables it.
 - `promtool` CLI on the local host for rule and config validation.
 - `curl` + `jq` for the diagnostic queries. `kubectl` if Prometheus runs on Kubernetes.
 - Optional: `mimirtool` for identifying unused metrics against Grafana dashboards.
@@ -82,11 +84,12 @@ Expected output: two arrays sorted descending. `labelValueCountByLabelName` show
 ```bash
 curl -s 'http://localhost:9090/api/v1/query?query=topk(20,scrape_samples_post_metric_relabeling)' \
   | jq '.data.result[] | {job: .metric.job, instance: .metric.instance, samples: .value[1]}'
-curl -s 'http://localhost:9090/api/v1/query?query=topk(10,rate(scrape_series_added[1h]))' \
-  | jq '.data.result[] | {job: .metric.job, instance: .metric.instance, added_per_s: .value[1]}'
+curl -sG 'http://localhost:9090/api/v1/query' \
+  --data-urlencode 'query=topk(10,sum_over_time(scrape_series_added[1h]))' \
+  | jq '.data.result[] | {job: .metric.job, instance: .metric.instance, added_1h: .value[1]}'
 ```
 
-Expected output: top jobs/instances by post-relabeling sample count and by recent series-addition rate. A single target above ~100,000 samples per scrape, or `scrape_series_added` rate above ~50/s sustained, indicates a misbehaving target.
+Expected output: top jobs/instances by post-relabeling sample count and by series added in the last hour. `scrape_series_added` is the number of new series in one scrape, not a counter, so it is summed over time and never passed to `rate()`. As a rule of thumb, a single target above ~100,000 samples per scrape, or one that keeps adding series hour after hour, is a misbehaving target.
 
 ### Step 5: Locate the high-cardinality label on a specific metric
 
@@ -120,14 +123,15 @@ curl -s http://localhost:9090/api/v1/targets \
   | jq '.data.activeTargets[] | select(.lastError != "") | {job: .labels.job, instance: .labels.instance, lastError}'
 ```
 
-Expected output: targets with non-empty `lastError`. Messages such as `sample limit exceeded`, `label limit exceeded`, or `label_value_length_limit exceeded` confirm that an upstream target is emitting more than the configured ceiling allows.
+Expected output: targets with non-empty `lastError`. Messages such as `sample limit exceeded`, `label_limit exceeded (metric: ...)`, or `label_value_length_limit exceeded (metric: ...)` confirm that an upstream target is emitting more than the configured ceiling allows; the whole scrape of such a target is discarded.
 
 ### Step 8: Correlate the spike with a recent deployment or config reload
 
 ```bash
 curl -s 'http://localhost:9090/api/v1/query_range?query=prometheus_tsdb_head_series&start='$(date -u -d '24 hours ago' +%s)'&end='$(date -u +%s)'&step=300' \
   | jq '.data.result[0].values[-30:]'
-curl -s 'http://localhost:9090/api/v1/query?query=changes(prometheus_config_last_reload_success_timestamp_seconds[24h])' \
+curl -sG 'http://localhost:9090/api/v1/query' \
+  --data-urlencode 'query=changes(prometheus_config_last_reload_success_timestamp_seconds[24h])' \
   | jq '.data.result[0].value[1]'
 ```
 
@@ -136,16 +140,17 @@ Expected output: a series of `[timestamp, value]` pairs for head series and the 
 ### Step 9: Identify metrics with no consumer (optional, requires Grafana access)
 
 ```bash
-# mimirtool reads the Grafana service-account token from the MIMIR_API_KEY env var
-# Set MIMIR_API_KEY in your shell first (do NOT hardcode it):
-#   export MIMIR_API_KEY=...
+# The first two commands write JSON files that the third reads. Local files need no token.
+mimirtool analyze dashboard ./dashboards/*.json     # writes metrics-in-grafana.json
+mimirtool analyze rule-file ./rules/*.yml           # writes metrics-in-ruler.json
 mimirtool analyze prometheus --address=http://localhost:9090 \
-  --grafana-address=http://grafana:3000
-mimirtool analyze dashboard ./dashboards/*.json
-mimirtool analyze rule-file ./rules/*.yml
+  --grafana-metrics-file=metrics-in-grafana.json --ruler-metrics-file=metrics-in-ruler.json
+# To read the dashboards from Grafana instead of files, type a service-account token at a
+# prompt (never on the command line):  read -rs GRAFANA_API_KEY; export GRAFANA_API_KEY
+# then:  mimirtool analyze grafana --address=http://grafana:3000
 ```
 
-Expected output: JSON report listing metrics scraped vs. metrics referenced by dashboards and recording/alerting rules. The "unused metrics" set is safe to drop with `metric_relabel_configs` `action: drop`.
+Expected output: `prometheus-metrics.json`, with `in_use_metric_counts` (metrics the given dashboards and rule files use) and `additional_metric_counts` (metrics they do not). The second list holds candidates to drop, not proof: ad-hoc queries, other Grafana instances, federation or remote-write consumers and rule files not passed in are not seen, so the owners of the dashboards and alerts confirm before a drop. The command requests every active series: on a server already short of memory it is slow and adds load.
 
 ## Causes
 
@@ -172,19 +177,16 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
   # Go (prometheus/client_golang): remove the offending label from the metric definition.
   # Java (micrometer): remove the high-cardinality tag from .tag(...) in the timer/counter builder.
   # Python (prometheus_client): drop the kwarg from .labels(...) calls.
-  # Then redeploy the application. Keep the metric_relabel_configs labeldrop in place as a belt-and-braces guard.
+  # Then redeploy the application and remove the labeldrop.
   ```
 
   **Verification:** Re-run Step 2 and Step 3 after 15 minutes; the metric must drop out of the top entries in `seriesCountByMetricName` and the offending label must drop out of `labelValueCountByLabelName`. `prometheus_tsdb_head_series` should plateau or decline within 2 hours.
-- **mitigation** (s1): drop the unbounded label at scrape time so no new series are created from it.
+- **mitigation** (s1): drop the unbounded label at scrape time (on every metric of the job) so no new series are created from it.
 
   ```yaml
   # In prometheus.yml under the affected scrape_configs entry.
   metric_relabel_configs:
-    - source_labels: [__name__]
-      regex: '<metric>'
-      action: keep
-    - regex: 'user_id|request_id|trace_id|session_id|email'
+    - regex: '<label>'
       action: labeldrop
   ```
 
@@ -193,7 +195,7 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
   curl -X POST http://localhost:9090/-/reload
   ```
 
-  **Risk:** Dropping the label at scrape time hides the dimension from all consumers; verify no dashboard or alert filters on it before applying. **Duration:** Permanent at the scrape layer, but treat as a stopgap — fix the instrumentation upstream within days, not weeks. **Verification:** Re-run Step 3 after 15 minutes; the offending label must drop out of `labelValueCountByLabelName`.
+  **Risk:** Series that differed only in this label collide: Prometheus keeps one sample per label set per scrape, so the metric's values are wrong until the source is fixed. Check first that no dashboard or alert uses the label. **Duration:** Permanent at the scrape layer, but treat as a stopgap — fix the instrumentation upstream within days, not weeks. **Verification:** Re-run Step 3 after 15 minutes; the offending label must drop out of `labelValueCountByLabelName`.
 
 ### Cause B: HTTP path or URL label captures raw paths instead of route templates
 
@@ -223,7 +225,7 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
 - **mitigation** (s1): normalise common ID shapes to a placeholder at scrape time so `/users/12345` collapses to `/users/{id}`.
 
   ```yaml
-  # Normalise common ID shapes to a placeholder so /users/12345 collapses to /users/{id}.
+  # Anchored: only an ID in the second path segment (/users/12345 -> /users/{id}).
   metric_relabel_configs:
     - source_labels: [path]
       regex: '(/[^/]+)/[0-9]+(.*)'
@@ -240,57 +242,9 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
   curl -X POST http://localhost:9090/-/reload
   ```
 
-  **Risk:** Stripping path segments loses the dimension; verify dashboards first. **Duration:** Permanent scrape-time guard, but fix the middleware to emit the route template. **Verification:** Re-run the per-label count query; distinct `path` values must collapse toward the templated-route count.
+  **Risk:** Relabeling does not sum series: those left with the same `path` collide and Prometheus keeps one sample per scrape, so values for rewritten paths are wrong until the middleware is fixed. Check dashboards and alerts on `path` first. **Duration:** Permanent scrape-time guard, but fix the middleware to emit the route template. **Verification:** Re-run the per-label count query; distinct `path` values must collapse toward the templated-route count.
 
-### Cause C: Kubernetes pod or container label propagated onto an application metric
-
-**Statement:** Application metrics carry a `pod`, `pod_name`, `container_id`, or similar Kubernetes-injected label, so every pod rollout creates a fresh series cohort that lingers in the head block.
-
-**Chain:**
-- root: Kubernetes service discovery joins target labels into scraped series (or a sidecar injects pod metadata via `external_labels`/`honor_labels`), so each metric carries a per-pod identity label.
-- s1: every deployment generates a new set of pod names, and series for terminated pods stay in the head block until they fall out of the lookback window.
-- s2: each rolling restart multiplies the series count, so with frequent CI deployments cardinality grows on a daily cadence rather than stabilising.
-- D: head series and resident memory climb per-deploy until OOM — the Symptom.
-
-**Indicators:**
-- root: [Step 3] `pod`, `pod_name`, `pod_uid`, or `container_id` is near the top of `labelValueCountByLabelName` with thousands of distinct values.
-- s1: [Step 8] head series shows step changes at deployment times, not at traffic peaks.
-- s2: [Symptom] series count grows on a daily or per-deploy cadence with no traffic correlation.
-
-**Interventions:**
-- **remediation** (root): strip the Kubernetes pod/container identity labels from the affected job's metrics in `prometheus.yml`.
-
-  ```yaml
-  # prometheus.yml — strip Kubernetes pod/container identity labels from the affected job's metrics.
-  scrape_configs:
-    - job_name: my-app
-      metric_relabel_configs:
-        - regex: 'pod|pod_name|pod_uid|container_id|instance'
-          action: labeldrop
-  ```
-
-  ```bash
-  promtool check config prometheus.yml
-  curl -X POST http://localhost:9090/-/reload
-  ```
-
-  **Verification:** Re-run Step 3 after 15 minutes; `pod` and `container_id` must no longer appear in the top entries of `labelValueCountByLabelName` for the affected job. `prometheus_tsdb_head_series` should plateau within one head-block boundary.
-- **mitigation** (s1): apply a quick `labeldrop` for the pod identity labels to halt the per-deploy series growth.
-
-  ```yaml
-  metric_relabel_configs:
-    - regex: 'pod|pod_name|pod_uid|container_id|instance'
-      action: labeldrop
-  ```
-
-  ```bash
-  promtool check config prometheus.yml
-  curl -X POST http://localhost:9090/-/reload
-  ```
-
-  **Risk:** Dropping `pod` removes per-pod debuggability for that metric; ensure operators rely on logs or a separate `cadvisor`/`kubelet` metric for per-pod views. **Duration:** Permanent at the scrape layer; revisit if per-pod debugging on the metric becomes a frequent need. **Verification:** Re-run Step 3; the pod identity labels must drop out of the top entries.
-
-### Cause D: Histogram with too many buckets or per-handler bucket explosion
+### Cause C: Histogram with too many buckets or per-handler bucket explosion
 
 **Statement:** A histogram metric is configured with a large `buckets` array and is sliced by additional labels, so the bucket count multiplies with each label combination.
 
@@ -313,22 +267,20 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
   # Java/micrometer:      .serviceLevelObjectives(Duration.ofMillis(100), Duration.ofMillis(500), Duration.ofSeconds(1), Duration.ofSeconds(5))
   # Go/client_golang:     prometheus.HistogramOpts{Buckets: []float64{0.1, 0.5, 1, 5}}
   # Python/prom_client:   Histogram(..., buckets=(0.1, 0.5, 1, 5))
-  # Alternatively, switch to native histograms (Prometheus 2.40+):
-  #   enable per-scrape with --enable-feature=native-histograms and configure the client library to emit native histograms,
-  #   which use a single series per label combination regardless of resolution.
+  # Or native histograms (one series per label combination): 2.40 to 3.7 the server
+  #   flag --enable-feature=native-histograms; from 3.8 the scrape setting
+  #   scrape_native_histograms: true (the flag is a no-op from 3.9). The client must emit them.
   ```
 
   **Verification:** Re-run Step 2; the `_bucket` metric must show a series count consistent with `kept_buckets × distinct_combinations_of_other_labels`. `prometheus_tsdb_head_series` should drop within one head-block boundary.
 - **mitigation** (s1): keep only SLO-critical bucket boundaries at scrape time and drop the rest.
 
   ```yaml
-  # Keep only SLO-critical bucket boundaries (example: 100ms, 500ms, 1s, 5s).
+  # One drop rule that lists the boundaries to remove, written as the server stores
+  # them (v3: le="1.0"; v2 text format: le="1"). Never +Inf. No `keep`: it drops all else.
   metric_relabel_configs:
     - source_labels: [__name__, le]
-      regex: '.+_bucket;(0\.1|0\.5|1|5|\+Inf)'
-      action: keep
-    - source_labels: [__name__]
-      regex: '.+_bucket'
+      regex: '<metric>_bucket;(<le_1>|<le_2>|<le_3>)'
       action: drop
   ```
 
@@ -337,9 +289,9 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
   curl -X POST http://localhost:9090/-/reload
   ```
 
-  **Risk:** Dropping bucket boundaries reduces resolution for SLO calculations near those quantiles; verify which `le` values are referenced by alerts and dashboards before dropping. **Duration:** Permanent. Revisit if SLO thresholds change. **Verification:** Re-run Step 2; the `_bucket` series count must reflect only the kept boundaries.
+  **Risk:** Fewer boundaries lower quantile resolution; check which `le` values alerts and dashboards use before dropping. **Duration:** Permanent. Revisit if SLO thresholds change. **Verification:** Re-run Step 2; the `_bucket` series count must reflect only the kept boundaries.
 
-### Cause E: Exporter emitting high-cardinality default metrics (kube-state-metrics, cAdvisor, node_exporter)
+### Cause D: Exporter emitting high-cardinality default metrics (kube-state-metrics, cAdvisor, node_exporter)
 
 **Statement:** A community exporter runs with its default metric set, exposing per-object or per-container series that no dashboard or alert consumes.
 
@@ -358,11 +310,13 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
 - **remediation** (root): reduce exporter output at the source (resource/label allowlists, collector selection).
 
   ```bash
-  # kube-state-metrics: restrict collected resources and labels.
-  kubectl set args -n kube-system deployment/kube-state-metrics \
-    --resources=pods,nodes,deployments,services \
-    --metric-labels-allowlist='pods=[app,team],nodes=[node-role]'
-  # cAdvisor: kubelet --disable-metrics; node_exporter: --collector.disable-defaults then enable only needed collectors.
+  # kube-state-metrics: read its arguments, then change them where it is deployed
+  # (manifest or Helm values; `kubectl set` has no `args`). This rolls the pod.
+  kubectl get deployment -n <NAMESPACE> kube-state-metrics \
+    -o jsonpath='{.spec.template.spec.containers[*].args}'
+  # --resources=<KINDS>: a kind left out loses all its kube_* metrics and their alerts.
+  # --metric-labels-allowlist ADDS label keys (none by default): shorten it.
+  # cAdvisor in the kubelet has no such flag; node_exporter: --collector.disable-defaults, then --collector.<name>.
   ```
 
   **Verification:** After rollout, re-run Step 2 and Step 4; the job's `scrape_samples_post_metric_relabeling` must drop and the dropped families must leave `seriesCountByMetricName`.
@@ -374,12 +328,12 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
     - job_name: kube-state-metrics
       metric_relabel_configs:
         - source_labels: [__name__]
-          regex: 'kube_pod_(annotations|status_container_ready_time|init_container_.*|tolerations)'
+          regex: '<kube-state-metrics names Step 9 shows unused>'
           action: drop
     - job_name: cadvisor
       metric_relabel_configs:
         - source_labels: [__name__]
-          regex: 'container_(blkio_.*|tasks_state|fs_.*_seconds|memory_failures_total)'
+          regex: '<cAdvisor names Step 9 shows unused>'
           action: drop
   ```
 
@@ -388,9 +342,9 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
   curl -X POST http://localhost:9090/-/reload
   ```
 
-  **Risk:** Dropping exporter metrics removes them from the TSDB; run Step 9 first to confirm no consumer. **Duration:** Permanent; re-check quarterly with `mimirtool analyze`. **Verification:** Re-run Step 2; the dropped families must not appear.
+  **Risk:** A dropped metric is no longer stored, and an alert on it never fires: run Step 9 first, and the owners of the dashboards and alerts confirm. **Duration:** Permanent; re-check quarterly with `mimirtool analyze`. **Verification:** Re-run Step 2; the dropped families must not appear.
 
-### Cause F: No per-job sample_limit or target_limit allows a single misbehaving target to dominate
+### Cause E: No per-job sample_limit or target_limit allows a single misbehaving target to dominate
 
 **Statement:** Scrape jobs lack `sample_limit`, `target_limit`, or `label_value_length_limit`, so any target emitting high-cardinality output is ingested in full.
 
@@ -401,8 +355,8 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
 - D: head series grow without bound until OOM — the Symptom.
 
 **Indicators:**
-- root: [Step 6] `sample_limit` / `target_limit` / `label_limit` are absent from the active config.
-- s1: [Step 4] one scrape job is responsible for the majority of samples and shows rapid growth in `scrape_series_added`.
+- root: [Step 6] `sample_limit` / `target_limit` / `label_limit` are absent from the active config. They default to 0, so this alone does not separate E from A–D: E is the missing guard, and the Cause it let through is fixed too.
+- s1: [Step 4] one scrape job is responsible for the majority of samples and keeps adding series (`added_1h`).
 - s2: [Step 8] head series shows a step change coinciding with `prometheus_config_last_reload_success_timestamp_seconds` updates or new targets appearing in `prometheus_sd_*` metrics.
 
 **Interventions:**
@@ -412,10 +366,10 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
   # prometheus.yml — apply scrape-side cardinality limits to every job.
   scrape_configs:
     - job_name: my-app
-      sample_limit: 50000          # per-job baseline + 50% headroom
-      label_limit: 30
-      label_value_length_limit: 200
-      target_limit: 1000
+      sample_limit: <N>            # per scrape of one target; above its Step 4 peak
+      label_limit: <N>
+      label_value_length_limit: <N>
+      target_limit: <N>            # above the job's target count
   ```
 
   ```bash
@@ -429,10 +383,7 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
   ```yaml
   scrape_configs:
     - job_name: my-app
-      sample_limit: 50000          # start permissive; tune to baseline later
-      label_limit: 30
-      label_value_length_limit: 200
-      target_limit: 1000
+      sample_limit: <N>
   ```
 
   ```bash
@@ -440,9 +391,9 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
   curl -X POST http://localhost:9090/-/reload
   ```
 
-  **Risk:** A `sample_limit` set too low fails legitimate scrapes with `sample limit exceeded`; the target's metrics vanish from the TSDB during the breach. Start permissive. **Duration:** Permanent; tune to observed `scrape_samples_post_metric_relabeling` baselines. **Verification:** Re-run Step 7; the breaching target must surface `sample limit exceeded` and head series must stabilise.
+  **Risk:** A limit does not trim a scrape: a target over it fails whole (`up` is 0; its metrics and the alerts on them stop) while it is over. Set it above the current value (Step 4), or the target is blacked out at the reload. The owner of the target's alerts agrees first. **Duration:** Permanent; tune to observed `scrape_samples_post_metric_relabeling` baselines. **Verification:** Re-run Step 7; the breaching target must surface `sample limit exceeded` and head series must stabilise.
 
-### Cause G: Missing recording rules force every dashboard query to evaluate over millions of raw series
+### Cause F: Missing recording rules force every dashboard query to evaluate over millions of raw series
 
 **Statement:** Dashboards and alerts query raw high-cardinality metrics at every refresh, so pressure comes from query evaluation, not ingestion.
 
@@ -453,7 +404,7 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
 - D: memory, latency, and OOM/query failures look like a cardinality problem even when ingest is steady — the Symptom.
 
 **Indicators:**
-- root: [Symptom] dashboards driven by raw high-cardinality metrics time out while alert evaluation lags (`rule_group_iterations_missed_total` increments).
+- root: [Symptom] dashboards driven by raw high-cardinality metrics time out while alert evaluation lags (`prometheus_rule_group_iterations_missed_total` increments).
 - s1: [Symptom] PromQL queries fail with `query processing would load too many samples into memory`.
 - s2: [Symptom] `prometheus_engine_query_duration_seconds` p99 climbs even when `prometheus_tsdb_head_series` is flat.
 
@@ -490,44 +441,46 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
 
   **Verification:** After migration, panels read hundreds of recorded series instead of millions; query latency drops 1–2 orders of magnitude and `too many samples` errors stop.
 
-### Cause H: Series churn from short-lived targets prevents head block compaction
+### Cause G: Series churn from short-lived targets and pod rollouts
 
-**Statement:** Service discovery cycles many short-lived targets (CI runners, batch jobs, autoscaler pods) in and out, so the head block accumulates series faster than it compacts.
+**Statement:** Service discovery keeps replacing targets (CI runners, batch jobs, autoscaled pods, every pod at a rollout), so the head block holds the series of many targets that no longer exist.
 
 **Chain:**
-- root: service discovery cycles many short-lived targets (CI runners, batch jobs, autoscaler pods) in and out, each scraping a few times then disappearing.
-- s1: a vanished target's series stay in the head block until `--storage.tsdb.min-block-duration` (default 2h) passes, so with aggressive turnover the head holds many dead cohorts at once.
-- s2: `scrape_series_added` shows sustained churn and resident memory rises proportionally though no single label exploded.
-- D: head series climb and the head block can't compact, driving memory pressure and OOM — the Symptom.
+- root: targets are replaced often; each new pod or runner is a new `instance` with its own full set of series.
+- s1: a vanished target's series stay in the head block until the next block is cut (about every two hours, with the head covering up to three), so with aggressive turnover the head holds many dead cohorts at once.
+- s2: the series added per hour stay high and resident memory rises with them, though no single label exploded.
+- D: head series climb between block cuts, driving memory pressure and OOM — the Symptom.
 
 **Indicators:**
-- root: [Step 3] `instance` and `pod` labels are near the top of `labelValueCountByLabelName` and grow continuously.
-- s1: [Step 4] `scrape_series_added` rate is high relative to `scrape_samples_post_metric_relabeling` — new series per scrape.
-- s2: [Step 8] head series shows a sawtooth aligned to deployment or batch-job cycles.
+- root: [Step 3] `instance` and `pod` are near the top of `labelValueCountByLabelName`, and no identifier or path label is.
+- s1: [Step 4] `added_1h` stays high for the job hour after hour, compared with its samples per scrape.
+- s2: [Step 8] head series steps up at rollouts or batch runs and falls back when a block is cut.
 
 **Interventions:**
-- **remediation** (root): route batch-job and short-lived workload metrics through Pushgateway instead of scrape.
+- **remediation** (root): push the metrics of service-level batch jobs to Pushgateway; for pods that are rolled out often, make each pod's set of series smaller.
 
   ```bash
-  # Deploy Pushgateway, scrape it via one job with honor_labels: true, and have
-  # batch jobs POST their metrics on completion so series live on a single stable
-  # target instead of accumulating per-run in the TSDB head:
+  # For service-level batch jobs only (not CI runners or autoscaled pods): deploy
+  # Pushgateway, scrape it with honor_labels: true, and POST on completion. No per-run
+  # or per-instance label in the URL: Pushgateway exposes every group it was sent, forever.
   echo 'job_duration_seconds 42.5' | curl --data-binary @- \
-    http://pushgateway:9091/metrics/job/nightly-etl/instance/run-2026-05-12
+    http://pushgateway:9091/metrics/job/nightly-etl
+  # Rolled-out pods stay scraped. Cut the series each one exposes (Causes A-D). Do not
+  # labeldrop `instance` or `pod`: series must stay unique, and replicas would collide.
   ```
 
-  **Verification:** After 2 hours (one head-block boundary), `prometheus_tsdb_head_series` must plateau and `scrape_series_added` rate for the job must drop toward zero.
+  **Verification:** After 2 hours (one head-block boundary), `prometheus_tsdb_head_series` must plateau and the job's `added_1h` (Step 4) must fall.
 - **mitigation** (s1): exclude the short-lived job pods from service discovery for the affected scrape job.
 
   ```yaml
-  # Exclude short-lived job pods from service discovery for this scrape job.
+  # Exclude short-lived job pods; use the label and values your job pods really carry.
   scrape_configs:
     - job_name: my-app
       kubernetes_sd_configs:
         - role: pod
       relabel_configs:
         - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
-          regex: 'job|batch|migration|ci-runner'
+          regex: '<component-1>|<component-2>'
           action: drop
   ```
 
@@ -536,11 +489,11 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
   curl -X POST http://localhost:9090/-/reload
   ```
 
-  **Risk:** Filtering short-lived targets in service discovery removes them from monitoring; monitor the workload via Pushgateway or a batch-job report instead. **Duration:** Permanent; pair with Pushgateway for batch-job metrics. **Verification:** After one head-block boundary, `scrape_series_added` rate for the job must drop toward zero.
+  **Risk:** The excluded pods are no longer monitored and alerts on them stop: their owners agree first. **Duration:** Permanent; pair with Pushgateway for batch-job metrics. **Verification:** After one head-block boundary, the job's `added_1h` must fall toward zero.
 
 ### Cause Z: Unidentified
 
-**Statement:** Diagnostic steps confirm head series or memory pressure but do not isolate which metric, label, or target is responsible — Causes A–H indicators do not match the gathered evidence.
+**Statement:** Diagnostic steps confirm head series or memory pressure but do not isolate which metric, label, or target is responsible — Causes A–G indicators do not match the gathered evidence.
 
 **Chain:**
 - root: cardinality growth is confirmed (Step 1) but the TSDB status API and scrape-target inspection do not converge on a single dominant metric, label, or job.
@@ -548,34 +501,42 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
 - D: head series and memory pressure persist with no isolated root cause — the Symptom.
 
 **Indicators:**
-- [Default] head series count and memory pressure are confirmed (Step 1) but Causes A–H indicators do not match.
+- [Default] head series count and memory pressure are confirmed (Step 1) but Causes A–G indicators do not match.
 
 **Interventions:**
 - **mitigation** (D): capture a full diagnostic snapshot, raise memory limits as a holding action, and escalate to the observability SME/vendor.
 
   ```bash
-  # Capture diagnostic artefacts for handoff.
+  # Capture diagnostic artefacts for handoff. Read config.json for secrets before sharing it.
   curl -s 'http://localhost:9090/api/v1/status/tsdb?limit=50' > tsdb-status.json
   curl -s 'http://localhost:9090/api/v1/targets' > targets.json
   curl -s 'http://localhost:9090/api/v1/status/config' > config.json
   curl -s 'http://localhost:9090/api/v1/query?query=prometheus_tsdb_head_series' > head-series.json
-  # If running on Kubernetes, raise memory limits temporarily as a holding action:
-  kubectl set resources statefulset/prometheus -n monitoring --limits=memory=<higher-value>
+  # If running on Kubernetes, a higher memory limit is a holding action. It restarts
+  # Prometheus (queries and alert evaluation stop while the WAL is replayed), so the
+  # owner of the monitoring stack decides. Show what will be hit and the current limit:
+  kubectl get statefulset -n <NAMESPACE> <STATEFULSET> -o wide
+  kubectl get statefulset -n <NAMESPACE> <STATEFULSET> \
+    -o jsonpath='{range .spec.template.spec.containers[*]}{.name}{" "}{.resources}{"\n"}{end}'
+  # Operator-managed (kube-prometheus-stack): set spec.resources on the Prometheus object
+  # or prometheus.prometheusSpec.resources in the Helm values; a change made on the
+  # StatefulSet is reverted. Otherwise, the one container only:
+  kubectl set resources statefulset/<STATEFULSET> -n <NAMESPACE> -c prometheus --limits=memory=<HIGHER_THAN_CURRENT>
   ```
 
   **Risk:** Increasing memory limits buys time but does not fix the cause; if the spike continues, the same OOM recurs at the new ceiling within hours. **Duration:** Hours, not days. Use only while engaging the observability team or vendor support with the captured artefacts. **Verification:** Receiving engineer acknowledges the handoff; an incident ticket is opened with all four captured artefacts (`tsdb-status.json`, `targets.json`, `config.json`, head-series timeline) attached and a named owner assigned for follow-up.
 
 ## Prevention
 
-- Treat every new metric label as a cardinality decision in code review. Reject labels whose value space is unbounded (IDs, emails, request UUIDs, raw paths). The Prometheus instrumentation guide recommends keeping per-metric cardinality "below 10" and limiting metrics with cardinality above 100 to a handful across the system.
+- Treat every new metric label as a cardinality decision in code review. Reject labels whose value space is unbounded (IDs, emails, request UUIDs, raw paths). The Prometheus instrumentation guide recommends keeping per-metric cardinality "below 10", limiting metrics that exceed that to a handful across the system, and looking for another design where a metric's cardinality is over 100 or can grow that large.
 - Set `sample_limit`, `label_limit`, `label_value_length_limit`, and `target_limit` on every scrape job. Limits convert silent cardinality explosions into loud scrape errors that surface in `prometheus_target_scrapes_exceeded_sample_limit_total`.
-- Alert on cardinality growth before memory pressure: `prometheus_tsdb_head_series > 5000000` and `rate(scrape_series_added[5m]) > 100` per job, for 10 minutes.
+- Alert on cardinality growth before memory pressure: `prometheus_tsdb_head_series` above a threshold taken from your own baseline, and `sum by (job) (sum_over_time(scrape_series_added[5m]))` above the job's normal value, for 10 minutes. `scrape_series_added` is a per-scrape count, not a counter: do not use `rate()` on it.
 - Audit exporters at deployment time. kube-state-metrics: pass `--resources` and `--metric-labels-allowlist` explicitly. cAdvisor: filter via `metric_relabel_configs` to keep only the `container_*` metrics actually consumed. node_exporter: enable only the collectors used.
 - Use recording rules for any expression that runs on more than a few thousand series. Migrate dashboards and alerts to the recorded series; leave raw series for ad-hoc investigation only.
 - Normalise HTTP paths at the instrumentation layer to use route templates (`/users/{id}`), not raw URLs. Most modern frameworks expose the matched route via the request object.
 - Run `mimirtool analyze prometheus` quarterly against Grafana dashboards and rule files; drop unused metrics with `metric_relabel_configs action: drop`.
 - Track TSDB self-monitoring metrics on a dedicated dashboard: `prometheus_tsdb_head_series`, `prometheus_tsdb_head_chunks`, `scrape_series_added`, `scrape_samples_post_metric_relabeling`, `process_resident_memory_bytes`, `prometheus_engine_query_duration_seconds`, and `prometheus_target_scrapes_exceeded_sample_limit_total`.
-- For very large deployments, evaluate native histograms (Prometheus 2.40+, `--enable-feature=native-histograms`) — they replace classic bucket-based histograms with a single series per label combination.
+- For very large deployments, evaluate native histograms (the server flag `--enable-feature=native-histograms` from 2.40 to 3.7; the scrape setting `scrape_native_histograms: true` from 3.8, where the flag is a no-op from 3.9) — they replace classic bucket-based histograms with a single series per label combination.
 
 ## Sources
 
@@ -585,5 +546,6 @@ Expected output: JSON report listing metrics scraped vs. metrics referenced by d
 - [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/) — Priority 1. `metric_relabel_configs` action vocabulary (drop, keep, labeldrop, labelkeep, replace); `sample_limit`, `label_limit`, `label_value_length_limit`, `target_limit` semantics.
 - [Prometheus — Recording Rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/) — Priority 1. Pre-aggregation pattern, `limit` per rule group, `promtool check rules` validation, SIGHUP reload.
 - [Prometheus — Storage](https://prometheus.io/docs/prometheus/latest/storage/) — Priority 1. TSDB head block, WAL, ~1–2 bytes/sample compressed cost, why reducing series count is more effective than reducing scrape interval.
-- [Grafana Labs — Managing High Cardinality in Prometheus and Kubernetes](https://grafana.com/blog/how-to-manage-high-cardinality-metrics-in-prometheus-and-kubernetes/) — Priority 2. Histogram bucket-drop pattern, recording-rule aggregation idiom, mimirtool for unused metrics, scrape-interval-vs-series-count trade-off.
-- [Grafana Labs — What Are Cardinality Spikes](https://grafana.com/blog/what-are-cardinality-spikes-and-why-do-they-matter/) — Priority 2. `user_id` as canonical anti-pattern, active-series semantics, cardinality-management tooling references.
+- [Grafana Mimir — mimirtool](https://grafana.com/docs/mimir/latest/manage/tools/mimirtool/) — Priority 1. `analyze dashboard`, `analyze rule-file`, `analyze grafana`, `analyze prometheus`: flags, environment variables, output files.
+- [Prometheus — When to use the Pushgateway](https://prometheus.io/docs/practices/pushing/) — Priority 1. Service-level batch jobs only; pushed series are exposed until deleted; no instance label.
+- [kube-state-metrics — CLI arguments](https://github.com/kubernetes/kube-state-metrics/blob/main/docs/developer/cli-arguments.md) — Priority 1. `--resources`, `--metric-labels-allowlist`.

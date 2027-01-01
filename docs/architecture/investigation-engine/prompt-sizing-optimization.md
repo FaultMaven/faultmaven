@@ -113,7 +113,7 @@ Both are covered by bite-verified regression tests.
 **Status: implemented, validated, standing behavior (no flag).** In a
 directed-analysis turn *with tools available*, historical evidence renders as its
 addressable stub + `search_map` only (`_render_orphan_file_block(summary_only=…)`
-and the Tier-A elision), dropping the `file_extract` body with a marked
+and the elision in `_fill_to_search`), dropping the `file_extract` body with a marked
 `elided="directed_analysis"` note (INV-4). The current-turn upload always keeps its
 full extract (freshness / INV-EC-1) — it has no `Evidence` row yet, so it renders
 through the current-turn orphan floor, which does not elide; there is no carve-out

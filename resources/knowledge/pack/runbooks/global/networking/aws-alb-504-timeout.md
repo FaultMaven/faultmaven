@@ -7,9 +7,11 @@ symptom_class: [timeout]
 severity: high
 scope: global
 version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [aws, alb, "504", gateway-timeout, load-balancer, idle-timeout, target-group]
 difficulty: intermediate
 ---
@@ -23,14 +25,15 @@ difficulty: intermediate
 - `target_status_code` is `504` when the target itself generated the error (shifts investigation to the application layer)
 - CloudWatch `TargetResponseTime` p99 approaching or exceeding the configured idle timeout value
 - `TargetConnectionErrorCount` metric showing non-zero `Sum` when the ALB cannot establish TCP connections to targets
-- `UnHealthyHostCount` showing all targets unhealthy in the target group
+- `UnHealthyHostCount` equal to the number of registered targets does not explain a 504 by itself: a target group with only unhealthy targets still receives requests (the load balancer fails open), and a target group with no registered targets, or only unused ones, gives 503
+- An HTTP 502 or 503 is not this runbook: AWS lists their causes apart (502 for a target keep-alive shorter than the idle timeout, a refused connection, or a Lambda function that fails, times out or is throttled; 503 for a target group without usable targets) in "Troubleshoot your Application Load Balancers" (Sources)
 
 ## Applicability
 
-- All AWS ALB deployments in any region; covers EC2, ECS, Lambda, and IP-based targets
-- Required permissions: `elasticloadbalancing:Describe*`, `cloudwatch:GetMetricStatistics`, `ec2:DescribeSecurityGroups`, `ec2:DescribeNetworkAcls`
+- All AWS ALB deployments in any region; covers EC2, ECS, and IP-based targets. For a Lambda target AWS lists one cause of a 504, the Lambda service not answering the connection: see Cause Z
+- Required permissions for the diagnostic steps: `elasticloadbalancing:Describe*`, `cloudwatch:GetMetricStatistics`, `ec2:DescribeSecurityGroups`, `ec2:DescribeNetworkAcls`. The Interventions that change a setting need `elasticloadbalancing:ModifyLoadBalancerAttributes` as well
 - Read access to the ALB access log S3 bucket if logging is enabled
-- AWS CLI v2 with credentials configured, or AWS Console access
+- AWS CLI v2 with credentials configured, or AWS Console access. The `date -u -d '1 hour ago'` form in the metric commands is GNU date (Linux); on macOS/BSD use `date -u -v-1H`
 - Targets accessible from a bastion host or SSM Session Manager for direct connectivity tests
 
 ## Diagnostic Steps
@@ -44,11 +47,12 @@ aws s3 ls s3://<logging-bucket>/<prefix>/AWSLogs/<account-id>/elasticloadbalanci
 # Download and decompress the most recent log
 aws s3 cp s3://<logging-bucket>/<path>.log.gz /tmp/alb.log.gz && gunzip /tmp/alb.log.gz
 
-# Extract 504 entries: field 9=elb_status_code, field 10=target_status_code, field 7=target_processing_time
-awk '$9 == 504 {print $7, $9, $10, $13}' /tmp/alb.log | head -20
+# Extract 504 entries: field 6=request_processing_time, field 7=target_processing_time,
+# field 9=elb_status_code, field 10=target_status_code; $14 is the URL inside the quoted request line (field 13)
+awk '$9 == 504 {print $6, $7, $9, $10, $14}' /tmp/alb.log | head -20
 ```
 
-Expected output: When `target_processing_time` (field 7) is `-1` and `target_status_code` (field 10) is `-`, the ALB never received a response from the target — the timeout is ALB-side. When `target_status_code` is `504`, the target itself returned the error and the problem is in the application layer.
+Expected output: When `target_processing_time` (field 7) is `-1` and `target_status_code` (field 10) is `-`, the ALB never received a response from the target — the timeout is ALB-side. If `request_processing_time` (field 6) is also `-1`, no TCP connection to the target was established within the 10-second connection timeout (Cause B or C); if field 6 is a time, the request was sent and the target did not respond before the idle timeout (Cause A). When `target_status_code` is `504`, the target itself returned the error and the problem is in the application layer.
 
 ### Step 2: Check the ALB idle timeout value
 
@@ -79,7 +83,7 @@ aws cloudwatch get-metric-statistics \
   --end-time $(date -u +%Y-%m-%dT%H:%M:%S)
 ```
 
-Expected output: at least one target with `State: healthy`. If all targets show `unhealthy`, no requests can be served. The `Reason` field (e.g., `Target.Timeout`, `Target.FailedHealthChecks`) narrows the sub-cause.
+Expected output: at least one target with `State: healthy`. If all targets show `unhealthy`, the load balancer fails open and routes requests to all of them regardless of health, so a 504 then comes from whatever keeps the targets from answering: continue with Steps 4 to 7. The `Reason` field (e.g., `Target.Timeout`, `Target.FailedHealthChecks`) narrows the sub-cause. No registered targets, or only targets in state `unused`, gives 503, not 504.
 
 ### Step 4: Measure target response time
 
@@ -88,14 +92,13 @@ aws cloudwatch get-metric-statistics \
   --namespace AWS/ApplicationELB \
   --metric-name TargetResponseTime \
   --dimensions Name=LoadBalancer,Value=<alb-suffix> \
-  --statistics Average \
   --extended-statistics p99 \
   --period 300 \
   --start-time $(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%S) \
   --end-time $(date -u +%Y-%m-%dT%H:%M:%S)
 ```
 
-Expected output: p99 `TargetResponseTime` well below the idle timeout from Step 2. If p99 approaches or exceeds the idle timeout, slow targets are the direct cause of the 504s.
+Expected output: p99 `TargetResponseTime` well below the idle timeout from Step 2. If p99 approaches the idle timeout, slow targets are the likely cause of the 504s. The metric is the time until the target starts to send response headers, so a request the load balancer gave up on adds no datapoint: the p99 can stay under the idle timeout while requests time out (rule of thumb; check the access log of Step 1 for those).
 
 ### Step 5: Check target TCP connection errors
 
@@ -110,7 +113,7 @@ aws cloudwatch get-metric-statistics \
   --end-time $(date -u +%Y-%m-%dT%H:%M:%S)
 ```
 
-Expected output: `Sum: 0.0`. A non-zero value means the ALB cannot establish TCP connections to targets — the target process is not listening, the connection backlog is full, or a network rule is blocking the port.
+Expected output: an empty `Datapoints` list (the metric is reported only when it is non-zero, so no datapoints means no connection errors). A non-zero value means the ALB cannot establish TCP connections to targets: the attempt got no answer within the 10-second connection timeout (backlog full, a network rule blocking the port: 504) or was refused (target process not listening: the client sees 502, not 504). The metric does not apply to Lambda targets.
 
 ### Step 6: Verify security groups and subnet NACLs
 
@@ -119,13 +122,13 @@ Expected output: `Sum: 0.0`. A non-zero value means the ALB cannot establish TCP
 aws ec2 describe-security-groups --group-ids <target-sg-id> \
   --query "SecurityGroups[].IpPermissions[]"
 
-# Check subnet NACLs permit inbound ephemeral port return traffic (1024-65535)
+# Check the target subnet's NACL: inbound on the target port, outbound on ephemeral ports (1024-65535) back to the ALB
 aws ec2 describe-network-acls \
   --filters "Name=association.subnet-id,Values=<target-subnet-id>" \
   --query "NetworkAcls[].Entries[]"
 ```
 
-Expected output: target security group has an inbound rule permitting traffic from the ALB security group on the listener port. Subnet NACLs must allow both inbound on the target port and outbound on ephemeral ports (1024-65535). A missing NACL outbound rule for ephemeral ports silently drops responses from targets back to the ALB.
+Expected output: target security group has an inbound rule permitting traffic from the ALB security group on the target port (the port the targets listen on, not the ALB listener's) and, if it differs, on the health check port. Subnet NACLs must allow both inbound on the target port and outbound on ephemeral ports (1024-65535). A missing NACL outbound rule for ephemeral ports silently drops responses from targets back to the ALB.
 
 ### Step 7: Test target directly (bypass ALB)
 
@@ -141,21 +144,6 @@ time curl -o /dev/null -s \
 
 Expected output: successful response with total time well below the idle timeout. If the target responds slowly or fails when accessed directly, the problem is the application. If the target responds quickly directly but times out through the ALB, the problem is in the network path or ALB configuration.
 
-### Step 8: Check target keep-alive timeout configuration
-
-```bash
-# Apache
-grep -i "KeepAliveTimeout" /etc/httpd/conf/httpd.conf /etc/httpd/conf.d/*.conf 2>/dev/null
-
-# Nginx
-grep -r "keepalive_timeout" /etc/nginx/
-
-# Node.js (search application source)
-grep -r "keepAliveTimeout\|headersTimeout" . --include="*.js" --include="*.ts" | head -10
-```
-
-Expected output: the target's keep-alive timeout must be strictly greater than the ALB idle timeout. If the target closes an idle connection at the same moment the ALB reuses it for a new request, the result is an intermittent 504. For a 60-second ALB idle timeout, the target keep-alive must be at least 65 seconds.
-
 ## Causes
 
 ### Cause A: Target response exceeds ALB idle timeout
@@ -170,80 +158,45 @@ Expected output: the target's keep-alive timeout must be strictly greater than t
 
 **Indicators:**
 - root: [Step 4] p99 `TargetResponseTime` approaches or exceeds the idle timeout value from Step 2
-- s2: [Step 1] `target_processing_time` is `-1` and `target_status_code` is `-` in access logs
+- s2: [Step 1] `target_processing_time` (field 7) is `-1`, `target_status_code` is `-`, and `request_processing_time` (field 6) is not `-1`: the request was sent to a target that did not answer within the idle timeout. With field 6 also `-1` the connection to the target was never made (Cause B or C)
 
 **Interventions:**
 - **remediation** (root): Identify and optimize the slowest endpoints; apply connection-level timeouts in the application for all downstream calls.
 
   ```bash
   # Identify the slowest endpoints from ALB access logs
-  # field 7 = target_processing_time, field 13 = request URL
-  awk '$7 > 5 && $9 != 504 {print $7, $13}' /tmp/alb.log | sort -rn | head -20
+  # field 7 = target_processing_time; the request line (field 13) is quoted and holds spaces,
+  # so split on blanks its URL is awk's $14 ($13 is the method with a leading quote)
+  awk '$7 > 5 && $9 != 504 {print $7, $14}' /tmp/alb.log | sort -rn | head -20
   ```
 
   Profile and optimize the slow endpoints (query optimization, async offloading, caching). Endpoint optimization is application-scoped; no ALB restart required.
 
   **Verification:** Monitor `HTTPCode_ELB_504_Count` Sum and `TargetResponseTime` p99 in CloudWatch for 15 minutes after optimization. Both metrics should trend to zero/below threshold.
-- **mitigation** (s1): Widen the ALB idle timeout so slow targets are not cut off while the application is optimized.
+- **mitigation** (s1): Raise the ALB idle timeout above its current value so slow targets are not cut off while the application is optimized. Read the current value from Step 2 and note it: a value below it cuts off requests that complete today.
 
   ```bash
+  # <new-value>: above the current value from Step 2 and above the slowest legitimate response; valid range 1-4000
   aws elbv2 modify-load-balancer-attributes \
     --load-balancer-arn <alb-arn> \
-    --attributes Key=idle_timeout.timeout_seconds,Value=120
+    --attributes Key=idle_timeout.timeout_seconds,Value=<new-value>
   ```
 
-  **Risk:** Increasing the idle timeout is a temporary measure; it does not fix slow targets and may increase resource consumption on long-held connections. **Duration:** Immediate effect on new connections; revert after optimizing the target application (`Value=60`). **Verification:** `HTTPCode_ELB_504_Count` Sum drops while optimization proceeds.
+  **Risk:** The setting applies to every client and target connection of this load balancer, so the load balancer's owner decides it. It is a temporary measure: it does not fix slow targets, and idle connections are held longer on the load balancer and on the targets. **Duration:** Revert to the value noted from Step 2 (not to a fixed 60) after optimizing the target application. **Verification:** `HTTPCode_ELB_504_Count` Sum drops while optimization proceeds.
 
-### Cause B: All targets unhealthy — no target available to serve requests
+### Cause B: ALB cannot establish TCP connection to target
 
-**Statement:** Every registered target in the target group is failing health checks, leaving the ALB with no healthy target to forward requests to.
+**Statement:** The ALB cannot complete a TCP handshake to the target within the 10-second connection timeout because the target does not answer the connection attempt: the connection backlog is full, the target is overloaded or gone, or a security group blocks the port.
 
 **Chain:**
-- root: targets are failing the configured health check (application crashes, port mismatch, health check path returning non-2XX, or overload)
-- s1: the ALB marks every registered target `unhealthy` and removes them from the routing pool
-- s2: the ALB has no valid destination for forwarded requests
-- D: the ALB returns HTTP 504 for all forwarded requests (points at Symptom Recognition)
-
-**Indicators:**
-- s1: [Step 3] `describe-target-health` shows all targets with `State: unhealthy`
-- s1: [Step 3] `UnHealthyHostCount` Maximum equals the total number of registered targets
-
-**Interventions:**
-- **remediation** (root): Fix the underlying target failure — restart crashed processes, correct the health check path to return HTTP 200, match the health check port to the listening port, and resolve overload.
-
-  ```bash
-  # Inspect the health check configuration
-  aws elbv2 describe-target-groups --target-group-arns <target-group-arn> \
-    --query "TargetGroups[].{Path:HealthCheckPath,Port:HealthCheckPort,Timeout:HealthCheckTimeoutSeconds,Interval:HealthCheckIntervalSeconds}"
-  ```
-
-  **Verification:** Run `aws elbv2 describe-target-health --target-group-arn <target-group-arn>` and confirm at least one target shows `State: healthy`. Watch `HealthyHostCount` metric rise above zero.
-- **mitigation** (s1): Loosen health check thresholds so recovering targets are not evicted prematurely.
-
-  ```bash
-  aws elbv2 modify-target-group \
-    --target-group-arn <target-group-arn> \
-    --health-check-timeout-seconds 10 \
-    --health-check-interval-seconds 30 \
-    --healthy-threshold-count 2 \
-    --unhealthy-threshold-count 5
-  ```
-
-  **Risk:** Low — adjusting health check thresholds gives sick targets more recovery time without removing them from the pool prematurely. **Duration:** 2-3 minutes for targets to accumulate passing health checks and re-enter the healthy pool. **Verification:** `HealthyHostCount` rises above zero.
-
-### Cause C: ALB cannot establish TCP connection to target
-
-**Statement:** The ALB cannot complete a TCP handshake to the target within the 10-second connection timeout because the target process is not listening, the connection backlog is full, or a security group blocks the port.
-
-**Chain:**
-- root: the target is unreachable on the registered port (process not listening, wrong port, OS connection backlog exhausted under load, or the target security group blocks inbound from the ALB)
+- root: the target does not answer on the registered port (OS connection backlog exhausted under load, a wrong port that is filtered, or the target security group blocks inbound from the ALB). A target that refuses the connection outright (nothing listening on the port: TCP RST) gives HTTP 502, not 504
 - s1: the ALB's TCP handshake to the target fails and `TargetConnectionErrorCount` increments
 - s2: the ALB cannot forward the HTTP request to any target
 - D: the ALB returns HTTP 504 (points at Symptom Recognition)
 
 **Indicators:**
 - s1: [Step 5] `TargetConnectionErrorCount` Sum is non-zero
-- root: [Step 7] direct `curl` to the target IP and port times out or is refused
+- root: [Step 7] direct `curl` to the target IP and port times out at connect (a refused connection points to a 502, not to this Cause)
 
 **Interventions:**
 - **remediation** (root): Ensure the application process is running and bound to the correct port; fix a misconfigured target group port; scale out if the backlog is exhausted.
@@ -254,24 +207,17 @@ Expected output: the target's keep-alive timeout must be strictly greater than t
   ```
 
   **Verification:** `TargetConnectionErrorCount` Sum drops to 0 in CloudWatch; `describe-target-health` shows targets as healthy.
-- **mitigation** (root): Verify the registered port and add the missing ALB-to-target security group rule.
+- **mitigation** (root): Verify the registered port, and have the missing ALB-to-target rule added by the owner of the target security group. An inbound allow rule changes what may reach the targets. This runbook gives no command that adds or changes a security group rule.
 
   ```bash
   # Verify registered target port matches what the application listens on
   aws elbv2 describe-target-groups --target-group-arns <target-group-arn> \
-    --query "TargetGroups[].{Port:Port,Protocol:Protocol}"
-
-  # Add inbound rule from ALB security group if missing
-  aws ec2 authorize-security-group-ingress \
-    --group-id <target-sg-id> \
-    --protocol tcp \
-    --port <target-port> \
-    --source-group <alb-sg-id>
+    --query "TargetGroups[].{Port:Port,Protocol:Protocol,HealthCheckPort:HealthCheckPort}"
   ```
 
-  **Risk:** Low — verify and correct the target port and security group rule without service disruption. **Duration:** Security group rules take effect within seconds. **Verification:** `TargetConnectionErrorCount` Sum drops to 0.
+  Hand the owner the Step 6 listing of the target security group's inbound rules, the ALB's security group ID, the target port from the command above and the health check port. The change, in words: one inbound TCP rule on the target security group whose source is the ALB's security group (not a CIDR range), for the target port and, if it differs, the health check port. **Risk:** everything that carries the ALB's security group can then reach the targets on those ports; nothing else is opened and no connection is interrupted. To undo it, the owner removes that rule. **Duration:** the rule stays until the owner removes it. **Verification:** after the owner's change, Step 6 shows the rule and `TargetConnectionErrorCount` returns no non-zero datapoints.
 
-### Cause D: Subnet NACL blocks ephemeral port return traffic
+### Cause C: Subnet NACL blocks ephemeral port return traffic
 
 **Statement:** The subnet Network ACL does not allow outbound traffic on ephemeral ports (1024–65535) from target subnets back to ALB nodes, silently dropping TCP responses.
 
@@ -284,117 +230,46 @@ Expected output: the target's keep-alive timeout must be strictly greater than t
 **Indicators:**
 - root: [Step 6] NACL entries show no outbound `ALLOW` rule covering TCP ports 1024–65535 toward ALB subnets
 - s1: [Step 7] direct curl to the target succeeds but traffic through the ALB times out
-- s1: [Step 5] `TargetConnectionErrorCount` may be zero (TCP SYN reaches target) while 504s persist
+- s1: [Step 5] `TargetConnectionErrorCount` does not separate this Cause from Cause B: it counts every connection to a target that was not established, whatever dropped the packets. The NACL listing of Step 6 is what separates the two
 
 **Interventions:**
-- **remediation** (root): Add the missing NACL outbound rule for ephemeral return traffic; also verify the ALB subnet NACL allows inbound on ephemeral ports from the target subnet.
+- **remediation** (root): the fix is an outbound allow rule for the ephemeral ports in the target subnets' network ACL and, in the ALB subnets' ACL, the matching inbound rule. A network ACL allow rule changes what traffic may leave or enter a subnet, and the VPC's network owner decides and makes the change. This runbook gives no command that creates, replaces or deletes a network ACL entry. Hand the owner:
+  - the Step 6 listing for each target subnet and the same listing for each ALB subnet (`RuleNumber`, `Egress`, `RuleAction`, `PortRange`, `CidrBlock`);
+  - the CIDR blocks of the ALB subnets and of the target subnets, and the target port.
 
   ```bash
-  aws ec2 create-network-acl-entry \
-    --network-acl-id <target-subnet-nacl-id> \
-    --rule-number 200 \
-    --protocol tcp \
-    --port-range From=1024,To=65535 \
-    --cidr-block <alb-subnet-cidr> \
-    --rule-action allow \
-    --egress
+  aws ec2 describe-network-acls \
+    --filters "Name=association.subnet-id,Values=<target-subnet-id>,<alb-subnet-id>" \
+    --query "NetworkAcls[].{Id:NetworkAclId,Subnets:Associations[].SubnetId,Entries:Entries}"
   ```
 
-  **Verification:** 504 rate drops to zero in CloudWatch `HTTPCode_ELB_504_Count` within 2-3 minutes. Confirm with a `curl` burst through the ALB DNS name.
+  The change, in words: in the target subnets' ACL an outbound `allow` for TCP 1024-65535 to the ALB subnets; in the ALB subnets' ACL an inbound `allow` for the same ports from the target subnets. **Risk:** rules are evaluated from the lowest number and the first match decides, so the new entry has no effect behind a `deny` that matches the same traffic, and a `deny` it is placed before no longer covers that traffic; an ACL applies to every subnet associated with it, not only the targets'. To undo it, the owner deletes the entry.
 
-### Cause E: Keep-alive timeout mismatch
-
-**Statement:** The target's HTTP keep-alive timeout is equal to or shorter than the ALB idle timeout, causing the target to close a connection at the moment the ALB attempts to reuse it for a new request.
-
-**Chain:**
-- root: the target's keep-alive timeout is less than or equal to the ALB idle timeout (e.g., Nginx default 60s against a 60s ALB timeout)
-- s1: the target sends a TCP FIN to close an idle pooled connection just as the ALB selects that same connection for a new request
-- s2: the ALB receives a connection reset mid-request, producing intermittent 504s during low-traffic periods when connections sit idle longest
-- D: the ALB returns HTTP 504 (points at Symptom Recognition)
-
-**Indicators:**
-- root: [Step 8] target keep-alive timeout is less than or equal to the ALB idle timeout from Step 2
-- s2: [Step 1] 504s are intermittent, with `target_processing_time = -1` but no corresponding spike in `TargetConnectionErrorCount`
-
-**Interventions:**
-- **remediation** (root): Set the target keep-alive timeout at least 5 seconds greater than the ALB idle timeout on all target application servers.
-
-  ```bash
-  # Nginx — set to ALB idle timeout + 5 seconds (e.g., 65 s for 60 s ALB timeout)
-  # Edit /etc/nginx/nginx.conf: keepalive_timeout 65;
-  nginx -t && nginx -s reload
-
-  # Apache — edit /etc/httpd/conf/httpd.conf: KeepAliveTimeout 65
-  systemctl reload httpd
-
-  # Node.js — in application code:
-  # server.keepAliveTimeout = 65000;   // ms
-  # server.headersTimeout = 66000;     // ms — must exceed keepAliveTimeout
-  ```
-
-  **Verification:** Monitor `HTTPCode_ELB_504_Count` Sum over 30 minutes of normal traffic. Intermittent 504s during idle periods should cease.
-
-### Cause F: Lambda target does not respond before connection timeout
-
-**Statement:** The Lambda function registered as an ALB target does not respond within the ALB's fixed 10-second connection timeout for Lambda invocations.
-
-**Chain:**
-- root: the Lambda invocation does not complete within 10 seconds (cold start over 10s, Lambda function timeout ≤ 10s, or Lambda service throttling)
-- s1: the ALB's synchronous wait of up to 10 seconds for the Lambda service response expires (this limit is fixed and not governed by the ALB idle timeout)
-- s2: the ALB cannot obtain a response from the Lambda target
-- D: the ALB returns HTTP 504 (points at Symptom Recognition)
-
-**Indicators:**
-- s2: [Step 1] `target:port` (field 5) is `-` (Lambda target) and `target_status_code` is `-`
-- s1: [Step 3] target group is of type `lambda`; CloudWatch `LambdaInternalError` or `LambdaUserError` metrics are non-zero
-
-**Interventions:**
-- **remediation** (root): Restructure long-running operations to an async pattern and provision concurrency to eliminate cold starts.
-
-  ```bash
-  # For long-running operations, restructure to async pattern:
-  # 1. Lambda returns immediately with 202 Accepted
-  # 2. Processing happens in a background Lambda triggered by SQS/SNS
-  # Provision concurrency to eliminate cold starts for latency-sensitive functions:
-  aws lambda put-provisioned-concurrency-config \
-    --function-name <function-name> \
-    --qualifier <alias-or-version> \
-    --provisioned-concurrent-executions 5
-  ```
-
-  **Verification:** `HTTPCode_ELB_504_Count` drops to zero; `LambdaInternalError` Sum returns to zero in CloudWatch.
-- **mitigation** (root): Increase the Lambda function timeout and check for throttling.
-
-  ```bash
-  # Increase Lambda function timeout (max 15 minutes)
-  aws lambda update-function-configuration \
-    --function-name <function-name> \
-    --timeout 30
-
-  # Check for throttling
-  aws cloudwatch get-metric-statistics \
-    --namespace AWS/Lambda \
-    --metric-name Throttles \
-    --dimensions Name=FunctionName,Value=<function-name> \
-    --statistics Sum --period 300 \
-    --start-time $(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%S) \
-    --end-time $(date -u +%Y-%m-%dT%H:%M:%S)
-  ```
-
-  **Risk:** Medium — increasing Lambda function timeout allows longer execution but does not fix the 10-second ALB connection timeout for the initial invoke. **Duration:** Lambda configuration update takes effect within seconds. **Verification:** `LambdaUserError`/`LambdaInternalError` Sum trends to zero.
+  **Verification:** after the owner's change, Step 6 shows the entry and `HTTPCode_ELB_504_Count` returns no non-zero datapoints. Confirm with a few `curl` requests through the ALB DNS name.
 
 ### Cause Z: Unidentified
 
-**Statement:** The 504 timeout source cannot be determined from available metrics and logs.
+**Statement:** None of Causes A to C fits the 504. AWS lists three more causes of a 504; the Intervention names them, and this runbook has no procedure for them.
 
 **Indicators:**
 - [Default]
 
 **Interventions:**
-- **mitigation** (D): Capture a full diagnostic snapshot (enable ALB access logs, collect CloudWatch metric screenshots for the incident window, target group ARN, and access log fields 6–10, 13, 25) and escalate to the SME / AWS Support.
+- **mitigation** (D): Capture a full diagnostic snapshot (enable ALB access logs, collect CloudWatch metric screenshots for the incident window, target group ARN, and access log fields 6–10, 13, 25) and escalate to the SME / AWS Support. Say in the ticket which of AWS's three other causes of a 504 the evidence allows:
+  - the target sends a `Content-Length` larger than the body, and the load balancer times out waiting for the missing bytes;
+  - the TLS handshake with an HTTPS target takes longer than 10 seconds (look at the `TargetTLSNegotiationErrorCount` metric);
+  - the target is a Lambda function and the Lambda service did not answer the connection (access log `error_reason`, field 25, `LambdaConnectionTimeout`; metric `LambdaInternalError`).
 
   ```bash
-  # Enable ALB access logs if not already enabled
+  # Current access log settings (access_logs.s3.enabled, .bucket, .prefix)
+  aws elbv2 describe-load-balancer-attributes --load-balancer-arn <alb-arn> \
+    --query "Attributes[?starts_with(Key,'access_logs')]"
+  ```
+
+  Only where they are off:
+
+  ```bash
+  # Enable ALB access logs
   aws elbv2 modify-load-balancer-attributes \
     --load-balancer-arn <alb-arn> \
     --attributes Key=access_logs.s3.enabled,Value=true \
@@ -402,29 +277,27 @@ Expected output: the target's keep-alive timeout must be strictly greater than t
                  Key=access_logs.s3.prefix,Value=alb-logs
   ```
 
-  **Risk:** Low — enabling access logs and increasing CloudWatch resolution costs money but does not affect production traffic. **Duration:** Logs available within 5 minutes of enabling. **Verification:** Escalation path opened; access logs enabled for future diagnosis.
+  **Risk:** Low, and the load balancer's owner decides — enabling access logs does not affect production traffic; the log objects are charged as S3 storage. The bucket must be in the load balancer's Region and already carry a bucket policy that lets Elastic Load Balancing write to it, or the call is refused; the bucket's owner adds that policy (this runbook gives no command that writes a bucket policy). If access logs are already enabled, do not run the command: it would move them to another bucket and prefix. **Duration:** A log file is published per load balancer node every 5 minutes. **Verification:** Escalation path opened; access logs enabled for future diagnosis.
 
 ## Prevention
 
-1. **Set target keep-alive timeout above ALB idle timeout** — Configure the target application's HTTP keep-alive timeout to at least 5 seconds greater than the ALB idle timeout. For a 60-second ALB timeout, set target keep-alive to 65 seconds or more. Document this as a deployment requirement for all services behind ALBs.
+1. **Enable ALB access logs** — Access logs are disabled by default. Enable them to an S3 bucket immediately after provisioning the ALB. The `target_processing_time` and `target_status_code` fields are essential for 504 root cause analysis and are unavailable without them.
 
-2. **Enable ALB access logs** — Access logs are disabled by default. Enable them to an S3 bucket immediately after provisioning the ALB. The `target_processing_time` and `target_status_code` fields are essential for 504 root cause analysis and are unavailable without them.
+2. **Alert on HTTPCode_ELB_504_Count** — Create a CloudWatch alarm on `HTTPCode_ELB_504_Count` Sum > 10 in a 5-minute window. Route to your incident channel. Use a short evaluation period (1–2 data points) to catch bursts early.
 
-3. **Alert on HTTPCode_ELB_504_Count** — Create a CloudWatch alarm on `HTTPCode_ELB_504_Count` Sum > 10 in a 5-minute window. Route to your incident channel. Use a short evaluation period (1–2 data points) to catch bursts early.
+3. **Alert on TargetResponseTime p99** — Set a CloudWatch alarm when p99 `TargetResponseTime` exceeds 80% of the ALB idle timeout. This provides early warning before timeouts begin.
 
-4. **Alert on TargetResponseTime p99** — Set a CloudWatch alarm when p99 `TargetResponseTime` exceeds 80% of the ALB idle timeout. This provides early warning before timeouts begin.
+4. **Monitor UnHealthyHostCount with Minimum statistic** — Alarm on `UnHealthyHostCount` Minimum > 0 for more than one data point. Using Minimum detects when every ALB node and AZ considers a target unhealthy. Unhealthy targets are a warning, not the 504 itself: when every target is unhealthy the load balancer still routes to all of them.
 
-5. **Monitor UnHealthyHostCount with Minimum statistic** — Alarm on `UnHealthyHostCount` Minimum > 0 for more than one data point. Using Minimum detects when every ALB node and AZ considers a target unhealthy, which is the condition that causes 504s.
+5. **Apply explicit downstream timeouts in the target application** — All downstream calls (database, external APIs, file I/O) must have timeouts shorter than the ALB idle timeout. A single unguarded slow dependency consumes the full idle timeout budget.
 
-6. **Apply explicit downstream timeouts in the target application** — All downstream calls (database, external APIs, file I/O) must have timeouts shorter than the ALB idle timeout. A single unguarded slow dependency consumes the full idle timeout budget.
+6. **Use Auto Scaling with response time targets** — Configure Auto Scaling using a target tracking policy on `RequestCountPerTarget` or `TargetResponseTime` so that capacity scales out before targets become overloaded and slow.
 
-7. **Use Auto Scaling with response time targets** — Configure Auto Scaling using a target tracking policy on `RequestCountPerTarget` or `TargetResponseTime` so that capacity scales out before targets become overloaded and slow.
+7. **Keep cross-zone load balancing on** — For an Application Load Balancer cross-zone load balancing is on at the load balancer level and cannot be changed there; it can be turned off per target group (`load_balancing.cross_zone.enabled` = `false` in the target group attributes). Leave target groups at the default `use_load_balancer_configuration` unless every zone has enough target capacity of its own.
 
-8. **Enable cross-zone load balancing** — Enable `load_balancing.cross_zone.enabled` on the ALB so traffic distributes across all healthy targets in all AZs. Without this, an AZ with no healthy targets returns 504 for requests routed to that AZ.
+8. **Tune deregistration delay for in-flight requests** — Set the target group `deregistration_delay.timeout_seconds` to at least the application's maximum request duration so in-flight requests complete before a target is removed from the pool during deployments or scale-in.
 
-9. **Tune deregistration delay for in-flight requests** — Set the target group `deregistration_delay.timeout_seconds` to at least the application's maximum request duration so in-flight requests complete before a target is removed from the pool during deployments or scale-in.
-
-10. **Set up Athena over access logs for incident analysis** — Create an Athena table over the ALB access log S3 bucket so that during incidents, SQL queries can aggregate 504s by URL, target IP, and time window without downloading individual log files.
+9. **Set up Athena over access logs for incident analysis** — Create an Athena table over the ALB access log S3 bucket so that during incidents, SQL queries can aggregate 504s by URL, target IP, and time window without downloading individual log files.
 
 ## Sources
 
