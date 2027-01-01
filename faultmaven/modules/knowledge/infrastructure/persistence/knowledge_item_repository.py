@@ -75,6 +75,7 @@ from faultmaven.modules.knowledge.domain.models.knowledge_item import (
 from faultmaven.modules.knowledge.taxonomy import KnowledgeScope
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.loggable_key import loggable_id
+from faultmaven.utils.runbook_id import BUILTIN_ITEM_ID_LENGTH, is_builtin_item_id
 from faultmaven.utils.serialization import decode_json_blob
 
 logger = logging.getLogger(__name__)
@@ -415,6 +416,13 @@ class KnowledgeItemRepository(ABC):
         ``KnowledgeItemRepositoryException`` when the read fails: a caller
         must never read a failure as "nothing admitted".
         """
+        pass
+
+    @abstractmethod
+    async def builtin_item_ids(self) -> List[str]:
+        """The id of every built-in runbook's row, published or not
+        (``is_builtin_item_id``). Raises ``KnowledgeItemRepositoryException``
+        when the read fails."""
         pass
 
     # ``search_by_text`` lived here until #1288. It was an org-scoped LIKE over
@@ -1006,6 +1014,20 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
                 f"Failed to resolve admitted knowledge item ids: {e}"
             ) from e
 
+    async def builtin_item_ids(self) -> List[str]:
+        """One SELECT of the ids of a built-in's length, matched here."""
+        try:
+            result = await self.db.execute(
+                select(KnowledgeItemModel.item_id).where(
+                    func.length(KnowledgeItemModel.item_id) == BUILTIN_ITEM_ID_LENGTH
+                )
+            )
+        except Exception as e:
+            raise KnowledgeItemRepositoryException(
+                f"Failed to read the built-in runbooks' ids: {e}"
+            ) from e
+        return sorted(i for i in result.scalars() if is_builtin_item_id(i))
+
     async def search_by_tags(
         self,
         enterprise_id: str,
@@ -1472,6 +1494,10 @@ class InMemoryKnowledgeItemRepository(KnowledgeItemRepository):
             and item.is_published
             and not item.deleting_since
         }
+
+    async def builtin_item_ids(self) -> List[str]:
+        """Every committed built-in's id."""
+        return sorted(i for i in self._items if is_builtin_item_id(i))
 
     async def search_by_tags(
         self,

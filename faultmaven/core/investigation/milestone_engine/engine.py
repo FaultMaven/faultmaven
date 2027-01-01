@@ -117,6 +117,7 @@ from faultmaven.modules.case.contracts import (
     OfferKind,
     ProblemStatus,
     TurnOutcome,
+    TurnRunbooks,
 )
 from faultmaven.modules.case.domain.services.case_action_manager import (
     earned_edge_refusal,
@@ -1398,6 +1399,7 @@ class MilestoneEngine:
             # answered from the minimal fallback instead (#2811 S2c-3b).
             prompted_state = case.state
             prompt_report = PromptReport()
+            runbooks = TurnRunbooks(use=case.runbook_use)
             response_obj = await _generate_turn_response(
                 self.deps.investigation_tools,
                 self.deps.llm_provider,
@@ -1412,6 +1414,7 @@ class MilestoneEngine:
                 kb_rendered=metadata[TURN_METADATA_KB_PROMPTED],
                 kb_lookup=kb_lookup,
                 prompt_report=prompt_report,
+                runbooks=runbooks,
             )
             # 4. Apply state from the final accepted response (exactly once)
             case_updated, record_inputs = await _apply_turn_response(
@@ -1430,6 +1433,7 @@ class MilestoneEngine:
             # How the prompt fit its budget, counted once per turn and only
             # beside the record that keeps it (#3411).
             record_inputs.fields["prompt_allocation"] = prompt_report.observe(case)
+            record_inputs.fields["runbooks"] = runbooks
 
             # System output the user typed into this message, offered back for
             # them to declare (#1930). Here, on the live turn only: the blocks

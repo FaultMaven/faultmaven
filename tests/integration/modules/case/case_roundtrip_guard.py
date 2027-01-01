@@ -143,6 +143,8 @@ def _investigating(
         case_id=case_id,
         user_id=user_id,
         driver_id=driver_id,
+        use_runbooks=False,
+        use_builtin_runbooks=False,
         enterprise_id=enterprise_id,
         organization_id=organization_id,
         source="slack",
@@ -344,8 +346,10 @@ def assert_fixtures_cover_every_field(fixtures: List[Case]) -> None:
 
 
 def _created(fixture: Case) -> Case:
-    """The case as ``create_case`` inserts it: its identity, nothing else."""
+    """The case as ``create_case`` inserts it: its identity, and the switches no
+    later save writes."""
     identity = ("case_id", "user_id", "driver_id", "enterprise_id")
+    identity += ("use_runbooks", "use_builtin_runbooks")
     return Case(
         **{name: getattr(fixture, name) for name in identity},
         organization_id=fixture.organization_id,

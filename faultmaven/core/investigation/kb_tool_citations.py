@@ -29,6 +29,7 @@ from faultmaven.core.investigation.kb_question import (
 from faultmaven.core.investigation.milestone_engine.response_synthesis import (
     is_agent_response_synthesized,
 )
+from faultmaven.modules.case.contracts import TurnRunbooks
 
 logger = logging.getLogger(__name__)
 
@@ -185,7 +186,10 @@ def _runbook_titles(rendered: Optional[list], citations: Optional[Any]) -> set[s
 
 
 def settle_reply_sources(
-    response: Any, rendered: Optional[list], citations: Optional[Any]
+    response: Any,
+    rendered: Optional[list],
+    citations: Optional[Any],
+    runbooks: Optional[TurnRunbooks] = None,
 ) -> None:
     """Cite in ``rendered`` the sections ``response`` declares, and take the
     runbooks out of a source line in its text. ``citations`` is the turn's
@@ -193,29 +197,27 @@ def settle_reply_sources(
 
     ``rendered`` arrives with the sections the prompt carried still marked
     (``PROMPT_SECTION_ID``). Whatever the reply is, they leave it here, and come
-    back as entries only when declared."""
+    back as entries only when declared. ``runbooks`` is the turn's record, and
+    takes the counts."""
     in_prompt = {}
     if rendered is not None:
         in_prompt = {
             e[PROMPT_SECTION_ID]: e["chunk"] for e in rendered if PROMPT_SECTION_ID in e
         }
         rendered[:] = [e for e in rendered if PROMPT_SECTION_ID not in e]
+    in_results = citations.in_reply if citations is not None else frozenset()
+    if runbooks is not None:
+        runbooks.shown = len(in_prompt.keys() | in_results)
     if is_agent_response_synthesized(response):
         return  # the engine's own text, which draws on nothing
     response.agent_response = without_runbook_sources(
         response.agent_response, _runbook_titles(rendered, citations)
     )
     declared = response.kb_sections_used or []
-    in_results = citations.in_reply if citations is not None else frozenset()
     used = [i for i in declared if i in in_prompt or i in in_results]
-    if citations is not None and (citations.searches or declared):
-        logger.info(
-            "runbook sections: searches=%d shown=%d declared=%d refused=%d",
-            citations.searches,
-            len(in_prompt.keys() | in_results),
-            len(declared),
-            len(declared) - len(used),
-        )
+    if runbooks is not None:
+        runbooks.declared = len(declared)
+        runbooks.refused = len(declared) - len(used)
     if rendered is None or not used:
         return
     entries = (

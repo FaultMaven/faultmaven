@@ -745,6 +745,7 @@ from faultmaven.modules.case.domain.models.turn import (
     TerminalConfirmedVia,
     TurnOutcome,
     TurnProgress,
+    TurnRunbooks,
 )
 
 # ============================================================
@@ -1121,6 +1122,7 @@ __all__ = [
     "TerminalConfirmedVia",
     "TurnOutcome",
     "TurnProgress",
+    "TurnRunbooks",
     "PromptAllocation",
     "PromptSectionCut",
     "FixCause",

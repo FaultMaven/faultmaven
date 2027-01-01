@@ -551,12 +551,16 @@ async def test_a_blank_schema_tool_answer_is_named_by_the_engine(site):
                 }
             ]
         )
-        engine.generator.build_tool_context = AsyncMock(return_value=MagicMock())
         # #1707 wave 3 step B: the reader moved to turn_generation.py's
         # ``_generate_turn_response`` (a module function now, not a method
         # of the engine), so the patch target moves with it.
         from faultmaven.core.investigation.milestone_engine import (
             turn_generation as _turn_generation_module,
+        )
+        from faultmaven.modules.agent.tools.base import KbCitations
+
+        engine.generator.build_tool_context = AsyncMock(
+            return_value=MagicMock(kb_citations=KbCitations())
         )
 
         route = patch.object(

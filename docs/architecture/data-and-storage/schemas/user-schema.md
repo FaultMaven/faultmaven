@@ -210,6 +210,11 @@ CREATE TABLE users (
     -- team it belongs to — so it must belong to exactly one.
     service_channel VARCHAR(20),
 
+    -- What the user's new cases start with; NULL = the deployment's default.
+    -- Nothing reads or writes them yet.
+    use_runbooks BOOLEAN,
+    use_builtin_runbooks BOOLEAN,
+
     -- Timestamps
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

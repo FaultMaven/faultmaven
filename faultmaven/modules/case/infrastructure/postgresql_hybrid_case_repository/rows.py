@@ -339,6 +339,9 @@ def _case_record_params(case: Case, last_activity_at: datetime) -> Dict[str, Any
         # because its one writer is the versioned reassign/release
         # (``case_driver_sql``), so no save can write a driver back.
         "driver_id": case.driver_id,
+        # Bound for the INSERT alone, like the driver.
+        "use_runbooks": case.use_runbooks,
+        "use_builtin_runbooks": case.use_builtin_runbooks,
         "enterprise_id": case.enterprise_id,
         "organization_id": case.organization_id,
         "title": case.title,

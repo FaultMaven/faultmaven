@@ -41,6 +41,7 @@ from faultmaven.utils.path_containment import PathEscape, resolve_within_root
 # (``authored_item_id`` below) emits ``kb_<16-hex>``, so a
 # loose prefix match would misclassify manually-authored items as built-ins.
 _BUILTIN_ITEM_ID_RE = re.compile(r"^kb_[0-9a-f]{12}$")
+BUILTIN_ITEM_ID_LENGTH = len("kb_") + 12
 
 
 def item_id_from_runbook_id(runbook_id: str | None) -> str:

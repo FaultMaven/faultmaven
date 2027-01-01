@@ -41,6 +41,11 @@ class IKnowledgeService(Protocol):
     ``ToolContext``).
     """
 
+    async def builtin_document_ids(self) -> List[str]:
+        """The id of every built-in runbook with a row, published or not.
+        Raises when the read fails, never an empty answer for a failure."""
+        ...
+
     async def admitted_generations(
         self, document_ids: Sequence[str]
     ) -> "Dict[str, str]":

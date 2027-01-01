@@ -50,6 +50,7 @@ def _a_case_that_names_its_service():
     return SimpleNamespace(
         case_id="case_1880",
         enterprise_id="ent_1",
+        runbook_use="all",
         progress=None,
         problem_verification=ProblemVerification(
             symptom_statement="checkout returns 500s"

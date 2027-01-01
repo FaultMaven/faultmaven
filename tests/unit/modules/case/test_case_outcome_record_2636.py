@@ -351,6 +351,8 @@ def _pg_row(progress) -> SimpleNamespace:
         deleting_since=None,
         archived_at=None,
         archive_undone_at=None,
+        use_runbooks=True,
+        use_builtin_runbooks=True,
         enterprise_id="ent_a",
         organization_id=None,
         source="copilot",

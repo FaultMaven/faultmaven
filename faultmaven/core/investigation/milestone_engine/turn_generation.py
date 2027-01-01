@@ -27,6 +27,7 @@ from faultmaven.infrastructure.llm.providers import ReasoningIntent
 from faultmaven.modules.case.contracts import (
     CaseState,
     InvestigationStage,
+    TurnRunbooks,
 )
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.model_context import prompt_sizing_identity
@@ -56,6 +57,7 @@ async def _generate_turn_response(
     kb_rendered=None,
     kb_lookup=None,
     prompt_report=None,
+    runbooks=None,
 ):
     """Generate the LLM (or single-shot) response for this turn.
 
@@ -78,7 +80,10 @@ async def _generate_turn_response(
     ``prompt_report`` (``assembly.PromptReport``) is set by every prompt build
     and by the context-length retry: whether the model answered from the
     minimal fallback prompt (#2811 S2c-3b).
+
+    ``runbooks`` is the turn's ``TurnRunbooks``, filled in here.
     """
+    runbooks = runbooks or TurnRunbooks()
 
     # Build prompt using the adaptive template system
     # Gap #6: Pass provider info for dynamic token budget calculation
@@ -210,16 +215,22 @@ async def _generate_turn_response(
     given = (
         NO_TOOLS
         if route_single_shot or not investigation_tools
-        else generator.given_tools()
+        else generator.given_tools(allowed=generator.allowed_tools(case))
     )
+    runbooks.offered = has(given, "kb_qa")
 
     # A turn that can search is pointed to the sections earlier replies used
     # (``kb_pointers.py``). One that cannot gets the engine's own search, in this
     # prompt alone (``kb_turn_search.py``). Neither beside a question lookup,
     # which already shows what the knowledge base holds, nor for a question about
-    # the assistant itself.
+    # the assistant itself, nor on a case that uses no runbooks.
     tool_context = None
-    if investigation_tools and kb_lookup is None and processing_mode != "agent_meta":
+    if (
+        investigation_tools
+        and case.runbook_use != "none"
+        and kb_lookup is None
+        and processing_mode != "agent_meta"
+    ):
         can_search = has(given, "kb_qa")
         used = used_sections(case) if can_search else []
         if used or not can_search:
@@ -228,10 +239,12 @@ async def _generate_turn_response(
             )
         if used:
             kb_sections += await find_pointers(investigation_tools, used, tool_context)
+            runbooks.pointers_listed = len(kb_sections)
         elif not can_search:
             section = await search_for_toolless_turn(
                 investigation_tools, case, tool_context
             )
+            runbooks.engine_searched = tool_context.kb_citations.searches > 0
             if section is not None:
                 kb_sections.append(section)
 
@@ -311,7 +324,9 @@ async def _generate_turn_response(
             min_output_tokens=TOOLLESS_INFERENCE_OUTPUT_FLOOR,
         )
     elif investigation_tools:
-        da_tools = generator.build_da_tool_schemas()
+        da_tools = generator.build_da_tool_schemas(
+            allowed=generator.allowed_tools(case)
+        )
         if tool_context is None:
             tool_context = await generator.build_tool_context(
                 case, user_id=user_id, redaction_ctx=redaction_ctx, given_tools=given
@@ -355,11 +370,11 @@ async def _generate_turn_response(
             prompt_report=prompt_report,
         )
 
-    settle_reply_sources(
-        response_obj,
-        kb_rendered,
-        tool_context.kb_citations if tool_context is not None else None,
-    )
+    citations = tool_context.kb_citations if tool_context is not None else None
+    if citations is not None:
+        runbooks.searches = citations.searches
+        runbooks.pointers_read = len(citations.pointers_read)
+    settle_reply_sources(response_obj, kb_rendered, citations, runbooks)
 
     # Debug: Log what type was actually returned
     logger.info(

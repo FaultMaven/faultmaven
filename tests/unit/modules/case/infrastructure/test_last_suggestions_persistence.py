@@ -230,6 +230,8 @@ def _pg_row(metadata: dict) -> SimpleNamespace:
         deleting_since=None,
         archived_at=None,
         archive_undone_at=None,
+        use_runbooks=True,
+        use_builtin_runbooks=True,
         enterprise_id="ent_alpha",
         organization_id=None,
         source="copilot",

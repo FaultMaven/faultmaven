@@ -299,6 +299,25 @@ its title never enters the prompt, and a failed read leaves the turn to go on. N
 listed beside a question lookup, for a question about the assistant, or on a closed case.
 A listed section counts as shown, and can be cited, only once `kb_qa` has read it.
 
+**What a case's investigation may search.** Each case stores two switches, and
+`Case.runbook_use` reads them as one value:
+
+| Value | The investigation searches |
+|---|---|
+| `all` | Every runbook its driver can read |
+| `own` | The same, less the built-in runbooks |
+| `none` | None: the model gets no `kb_qa`, the engine runs no search, and no earlier section is listed |
+
+A new case starts from `INVESTIGATION_RUNBOOKS_DEFAULT` and
+`INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT`; no API changes a case's values yet.
+`investigation_scope` (`milestone_engine/retrieval_scope.py`) applies the value to the
+turn's filter: `own` adds the built-in runbooks' ids, read from `knowledge_items` on each
+turn, as an exclusion, and `none` gives no filter at all, which every reader refuses. When
+the built-in ids cannot be read, the case searches none rather than all. The user's own
+question about the knowledge base and the check for a duplicate runbook are not the
+investigation, and ignore the switches. Each turn's record (`TurnProgress.runbooks`) keeps
+the value and what the turn did with it, as counts.
+
 **What a turn cites.** A search also returns sections about other problems, so being found
 is not being used. Each section carries a short id, the reply declares the ids it drew on
 (`kb_sections_used`), and a declared id counts only when that section was in front of the

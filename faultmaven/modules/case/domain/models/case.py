@@ -168,6 +168,22 @@ class Case(BaseModel):
         max_length=36,
     )
 
+    use_runbooks: bool = Field(
+        default=True,
+        description=(
+            "Whether the investigation may search runbooks. Written when the "
+            "case is created, never by a later save. Read through "
+            "``runbook_use``."
+        ),
+    )
+    use_builtin_runbooks: bool = Field(
+        default=True,
+        description=(
+            "Whether that search includes the built-in runbooks. Means nothing "
+            "while ``use_runbooks`` is off, and keeps its value."
+        ),
+    )
+
     deleting_since: Optional[datetime] = Field(
         default=None,
         description=(
@@ -613,6 +629,14 @@ class Case(BaseModel):
     @property
     def persisted_by_receipt(self) -> bool:
         return self._persisted_by_receipt
+
+    @property
+    def runbook_use(self) -> Literal["all", "own", "none"]:
+        """Which runbooks the investigation may search: ``all``, ``own`` (not
+        the built-in ones) or ``none``. The one reader of the two switches."""
+        if not self.use_runbooks:
+            return "none"
+        return "all" if self.use_builtin_runbooks else "own"
 
     @property
     def effective_driver_id(self) -> Optional[str]:

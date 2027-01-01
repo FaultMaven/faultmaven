@@ -537,6 +537,8 @@ reported under `knowledge_indexing` on `GET /api/v1/admin/config/status`.
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
+| `INVESTIGATION_RUNBOOKS_DEFAULT` | bool | `true` | Whether a new case's investigation may search runbooks. Read when a case is created: each case keeps its own value, so a change reaches no case that exists |
+| `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT` | bool | `true` | Whether that search includes the built-in runbooks. Also read when a case is created |
 | `INDEX_REQUEST_WINDOW_SECONDS` | int (0, or 60–3600) | 0 | Seconds a KB write may spend indexing its document. `0` refuses nothing up front; the embedding guard (180 s for a model load plus twice the estimate) still bounds the embed. Set it below the fronting proxy's read timeout, less the rest of the request: for example 600 under an ingress `proxy-read-timeout` of 660 s |
 
 ## Entity Registry

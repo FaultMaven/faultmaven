@@ -175,7 +175,10 @@ class TestTheToolContextCarriesTheTurnsRedaction:
 
         generator = StructuredOutputGenerator(
             deps=SimpleNamespace(
-                team_service=None, share_repository=None, repository=None
+                team_service=None,
+                share_repository=None,
+                knowledge_service=None,
+                repository=None,
             ),
             vectorizer=None,
         )
@@ -183,7 +186,7 @@ class TestTheToolContextCarriesTheTurnsRedaction:
         case = SimpleNamespace(case_id="case_1956", enterprise_id="ent", progress=None)
         with patch(
             "faultmaven.core.investigation.milestone_engine.generation."
-            "case_retrieval_scope",
+            "investigation_scope",
             new=AsyncMock(return_value={"scope": "x"}),
         ):
             ctx = await generator.build_tool_context(
