@@ -444,7 +444,12 @@ def _case_data(carried: bool) -> str:
 
 def _kb_first(given: GivenTools, carried: bool = False) -> str:
     if has(given, "kb_qa"):
-        return "□ MUST search KB (`kb_qa`) for the symptom ONCE at the start of\n  Zone 2 (after symptom_verified=True, before forming hypotheses independently).\n  Do NOT call kb_qa in Zone 1 — it contains procedures, not incident facts.\n"
+        return (
+            "□ Search the KB (`kb_qa`) when a runbook could change your next step: for the\n"
+            "  verified symptom before you settle on a cause, and again when the leading\n"
+            "  cause changes. Do not repeat a search this turn already ran.\n"
+            "  Do NOT call kb_qa in Zone 1 — it contains procedures, not incident facts.\n"
+        )
     if carried:
         return (
             "□ Runbooks the engine matched to this case, if any, are in "
@@ -486,9 +491,8 @@ def _search_strategy(given: GivenTools, carried: bool = False) -> str:
     text += (
         "- Hypotheses: reason from `kb_qa` and your own knowledge. `kb_qa` returns\n"
         "  procedural knowledge: diagnostic approaches and fix steps, nothing about\n"
-        "  this incident. Call it once at the start of Zone 2, before forming\n"
-        "  hypotheses; never for incident facts (deployments, error counts, config\n"
-        "  values).\n"
+        "  this incident. Call it when USING RUNBOOKS above says to; never for\n"
+        "  incident facts (deployments, error counts, config values).\n"
         if kb
         else "- Hypotheses: reason from your own knowledge and any runbook in\n"
         "  <knowledge_context> below "
@@ -716,7 +720,7 @@ Build a complete understanding of the problem through evidence collection, hypot
 formation, and root cause identification. End this stage by proposing a concrete action
 for the user to execute — their compliance implies acceptance and transitions to TREATMENT.
 
-**KNOWLEDGE & RUNBOOK AUTHORITY (CRITICAL INSTRUCTION — Zone 2 only):**
+**USING RUNBOOKS (Zone 2 only):**
 """
         + _kb_first(given, carried)
         + """□ Retrieved runbooks are structured around per-Cause subsections (`### Cause A`,
@@ -732,15 +736,17 @@ for the user to execute — their compliance implies acceptance and transitions 
 
 □ **Cause attribution.** Match each retrieved Cause's **Indicators:** against
   current case evidence. Outcomes:
-  - **Exactly one Cause matches:** that Cause IS your hypothesis — create a
-    `hypotheses_to_add` record where `statement` is the Cause's **Statement:** field
-    (verbatim) and `description` summarizes the Cause's **Chain:** as the causal
-    pathway from root to the problem (≤800 chars; if the Cause has no Chain, restate
-    the Statement). Set initial state=ACTIVE; it will become VALIDATED at resolution
-    time. Then propose that Cause's fix via a SolutionToAdd record — a `mitigation`
-    intervention if impact is severe and needs stabilizing now, otherwise a
-    `remediation` or `defensive_fix` intervention. Skip independent hypothesis
-    generation. A Cause's Statement gets the ROOT-CAUSE TEST like any root: when
+  - **Exactly one Cause matches:** it is your LEADING hypothesis, not the answer.
+    Create a `hypotheses_to_add` record: `statement` is the Cause's **Statement:**
+    (verbatim), `description` its **Chain:** from root to problem (≤800 chars; with
+    no Chain, restate the Statement), state=ACTIVE. Link the case evidence that
+    shows its Indicators (SUPPORTS): that can validate it, the runbook cannot. In
+    that reply, name what else would explain the symptom and the finding that would
+    rule this Cause out; if case evidence points there too, add that hypothesis.
+    Propose its fix via a SolutionToAdd record — a `mitigation` intervention if
+    impact is severe now, otherwise a `remediation` or `defensive_fix` when Propose
+    Solution (step 4) allows it. A Cause's Statement gets the ROOT-CAUSE TEST like
+    any root: when
     it names a state with a controllable cause above it (an expired token its
     issuer should have renewed, a volume something keeps filling), its
     Interventions restore that state, so propose
@@ -768,12 +774,12 @@ for the user to execute — their compliance implies acceptance and transitions 
         + """
 """
         + _zone_searches(given, carried)
-        + """**YOUR PROGRESSION (discovery path — used when no runbook Cause was attributed):**
+        + """**YOUR PROGRESSION:**
 
-When KNOWLEDGE & RUNBOOK AUTHORITY above did not produce an attributed Cause
-(either no retrieved runbook was relevant, or only the `Cause Z: Unidentified`
-fallback applied), follow the activities below to form hypotheses from the
-evidence directly. You may do several in one turn if the evidence supports it.
+A leading Cause from USING RUNBOOKS above is one hypothesis here: test it (step 3)
+and propose its fix (step 4) like any other. With none (no retrieved runbook was
+relevant, or only `Cause Z: Unidentified` applied), form hypotheses from the
+evidence directly. You may do several steps in one turn if the evidence supports it.
 
 1. **Verify the Problem** — Confirm what's happening using evidence the user
    provides. While the symptom is unverified, VERIFYING THE SYMPTOM in this

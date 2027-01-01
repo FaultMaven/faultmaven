@@ -289,7 +289,7 @@ Use `REFUTED` only when disproof exists. When there is no evidence of disproof, 
 
 **Agent duties:**
 
-1. **Search KB first (once, at Zone 2 entry)** — when `kb_qa` is given, call it for the confirmed symptom before generating hypotheses; on a turn without it, runbooks the engine matched in `<knowledge_context>` stand in for the KB result. If a runbook matches, follow its diagnostic steps as the default approach. Do not call `kb_qa` in Zone 1 — KB contains procedures, not incident facts.
+1. **Search the KB when a runbook could change the next step** — when `kb_qa` is given, call it for the verified symptom before settling on a cause, and again when the leading cause changes; on a turn without it, runbooks the engine matched in `<knowledge_context>` stand in for the KB result. A runbook Cause whose Indicators match the case evidence becomes the leading hypothesis, not the answer (Rule 6). Do not call `kb_qa` in Zone 1 — KB contains procedures, not incident facts.
 2. **Use scope to prioritise hypothesis categories.** Wide scope (multiple services, regions, pods) → systemic hypotheses first: shared dependency failure, network issue, config push affecting all instances. Narrow scope (single pod, user, endpoint) → isolated hypotheses first: pod-specific config, user-specific data, targeted code path.
 3. **Changes are judged by mechanism, not by timestamp.** A change matters when it touches something on the failing path, however long before the symptom; proximity in time is a hint, not a filter. The look-back runs from the first occurrence to the last known good. When the failing step runs on a schedule or on expiry (renewals, scheduled jobs, backups, cache or TTL expiry, rotations), it runs to that process's last success. Every bound is an absolute time; when the last known good is unknown, the bound is mechanism, never the symptom window. Before generating hypotheses, look over that span for changes on the failing path: deployments, updates, config pushes, scaling events. A change event is a trigger signal sourced from the structural index of uploaded files and the user's answer to the standing change question (Zone 1 duty 6) — not its own evidence row. Drill into the specific changes made to find the candidate root cause; when a specific change links to the symptom mechanism, classify that slice as `causal_evidence` (evidence-category set is the verification quartet: `symptom_evidence`, `causal_evidence`, `symptom_absence_evidence`, `causal_absence_evidence`).
 4. Apply the hypothesis-evidence ordering: form hypothesis → apply three-step pattern for the grounded cause signal (`cause_state = IDENTIFIED`) → validate or refute.
@@ -408,7 +408,7 @@ The **mitigation insert**: apply a temporary fix to stop active impact when an A
 
 **Agent Duties:**
 
-1. **Search KB first** — when `kb_qa` is given, call it for the symptom to find known mitigation procedures or workarounds before suggesting steps (otherwise use any runbook in `<knowledge_context>`). If a match is found, follow those steps. If not, proceed with general knowledge for the technology stack.
+1. **Search the KB when a known workaround could change the steps** — when `kb_qa` is given, call it for the symptom first (otherwise use any runbook in `<knowledge_context>`). If one fits the case, start from its steps. If not, proceed with general knowledge for the technology stack.
 2. Provide numbered steps framed as user instructions, not agent actions.
 3. State rollback: what to do if the fix makes things worse. State the fix is temporary.
 4. Request post-fix data — metrics, error rates, user observation — confirming the symptom has stopped.
@@ -452,7 +452,7 @@ Verify that the applied fix resolves the problem. If it does not, diagnose the f
 
 1. Do not record an evidence row for the failed fix. A failed fix has no absence to record — the cause persists — so there is no "the fix worked" signal to capture. The failed attempt is recorded by refuting the hypothesis (duty 4), not by an evidence row.
 2. Determine failure type: implementation error (wrong command, missing step) → correct and re-propose without new evidence. Theory wrong → the original hypothesis was incorrect; new evidence is required before a new proposal.
-3. State what the failure eliminates and what is now unclear. Request NEW data with full specificity before revising a theory.
+3. State what the failure eliminates and what is now unclear. The leading cause has changed, so search the KB again if a runbook could help. Request NEW data with full specificity before revising a theory.
 4. Refute the disproven hypothesis with `refutation_reason` citing the failed fix. The refutation stands once the case records the failure (the cause seen removed after the fix, then the problem seen persisting, from submitted output); without that output nothing is disproved yet, so ask for the re-check. Any new diagnostic data gathered here must be classified as `causal_evidence` (linkable to hypotheses), never `causal_absence_evidence` — the cause was not eliminated.
 
 #### Agent Duties — Primary path (fix verified successfully)

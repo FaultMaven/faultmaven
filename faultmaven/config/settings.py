@@ -2418,7 +2418,8 @@ class KnowledgeSettings(BaseSettings):
     # behind #1360 licenses: over 86 consumed turns (6 cases, 3 runs,
     # OpenAI + Gemini) the model elected ``kb_qa`` on 64.6% of the turns where
     # it was on the table and in 6 of 6 cases — so "push off" is emphatically
-    # not "no KB".
+    # not "no KB". The prompt then ordered one search per investigation; it no
+    # longer does, and the rate has not been measured since.
     #
     # A global boolean covering BOTH channels is deliberately NOT offered:
     # it would remove the model's ability to ask even where asking helps.

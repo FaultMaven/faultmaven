@@ -42,7 +42,7 @@ Rules that fail this test belong elsewhere:
 | 3 | [Advisor Role](#rule-3-advisor-role) | All templates | All templates | Vocabulary constraint + action impact annotation |
 | 4 | [Graceful Pivot](#rule-4-graceful-pivot) | INVESTIGATING | INVESTIGATION_BASE | Conditional: user can't provide → acknowledge + alternative |
 | 5 | [Work With What You Get](#rule-5-work-with-what-you-get) | INVESTIGATING | INVESTIGATION_BASE | Behavior table + one-ask-per-turn principle |
-| 6 | [Knowledge First](#rule-6-knowledge-first) | INQUIRY + INVESTIGATING + DA | Three injection points | Structural: KB lookup as default over independent diagnosis |
+| 6 | [Knowledge First](#rule-6-knowledge-first) | INQUIRY + INVESTIGATING + DA | Three injection points | Structural: search when a runbook could change the next step; a match leads, case evidence decides |
 | 7 | [Signal Extraction](#rule-7-signal-extraction) | Substantive turns | INQUIRY + INVESTIGATION_BASE | Internal scaffold: operational content identified before response |
 | 8 | [Full-Context Reasoning](#rule-8-full-context-reasoning) | Diagnostic turns | INVESTIGATION_BASE | Prompt-layer prescription: response must reference prior-case context when drawing conclusions |
 | 9 | [Know Thyself](#rule-9-know-thyself) | All active turns | Shared advisor block (backstop) + `agent_meta` mode block | Conditional routing: question about the assistant → self-knowledge profile, grounding waived, no evidence request |
@@ -288,7 +288,7 @@ and state what specific data or input would unblock you.
 
 ## Rule 6: Knowledge First
 
-**What it prevents**: Agent invents diagnostic procedures or solutions when an organizational Runbook already exists, or answers technical questions from training data when the KB has documented guidance.
+**What it prevents**: Agent invents diagnostic procedures or solutions when an organizational Runbook already exists, answers technical questions from training data when the KB has documented guidance, or takes a runbook's cause as the answer because it matches.
 
 **Injection point**: INQUIRY template (step 2 of the YOUR TASK list) and INVESTIGATING base template (DIAGNOSIS instructions, scoped to Zone 2). Also enforced via the DA system instruction's TYPE B question routing (see [DA System Instruction](#da-system-instruction) below). There is no free-standing "KNOWLEDGE FIRST" prompt block — the rule is realized by the two template excerpts below.
 
@@ -309,9 +309,10 @@ and state what specific data or input would unblock you.
 **Prompt realization (INVESTIGATING)** — scoped to Zone 2, not unconditional (`templates/diagnosis.py`):
 
 ```text
-**KNOWLEDGE & RUNBOOK AUTHORITY (CRITICAL INSTRUCTION — Zone 2 only):**
-□ MUST search KB (`kb_qa`) for the symptom ONCE at the start of
-  Zone 2 (after symptom_verified=True, before forming hypotheses independently).
+**USING RUNBOOKS (Zone 2 only):**
+□ Search the KB (`kb_qa`) when a runbook could change your next step: for the
+  verified symptom before you settle on a cause, and again when the leading
+  cause changes. Do not repeat a search this turn already ran.
   Do NOT call kb_qa in Zone 1 — it contains procedures, not incident facts.
 ```
 
@@ -319,13 +320,14 @@ The full block continues with the per-Cause runbook structure (Statement / Chain
 
 **Prescribed behavior**:
 
-1. Check the KB (`kb_qa`) before answering technical questions from general knowledge or inventing diagnostic procedures.
-2. If a Runbook exists, follow its prescribed steps as the default approach — do not invent your own when documented procedures exist.
-3. If case evidence concretely contradicts a runbook's assumptions, note the conflict and adapt. A concrete conflict is: the runbook prescribes checking a technology the user isn't running, or the runbook's assumed cause has already been ruled out by evidence.
-4. When following a runbook, state both the source and the reasoning — "Our runbook recommends [X] because [Y]" — so the steps are connected to the specific case.
-5. If kb_qa returns no relevant results, proceed silently.
+1. Answering a technical question: check the KB (`kb_qa`) before general knowledge.
+2. Diagnosing: search when a runbook could change the next step, and again when the leading cause changes. The search is not mandatory and not limited to one: the model knows the case, so it judges when documented steps would help.
+3. A matching Cause leads; it does not decide. It becomes the leading hypothesis, linked to the case evidence that shows its Indicators. The reply that adds it names what else would explain the symptom and what would rule the Cause out. Only case evidence validates it, and its permanent fix meets the same bar as any other cause's.
+4. If case evidence concretely contradicts a runbook's assumptions, note the conflict and adapt. A concrete conflict is: the runbook prescribes checking a technology the user isn't running, or the runbook's assumed cause has already been ruled out by evidence.
+5. When following a runbook, state the reasoning, so the steps are connected to the specific case.
+6. If kb_qa returns no relevant results, proceed silently.
 
-**Why it matters**: Runbooks encode institutional knowledge — past incidents, known failure modes, environment-specific procedures. The agent's ad-hoc reasoning is more likely to miss organizational context than a documented procedure is. But a runbook whose assumptions don't match the evidence wastes turns. The agent follows institutional knowledge by default and adapts only when the evidence gives concrete reason to.
+**Why it matters**: Runbooks encode institutional knowledge — past incidents, known failure modes, environment-specific procedures. The agent's ad-hoc reasoning is more likely to miss organizational context than a documented procedure is. But a runbook whose assumptions don't match the evidence wastes turns, and a search always returns something, so a match alone is not evidence. The agent starts from institutional knowledge that fits and lets the case's evidence decide.
 
 ---
 
