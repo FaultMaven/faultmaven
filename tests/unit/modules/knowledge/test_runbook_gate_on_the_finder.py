@@ -29,7 +29,7 @@ PACK = pathlib.Path(__file__).resolve().parents[4] / "resources/knowledge/pack"
 R24 = "aB3dE5gH7jK9" + "mN1pQ3rS5tU7"
 
 #: The shipped runbooks the gate says something about: the lines and types it
-#: names, every one a warning. The other 81 are silent. (Prometheus's `...`,
+#: names, every one a warning. The other 82 are silent. (Prometheus's `...`,
 #: `changeit`, `guest`, `P@ssw0rd1234!`, a sed's `.*`, two error messages.)
 PACK_WARNINGS = {
     "aws-iam-role-assumption-failure.md": ["a token on line 434 (TOKEN)"],
@@ -37,7 +37,6 @@ PACK_WARNINGS = {
     "datadog-agent-no-metrics.md": ["an API key on line 102 (API_KEY)"],
     "eks-cluster-authentication.md": ["a token on line 26 (TOKEN)"],
     "kafka-producer-timeout.md": ["a password on lines 273 and 287 (PASSWORD)"],
-    "mysql-replication-broken.md": ["a password on line 245 (PASSWORD)"],
     "prometheus-high-cardinality.md": ["an API key on line 141 (API_KEY)"],
     "rabbitmq-memory-alarm.md": ["a password on lines 44 and 75 (PASSWORD)"],
     "rabbitmq-queue-backlog.md": ["a password on lines 47 and 80 (PASSWORD)"],

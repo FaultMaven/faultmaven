@@ -103,8 +103,7 @@ Your runbook must meet these standards to be accepted:
 - [ ] At least 3 relevant `tags`
 - [ ] Accurate `difficulty` level
 - [ ] Current `last_updated` date
-- [ ] `verified_by` field filled
-- [ ] Correct `status` (draft or verified)
+- [ ] `status: draft`: a reviewer sets `verified` and `verified_by` after the check in [runbook-verification.md](../../development/runbook-verification.md)
 
 ### Command Requirements
 
@@ -274,7 +273,6 @@ Look at these examples for inspiration:
 ## Recognition
 
 We appreciate your contributions! Contributors will be:
-- Listed in the runbook's `verified_by` field
 - Credited in release notes
 - Recognized in our community hall of fame
 - Eligible for contributor badges (coming soon)
