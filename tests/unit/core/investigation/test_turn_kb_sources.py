@@ -98,9 +98,35 @@ class TestTheTurnRecordsWhatItsReplyCites:
                 "document_id": "rb_a",
                 "title": "Runbook rb_a",
                 "trigger": "symptom",
+                "status": None,
+                "last_updated": None,
             },
             "new_this_turn": True,
         }
+
+    @pytest.mark.parametrize(
+        "written, published",
+        [("stale", "stale"), ("Draft", "draft"), ("looks fine to me", None)],
+    )
+    def test_a_source_carries_its_runbooks_status_and_date(self, written, published):
+        """#3685. A status outside the vocabulary is text from an upload."""
+        entry = {**_entry("rb_a"), "status": written, "last_updated": "2026-06-24"}
+        (source,) = _published(entry)
+        assert source["metadata"]["status"] == published
+        assert source["metadata"]["last_updated"] == "2026-06-24"
+
+    @pytest.mark.parametrize(
+        "written, published",
+        [
+            ("2026-06-24T10:00:00Z", "2026-06-24"),
+            ("by Jane Doe, 5 Elm Street", None),
+            ("", None),
+            (None, None),
+        ],
+    )
+    def test_only_a_date_is_kept_as_the_date(self, written, published):
+        (source,) = _published({**_entry("rb_a"), "last_updated": written})
+        assert source["metadata"]["last_updated"] == published
 
     def test_nothing_cited_records_nothing(self):
         for turn_meta in ({}, {TURN_METADATA_KB_PROMPTED: []}):

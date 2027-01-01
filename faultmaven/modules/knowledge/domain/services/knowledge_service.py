@@ -849,6 +849,8 @@ class KnowledgeService(DocumentDeletionMixin):
                             parent_document_id=parent_document_id,
                             total_chunks=_read_total_chunks(result_meta),
                             rerank_score=result.get("rerank_score"),
+                            status=result_meta.get("status"),
+                            last_updated=result_meta.get("last_updated"),
                         )
                         search_results.append(search_result)
 
