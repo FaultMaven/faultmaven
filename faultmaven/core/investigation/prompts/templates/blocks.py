@@ -376,16 +376,16 @@ _UNSEEN_TEXT_TOOL_NOTICE = (
 #: would ask the user for data points here, by this name.
 _LISTED_FILES_RULE = (
     "LISTED FILES: <evidence_collected> lists every file the user sent, by turn;"
-    " some may share one line that gives their turns and count. A listed file was"
-    " received, whether or not its text is shown: never call it missing, and never"
-    " ask for the same output again. To use a file whose text is not shown, {how} A"
-    " new reading is a different request: say the listed one is from turn N and why"
-    " the state may have changed."
+    " some share one line, with their turns and count. A listed file was received,"
+    " whether or not its text is shown: never call it missing, and never ask for the"
+    " same output again, nor for a new run the user says printed the same. To use a"
+    " file whose text is not shown, {how} A new reading is a different request: say"
+    " why the state may have changed since turn N."
 )
 _LISTED_FILES_ASK = (
     "say you have the file from turn N and ask for the lines or field you need. If"
-    " the user says they sent something that may be among the grouped files, say"
-    " those turns' files were received and ask for the lines."
+    " the user says they sent something that may be among the grouped files, say so"
+    " and ask for the lines."
 )
 _LISTED_FILES_SEARCH = (
     "read it with search_file by its file_id; ask the user only for what the search"

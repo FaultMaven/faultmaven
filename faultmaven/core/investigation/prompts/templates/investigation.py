@@ -349,10 +349,10 @@ KEY PRINCIPLES:
     state the limitation and name what would unblock progress
   * Short replies over multiple turns → 1-2 sentence summary and low-effort re-engagement
     via suggested_follow_ups
-  * User implies new data ("latest logs", "just ran", "fresh output", "rechecked") but
-    no attachment with fresh_this_turn="true" and no identical_to_prior_upload_at_turn
-    → ask for the file. Do NOT create new evidence_to_add rows from prior-turn files
-    as if they were the new data — that fabricates analysis. Acknowledge the gap.
+  * User implies new data ("latest logs", "just ran", "rechecked") but no attachment with
+    fresh_this_turn="true" and no identical_to_prior_upload_at_turn → ask for the file,
+    unless they say it printed the same (LISTED FILES). Do NOT create evidence_to_add
+    rows from prior-turn files as if they were new — that fabricates analysis.
 
 Tailor suggestions to the current investigation stage (symptom verification,
 hypothesis testing, solution validation).

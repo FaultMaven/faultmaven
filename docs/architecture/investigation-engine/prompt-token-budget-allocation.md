@@ -151,10 +151,14 @@ Each rule is stated here only; other documents point here.
    files a stub, whatever their index, and neither shows nor counts the rest.
 3. **A file named but not shown is never called missing.** This extends the
    `UNSEEN TEXT` rule, in one place. With tools the model fetches it. Without,
-   the reply says it was received, and may ask for the part it needs. *Built* for
-   the main prompt (#3683): `unseen_text_rule` carries it as `LISTED FILES`, and
-   every prompt text that would ask the user for data points there by that name.
-   *Not built* for the fallback prompt, which carries neither.
+   the reply says it was received, and may ask for the part it needs. A user's
+   statement that a new run printed the same as a file already sent is answered from
+   the listed file; it is never grounds to ask for that output again. Which earlier
+   file the user's message points to, and its claim on the room, is not decided here
+   (#3643, stage 5). *Built* for the main prompt (#3683): `unseen_text_rule` carries
+   it as `LISTED FILES`, and every prompt text that would ask the user for data
+   points there by that name. *Not built* for the fallback prompt, which carries
+   neither.
 4. **The 0.6 evidence cap's reason (§5.1) covers steps that have the tools it
    pushes toward.** *Design, not built:* `_evidence_bounds` applies the cap
    whatever tools the step is given.
@@ -183,7 +187,7 @@ earlier file with a usable index or a row (rule 2), and asks as that statement s
 | After a fix: "No evidence sent yet: name the output of the post-fix checks", "ask for the re-check (LISTED FILES)" (`treatment_instructions`) | evidence, `<fix_verification>` | Holds by `LISTED FILES` |
 | The raw lines: `<search_map>` "FIRST", then the raw lines "only when the search_map can't answer" (`evidence_grounding_block`); "If you need specific patterns" (`_specific_patterns`) | evidence, inside an item | With `search_file` holds: the model searches the file. Without it holds by `LISTED FILES`: the reply says the file is here and asks for the lines |
 | `UNSEEN TEXT` and `LISTED FILES` (`unseen_text_rule`) | evidence | Holds (rule 3) |
-| "User implies new data … ask for the file" (`INVESTIGATION_BASE`); "they submitted no data showing it this turn" (`_CHAT_DATA_BLOCK`) | this turn's files | Holds for a file shown, or counted as this turn's. **Fails** for one that is neither (rule 2) |
+| "User implies new data … ask for the file, unless they say it printed the same (LISTED FILES)" (`INVESTIGATION_BASE`); "they submitted no data showing it this turn" (`_CHAT_DATA_BLOCK`) | this turn's files; the exception reads evidence | The exception holds by `LISTED FILES`. The rest holds for a file shown, or counted as this turn's. **Fails** for one that is neither (rule 2) |
 | "do not repeat the request", "repeat the ruled-out step" (`INVESTIGATION_BASE`); "Asking again for something the user has already declined" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "Do NOT repeat a previous approach without new input" (`treatment_instructions`); "If they ask again after you have answered" (`_EXCLUSION_GROUNDS_BLOCK`) | conversation | **Fails after a cut,** unless a standing fact still shown records it, or `<user_changes>` still shows it as an action the user reported carrying out |
 | Ask once: "at most once in total per outside operator", "ask once what access they have" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "ask once how it was issued or set" (`_ROOT_CAUSE_TEST_BLOCK`); "Ask once what drives that mechanism" (`HOLD_ASK_ONCE_EXIT`, in the graph's notes) | conversation | **Fails after a cut,** unless a need or a standing fact still shown records it |
 | "for an offer awaiting an answer read the conversation, `<standing_facts>`, the journal and the milestones" (`_URGENCY_RECOGNITION_BLOCK`) | conversation, journal | **Fails after a cut,** when `<pending_action>` shows another action and no standing fact still shown records the offer |

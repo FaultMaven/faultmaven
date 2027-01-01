@@ -528,7 +528,10 @@ def test_the_instructions_ask_for_data_as_the_list_says(stage, mode, tools):
     prompt = " ".join(cases.fixed_prompt(stage, mode, tools).split())
     assert [words for words in _BEFORE if words in prompt] == []
     assert prompt.count("LISTED FILES: <evidence_collected> lists every file") == 1
-    assert "never ask for the same output again" in prompt
+    assert (
+        "never ask for the same output again, nor for a new run the user says"
+        " printed the same." in prompt
+    )
     searches = "search_file" in cases.TOOL_SETS[tools]
     assert ("read it with search_file by its file_id" in prompt) is searches
     assert ("say you have the file from turn N" in prompt) is not searches
@@ -538,7 +541,13 @@ def test_the_instructions_ask_for_data_as_the_list_says(stage, mode, tools):
     for then in ("you have the file from turn N", "which part you could not see"):
         assert (look + then in prompt) is (tools == "carried")
     assert prompt.count("look in <tool_results>") == 2 * (tools == "carried")
-    assert "some may share one line that gives their turns and count" in prompt
+    assert "some share one line, with their turns and count" in prompt
+    if stage != "inquiry":
+        assert (
+            "ask for the file, unless they say it printed the same (LISTED FILES)."
+            in prompt
+        )
+    assert "Acknowledge the gap" not in prompt
 
 
 @pytest.mark.parametrize("tools", cases.TOOL_SETS)

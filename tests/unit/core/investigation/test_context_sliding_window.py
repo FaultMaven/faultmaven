@@ -2178,8 +2178,8 @@ class TestRule5NewDataClaimedButNotAttached:
         # WORK WITH WHAT YOU GET block. We assert both halves so a future
         # well-meaning rewrite of one without the other gets caught.
         assert 'fresh_this_turn="true"' in INVESTIGATION_BASE
-        assert "create new evidence_to_add rows from prior-turn files" in (
-            INVESTIGATION_BASE
+        assert "Do NOT create evidence_to_add rows from prior-turn files" in " ".join(
+            INVESTIGATION_BASE.split()
         )
 
 
