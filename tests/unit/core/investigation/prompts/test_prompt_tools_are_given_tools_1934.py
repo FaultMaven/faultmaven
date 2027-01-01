@@ -1042,23 +1042,25 @@ def test_the_terminal_da_message_column_is_not_vacuous() -> None:
 #: else in seven rows (``none`` renders no search_file text); recaptured for
 #: #3596, which added the ``file_id`` to that same paragraph, in the same seven
 #: rows; recaptured for #3650, which took "and cite the source" out of the
-#: ``kb_qa`` route, in the rows that have it. A change that edits this text on purpose recaptures these (the failure
-#: prints the digest).
+#: ``kb_qa`` route, in the rows that have it; recaptured in the same rows when
+#: the knowledge-base line under "Tool priority" came to say when to search. A
+#: change that edits this text on purpose recaptures these (the failure prints
+#: the digest).
 _MAIN_DA_INSTRUCTION_SHA256 = {
-    "entity": "8ed95b19e1968b2b56373406948838ec9f45aadb52c8d9cc4a94ae32cba12f9d",
+    "entity": "716853d309ba86781ae659c0ae9d7ec8cabdaa8dbe60e097741e3e43b1bf88e6",
     "no_deep_analysis": (
-        "851c3ca31c696ede137ff6624df146d4b0ee54b14fbae95a9d286902dfacd89b"
+        "a49a176f800ee5306992c833b7d29f7f1527355a1b24029ac095e3ec35471349"
     ),
     "no_kb": "f823551a923e1b22af1be811fb438550311ca71b4ad7149912845892fa00f7a9",
     "no_vector_stores": (
         "cc33e4d0b5a2e49de2617c15e29e239607c86b997eea8cd1cccbb48edc70820a"
     ),
     "no_web_search": (
-        "f46b3b76ca0fe58d7cf5aa8732f6f56e9806a422d044195ac57806fb09548078"
+        "e1b20df744391c839a24d0e5ce060debe9f4632fbd003811f11bd9d6516771d6"
     ),
     "none": "d936321c73db0ef7610e8e6d7f4709540d1dcace70f7f0f60e4a2d268386ed5d",
-    "reclassify": "0df70a8d19080a614b341a614867424dc37ebeffb22c758093b083adbe4f378e",
-    "six": "7653a10ff76d2a4a9736bb7296df0d329c7f98a8ee545de35836134a905d7b3e",
+    "reclassify": "7df11d1a71cac471fb81925c4eef271b54e8ec2714b21fefd319a5d899af442d",
+    "six": "8a24c50f9891fea86a67a197fd48485ed8df9651a0950beef05589f21e7596bf",
 }
 
 

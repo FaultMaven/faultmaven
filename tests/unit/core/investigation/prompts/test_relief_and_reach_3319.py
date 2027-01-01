@@ -661,16 +661,18 @@ def test_each_blocker_kind_reopens_by_its_own_rule():
 
 #: sha256 of each stage's instructions with the shared evidence-needs block
 #: masked, as rendered on main at 512537e1e: the stage-specific MITIGATION and
-#: TREATMENT text this change leaves byte for byte as it was.
+#: TREATMENT text this change leaves byte for byte as it was. The two
+#: with-tools rows were recaptured when the runbook search became the model's
+#: choice; the toolless rows did not move.
 _STAGE_DIGESTS_ON_MAIN = {
     ("mitigation", "tools"): (
-        "68e75ad5750a6337be1835c18ffdbdb3306d486636a75c71ae70c54336bb6c97"
+        "7b05c98787f30bbe0521bc21deb702e2c0fde0a27424ad10bf3215dc0d9d2ae8"
     ),
     ("mitigation", "toolless"): (
         "7ee98c9c8c7849d65fa99acc01439e6dd569ef649381622336768a68e2c45567"
     ),
     ("treatment", "tools"): (
-        "75677c6de16d6a279e3caf3b49c99e9bd568aaa510476046049af2adfd075da1"
+        "873ed60aa6f31e91319844fa2c8974f5db14c13efe8207b67ce5502494e994a0"
     ),
     ("treatment", "toolless"): (
         "088b04de19cb7be3ec02e0c698dc3ef2bef490989d851fcd68ed3a85f86dfca2"
