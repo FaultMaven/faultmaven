@@ -185,6 +185,11 @@ _TABLE: List[Tuple[str, Callable[[Any], Any], StoreCall]] = [
         ),
     ),
     (
+        "kb.holds_any",
+        KnowledgeVectorStore,
+        lambda s: s.holds_any(_KB_WHERE),
+    ),
+    (
         "kb.add_documents",
         KnowledgeVectorStore,
         lambda s: s.add_documents(
@@ -263,6 +268,7 @@ _PUBLIC_METHODS = {
         "search",
         "hybrid_search",
         "read_documents",
+        "holds_any",
         "add_documents",
         "get_document_count",
         "delete_documents_by_parent_id",
