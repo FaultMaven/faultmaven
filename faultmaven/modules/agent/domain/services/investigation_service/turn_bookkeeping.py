@@ -7,7 +7,8 @@ and the ``UploadedFile.data_type`` <-> ``EvidenceSourceType`` fold shared by
 the published attachment result and the reclassification metric's label.
 """
 
-from typing import Any
+from datetime import datetime
+from typing import Any, Optional
 
 from faultmaven.core.investigation.kb_prompt import TURN_METADATA_KB_PROMPTED
 from faultmaven.core.investigation.milestone_engine.progress import (
@@ -146,6 +147,15 @@ _DATA_TYPE_TO_SOURCE_TYPE: dict[DataType, EvidenceSourceType] = {
 }
 
 
+def _date_in(raw: Any) -> Optional[str]:
+    """The date ``raw`` gives, as YYYY-MM-DD, or ``None``. It is what an author
+    typed in a runbook's frontmatter, so anything else stays out of the row."""
+    try:
+        return datetime.fromisoformat(str(raw).strip()).date().isoformat()
+    except ValueError:
+        return None
+
+
 def _kb_sources(entries: list[dict]) -> list[Source]:
     """Render the turn's runbook entries as citable ``Source`` entries.
 
@@ -179,10 +189,10 @@ def _kb_sources(entries: list[dict]) -> list[Source]:
             # problem statement, on a turn whose model could not search
             # (KB_STATEMENT_TRIGGER). Rows stored before also hold "root_cause".
             "trigger": entry.get("trigger"),
-            # The runbook's own, as they were on this turn. ``None`` for a status
-            # outside the vocabulary: that is free text from an upload.
+            # The runbook's own, as they were on this turn. An upload can name
+            # any text for either: only a known state and a date are kept.
             "status": status.value if status else None,
-            "last_updated": entry.get("last_updated"),
+            "last_updated": _date_in(entry.get("last_updated")),
         }
         score = entry.get("score")
         sources.append(

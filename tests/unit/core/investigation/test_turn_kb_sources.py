@@ -115,6 +115,19 @@ class TestTheTurnRecordsWhatItsReplyCites:
         assert source["metadata"]["status"] == published
         assert source["metadata"]["last_updated"] == "2026-06-24"
 
+    @pytest.mark.parametrize(
+        "written, published",
+        [
+            ("2026-06-24T10:00:00Z", "2026-06-24"),
+            ("by Jane Doe, 5 Elm Street", None),
+            ("", None),
+            (None, None),
+        ],
+    )
+    def test_only_a_date_is_kept_as_the_date(self, written, published):
+        (source,) = _published({**_entry("rb_a"), "last_updated": written})
+        assert source["metadata"]["last_updated"] == published
+
     def test_nothing_cited_records_nothing(self):
         for turn_meta in ({}, {TURN_METADATA_KB_PROMPTED: []}):
             _record_turn_kb_sources(turn_meta)
