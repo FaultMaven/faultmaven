@@ -32,8 +32,8 @@ in its place. Under each reply are the runbooks it used, and those found for a q
 you asked about the knowledge base.
 
 Two switches decide what a case's investigation may search. **Unless you change them, it
-searches your own and your teams' runbooks, and leaves out the built-in ones:** most of
-those have not been reviewed yet. With no runbooks of your own, an investigation then uses
+searches your own and your teams' runbooks, and leaves out the built-in ones:** not all
+of those have been reviewed yet. With no runbooks of your own, an investigation then uses
 none until you turn the built-in ones on.
 
 | Switch | On | Off |

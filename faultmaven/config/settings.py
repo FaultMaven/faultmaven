@@ -2408,7 +2408,7 @@ class KnowledgeSettings(BaseSettings):
         validation_alias="INVESTIGATION_RUNBOOKS_DEFAULT",
         description="Whether a new case's investigation may search runbooks.",
     )
-    # Off while most built-in runbooks are drafts nobody has reviewed.
+    # Off until every built-in runbook has been reviewed.
     investigation_builtin_runbooks_default: bool = Field(
         default=False,
         validation_alias="INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT",

@@ -158,7 +158,7 @@ CONTRACT_CHANGES: tuple[ContractChange, ...] = (
             "the deployment or its creator chose otherwise."
         ),
         body=r"""`use_builtin_runbooks` is now false on a new case, and under `defaults` of
-`GET /auth/me/preferences`, where nothing set it: most of the built-in runbooks have not
+`GET /auth/me/preferences`, where nothing set it: not all of the built-in runbooks have
 been reviewed yet. `use_runbooks` stays true. An existing case keeps its value, and so
 does a preference a user saved. A user who saved none follows the deployment, so their
 new cases change. `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT=true` restores the earlier

@@ -2,7 +2,7 @@
   "contractVersion": "19.15.1",
   "entries": [
     {
-      "body": "`use_builtin_runbooks` is now false on a new case, and under `defaults` of\n`GET /auth/me/preferences`, where nothing set it: most of the built-in runbooks have not\nbeen reviewed yet. `use_runbooks` stays true. An existing case keeps its value, and so\ndoes a preference a user saved. A user who saved none follows the deployment, so their\nnew cases change. `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT=true` restores the earlier\ndefault for a deployment.\n\nA question about the knowledge base itself still finds the built-in runbooks.\n\nPATCH: no field, type or status changes.",
+      "body": "`use_builtin_runbooks` is now false on a new case, and under `defaults` of\n`GET /auth/me/preferences`, where nothing set it: not all of the built-in runbooks have\nbeen reviewed yet. `use_runbooks` stays true. An existing case keeps its value, and so\ndoes a preference a user saved. A user who saved none follows the deployment, so their\nnew cases change. `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT=true` restores the earlier\ndefault for a deployment.\n\nA question about the knowledge base itself still finds the built-in runbooks.\n\nPATCH: no field, type or status changes.",
       "level": "PATCH",
       "title": "A new case leaves the built-in runbooks out of its investigation, unless the deployment or its creator chose otherwise.",
       "version": "19.15.1"
