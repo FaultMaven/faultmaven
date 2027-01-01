@@ -10,6 +10,7 @@ archive that was just read in full.
 """
 
 import logging
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, List, Optional, Tuple
@@ -37,6 +38,7 @@ from faultmaven.modules.case.infrastructure.archiving.archive import (
     Archive,
     ArchiveReadError,
     ArchiveStorage,
+    UploadsAlteredError,
     UploadsMissingError,
     archive_that_counts,
     own_damage,
@@ -229,9 +231,12 @@ class CaseArchiver:
                     logger.error("Could not clear %s for %s: %s", name, case_id, why)
                     try:  # of a case that is none: does the store answer?
                         await eraser.erase_case(f"probe_{uuid4().hex}", enterprise_id)
-                    except Exception as down:
-                        raise ArchivingStopped(name) from down
-                    return ArchivingEnd("failed", f"{name} was not cleared")
+                        down = ""
+                    except Exception:
+                        await self._ask_the_stores(True)
+                        await gate.held()  # raises when Redis does not answer
+                        down = name
+                    return ArchivingEnd("failed", f"{name} was not cleared", down)
             async with get_db_session() as session:
                 await marking.record_clearing(session, case_id, self.clock())
             return ArchivingEnd("cleared")
@@ -361,13 +366,16 @@ class CaseArchiver:
         archive's row and what belongs to it. When this raises, no row names the
         archive. What was written of it is removed, or the log says that it may be
         left. A cancel leaves all of that open, and so does ``_OutcomeUnknown``,
-        which removes nothing.
+        which removes nothing. Refused while an upload differs from the archive that
+        counts: the case would be trimmed by the altered file.
         """
         (enterprise_id, case_id), archive_id = case, str(uuid4())
-        committing = False
+        committing, counts = False, None
         try:
             async with get_db_session() as session:
                 before = await look(session)
+                with suppress(ArchiveReadError):  # then nothing of it can be used
+                    counts = await archive_that_counts(session, enterprise_id, case_id)
             archive = await write_archive(
                 get_engine(),
                 self.storage,
@@ -375,6 +383,7 @@ class CaseArchiver:
                 enterprise_id,
                 archive_id=archive_id,
                 accept_missing=accept_missing,
+                replaces=counts,
             )
             async with get_db_session() as session:
                 # In this order: whoever takes the gate after it was asked for cannot
@@ -415,7 +424,7 @@ class CaseArchiver:
             raise _OutcomeUnknown("the database") from error
 
     async def _ask_the_stores(self, storage_too: bool) -> None:
-        """``ArchivingStopped`` unless the database answers and, after a storage error,
+        """``ArchivingStopped`` unless the database answers and, if ``storage_too``,
         storage does. Neither is asked about a case, so a store that answers is taken
         not to have failed, also storage that is full: the error was that case's."""
         store = "the database"
@@ -439,6 +448,8 @@ def _end_of(error: Exception) -> ArchivingEnd:
     if isinstance(error, UploadsMissingError):
         lost = f"uploads that are not in storage: {' '.join(error.file_ids)}"
         return ArchivingEnd("refused", lost)
+    if isinstance(error, UploadsAlteredError):
+        return ArchivingEnd("refused", str(error))
     if isinstance(error, ArchiveContentError):
         return ArchivingEnd("refused", "its content cannot be archived")
     if isinstance(error, CaseStorageError):

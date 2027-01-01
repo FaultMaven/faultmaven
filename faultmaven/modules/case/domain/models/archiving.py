@@ -11,7 +11,7 @@ from faultmaven.utils.datetime import parse_utc_timestamp
 ARCHIVE_AFTER = timedelta(days=90)
 NOTICE_BEFORE = timedelta(days=14)
 #: How long the live data stays after the archive that counts was written, and for
-#: how long after the trim the other stores are cleared again at every run.
+#: how long after the trim the other stores are cleared again.
 TRIM_AFTER = timedelta(days=60)
 CLEARED_FOR = timedelta(days=60)
 
@@ -25,13 +25,15 @@ _OfATrim = Literal["trimmed", "trimmable", "cleared"]
 
 
 class ArchivingEnd(NamedTuple):
-    """What became of a due case, or of the check or trim of a marked one. ``left``: a limit
-    of the run left it. ``later``: something else came first. ``refused``: it cannot
-    be archived as it is. ``failed``: an error at this case. ``reason`` says what is
-    wrong, with ids alone."""
+    """What became of a due case, or of the work on a marked one. ``left``: a limit of
+    the run left it. ``later``: something else came first. ``refused``: it cannot be
+    archived or trimmed as it is. ``failed``: an error at this case. ``reason`` says
+    what is wrong, with ids alone. ``down``: a store that only the clearing needs,
+    and that does not answer."""
 
     kind: Literal["archived", "left", "later", "refused", "failed", _OfACheck, _OfATrim]
     reason: str = ""
+    down: str = ""
 
 
 class MarkedCase(NamedTuple):

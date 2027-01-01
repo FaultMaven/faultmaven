@@ -1,7 +1,8 @@
 """One run of the archiving of finished cases (#3576), for ``fm-archive-cases``, as
-the application's role: clear the stores of the trimmed cases, archive the cases that
-are due, trim those archived long enough ago, then check the archives.
-``ICaseArchiver`` does each for one case."""
+the application's role: clear the other stores of the trimmed cases that were never
+cleared, archive the cases that are due, trim those archived long enough ago, check
+the archives, then clear the trimmed cases again. ``ICaseArchiver`` does each for one
+case."""
 
 import logging
 import time
@@ -35,6 +36,9 @@ LATE_AFTER = timedelta(days=14)
 #: An archive that was not checked for longer than this fails the run.
 UNCHECKED_AFTER = timedelta(days=7)
 
+#: So does a trimmed case that was to be cleared, and was not for longer than this.
+UNCLEARED_AFTER = timedelta(days=7)
+
 #: What the report says of a check that ended so, before its reason.
 _SAID = {
     "bad": "its archive is not good",
@@ -59,13 +63,18 @@ class ArchivingRun:
     clears: "Counter[str]" = field(default_factory=Counter)  # by ArchivingEnd.kind
     checks: "Counter[str]" = field(default_factory=Counter)  # by ArchivingEnd.kind
     oldest_unchecked: Optional[datetime] = None  # since when; of those not found good
+    oldest_uncleared: Optional[datetime] = None  # since when; of those to be cleared
     stopped: str = ""  # the store whose failure ended the run
+    down: str = ""  # the store whose failure ended the clearing alone
 
     @property
     def failed(self) -> bool:
-        late = self.oldest_due and self.now - self.oldest_due > LATE_AFTER
-        unchecked = self.oldest_unchecked
-        late = late or unchecked and self.now - unchecked > UNCHECKED_AFTER
+        limits = (
+            (self.oldest_due, LATE_AFTER),
+            (self.oldest_unchecked, UNCHECKED_AFTER),
+            (self.oldest_uncleared, UNCLEARED_AFTER),
+        )
+        late = any(since and self.now - since > after for since, after in limits)
         unseen = not (self.enterprises or self.counting)
         return bool(self.stopped or self.wrong or late or unseen)
 
@@ -73,7 +82,7 @@ class ArchivingRun:
         self, ends: "Counter[str]", case_id: str, work: Awaitable[ArchivingEnd]
     ) -> ArchivingEnd:
         """Do the work on the case, and count and report how it ended. What was said
-        of its archive at the first look stays, unless this writes a new one."""
+        of the case before stays, unless this writes a new archive."""
         before = f"{self.wrong[case_id]}; " if case_id in self.wrong else ""
         try:
             end = await work
@@ -81,10 +90,9 @@ class ArchivingRun:
             self.wrong[case_id] = f"{before}the run ended at this case"
             raise
         ends[end.kind] += 1
-        if end.kind in _SAID and end.reason:
-            self.wrong[case_id] = f"{_SAID[end.kind]}, {end.reason}"
-        elif end.reason:
-            self.wrong[case_id] = f"{before}{end.kind}, {end.reason}"
+        said = f"{_SAID.get(end.kind, end.kind)}, {end.reason}"
+        if end.reason and said not in before:
+            self.wrong[case_id] = said if end.kind == "renewed" else before + said
         return end
 
 
@@ -102,12 +110,14 @@ async def archive_cases(
 ) -> ArchivingRun:
     """Archive the cases that are due, compare those archived 60 days ago with their
     archives, then check the archives of the marked ones. ``trim``: remove the live
-    data of those that are equal, and first clear the stores of the trimmed ones.
-    Archive, trim and clear ``max_cases`` each at most. Begin none after
-    ``max_seconds``. The rest are counted. ``only``: the case of that id alone.
+    data of those that are equal. Clear the other stores of the trimmed ones, first
+    those never cleared, and at the very end the others again. Archive, trim and clear
+    for the first time ``max_cases`` each at most. Begin none after ``max_seconds``.
+    The rest are counted. ``only``: the case of that id alone.
 
     Without a ``start``, or before that day, it archives and trims no case: it counts
-    those whose 90 days have passed. A store found not to answer ends the run."""
+    those whose 90 days have passed. A store found not to answer ends the run, or
+    only the clearing where nothing else needs it."""
     now = clock()
     run = ArchivingRun(now, counting=start is None or now.date() < start)
     ends_at = timer() + max_seconds
@@ -115,6 +125,9 @@ async def archive_cases(
 
     def may_begin(done: int) -> bool:
         return done < max_cases and timer() < ends_at
+
+    def may_clear(done: int = 0) -> bool:
+        return trim and may_begin(done)
 
     async def marked_cases() -> List[MarkedCase]:
         marked: List[MarkedCase] = []
@@ -126,8 +139,10 @@ async def archive_cases(
 
     try:
         enterprises = await _open_enterprises(now.date())
-        if trim:
-            await _clear(archiver, run, await marked_cases(), may_begin)
+        trimmed = [case for case in await marked_cases() if case.trimmed_at]
+        never = [case for case in trimmed if not case.cleared_at]
+        never.sort(key=lambda case: case.trimmed_at)
+        await _clear(archiver, run, never, lambda: may_clear(run.clears["cleared"]))
         for enterprise_id in enterprises:
             # Every transaction from here on reads this enterprise's rows alone.
             set_current_enterprise_id(enterprise_id)
@@ -157,6 +172,10 @@ async def archive_cases(
             how = {"remove": trim, "accept_missing": accept_missing}
             await _trim(archiver, run, marked, may_begin, **how)
         await _check(archiver, run, marked, accept_missing, lambda: may_begin(0))
+        cleared = [c for c in marked if c.cleared_at and c.cleared_at < now]
+        again = [c for c in cleared if now - c.trimmed_at <= CLEARED_FOR]
+        again.sort(key=lambda case: case.cleared_at)
+        await _clear(archiver, run, again, may_clear)
     except ArchivingStopped as error:
         run.stopped = error.store
         logger.error("The archiving run ended early", exc_info=error)
@@ -171,22 +190,23 @@ async def archive_cases(
 async def _clear(
     archiver: ICaseArchiver,
     run: ArchivingRun,
-    marked: List[MarkedCase],
-    may_begin: Callable[[int], bool],
+    cases: List[MarkedCase],
+    may_begin: Callable[[], bool],
 ) -> None:
-    """Clear the other stores of the trimmed cases: those never cleared first, then
-    those trimmed in the last 60 days, the one cleared longest ago in front."""
-    oldest = run.now - CLEARED_FOR
-    trimmed = [c for c in marked if c.trimmed_at]
-    due = [c for c in trimmed if not c.cleared_at or c.trimmed_at >= oldest]
-    due.sort(key=lambda c: (bool(c.cleared_at), c.cleared_at or c.trimmed_at))
-    for case in due:
-        if may_begin(run.clears["cleared"]):
+    """Clear the other stores of these trimmed cases, in this order. Once a store that
+    nothing else needs is down, this run clears no case any more."""
+    for case in cases:
+        end = ArchivingEnd("left")
+        if may_begin() and not run.down:
             set_current_enterprise_id(case.enterprise_id)
             work = archiver.clear(case.case_id, case.enterprise_id)
-            await run.end_of(run.clears, case.case_id, work)
+            end = await run.end_of(run.clears, case.case_id, work)
+            run.down = end.down
         else:
             run.clears["left"] += 1
+        if end.kind != "cleared":
+            since = case.cleared_at or case.trimmed_at or run.now
+            run.oldest_uncleared = min(run.oldest_uncleared or since, since)
 
 
 async def _trim(
@@ -213,7 +233,7 @@ async def _trim(
         if end.kind == "trimmable":
             run.trimmable.append(id)
         elif end.kind == "trimmed":
-            await run.end_of(run.clears, id, archiver.clear(*it))
+            await _clear(archiver, run, [case], lambda: True)
         elif end.kind == "bad":
             how = {"accept_missing": accept_missing, "wrong": end.reason}
             await run.end_of(run.checks, id, archiver.check(*it, renew=True, **how))

@@ -79,6 +79,10 @@ class UploadsMissingError(ArchiveContentError):
         super().__init__(f"not in storage: {', '.join(file_ids)}")
 
 
+class UploadsAlteredError(ArchiveContentError):
+    """Uploads differ from those of the archive to be replaced. It says which."""
+
+
 class ArchiveStorage(Protocol):
     """What this module needs of storage: ``FileStorageService`` has it. An
     object that is not there is None; every failure is raised."""
@@ -151,6 +155,7 @@ async def write_archive(
     *,
     archive_id: str | None = None,
     accept_missing: bool = False,
+    replaces: Archive | None = None,
 ) -> Archive:
     """Write a new archive of the case, its manifest last.
 
@@ -161,7 +166,8 @@ async def write_archive(
     Raises:
         ArchiveContentError: the case as it is cannot be archived. It is an
             ``UploadsMissingError`` for uploads that are not in storage, unless the
-            caller does ``accept_missing`` ones. Nothing was written.
+            caller does ``accept_missing`` ones, and an ``UploadsAlteredError`` for
+            those that differ in the archive it ``replaces``. Nothing was written.
     """
     case, archive_id = (enterprise_id, case_id), archive_id or str(uuid4())
     # Before the snapshot: it holds all that was committed until then.
@@ -175,6 +181,8 @@ async def write_archive(
         )
     rows = _parse(content.data)["tables"]["uploaded_files"]
     uploads = [await _upload(storage, case, row) for row in rows]
+    if replaces and (altered := await _altered(storage, replaces, uploads)):
+        raise UploadsAlteredError(f"uploads that differ: {altered}")
     missing = [entry["file_id"] for entry in uploads if entry["status"] == "missing"]
     if missing and not accept_missing:
         raise UploadsMissingError(missing)
@@ -433,6 +441,19 @@ async def _upload(
     if data is None:
         return entry | {"status": "missing"}
     return entry | {"status": "stored", **_measured(data)}
+
+
+async def _altered(storage: ArchiveStorage, old: Archive, uploads: list[dict]) -> str:
+    """The file ids of those that were in storage for the old archive and are now,
+    with other bytes. None when its manifest cannot be used."""
+    try:
+        manifest, _ = await _manifest(storage, old)
+    except ArchiveReadError:
+        return ""
+    of_old = manifest.get("uploads", [])
+    were = {e["file_id"]: e["sha256"] for e in of_old if e["status"] == "stored"}
+    now = [(e["file_id"], e["sha256"]) for e in uploads if e["status"] == "stored"]
+    return " ".join(id for id, sha256 in now if were.get(id, sha256) != sha256)
 
 
 def _measured(data: bytes) -> dict[str, Any]:

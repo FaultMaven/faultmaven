@@ -114,7 +114,8 @@ How a case ends:
 | failed | An error at this case, also a statement that the database refused for it | goes on, exit 1 |
 | failed, a storage error | Storage failed at an object of it, and still answers | goes on, exit 1 |
 
-Redis, a database or a file storage that is found not to answer ends the run at once with exit 1.
+Redis, a database or a file storage that is found not to answer ends the run at once with exit 1. A
+store that only the clearing after a trim needs does not (*The trim*, step 3).
 After an error at a case, except a storage error beside damage (*The check of the archives*), the
 job asks the database something that needs no case's row. After a storage error it then asks storage
 for an object that was never written, under a key that is no case's. A store that answers is taken
@@ -126,18 +127,18 @@ is named with "the run ended at this case". An operator can archive a case whose
 its id (`--case`, `--accept-missing-uploads`); its archive names the upload as missing.
 
 A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case
-that was not archived does not count towards the 300. The trim and the clearing of the stores have a
-limit of 300 each of their own. Nothing bounds the time of one case but the
-limits of its statements and of its calls to storage and to Redis. One of those to Redis is made
-while the case's row is locked.
+that was not archived does not count towards the 300. The trim has a limit of 300 of its own, and so
+has the clearing of the stores of cases that were never cleared. Nothing bounds the time of one case
+but the limits of its statements and of its calls to storage and to Redis. One of those to Redis is
+made while the case's row is locked.
 
 It reports by counts and ids alone: enterprises, cases due, how they ended, those a limit left, by
 id each case that needs someone, and how long ago the oldest that waits was due. It also exits 1
 when a finished case has no end time, when it saw no enterprise, and when a case that waits was due
 more than 14 days ago. Before the start date, or without one, it archives no case, and takes the
 gate of none that is due. It says how many cases are past their 90 days. Of the reasons above, only a
-store that failed and a case without an end time then make it exit 1. The check below runs all the
-same, for the cases that are marked.
+store that failed and a case without an end time then make it exit 1. The check and the clearing
+below run all the same, for the cases that are marked and trimmed.
 
 ### The check of the archives
 
@@ -163,6 +164,12 @@ newest counts, and the 60 days start again. An upload that is not in storage is 
 that is due, and `--case` with `--accept-missing-uploads` accepts it here too. The new archives are
 written after every other case was looked at, because each reads all uploads of its case again, and
 one that is refused is tried again at every run.
+
+No new archive is written while an upload differs from the one archived, with
+`--accept-missing-uploads` too. It would take the altered file, and the case would be trimmed by it
+60 days later. The case is refused and named, with the uploads that differ, at every run that looks at
+it, until each is put back from a backup. What was archived is known by the manifest of the archive
+that counts. Without one that can be used, the new archive takes the uploads as they are.
 
 A storage error says nothing about an object. Where another object of the archive is not good, the
 one that could not be read is named beside it as not read, and storage is not asked whether it
@@ -332,8 +339,9 @@ backup can be restored. Then `fm-archive-cases` compares the case with that arch
 `--trim` does it remove anything. Without it, it goes to the end of the comparison, rolls back and
 names the cases that would be trimmed. Before the start date, or without one, it does neither.
 
-A run goes in this order: it clears the stores of the cases already trimmed (with `--trim`), archives
-the cases that are due, trims, and checks the archives. Of one case, under its gate:
+A run with `--trim` goes in this order. It clears the stores of the trimmed cases that were never
+cleared, archives the cases that are due, trims, and checks the archives. Last, in the time that is
+left, it clears again the stores of the cases cleared before. Of one case, under its gate:
 
 1. **Check.** Every object the manifest names must be there and match its hash, uploads included.
    Nothing is removed otherwise.
@@ -343,10 +351,11 @@ the cases that are due, trims, and checks the archives. Of one case, under its g
    | An object the archive itself wrote is missing or differs | it writes a new archive |
    | An upload that the manifest names as missing is in storage: storage that was not there when the archive was written looks the same | it writes a new archive |
    | An upload that the manifest names as missing still is | it goes on |
-   | Any other upload is missing or differs | it reports the case as refused, at every run |
+   | Any other upload is missing or differs | it reports the case as refused, at every run that looks at it |
 
-   An upload lost since the archive was written is put back from a backup, or the operator undoes the
-   archiving, and the next archive names it as missing.
+   An upload lost or altered since the archive was written is put back from a backup, or the operator
+   undoes the archiving, and the next archive names a lost one as missing. Until then no run writes a
+   new archive of a case with an altered one, also when the archive is damaged (*A new archive*).
 2. **One transaction,** at `READ COMMITTED` and without a savepoint.
    1. It locks the case's row `FOR UPDATE`, asks whether it still holds the gate, and locks every
       other row of the case, in each table after the ones that its rows name. A new row needs a lock
@@ -368,8 +377,17 @@ the cases that are due, trims, and checks the archives. Of one case, under its g
    traces, session pointers, vectors, redaction placeholders and stored answers. Two are left out by
    name: the uploads, whose eraser would take the archive too, and the runbook drafts. Then it writes
    `cleared_at`. Where a store fails, that time stays as it was. Every run with `--trim` begins with
-   the cases that were never cleared, and then clears again those trimmed in the last 60 days, the
-   one cleared longest ago first. That repairs a run that stopped here.
+   the cases that were never cleared, which repairs a run that stopped here. It ends with clearing
+   again those trimmed in the last 60 days, the one cleared longest ago first, for as long as it has
+   time.
+
+   A store that fails at a case is then asked for a case that is none. If that fails too, the store is
+   down. If Redis, the database or the file storage does not answer either, the run ends, as
+   everywhere. Otherwise only the clearing ends: the run names the store, clears no case any more,
+   archives, trims and checks as ever, and exits 1.
+
+   A case that waits for its clearing is counted, and the run says how long ago the one that waits
+   longest was cleared, or else trimmed. After more than 7 days the run exits 1, without `--trim` too.
 
 **If the content differs,** the transaction changes nothing. The job writes a new archive from the
 live case, as the check of the archives does, and the 60 days start again. The run names the case

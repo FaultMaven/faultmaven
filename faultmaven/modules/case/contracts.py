@@ -937,7 +937,8 @@ class ICaseArchiver(Protocol):
     ) -> ArchivingEnd:
         """Look at the archive that counts of a marked case. With ``renew``, write a
         new one if it needs one: ``accept_missing`` is then as for ``archive``.
-        ``wrong``: what ``trim`` found, and then it is not looked at again."""
+        ``wrong``: what ``trim`` found, and then it is not looked at again. Refused
+        while an upload differs from the one archived."""
         ...
 
     async def trim(
@@ -950,7 +951,7 @@ class ICaseArchiver(Protocol):
 
     async def clear(self, case_id: str, enterprise_id: str) -> ArchivingEnd:
         """Clear the other stores of a trimmed case, except its uploads, its archive
-        and the runbook drafts."""
+        and the runbook drafts. One that is down is in ``down`` of the end."""
         ...
 
 

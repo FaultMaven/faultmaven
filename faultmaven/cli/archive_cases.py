@@ -3,7 +3,10 @@ the archives in the time that is left.
 
 A case whose archive was written 60 days ago is compared with it, in between. With
 ``--trim`` its live data is then removed, so that the archive is the only copy, and
-the other stores are cleared of it. Without, the run says which it would trim.
+the other stores are cleared of it. Without, the run says which it would trim. A
+run with ``--trim`` begins with the trimmed cases that were never cleared, and ends
+with clearing the others again, for 60 days. A store that is down and that only the
+clearing needs ends the clearing, not the run.
 
 For the hosted service (``DEPLOYMENT_MODE=cloud``), with the API's settings and its
 database role: one run of ``faultmaven/infrastructure/tasks/archive_cases.py``.
@@ -18,12 +21,14 @@ archived, or trimmed whole.
 Exit codes
 ----------
 | 0 | the run ended; cases in use, or left by a limit, wait for the next one |
-| 1 | refused (nothing done); ended early by a store's failure or SIGTERM; a case
+| 1 | refused (nothing done); ended early by a store's failure or SIGTERM, or its
+      clearing by the failure of a store that only that needs; a case
       failed or was refused, as when an upload is not in storage; a finished case has
       no end time; an archive was not good, also when a new one was written, or was
-      not checked for 7 days; a case was not trimmed, or a store not cleared of it;
-      and, unless it only counts, no enterprise was seen, or a case was left more
-      than 14 days after it was due |
+      not checked for 7 days; an upload differs from the one archived; a store was
+      not cleared of a trimmed case, or the case, which was to be cleared, was not for
+      7 days; and, unless it only counts, no enterprise was seen, or a case was left
+      more than 14 days after it was due |
 | 2 | argparse usage error |
 """
 
@@ -102,11 +107,11 @@ async def archive_cases(args: argparse.Namespace) -> int:
     return 1 if run.failed else 0
 
 
-def _said(ends: Any, kinds: str, limit: str) -> str:
+def _said(ends: Any, kinds: str, left: str = "Left by a limit") -> str:
     """How many cases ended in each of these ways."""
     names = {"bad": "Not good", "renewed": "New", "trimmable": "Would be trimmed"}
     counts = [f"{names.get(k, k.capitalize())}: {ends[k]}" for k in kinds.split()]
-    return "  ".join([*counts, f"Left by {limit}: {ends['left']}"])
+    return "  ".join([*counts, f"{left}: {ends['left']}"])
 
 
 def _print(run: Any, start: Any, named: Optional[str]) -> None:
@@ -116,29 +121,34 @@ def _print(run: Any, start: Any, named: Optional[str]) -> None:
         print(f"Nothing is archived: {when}.")
         print(f"Enterprises: {run.enterprises}  Due today by the 90 days: {run.due}")
     else:
-        kinds = _said(run.ends, "archived later refused failed", "a limit")
+        kinds = _said(run.ends, "archived later refused failed")
         print(f"Enterprises: {run.enterprises}  Due: {run.due}  {kinds}")
     if run.oldest_due:
         print(f"The oldest that waits: due {(run.now - run.oldest_due).days} days ago")
     if run.trims:
-        print(_said(run.trims, "trimmed trimmable bad later refused failed", "a limit"))
+        print(_said(run.trims, "trimmed trimmable bad later refused failed"))
     for case_id in run.trimmable:
         print(f"Case {case_id}: would be trimmed")
     if run.clears:
-        kinds = _said(run.clears, "cleared later failed", "a limit")
+        kinds = _said(run.clears, "cleared later failed", "Left")
         print(f"Other stores of trimmed cases: {kinds}")
     if run.checks:
         kinds = "good bad renewed damaged later refused failed"
-        print(f"Archives checked: {_said(run.checks, kinds, 'the time')}")
+        print(f"Archives checked: {_said(run.checks, kinds, 'Left by the time')}")
     if run.oldest_unchecked:
         days = (run.now - run.oldest_unchecked).days
         print(f"The archive not checked for longest: {days} days")
+    if run.oldest_uncleared:
+        days = (run.now - run.oldest_uncleared).days
+        print(f"The trimmed case not cleared for longest: {days} days")
     for case_id, what in run.wrong.items():
         print(f"Case {case_id}: {what}")
     if named and not (run.due or run.checks or run.wrong or run.stopped):
         print(f"Case {named}: neither due nor archived, or not found")
     if run.stopped:
         print(f"❌ The run ended early: {run.stopped} failed.", file=sys.stderr)
+    if run.down:
+        print(f"❌ The clearing ended early: {run.down} failed.", file=sys.stderr)
 
 
 def main() -> None:

@@ -34,7 +34,11 @@ from faultmaven.modules.case.domain.models.archiving import (
 from faultmaven.modules.case.domain.services.case_archiving import KEPT_BY_THE_TRIM
 from faultmaven.modules.case.domain.services.case_service import CaseService
 from faultmaven.modules.case.infrastructure.archiving import content, trimming
-from faultmaven.modules.case.infrastructure.archiving.archive import CONTENT, MANIFEST
+from faultmaven.modules.case.infrastructure.archiving.archive import (
+    CONTENT,
+    MANIFEST,
+    TEXT,
+)
 from faultmaven.modules.case.infrastructure.archiving.content_list import CASE_CONTENT
 from faultmaven.modules.case.infrastructure.archiving.emptied_row import (
     emptied_case_row,
@@ -55,6 +59,7 @@ from tests.integration.test_check_archives_3576 import (
     _folder,
     _rows,
     _stored,
+    _ticks,
 )
 from tests.integration.test_deletion_mark_triggers import (
     _BY_CASE_ID,
@@ -78,6 +83,10 @@ STORES = [
     "idempotency_replays",
 ]
 CLEARED = [name for name in STORES if name not in KEPT_BY_THE_TRIM]
+
+
+#: What these show is the same on both databases.
+on_sqlite = pytest.mark.parametrize("db", ["sqlite"], indirect=True)
 
 
 class _Eraser:
@@ -810,6 +819,42 @@ async def test_an_upload_decides_as_storage_has_it_now(trims):
     assert (await here.run(trim=True)).trims == Counter(trimmed=1)
 
 
+@on_sqlite
+@pytest.mark.parametrize("days, trim", [(60, True), (60, False), (30, True)])
+async def test_an_upload_that_was_altered_is_never_archived_again(trims, days, trim):
+    """Not when the archive is damaged too: a new one would take the altered file,
+    and the case would be trimmed later. Every run reports both."""
+    here, case = trims, await _full(trims, days=days)
+    of_it = "SELECT file_id, storage_ref FROM uploaded_files WHERE case_id = :c"
+    ((file_id, key),) = await here.rows(of_it, c=case)
+    path = here.backend.storage_root / key
+    was = path.read_bytes()
+    _damage(path, "content")
+    ((archive, _),) = await _rows(here, case)
+    _damage(_folder(here, case) / archive / TEXT, "missing")
+    before, files = await _live(here, case), _files(here, case)
+    said = f"its archive is not good, {TEXT} missing; refused, uploads that differ: "
+    said += file_id
+    if compared := days == 60:
+        said = f"refused, not trimmed: {TEXT} missing, {file_id} differs; {said}"
+
+    for _ in range(2):
+        run = await here.run(trim=trim, accept_missing=True)
+        assert run.trims == (Counter(refused=1) if compared else Counter())
+        assert run.checks == Counter(bad=1, refused=1)
+        assert (run.wrong, run.failed) == ({case: said}, True)
+        assert (_files(here, case), len(await _rows(here, case))) == (files, 1)
+        here.now += INSTANT
+
+    # One that is not there is another matter: whoever runs it can accept that.
+    path.unlink()
+    assert (await here.run(trim=trim)).checks == Counter(bad=1, refused=1)
+    assert len(await _rows(here, case)) == 1
+    path.write_bytes(was)
+    assert (await here.run(trim=trim)).checks["renewed"] == 1
+    assert not await _whole_or_trimmed(here, case, before)
+
+
 # ------------------------------------------------------- the other stores
 
 
@@ -855,7 +900,8 @@ async def test_a_store_that_fails_is_cleared_by_the_next_run(trims, store):
 
     eraser.fails_for = "every one"  # the store itself is down
     run = await here.run(trim=True)
-    assert (run.stopped, run.failed, run.checks) == (store, True, Counter())
+    assert (run.down, run.stopped, run.failed) == (store, "", True)
+    assert (run.clears, run.checks) == (Counter(failed=1), Counter(good=1))
     assert await _times(here, case) == (NOW, None)
 
     eraser.fails_for, here.now = None, NOW + 200 * DAY
@@ -867,48 +913,131 @@ async def test_a_store_that_fails_is_cleared_by_the_next_run(trims, store):
     assert (await here.run(trim=True)).clears == Counter()
 
 
+async def _trimmed(here, at, cleared):  # noqa: F811
+    """A case trimmed, and its other stores cleared, so many days ago."""
+    case, bound = await here.case(upload=False), here.enterprises[0]
+    set_current_enterprise_id(bound)
+    start = (here.now - DAY).date()
+    await here.archiver.archive(case, bound, start, accept_missing=False)
+    when = {"t": NOW - at * DAY, "l": cleared and NOW - cleared * DAY}
+    change = "SET trimmed_at = :t, cleared_at = :l WHERE case_id = :c"
+    await here.rows(f"UPDATE case_archives {change}", c=case, **when)  # noqa: S608
+    return case
+
+
+@on_sqlite
+async def test_a_store_that_only_the_clearing_needs_ends_the_clearing_alone(trims):
+    here, tried = trims, []
+    never, again = await _trimmed(here, 9, None), await _trimmed(here, 9, 2)
+    full, due = [await _full(here, days=n) for n in (61, 60)], await here.case()
+    traces = here.erasers[0]
+
+    async def down(case, enterprise):
+        tried.append(case)
+        raise ConnectionError("down")
+
+    traces.erase = down
+    run = await here.run(trim=True)
+
+    assert (run.down, run.stopped, run.failed) == (traces.store_name, "", True)
+    assert run.wrong == {never: f"failed, {traces.store_name} was not cleared"}
+    assert tried[0] == never and len(tried) == 2  # it and the question, no other
+    assert (run.ends, run.trims) == (Counter(archived=1), Counter(trimmed=2))
+    assert (run.checks, run.clears) == (Counter(good=5), Counter(failed=1, left=3))
+    assert await _rows(here, due)
+    assert [await _times(here, c) for c in full] == [(NOW, None)] * 2
+
+    traces.erase = None
+    here.calls.clear()
+    run = await here.run(trim=True)
+    assert (run.down, run.failed, run.clears) == ("", False, Counter(cleared=4))
+    cleared = list(dict.fromkeys(case for _, case in here.calls))
+    assert (cleared[0], {*cleared[1:3]}, cleared[3]) == (never, {*full}, again)
+
+
+@on_sqlite
+@pytest.mark.parametrize("gone", ["the database", "the file storage", "Redis"])
+async def test_what_the_archiving_needs_ends_the_run_also_at_a_clearing(trims, gone):
+    here, never = trims, await _trimmed(trims, 9, None)
+    due = await here.case()
+
+    async def no_answer():
+        raise _refused()
+
+    async def fails(case, enterprise):
+        if gone == "the database":
+            here.steps["answer"] = no_answer
+        elif gone == "Redis":
+            here.redis.down = True
+        else:
+            here.backend.broken = {""}
+        raise ConnectionError("down")
+
+    here.erasers[0].erase = fails
+    run = await here.run(trim=True)
+    assert (run.stopped, run.down, run.failed) == (gone, "", True)
+    assert run.wrong == {never: "the run ended at this case"}
+    assert (run.ends, run.checks) == (Counter(), Counter())
+    assert not await _rows(here, due)
+
+
 # ------------------------------------------------- the order, and the limits
 
 
 async def test_the_order_and_the_limits_of_each_part(trims):
-    """First what is to be cleared: never cleared, then the longest ago. Then the
-    archives, then the trims, the one archived first in front, each followed by its
-    clearing. A case that fails uses none of the limit."""
+    """First the cases never cleared. Then the archives, then the trims, the one
+    archived first in front, each followed by its clearing. Last, and without a limit
+    of cases, the clearing again, the one cleared longest ago in front. A case that
+    fails uses none of the limit."""
     here = trims
     days = {"a": 70, "b": 90, "c": 80, "fails": 95}
     cases = {name: await _full(here, days=n) for name, n in days.items()}
-    of_it = (
-        "UPDATE case_archives SET trimmed_at = :t, cleared_at = :l WHERE case_id = :c"
-    )
-    trimmed = {"never": (90, None), "5": (50, 5), "9": (50, 9), "over": (61, 3)}
-    for name, (at, cleared) in trimmed.items():
-        cases[name] = await here.case(upload=False)
-        bound = here.enterprises[0]
-        set_current_enterprise_id(bound)
-        start = (here.now - DAY).date()
-        await here.archiver.archive(cases[name], bound, start, accept_missing=False)
-        when = {"t": NOW - at * DAY, "l": cleared and NOW - cleared * DAY}
-        await here.rows(of_it, c=cases[name], **when)
+    trimmed = {"5": (50, 5), "9": (50, 9), "over": (61, 3)}
+    trimmed |= {"later": (2, None), "never": (90, None)}
+    for name, times in trimmed.items():
+        cases[name] = await _trimmed(here, *times)
     due = await here.case()
     title = "UPDATE cases SET title = 'late' WHERE case_id = :c"
     await here.rows(title, c=cases["fails"])
     here.steps.seen.clear()
 
-    run = await here.run(trim=True, max_cases=2)
+    run = await here.run(trim=True, max_cases=1)
 
     cleared = list(dict.fromkeys(case for _, case in here.calls))
     names = {case: name for name, case in cases.items()}
-    assert [names[c] for c in cleared] == ["never", "9", "b", "c"]
+    assert [names[c] for c in cleared] == ["never", "b", "9", "5"]
     assert run.ends == Counter(archived=1) and await _rows(here, due)
-    assert run.trims == Counter(bad=1, trimmed=2, left=1)
+    assert run.trims == Counter(bad=1, trimmed=1, left=2)
     assert run.clears == Counter(left=1, cleared=4)
     seen = here.steps.seen
     assert seen.index("mark") < seen.index("read content.json")
 
+    here.now += DAY
     run = await here.run(trim=True, max_seconds=0)
-    assert (run.trims, run.clears) == (Counter(left=1), Counter(left=4))
+    assert (run.trims, run.clears) == (Counter(left=2), Counter(left=4))
     run = await here.run(trim=True, only=cases["a"])
     assert (run.trims, run.clears) == (Counter(trimmed=1), Counter(cleared=1))
+
+
+@on_sqlite
+@pytest.mark.parametrize("days, fails", [(7, False), (8, True)])
+async def test_the_clearing_again_has_the_time_that_is_left(trims, days, fails):
+    """And a run without time for it fails once a case waits for more than 7 days."""
+    here, case = trims, await _trimmed(trims, 30, days)
+    await here.case()
+
+    # Time for one archive, and the check of both.
+    run = await here.run(trim=True, **_ticks(3))
+    assert (run.ends, run.checks) == (Counter(archived=1), Counter(good=2))
+    assert (run.clears, here.calls) == (Counter(left=1), [])
+    assert run.oldest_uncleared == NOW - days * DAY
+    assert (run.failed, run.wrong) == (fails, {})
+    run = await here.run()  # without ``trim`` nothing is cleared, which is seen too
+    assert (run.clears, run.failed) == (Counter(left=1), fails)
+
+    run = await here.run(trim=True, **_ticks(3))
+    assert (run.clears, run.failed) == (Counter(cleared=1), False)
+    assert run.oldest_uncleared is None and here.calls[0] == (CLEARED[0], case)
 
 
 async def test_no_line_of_a_run_holds_a_text_of_the_case(trims, moments, caplog):
