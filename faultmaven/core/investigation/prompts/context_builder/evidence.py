@@ -1335,6 +1335,7 @@ def _render_files_fitted(
     fence: PromptFence,
     given: GivenTools,
     measure: Callable[[str], int],
+    cited: dict,
     *,
     one_in_full: bool,
 ) -> Tuple[str, list, list]:
@@ -1349,19 +1350,14 @@ def _render_files_fitted(
     the smallest, while it fits *limit*. A file minted this turn has the
     first claim, ahead of a byte-identical re-submission (#3431). Stubs are kept in order while they
     fit *limit*; the rest are left out, for the omission marker to name.
-    *limit* None is no limit.
+    *limit* None is no limit. *cited* holds, by file id, what its rows add to a
+    file's full render.
     """
+    render = functools.partial(
+        _render_orphan_file_block, current_turn=current_turn, fence=fence, given=given
+    )
     renders = [
-        (
-            _render_orphan_file_block(uf, current_turn, fence=fence, given=given),
-            _render_orphan_file_block(
-                uf,
-                current_turn,
-                summary_only=True,
-                fence=fence,
-                given=given,
-            ),
-        )
+        (render(uf, **cited.get(uf.file_id, {})), render(uf, summary_only=True))
         for uf in files
     ]
     stubs = [measure(stub) for _, stub in renders]
@@ -1443,8 +1439,9 @@ def _render_evidence_block(
     ``search_file`` takes :func:`_fill_to_search`, any other
     :func:`_fill_to_read`. Every earlier file is named, or counted in the
     grouped line (#3683), whose room is set aside only when a file is left out
-    (#3264): the section is then fitted again with it. A section too small for
-    both that line and the omission marker counts the files in the marker.
+    (#3264): the section is then fitted again with it, this turn's files as they
+    were. When that is past the allotment, and larger than before, the omission
+    marker counts the files instead.
     """
     measure = functools.cache(measure or _chars_as_tokens)
     current_turn = getattr(case, "current_turn", 0) or 0
@@ -1530,23 +1527,31 @@ def _render_evidence_block(
         )
     ]
 
+    # A step that reads files here shows a cited file's text with what its rows
+    # add: a page capture's sections in the question's order, and the advisory.
+    cited: dict[str, dict] = {}
+    for ev in [] if da_index_only else scored:
+        adds = cited.setdefault(ev.source_file_id, {"query": user_query})
+        adds["advisory"] = _confidence_marker(ev)[1] or adds.get("advisory")
+
     def fit(
         allotment: int, head_limit: Optional[int], grouped_room: int = 0
     ) -> Tuple[str, int, list]:
         """Fit the section once, with *grouped_room* held for the grouped line
-        (none: the marker counts what it would): its text, the length of the
-        head that holds this turn's files, and the earlier files not named."""
+        (none: the marker counts what it would), out of what this turn's files
+        leave: its text, the length of the head that holds those files, and the
+        earlier files not named."""
         result = _open_evidence_collected(fence)
         # The fenced envelope, the close and the omission marker are counted up
         # front, so the block fits its allotment whole (#3252).
         n_items, n_apart = len(case.evidence), 0
         if not da_index_only:
             n_items, n_apart = len(data_evidence), len(text_evidence)
-        n_items += 0 if grouped_room else len(earlier)
+        n_items += len(earlier)
         counted = measure(
             close + _omitted_marker(fence, n_items, [], given_tools, inferences=n_apart)
         )
-        total = measure(result) + counted + grouped_room
+        total = measure(result) + counted
 
         # === This turn's files (INV-EC-1, INV-EC-1b) ===
         # Each is ALWAYS rendered, FIRST: in full while it fits the block's
@@ -1583,6 +1588,7 @@ def _render_evidence_block(
             fence,
             given_tools,
             measure,
+            cited,
             one_in_full=True,
         )
         result += floor
@@ -1604,17 +1610,18 @@ def _render_evidence_block(
             marker = _omitted_marker(
                 fence, 0, omitted_this_turn, given_tools, shown_ids
             )
-            total = measure(result) + measure(close + marker) + grouped_room
+            total = measure(result) + measure(close + marker)
 
-        rest = (case, fence, scored, text_evidence, earlier, allotment - total)
-        rest += (user_query, given_tools, measure)
+        room = allotment - total - grouped_room
+        rest = (case, fence, scored, text_evidence, earlier, room, given_tools, measure)
         if da_index_only:
-            text, unnamed, *omitted = _fill_to_search(*rest)
+            text, unnamed, *omitted = _fill_to_search(*rest, user_query)
         else:
             whole = {uf.file_id for uf in in_full}
-            text, unnamed, *omitted = _fill_to_read(*rest, allotment // 5, whole)
-        # INV-4: never drop evidence silently. An earlier file is named or
-        # counted in the grouped line; what else did not fit, in the marker.
+            text, unnamed, *omitted = _fill_to_read(*rest, cited, allotment // 5, whole)
+        # INV-4: never drop evidence silently. An earlier file is named, or
+        # counted in the grouped line or, in a fit without its room, in the
+        # marker; what else did not fit, in the marker.
         result += text
         if grouped_room:
             result += _grouped_line(fence, [uf.uploaded_at_turn for uf in unnamed])
@@ -1632,7 +1639,7 @@ def _render_evidence_block(
         turns = [max(uf.uploaded_at_turn for uf in earlier)] * len(earlier)
         room = measure(_grouped_line(fence, turns))
         refit = fit(allotment, head_limit, room)
-        if head_limit is None or measure(refit[0]) <= max(allotment, head_limit):
+        if measure(refit[0]) <= max(allotment, measure(text)):
             text, head, _ = refit
     if current_turn_head is not None:
         current_turn_head.append(head)
@@ -1648,23 +1655,29 @@ def _fill_to_search(
     inferences: list,
     earlier: list,
     room: int,
-    user_query: str,
     given: GivenTools,
     measure: Callable[[str], int],
+    user_query: str,
 ) -> Tuple[str, list, int, int]:
     """What follows this turn's files on a step that reads them by search: the
     most relevant rows with their file's ``search_map``, the other rows as
     summaries, the newest inferences, then the earlier files no row cites,
     newest first. A stored file's extract is elided everywhere here: the model
     fetches specifics with ``search_file``; one with nothing stored keeps it,
-    because that tool cannot read it (#2375). Returns the text, the earlier
-    files it does not name, and how many rows and inferences did not fit."""
+    because that tool cannot read it (#2375). Before the first row, the newest
+    files that fit, in full or as stubs. Returns the text, the earlier files it
+    does not name, and how many rows and inferences did not fit."""
     current_turn = getattr(case, "current_turn", 0) or 0
     if not case.evidence:
-        text, left_out, _ = _render_files_fitted(
-            earlier, room, room, current_turn, fence, given, measure, one_in_full=False
-        )
-        return text, left_out, 0, 0
+        # Those left out are its last, the newest: the oldest give way instead.
+        text, dropped, left_out = "", 0, earlier
+        args = (room, room, current_turn, fence, given, measure, {})
+        while left_out:
+            text, left_out, _ = _render_files_fitted(
+                earlier[dropped:], *args, one_in_full=False
+            )
+            dropped += len(left_out)
+        return text, earlier[:dropped], 0, 0
 
     result = ""
     rendered_full: set[int] = set()
@@ -1841,9 +1854,9 @@ def _fill_to_read(
     inferences: list,
     earlier: list,
     room: int,
-    user_query: str,
     given: GivenTools,
     measure: Callable[[str], int],
+    cited: dict,
     names_room: int,
     whole: set,
 ) -> Tuple[str, list, int, int]:
@@ -1880,21 +1893,26 @@ def _fill_to_read(
         room -= cost
         return True
 
-    # The attributes never cost a summary: when one does not fit, every row is
-    # fitted again without them.
+    newest = sorted(inferences, key=_evidence_recency_key, reverse=True)
+    apart = [
+        _render_row(ev, case, fence, quoted=True) for ev in newest[:_INFERENCES_SHOWN]
+    ]
     given_room, whole = room, set(whole)
     quoted: set[int] = set()
-    for attributed in (True, False):
-        room = given_room
-        shown = [ev for ev in rows if take([line(ev)])]
-        if len(shown) == len(rows):
-            break
-    newest = sorted(inferences, key=_evidence_recency_key, reverse=True)
-    inferred = [
-        entry
-        for ev in newest[:_INFERENCES_SHOWN]
-        if take([entry := _render_row(ev, case, fence, quoted=True)])
-    ]
+
+    def claim() -> Tuple[list, list]:
+        return (
+            [ev for ev in rows if take([line(ev)])],
+            [entry for entry in apart if take([entry])],
+        )
+
+    # The attributes never cost a row or an inference that fits without them.
+    attributed = False
+    plain, plain_room = claim(), room
+    attributed, room = True, given_room
+    if claim() != plain:
+        attributed, room = False, plain_room
+    shown, inferred = plain
 
     def quote(evs: list) -> None:
         for ev in evs:
@@ -1916,20 +1934,9 @@ def _fill_to_read(
         names_room -= measure(entry)
         elements[uf.file_id] = entry
 
-    advisories = {
-        ev.source_file_id: advisory
-        for ev in rows
-        if (advisory := _confidence_marker(ev)[1])
-    }
-    cited = {ev.source_file_id for ev in rows}
     texts = {
         uf.file_id: _render_orphan_file_block(
-            uf,
-            current_turn,
-            fence=fence,
-            given=given,
-            query=user_query if uf.file_id in cited else "",
-            advisory=advisories.get(uf.file_id),
+            uf, current_turn, fence=fence, given=given, **cited.get(uf.file_id, {})
         )
         for uf in earlier
         if structural_index_is_searchable(uf.structural_index)

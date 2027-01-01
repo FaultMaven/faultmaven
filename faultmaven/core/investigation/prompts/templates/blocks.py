@@ -377,15 +377,15 @@ _UNSEEN_TEXT_TOOL_NOTICE = (
 #: would ask the user for data points here, by this name.
 _LISTED_FILES_RULE = (
     "LISTED FILES: <evidence_collected> lists every file the user sent, by turn;"
-    " the oldest may share one line that gives their turns and count. A listed file"
-    " was received, whether or not its text is shown: never call it missing, and"
-    " never ask for the same output again. If you need something from a file whose"
-    " text is not shown, {how} A new reading is a different request: say the listed"
-    " one is from turn N and why the state may have changed."
+    " some may share one line that gives their turns and count. A listed file was"
+    " received, whether or not its text is shown: never call it missing, and never"
+    " ask for the same output again. To use a file whose text is not shown, {how} A"
+    " new reading is a different request: say the listed one is from turn N and why"
+    " the state may have changed."
 )
 _LISTED_FILES_ASK = (
     "say you have the file from turn N and ask for the lines or field you need. If"
-    " the user says they sent something and it may be among the grouped files, say"
+    " the user says they sent something that may be among the grouped files, say"
     " those turns' files were received and ask for the lines."
 )
 _LISTED_FILES_SEARCH = (
@@ -399,7 +399,7 @@ def listed_files_rule(given: GivenTools, carried: bool = False) -> str:
     """What a file in the list means, and how to get the text it does not show."""
     if has(given, "search_file"):
         return _LISTED_FILES_RULE.format(how=_LISTED_FILES_SEARCH)
-    first = "look in <tool_results> first, then " if carried else ""
+    first = "look in <tool_results>; if not there, " if carried else ""
     return _LISTED_FILES_RULE.format(how=first + _LISTED_FILES_ASK)
 
 
@@ -420,8 +420,8 @@ def _unseen_text(given: GivenTools, carried: bool) -> str:
         )
     if carried:
         return rule + (
-            " If you need the rest, look in <tool_results>, then say which part you"
-            " could not see."
+            " If you need the rest, look in <tool_results>; if not there, say"
+            " which part you could not see."
         )
     return rule + " If you need the rest, say which part you could not see."
 

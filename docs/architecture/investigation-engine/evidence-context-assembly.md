@@ -142,29 +142,36 @@ on whether the step can read a file for itself:
 other rows as summary lines; the engine's own inferences; then the files no row
 cites, newest first. A stored file's extract is elided, because the model reads it
 with the tool. Before the case has a row, earlier files are rendered in full or as
-stubs, as this turn's are, but none is forced to full.
+stubs, as this turn's are, but none is forced to full; when they do not all fit, the
+newest are kept, in upload order.
 
 **Every other step** (`_fill_to_read`, #3683), before and after the first row. Each
 claim takes its room from what the ones before it leave:
 
 1. every row as a **summary line** with the turn its file was sent on and, when that
-   file's text is not shown in the block, `text="not shown"`. When a summary does not
-   fit with these attributes, all rows are fitted again without them;
+   file's text is not shown in the block, `text="not shown"`. No row has these
+   attributes when they would cost a summary, or an inference of the next step, that
+   fits without them;
 2. the five newest **engine inferences** (`source_file_id IS NULL`), newest first;
 3. the verbatim **quotes** of the top `recent_count` rows;
 4. a **name line** for each earlier file no shown row names, newest first, up to a
    fifth of the allotment: its id, label and turn, that it was received and is not
    shown, and the command that produced a paste;
 5. the files' **own text**: the previous turn's files first, then the rest, smallest
-   first. It is the `<uploaded_file>` block, and it takes the place of the name line;
+   first. It is the `<uploaded_file>` block, and it takes the place of the name line.
+   When a row cites the file, a page capture's sections are in the order the question
+   gives them and a low-confidence row's advisory stands above the text, and so they
+   do when the file was sent again and is among this turn's files;
 6. the other rows' **quotes**. They come last because in a long case they would
    otherwise take the room of every earlier file's text.
 
 An earlier file that nothing in the block names is counted in **one grouped line**,
 on either kind of step:
 `<earlier_files count="N" first_turn="A" last_turn="B" note="received, not shown"/>`.
-Its room is set aside only when a file is left out: the block is fitted without it,
-and fitted again with it when one is, as for the omission marker (#3264).
+Its room is set aside only when a file is left out, and it is set aside before the
+rows: the block is fitted without it, and fitted again with it when one is, as for the
+omission marker (#3264). The room comes only from what follows this turn's files, which
+are the same in both fits.
 
 **The command** is the first line that starts with `$ `, of the first two lines of
 raw text. It is shown whole or not at all (over 160 characters, or going on past a
@@ -189,16 +196,21 @@ during a turn are appended to the end (#1609).
 ### 2.3 No cliff — graceful degradation
 
 An item that does not fit is skipped and the fill goes on (only the name lines stop at
-the first that does not fit, so that the grouped files are the oldest). A large item
+the first that does not fit, so that the newest files are named). A large item
 never drops what ranks below it. What is left out is always accounted for:
 
 - an **earlier file** with a usable index or a row is named or is in the grouped line.
-  Naming every file comes first: a summary or quote can give way to that line's room;
+  Naming every file has the first claim: on a step that leaves a file out, that line
+  can displace a row summary or a quote that fitted without it, and the omission marker
+  counts that row. The limit accepted for #3683, over the stored cases' steps with
+  `search_file`: at most one row summary fewer than before the line existed (1,946
+  against 1,947), and none on a step that left no file unmentioned;
 - a **row** or one of **this turn's files** is counted in the omission marker
   (`<evidence_omitted>`), and the engine's inferences in a count of their own, because
   nobody sent them;
-- a section too small for both the grouped line and the marker (about 115 tokens)
-  counts the earlier files in the marker.
+- when the grouped line would take the block past its allotment, and past its size
+  without the line, the marker counts the earlier files instead. That is a section too
+  small for both (about 115 tokens), or one that this turn's files already fill.
 
 The order has a cost: on a step without `search_file`, larger earlier files lose their
 text to smaller ones, whatever their relevance. Their row's summary or their name line
@@ -317,7 +329,8 @@ same turn or a later one.
 - **INV-EC-3 (graceful degrade):** a row whose file's text cannot be shown keeps its
   summary line, a current-turn orphan that cannot fit the allotment degrades to a
   summary stub, and every earlier file with a usable index or a row is named in the
-  block or counted, exactly, in its grouped line — rather than vanishing.
+  block or counted, exactly, in its grouped line or in the omission marker (§2.3) —
+  rather than vanishing.
 - **INV-EC-4 (model-aware):** the evidence token budget is a fraction of what
   the reserved sections leave of the budget the build is given (§3), which comes
   from the resolved prompt target: `min(PROMPT_TARGET_TOKENS, context_window −

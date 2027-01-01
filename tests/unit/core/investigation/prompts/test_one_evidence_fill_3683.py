@@ -101,17 +101,27 @@ def test_a_file_with_no_index_is_listed_by_its_row_alone():
     assert 'text="not shown"' in tag and not _tags(text, empty)
 
 
-def test_a_cited_page_keeps_its_order_and_its_advisory(monkeypatch):
+@pytest.mark.parametrize("sent_again", [False, True], ids=["earlier", "sent again"])
+def test_a_cited_page_keeps_its_order_and_its_advisory(monkeypatch, sent_again):
     """The sections the question names survive the item cap, and the row's
-    low-confidence advisory stands above the text."""
+    low-confidence advisory stands above the text, in whichever place the text
+    is. A step that searches adds neither to a file of this turn."""
     page = cases.crowded(True).uploaded_files[3]
+    if sent_again:
+        page.mark_resubmitted(5)
     finding = row(4, page, turn=4)
     marker = (' confidence="low"', "[Low confidence.]")
     monkeypatch.setattr(evidence, "_confidence_marker", lambda ev: marker)
-    text = section(case(5, [page], [finding]), ROOMY, user_query="is the pool full?")
+    a_case, question = case(5, [page], [finding]), "is the pool full?"
+    text = section(a_case, ROOMY, user_query=question)
     block = text[text.index(_tags(text, page)[0]) :]
     assert block.index("value 9: pool full") < block.index("value 0: ok")
     assert block.count("[Low confidence.]\n") == 1
+    if sent_again:
+        searched = section(a_case, ROOMY, DEFAULT_GIVEN, user_query=question)
+        (tag,) = _tags(searched, page)
+        block = searched[searched.index(tag) :].split("</uploaded_file")[0]
+        assert "value 0: ok" in block and "[Low confidence.]" not in block
 
 
 @GIVEN
@@ -188,6 +198,28 @@ def test_names_stop_at_a_fifth_of_the_room_and_the_rest_are_grouped():
     assert f'turn="{max(left) + 1}"' in names[0], "the newest are named"
 
 
+def _ids(text: str) -> set[str]:
+    return set(re.findall(r'<evidence id="([^"]+)"', text))
+
+
+def test_the_turn_attributes_cost_no_row_and_no_inference(monkeypatch):
+    files = [file(n, n, output(n, 3900)) for n in range(1, 9)]
+    rows = [row(n, uf, turn=n) for n, uf in enumerate(files, 1)]
+    a_case = case(10, files, rows + [row(20 + n, None, turn=n) for n in range(1, 8)])
+    sizes = range(300, 1500, 20)
+    shown = {size: section(a_case, size) for size in sizes}
+    render = evidence._render_row
+    monkeypatch.setattr(
+        evidence,
+        "_render_row",
+        lambda ev, a_case, fence, sent="", **more: render(ev, a_case, fence, **more),
+    )
+    for size in sizes:
+        assert _ids(section(a_case, size)) <= _ids(shown[size]), size
+    assert any('text="not shown"' in text for text in shown.values())
+    assert any(len(_ids(text)) == 13 for text in shown.values())
+
+
 # --- Every file is named or counted ------------------------------------------
 
 
@@ -216,6 +248,67 @@ def test_every_file_is_named_or_grouped_at_every_size(rows, given, every):
         left = [turns_of[uf.file_id] for uf in unnamed(text, a_case)]
         expected = (len(left), min(left), max(left)) if left else None
         assert grouped(text) == expected, allotment
+
+
+def _first_fit(monkeypatch, *args, **options) -> str:
+    """The section fitted without the grouped line's room: the second fit, with
+    a line no section holds, is not taken."""
+    with monkeypatch.context() as patched:
+        patched.setattr(evidence, "_grouped_line", lambda *_: "line " * 4000)
+        return section(*args, **options)
+
+
+@GIVEN
+@ROWS
+@pytest.mark.parametrize("above", [0, 600], ids=["at the allotment", "above it"])
+def test_the_grouped_line_takes_nothing_from_this_turns_files(
+    monkeypatch, rows, given, above
+):
+    """Production's head limit is often above the allotment. Whatever it is, this
+    turn's files are as they are without the line, and the line never takes the
+    section further past the allotment than they do."""
+    older = [file(n, n, output(n, 3000)) for n in range(1, 7)]
+    now = [file(7, 8, output(7, 2400)), file(8, 8, output(8, 700))]
+    cited = [row(n, uf) for n, uf in enumerate(older[:3], 1)]
+    a_case = case(8, older + now, cited if rows else [])
+    lines = 0
+    for size in range(300, 2000, 20):
+        limit, head, first_head = size + above, [], []
+        text = section(a_case, size, given, head_limit=limit, current_turn_head=head)
+        first = _first_fit(
+            monkeypatch,
+            *(a_case, size, given),
+            head_limit=limit,
+            current_turn_head=first_head,
+        )
+        assert text[: head[0]] == first[: first_head[0]], size
+        assert measure(text) <= max(size, measure(first)), size
+        left = [uf for uf in unnamed(text, a_case) if uf in older]
+        if grouped(text):
+            lines += 1
+            assert grouped(text)[0] == len(left)
+        elif left:
+            counted = re.search(r'<evidence_omitted count="(\d+)"', text)
+            gone = len(a_case.evidence) - len(_ids(text))
+            assert int(counted[1]) == len(left) + gone, size
+    assert lines
+
+
+def test_a_search_step_with_no_row_names_the_newest_files():
+    files = [file(n, n, output(n, 100 + n * 977 % 3000)) for n in range(1, 31)]
+    a_case = case(32, files)
+    seen = set()
+    for size in range(300, 5400, 300):
+        text = section(a_case, size, DEFAULT_GIVEN)
+        named = [n for n, uf in enumerate(files, 1) if uf.file_id in text]
+        assert named == list(range(31 - len(named), 31)), size
+        places = [text.index(files[n - 1].file_id) for n in named]
+        assert places == sorted(places), "in upload order"
+        left = 30 - len(named)
+        if named:
+            assert grouped(text) == ((left, 1, left) if left else None), size
+        seen.add(left)
+    assert 0 in seen and len(seen) > 5
 
 
 @GIVEN
@@ -368,7 +461,13 @@ def test_the_instructions_ask_for_data_as_the_list_says(stage, mode, tools):
     searches = "search_file" in cases.TOOL_SETS[tools]
     assert ("read it with search_file by its file_id" in prompt) is searches
     assert ("say you have the file from turn N" in prompt) is not searches
-    assert ("look in <tool_results> first, then say" in prompt) is (tools == "carried")
+    # The results can hold it: the model asks, or says it could not see, only
+    # when they do not.
+    look = "look in <tool_results>; if not there, say "
+    for then in ("you have the file from turn N", "which part you could not see"):
+        assert (look + then in prompt) is (tools == "carried")
+    assert prompt.count("look in <tool_results>") == 2 * (tools == "carried")
+    assert "some may share one line that gives their turns and count" in prompt
 
 
 @pytest.mark.parametrize("tools", cases.TOOL_SETS)

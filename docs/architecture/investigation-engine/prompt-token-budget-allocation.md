@@ -127,14 +127,18 @@ Each rule is stated here only; other documents point here.
 2. **Every file the user sent has at least a stub in the evidence section, on
    every step:** its turn, its id and whether it is shown. The stub uses the
    section's own shortening, with room set aside as the omission marker's is.
-   Past a bound the oldest are grouped, never dropped. *Partly built.* In the
-   main prompt:
+   Past a bound some share one line, never dropped. *Partly built.* In the main
+   prompt:
    - *This turn's files:* up to the head limit (§7) each is shown, in full or as a
      stub; past it they are counted in the omission marker, which names some by id.
    - *Earlier files* (#3683): each is named by a row that cites it, by its own block
      or by a name line, or is counted in one grouped line that gives their number
      and their first and last turn
-     ([Evidence Context Assembly §2.2](./evidence-context-assembly.md)).
+     ([Evidence Context Assembly §2.2](./evidence-context-assembly.md)). Naming every
+     file has the first claim: that line's room is set aside only when a file is left
+     out, and before the rows, so on such a step it can displace a row summary, which
+     the omission marker counts
+     ([the accepted limit](./evidence-context-assembly.md), §2.3).
 
    Not built: in three places a named file shows no turn: a file with a real
    filename shown as a block, a row on a directed-analysis step with
