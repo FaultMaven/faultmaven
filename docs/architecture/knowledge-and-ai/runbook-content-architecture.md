@@ -385,8 +385,10 @@ Knowledge degrades over time. Commands change, dashboards are renamed, services 
 | **DRAFT** | Created, not yet submitted for review. | **Not ingested.** Exists only in file storage. Invisible to the AI. |
 | **IN-REVIEW** | Submitted for SME or team admin review (supports the Personal → Team promotion workflow). | **Not ingested.** Under review, not yet approved. |
 | **VERIFIED** | SME-approved, tested against real scenarios, current. | Fully searchable. Standard confidence weighting in retrieval. |
-| **STALE** | `last_updated` > 6 months ago. Content may be outdated. Auto-tagged by `kb-stale-check` or set manually. | Still searchable, but retrieval injects a staleness warning into the AI's context: *"This runbook was last verified on [date]. Commands and procedures may be outdated."* |
-| **DEPRECATED** | Replaced by a newer runbook or no longer applicable. | **Purged from ChromaDB.** Retained in audit storage for historical reference only. |
+| **STALE** | `last_updated` > 6 months ago. Content may be outdated. Auto-tagged by `kb-stale-check` or set manually. | Still searchable. The prompt tells the model to prefer another section that fits, and to say the runbook is marked out of date when it proposes a change taken from it. The turn's `sources` carry the status and date. |
+| **DEPRECATED** | Replaced by a newer runbook or no longer applicable. | **Never served.** Every read refuses it (`WITHHELD_STATUSES` in `modules/knowledge/taxonomy.py`, applied in `infrastructure/knowledge/admission.py`). Its row and vectors stay, so it can still be opened and edited, and it is served again once its status changes. |
+
+> **DRAFT and IN-REVIEW are served today**, unlike the table says: every shipped runbook is a draft. Withholding them is adding them to `WITHHELD_STATUSES`, once enough runbooks are verified.
 
 ### State Transitions
 
@@ -395,7 +397,7 @@ Knowledge degrades over time. Commands change, dashboards are renamed, services 
 - **DRAFT → VERIFIED**: Direct path when author is the SME. Sets `status: verified` and `verified_by`. Common for Global KB authoring by platform admin.
 - **VERIFIED → STALE**: Automatic. `kb-stale-check` compares `last_updated` against current date. Transition at 6-month threshold. Can also be set manually.
 - **STALE → VERIFIED**: Author updates content, bumps `version`, sets new `last_updated`, sets `status: verified`. Re-ingested on next `kb-ingest` run.
-- **VERIFIED/STALE → DEPRECATED**: Author sets `status: deprecated`. Triggers `collection.delete(ids=[runbook_id])` on next pipeline run.
+- **VERIFIED/STALE → DEPRECATED**: Author sets `status: deprecated`. No read serves it once the edit is saved.
 
 ### Governance Practices
 

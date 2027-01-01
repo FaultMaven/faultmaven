@@ -345,6 +345,65 @@ async def test_dedup_finds_no_stray(kb):
     assert sorted(await _dedup(kb)) == sorted(REALS)
 
 
+# --- #3685: the runbook's lifecycle status decides too ------------------------
+
+
+async def _ingest_marked(kb, status: str | None) -> str:
+    """A complete, published runbook whose frontmatter names ``status``. It
+    carries ``Q`` itself, so it outranks every real one."""
+    marker = f"marked-{(status or 'none').strip().lower()}"
+    item_id = item_id_from_runbook_id(marker)
+    front = f"---\nid: {marker}\n" + (f"status: {status}\n" if status else "") + "---\n"
+    await kb.service.ingest_runbook(
+        document_id=item_id,
+        title=f"Runbook {marker}",
+        content=front + _text(marker),
+        enterprise_id=STANDALONE_ENTERPRISE_ID,
+        scope="global",
+        prechunked=[(_text(marker), list(Q))],
+        shipped=True,
+    )
+    return item_id
+
+
+async def _served_by_each_door(kb, item_id: str) -> dict[str, bool]:
+    question = await kb.service.search_knowledge(
+        QUERY, limit=4, filters=SCOPE, min_score=0.5
+    )
+    return {
+        "search_knowledge": item_id in {r.parent_document_id for r in question},
+        "search_documents": item_id in await _documents(kb),
+        "kb_qa": "MARKER::marked-" in await _kb_qa(kb),
+        "kb_qa by id": item_id in await _used_earlier(kb, item_id, REALS[0]),
+        "dedup": item_id in await _dedup(kb),
+    }
+
+
+@pytest.mark.parametrize("status", ["deprecated", "Deprecated"])
+async def test_no_door_serves_a_deprecated_runbook(kb, status):
+    item_id = await _ingest_marked(kb, status)
+
+    assert item_id in _raw_top(kb, 4), "premise: its vectors are there and rank first"
+    assert not any((await _served_by_each_door(kb, item_id)).values())
+    # The page it thinned is filled with the runbooks behind it.
+    assert sorted(await _search_knowledge(kb)) == sorted(REALS)
+
+
+@pytest.mark.parametrize(
+    "status", ["draft", "in-review", "verified", "stale", "no-such-state", None]
+)
+async def test_every_door_serves_a_runbook_in_any_other_state(kb, status):
+    item_id = await _ingest_marked(kb, status)
+    assert all((await _served_by_each_door(kb, item_id)).values())
+
+
+async def test_a_question_about_the_knowledge_base_is_told_the_status(kb):
+    item_id = await _ingest_marked(kb, "stale")
+    found = await kb.service.search_knowledge(QUERY, filters=SCOPE, min_score=0.5)
+    statuses = {r.parent_document_id: r.status for r in found}
+    assert statuses == {item_id: "stale", **{real: None for real in REALS}}
+
+
 # --- when the check cannot run, each door fails as on a store error ----------
 
 

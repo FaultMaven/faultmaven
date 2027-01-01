@@ -151,6 +151,28 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.15.0",
+        level="MINOR",
+        title=(
+            "A turn's knowledge-base source carries its runbook's `status` and "
+            "`last_updated`, and a deprecated runbook is no longer served (#3685)."
+        ),
+        body=r"""`metadata` of a `knowledge_base` entry in `sources` gains two keys, on a turn
+and in `GET /cases/{case_id}/messages`. Both are as they were on that turn.
+
+`status` is `draft`, `in-review`, `verified` or `stale`, or null when the runbook names
+none of them. `last_updated` is the date in the runbook's text, or null. Show a reader
+that a source is `stale`: its maintainers have marked it out of date. A turn stored
+before this version has neither key, and a source the reader may not open
+(`metadata.access` is `restricted`) never has them.
+
+A runbook whose text says `status: deprecated` is no longer found: not by the
+assistant, by `POST /knowledge/search` or by the check for an existing runbook. It stays
+in the lists and can be opened and edited, and is found again once its status changes.
+
+MINOR: two new keys in an open object. No shipped runbook is deprecated or stale.""",
+    ),
+    ContractChange(
         version="19.14.0",
         level="MINOR",
         title=(

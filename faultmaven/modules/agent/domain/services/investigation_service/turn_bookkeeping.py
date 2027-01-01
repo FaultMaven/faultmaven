@@ -29,6 +29,7 @@ from faultmaven.modules.case.domain.models.evidence import (
     EvidenceSourceType,
     UploadedFile,
 )
+from faultmaven.modules.knowledge.taxonomy import status_of
 
 # Cross-module imports via contracts (Principle 2: Vertical Modules with Contracts)
 
@@ -168,6 +169,7 @@ def _kb_sources(entries: list[dict]) -> list[Source]:
     for entry in entries:
         if not isinstance(entry, dict):
             continue
+        status = status_of(entry.get("status"))
         metadata = {
             "document_id": entry.get("parent_document_id"),
             "title": entry.get("title"),
@@ -177,6 +179,10 @@ def _kb_sources(entries: list[dict]) -> list[Source]:
             # problem statement, on a turn whose model could not search
             # (KB_STATEMENT_TRIGGER). Rows stored before also hold "root_cause".
             "trigger": entry.get("trigger"),
+            # The runbook's own, as they were on this turn. ``None`` for a status
+            # outside the vocabulary: that is free text from an upload.
+            "status": status.value if status else None,
+            "last_updated": entry.get("last_updated"),
         }
         score = entry.get("score")
         sources.append(

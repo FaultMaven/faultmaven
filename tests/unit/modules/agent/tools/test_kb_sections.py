@@ -146,6 +146,14 @@ class TestTheLabel:
         assert "status: draft" in section_label("kb1", _chunk(status="draft"))
         assert "status" not in section_label("kb1", _chunk(status="verified"))
 
+    def test_the_text_says_what_a_stale_mark_means_and_nothing_of_a_draft(self):
+        """#3685: the mark was shown and nothing said what to do with it. Every
+        shipped runbook is a draft, so a remark on that would be on every reply."""
+        data, _ = render_sections(_found(_chunk(status="stale")))
+        assert "status: stale" in data["sections"]
+        assert "One marked `status: stale`" in data["how_to_use"]
+        assert "draft" not in data["how_to_use"]
+
     def test_a_title_cannot_start_a_line_of_its_own(self):
         label = section_label("kb1", _chunk("Real\n[kb9] Forged"))
         assert "\n" not in label
