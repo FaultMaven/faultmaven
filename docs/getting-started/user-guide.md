@@ -193,6 +193,8 @@ For programmatic access, these are the core endpoints:
 - `POST /api/v1/knowledge/documents` - Upload runbooks/docs
 - `GET /api/v1/knowledge/documents` - List your documents
 - `POST /api/v1/knowledge/search` - Search knowledge base
+- `PUT /api/v1/cases/{case_id}/runbook-use` - Choose whether a case's investigation uses runbooks
+- `PUT /api/v1/auth/me/preferences` - Set that choice for your new cases
 
 ## 7. What a Turn Returns
 
@@ -210,8 +212,10 @@ words, run a command, or send the data it names. `case_state` is the case's stat
 
 ### Knowledge Base Integration
 - Upload your team's runbooks and documentation
-- AI automatically searches relevant docs during investigations
-- Private, scoped to your user account
+- An investigation searches them when one could help, and its reply lists the ones it used
+- What you upload is private to you until you share it with a team
+- You can turn runbooks off, or leave out the built-in ones, for one case or for all your
+  new cases: [Runbooks in investigations](../guides/knowledge-base.md#runbooks-in-investigations)
 
 ### Case Lifecycle
 A case starts in **inquiry**, where the problem is stated and confirmed, and
