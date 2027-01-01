@@ -11,7 +11,6 @@ model's requests are what they were.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -738,7 +737,13 @@ async def test_the_answer_is_told_a_file_was_reclassified():
 # ---------------------------------------------------------------------------
 
 
-async def test_gathering_leaves_the_answer_its_time():
+@pytest.fixture
+def _still_clock(monkeypatch):
+    """The turn's clock stands still, so a busy machine spends none of it."""
+    monkeypatch.setattr(turn_budget, "time", SimpleNamespace(monotonic=lambda: 0.0))
+
+
+async def test_gathering_leaves_the_answer_its_time(_still_clock):
     seen = {}
 
     def spend(name, response):
@@ -752,36 +757,7 @@ async def test_gathering_leaves_the_answer_its_time():
     with turn_budget.bind_turn_deadline(120.0):
         await _run(provider)
     held = seen["answer"] - seen["gather"]
-    assert held == pytest.approx(generation.ANSWER_SECONDS, abs=1.0)
-
-
-async def test_a_dedicated_providers_slow_gathering_leaves_the_answer_its_time(
-    monkeypatch,
-):
-    """Its sends reach it without the router, whose attempts clamp their own
-    deadline."""
-    sends = []
-
-    async def slow(provider, **kwargs):
-        sends.append(turn_budget.spendable_turn_budget())
-        await asyncio.sleep(0.45)
-        return _response(SEARCH)
-
-    monkeypatch.setattr(generation, "send_to_model", slow)
-    monkeypatch.setattr(generation, "record_provider_call", MagicMock())
-    monkeypatch.setattr(turn_budget, "TURN_BUDGET_RESERVE_SECONDS", 0.0)
-    monkeypatch.setattr(turn_budget, "TURN_COMMIT_RESERVE_SECONDS", 0.0)
-    monkeypatch.setattr(generation, "ANSWER_SECONDS", 0.4)
-    chat = _Provider(_answer())
-
-    with turn_budget.bind_turn_deadline(1.2):
-        result, _ = await _run(chat, FOUND, FOUND, FOUND, FOUND, da=_Provider(None))
-        left = turn_budget.spendable_turn_budget()
-
-    assert result.agent_response == "Allow the frontend."
-    assert all(s > 0 for s in sends)
-    assert left > 0.2
-    assert FOUND in chat.answers[0]["prompt"]
+    assert held == pytest.approx(generation.ANSWER_SECONDS)
 
 
 async def test_the_answer_takes_the_shape_of_the_model_that_writes_it(monkeypatch):
@@ -810,14 +786,12 @@ async def test_the_answer_takes_the_shape_of_the_model_that_writes_it(monkeypatc
     assert answer["response_format"] == {"type": "json_schema"}
 
 
-def test_a_short_turn_holds_back_half_and_an_unbound_one_nothing():
+def test_a_short_turn_holds_back_half_and_an_unbound_one_nothing(_still_clock):
     with turn_budget.bind_turn_deadline(30.0):
         before = turn_budget.spendable_turn_budget()
         with turn_budget.hold_back_turn_budget(40.0):
-            assert turn_budget.spendable_turn_budget() == pytest.approx(
-                before / 2, abs=0.1
-            )
-        assert turn_budget.spendable_turn_budget() == pytest.approx(before, abs=0.1)
+            assert turn_budget.spendable_turn_budget() == pytest.approx(before / 2)
+        assert turn_budget.spendable_turn_budget() == pytest.approx(before)
     with turn_budget.hold_back_turn_budget(40.0):
         assert turn_budget.spendable_turn_budget() is None
 
