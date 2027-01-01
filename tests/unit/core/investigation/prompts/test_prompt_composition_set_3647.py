@@ -15,7 +15,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from faultmaven.modules.case.contracts import CaseState, Evidence, UploadedFile
+from faultmaven.modules.case.contracts import (
+    CaseState,
+    Evidence,
+    EvidenceSourceType,
+    UploadedFile,
+)
 from faultmaven.modules.case.domain.models.evidence_needs import EvidenceNeed
 from tests.case_builders import investigating_case
 from tests.eval.prompt_composition import compare, replay, scores
@@ -81,8 +86,38 @@ def test_a_file_scores_worse_for_each_way_the_prompt_loses_it():
     assert _shown(_files(small), WITH_TOOLS) == [scores.NAMED]
 
     crowded = _shown(_files(*[_output(turn, 3_000) for turn in range(12)]))
-    assert set(crowded) == {scores.WHOLE, scores.ABSENT}
-    assert crowded[0] == scores.ABSENT
+    assert set(crowded) == {scores.WHOLE, scores.NAMED}
+
+
+def test_a_file_is_grouped_only_by_a_line_that_says_which_turns():
+    moment = _files(*["$ " + "kubectl get pods " * 9] * 120)
+    prompt = replay.prompt_for(moment)
+    shown = list(scores.files_shown(prompt, moment).values())
+    assert set(shown) == {scores.GROUPED, scores.NAMED, scores.WHOLE}
+    left = f'<earlier_files count="{shown.count(scores.GROUPED)}" first_turn="'
+    assert left in prompt
+    wrong = prompt.replace(left, left.replace('="', '="9', 1))
+    states = scores.files_shown(wrong, moment).values()
+    assert set(states) == {scores.ABSENT, scores.NAMED, scores.WHOLE}
+
+
+def test_a_quoted_line_is_not_a_files_own_text():
+    """The instructions name ``<evidence>`` bare, so only the section is read."""
+    moment = _files(_output(1, 9_000))
+    file = moment.case.uploaded_files[0]
+    quote = file.structural_index.splitlines()[3]
+    row = moment.case.evidence[0].model_copy(
+        update={
+            "evidence_id": "ev_0123456789ab",
+            "source_file_id": file.file_id,
+            "source_type": EvidenceSourceType.LOGS,
+            "extract": quote,
+        }
+    )
+    moment.case.evidence = [row]
+    prompt = replay.prompt_for(moment, WITH_TOOLS, processing_mode="directed_analysis")
+    assert f">{quote}</verbatim_quote" in prompt
+    assert scores.files_shown(prompt, moment) == {file.file_id: scores.NAMED}
 
 
 def test_a_fact_in_the_part_cut_from_a_file_is_not_held():

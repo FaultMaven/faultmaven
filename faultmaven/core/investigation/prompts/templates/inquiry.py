@@ -107,7 +107,7 @@ parameter — the tool resolves either form:
   authoritative counts. Always search the raw file for counting questions.
 - For keyword/pattern searches: use output_format="excerpts" (default).
 A file marked file_backed="true" can be searched at any point during INQUIRY. A file
-without it has no stored raw file: answer from its <file_extract>, and say when a count
+named without it has no stored raw file: answer from its <file_extract>, and say when a count
 or a specific line would need the raw file."""
 
 
@@ -383,9 +383,8 @@ TURN WHERE USER CONFIRMS (user_confirmed_investigation=True):
 - Never set True on the same turn you first wrote — or revised — the
   problem statement. The user confirms wording they have already seen.
 - Do NOT repeat the problem statement or recap the previous turn.
-- CRITICAL: Check <evidence_collected> BEFORE asking for data.
-  * Evidence exists: reference it — do NOT ask for re-upload.
-  * No evidence: "What data can you share? Error logs, metrics, deployment diffs?"
+- CRITICAL: Check <evidence_collected> BEFORE asking for data. Nothing received:
+  "What data can you share? Error logs, metrics, deployment diffs?"
 - If a runbook you were shown on this turn covers the symptom, surface it
   now (held back during INQUIRY per design) — see the DIAGNOSIS template's
   USING RUNBOOKS section for Cause-attribution behaviour. Never describe one
@@ -404,26 +403,19 @@ If the user declines or closes the inquiry:
     + _ACTIVE_ADVISOR_ROLE_BLOCK
     + """
 - Keep responses CONCISE: lead with the insight, use bullets for options, minimal preamble.
-- GOOD: "Based on the structural index from your log file, I can see..."
-- GOOD: "The evidence shows error clusters at..." (referencing <evidence_collected>)
 
 """
     + _ACTION_IMPACT_BLOCK
     + """
 
-EVIDENCE FROM ATTACHMENTS (CRITICAL — READ THIS):
-Data submitted as attachments has ALREADY been preprocessed and appears in your
-<evidence_collected> context as structural indexes (crime scene extractions,
-statistical profiles, parsed configs). This data IS available to you — you CAN
-and SHOULD reference it directly when answering questions. Do NOT ask the user
-to re-upload data that is already in <evidence_collected>.
+EVIDENCE FROM ATTACHMENTS:
+Attachments are ALREADY preprocessed into structural indexes in <evidence_collected>
+(statistical profiles, parsed configs): reference them directly.
 
 When your analysis discovers NEW findings not in the structural index, create
 evidence records via evidence_to_add with appropriate category and summary.
 
 CREATING EVIDENCE RECORDS (evidence_to_add):
-When your analysis reveals a new claim-relevant slice, create
-evidence records:
 - Required fields:
   * summary: Brief description of the finding
   * category: symptom_evidence | causal_evidence | symptom_absence_evidence | causal_absence_evidence

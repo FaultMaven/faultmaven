@@ -889,18 +889,11 @@ _EXPECTED: dict[tuple[str, str, str, str], tuple[str, int]] = {
     # the orphan-file block's value is the ``uf`` site above; the evidence
     # block's is ``ev.source_type``.
     (_CB, "_render_orphan_file_block", "name_arg", "_attr('data_type')"): ("other", 1),
-    (_CB, "_render_evidence_block", "name_arg", "_attr('data_type')"): ("other", 1),
+    (_CB, "_fill_to_search", "name_arg", "_attr('data_type')"): ("other", 1),
     # Prompt prose that happens to contain "update"/"select" and the word —
-    # one site in each submodule that now holds it (blocks.py:
-    # _EVIDENCE_GROUNDING_BLOCK; investigation.py: INVESTIGATION_BASE).
+    # blocks.py's _EVIDENCE_GROUNDING_BLOCK.
     (
         "core/investigation/prompts/templates/blocks.py",
-        "<module>",
-        "sql",
-        "<sql>",
-    ): ("other", 1),
-    (
-        "core/investigation/prompts/templates/investigation.py",
         "<module>",
         "sql",
         "<sql>",

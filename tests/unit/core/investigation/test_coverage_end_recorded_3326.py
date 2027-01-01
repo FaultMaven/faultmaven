@@ -54,6 +54,7 @@ from tests.unit.core.investigation.bound_rows import (
     ensure_subjects,
     mitigated,
 )
+from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 from tests.unit.core.investigation.test_timeline_rerank import _patch_flag
 
 pytestmark = pytest.mark.unit
@@ -356,7 +357,12 @@ def test_the_window_rerank_promotes_no_row_by_an_end_past_its_files_upload(
     for _ in range(2):
         row(RECORDED - timedelta(days=1), MINTED, EvidenceSourceType.LOGS)
     with _patch_flag(True):
-        rendered = _build_evidence_context(case, user_query=query)
+        rendered = _build_evidence_context(
+            case,
+            user_query=query,
+            processing_mode="directed_analysis",
+            given_tools=DEFAULT_GIVEN,
+        )
 
     def promoted(made) -> bool:
         start = rendered.index(f'id="{made.evidence_id}"')

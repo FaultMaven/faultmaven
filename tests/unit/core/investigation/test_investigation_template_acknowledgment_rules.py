@@ -40,17 +40,17 @@ class TestAcknowledgmentRulesPresent:
         scanning <evidence_collected>, stranding the investigation for
         one turn until the persona happened to send the missing file.
 
-        The rule must instruct the agent to verify against
-        <evidence_collected> BEFORE agreeing, and to name the missing
-        artifact if no match exists."""
+        The rule must instruct the agent to look among the listed files
+        before acknowledging, and to ask when none can be it."""
         assert 'VERIFY BEFORE ACKNOWLEDGING "ALREADY PROVIDED"' in INVESTIGATION_BASE
         # The rule must reference the evidence inventory the LLM has access
         # to — without this anchor, "verify" has no operational meaning.
         assert "<evidence_collected>" in INVESTIGATION_BASE
-        # The rule must require naming the missing artifact, not just
-        # acknowledging the gap abstractly. "I see X but not Y" is the
-        # operational shape that produces a useful next turn.
-        assert "name what's missing" in INVESTIGATION_BASE
+        # The rule must end in a question the user can answer: what is here,
+        # and what to send. That is what produces a useful next turn.
+        assert "If none can be it, say what you have and ask for it" in (
+            INVESTIGATION_BASE
+        )
 
     def test_verify_rule_paired_with_acknowledge_corrections(self):
         """The two rules are paired and should appear together so future

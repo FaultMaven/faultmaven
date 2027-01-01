@@ -25,6 +25,9 @@ sentence on what lets the engine mark the cause identified; and the
 mechanism row a hold cites (``R:held_open``, ``R:other_cause``,
 ``T:other_cause_disconfirmation``, ``D:omitted``) or whose standing
 candidate is now the bare one (``R:uncited_no_root``, ``T:uncited_no_root``).
+#3683 moved the ``state_summary`` of every fixture, in the ``Evidence:`` line,
+which counts the files received and the findings recorded, and the ``focus`` of
+the three that say "data never sent" for "missing data".
 The declared differences are kept out of the oracle as before.
 """
 

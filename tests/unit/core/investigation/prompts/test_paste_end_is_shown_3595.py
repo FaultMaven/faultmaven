@@ -157,11 +157,14 @@ _PLACES = {
 _places = pytest.mark.parametrize("place", sorted(_PLACES))
 
 
-def _render(case) -> str:
+_QUERY = "is the queue healthy again?"
+
+
+def _render(case, query: str = _QUERY) -> str:
     """The evidence block of a prompt whose turn prepared nothing."""
     return module._build_evidence_context(
         case,
-        user_query="is the queue healthy again?",
+        user_query=query,
         given_tools=DEFAULT_GIVEN,
         fence=PromptFence("0123456789abcdef"),
     )
@@ -312,29 +315,38 @@ _RAW = {
     **_CUT_BY_THE_STORE,
     **_NO_EDGE,
 }
-#: The first 48 bits of the sha256 of ``_block``, in ``sorted(_PLACES)`` order,
-#: as d8ad5f0da rendered it when run on this file's inputs.
+#: The first 48 bits of the sha256 of ``_block`` for an arrival and an earlier
+#: upload, as d8ad5f0da rendered it when run on this file's inputs. A recorded
+#: evidence's file is an earlier upload's block beside its row (#3683).
 _MAIN = {
-    "index": (0x3D7DC4779E4B, 0x5F81285B93FD, 0xB5070C697E36),
-    "capture": (0x28C4F86C46D3, 0x280A87F4050E, 0x8260CA608AFF),
-    "paste": (0xFF6C14D98BF4, 0x165C2FAD5840, 0x36B8FACA7D18),
-    "costly": (0xECA711B7C6D2, 0x3B40961A04A3, 0xFB57DCDD1B53),
-    "at_the_start": (0x30420F60B9DF, 0x8CEEDB90F361, 0xFA23843FCCD2),
-    "in_the_middle": (0x3113381456CD, 0x598F0EDB47EF, 0xD01C364E0187),
-    "at_the_end": (0x102E3FB97C69, 0x1B7D66DDDBF9, 0x65DD62CEA6D9),
-    "key_over_both_cuts": (0xCD83B1A34716, 0xB9A49A429DDB, 0x13CFB08FAE44),
-    "key_over_the_end": (0x3340C26D144D, 0xEAEF62B876AD, 0x968005EDC721),
-    "manifest_json": (0x753D5C308CDF, 0xB458AAEF77FD, 0x10A4B3B65E66),
-    "manifest_yaml": (0xBAED95F5EC9A, 0xFB9DAD45855D, 0x1B6512583FDE),
-    "manifest_among_lines": (0xC52077B0B8B9, 0xF0C4EC79C0E2, 0x0FF381D91CC7),
-    "store_kept_both_ends": (0x2A09CE77B872, 0x50BE4C1EC881, 0xDC51D23F78CD),
-    "store_kept_the_start": (0x2FB898F31438, 0x840CB722AF9C, 0x142263AA6448),
-    "one_line": (0xAD86F85A9CC5, 0x97A010B88811, 0x08BEC33CAEE4),
-    "no_line_end_at_the_start": (0x30A2FE7A24A5, 0xC33135811358, 0xC22EDA74F613),
-    "a_line_end_only_at_the_top": (0x58074459B65F, 0x981A6C71EEAE, 0x5FFCC4D29760),
-    "no_line_end_at_the_end": (0xA03C4A09180B, 0x231F6F6C9B92, 0x3DD7FB2F1D26),
-    "blank_start": (0x0E9E2450C08E, 0x4E54EF2F0A1E, 0x12D72429DEC9),
+    "index": (0x3D7DC4779E4B, 0x5F81285B93FD),
+    "capture": (0x28C4F86C46D3, 0x280A87F4050E),
+    "paste": (0xFF6C14D98BF4, 0x165C2FAD5840),
+    "costly": (0xECA711B7C6D2, 0x3B40961A04A3),
+    "at_the_start": (0x30420F60B9DF, 0x8CEEDB90F361),
+    "in_the_middle": (0x3113381456CD, 0x598F0EDB47EF),
+    "at_the_end": (0x102E3FB97C69, 0x1B7D66DDDBF9),
+    "key_over_both_cuts": (0xCD83B1A34716, 0xB9A49A429DDB),
+    "key_over_the_end": (0x3340C26D144D, 0xEAEF62B876AD),
+    "manifest_json": (0x753D5C308CDF, 0xB458AAEF77FD),
+    "manifest_yaml": (0xBAED95F5EC9A, 0xFB9DAD45855D),
+    "manifest_among_lines": (0xC52077B0B8B9, 0xF0C4EC79C0E2),
+    "store_kept_both_ends": (0x2A09CE77B872, 0x50BE4C1EC881),
+    "store_kept_the_start": (0x2FB898F31438, 0x840CB722AF9C),
+    "one_line": (0xAD86F85A9CC5, 0x97A010B88811),
+    "no_line_end_at_the_start": (0x30A2FE7A24A5, 0xC33135811358),
+    "a_line_end_only_at_the_top": (0x58074459B65F, 0x981A6C71EEAE),
+    "no_line_end_at_the_end": (0xA03C4A09180B, 0x231F6F6C9B92),
+    "blank_start": (0x0E9E2450C08E, 0x4E54EF2F0A1E),
 }
+
+
+#: The row's opening tag when it names the file, and when it does not.
+_CITED_ROW = re.compile(
+    r'<evidence id="ev_3595aaaaaaaa" label="[^"]+" '
+    r'file_id="file_3595aaaaaaaa" turn="10"(?: file_backed="true")? '
+)
+_UNCITED_ROW = '<evidence id="ev_3595aaaaaaaa" label="engine inference" '
 
 
 def _is_mains(name: str, place: str, text: str, **kwargs) -> bool:
@@ -342,8 +354,11 @@ def _is_mains(name: str, place: str, text: str, **kwargs) -> bool:
 
 
 def _is_mains_block(name: str, place: str, block: str) -> bool:
+    if place == "recorded_evidence":
+        block, rows = _CITED_ROW.subn(_UNCITED_ROW, block)
+        assert rows == 1
     digest = hashlib.sha256(block.encode()).digest()
-    mains = _MAIN[name][sorted(_PLACES).index(place)]
+    mains = _MAIN[name][place != "arrival"]
     return int.from_bytes(digest[:6], "big") == mains
 
 
@@ -361,7 +376,10 @@ def test_an_extractors_index_renders_as_before(place):
 
 @_places
 def test_a_page_capture_renders_as_before(place):
-    assert _is_mains("capture", place, _CAPTURE, source="page_capture")
+    """A row's file with the question left out: it orders a cited page."""
+    case = _prepare(_case(_CAPTURE, **_PLACES[place], source="page_capture"))
+    block = _render(case, "" if place == "recorded_evidence" else _QUERY)
+    assert _is_mains_block("capture", place, block)
 
 
 @_places

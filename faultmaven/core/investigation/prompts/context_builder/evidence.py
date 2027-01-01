@@ -1,6 +1,8 @@
+import functools
 import hashlib
 import logging
 import re
+import sys
 from datetime import datetime, time, timezone
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -156,8 +158,8 @@ def _score_evidence_for_tier_a(
     ev, case, time_window: Optional[tuple[datetime, datetime]] = None
 ) -> float:
     """
-    Score evidence for Tier A promotion. Higher score = more likely to get
-    full structural index in the LLM context.
+    Score an evidence row's relevance. Higher score = ranked earlier, and the
+    last to lose its summary, quote or search map.
 
     Scoring weights:
     - Data type priority (+2 logs/metrics, +1 config/code, 0 text): diagnostic
@@ -166,7 +168,7 @@ def _score_evidence_for_tier_a(
       is the most valuable context the agent can have.
     - Has structural content (+1): evidence whose source file carries
       a rich structural_index (preprocessing output) benefits more from
-      Tier A than items with minimal extraction.
+      a high rank than items with minimal extraction.
     - Coverage match (+4): Phase 3c — evidence whose coverage_*_ts
       intersects a time window mentioned in the current user turn.
       The +4 weight intentionally exceeds the data-type bonus so a
@@ -206,7 +208,7 @@ def _score_evidence_for_tier_a(
             break
 
     # Structural content richness: evidence whose backing file carries a
-    # rich structural_index benefits more from Tier A. Post-010 the
+    # rich structural_index benefits more from rank. Post-010 the
     # structural_index lives on the source UploadedFile (not on ev.extract,
     # which is just an optional verbatim quote and is typically small).
     file_meta = case.find_uploaded_file(getattr(ev, "source_file_id", None))
@@ -656,8 +658,8 @@ def _evidence_arrived_this_turn(ev, ev_file_meta, current_turn: int) -> bool:
     between them. ``Case.find_uploaded_file`` returns ``None`` for any falsy
     id, so a resolved file already implies a source id and testing
     ``ev.source_file_id is not None`` as well described a state that cannot
-    occur. Tier C passes ``None`` explicitly and takes the second branch by
-    the same rule the other two tiers take the first.
+    occur. An engine inference passes ``None`` and takes the second branch
+    by the same rule a file's row takes the first.
 
     ``ev_file_meta`` is also ``None`` when ``source_file_id`` IS set but does
     not resolve — a file the case aggregate did not load, or one removed out
@@ -806,7 +808,7 @@ def _evidence_label(ev, case=None, ev_file_meta=None) -> str:
     ``source_type`` → fallback.
 
     ``ev_file_meta`` is the already-resolved row when the caller has one —
-    the Tier A/B loops resolve it a line earlier, and re-resolving here made
+    the loops over rows resolve it a line earlier, and re-resolving here made
     it O(E x F) with the constant doubled. Resolution otherwise goes through
     ``case.find_uploaded_file`` and nowhere else.
     It previously ALSO had a ``file_lookup`` dict to fall back on, and the
@@ -888,31 +890,30 @@ def _omitted_marker(
     this_turn: List[str],
     given_tools: GivenTools,
     shown: int = _OMITTED_IDS_SHOWN,
+    inferences: int = 0,
 ) -> str:
     """INV-4's ``<evidence_omitted>``: how many items did not fit, and which
     of them are files uploaded this turn, the first *shown* by id, so the
-    model can reach them rather than read them as old evidence (#3252)."""
-    if not n_history and not this_turn:
+    model can reach them rather than read them as old evidence (#3252). The
+    engine's own *inferences* are counted apart: nobody sent them."""
+    count = n_history + len(this_turn)
+    if not count and not inferences:
         return ""
     note = (
-        "More evidence exists but did not fit this turn; use search_file to reach it."
+        "More evidence exists but did not fit this turn: see LISTED FILES."
         if has(given_tools, "search_file")
         # Not "ask for what you need": the user already sent it (#3625).
-        else "More evidence was received but not shown this turn; do not call it missing."
+        else "More evidence was received but not shown this turn: see LISTED FILES."
     )
-    attrs = f' count="{n_history + len(this_turn)}"'
+    attrs = f' count="{count}"' if count else ""
     if this_turn:
         attrs += f' current_turn_count="{len(this_turn)}"' + _attr(
             "current_turn_file_ids", " ".join(this_turn[:shown])
         )
-    return (
-        "  "
-        + fence.empty(
-            "evidence_omitted",
-            attrs + f' reason="prompt_budget" note="{note}"',
-        )
-        + "\n"
-    )
+    if inferences:
+        attrs += f' inference_count="{inferences}"'
+    attrs += ' reason="prompt_budget"' + (f' note="{note}"' if count else "")
+    return "  " + fence.empty("evidence_omitted", attrs) + "\n"
 
 
 def _fit_omitted_marker(
@@ -925,6 +926,7 @@ def _fit_omitted_marker(
     *,
     close: str = "",
     shown: int = _OMITTED_IDS_SHOWN,
+    inferences: int = 0,
 ) -> Tuple[int, int]:
     """How many of *this_turn*'s ids the omission marker names, and what it
     costs measured after *close*: up to *shown*, fewer when that marker would
@@ -934,7 +936,10 @@ def _fit_omitted_marker(
 
     def cost() -> int:
         return measure(
-            close + _omitted_marker(fence, n_history, this_turn, given_tools, shown)
+            close
+            + _omitted_marker(
+                fence, n_history, this_turn, given_tools, shown, inferences
+            )
         )
 
     spent = cost()
@@ -942,6 +947,70 @@ def _fit_omitted_marker(
         shown -= 1
         spent = cost()
     return shown, spent
+
+
+#: The newest engine inferences shown.
+_INFERENCES_SHOWN = 5
+
+#: The longest command a name line shows; a longer one is left out whole.
+_COMMAND_MAX_CHARS = 160
+
+
+def _command_line(uf) -> str:
+    """The command that produced a paste, ``""`` when it shows none: the first
+    line that starts with ``$ ``, of its first two.
+
+    It is whole or left out: a cut, or a line that goes on past a ``\\``, could
+    hide what marks a secret as one (#3595). Raw text only: an extractor's first
+    lines are its own.
+    """
+    extract = _parse_extract(uf.structural_index or "")[0]
+    if not _is_raw_text(uf, extract):
+        return ""
+    lines = (line.rstrip() for line in extract.strip().split("\n", 2)[:2])
+    command = next((line for line in lines if line.startswith("$ ")), "")
+    whole = len(command) <= _COMMAND_MAX_CHARS and not command.endswith("\\")
+    return command if whole else ""
+
+
+def _is_readable(uf, given: GivenTools) -> bool:
+    """``search_file`` is given and can read *uf* (#2375)."""
+    return has(given, "search_file") and _is_stored(uf)
+
+
+def _name_line(uf, fence: PromptFence, given: GivenTools) -> str:
+    """The element that names an earlier file whose text is not shown.
+
+    The command is its only body, on a line of its own: beside a tag or our own
+    words, the secret finder misses a key it finds in the file.
+    """
+    reads = "; search_file reads it" if _is_readable(uf, given) else ""
+    attrs = (
+        f"{_attr('file_id', uf.file_id)}{_label_attr(uf)}"
+        f' turn="{uf.uploaded_at_turn}"{_file_backed_attr(uf)}'
+        f' text="received, not shown{reads}"'
+    )
+    command = _command_line(uf)
+    if not command:
+        return "  " + fence.empty("uploaded_file", attrs) + "\n"
+    return fence.element("uploaded_file", command, attrs=attrs, indent="  ") + "\n"
+
+
+def _grouped_line(fence: PromptFence, turns: List[int]) -> str:
+    """The line for the earlier files the section does not name, by the turn
+    each was sent on: how many, and the first and last turn. A span and not a
+    list, so its size does not depend on which files they are."""
+    if not turns:
+        return ""
+    return (
+        "  "
+        + fence.empty(
+            "earlier_files",
+            f' count="{len(turns)}" first_turn="{min(turns)}"'
+            f' last_turn="{max(turns)}" note="received, not shown"',
+        )
+        + "\n"
+    )
 
 
 def _open_evidence_collected(fence: PromptFence) -> str:
@@ -966,10 +1035,12 @@ def _render_orphan_file_block(
     *,
     fence: PromptFence,
     given: GivenTools,
+    query: str = "",
+    advisory: Optional[str] = None,
 ) -> str:
-    """Render one orphan ``UploadedFile`` as an ``<uploaded_file>`` block.
+    """Render one ``UploadedFile`` as an ``<uploaded_file>`` block.
 
-    Shared by the current-turn floor and the historical Tier-D fill so both
+    Shared by the current-turn floor and the fill of earlier files so both
     paths produce byte-identical markup. The structural index is split into
     ``file_extract`` (per-item capped by :func:`_cut_to_item_cap`, with a
     truncation marker that points at ``search_file`` only when ``given`` has
@@ -1008,10 +1079,14 @@ def _render_orphan_file_block(
 
     ``elide_extract=True`` (directed-analysis index+stub) drops only the
     ``file_extract`` body but KEEPS ``search_map`` + ``file_meta`` — the same
-    render Evidence-backed Tier-A items get in that mode, so a not-yet-promoted
+    render a file's top rows get in that mode, so a not-yet-promoted
     orphan gets identical navigation hints (search_map), not a bare stub. A
     file with nothing stored is never elided, and no text here points
     ``search_file`` at it: that tool cannot read it (#2375).
+
+    ``query`` and ``advisory`` are for a file that evidence rows cite: a page
+    capture's sections are ordered by the query before the item cap, and the
+    rows' low-confidence advisory stands above the extract.
 
     ``fence`` carries this render's nonce onto every delimiter (#1217): the
     ``file_extract`` / ``search_map`` / ``file_meta`` bodies below are the
@@ -1019,8 +1094,9 @@ def _render_orphan_file_block(
     body — are what has to be unforgeable.
     """
     file_extract, search_map, file_meta = _parse_extract(uf.structural_index or "")
-    # search_file is pointed at a stored file only (#2375).
-    readable = has(given, "search_file") and _is_stored(uf)
+    if query and uf.is_page_capture:
+        file_extract = _rerank_page_capture_sections(file_extract, query)
+    readable = _is_readable(uf, given)
     file_id_attr = _attr("file_id", uf.file_id)
     name_attr = _label_attr(uf)
     data_type_attr = _attr("data_type", uf.data_type)
@@ -1082,6 +1158,8 @@ def _render_orphan_file_block(
         body = ""
         if uf.filename:
             body += f"[Source: {_safe_name(uf.display_name)}]\n"
+        if advisory:
+            body += f"{advisory}\n"
         body += file_extract + truncation_note
         entry += fence.element("file_extract", body, indent="    ") + "\n"
     if search_map and search_map.strip():
@@ -1257,13 +1335,13 @@ def _render_files_fitted(
     fence: PromptFence,
     given: GivenTools,
     measure: Callable[[str], int],
+    cited: dict,
     *,
     one_in_full: bool,
-) -> Tuple[str, list, int]:
+) -> Tuple[str, list, list]:
     """Render *files* as ``<uploaded_file>`` elements, in their order, into
     *room* tokens, never past *limit* (INV-EC-1b, #3252). Returns the render,
-    the files left out, and the tokens withheld: every file in full, less the
-    render (#3411).
+    the files left out, and the files in full.
 
     Each is in full or a summary stub. Which are in full is chosen smallest
     first, so one large file cannot crowd out several small ones: every stub
@@ -1272,19 +1350,14 @@ def _render_files_fitted(
     the smallest, while it fits *limit*. A file minted this turn has the
     first claim, ahead of a byte-identical re-submission (#3431). Stubs are kept in order while they
     fit *limit*; the rest are left out, for the omission marker to name.
-    *limit* None is no limit.
+    *limit* None is no limit. *cited* holds, by file id, what its rows add to a
+    file's full render.
     """
+    render = functools.partial(
+        _render_orphan_file_block, current_turn=current_turn, fence=fence, given=given
+    )
     renders = [
-        (
-            _render_orphan_file_block(uf, current_turn, fence=fence, given=given),
-            _render_orphan_file_block(
-                uf,
-                current_turn,
-                summary_only=True,
-                fence=fence,
-                given=given,
-            ),
-        )
+        (render(uf, **cited.get(uf.file_id, {})), render(uf, summary_only=True))
         for uf in files
     ]
     stubs = [measure(stub) for _, stub in renders]
@@ -1312,12 +1385,7 @@ def _render_files_fitted(
     text = "".join(
         full if i in in_full else stub for i, (full, stub) in enumerate(renders[:kept])
     )
-    # Measured as one string, as ``text`` is: a sum of per-file measures
-    # counts each piece's seam and would report a whole render as cut.
-    whole = "".join(full for full, _ in renders)
-    if text == whole:
-        return text, [], 0
-    return text, files[kept:], max(0, measure(whole) - measure(text))
+    return text, files[kept:], [files[i] for i in sorted(in_full)]
 
 
 def _fit_files_marking_omissions(
@@ -1327,26 +1395,26 @@ def _fit_files_marking_omissions(
     marker_room: Callable[[], int],
     *args,
     one_in_full: bool,
-) -> Tuple[str, list, int, int]:
+) -> Tuple[str, list, int, list]:
     """:func:`_render_files_fitted`, with room for the omission marker only
     when a file is left out (#3264): fitted first without it, and refitted
     within *room* and *limit* less ``marker_room()`` when one is. Returns the
     render, the files left out, the room set aside (0 when none is) and the
-    tokens withheld."""
-    text, left_out, withheld = _render_files_fitted(
+    files in full."""
+    text, left_out, in_full = _render_files_fitted(
         files, room, limit, *args, one_in_full=one_in_full
     )
     if not left_out:
-        return text, left_out, 0, withheld
+        return text, left_out, 0, in_full
     extra = marker_room()
-    text, left_out, withheld = _render_files_fitted(
+    text, left_out, in_full = _render_files_fitted(
         files,
         room - extra,
         None if limit is None else limit - extra,
         *args,
         one_in_full=one_in_full,
     )
-    return text, left_out, extra, withheld
+    return text, left_out, extra, in_full
 
 
 def _render_evidence_block(
@@ -1364,151 +1432,33 @@ def _render_evidence_block(
     measure: Optional[Callable[[str], int]] = None,
     withheld: Optional[List[int]] = None,
 ) -> str:
+    """Fit ``<evidence_collected>`` to its allotment.
+
+    This turn's files come first (INV-EC-1). What follows depends on whether
+    the step can read a file for itself: a directed-analysis step with
+    ``search_file`` takes :func:`_fill_to_search`, any other
+    :func:`_fill_to_read`. Every earlier file is named, or counted in the
+    grouped line (#3683), whose room is set aside only when a file is left out
+    (#3264): the section is then fitted again with it, this turn's files as they
+    were. When that is past the allotment, and larger than before, the omission
+    marker counts the files instead.
     """
-    Build the evidence context section using a three-tier sliding window.
-
-    This replaces the simple last-10 evidence list with a tiered system that
-    includes structural indexes for recent data evidence, fixing the
-    "I don't have access to file content" bug.
-
-    Tier A: Top N file-backed evidence items (``source_file_id IS NOT NULL``)
-            by relevance score → include the file's structural_index from
-            uploaded_files, capped per item. Scored by data type, hypothesis
-            linkage, content richness, and recency.
-    Tier B: Remaining file-backed evidence → summary only.
-    Tier C: Engine inferences (``source_file_id IS NULL``,
-            ``source_type=ENGINE_INFERENCE``) → summary only, always.
-
-    Token budget: ~4000 tokens dedicated. Worst case: 3 Tier A items x 4000
-    chars = 12,000 chars (~3000 tokens).
-    """
-    measure = measure or _chars_as_tokens
-    allotment = _evidence_allotment(token_budget, provider_name, model_name)
-
-    def withhold(tokens: int) -> None:
-        if withheld is not None and tokens > 0:
-            withheld.append(tokens)
-
+    measure = functools.cache(measure or _chars_as_tokens)
+    current_turn = getattr(case, "current_turn", 0) or 0
     close = fence.close("evidence_collected")
+    files = [
+        uf
+        for uf in _in_upload_order(getattr(case, "uploaded_files", None) or [])
+        if uf.file_id is not None
+    ]
+    if not case.evidence and not any(
+        structural_index_is_searchable(uf.structural_index) for uf in files
+    ):
+        placeholder = "No formal evidence collected yet.\n"
+        return _open_evidence_collected(fence) + placeholder + close
 
-    if not case.evidence:
-        # Post-010 strict evidence model: during INQUIRY, files are stored on
-        # uploaded_files (not promoted to Evidence until INVESTIGATING). Surface
-        # structural_index here so the INQUIRY template's <file_extract> reference
-        # resolves and the agent can characterize the file on the first turn.
-        if hasattr(case, "uploaded_files") and case.uploaded_files:
-            files_with_content = [
-                uf
-                for uf in case.uploaded_files
-                if structural_index_is_searchable(uf.structural_index)
-            ]
-            if files_with_content:
-                # Same render as the current-turn floor and the Tier-D fill:
-                # _render_orphan_file_block, not a third hand-rolled copy of
-                # it. The copy that used to live here was verbatim, which is
-                # exactly why it was a liability — every change to the
-                # <uploaded_file> markup had to be made twice, and the #666
-                # naming change was the second time that bill came due. Fitted
-                # to the allotment as the evidence path is (INV-EC-1b): this
-                # turn's files first, ahead of earlier turns', which get what
-                # they leave.
-                result = _open_evidence_collected(fence)
-                left_out: dict = {True: []}
-                shown = _OMITTED_IDS_SHOWN
-                for this_turn in (True, False):
-                    group = [
-                        uf
-                        for uf in _this_turn_first(
-                            files_with_content, case.current_turn
-                        )
-                        if uf.arrived_on(case.current_turn) is this_turn
-                    ]
-                    limit = head_limit if this_turn else allotment
-                    base = measure(result)
-                    # Room for the close and the marker as it stands: this
-                    # turn's group holds a marker counting the earlier turns'
-                    # files; a later group, the one naming this turn's files
-                    # left out. The marker's room for the group's own files is
-                    # set aside only when one is left out (#3264); this turn's
-                    # group measures it on its first files within the head
-                    # limit and settles the ids it names within that room.
-                    named = [str(uf.file_id) for uf in left_out[True]]
-                    n_rest = len(files_with_content) - len(group) if this_turn else 0
-                    now = measure(
-                        close
-                        + _omitted_marker(fence, n_rest, named, given_tools, shown)
-                    )
-
-                    def marker_room(group=group, named=named, base=base, now=now):
-                        nonlocal shown
-                        if this_turn:
-                            shown, cost = _fit_omitted_marker(
-                                fence,
-                                len(files_with_content) - len(group),
-                                [str(uf.file_id) for uf in group],
-                                given_tools,
-                                measure,
-                                None if limit is None else limit - base,
-                                close=close,
-                                shown=shown,
-                            )
-                        else:
-                            cost = measure(
-                                close
-                                + _omitted_marker(
-                                    fence, len(group), named, given_tools, shown
-                                )
-                            )
-                        return max(0, cost - now)
-
-                    text, left_out[this_turn], extra, cut = (
-                        _fit_files_marking_omissions(
-                            group,
-                            allotment - base - now,
-                            None if limit is None else limit - base - now,
-                            marker_room,
-                            case.current_turn,
-                            fence,
-                            given_tools,
-                            measure,
-                            one_in_full=this_turn,
-                        )
-                    )
-                    withhold(cut)
-                    if this_turn and left_out[True]:
-                        # The room was set aside for this turn's first files;
-                        # the ids named are those left out, settled within it.
-                        shown, _ = _fit_omitted_marker(
-                            fence,
-                            n_rest,
-                            [str(uf.file_id) for uf in left_out[True]],
-                            given_tools,
-                            measure,
-                            now + extra,
-                            close=close,
-                            shown=shown,
-                        )
-                    result += text
-                    if this_turn and current_turn_head is not None:
-                        current_turn_head.append(len(result))
-                result += _omitted_marker(
-                    fence,
-                    len(left_out[False]),
-                    [str(uf.file_id) for uf in left_out[True]],
-                    given_tools,
-                    shown,
-                )
-                return result + close
-        return (
-            _open_evidence_collected(fence)
-            + "No formal evidence collected yet.\n"
-            + fence.close("evidence_collected")
-        )
-
-    # Separate evidence by source for tiered treatment. Post-010: the
-    # ``form`` column was dropped; source_file_id IS NOT NULL is the
-    # marker for file-backed evidence. The source-invariant CHECK admits
-    # a fileless row only as source_type=ENGINE_INFERENCE.
+    # Separate evidence by source: a fileless row is an engine inference
+    # (the source-invariant CHECK admits no other).
     data_evidence = []  # source_file_id IS NOT NULL
     text_evidence = []  # source_file_id IS NULL (engine inferences)
     for ev in case.evidence:
@@ -1518,7 +1468,7 @@ def _render_evidence_block(
             text_evidence.append(ev)
 
     # Phase 3c — extract a time window from the user's turn when the
-    # feature flag is on. The parsed window feeds into the Tier A
+    # feature flag is on. The parsed window feeds into the relevance
     # scoring so evidence whose coverage intersects can outrank items
     # that would otherwise score higher on data-type or recency.
     time_window = None
@@ -1532,30 +1482,12 @@ def _render_evidence_block(
         # base ranking is still valid.
         time_window = None
 
-    # ONE relevance ordering drives every decision over file-backed evidence:
-    # which rows are Tier A, which of those keep their full render when the
-    # budget squeezes, and which Tier B summaries survive when even summaries do
-    # not all fit. Logs/metrics with hypothesis linkage beat READMEs/CITATIONs
-    # regardless of upload order.
-    #
-    # It used to decide only the first of the three (#1609). Tier A was then
-    # rebuilt from ``data_evidence`` order, which is ``case.evidence`` order —
-    # and both repositories load that ``ORDER BY created_at DESC`` — so the
-    # budget downgrade below, which walks its list in order, evicted the OLDEST
-    # row rather than the least relevant, and a highly-scored log lost its full
-    # render to a lower-scoring row that merely arrived later. Nothing noticed
-    # because every fixture had score and recency agreeing.
-    #
-    # Rows render in this order too (most relevant first). There is no
-    # chronological reading order to preserve: no ``<evidence>`` element carries
-    # a turn, the orphan floor renders ahead of all of them, Tier B follows
-    # Tier A whatever their ages, and "this arrived now" is carried by
-    # ``fresh_this_turn``, not by position.
-    #
-    # Ties break on recency, and deliberately: ``_evidence_recency_key`` is part
-    # of the sort key rather than inherited from the input order through sort
-    # stability, so the tiebreak holds whatever order ``case.evidence`` arrives
-    # in (loaded newest-first, appended to oldest-last within a turn).
+    # One relevance ordering drives every decision over file-backed rows: which
+    # are rendered in full, and which give way when they do not all fit (#1609).
+    # Logs and metrics with hypothesis linkage beat READMEs whatever the upload
+    # order, and the rows render in this order too. Ties break on recency, in
+    # the key and not by sort stability, so the order ``case.evidence`` arrives
+    # in does not matter.
     relevance = {
         id(ev): _score_evidence_for_tier_a(ev, case, time_window=time_window)
         for ev in data_evidence
@@ -1565,102 +1497,68 @@ def _render_evidence_block(
         key=lambda ev: (relevance[id(ev)], _evidence_recency_key(ev)),
         reverse=True,
     )
-    current_turn = getattr(case, "current_turn", 0) or 0
-    # INV-EC-1's current-turn floor is the ORPHAN-FILE pass below, which keys on
-    # the FILE (``uf.arrived_on(current_turn)``) and is the arm that
-    # delivers the guarantee. A second, row-shaped copy of it used to sit here
-    # (force any ``ev.collected_at_turn == current_turn`` row into Tier A, then
-    # sort those rows first) and could never fire: an Evidence row is minted
-    # after the model answers, so at prompt-build time every row is historical —
-    # see :func:`_evidence_arrived_this_turn` for why the data turn, not the row turn, is
-    # what "this turn" means here. Deleted as obsolete in #1603.
-    tier_a = scored[:EVIDENCE_CONTEXT_RECENT_COUNT]
-    # Filled by the Tier A loop; Tier B is then everything else, in ``scored``
-    # order, so a row downgraded out of Tier A outranks every row that was never
-    # in it when summaries compete for the budget.
-    rendered_full: set[int] = set()
-    # The full cost of each row given way to Tier B (#3411).
-    given_way: dict[int, int] = {}
 
-    # Model-aware budget; falls back to the module-level char cap when the
-    # provider is unknown (read live so test monkeypatching still drives it).
-    # Under the allocator, the caller passes the bounds it will grant, in its
-    # own token counts (``token_budget``, ``head_limit`` and ``measure``), so the
-    # block fits what it will be granted and is not re-truncated (INV-EC-1b),
-    # while the head limit holds the envelope and a marker of counts alone.
-
-    # Directed-analysis index+stub: in DA turns, historical evidence carries only
-    # its addressable stub + search_map, not the large <file_extract> body — the
-    # agent fetches specifics via search_file. Validated (A/B + eval, no conclusion
-    # regression), so it is the standing behavior rather than a flag. Gated on TWO
-    # conditions, both required:
-    #   1. this is a directed_analysis turn, AND
-    #   2. search_file is in the turn's given set — it will ACTUALLY run this
-    #      turn (#1939: the set, not a capability bool). Without (2)
-    #      a tool-less / tool-incapable turn would be stranded with a stub that
-    #      points at a tool it cannot call (NO INCORRECT CONCLUSION). "directed_
-    #      analysis" is the classifier's ambiguous default and does NOT by itself
-    #      imply tool calling works, so tool-availability must be checked here.
-    # The file the user uploaded THIS turn keeps its full extract, because it has
-    # no Evidence row yet and renders through the orphan floor below, which does
-    # not elide (freshness / INV-EC-1). Nothing is carved out of the evidence
-    # tiers for it — there is nothing there to carve out (#1603).
+    # A directed-analysis step that can search takes the index and stubs; one
+    # that cannot would be sent to a tool it does not have, so both are
+    # required ("directed_analysis" is also the classifier's default, #1939).
     da_index_only = processing_mode == "directed_analysis" and has(
         given_tools, "search_file"
     )
+    # A file minted this turn has no Evidence row yet; a byte-identical
+    # re-submission may be cited already, and is here all the same (#3431).
+    referenced_file_ids = {str(ev.source_file_id) for ev in data_evidence}
+    current_turn_orphans = [
+        uf
+        for uf in _this_turn_first(files, current_turn)
+        if uf.arrived_on(current_turn)
+        and (
+            str(uf.file_id) not in referenced_file_ids
+            or uf.resubmitted_on(current_turn)
+        )
+        and structural_index_is_searchable(uf.structural_index)
+    ]
+    earlier = [
+        uf
+        for uf in files
+        if uf not in current_turn_orphans
+        and (
+            str(uf.file_id) in referenced_file_ids
+            or structural_index_is_searchable(uf.structural_index)
+        )
+    ]
 
-    result = _open_evidence_collected(fence)
-    # The fenced envelope, the close and the omission marker are counted up
-    # front, so the block fits its allotment whole (#3252).
-    n_items = len(case.evidence) + len(getattr(case, "uploaded_files", None) or [])
-    counted = measure(close + _omitted_marker(fence, n_items, [], given_tools))
-    total = measure(result) + counted
-    marker_room_set_aside = counted
-    # INV-4: count evidence items skipped for budget (Tiers B/C/D) so their
-    # omission is never silent — a marker is emitted before the closing tag.
-    n_omitted = 0
+    # A step that reads files here shows a cited file's text with what its rows
+    # add: a page capture's sections in the question's order, and the advisory.
+    cited: dict[str, dict] = {}
+    for ev in [] if da_index_only else scored:
+        adds = cited.setdefault(ev.source_file_id, {"query": user_query})
+        adds["advisory"] = _confidence_marker(ev)[1] or adds.get("advisory")
 
-    # File ids already backed by an Evidence row — computed once and reused by
-    # both the current-turn floor and the historical Tier-D fill (they used to
-    # recompute this identical set independently).
-    referenced_file_ids = {
-        str(ev.source_file_id) for ev in case.evidence if ev.source_file_id is not None
-    }
+    def fit(
+        allotment: int, head_limit: Optional[int], grouped_room: int = 0
+    ) -> Tuple[str, int, list]:
+        """Fit the section once, with *grouped_room* held for the grouped line
+        (none: the marker counts what it would), out of what this turn's files
+        leave: its text, the length of the head that holds those files, and the
+        earlier files not named."""
+        result = _open_evidence_collected(fence)
+        # The fenced envelope, the close and the omission marker are counted up
+        # front, so the block fits its allotment whole (#3252).
+        n_items, n_apart = len(case.evidence), 0
+        if not da_index_only:
+            n_items, n_apart = len(data_evidence), len(text_evidence)
+        n_items += len(earlier)
+        counted = measure(
+            close + _omitted_marker(fence, n_items, [], given_tools, inferences=n_apart)
+        )
+        total = measure(result) + counted
 
-    # === Current-turn orphan-file floor (INV-EC-1, INV-EC-1b) ===
-    # Every file THIS turn carried (``UploadedFile.arrived_on``), the files
-    # minted this turn first. A file minted this turn has no Evidence row yet.
-    # A byte-identical re-submission is an earlier row the dedup handed back
-    # (#3431), and may be cited already: it is here all the same, as the
-    # user's submission this turn, rendered as any is (a Tier A row citing a
-    # file renders its extract too, as several rows citing one file do), and
-    # never elided, while its rows can give way to Tier B or be elided.
-    # Files uploaded THIS turn with no Evidence row yet are the exact blind spot
-    # that made the agent read a stale file: they used to land in the historical
-    # Tier-D fill, after older evidence had consumed the budget, and get dropped.
-    # Every current-turn orphan is ALWAYS rendered, FIRST, and ALWAYS marked
-    # handled (so Tier D neither re-renders nor drops it): in full while it fits
-    # the block's allotment, ahead of all history, otherwise as a summary stub
-    # that keeps the file present and search_file-addressable (INV-EC-1/EC-3).
-    # Nothing is held back for history: it gets what this turn leaves (#3252;
-    # this used to be a reserve of half the allotment that capped this turn's
-    # full renders, so a small paste beside a large log was stubbed while
-    # older turns filled the room it left).
-    handled_file_ids: set[str] = set()
-    omitted_this_turn: List[str] = []
-    shown_ids = _OMITTED_IDS_SHOWN
-    if current_turn > 0 and getattr(case, "uploaded_files", None):
-        current_turn_orphans = [
-            uf
-            for uf in _this_turn_first(case.uploaded_files, current_turn)
-            if uf.file_id is not None
-            and uf.arrived_on(current_turn)
-            and (
-                str(uf.file_id) not in referenced_file_ids
-                or uf.resubmitted_on(current_turn)
-            )
-            and structural_index_is_searchable(uf.structural_index)
-        ]
+        # === This turn's files (INV-EC-1, INV-EC-1b) ===
+        # Each is ALWAYS rendered, FIRST: in full while it fits the block's
+        # allotment, ahead of all history, otherwise as a summary stub that
+        # keeps it present and search_file-addressable. Nothing is held back
+        # for history (#3252).
+        shown_ids = _OMITTED_IDS_SHOWN
 
         # The marker names this turn's files left out by id. ``total`` holds
         # it counting alone; the room its ids add is set aside only when a
@@ -1671,16 +1569,17 @@ def _render_evidence_block(
             nonlocal shown_ids
             shown_ids, named = _fit_omitted_marker(
                 fence,
-                n_items - len(current_turn_orphans),
+                n_items,
                 [str(uf.file_id) for uf in current_turn_orphans],
                 given_tools,
                 measure,
                 None if head_limit is None else head_limit - total + counted,
                 close=close,
+                inferences=n_apart,
             )
             return max(0, named - counted)
 
-        floor, left_out, extra, cut = _fit_files_marking_omissions(
+        floor, left_out, extra, in_full = _fit_files_marking_omissions(
             current_turn_orphans,
             allotment - total,
             None if head_limit is None else head_limit - total,
@@ -1689,77 +1588,120 @@ def _render_evidence_block(
             fence,
             given_tools,
             measure,
+            cited,
             one_in_full=True,
         )
-        withhold(cut)
         result += floor
-        total += measure(floor) + extra
-        marker_room_set_aside += extra
+        head = len(result)
+        # A case with no file at all pays nothing for its empty head: the counter
+        # gives 1 for an empty text.
+        total += (measure(floor) if files else 0) + extra
         omitted_this_turn = [str(uf.file_id) for uf in left_out]
-        handled_file_ids.update(str(uf.file_id) for uf in current_turn_orphans)
+        shown_ids, _ = _fit_omitted_marker(
+            fence,
+            n_items,
+            omitted_this_turn,
+            given_tools,
+            measure,
+            counted + extra,
+            close=close,
+            shown=shown_ids,
+            inferences=n_apart,
+        )
+        if not case.evidence:
+            marker = _omitted_marker(
+                fence, 0, omitted_this_turn, given_tools, shown_ids
+            )
+            total = measure(result) + measure(close + marker)
+
+        room = allotment - total - grouped_room
+        rest = (case, fence, scored, text_evidence, earlier, room, given_tools, measure)
+        if da_index_only:
+            text, unnamed, *omitted = _fill_to_search(*rest, user_query)
+        else:
+            whole = {uf.file_id for uf in in_full}
+            text, unnamed, *omitted = _fill_to_read(*rest, cited, allotment // 5, whole)
+        # INV-4: never drop evidence silently. An earlier file is named, or
+        # counted in the grouped line or, in a fit without its room, in the
+        # marker; what else did not fit, in the marker.
+        result += text
+        if grouped_room:
+            result += _grouped_line(fence, [uf.uploaded_at_turn for uf in unnamed])
+        else:
+            omitted[0] += len(unnamed)
+        result += _omitted_marker(
+            fence, omitted[0], omitted_this_turn, given_tools, shown_ids, omitted[1]
+        )
+        return result + close, head, unnamed
+
+    allotment = _evidence_allotment(token_budget, provider_name, model_name)
+    text, head, unnamed = fit(allotment, head_limit)
+    if unnamed:
+        # Room for the widest line the files left out could need.
+        turns = [max(uf.uploaded_at_turn for uf in earlier)] * len(earlier)
+        room = measure(_grouped_line(fence, turns))
+        refit = fit(allotment, head_limit, room)
+        if measure(refit[0]) <= max(allotment, measure(text)):
+            text, head, _ = refit
     if current_turn_head is not None:
-        current_turn_head.append(len(result))
+        current_turn_head.append(head)
+    if withheld is not None and (whole := fit(sys.maxsize, None)[0]) != text:
+        withheld.append(max(0, measure(whole) - measure(text)))
+    return text
 
-    # Tier A: Recent data evidence with structural index
-    for ev in tier_a:
-        # Post-010: the structural index (file_extract + search_map +
-        # file_meta JSON) lives on uploaded_files.structural_index, not
-        # on ev.extract. The Evidence row carries an optional verbatim
-        # quote in ev.extract instead. We render the structural index
-        # first (orientation content) and append the quote (if any) as
-        # the LLM's claim-supporting snippet.
+
+def _fill_to_search(
+    case: Case,
+    fence: PromptFence,
+    rows: list,
+    inferences: list,
+    earlier: list,
+    room: int,
+    given: GivenTools,
+    measure: Callable[[str], int],
+    user_query: str,
+) -> Tuple[str, list, int, int]:
+    """What follows this turn's files on a step that reads them by search: the
+    most relevant rows with their file's ``search_map``, the other rows as
+    summaries, the newest inferences, then the earlier files no row cites,
+    newest first. A stored file's extract is elided everywhere here: the model
+    fetches specifics with ``search_file``; one with nothing stored keeps it,
+    because that tool cannot read it (#2375). Before the first row, the newest
+    files that fit, in full or as stubs. Returns the text, the earlier files it
+    does not name, and how many rows and inferences did not fit."""
+    current_turn = getattr(case, "current_turn", 0) or 0
+    if not case.evidence:
+        # Fitted newest first, so that the files left out are the oldest; then
+        # the others again, in upload order.
+        fitted = functools.partial(_render_files_fitted, one_in_full=False)
+        args = (room, room, current_turn, fence, given, measure, {})
+        n_out = len(fitted(earlier[::-1], *args)[1])
+        return fitted(earlier[n_out:], *args)[0], earlier[:n_out], 0, 0
+
+    result = ""
+    rendered_full: set[int] = set()
+    for ev in rows[:EVIDENCE_CONTEXT_RECENT_COUNT]:
         ev_file_meta = case.find_uploaded_file(ev.source_file_id)
-        structural_index_raw = (
-            ev_file_meta.structural_index if ev_file_meta is not None else ""
-        ) or ""
-        file_extract, search_map, file_meta = _parse_extract(structural_index_raw)
+        file_extract, search_map, file_meta = _parse_extract(
+            (ev_file_meta.structural_index if ev_file_meta is not None else "") or ""
+        )
 
-        # Rerank page capture sections by query relevance before truncation
-        # so the most pertinent panels/messages survive the per-item char cap.
-        # ``uf.is_page_capture``, not a hand-comparison against
-        # ``upload_source``. That column USED to be fabricated downstream and
-        # arrived as ``file_upload`` for captures reaching the engine, which
-        # silently stopped this rerank running on exactly the inputs it exists
-        # for; #1201 fixed the fabrication. The property is still the right
-        # call: it reconciles the tag with the minted filename in one place, so
-        # this holds for rows written before that fix and for any row whose tag
-        # is absent or stale.
+        # A page capture's most pertinent sections survive the item cap.
         is_page_capture = ev_file_meta is not None and ev_file_meta.is_page_capture
         if user_query and is_page_capture:
             file_extract = _rerank_page_capture_sections(file_extract, user_query)
 
         truncation_note = ""
-
-        # In DA index-only mode, evidence drops its file_extract body (stub +
-        # search_map only). No row here needs exempting: a file minted this
-        # turn has no Evidence row yet, and a file re-submitted this turn
-        # (#3431) keeps its extract in the floor above, whatever its rows do
-        # here (#1603).
-        # A row whose file has nothing stored keeps its extract: the elision
-        # sends the model to search_file, which cannot read it (#2375).
-        suppress_extract = da_index_only and _is_stored(ev_file_meta)
-
+        suppress_extract = _is_stored(ev_file_meta)
         # Per-item cap applies to file_extract (the orientation content)
         if (
             not suppress_extract
             and len(file_extract) > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
         ):
             file_extract, truncation_note = _cut_to_item_cap(
-                file_extract,
-                ev_file_meta,
-                (
-                    " Use search_file with the evidence id above to search "
-                    "for specific content in the raw file."
-                    if has(given_tools, "search_file") and _is_stored(ev_file_meta)
-                    else ""
-                ),
+                file_extract, ev_file_meta, ""
             )
 
-        # Total budget cap. A suppressed extract contributes no extract bytes to
-        # the estimate. No item here is exempt: the floor above is what
-        # guarantees this turn's files, so the carve-out this loop used to
-        # carry ("skip the downgrade while the reserve has room") guarded
-        # nothing the floor does not (#1603).
         # Rendered, then measured: a row that does not fit is taken back out.
         entry_start = len(result)
 
@@ -1771,11 +1713,6 @@ def _render_evidence_block(
         file_id_attr = ""
         if ev.source_file_id and ev_file_meta is not None:
             file_id_attr = _attr("file_id", ev.source_file_id)
-        # Post-010: file-backed evidence has source_file_id set and a
-        # raw file behind it. ``file_backed`` is provenance only: this row's
-        # raw file is held (a stored file, #2375). It says nothing about which
-        # tools the turn gives (#1969); the tool text, gated on the turn's
-        # tools, says that.
         file_backed_attr = _file_backed_attr(ev_file_meta)
         confidence_attr, confidence_advisory = _confidence_marker(ev)
         fresh_attr = _fresh_this_turn_attr(
@@ -1797,10 +1734,7 @@ def _render_evidence_block(
             fence.element("summary", str(ev.summary), indent="    ", inline=True) + "\n"
         )
         if file_extract.strip() and suppress_extract:
-            # DA index-only: elide the extract body, keep the file addressable.
-            # The <search_map> below and the evidence id/file_id on the tag give
-            # the agent everything it needs to search_file for specifics (INV-4:
-            # the elision is marked, never silent).
+            # The elision is marked, never silent (INV-4).
             result += (
                 fence.element(
                     "file_extract",
@@ -1813,9 +1747,6 @@ def _render_evidence_block(
                 + "\n"
             )
         elif file_extract.strip():
-            role_attr = (
-                ' role="orientation"' if processing_mode == "directed_analysis" else ""
-            )
             # Content-level source attribution: reinforces the XML attribute
             # so the LLM sees which file this content belongs to while reading
             # through multi-evidence blocks, not just in the enclosing tag.
@@ -1826,12 +1757,12 @@ def _render_evidence_block(
                 body += f"{confidence_advisory}\n"
             body += file_extract + truncation_note
             result += (
-                fence.element("file_extract", body, attrs=role_attr, indent="    ")
+                fence.element(
+                    "file_extract", body, attrs=' role="orientation"', indent="    "
+                )
                 + "\n"
             )
-        # Post-010: surface the agent's verbatim quote (when present) as a
-        # distinct claim-supporting snippet, separate from the file's
-        # structural index above.
+        # The agent's verbatim quote, apart from the file's own index above.
         if ev.extract and ev.extract.strip():
             result += (
                 fence.element(
@@ -1856,186 +1787,182 @@ def _render_evidence_block(
             )
         result += "  " + fence.close("evidence") + "\n"
         cost = measure(result[entry_start:])
-        if total + cost > allotment:
-            # Downgrade to Tier B (summary only). ``tier_a`` is in relevance
-            # order, so the row that gives way is the least relevant one that
-            # does not fit — not the oldest (#1609). Skip, not break: a smaller,
-            # less relevant row behind it may still fit.
+        if cost > room:
+            # Summary only, below. Skip, not break: a smaller, less relevant
+            # row behind it may still fit.
             result = result[:entry_start]
-            given_way[id(ev)] = cost
             continue
         rendered_full.add(id(ev))
-        total += cost
+        room -= cost
 
-    # Tier B: every file-backed row without a full render (summary only), in
-    # relevance order — the rows downgraded out of Tier A first.
-    tier_b = [ev for ev in scored if id(ev) not in rendered_full]
-    for ev in tier_b:
-        ev_file_meta = case.find_uploaded_file(ev.source_file_id)
-        label = _evidence_label(ev, case, ev_file_meta)
-        label_attr = _attr("label", label)
-        file_id_attr = ""
-        if ev.source_file_id and ev_file_meta is not None:
-            file_id_attr = _attr("file_id", ev.source_file_id)
-        file_backed_attr = _file_backed_attr(ev_file_meta)
-        confidence_attr, _ = _confidence_marker(ev)
-        fresh_attr = _fresh_this_turn_attr(
-            _evidence_arrived_this_turn(ev, ev_file_meta, case.current_turn)
-        )
-        observed_attr = _observed_attr(ev, case)
-        duplicate_attr = _identical_to_prior_attr(ev_file_meta, case.current_turn)
-        entry = "  " + fence.open(
-            "evidence",
-            f' id="{ev.evidence_id}"{label_attr}{file_id_attr}{file_backed_attr}'
-            f"{confidence_attr}{fresh_attr}{observed_attr}{duplicate_attr}",
-        )
-        entry += (
-            fence.element("summary", str(ev.summary), inline=True)
-            + fence.close("evidence")
-            + "\n"
-        )
-        # Skip (not break) over-budget summaries so a single large item never
-        # drops every lower-ranked item behind it (INV-EC-2).
-        cost = measure(entry)
-        if total + cost > allotment:
-            n_omitted += 1
-            withhold(given_way.get(id(ev), cost))
-            continue
-        result += entry
-        withhold(given_way.get(id(ev), cost) - cost)
-        total += cost
-
-    # Tier C: engine inferences (never file-backed — no source file;
-    # source_file_id IS NULL here per the source-invariant). The summary
-    # states what the engine derived and from what; an extract, when one is
-    # present, is rendered as its verbatim_quote.
-    # INV-4: the 5-most-recent cap drops OLDER inferences — count it so the
-    # <evidence_omitted> marker reflects the omission (these have no
-    # source_file_id, so the marker signals it, since search_file can't reach
-    # them).
-    #
-    # "Most recent" is stated by key, not read off list order: ``case.evidence``
-    # arrives newest-first from both repositories, so the ``[-5:]`` slice this
-    # used to take over it kept the five OLDEST fileless rows in production — the
-    # same inherited-order misreading as #1609's Tier A. Rendered NEWEST first,
-    # because the loop below is a skip-not-break fill against the shared
-    # budget: whatever comes first gets the room, so under pressure the older
-    # of the five give way, not the newest.
-    n_omitted += max(0, len(text_evidence) - 5)
-    for ev in sorted(text_evidence, key=_evidence_recency_key, reverse=True)[:5]:
-        label = _evidence_label(ev, case)
-        label_attr = _attr("label", label)
-        # One rule, three tiers. There is no file to defer to here —
-        # ``source_file_id`` is NULL per the source-invariant noted above — so
-        # ``None`` is the exact and only argument, and it cannot raise the way
-        # passing ``ev_file_meta`` would (not in scope in this loop). The
-        # helper then returns ``collected_at_turn``, which IS the data turn for
-        # an engine inference: the engine derived it on the turn this row was
-        # created. Calling it rather
-        # than restating its answer is the point — two copies of one rule is
-        # the divergence #512 exists to close (#512).
-        fresh_attr = _fresh_this_turn_attr(
-            _evidence_arrived_this_turn(ev, None, case.current_turn)
-        )
-        observed_attr = _observed_attr(ev, case)
-        quote_block = ""
-        if ev.extract and ev.extract.strip():
-            quote_block = fence.element(
-                "verbatim_quote", ev.extract.strip(), inline=True
-            )
-        entry = (
-            "  "
-            + fence.open(
-                "evidence",
-                f' id="{ev.evidence_id}"{label_attr}{fresh_attr}{observed_attr}',
-            )
-            + fence.element("summary", str(ev.summary), inline=True)
-            + quote_block
-            + fence.close("evidence")
-            + "\n"
-        )
-        cost = measure(entry)
-        if total + cost > allotment:
-            n_omitted += 1
-            withhold(cost)
-            continue
-        result += entry
-        total += cost
-
-    # Tier D — pending uploads not yet promoted to Evidence.
-    #
-    # Without this, files uploaded after the first Evidence row exists
-    # become invisible to the LLM in the loops above (which enumerate
-    # only Evidence rows). The LLM then can't emit ``evidence_to_add``
-    # for the new file because it has no content to react to — the
-    # chicken-and-egg that surfaces as "I don't have direct access to
-    # the file contents". Same rendering as the INQUIRY-phase fallback
-    # at the top of this function; the INQUIRY path was already correct
-    # for the empty-Evidence case, this section generalizes it to the
-    # non-empty case.
-    #
-    # Current-turn orphans are already rendered in the floor above (and tracked
-    # in handled_file_ids); this section renders the remaining (historical)
-    # orphans on the budget that survives the floor + Tiers A–C. Uses the
-    # referenced_file_ids set computed once above.
-    if hasattr(case, "uploaded_files") and case.uploaded_files:
-        # Iterate newest-first so newer orphans are attempted before older ones.
-        orphan_files = sorted(
-            (
-                uf
-                for uf in case.uploaded_files
-                if uf.file_id is not None
-                and str(uf.file_id) not in referenced_file_ids
-                and str(uf.file_id) not in handled_file_ids
-                and structural_index_is_searchable(uf.structural_index)
-            ),
-            key=lambda uf: (uf.uploaded_at_turn or 0, str(uf.file_id)),
-            reverse=True,
-        )
-        for uf in orphan_files:
-            # DA index-only elides HISTORICAL evidence extracts (these orphans are
-            # all historical — current-turn ones went through the floor above), so
-            # a not-yet-promoted file is treated the same as an Evidence-backed one
-            # (stub only, addressable via search_file) instead of dumped in full.
-            # The renderer keeps the extract of a file with nothing stored.
-            entry = _render_orphan_file_block(
-                uf,
-                current_turn,
-                elide_extract=da_index_only,
-                fence=fence,
-                given=given_tools,
-            )
-            # Greedy newest-first fill with skip-not-break (INV-EC-2): one large
-            # orphan never drops every smaller orphan behind it. Note this is a
-            # greedy fit, not a strict newest-wins policy — a large newer orphan
-            # may be skipped while a smaller older one fits. Current-turn files
-            # are never affected (handled by the floor above).
-            cost = measure(entry)
-            if total + cost > allotment:
+    newest = sorted(inferences, key=_evidence_recency_key, reverse=True)
+    n_omitted = max(0, len(inferences) - _INFERENCES_SHOWN)
+    cited, named = {ev.source_file_id for ev in rows}, set()
+    for ev in rows + newest[:_INFERENCES_SHOWN]:
+        if id(ev) not in rendered_full:
+            entry = _render_row(ev, case, fence, quoted=ev.source_file_id is None)
+            if measure(entry) > room:
                 n_omitted += 1
-                withhold(cost)
                 continue
             result += entry
-            total += cost
+            room -= measure(entry)
+        named.add(ev.source_file_id)
 
-    # INV-4: never drop evidence silently. If any item was skipped for budget,
-    # say so — the agent can then search_file (when this turn gives it), and
-    # does not assume the shown set is exhaustive.
-    if omitted_this_turn:
-        # The room was set aside for this turn's first files; the ids named
-        # are those left out, settled within it (their tokens differ).
-        shown_ids, _ = _fit_omitted_marker(
-            fence,
-            n_omitted,
-            omitted_this_turn,
-            given_tools,
-            measure,
-            marker_room_set_aside,
-            close=close,
-            shown=shown_ids,
+    # A file whose every row gave way is in the grouped line.
+    left_out = [uf for uf in earlier if uf.file_id in cited - named]
+    for uf in sorted(
+        (uf for uf in earlier if uf.file_id not in cited),
+        key=lambda uf: (uf.uploaded_at_turn or 0, uf.file_id),
+        reverse=True,
+    ):
+        entry = _render_orphan_file_block(
+            uf, current_turn, elide_extract=True, fence=fence, given=given
         )
-    result += _omitted_marker(
-        fence, n_omitted, omitted_this_turn, given_tools, shown_ids
-    )
+        if measure(entry) > room:
+            left_out.append(uf)
+            continue
+        result += entry
+        room -= measure(entry)
+    return result, left_out, n_omitted, 0
 
-    return result + close
+
+def _render_row(
+    ev, case: Case, fence: PromptFence, sent: str = "", *, quoted: bool = False
+) -> str:
+    """One evidence row as a summary line, with its verbatim quote when
+    *quoted*. *sent* holds the attributes that say when the row's file was sent
+    and that its text is not shown."""
+    uf = case.find_uploaded_file(ev.source_file_id) if ev.source_file_id else None
+    attrs = (
+        f' id="{ev.evidence_id}"{_attr("label", _evidence_label(ev, case, uf))}'
+        f'{_attr("file_id", uf and ev.source_file_id)}{sent}{_file_backed_attr(uf)}'
+        f"{_confidence_marker(ev)[0]}"
+        f"{_fresh_this_turn_attr(_evidence_arrived_this_turn(ev, uf, case.current_turn))}"
+        f"{_observed_attr(ev, case)}{_identical_to_prior_attr(uf, case.current_turn)}"
+    )
+    body = fence.element("summary", str(ev.summary), inline=True)
+    if quoted and ev.extract and ev.extract.strip():
+        body += fence.element("verbatim_quote", ev.extract.strip(), inline=True)
+    return "  " + fence.open("evidence", attrs) + body + fence.close("evidence") + "\n"
+
+
+def _fill_to_read(
+    case: Case,
+    fence: PromptFence,
+    rows: list,
+    inferences: list,
+    earlier: list,
+    room: int,
+    given: GivenTools,
+    measure: Callable[[str], int],
+    cited: dict,
+    names_room: int,
+    whole: set,
+) -> Tuple[str, list, int, int]:
+    """What follows this turn's files on a step that reads them here (#3683).
+
+    Each claims the room the ones before it leave: the rows as summaries; the
+    newest inferences; the quotes of the ``EVIDENCE_CONTEXT_RECENT_COUNT`` most
+    relevant rows; a line naming each earlier file no row names, newest first,
+    in *names_room* (a fifth of the allotment); the files' own text, the
+    previous turn's first, then the smallest, in place of the name line; and the
+    other rows' quotes, last so that they do not keep every text out. *whole*
+    holds the files this turn's head shows in full. Returns as
+    :func:`_fill_to_search`, the inferences counted apart.
+    """
+    current_turn = getattr(case, "current_turn", 0) or 0
+    file_of = {id(ev): case.find_uploaded_file(ev.source_file_id) for ev in rows}
+
+    def line(ev) -> str:
+        uf = file_of[id(ev)]
+        sent = ""
+        if attributed and uf is not None:
+            sent = f' turn="{uf.uploaded_at_turn}"'
+            sent += "" if uf.file_id in whole else ' text="not shown"'
+        return _render_row(ev, case, fence, sent, quoted=id(ev) in quoted)
+
+    def take(new: list, over: list = ()) -> bool:
+        """Spend the room *new* takes in place of *over*, if it fits."""
+        nonlocal room
+        cost = sum(map(measure, filter(None, new))) - sum(
+            map(measure, filter(None, over))
+        )
+        if cost > room:
+            return False
+        room -= cost
+        return True
+
+    newest = sorted(inferences, key=_evidence_recency_key, reverse=True)
+    apart = [
+        _render_row(ev, case, fence, quoted=True) for ev in newest[:_INFERENCES_SHOWN]
+    ]
+    given_room, whole = room, set(whole)
+    quoted: set[int] = set()
+
+    def claim() -> Tuple[list, list]:
+        return (
+            [ev for ev in rows if take([line(ev)])],
+            [entry for entry in apart if take([entry])],
+        )
+
+    # The attributes never cost a row or an inference that fits without them.
+    attributed = False
+    plain, plain_room = claim(), room
+    attributed, room = True, given_room
+    if claim() != plain:
+        attributed, room = False, plain_room
+    shown, inferred = plain
+
+    def quote(evs: list) -> None:
+        for ev in evs:
+            bare = line(ev)
+            quoted.add(id(ev))
+            if not take([line(ev)], over=[bare]):
+                quoted.discard(id(ev))
+
+    quote(shown[:EVIDENCE_CONTEXT_RECENT_COUNT])
+
+    named = {ev.source_file_id for ev in shown}
+    elements: dict[str, str] = {}
+    for uf in reversed(earlier):
+        if uf.file_id in named:
+            continue
+        entry = _name_line(uf, fence, given)
+        if measure(entry) > names_room or not take([entry]):
+            break
+        names_room -= measure(entry)
+        elements[uf.file_id] = entry
+
+    texts = {
+        uf.file_id: _render_orphan_file_block(
+            uf, current_turn, fence=fence, given=given, **cited.get(uf.file_id, {})
+        )
+        for uf in earlier
+        if structural_index_is_searchable(uf.structural_index)
+    }
+    for uf in sorted(
+        (uf for uf in earlier if uf.file_id in texts),
+        key=lambda uf: (
+            uf.uploaded_at_turn != current_turn - 1,
+            measure(texts[uf.file_id]),
+        ),
+    ):
+        # Its text replaces its name line, and what its rows say of it.
+        cites = [ev for ev in shown if ev.source_file_id == uf.file_id]
+        over = [elements.get(uf.file_id, ""), *map(line, cites)]
+        whole.add(uf.file_id)
+        if take([texts[uf.file_id], *map(line, cites)], over=over):
+            elements[uf.file_id] = texts[uf.file_id]
+        else:
+            whole.discard(uf.file_id)
+    quote(shown[EVIDENCE_CONTEXT_RECENT_COUNT:])
+
+    text = "".join([*map(line, shown), *inferred])
+    text += "".join(elements.get(uf.file_id, "") for uf in earlier)
+    named |= set(elements)
+    return (
+        text,
+        [uf for uf in earlier if uf.file_id not in named],
+        len(rows) - len(shown),
+        len(inferences) - len(inferred),
+    )

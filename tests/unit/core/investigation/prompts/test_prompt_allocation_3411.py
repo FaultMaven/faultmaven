@@ -370,30 +370,23 @@ def test_evidence_the_renderer_left_out_for_budget_is_a_budget_cut():
     assert cut.natural > cut.allotted + SQUEEZE_THRESHOLD_TOKENS
 
 
-def test_the_file_fit_withholds_the_files_in_full_less_its_render():
+def test_the_block_withholds_its_natural_size_less_its_render():
+    """Files alone, no row: what is withheld is every file whole, less what was
+    rendered of them."""
     case, _ = _evidence_case(HEADS["kv"], 4, HISTORIES["plain"], turns=2)
-    files, turn = case.uploaded_files, case.current_turn
-    seen = {}
+    case.evidence = []
 
-    def fit(fence):
-        full = COUNT(
-            "".join(
-                evidence._render_orphan_file_block(
-                    uf, turn, fence=fence, given=NO_TOOLS
-                )
-                for uf in files
-            )
+    def build(budget):
+        withheld: list[int] = []
+        text = evidence._build_evidence_context(
+            case, token_budget=budget, measure=COUNT, withheld=withheld
         )
-        seen["full"] = full
-        seen["fit"] = evidence._render_files_fitted(
-            files, full // 3, None, turn, fence, NO_TOOLS, COUNT,
-            one_in_full=False,
-        )  # fmt: skip
-        return seen["fit"][0]
+        return COUNT(text), sum(withheld)
 
-    render_fenced(fit)
-    text, _, withheld = seen["fit"]
-    assert withheld == seen["full"] - COUNT(text) > 0
+    whole, nothing = build(10**6)
+    cut, withheld = build(whole // 3)
+    assert nothing == 0
+    assert withheld == whole - cut > 0
 
 
 # --- the backstop writes one reason per path ---------------------------

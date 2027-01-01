@@ -85,17 +85,16 @@ def _build_state_summary(case: Case, fold: Optional[NarrationFold] = None) -> st
     else:
         hypothesis_str = "  None yet"
 
-    # Evidence count + digest of diagnostic findings
-    evidence_count = len(case.evidence)
+    # What the user sent and what was recorded of it are two counts: a file can
+    # have no finding, or several (#3683).
     evidence_str = (
-        f"{evidence_count} artifacts analyzed"
-        if evidence_count > 0
-        else "No evidence collected"
+        f"{len(case.uploaded_files)} files received, "
+        f"{len(case.evidence)} findings recorded"
     )
 
     # Compact digest: retain key findings from diagnostic evidence so the agent
-    # can still cite specifics after Tier A window eviction. Includes config/code
-    # evidence which often contains root-cause clues.
+    # can still cite specifics when a file's text is not shown. Includes
+    # config/code evidence which often contains root-cause clues, and pasted text.
     evidence_digests = []
     for ev in case.evidence:
         dt = ev.source_type.value.lower()
@@ -106,6 +105,7 @@ def _build_state_summary(case: Case, fold: Optional[NarrationFold] = None) -> st
             or "error_report" in dt
             or "config" in dt
             or "code" in dt
+            or "text" in dt
         ) and ev.summary:
             evidence_digests.append(
                 f"[{ev.source_type.value}] {ev.summary[:STATE_SUMMARY_DIGEST_CHARS]}"

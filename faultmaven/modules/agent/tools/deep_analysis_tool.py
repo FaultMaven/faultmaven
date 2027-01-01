@@ -79,8 +79,7 @@ class DeepAnalysisTool(AgentTool):
             "Use this when the structural summary from evidence is insufficient and you "
             "need to drill into the raw data (e.g., specific log lines, config values, "
             "error patterns). Pass the evidence_id from an <evidence> element OR the "
-            "file_id from an <uploaded_file> element (a file uploaded this turn that has "
-            "no Evidence row yet), plus a focused query."
+            "file_id from an <uploaded_file> element, plus a focused query."
         )
 
     @property
@@ -93,8 +92,7 @@ class DeepAnalysisTool(AgentTool):
                     "description": (
                         "The id to analyze: an evidence id (ev_…) from an "
                         "<evidence> element, or a file id (file_…) from an "
-                        "<uploaded_file> element for a file uploaded this turn "
-                        "that has no Evidence row yet."
+                        "<uploaded_file> element."
                     ),
                 },
                 "query": {
