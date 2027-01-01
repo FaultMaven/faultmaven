@@ -4,7 +4,7 @@ import logging
 from enum import Enum
 from typing import Any, Optional
 
-from faultmaven.core.investigation.kb_push import TURN_METADATA_KB_PROMPTED
+from faultmaven.core.investigation.kb_prompt import TURN_METADATA_KB_PROMPTED
 from faultmaven.core.investigation.kb_tool_citations import settle_reply_sources
 from faultmaven.core.investigation.lifecycle_metrics import terminal_summary_total
 from faultmaven.core.investigation.milestone_engine.kb_question_lookup import (
@@ -495,7 +495,7 @@ class TerminalTurnHandler:
 
         # What the prompt the model answers from carries of the knowledge
         # base: on this path only a question lookup's entries (the terminal
-        # template has no push slot), which become the turn's ``sources``.
+        # template has no slot for a section), which become the turn's ``sources``.
         kb_rendered: list[dict[str, Any]] = []
         metadata[TURN_METADATA_KB_PROMPTED] = kb_rendered
         kb_lookup = (

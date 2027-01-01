@@ -452,10 +452,7 @@ def _kb_first(given: GivenTools, carried: bool = False) -> str:
         )
     if carried:
         return (
-            "□ Runbooks the engine matched to this case, if any, are in "
-            "<knowledge_context> below, and\n"
-            "  any this turn's search found are in <tool_results> — treat them as "
-            "the KB result.\n"
+            "□ Runbooks this turn's search found, if any, are in <tool_results>.\n"
             "  Do not claim a search that <tool_results> does not show.\n"
         )
     return (
@@ -471,8 +468,8 @@ def _kb_none(given: GivenTools, carried: bool = False) -> str:
     if has(given, "kb_qa"):
         return "□ If `kb_qa` returns no relevant results → proceed silently (do not mention the\n  failed search) and follow YOUR PROGRESSION below.\n\n"
     return (
-        "□ If no runbook in <knowledge_context> "
-        + ("or <tool_results> " if carried else "")
+        "□ If no runbook in "
+        + ("<tool_results> " if carried else "<knowledge_context> ")
         + "is relevant → proceed silently and follow\n"
         "  YOUR PROGRESSION below.\n\n"
     )
@@ -495,8 +492,8 @@ def _search_strategy(given: GivenTools, carried: bool = False) -> str:
         "  incident facts (deployments, error counts, config values).\n"
         if kb
         else "- Hypotheses: reason from your own knowledge and any runbook in\n"
-        "  <knowledge_context> below "
-        + ("or <tool_results> " if carried else "")
+        "  "
+        + ("<tool_results> " if carried else "<knowledge_context> below ")
         + "(diagnostic approaches and fix steps).\n"
     )
     text += (

@@ -151,6 +151,28 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.13.2",
+        level="PATCH",
+        title=(
+            "A turn's `sources` no longer repeat runbooks the engine fetched ahead of "
+            "time, and `GET /admin/config/status` no longer reports `kb_prefetch`."
+        ),
+        body=r"""The engine used to fetch runbooks at set points of a case, keep them on it and
+show them in every later prompt, and each turn listed them. It no longer does. `sources`
+is what the reply cites: the sections it says it used, and those found for the user's own
+question about the knowledge base. So a list is shorter, and often empty.
+
+`metadata.trigger` `symptom` now marks a section the engine found for the problem
+statement on a turn that gives the model no search of its own, and is listed only when
+the reply used it. New turns carry no `root_cause` and no `metadata.also_pushed`, and
+`new_this_turn` is always true on them. Turns stored before keep what they have.
+
+The `features` map of `GET /admin/config/status` loses the key `kb_prefetch`, with the
+setting `KB_PREFETCH_ENABLED` it reported.
+
+PATCH: no field, type or status changes.""",
+    ),
+    ContractChange(
         version="19.13.1",
         level="PATCH",
         title=(

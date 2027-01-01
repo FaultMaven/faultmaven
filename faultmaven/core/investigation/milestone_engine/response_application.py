@@ -115,10 +115,8 @@ from .affordances import (
     gate1_statement_is_confirmable,
 )
 from .cause_state import (
-    _kb_prefetch_query_on_identification,
     _recompute_assessment_state,
     _resolve_chat_provider_name,
-    is_identification_edge,
 )
 from .milestone_inference import (
     _apply_symptom_retraction,
@@ -750,27 +748,20 @@ _REFUSED_HYPOTHESIS_SLOT = "refused_before_verification"
 class ResponseApplier:
     """Applies a structured LLM response's state updates onto a case, dispatching to the INQUIRY or INVESTIGATING update path by the case's current state."""
 
-    def __init__(self, *, deps, kb_prefetcher) -> None:
+    def __init__(self, *, deps) -> None:
         self.deps = deps
-        self.kb_prefetcher = kb_prefetcher
 
-    async def recompute_assessment(
+    def recompute_assessment(
         self, case: Case, metadata: dict[str, Any], *, final: bool = False
     ) -> None:
-        """Recompute the engine-owned assessment and react to the identification
-        edge: step 1's call, and the turn's final recompute (``final``, #2636).
+        """Recompute the engine-owned assessment: step 1's call, and the turn's final recompute (``final``, #2636).
 
         The edge is measured from the turn's start (``CAUSE_STATE_AT_START_KEY``),
         so ``root_cause_identified`` records the net start-to-end
         identification edge: a turn that dips at step 1 and recovers records
         none. The final recompute removes the milestone only on a falling edge
         across itself, so a replay's milestone, folded in by
-        ``merge_statement_commit``, is kept, as ``main`` keeps it. The
-        KB-remediation pre-fetch (INV-35; terminal recompute paths deliberately
-        do not warm KB) fires at most once per live cycle (step 1 plus the
-        final recompute), on the first of them that crosses to IDENTIFIED from
-        an unidentified start; step 1's can fire on a turn the final recompute
-        then un-identifies, and a replayed bundle's own recompute can fire too. The final
+        ``merge_statement_commit``, is kept, as ``main`` keeps it. The final
         recompute also drops from ``hypotheses_validated`` what the cycle ends
         not VALIDATED and re-derives the outcome when the milestones moved;
         its flags replace step 1's, and it re-runs no per-evaluation counter or
@@ -812,13 +803,6 @@ class ResponseApplier:
             if _rejudge_m5_types(case, metadata):
                 _derive_solution_surface(case)
             write_deferred_fix_clause(case, metadata)
-            if not is_identification_edge(start, after):
-                return
-        query = _kb_prefetch_query_on_identification(
-            before, after, case.root_cause_conclusion, case.working_conclusion
-        )
-        if query:
-            await self.kb_prefetcher.prefetch_kb_context(case, query, "root_cause")
 
     async def process_response_structured(
         self,
@@ -1577,10 +1561,6 @@ class ResponseApplier:
 
             # root_cause_likelihood / root_cause_method are cause claims: they
             # are applied at step 2c, once this turn's verification is final.
-            # KB-remediation pre-fetch is triggered on the cause_state→IDENTIFIED
-            # edge AFTER the end-of-turn chain recompute (INV-35) — cause_state is
-            # engine-derived there, not from any milestone applied in this block.
-            # See the prefetch beside _recompute_assessment_state below.
 
         # 2. Add Evidence
         # Post-010: every Evidence row comes from the LLM declaring an
@@ -2261,8 +2241,8 @@ class ResponseApplier:
 
         # Recompute engine-owned assessment vars (cause_state / solution_state)
         # now that this turn's hypotheses and solutions are applied (redesign
-        # R1), and react to the identification edge.
-        await self.recompute_assessment(case, metadata)
+        # R1).
+        self.recompute_assessment(case, metadata)
         # M5 on the final state, beside the withdrawal the recompute ran.
         if _rejudge_m5_downgrades(case, metadata, solution_slots, fix_slots):
             _derive_solution_surface(case)

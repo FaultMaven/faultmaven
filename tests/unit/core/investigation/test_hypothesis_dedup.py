@@ -250,7 +250,7 @@ def _engine() -> MilestoneEngine:
     eng.deps.share_repository = None
     eng.deps.conversion_service = None
     eng.deps.hypothesis_manager = HypothesisManager()
-    eng.responses = ResponseApplier(deps=eng.deps, kb_prefetcher=None)
+    eng.responses = ResponseApplier(deps=eng.deps)
     return eng
 
 

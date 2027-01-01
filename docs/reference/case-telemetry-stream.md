@@ -119,10 +119,14 @@ case (use arrival order, not `turn`) or excluded from turn-keyed analysis.
 
 ## Schema
 
-`schema_version` is `1`. Adding a field is backwards-compatible and does not bump
-it; changing a field's meaning or removing one does.
+`schema_version` is `2`. Adding a field is backwards-compatible and does not bump
+it; changing a field's meaning or removing one does. Version 2 removed
+`kb_prefetch_hits` and `kb_prefetch_top_score`, and `kb_runbook_ids` became the
+runbooks the turn's reply cites, where it was those placed in the prompt.
 
 **Identity** — `schema_version`, `case_id`, `turn`, `path`, `case_state`
+
+**Knowledge** — `kb_runbook_ids`, the runbooks the turn's `sources` name, each once
 
 **The progress decision** — `progress_made`, `outcome`, `turns_without_progress`
 (the settled post-turn value), `arms`, `user_supplied_new`, `engine_advanced`,

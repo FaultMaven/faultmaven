@@ -34,6 +34,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from freezegun import freeze_time
 
+from faultmaven.core.investigation.kb_prompt import PromptSection
 from faultmaven.core.investigation.prompts.context_builder.entity_highlights import (
     EntityHighlightGroup,
     EntityHighlightRow,
@@ -419,7 +420,7 @@ def _prompt(later: bool, when: str, **overrides) -> str:
     kwargs: dict = {"given_tools": DEFAULT_GIVEN}
     if later:
         kwargs["kb_results"] = [
-            {"title": B_ONLY["kb_results"], "summary": "raise the limit"}
+            PromptSection("kb1", f"[kb1] {B_ONLY['kb_results']}\nraise the limit", {})
         ]
         kwargs["entity_highlight_groups"] = [
             EntityHighlightGroup(

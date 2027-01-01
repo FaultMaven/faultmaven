@@ -189,11 +189,6 @@ def mock_settings():
     settings.observability.opik_use_local = False
     settings.knowledge.enable_web_search = False
     settings.knowledge.tavily_api_key = None
-    # Explicit for the same reason as the OAuth fields above, and the fixture
-    # models "configures nothing" rather than the shipped default (which is
-    # True): an auto-created MagicMock attribute is truthy, so the KB push
-    # would report enabled on a process that composed no knowledge service.
-    settings.knowledge.kb_prefetch_enabled = False
     settings.knowledge.index_request_window_seconds = 0
     settings.tools.web_search_api_key = None
     settings.tools.web_search_engine_id = None
@@ -209,7 +204,7 @@ def mock_settings():
     # default and not a truthy MagicMock.
     settings.protection.fail_open = False
     settings.server.environment = MagicMock(value="development")
-    # Explicit for the same reason as ``kb_prefetch_enabled`` above: the fixture
+    # Explicit for the same reason as the OAuth fields above: the fixture
     # models "configures nothing", and an auto-created MagicMock attribute is
     # truthy, which would make the settings-only stand-in for
     # ``debug_endpoints`` a constant True and its arm unable to discriminate.
@@ -2177,11 +2172,6 @@ def _pure_settings_answer(feature: str, settings) -> bool:
                 set(auth.oauth_allowed_clients)
             )
         )
-    if feature == "kb_prefetch":
-        # The obvious version: echo the knob. It is what this entry was first
-        # written as, and it reports True on a process that composed no
-        # knowledge service and therefore pushes nothing.
-        return bool(settings.knowledge.kb_prefetch_enabled)
     if feature == "token_revocation_durable":
         # The obvious version: "standalone means durable". It reports True on a
         # standalone process whose store is the cache, and on one that composed
@@ -2795,20 +2785,6 @@ def _scenario_first_party_consent_skip(settings, app, monkeypatch, reality):
         _mount_oauth_router(app)
 
 
-def _scenario_kb_prefetch(settings, app, monkeypatch, reality):
-    """The runtime fact withheld here is the composed knowledge service.
-
-    ``KB_PREFETCH_ENABLED`` is set in BOTH arms — that is the point. A process
-    whose container returned no knowledge service (#899: ``None``, not a
-    fabricating stub) pushes no runbooks however the flag reads, and the
-    engine's own guard is ``if not self.knowledge_service: return``. So a
-    settings-only implementation reports True on a deployment with no knowledge
-    base at all, which is the opposite of what is happening.
-    """
-    settings.knowledge.kb_prefetch_enabled = True
-    app.state.knowledge_service = MagicMock() if reality else None
-
-
 def _scenario_token_revocation_durable(settings, app, monkeypatch, reality):
     """The runtime fact withheld here is the store the container composed.
 
@@ -3120,7 +3096,6 @@ def _scenario_redaction_within_limits(settings, app, monkeypatch, reality):
 FEATURE_SCENARIOS = {
     "redaction_within_limits": _scenario_redaction_within_limits,
     "debug_endpoints": _scenario_debug_endpoints,
-    "kb_prefetch": _scenario_kb_prefetch,
     "web_search": _scenario_web_search,
     "llm_tracing": _scenario_llm_tracing,
     "first_party_consent_skip": _scenario_first_party_consent_skip,

@@ -84,7 +84,7 @@ def engine():
     eng.deps.team_service = None
     eng.deps.share_repository = None
     eng.deps.conversion_service = None
-    eng.responses = ResponseApplier(deps=eng.deps, kb_prefetcher=None)
+    eng.responses = ResponseApplier(deps=eng.deps)
     return eng
 
 

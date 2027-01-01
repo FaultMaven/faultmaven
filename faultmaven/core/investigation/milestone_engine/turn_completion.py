@@ -16,7 +16,7 @@ from faultmaven.core.investigation.case_telemetry import (
 from faultmaven.core.investigation.chat_data import (
     TURN_METADATA_CHAT_DATA_OFFER,
 )
-from faultmaven.core.investigation.kb_push import TURN_METADATA_KB_PROMPTED
+from faultmaven.core.investigation.kb_prompt import TURN_METADATA_KB_PROMPTED
 from faultmaven.core.investigation.lifecycle_metrics import (
     case_outcome_write_failures_total,
     engine_owned_affordance_served_total,

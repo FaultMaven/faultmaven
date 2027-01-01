@@ -499,9 +499,6 @@ async def _row_to_case(
         ),
         "offer_record": metadata.get("offer_record") or {},
         "last_suggestions": metadata.get("last_suggestions"),
-        # Pre-fetched runbooks (the KB push channel, fm#1360).
-        "kb_context": metadata.get("kb_context"),
-        "kb_context_origin": metadata.get("kb_context_origin"),
         "chat_data_offers": metadata.get("chat_data_offers") or [],
         "investigation_journal": [
             JournalEntry(**e) for e in metadata.get("investigation_journal") or []

@@ -32,8 +32,8 @@ if TYPE_CHECKING:
 class IKnowledgeService(Protocol):
     """Service interface for Knowledge business logic.
 
-    Every KB read door — the investigation pre-fetch (push), the ``kb_qa``
-    tool (pull), ``POST /knowledge/search`` and runbook dedup — admits a
+    Every KB read door — the knowledge-base question lookup, the
+    ``kb_qa`` tool, ``POST /knowledge/search`` and runbook dedup — admits a
     chunk only through :meth:`admitted_generations` (#2397, #2388): the stores
     apply it as their ``admit`` callback and never read ``knowledge_items``
     themselves. Which rows a caller may read stays the vector filter's
@@ -72,8 +72,7 @@ class IKnowledgeService(Protocol):
         call could not confirm that the delete ended (#3566). Returns
         ``{"success": False, "error"}`` when the document is absent or no row
         could be changed. ``requested_by`` is the account that asked, for the
-        deletion records. An excerpt a case's prompt already carries stays
-        there until that case's next KB fetch.
+        deletion records.
         """
         ...
 

@@ -18,17 +18,18 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from faultmaven.core.investigation.kb_push import TURN_METADATA_KB_PROMPTED
+from faultmaven.core.investigation.kb_prompt import (
+    PROMPT_SECTION_ID,
+    TURN_METADATA_KB_PROMPTED,
+)
 from faultmaven.core.investigation.kb_question import (
-    KB_ENTRY_ALSO_PUSHED,
     KB_QA_TRIGGER,
     KB_QUESTION_EXCERPT_CHARS,
     KB_QUESTION_TRIGGER,
-    take_over_pushed,
 )
 from faultmaven.core.investigation.kb_tool_citations import (
-    add_kb_qa_entries,
-    kb_qa_entry,
+    add_used_entries,
+    kb_entry,
     settle_reply_sources,
 )
 from faultmaven.core.investigation.milestone_engine import turn_generation
@@ -94,8 +95,8 @@ def _entry(parent: str, trigger: str, text: str = "Scale the consumers."):
 
 
 class TestTheEntry:
-    def test_a_cited_chunk_becomes_a_kb_qa_entry(self):
-        assert kb_qa_entry(_chunk("rb_kafka", 0.71)) == {
+    def test_a_cited_chunk_becomes_a_kb_entry(self):
+        assert kb_entry(_chunk("rb_kafka", 0.71)) == {
             "title": "Runbook rb_kafka",
             "parent_document_id": "rb_kafka",
             "summary": "Scale the consumers.",
@@ -104,7 +105,7 @@ class TestTheEntry:
         }
 
     def test_the_excerpt_is_bounded(self):
-        entry = kb_qa_entry(_chunk("rb_kafka", text="x" * 5000))
+        entry = kb_entry(_chunk("rb_kafka", text="x" * 5000))
         assert entry["summary"].startswith("x" * KB_QUESTION_EXCERPT_CHARS)
         assert len(entry["summary"]) < 5000
 
@@ -112,29 +113,21 @@ class TestTheEntry:
 class TestTheMerge:
     def test_a_fetched_section_is_added(self):
         rendered: list = []
-        add_kb_qa_entries(rendered, [_entry("rb_kafka", KB_QA_TRIGGER)])
+        add_used_entries(rendered, [_entry("rb_kafka", KB_QA_TRIGGER)])
         assert [(e["parent_document_id"], e["trigger"]) for e in rendered] == [
             ("rb_kafka", KB_QA_TRIGGER)
         ]
 
-    def test_a_pushed_section_the_model_fetched_is_cited_once_as_kb_qa(self):
-        rendered = [_entry("rb_kafka", "symptom"), _entry("rb_other", "symptom")]
-        add_kb_qa_entries(rendered, [_entry("rb_kafka", KB_QA_TRIGGER)])
-        assert [(e["parent_document_id"], e["trigger"]) for e in rendered] == [
-            ("rb_other", "symptom"),
-            ("rb_kafka", KB_QA_TRIGGER),
-        ]
-
     def test_a_section_the_question_lookup_found_stays_the_lookups(self):
         rendered = [_entry("rb_kafka", KB_QUESTION_TRIGGER)]
-        add_kb_qa_entries(rendered, [_entry("rb_kafka", KB_QA_TRIGGER)])
+        add_used_entries(rendered, [_entry("rb_kafka", KB_QA_TRIGGER)])
         assert [(e["parent_document_id"], e["trigger"]) for e in rendered] == [
             ("rb_kafka", KB_QUESTION_TRIGGER)
         ]
 
     def test_a_section_two_calls_fetched_is_cited_once(self):
         rendered: list = []
-        add_kb_qa_entries(
+        add_used_entries(
             rendered,
             [_entry("rb_kafka", KB_QA_TRIGGER), _entry("rb_kafka", KB_QA_TRIGGER)],
         )
@@ -142,7 +135,7 @@ class TestTheMerge:
 
     def test_two_sections_of_one_runbook_are_both_cited(self):
         rendered: list = []
-        add_kb_qa_entries(
+        add_used_entries(
             rendered,
             [
                 _entry("rb_kafka", KB_QA_TRIGGER, "Scale the consumers."),
@@ -153,7 +146,7 @@ class TestTheMerge:
 
     def test_a_section_with_no_document_id_is_not_citable(self):
         rendered: list = []
-        add_kb_qa_entries(rendered, [_entry("", KB_QA_TRIGGER)])
+        add_used_entries(rendered, [_entry("", KB_QA_TRIGGER)])
         assert rendered == []
 
 
@@ -276,12 +269,12 @@ class TestTheReply:
     def test_the_runbooks_in_a_source_line_are_removed(self, line):
         assert self._settle(f"Scale them.\n\n{line}")[0] == "Scale them."
 
-    def test_a_pushed_runbook_is_removed_on_a_turn_without_tools(self):
+    def test_a_looked_up_runbook_is_removed_on_a_turn_without_tools(self):
         response = TerminalResponse(
-            agent_response="Scale them.\n\n*Sources: Runbook rb_pushed*",
+            agent_response="Scale them.\n\n*Sources: Runbook rb_asked*",
             state_updates={},
         )
-        settle_reply_sources(response, [_entry("rb_pushed", "symptom")], None)
+        settle_reply_sources(response, [_entry("rb_asked", KB_QUESTION_TRIGGER)], None)
         assert response.agent_response == "Scale them."
 
     @pytest.mark.parametrize(
@@ -485,7 +478,7 @@ class TestTheInvestigatingTurn:
     async def test_the_turn_reports_what_the_tool_loop_confirmed(self, monkeypatch):
         """The INVESTIGATING tool route cites the declared sections that were
         confirmed, and only those."""
-        rendered: list = [_entry("rb_pushed", "symptom")]
+        rendered: list = [_entry("rb_asked", KB_QUESTION_TRIGGER)]
 
         async def generate(prompt, schema, **kwargs):
             citations = kwargs["tool_context"].kb_citations
@@ -531,7 +524,7 @@ class TestTheInvestigatingTurn:
         )
 
         assert [(e["parent_document_id"], e["trigger"]) for e in rendered] == [
-            ("rb_pushed", "symptom"),
+            ("rb_asked", KB_QUESTION_TRIGGER),
             ("rb_kafka", KB_QA_TRIGGER),
         ]
 
@@ -539,11 +532,12 @@ class TestTheInvestigatingTurn:
         generator = MagicMock()
         generator.generate_structured_output = AsyncMock(
             return_value=TerminalResponse(
-                agent_response="Scale.\n\n*Sources: Runbook rb_pushed*",
+                agent_response="Scale.\n\n*Sources: Runbook rb_asked*",
                 state_updates={},
             )
         )
         generator.given_tools = MagicMock(return_value=frozenset())
+        generator.build_tool_context = AsyncMock(return_value=_context())
         monkeypatch.setattr(
             turn_generation, "get_prompt_for_case", lambda *a, **k: "prompt"
         )
@@ -561,7 +555,7 @@ class TestTheInvestigatingTurn:
             user_id="user_1",
             user_message="what next?",
             bare_resolve_decline=False,
-            kb_rendered=[_entry("rb_pushed", "symptom")],
+            kb_rendered=[_entry("rb_asked", KB_QUESTION_TRIGGER)],
         )
         given = generator.generate_structured_output.await_args.kwargs
         assert given.get("tool_context") is None  # control: no tool loop
@@ -571,15 +565,6 @@ class TestTheInvestigatingTurn:
 # ---------------------------------------------------------------------------
 # The turn's sources
 # ---------------------------------------------------------------------------
-
-
-def _row(turn, entries):
-    published = [s.model_dump(mode="json") for s in _kb_sources(list(entries))]
-    return {
-        "role": "assistant",
-        "turn_number": turn,
-        "metadata": {MESSAGE_METADATA_KB_SOURCES: published},
-    }
 
 
 def _flags(turn_meta):
@@ -592,28 +577,9 @@ def _flags(turn_meta):
 class TestTheTurnsSources:
     def test_a_kb_qa_source_is_always_new(self):
         fetched = _entry("rb_kafka", KB_QA_TRIGGER)
-        earlier = [_row(2, [fetched])]
         turn_meta = {TURN_METADATA_KB_PROMPTED: [fetched]}
-        _record_turn_kb_sources(turn_meta, SimpleNamespace(messages=earlier))
+        _record_turn_kb_sources(turn_meta)
         assert _flags(turn_meta) == {("rb_kafka", KB_QA_TRIGGER): True}
-
-    def test_a_row_with_only_kb_qa_sources_is_skipped_for_the_push(self):
-        pushed = _entry("rb_pushed", "symptom")
-        earlier = [_row(2, [pushed]), _row(3, [_entry("rb_kafka", KB_QA_TRIGGER)])]
-        turn_meta = {TURN_METADATA_KB_PROMPTED: [pushed]}
-        _record_turn_kb_sources(turn_meta, SimpleNamespace(messages=earlier))
-        assert _flags(turn_meta) == {("rb_pushed", "symptom"): False}
-
-    def test_a_pushed_section_kb_qa_also_fetched_is_shown_on_the_next_turn(self):
-        """Turn 3 fetched the standing section with kb_qa; on turn 4 the push
-        alone carries it again, and it is not new."""
-        earlier = [
-            _row(2, [_entry("rb_kafka", "symptom")]),
-            _row(3, [_entry("rb_other", "symptom"), _entry("rb_kafka", KB_QA_TRIGGER)]),
-        ]
-        turn_meta = {TURN_METADATA_KB_PROMPTED: [_entry("rb_kafka", "symptom")]}
-        _record_turn_kb_sources(turn_meta, SimpleNamespace(messages=earlier))
-        assert _flags(turn_meta) == {("rb_kafka", "symptom"): False}
 
 
 # ---------------------------------------------------------------------------
@@ -624,7 +590,7 @@ class TestTheTurnsSources:
 class TestTheOverflowRetry:
     async def test_it_cites_only_what_the_minimal_prompt_carries(self):
         """The retry's prompt carries the question lookup's verdict and no
-        pushed runbook, so the report keeps the lookup's entries only."""
+        runbook section, so the report keeps the lookup's entries only."""
         from faultmaven.core.investigation.milestone_engine.engine import (
             MilestoneEngine,
         )
@@ -640,11 +606,9 @@ class TestTheOverflowRetry:
         inner = AsyncMock(side_effect=[overflow, MagicMock(name="degraded")])
         engine.generator._generate_structured_output_inner = inner
         rendered = [
-            _entry("rb_pushed", "symptom"),
+            {PROMPT_SECTION_ID: "kb1", "chunk": _chunk("rb_in_the_full_prompt")},
             _entry("rb_asked", KB_QUESTION_TRIGGER),
         ]
-        # Positive control: the full prompt's report holds a pushed entry.
-        assert any(e["trigger"] == "symptom" for e in rendered)
 
         await engine.generator.generate_structured_output(
             "huge",
@@ -671,7 +635,7 @@ class TestTheOverflowRetry:
         engine.generator._generate_structured_output_inner = AsyncMock(
             return_value=MagicMock(name="answer")
         )
-        rendered = [_entry("rb_pushed", "symptom")]
+        rendered = [_entry("rb_asked", KB_QUESTION_TRIGGER)]
 
         await engine.generator.generate_structured_output(
             "fits",
@@ -682,7 +646,7 @@ class TestTheOverflowRetry:
             kb_rendered=rendered,
         )
 
-        assert [e["parent_document_id"] for e in rendered] == ["rb_pushed"]
+        assert [e["parent_document_id"] for e in rendered] == ["rb_asked"]
 
 
 # ---------------------------------------------------------------------------
@@ -699,47 +663,8 @@ class TestEverySectionUsedIsCited:
             for i in range(7)
         ]
         rendered: list = []
-        add_kb_qa_entries(rendered, found)
+        add_used_entries(rendered, found)
         assert [e["summary"] for e in rendered] == [f"a{i}" for i in range(6, -1, -1)]
-
-
-class TestATakeoverIsRecorded:
-    """A turn's own search that takes over a pushed section marks it, so the
-    next turn still compares its standing context against that row."""
-
-    def test_the_kb_qa_entry_is_marked(self):
-        rendered = [_entry("rb_kafka", "symptom")]
-        add_kb_qa_entries(rendered, [_entry("rb_kafka", KB_QA_TRIGGER)])
-        assert rendered[0][KB_ENTRY_ALSO_PUSHED] is True
-
-    def test_a_section_only_the_search_found_is_not_marked(self):
-        rendered = [_entry("rb_other", "symptom")]
-        add_kb_qa_entries(rendered, [_entry("rb_kafka", KB_QA_TRIGGER)])
-        assert KB_ENTRY_ALSO_PUSHED not in rendered[-1]
-
-    @pytest.mark.parametrize("channel", [KB_QA_TRIGGER, KB_QUESTION_TRIGGER])
-    def test_standing_context_a_search_took_over_is_not_new_next_turn(self, channel):
-        """Turn N: the push carries A and this turn's search finds A too, so
-        A is cited as the search's. Turn N+1: the push alone carries A."""
-        rendered = [_entry("rb_a", "symptom")]
-        found = [_entry("rb_a", channel)]
-        rendered[:] = take_over_pushed(rendered, found) + found
-        turn_n = {TURN_METADATA_KB_PROMPTED: rendered}
-        _record_turn_kb_sources(turn_n, SimpleNamespace(messages=[]))
-        rows = [
-            {
-                "role": "assistant",
-                "metadata": {
-                    MESSAGE_METADATA_KB_SOURCES: turn_n[MESSAGE_METADATA_KB_SOURCES]
-                },
-            }
-        ]
-
-        turn_next = {TURN_METADATA_KB_PROMPTED: [_entry("rb_a", "symptom")]}
-        _record_turn_kb_sources(turn_next, SimpleNamespace(messages=rows))
-
-        assert _flags(turn_n) == {("rb_a", channel): True}
-        assert _flags(turn_next) == {("rb_a", "symptom"): False}
 
 
 class TestAnElidedExchangeIsNotCited:
@@ -898,7 +823,7 @@ class TestAFailedOverflowRetry:
         engine.generator._generate_structured_output_inner = AsyncMock(
             side_effect=[overflow, RuntimeError("retry failed too")]
         )
-        rendered = [_entry("rb_pushed", "symptom")]
+        rendered = [_entry("rb_asked", KB_QUESTION_TRIGGER)]
 
         with pytest.raises(RuntimeError):
             await engine.generator.generate_structured_output(
@@ -910,4 +835,4 @@ class TestAFailedOverflowRetry:
                 kb_rendered=rendered,
             )
 
-        assert [e["parent_document_id"] for e in rendered] == ["rb_pushed"]
+        assert [e["parent_document_id"] for e in rendered] == ["rb_asked"]

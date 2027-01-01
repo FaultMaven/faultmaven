@@ -141,7 +141,7 @@ async def _final_recompute(responses, case, metadata: dict) -> None:
     ``final``). ``progress_made`` keeps the step-1 reading (A12), and the
     deferred proposer is not re-run. The offer record's lapse rule then runs
     on the pool it left (INV-32)."""
-    await responses.recompute_assessment(case, metadata, final=True)
+    responses.recompute_assessment(case, metadata, final=True)
     _lapse_and_record(case, metadata)
 
 

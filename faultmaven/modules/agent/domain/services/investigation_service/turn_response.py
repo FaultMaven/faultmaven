@@ -84,12 +84,9 @@ def _build_turn_response(
             updated_case.root_cause_conclusion, _grade
         )
 
-    # Which runbooks this turn's prompt carried (fm#1361), as the save
-    # recorded them on the assistant row (``_record_turn_kb_sources``) — one
-    # list, so the live response and history cannot disagree. Not
-    # ``updated_case.kb_context``: both pre-fetch triggers fire during
-    # response application, AFTER the answer was generated, so their hits
-    # are first in front of the model on the next turn.
+    # The runbooks this turn's reply cites (fm#1361), as the save recorded them
+    # on the assistant row (``_record_turn_kb_sources``) — one list, so the
+    # live response and history cannot disagree.
     turn_sources = [
         Source.model_validate(source)
         for source in turn_meta.get(MESSAGE_METADATA_KB_SOURCES) or []

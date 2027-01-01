@@ -22,9 +22,6 @@ from unittest.mock import DEFAULT, patch
 import pytest
 
 from faultmaven.core.investigation.causal_graph.rcc import link_llm_rcc_to_cause
-from faultmaven.core.investigation.milestone_engine.cause_state import (
-    _kb_prefetch_query_on_identification,
-)
 from faultmaven.core.investigation.prompts.templates.diagnosis import (
     _DIAGNOSIS_ZONES_PREAMBLE,
     _HYPOTHESIS_EVIDENCE_ORDERING_BLOCK,
@@ -246,58 +243,3 @@ def test_existing_live_link_is_left_stable():
     )
     assert link_llm_rcc_to_cause(case) is False
     assert case.root_cause_conclusion.validated_hypothesis_id == "hyp_0000000000aa"
-
-
-# ---------------------------------------------------------------------------
-# KB-remediation prefetch fires on the cause_state→IDENTIFIED edge
-# ---------------------------------------------------------------------------
-
-
-class _RCC:
-    def __init__(self, root_cause):
-        self.root_cause = root_cause
-
-
-class _WC:
-    def __init__(self, statement):
-        self.statement = statement
-
-
-def test_kb_prefetch_query_fires_on_rising_edge():
-    q = _kb_prefetch_query_on_identification(
-        CauseState.UNKNOWN, CauseState.IDENTIFIED, _RCC("bad pool config"), None
-    )
-    assert q == "bad pool config"
-
-
-def test_kb_prefetch_query_none_when_already_identified():
-    """No re-fire when cause_state was already IDENTIFIED last turn."""
-    q = _kb_prefetch_query_on_identification(
-        CauseState.IDENTIFIED, CauseState.IDENTIFIED, _RCC("bad pool config"), None
-    )
-    assert q is None
-
-
-def test_kb_prefetch_query_none_when_not_identified():
-    q = _kb_prefetch_query_on_identification(
-        CauseState.UNKNOWN, CauseState.CANDIDATES, _RCC("bad pool config"), None
-    )
-    assert q is None
-
-
-def test_kb_prefetch_query_prefers_rcc_then_working_conclusion():
-    # RCC wins when present
-    q = _kb_prefetch_query_on_identification(
-        CauseState.CANDIDATES, CauseState.IDENTIFIED, _RCC("rcc cause"), _WC("wc cause")
-    )
-    assert q == "rcc cause"
-    # falls back to working conclusion when no RCC
-    q2 = _kb_prefetch_query_on_identification(
-        CauseState.CANDIDATES, CauseState.IDENTIFIED, None, _WC("wc cause")
-    )
-    assert q2 == "wc cause"
-    # None when neither carries cause text
-    q3 = _kb_prefetch_query_on_identification(
-        CauseState.CANDIDATES, CauseState.IDENTIFIED, None, None
-    )
-    assert q3 is None

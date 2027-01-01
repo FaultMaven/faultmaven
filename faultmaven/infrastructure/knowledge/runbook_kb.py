@@ -62,8 +62,8 @@ class RunbookKnowledgeBase(BaseExternalClient):
     MIN_SIMILARITY_THRESHOLD = 0.65  # Minimum 65% similarity
 
     #: One runbook is N chunk rows, so a chunk-level fetch of ``top_k`` can be
-    #: entirely filled by ONE long runbook — the hazard the KB pre-fetch also
-    #: guards against (``milestone_engine._search_kb_for_runbooks``). Fetch
+    #: entirely filled by ONE long runbook — the hazard the knowledge-base
+    #: question lookup also guards against (``_admit_diverse``). Fetch
     #: deeper, then collapse to distinct runbooks.
     CHUNK_FETCH_MULTIPLIER = 3
 

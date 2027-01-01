@@ -75,18 +75,8 @@ def _engine() -> MilestoneEngine:
     eng.deps.share_repository = None
     eng.deps.conversion_service = None
     eng.deps.hypothesis_manager = HypothesisManager()
-    eng.responses = ResponseApplier(deps=eng.deps, kb_prefetcher=_NoKb())
+    eng.responses = ResponseApplier(deps=eng.deps)
     return eng
-
-
-class _NoKb:
-    """The IDENTIFIED edge warms the KB; nothing here reads what it fetches."""
-
-    async def prefetch_kb_context(self, *args, **kwargs) -> None:
-        return None
-
-    async def prefetch_symptom(self, *args, **kwargs) -> None:
-        return None
 
 
 def _case(status: ProblemStatus) -> Case:

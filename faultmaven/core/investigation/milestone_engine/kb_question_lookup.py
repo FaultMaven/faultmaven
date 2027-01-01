@@ -24,14 +24,69 @@ from faultmaven.core.investigation.kb_question import (
     excerpt_of,
     section_heading,
 )
-from faultmaven.core.investigation.milestone_engine.kb_prefetch import (
-    _admit_diverse,
-)
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
     case_retrieval_scope,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _admit_diverse(
+    ranked: list,
+    *,
+    limit: int,
+    per_runbook: int,
+) -> list:
+    """Take up to ``limit`` hits, preferring runbook diversity.
+
+    A chunk is one ``### Cause`` of a runbook and a runbook carries 3-10, so a
+    plain cut at ``limit`` shows several causes of one runbook while another
+    the question also needs is left out (#1379).
+
+    Two passes over one ranked list. The first admits at most
+    ``per_runbook`` hits from any single runbook; the second
+    BACKFILLS any slots still empty from the hits the cap skipped, in their
+    original rank order.
+
+    The backfill is what keeps the cap free. Without it, a query whose answer
+    genuinely lives in ONE runbook — the whole pool from a single document, which
+    is 5 of 16 queries on the labelled corpus — would render fewer entries than
+    the budget allows and the model would see LESS than before the cap existed.
+    Diversity is a preference between candidates, not a reason to hand back
+    budget: the cap exists because a second relevant runbook was being crowded
+    out, and where there is no second runbook there is nothing to protect.
+
+    Rank order is preserved throughout — hits are skipped, never reordered — so
+    a runbook that owns the answer still leads.
+
+    Hits whose ``parent_document_id`` is absent are never grouped together. The
+    id is what identifies a runbook, and treating "unknown" as a shared key
+    would cap unrelated documents against one another — the same falsy-vs-absent
+    trap ``_find_live_draft_owning`` states for its own id filter. Each such hit
+    counts only against the total.
+    """
+    seen: dict = {}
+    chosen: list = []
+    deferred: list = []
+
+    for index, hit in enumerate(ranked):
+        if len(chosen) == limit:
+            break
+        parent = getattr(hit, "parent_document_id", None)
+        if parent is not None:
+            if seen.get(parent, 0) >= per_runbook:
+                deferred.append((index, hit))
+                continue
+            seen[parent] = seen.get(parent, 0) + 1
+        chosen.append((index, hit))
+
+    if len(chosen) < limit:
+        chosen.extend(deferred[: limit - len(chosen)])
+
+    # Back into rank order: the backfill appended what the cap skipped, and the
+    # lookup's candidates are read best first.
+    chosen.sort(key=lambda pair: pair[0])
+    return [hit for _, hit in chosen]
 
 
 def _query_for(case: Any, question: dict) -> tuple[str, str]:

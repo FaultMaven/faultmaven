@@ -115,7 +115,6 @@ def _make_engine() -> MilestoneEngine:
     eng.deps.conversion_service = None
     eng.responses = ResponseApplier(
         deps=eng.deps,
-        kb_prefetcher=SimpleNamespace(prefetch_kb_context=AsyncMock()),
     )
     return eng
 

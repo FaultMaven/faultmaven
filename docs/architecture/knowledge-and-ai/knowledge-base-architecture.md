@@ -108,7 +108,7 @@ where = {"$or": [
 collection.query(query_texts=[question], where=where, n_results=k)
 ```
 
-The global arm's `$in` collapses to one value when the caller's enterprise is the Standalone one. A caller with no usable enterprise (`usable_tenant_id`: none, or the Standalone sentinel under `TENANT_PROVIDER=multi`) gets the platform tier alone, `{"$and": [{"scope": "global"}, {"enterprise_id": STANDALONE_ENTERPRISE_ID}]}`, on the pre-fetch and `POST /knowledge/search`. Where an empty answer is a claim, it does not, and each caller checks `usable_tenant_id` before it asks for a scope: the report route's runbook dedup refuses (`RUNBOOK_SCOPE_RESOLUTION_FAILED`), `kb_qa` refuses (its tool context carries no scope), the knowledge-base question lookup reports `not_searchable` ("cannot check"), and the engine's runbook dedup reports that it did not run. `refuse_unusable=True` is the builder's backstop behind those checks.
+The global arm's `$in` collapses to one value when the caller's enterprise is the Standalone one. A caller with no usable enterprise (`usable_tenant_id`: none, or the Standalone sentinel under `TENANT_PROVIDER=multi`) gets the platform tier alone, `{"$and": [{"scope": "global"}, {"enterprise_id": STANDALONE_ENTERPRISE_ID}]}`, on `POST /knowledge/search`. Where an empty answer is a claim, it does not, and each caller checks `usable_tenant_id` before it asks for a scope: the report route's runbook dedup refuses (`RUNBOOK_SCOPE_RESOLUTION_FAILED`), `kb_qa` refuses (its tool context carries no scope), the knowledge-base question lookup reports `not_searchable` ("cannot check"), and the engine's runbook dedup reports that it did not run. `refuse_unusable=True` is the builder's backstop behind those checks.
 
 All tiers are **permanent** — knowledge persists until explicitly deleted by the owner (user, team admin, or system admin). This is in contrast to case evidence, which is ephemeral and tied to case lifecycle.
 
@@ -265,88 +265,45 @@ For the canonical implementation status of the retrieval pipeline (hybrid search
 
 The old per-scope KB tools (`global_kb_qa`, `user_kb_qa`) and the alternate `answer_from_knowledge_base` name have been replaced with the single unified `kb_qa` tool — scope filtering is automatic, from the scope `KBToolAdapter` reads off the tool context.
 
-### Two channels: the push and the pull
+### How knowledge reaches a turn
 
-Knowledge reaches the model two ways, and they have different economics and different
-controls.
+Every runbook a turn shows the model comes from a search run for that turn. Nothing is
+kept on the case for later prompts.
 
-| Channel | Mechanism | Who decides | Governed by |
-| ------- | --------- | ----------- | ----------- |
-| **Pull** | The `kb_qa` tool (`kb_tool_adapter.py`) | The model elects it, per turn | Always available |
-| **Push** | `KbPrefetcher.prefetch_kb_context` (`milestone_engine/kb_prefetch.py`) — a deterministic hybrid search fired at case transitions, whose top hits are written to `case.kb_context` and rendered into every subsequent prompt as `<knowledge_context>` | Nobody; it fires on the trigger | `KB_PREFETCH_ENABLED` (default `true`) |
+| Search | When | Where the model reads it | `metadata.trigger` |
+| ------ | ---- | ------------------------ | ------------------ |
+| `kb_qa` (`kb_tool_adapter.py`) | The model calls it, when a runbook could help | The tool's result | `kb_qa` |
+| The engine's own run of `kb_qa` (`milestone_engine/kb_turn_search.py`) | A turn that gives the model no `kb_qa`: the tool-less single shot (`orchestration-capabilities.md` §5.5), or a provider that cannot call tools | `<knowledge_context>` in that prompt | `symptom` |
+| The question lookup (`milestone_engine/kb_question_lookup.py`) | The user asks about the knowledge base itself (`orchestration-capabilities.md` §5.6) | The `KNOWLEDGE BASE LOOKUP` section | `question` |
 
-**`KB_PREFETCH_ENABLED=false` turns off the push only.** The tool stays registered and
-electable, so the model can still retrieve a runbook whenever it judges one useful;
-what stops is knowledge arriving *unasked* in every prompt. A single switch covering
-both channels is deliberately not offered — it would remove the model's ability to ask
-even where asking helps. The measurement behind the split (fm#1360) is recorded on the
-setting itself in `config/settings.py`: across 86 consumed turns the model elected the
-tool on roughly two thirds of the turns where it was on the table, and in every case of
-the sample. (The prompt then ordered one search per investigation. It now leaves the
-search to the model, and how often a model searches under that wording has not been
-measured.) "Push off" is therefore not "no knowledge", and it is not "no RAG".
+**The engine's own run** searches with the case's problem statement: the confirmed one, and
+in INQUIRY the proposed one, cut at 300 characters. Before there is one it searches nothing.
+It never searches with what the user typed (the measurement is in `statement_query`'s
+docstring). It takes the one section that matches best, when that section reaches the floor
+`kb_qa` shows sections at, and puts it, fenced, in that one prompt: whole, or not at all when the
+prompt has no room for it. It does not run
+beside a question lookup or for a question about the assistant, and a search that fails
+leaves the turn to go on without a runbook. It is on trial: it stays only if comparing cases
+with and without it shows a gain.
 
-Two properties of the gate are worth knowing:
-
-- **It is enforced at both ends.** The pre-fetch skips the search and clears
-  `case.kb_context`; `visible_kb_context` (`core/investigation/kb_push.py`) additionally
-  returns `[]` whatever a reloaded case still carries, because `kb_context` is persisted
-  and outlives the flag being turned off.
-- **It fails open, on purpose.** `kb_push_enabled()` returns `True` when settings cannot
-  be read. This gate decides whether retrieved knowledge is *removed*, so an unreadable
-  configuration must leave behaviour as it was rather than silently strip a runbook out
-  of a prompt.
-
-**Operating it.** Set `KB_PREFETCH_ENABLED=false` in `.env` locally, or in the
-deployment's ConfigMap on Kubernetes. `GET /admin/config/status` reports a `kb_prefetch`
-entry, and reports whether the push is *effective* rather than merely configured — a
-deployment with no knowledge service shows it off regardless of the flag. Client-visible
-consequence (API contract 3.3.0, narrowed by 14.24.0 and 14.25.0): with the push disabled
-a turn's `sources` carries no pre-fetched runbook, only what a search run for that turn
-found (below), and an empty list is "no citation to show", never a retrieval failure.
-
-**Which turn a source belongs to** (API contract 11.2.0). The transition and
-root-cause pre-fetch triggers fire while a turn's response is applied, after its answer
-was generated, so their hits first reach the NEXT turn's prompt. INQUIRY's symptom search
-(API contract 14.26.0) runs before the prompt is built, so its hits reach that turn's own
-prompt. It searches the proposed problem statement, and before one is proposed nothing: a
-user's message searched as written found mostly other problems' runbooks, which the turn
-would also cite (the measurement is in `inquiry_symptom_query`'s docstring; contract
-14.26.1). An INQUIRY prompt carries only runbooks found for the current statement:
-context fetched with any other query is dropped before the turn reads it
-(`drop_context_not_for`), so neither a reworded statement nor a 14.26.0 search of the
-user's messages is shown, re-run by a driver change, or cited. Every symptom
-search, the transition's and a revised statement's included, goes through one bounded
-query and is not run again for the same query and driver, a miss included
-(`KbPrefetcher.prefetch_symptom`), so the confirm turn searches the statement once. A turn's `sources` is therefore what its own prompt
-carried: the prompt build reports the entries whose header survived the section budget
-in the prompt the model answered from (none for a template without the KB slot or the
-minimal fallback), and the engine passes that report on, never `case.kb_context` read
-afterwards. The context stands in every prompt until a pre-fetch
-replaces it, so `sources` repeats turn to turn; `Source.new_this_turn` marks the excerpts
-the previous turn's prompt did not carry, decided against the previous assistant row's
-stored sources rather than a turn number, so a failed or retried turn cannot mislabel
-it. The list is persisted with the assistant row, and `GET /cases/{case_id}/messages`
-returns it as the typed `Message.sources`, so history shows it exactly where the live
-turn did.
-
-**Searches run for the turn itself** (API contracts 14.24.0 and 14.25.0). Two more
-channels add to a turn's `sources`, each entry always `new_this_turn`: the lookup for a
-user's question about the knowledge base (`metadata.trigger` `question`,
-`orchestration-capabilities.md` §5.6), and the sections a `kb_qa` call found and the reply used
-(`trigger` `kb_qa`, `core/investigation/kb_tool_citations.py`). A search also returns
-sections about other problems, so the reply declares the ids it drew on
-(`kb_sections_used`), and an id counts only when the reply had that section in front of
-it: shown whole, in a call whose result the request that produced the reply still
-carried. An exchange elided to fit the loop's budget, and a reply from the minimal prompt
-after a context-length rejection, did not see them. Nor did a reply from the no-tools
+**What a turn cites.** A search also returns sections about other problems, so being found
+is not being used. Each section carries a short id, the reply declares the ids it drew on
+(`kb_sections_used`), and a declared id counts only when that section was in front of the
+reply (`core/investigation/kb_tool_citations.py`): in the prompt, or shown whole by a `kb_qa` call whose result the request that produced the reply
+still carried. An exchange elided to fit the loop's budget, and a reply from the minimal
+prompt after a context-length rejection, did not see them. Nor did a reply from the no-tools
 fallback: the tool results its prompt carries (#3253) leave out `kb_qa`'s. The answer
-after a gathering step (#3625) can cite the ones its prompt held whole. That minimal
-prompt carries no pushed runbook either, so after it only the question lookup's entries
-are cited. A section two channels carry is cited once: the lookup's over `kb_qa`'s, and
-either over the push's. A search that takes a pushed section over marks it
-`metadata.also_pushed`, so the next turn still compares its standing context against
-that row and does not show it as new.
+after a gathering step (#3625) can cite the ones its prompt held whole. The question
+lookup's runbooks are cited as shown, since the reply reports on them. A section two
+searches found is cited once, as the lookup's.
+
+The engine reports the cited entries in the turn's metadata, the save publishes them as the
+turn's `sources` and stores them with the assistant row, and
+`GET /cases/{case_id}/messages` returns them as the typed `Message.sources`, so history
+shows them where the live turn did. Every entry is `new_this_turn`. An empty list is "no
+citation to show", never a retrieval failure. Rows stored before contract 19.13.2 can also
+hold a `root_cause` trigger, `new_this_turn: false` and `metadata.also_pushed`: until then
+runbooks found at case transitions stood in every later prompt.
 
 ### Design Principles
 
@@ -373,7 +330,7 @@ KB-arch owns the scope-filter construction. The full tool path (adapter → filt
 ]}
 ```
 
-`E` is the case's enterprise (#1775). For a case with none usable, the tool context carries no scope and `kb_qa` refuses (the pre-fetch reads the platform tier alone); the knowledge-base question lookup reports `not_searchable` and the runbook dedup reports that it did not run.
+`E` is the case's enterprise (#1775). For a case with none usable, the tool context carries no scope and `kb_qa` refuses; the knowledge-base question lookup reports `not_searchable` and the runbook dedup reports that it did not run.
 
 The `shared_ids` arm is resolved from `resource_shares` (`resolve_shared_kb_ids`) — the personal/global arms come straight from the driver's own ids, so a filter built for one user can never surface another's non-shared content. Empty `shared_ids` collapses the filter to `personal ∪ global`.
 
@@ -495,7 +452,7 @@ Team KB scope filtering is built on every retrieval path:
 - Team and organization models exist in the auth module (`modules/auth/domain/models/`)
 - `team_members` junction table supports multi-team membership per user
 - `TeamService.list_all_user_team_ids(user_id)` resolves all team memberships across orgs, excluding retired teams
-- Inside an investigation, the pre-fetch, `kb_qa` and the runbook dedup take one scope from `case_retrieval_scope(case)` (`core/investigation/milestone_engine/retrieval_scope.py`, #1919): the **case driver's** knowledge, global ∪ the driver's personal KB ∪ the runbooks shared to the driver's teams. The driver is the case's effective driver (`case.effective_driver_id`; the creator when none was handed the case, ADR-020, #1898), never the session user. `kb_qa` receives it as `ToolContext.kb_scope_filter`
+- Inside an investigation, `kb_qa`, the question lookup and the runbook dedup take one scope from `case_retrieval_scope(case)` (`core/investigation/milestone_engine/retrieval_scope.py`, #1919): the **case driver's** knowledge, global ∪ the driver's personal KB ∪ the runbooks shared to the driver's teams. The driver is the case's effective driver (`case.effective_driver_id`; the creator when none was handed the case, ADR-020, #1898), never the session user. `kb_qa` receives it as `ToolContext.kb_scope_filter`
 - `search_documents` and report recommendations build the requesting user's scope with `build_kb_scope_filter`, whose team arm is `{"$and": [{"parent_document_id": {"$in": shared_ids}}, {"enterprise_id": enterprise_id}]}`
 - ChromaDB metadata stores only the immutable floor (`scope` = `global`/`personal` + `owner_id`, plus the tenant's `enterprise_id`, #1168) at ingestion time — never `team_id`; team visibility lives in the `resource_shares` table (ADR-013 §D4)
 - API endpoints (`GET /knowledge/documents`) support `scope=team` filter with team membership check
@@ -536,7 +493,7 @@ In Standalone, the Personal and Global scopes are available (Team is Cloud-only)
 - **Built-in** (deterministic `kb_<12 hex>` id) → **unpublish**: a SQL-only flip of `is_published` to false. No vector call: no KB door admits a chunk whose row is unpublished (#2397), and the next pack-loading bootstrap's reconcile collects the vectors. The row is kept (the pack still carries the runbook, so a hard delete would be resurrected by the next bootstrap).
 - **Authored** (random-UUID id) → **hard delete** of its vectors, the drafts it was published from (text included), the conversions nothing else uses, its team shares and its row, in the order of [the delete of an authored document](../../operations/case-deletion.md#the-delete-of-an-authored-document-3566) (#3566).
 
-A document reported removed has no chunk retrievable through a KB door — the push, `kb_qa`, `search_documents` and dedup — now or after any restart, reconcile, repair or `kb_seed` run (#1966, #2397). Every door admits a chunk only when its parent's row is complete, published and not marked as being deleted at query time and carries the chunk's `vector_generation` (`IKnowledgeService.admitted_generations`, #2388, see [`kb-ingestion-architecture.md` §Failure contract](./kb-ingestion-architecture.md#failure-contract)), and that is committed before the delete reports success. An excerpt a case's prompt already carries (`case.kb_context`) stays until that case's next KB fetch. Vectors left behind are never served. The next pack-loading bootstrap's reconcile removes a built-in's; an authored document's are removed only by the authored-orphan sweep (#1982, [ingestion step 6](kb-ingestion-architecture.md#algorithm)), which reports them by default and deletes them only when an operator arms it, and only where the pass's row read is proven unfiltered by row-level security.
+A document reported removed has no chunk retrievable through a KB door — `search_knowledge`, `kb_qa`, `search_documents` and dedup — now or after any restart, reconcile, repair or `kb_seed` run (#1966, #2397). Every door admits a chunk only when its parent's row is complete, published and not marked as being deleted at query time and carries the chunk's `vector_generation` (`IKnowledgeService.admitted_generations`, #2388, see [`kb-ingestion-architecture.md` §Failure contract](./kb-ingestion-architecture.md#failure-contract)), and that is committed before the delete reports success. Vectors left behind are never served. The next pack-loading bootstrap's reconcile removes a built-in's; an authored document's are removed only by the authored-orphan sweep (#1982, [ingestion step 6](kb-ingestion-architecture.md#algorithm)), which reports them by default and deletes them only when an operator arms it, and only where the pass's row read is proven unfiltered by row-level security.
 
 **What a restart or `kb_seed` run does to a removed document:**
 

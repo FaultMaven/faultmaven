@@ -5,8 +5,8 @@ person driving the investigation, global ∪ the driver's personal KB ∪ the
 runbooks shared to the driver's teams. The driver is the case's EFFECTIVE
 driver (ADR-020): ``COALESCE(driver_id, user_id)``, the creator unless the case
 was handed to someone. ``case_retrieval_scope(case)`` decides it, and
-the pre-fetch (push), the ``kb_qa`` tool context (pull) and the runbook dedup
-all take their scope from it. Stored copies of what it retrieved are gated per
+the question lookup, the ``kb_qa`` tool context and the runbook dedup all
+take their scope from it. Stored copies of what it retrieved are gated per
 viewer when read back (``test_kb_source_gate.py``).
 
 The first half pins the function's arms and failure modes. The second half
@@ -122,7 +122,6 @@ def _case(user_id: Optional[str] = DRIVER, enterprise_id: Optional[str] = ENT) -
         user_id=user_id,
         enterprise_id=enterprise_id,
         progress=None,
-        kb_context=None,
     )
 
 
@@ -206,7 +205,7 @@ def _unusable_enterprises():
 async def test_no_usable_enterprise_reads_the_platform_tier_alone(
     monkeypatch, enterprise_id, provider
 ):
-    """The pre-fetch degrades (#1775): never the driver's own chunks without a
+    """The scope degrades (#1775): never the driver's own chunks without a
     tenant to pin them to, and no team lookup that would be thrown away."""
     if provider:
         monkeypatch.setattr(
@@ -280,28 +279,6 @@ class _SearchRecorder:
         ]
 
 
-async def test_push_the_prefetch_searches_the_drivers_scope():
-    from faultmaven.core.investigation.milestone_engine.kb_prefetch import KbPrefetcher
-
-    deps = _deps(_Teams(), _Shares())
-    deps.knowledge_service = _SearchRecorder()
-
-    await KbPrefetcher(deps=deps).prefetch_kb_context(_case(), "X fails", "symptom")
-
-    assert deps.knowledge_service.filters_seen == [DRIVER_SCOPE]
-
-
-async def test_push_a_failed_team_lookup_narrows_rather_than_widens():
-    from faultmaven.core.investigation.milestone_engine.kb_prefetch import KbPrefetcher
-
-    deps = _deps(_Teams(fail=True), _Shares())
-    deps.knowledge_service = _SearchRecorder()
-
-    await KbPrefetcher(deps=deps).prefetch_kb_context(_case(), "X fails", "symptom")
-
-    assert deps.knowledge_service.filters_seen == [DRIVER_PERSONAL_ONLY]
-
-
 def _generator(teams: _Teams, shares: _Shares):
     from faultmaven.core.investigation.milestone_engine.generation import (
         StructuredOutputGenerator,
@@ -310,7 +287,7 @@ def _generator(teams: _Teams, shares: _Shares):
     return StructuredOutputGenerator(deps=_deps(teams, shares), vectorizer=None)
 
 
-async def test_pull_the_tool_context_carries_the_cases_scope_not_the_turn_users():
+async def test_kb_qa_the_tool_context_carries_the_cases_scope_not_the_turn_users():
     """Keyed on the case: a turn submitted by anyone else (an engine-internal
     turn, or after #1898 a driver who is not the creator through a code path
     that forgot to re-key) still reads the case's scope, never the user's."""
@@ -327,7 +304,7 @@ async def test_pull_the_tool_context_carries_the_cases_scope_not_the_turn_users(
     assert context.user_id == TEAMMATE
 
 
-async def test_pull_an_engine_internal_turn_still_gets_the_cases_scope():
+async def test_kb_qa_an_engine_internal_turn_still_gets_the_cases_scope():
     generator = _generator(_Teams(), _Shares())
 
     context = await generator.build_tool_context(
@@ -338,7 +315,7 @@ async def test_pull_an_engine_internal_turn_still_gets_the_cases_scope():
     assert context.kb_scope_filter == DRIVER_SCOPE
 
 
-async def test_pull_the_kb_tool_searches_exactly_the_context_scope():
+async def test_kb_qa_the_kb_tool_searches_exactly_the_context_scope():
     """The adapter forwards the context's scope; it builds none of its own."""
     from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
 
@@ -407,20 +384,7 @@ async def test_the_scope_follows_the_driver_not_the_creator():
     )
 
 
-async def test_push_after_a_hand_off_searches_the_drivers_scope_and_stamps_it():
-    from faultmaven.core.investigation.milestone_engine.kb_prefetch import KbPrefetcher
-
-    deps = _deps(_Teams(), _Shares())
-    deps.knowledge_service = _SearchRecorder()
-    case = _handed_off_case()
-
-    await KbPrefetcher(deps=deps).prefetch_kb_context(case, "X fails", "symptom")
-
-    assert deps.knowledge_service.filters_seen == [DRIVER_SCOPE]
-    assert case.kb_context_origin["driver_id"] == DRIVER, "stamp and fetch agree"
-
-
-async def test_pull_after_a_hand_off_carries_the_drivers_scope():
+async def test_kb_qa_after_a_hand_off_carries_the_drivers_scope():
     context = await _generator(_Teams(), _Shares()).build_tool_context(
         _handed_off_case(),
         user_id=DRIVER,
@@ -431,11 +395,10 @@ async def test_pull_after_a_hand_off_carries_the_drivers_scope():
     assert context.kb_scope_filter == DRIVER_SCOPE
 
 
-async def test_pull_kb_qa_refuses_for_a_case_with_no_usable_enterprise():
+async def test_kb_qa_refuses_for_a_case_with_no_usable_enterprise():
     """#1775: ``kb_qa`` refuses rather than answer from the platform tier as if
     it were the driver's knowledge. The context carries no scope, so the
-    adapter's refusal answers and no search runs; the pre-fetch for the same
-    case still reads the platform tier."""
+    adapter's refusal answers and no search runs."""
     from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
 
     case = _case(enterprise_id=None)
@@ -453,13 +416,6 @@ async def test_pull_kb_qa_refuses_for_a_case_with_no_usable_enterprise():
     assert not result.success
     assert "Knowledge base query refused" in result.error
     wrapped.answer.assert_not_awaited()
-
-    from faultmaven.core.investigation.milestone_engine.kb_prefetch import KbPrefetcher
-
-    deps = _deps(_Teams(), _Shares())
-    deps.knowledge_service = _SearchRecorder()
-    await KbPrefetcher(deps=deps).prefetch_kb_context(case, "X fails", "symptom")
-    assert deps.knowledge_service.filters_seen == [PLATFORM_TIER]
 
 
 async def test_dedup_the_resolver_refuses_a_case_with_no_usable_enterprise():

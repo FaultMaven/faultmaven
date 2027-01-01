@@ -15,7 +15,7 @@ from faultmaven.core.investigation.chat_data import (
     mint_chat_data_offer,
 )
 from faultmaven.core.investigation.hypothesis_manager import create_hypothesis_manager
-from faultmaven.core.investigation.kb_push import TURN_METADATA_KB_PROMPTED
+from faultmaven.core.investigation.kb_prompt import TURN_METADATA_KB_PROMPTED
 from faultmaven.core.investigation.kb_question import (
     KB_QUESTION_INTENT_KEY,
     KbLookup,
@@ -36,11 +36,6 @@ from faultmaven.core.investigation.milestone_engine.generation import (
 )
 from faultmaven.core.investigation.milestone_engine.hypothesis_updates import (
     _apply_hypothesis_action_intent,
-)
-from faultmaven.core.investigation.milestone_engine.kb_prefetch import (
-    KbPrefetcher,
-    drop_context_not_for,
-    inquiry_symptom_query,
 )
 from faultmaven.core.investigation.milestone_engine.kb_question_lookup import (
     look_up_kb_question,
@@ -234,18 +229,6 @@ def _rerouted_for_state(
     return {**(intent_data or {}), "query_mode": rerouted.value}
 
 
-# KB pre-fetch (`_prefetch_kb_context`) fetch depth vs. prompt-surface cap.
-# Retrieval returns CHUNK-level results, so a single long runbook can occupy
-# several of the top-ranked slots. The fetch depth is the RERANKER'S candidate
-# pool on the hybrid path: ``hybrid_search`` recalls max(3k, 15) vector and 2k
-# keyword candidates for a fetch of k and reranks them, so k decides which
-# runbooks can reach the prompt at all, not merely how many are kept.
-# Render only the top KB_CONTEXT_MAX_ENTRIES into `case.kb_context`. Lowering
-# the depth to the surface cap is a retrieval-quality change, not a cleanup
-# (it was sized when a deeper consumer existed; that consumer is gone, the
-# pool is what remains).
-
-
 # =============================================================================
 # Tool-loop per-call bound: the estimator (#612, #614)
 # =============================================================================
@@ -334,8 +317,8 @@ class MilestoneEngine:
                 terminal summary on a terminal transition. The row commits with
                 the turn (#1882); a render failure does not block the
                 transition.
-            team_service: Optional team-membership resolver used by the KB
-                pre-fetch to widen the case's effective DRIVER's KB read
+            team_service: Optional team-membership resolver used by the
+                knowledge-base searches to widen the case's effective DRIVER's KB read
                 scope with the driver's team-shared runbooks (ADR-013 §D4;
                 ``retrieval_scope.retrieval_principal``). None in
                 standalone — the team arm then resolves empty.
@@ -382,17 +365,12 @@ class MilestoneEngine:
         self.generator = StructuredOutputGenerator(
             deps=self.deps, vectorizer=self.vectorizer
         )
-        self.kb_prefetcher = KbPrefetcher(deps=self.deps)
-        self.responses = ResponseApplier(
-            deps=self.deps, kb_prefetcher=self.kb_prefetcher
-        )
+        self.responses = ResponseApplier(deps=self.deps)
         self.runbooks = RunbookCreator(case_locks=self._case_locks, deps=self.deps)
         self.terminal = TerminalTurnHandler(
             deps=self.deps, generator=self.generator, runbooks=self.runbooks
         )
-        self.transitions = TransitionManager(
-            deps=self.deps, kb_prefetcher=self.kb_prefetcher
-        )
+        self.transitions = TransitionManager(deps=self.deps)
 
     @staticmethod
     def _kb_question(
@@ -426,24 +404,6 @@ class MilestoneEngine:
         if question is None:
             return None
         return await look_up_kb_question(self.deps, case, question)
-
-    @staticmethod
-    def _asks_about_the_assistant(
-        case: Case, intent_data: dict[str, Any] | None, user_message: str
-    ) -> bool:
-        """Whether this turn is a question about the assistant itself
-        (``agent_meta``): the service's recorded mode, or on a direct engine
-        call, the classification the prompt builder falls back to."""
-        mode = (intent_data or {}).get("query_mode")
-        if not mode:
-            from faultmaven.modules.agent.domain.services.query_classifier import (
-                classify_query,
-            )
-
-            mode = classify_query(
-                user_message or "", has_attachments=bool(case.evidence)
-            ).mode.value
-        return mode == "agent_meta"
 
     async def _turn_redaction(self, case: Case, redaction_ctx: Any | None) -> Any:
         """The turn's case redaction context: the one the service handed in,
@@ -1405,12 +1365,11 @@ class MilestoneEngine:
             # and is now CLOSED-only.
 
             # 1. Gather Context & Build Prompt
-            # Knowledge reaches this turn three ways: the push on the case
-            # (``kb_prefetch``: fired at case transitions and the root-cause
-            # edge, and on INQUIRY for the symptom just below), the ``kb_qa``
-            # pull the model may elect during generation, and — when the user
-            # asked about the knowledge base itself — the lookup below, run
-            # here so the prompt reports it on every route, the tool-less
+            # Knowledge reaches this turn three ways: the ``kb_qa`` search the
+            # model may run during generation; the engine's run of it on a turn
+            # that gives the model none (``kb_turn_search.py``); and — when the
+            # user asked about the knowledge base itself — the lookup below,
+            # run here so the prompt reports it on every route, the tool-less
             # single shot included. All three scope through
             # ``case_retrieval_scope`` (the driver's knowledge, ADR-020 D9).
 
@@ -1421,45 +1380,15 @@ class MilestoneEngine:
             # load() provides cross-turn numbering consistency (same IP
             # keeps the same placeholder across turns) but is not required
             # for correctness.
-            # What this turn's prompt carried from the KB push, as the prompt
-            # build reports it: the entries that survived the section budget in
-            # the prompt the model answered from (none for a template without
-            # the slot or the minimal fallback). The turn's ``sources`` are
-            # built from it. ``case.kb_context`` read afterwards would also
-            # hold what a pre-fetch fired during application below (a Gate 1
-            # the model's flag commits, the root-cause edge) wrote AFTER the
-            # answer.
+            # The runbook entries this turn's reply cites: refilled by the
+            # prompt build, settled when the reply is in (``kb_prompt.py``).
             metadata[TURN_METADATA_KB_PROMPTED] = []
-            # Context pre-fetched for a previous driver is re-fetched for this
-            # one before the prompt is built (ADR-020 D9), or cleared if it
-            # cannot be.
-            symptom = (
-                inquiry_symptom_query(case) if case.state == CaseState.INQUIRY else ""
-            )
-            if case.state == CaseState.INQUIRY:
-                # Only runbooks found for the current statement, none before one
-                # (``drop_context_not_for``): ahead of the driver refresh, which
-                # would re-run an older query.
-                drop_context_not_for(case, symptom)
-            await self.kb_prefetcher.refresh_for_driver(case)
             kb_lookup = await self._kb_lookup(case, intent_data, user_message)
-            if symptom and not self._asks_about_the_assistant(
-                case, intent_data, user_message
-            ):
-                # The statement's runbooks, in this INQUIRY prompt: nothing else
-                # puts a runbook in front of an INQUIRY reply on a case with
-                # no files. Beside a question lookup too: that searched what
-                # the message asked, this the symptom the case states.
-                await self.kb_prefetcher.prefetch_symptom(case, symptom)
             # A Gate 1 section 0c committed moves the case to INVESTIGATING
             # here, before the prompt and the schema read the state (#3048):
             # data the user submitted before confirming is evidence of the
-            # confirmed problem, recorded and verified on this turn. After
-            # INQUIRY's KB step above, so context from another query is
-            # dropped first. The transition's search of the statement is
-            # skipped when that step's search of the same query completed (a
-            # hit or a miss, ``prefetch_symptom``); after a failed one it is
-            # tried again. Its side effects run once; the check
+            # confirmed problem, recorded and verified on this turn. Its side
+            # effects run once; the check
             # after the response finds the case INVESTIGATING. A Gate 1 the
             # model's flag commits still transitions after the response.
             if await self.transitions.transition_on_gate1(case, metadata):

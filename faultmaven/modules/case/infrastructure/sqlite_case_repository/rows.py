@@ -248,8 +248,8 @@ def _case_record_params(case: Case, last_activity_at: datetime) -> dict[str, Any
     ``current_turn``, ``turns_without_progress`` are first-class
     columns. The ``metadata`` JSON blob holds the case state with no
     first-class column (message_count, offer_record, proposed_actions,
-    action_attempts, turn_history, last_suggestions, kb_context,
-    kb_context_origin, chat_data_offers, investigation_journal). It is
+    action_attempts, turn_history, last_suggestions,
+    chat_data_offers, investigation_journal). It is
     durable case content: a member dropped here is lost at the next load.
     """
     return {
@@ -340,28 +340,6 @@ def _case_record_params(case: Case, last_activity_at: datetime) -> dict[str, Any
                 "last_suggestions": (
                     to_json_compatible(case.last_suggestions)
                     if case.last_suggestions
-                    else None
-                ),
-                # The KB PUSH channel's payload (fm#1360). It MUST round
-                # trip, or the push is inert: both triggers fire during
-                # response application — after this turn's prompt was
-                # built — so the only prompt the pre-fetched runbooks can
-                # ever reach is a LATER turn's, and a field dropped at save
-                # never gets there. Measured before this line existed:
-                # save() → get() returned ``kb_context is None`` for a case
-                # saved with three admitted hits, and 7 of 7 pre-fetch
-                # firings across three recorded runs had no LLM call after
-                # them in the same request.
-                "kb_context": (
-                    to_json_compatible(case.kb_context) if case.kb_context else None
-                ),
-                # Its origin (ADR-020 D9): which driver it was fetched for, and
-                # the query that fetched it. Must round trip with it, or the
-                # staleness check reads every reloaded context as the
-                # creator's.
-                "kb_context_origin": (
-                    to_json_compatible(case.kb_context_origin)
-                    if case.kb_context_origin
                     else None
                 ),
                 # Offers of chat-typed system output (#1930). Must round trip:
@@ -483,10 +461,6 @@ def _row_to_case(
         ),
         "offer_record": metadata.get("offer_record") or {},
         "last_suggestions": metadata.get("last_suggestions"),
-        # Pre-fetched runbooks (the KB push channel, fm#1360). See the
-        # writer for why dropping this made the channel inert.
-        "kb_context": metadata.get("kb_context"),
-        "kb_context_origin": metadata.get("kb_context_origin"),
         "chat_data_offers": metadata.get("chat_data_offers") or [],
         "investigation_journal": [
             JournalEntry(**e) for e in metadata.get("investigation_journal") or []

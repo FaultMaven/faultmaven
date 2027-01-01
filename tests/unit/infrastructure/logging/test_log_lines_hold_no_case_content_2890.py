@@ -1073,46 +1073,6 @@ def test_a_rejected_causal_need_is_named_by_length(lines):
     )
 
 
-# ── milestone_engine/kb_prefetch.py ───────────────────────────────────────
-
-
-async def test_prefetched_runbooks_are_named_by_id_and_title_length(lines, monkeypatch):
-    from unittest.mock import AsyncMock, MagicMock
-
-    from tests.unit.core.investigation.test_kb_push_policy_1360_1361 import (
-        _case as kb_case,
-    )
-    from tests.unit.core.investigation.test_kb_push_policy_1360_1361 import _engine
-    from tests.utils import reset_settings_singleton
-
-    monkeypatch.setenv("KB_PREFETCH_ENABLED", "true")
-    reset_settings_singleton()
-    title = f"Disk full on {MARKER} runbook"
-    hits = [
-        SimpleNamespace(
-            title=title,
-            snippet="Check the volume",
-            score=0.8,
-            document_type="runbook",
-            parent_document_id="rb_disk_full",
-        )
-    ]
-    service = MagicMock()
-    service.search_knowledge = AsyncMock(return_value=hits)
-    case = kb_case()
-    try:
-        await _engine(service).kb_prefetcher.prefetch_kb_context(
-            case, "disk full", "symptom"
-        )
-    finally:
-        reset_settings_singleton()
-    line = _named(
-        lines(), "KB pre-fetch", "rb_disk_full", f"title_len={len(title)}", case.case_id
-    )
-    assert line["kb_runbook_ids"] == ["rb_disk_full"]
-    assert line["kb_runbook_title_lens"] == [len(title)]
-
-
 # ── milestone_engine/stage_gates.py ───────────────────────────────────────
 
 

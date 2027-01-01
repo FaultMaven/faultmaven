@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 import test_context_sliding_window as t  # noqa: E402
 
+from faultmaven.core.investigation.kb_prompt import PromptSection
 from faultmaven.core.investigation.milestone_engine.generation import (
     StructuredOutputGenerator,
 )
@@ -99,19 +100,23 @@ def test_allocator_bounds_huge_user_message(monkeypatch):
     assert sum(_count(v) for v in ctx.values() if v) <= 24000 + 200
 
 
+def _kb_sections(count: int, *, chars: int) -> list[PromptSection]:
+    return [
+        PromptSection(f"kb{n}", f"[kb{n}] Runbook {n}\n" + "step " * (chars // 5), {})
+        for n in range(1, count + 1)
+    ]
+
+
 def test_allocator_keeps_journal_above_kb_under_pressure():
     case = _case_with_current_turn_upload()
     case.investigation_journal = [
         JournalEntry(turn=1, entry_type="ruled_out", content="not a network issue"),
         JournalEntry(turn=2, entry_type="decision", content="focus on connection pool"),
     ]
-    case.kb_context = [
-        {"title": "Runbook", "summary": "x" * 500, "solution": "y" * 800}
-        for _ in range(5)
-    ]
     ctx = build_investigation_context(
         case,
         "continue",
+        kb_results=_kb_sections(5, chars=1300),
         max_tokens=1600,
         provider_name=PROVIDER,
         model_name=MODEL,
@@ -646,10 +651,6 @@ def _pressure_case():
         JournalEntry(turn=i, entry_type="finding", content=f"finding {i} " + "x " * 40)
         for i in range(1, 15)
     ]
-    case.kb_context = [
-        {"title": f"Runbook {k}", "summary": "s" * 300, "solution": "y" * 400}
-        for k in range(3)
-    ]
     return case
 
 
@@ -721,6 +722,7 @@ def test_no_section_vanishes_unmarked_on_the_assembled_prompt(monkeypatch):
         get_prompt_for_case(
             _pressure_case(),
             "why is it slow?",
+            kb_results=_kb_sections(3, chars=700),
             provider_name=PROVIDER,
             model_name=MODEL,
         )

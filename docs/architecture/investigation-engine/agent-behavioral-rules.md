@@ -292,7 +292,7 @@ and state what specific data or input would unblock you.
 
 **Injection point**: INQUIRY template (step 2 of the YOUR TASK list) and INVESTIGATING base template (DIAGNOSIS instructions, scoped to Zone 2). Also enforced via the DA system instruction's TYPE B question routing (see [DA System Instruction](#da-system-instruction) below). There is no free-standing "KNOWLEDGE FIRST" prompt block — the rule is realized by the two template excerpts below.
 
-**Prompt realization (INQUIRY)** — mandatory KB check as a numbered task step (`templates/inquiry.py`, `INQUIRY_TEMPLATE`). It reads the runbooks the engine pre-fetched for the proposed problem statement before the prompt was built (none before one is proposed) (`KbPrefetcher.prefetch_symptom`), so it holds on every INQUIRY route, the single shot with no `kb_qa` included:
+**Prompt realization (INQUIRY)** — mandatory KB check as a numbered task step (`templates/inquiry.py`, `INQUIRY_TEMPLATE`). Its first sentence says where a runbook would be on this turn (`inquiry_knowledge_check`): with `kb_qa` the model may search for the symptom of the statement it proposes; without it, `<knowledge_context>` holds the section the engine found for the statement already proposed (`kb_turn_search.py`), shown here; in an answer written after the tools ran, the tools' results hold it:
 
 ```text
 2. KNOWLEDGE BASE CHECK. Runbooks the engine matched to the problem
@@ -301,7 +301,7 @@ and state what specific data or input would unblock you.
    - One plainly covers this symptom: say in agent_response that related
      guidance exists, without describing the fix (solutions come during
      INVESTIGATING, not INQUIRY) ...
-   - None does, or there is no <knowledge_context>: proceed without
+   - None does, or you were shown none: proceed without
      mentioning the knowledge base. Never tell the user a lookup found
      nothing, and do not claim to have checked it.
 ```

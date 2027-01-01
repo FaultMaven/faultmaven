@@ -91,9 +91,8 @@ from __future__ import annotations
 import logging
 import re
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
-from faultmaven.core.investigation.kb_push import visible_kb_context
 from faultmaven.utils.exception_name import exception_log_name
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -102,7 +101,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 #: Bumped whenever a field changes meaning or is removed. The consumer is
 #: explicitly NOT app-specific, so the payload is a contract; adding a field is
 #: backwards-compatible and does not bump it.
-CASE_TELEMETRY_SCHEMA_VERSION = 1
+CASE_TELEMETRY_SCHEMA_VERSION = 2
 
 #: Own logger, pinned to INFO below. Deployments run the root logger at INFO and
 #: this stream must survive a deployment that raises the root to WARNING — that
@@ -266,14 +265,11 @@ FIELD_ALLOWLIST: frozenset[str] = frozenset(
         # paragraph that produced nothing", carrying no content
         "user_message_chars",
         "attachment_count",
-        # retrieval — which runbooks the KB PUSH channel handed this turn
-        # (fm#1361). Ids and scores only: the allowlist admits token-shaped
-        # values, and a runbook TITLE is prose that would (correctly) be
-        # dropped by the guard below. An id joins back to ``knowledge_items``
+        # retrieval — which runbooks this turn's reply cites (fm#1361). Ids
+        # only: the allowlist admits token-shaped values, and a runbook TITLE
+        # is prose that would (correctly) be dropped by the guard below. An id joins back to ``knowledge_items``
         # server-side for anyone entitled to make that join, which is the same
         # bargain ``case_id`` already makes.
-        "kb_prefetch_hits",
-        "kb_prefetch_top_score",
         "kb_runbook_ids",
     }
 )
@@ -571,61 +567,6 @@ def _assessment(case: "Case") -> dict[str, Any]:
     }
 
 
-def _kb_retrieval(case: "Case") -> dict[str, Any]:
-    """What the KB PUSH channel put in front of the model for this case.
-
-    The stream carried no retrieval signal at all before fm#1361, so
-    "did the model use what retrieval gave it, or fall back on parametric
-    knowledge?" was not answerable from stored data — it could only be
-    reconstructed by re-running the case.
-
-    Reads the pre-fetch's own output: the admitted hits, already floored and
-    already sliced to ``KB_CONTEXT_MAX_ENTRIES``.
-
-    Read through ``visible_kb_context``, so a deployment with
-    ``KB_PREFETCH_ENABLED=false`` reports zero hits even on a case still
-    carrying context persisted while the push was on. Gating at the reader
-    rather than trusting the pre-fetch to have cleared the field is load
-    bearing: the pre-fetch is edge-triggered (two call sites, both at case
-    transitions), so a case past both edges never re-enters it. A stream that
-    reported the push active while it was off would be worse than no stream —
-    it is the measurement the push's cost/benefit decision rests on. Whether
-    the push is enabled at all is deployment configuration, reported by
-    ``GET /admin/config/status``, not per turn.
-
-    ``kb_prefetch_top_score`` is the max rather than the mean because the
-    question it answers is "did retrieval find anything genuinely close?", and
-    a mean over a fixed-size slice answers a different one — three mediocre
-    hits and one excellent hit beside two poor ones average alike.
-
-    **``kb_prefetch_hits`` and ``len(kb_runbook_ids)`` can differ, on purpose.**
-    ``hits`` counts what was PUT IN FRONT OF THE MODEL; the id list carries only
-    entries retrieval could attribute to a parent document, and the producer
-    writes ``parent_document_id: None`` whenever the search result had none
-    (``milestone_engine``). Collapsing them would either understate the prompt
-    surface or hide that retrieval is returning unattributable chunks — which is
-    itself a defect worth seeing. The invariant a consumer may rely on is
-    ``len(kb_runbook_ids) <= kb_prefetch_hits``, and the difference is the count
-    of pushed runbooks that cannot be cited.
-    """
-    entries = visible_kb_context(case)
-    scores = []
-    for entry in entries:
-        try:
-            scores.append(float(entry.get("score") or 0.0))
-        except (AttributeError, TypeError, ValueError):
-            continue
-    return {
-        "kb_prefetch_hits": len(entries),
-        "kb_prefetch_top_score": max(scores) if scores else 0.0,
-        "kb_runbook_ids": [
-            str(entry.get("parent_document_id") or "")
-            for entry in entries
-            if isinstance(entry, Mapping) and entry.get("parent_document_id")
-        ],
-    }
-
-
 def build_case_turn_event(
     case: "Case",
     *,
@@ -639,6 +580,7 @@ def build_case_turn_event(
     state_drop: str | None = None,
     user_message_chars: int = 0,
     attachment_count: int = 0,
+    kb_runbook_ids: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Assemble one per-turn row. Pure; the caller emits it."""
     # Normalised to the full arm set whatever the caller passed. A row is a
@@ -680,12 +622,12 @@ def build_case_turn_event(
         "state_drop": state_drop,
         "user_message_chars": int(user_message_chars),
         "attachment_count": int(attachment_count),
+        "kb_runbook_ids": list(kb_runbook_ids),
     }
     payload.update(_input_disposition_ledger(case))
     payload.update(ask)
     payload.update(_frontier(case))
     payload.update(_assessment(case))
-    payload.update(_kb_retrieval(case))
     return _sanitize(payload)
 
 

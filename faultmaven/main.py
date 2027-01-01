@@ -457,8 +457,8 @@ if _is_debug_enabled(settings=_debug_settings):
     # Whether the operator flag lifted this router into a non-development
     # environment is a security-relevant deployment fact, and a startup line is
     # not an observable — it rolls out of `kubectl logs` long before anyone
-    # asks. `GET /admin/config/status` reports it beside `kb_prefetch` and
-    # `first_party_consent_skip`, which are there for the same reason.
+    # asks. `GET /admin/config/status` reports it beside
+    # `first_party_consent_skip`, which is there for the same reason.
     #
     # It reads the ROUTE TABLE rather than a flag written here. A flag only this
     # branch sets reports "no debug surface" for any app composed another way,

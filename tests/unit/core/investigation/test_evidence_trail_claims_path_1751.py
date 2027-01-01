@@ -96,7 +96,7 @@ def _claim(evidence_analyzed: list[str]) -> InvestigationResponse_Diagnosis:
 
 
 async def _apply(response: InvestigationResponse_Diagnosis):
-    applier = ResponseApplier(deps=EngineDeps(), kb_prefetcher=None)
+    applier = ResponseApplier(deps=EngineDeps())
     return await applier.process_response_structured(
         _case(), "the latency is still there", response
     )

@@ -163,8 +163,6 @@ def _investigating(
         ),
         last_suggestions=[{"label": "Upload the pool log", "intent": "provide_data"}],
         chat_data_offers=[ChatDataOffer(turn=2, blocks=["ERROR pool exhausted"])],
-        kb_context=[{"document_id": "doc_1", "title": "Pool exhaustion"}],
-        kb_context_origin={"driver_id": driver_id, "query": "pool", "trigger": "x"},
         progress=InvestigationProgress(
             problem_status=ProblemStatus.VERIFIED,
             root_cause_likelihood=0.6,

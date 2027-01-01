@@ -4,8 +4,7 @@ Owner ruling on #1919 (2026-10-10):
 
 1. Retrieval uses the case DRIVER's knowledge: global ∪ the driver's personal KB
    ∪ the runbooks shared to the driver's teams. Until #1898 the driver is the
-   creator (``cases.user_id``). The pre-fetch (push), ``kb_qa`` (pull) and the
-   runbook dedup all take it from ``case_retrieval_scope``.
+   creator (``cases.user_id``). ``kb_qa`` and the runbook dedup both take it from ``case_retrieval_scope``.
 2. The model's answer written from a runbook is accepted disclosure.
 3. Stored COPIES of runbook text (a turn's ``sources``) are checked per viewer
    when read back: a viewer who can open the runbook sees the excerpt; anyone
@@ -45,7 +44,6 @@ from faultmaven.core.investigation.milestone_engine.dependencies import EngineDe
 from faultmaven.core.investigation.milestone_engine.generation import (
     StructuredOutputGenerator,
 )
-from faultmaven.core.investigation.milestone_engine.kb_prefetch import KbPrefetcher
 from faultmaven.core.investigation.milestone_engine.runbook_creation import (
     RunbookCreator,
 )
@@ -355,23 +353,7 @@ def _deps(world: _World) -> EngineDeps:
     return deps
 
 
-async def _push(kb_client, world: _World, case: Case) -> Set[str]:
-    deps = _deps(world)
-    deps.knowledge_service = KnowledgeService(
-        sanitizer=_Sanitizer(),
-        tracer=MagicMock(),
-        vector_store=KnowledgeVectorStore(kb_client),
-        # The world's rows: every door's real admission check runs (#2397).
-        db_session_factory=world.knowledge._db_session_factory,
-    )
-    with patch.object(kvs_module, "embed_query_or_raise", new=_fixed_embedding):
-        await KbPrefetcher(deps=deps).prefetch_kb_context(
-            case, "connection pool exhausted", "symptom"
-        )
-    return {entry["parent_document_id"] for entry in case.kb_context or []}
-
-
-async def _pull(kb_client, world: _World, case: Case) -> Set[str]:
+async def _kb_qa(kb_client, world: _World, case: Case) -> Set[str]:
     """``kb_qa`` with the context the engine builds. The TEAMMATE is the turn's
     user: keyed on the case, their own personal and team runbooks stay out."""
     context = await StructuredOutputGenerator(
@@ -434,7 +416,7 @@ async def _dedup(kb_client, world: _World, case: Case) -> Set[str]:
     return searched
 
 
-PATHS: Dict[str, Callable] = {"push": _push, "pull": _pull, "dedup": _dedup}
+PATHS: Dict[str, Callable] = {"kb_qa": _kb_qa, "dedup": _dedup}
 
 
 @pytest.fixture(autouse=True)
@@ -466,15 +448,14 @@ async def test_every_path_retrieves_exactly_the_drivers_knowledge(path, client, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["push", "pull"])
 async def test_a_failed_team_lookup_keeps_only_global_and_the_drivers_own(
-    path, client, world
+    client, world
 ):
     world.teams.list_all_user_team_ids = AsyncMock(  # type: ignore[method-assign]
         side_effect=RuntimeError("team lookup failed")
     )
 
-    got = await PATHS[path](client, world, _case())
+    got = await _kb_qa(client, world, _case())
 
     assert got == {RB_GLOBAL, RB_DRIVER_PERSONAL}
 

@@ -531,7 +531,7 @@ when an Axis-B (mitigation-gap) judgment fires, and the user accepts or declines
 
 ### 1.5 Complete Case Model
 
-> **Illustrative subset** — this snippet covers the investigation-engine-facing fields. The canonical model in `faultmaven/modules/case/domain/models/case.py` additionally exposes `description`, `archived_at`, `last_activity_at`, `offer_record` (the offer record, #2379: the one open offer, every answer, a remembered resolution request; rules in `core/investigation/offers.py`), `disposition_eligibility` (its projection), `last_suggestions`, `kb_context`, `messages`, `message_count`, and `investigation_journal`.
+> **Illustrative subset** — this snippet covers the investigation-engine-facing fields. The canonical model in `faultmaven/modules/case/domain/models/case.py` additionally exposes `description`, `archived_at`, `last_activity_at`, `offer_record` (the offer record, #2379: the one open offer, every answer, a remembered resolution request; rules in `core/investigation/offers.py`), `disposition_eligibility` (its projection), `last_suggestions`, `messages`, `message_count`, and `investigation_journal`.
 
 ```python
 class Case(BaseModel):

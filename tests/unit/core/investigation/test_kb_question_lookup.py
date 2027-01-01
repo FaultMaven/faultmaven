@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from faultmaven.core.investigation.kb_push import TURN_METADATA_KB_PROMPTED
+from faultmaven.core.investigation.kb_prompt import TURN_METADATA_KB_PROMPTED
 from faultmaven.core.investigation.kb_question import (
     KB_LOOKUP_HEADING,
     KB_QUESTION_CANDIDATE_FLOOR,
@@ -49,7 +49,6 @@ from faultmaven.core.investigation.schemas import (
 from faultmaven.infrastructure.llm.prompt_cache import CACHE_BOUNDARY
 from faultmaven.models.common import SearchResult
 from faultmaven.modules.agent.domain.services.investigation_service.turn_bookkeeping import (
-    _kb_sources,
     _record_turn_kb_sources,
 )
 from faultmaven.modules.case.contracts import MESSAGE_METADATA_KB_SOURCES, CaseState
@@ -262,22 +261,6 @@ class TestTheLookup:
         lookup = await look_up_kb_question(deps, _case(), LOOKUP_QUESTION)
         assert lookup.status is KbLookupStatus.UNAVAILABLE
 
-    async def test_the_push_flag_does_not_switch_it_off(self, monkeypatch):
-        """``KB_PREFETCH_ENABLED`` governs the push; this is a read the user
-        asked for."""
-        from tests.utils import reset_settings_singleton
-
-        monkeypatch.setenv("KB_PREFETCH_ENABLED", "false")
-        reset_settings_singleton()
-        try:
-            deps = _deps([_hit("rb_a", 0.7)])
-            lookup = await look_up_kb_question(deps, _case(), LOOKUP_QUESTION)
-        finally:
-            monkeypatch.delenv("KB_PREFETCH_ENABLED", raising=False)
-            reset_settings_singleton()
-        assert lookup.status is KbLookupStatus.CANDIDATES
-        deps.knowledge_service.search_knowledge.assert_awaited_once()
-
 
 # ---------------------------------------------------------------------------
 # The block
@@ -397,7 +380,7 @@ def _inquiry():
     )
 
 
-def _investigating(kb_context=None):
+def _investigating():
     return investigating_case(
         case_id="case_5db5417fe445",
         title="Kafka lag",
@@ -410,18 +393,7 @@ def _investigating(kb_context=None):
         confirm_after_build=True,
         statement="consumers falling behind",
         current_turn=7,
-        kb_context=kb_context,
     )
-
-
-_PUSHED = {
-    "title": "Pushed runbook",
-    "summary": "pushed excerpt",
-    "score": 0.7,
-    "type": "runbook",
-    "parent_document_id": "rb_pushed",
-    "trigger": "symptom",
-}
 
 
 class TestThePrompts:
@@ -471,44 +443,21 @@ class TestThePrompts:
 
 
 class TestWhatThePromptReportsItCarried:
-    def test_investigating_reports_push_then_lookup_entries(self):
+    @pytest.mark.parametrize("build", [_inquiry, _investigating])
+    def test_it_reports_the_lookups_entries(self, build):
         rendered: list = []
         get_prompt_for_case(
-            _investigating(kb_context=[_PUSHED]),
+            build(),
             "is there a runbook?",
             kb_lookup=_candidates(),
             kb_rendered=rendered,
         )
-        assert [e["parent_document_id"] for e in rendered] == ["rb_pushed", "rb_kafka"]
-
-    def test_inquiry_reports_push_then_lookup_entries(self):
-        """INQUIRY carries the push's slot and the lookup's (A1)."""
-        case = _inquiry()
-        case.kb_context = [_PUSHED]
-        rendered: list = []
-        get_prompt_for_case(
-            case, "is there a runbook?", kb_lookup=_candidates(), kb_rendered=rendered
-        )
-        assert [e["parent_document_id"] for e in rendered] == [
-            "rb_pushed",
-            "rb_kafka",
-        ]
+        assert [e["parent_document_id"] for e in rendered] == ["rb_kafka"]
 
 
 # ---------------------------------------------------------------------------
 # The turn's sources
 # ---------------------------------------------------------------------------
-
-
-def _row(turn, sources=None):
-    metadata = {}
-    if sources is not None:
-        metadata[MESSAGE_METADATA_KB_SOURCES] = sources
-    return {"role": "assistant", "turn_number": turn, "metadata": metadata}
-
-
-def _published(*entries):
-    return [s.model_dump(mode="json") for s in _kb_sources(list(entries))]
 
 
 def _flags(turn_meta):
@@ -523,26 +472,9 @@ _ASKED = dict(_candidates().entries[0])
 
 class TestTheTurnsSources:
     def test_a_lookup_entry_is_cited_as_a_question_and_always_new(self):
-        earlier = [_row(2, _published(_ASKED))]
         turn_meta = {TURN_METADATA_KB_PROMPTED: [_ASKED]}
-        _record_turn_kb_sources(turn_meta, SimpleNamespace(messages=earlier))
+        _record_turn_kb_sources(turn_meta)
         assert _flags(turn_meta) == {("rb_kafka", "question"): True}
-
-    def test_a_question_turn_does_not_make_standing_push_context_new(self):
-        """Turn 3 asked a question; turn 4 carries the same push as turn 2."""
-        earlier = [
-            _row(2, _published(_PUSHED)),
-            _row(3, _published(_PUSHED, _ASKED)),
-        ]
-        turn_meta = {TURN_METADATA_KB_PROMPTED: [_PUSHED]}
-        _record_turn_kb_sources(turn_meta, SimpleNamespace(messages=earlier))
-        assert _flags(turn_meta) == {("rb_pushed", "symptom"): False}
-
-    def test_a_row_with_only_question_sources_is_skipped_for_the_push(self):
-        earlier = [_row(2, _published(_PUSHED)), _row(3, _published(_ASKED))]
-        turn_meta = {TURN_METADATA_KB_PROMPTED: [_PUSHED]}
-        _record_turn_kb_sources(turn_meta, SimpleNamespace(messages=earlier))
-        assert _flags(turn_meta) == {("rb_pushed", "symptom"): False}
 
 
 # ---------------------------------------------------------------------------
@@ -791,59 +723,6 @@ class TestWhatAMissSays:
         assert "disregard this section" in _render(_candidates())
 
 
-def _same_section_pushed() -> dict:
-    asked = _candidates().entries[0]
-    return {
-        **_PUSHED,
-        "parent_document_id": asked["parent_document_id"],
-        # The push carries the section's snippet (its head plus "..."), the
-        # lookup its content.
-        "summary": asked["summary"][:200] + "...",
-        "trigger": "symptom",
-    }
-
-
-class TestASectionBothChannelsFound:
-    def test_it_is_cited_once_as_the_lookups(self):
-        rendered: list = []
-        get_prompt_for_case(
-            _investigating(kb_context=[_same_section_pushed(), _PUSHED]),
-            "is there a runbook?",
-            kb_lookup=_candidates(),
-            kb_rendered=rendered,
-        )
-        assert [(e["parent_document_id"], e["trigger"]) for e in rendered] == [
-            ("rb_pushed", "symptom"),
-            ("rb_kafka", KB_QUESTION_TRIGGER),
-        ]
-
-    def test_without_a_lookup_the_push_keeps_it(self):
-        rendered: list = []
-        get_prompt_for_case(
-            _investigating(kb_context=[_same_section_pushed()]),
-            "what next?",
-            kb_rendered=rendered,
-        )
-        assert [e["trigger"] for e in rendered] == ["symptom"]
-
-    def test_the_next_turn_does_not_call_it_new(self):
-        """Turn 3 cited it as the lookup's; turn 4's push still carries it."""
-        pushed = _same_section_pushed()
-        earlier = [_row(3, _published(_PUSHED, _ASKED))]
-        turn_meta = {TURN_METADATA_KB_PROMPTED: [_PUSHED, pushed]}
-        _record_turn_kb_sources(turn_meta, SimpleNamespace(messages=earlier))
-        assert _flags(turn_meta) == {
-            ("rb_pushed", "symptom"): False,
-            ("rb_kafka", "symptom"): False,
-        }
-
-    def test_a_section_never_shown_is_new(self):
-        earlier = [_row(3, _published(_PUSHED))]
-        turn_meta = {TURN_METADATA_KB_PROMPTED: [_PUSHED, _same_section_pushed()]}
-        _record_turn_kb_sources(turn_meta, SimpleNamespace(messages=earlier))
-        assert _flags(turn_meta)[("rb_kafka", "symptom")] is True
-
-
 def _nothing_lookup() -> KbLookup:
     return KbLookup(status=KbLookupStatus.NOTHING, query="SAP HANA backups")
 
@@ -888,7 +767,7 @@ class TestTheMinimalFallbackPrompt:
     def test_a_starved_turn_keeps_the_lookup_and_its_sources(self):
         rendered: list = []
         prompt = get_prompt_for_case(
-            _investigating(kb_context=[_PUSHED]),
+            _investigating(),
             "is there a runbook for kafka consumer lag?",
             kb_lookup=_candidates(),
             kb_rendered=rendered,
@@ -924,42 +803,6 @@ class TestTheMinimalFallbackPrompt:
 
 
 class TestADeploymentWithNoStore:
-    async def test_the_push_clears_stale_context_quietly(self, caplog):
-        from faultmaven.core.investigation.milestone_engine.kb_prefetch import (
-            KbPrefetcher,
-        )
-        from faultmaven.models.exceptions import (
-            KNOWLEDGE_STORE_UNAVAILABLE,
-            KnowledgeBaseError,
-        )
-
-        deps = _deps(
-            raises=KnowledgeBaseError(
-                "no store", error_code=KNOWLEDGE_STORE_UNAVAILABLE
-            )
-        )
-        case = _investigating(kb_context=[_PUSHED])
-        with caplog.at_level("WARNING"):
-            completed = await KbPrefetcher(deps=deps).prefetch_kb_context(
-                case, "consumers falling behind", "symptom"
-            )
-        assert completed is True
-        assert case.kb_context is None
-        assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
-
-    async def test_any_other_failure_still_leaves_the_context(self):
-        from faultmaven.core.investigation.milestone_engine.kb_prefetch import (
-            KbPrefetcher,
-        )
-        from faultmaven.models.exceptions import KnowledgeBaseError
-
-        case = _investigating(kb_context=[_PUSHED])
-        completed = await KbPrefetcher(
-            deps=_deps(raises=KnowledgeBaseError("embedder down"))
-        ).prefetch_kb_context(case, "consumers falling behind", "symptom")
-        assert completed is False
-        assert case.kb_context == [_PUSHED]
-
     async def test_the_lookup_still_reports_it_could_not_search(self):
         from faultmaven.models.exceptions import (
             KNOWLEDGE_STORE_UNAVAILABLE,

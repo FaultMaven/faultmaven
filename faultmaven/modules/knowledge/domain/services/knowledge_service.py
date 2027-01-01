@@ -256,8 +256,8 @@ def build_kb_scope_filter(
     ``resolve_shared_kb_ids`` uses. With none usable (``None``, or the
     Standalone sentinel under ``TENANT_PROVIDER=multi``) the filter is the
     platform tier alone — global chunks stamped with the platform value — and
-    the owner and shared arms are omitted: the KB pre-fetch and
-    ``POST /knowledge/search`` narrow. The callers whose empty answer is a
+    the owner and shared arms are omitted:
+    ``POST /knowledge/search`` narrows. The callers whose empty answer is a
     claim — the runbook dedup (report route and engine), the knowledge-base
     question lookup and ``kb_qa`` — check ``usable_tenant_id`` themselves before
     they ask for a scope, and refuse, skip or answer "cannot check" (#944).
@@ -751,7 +751,7 @@ class KnowledgeService(DocumentDeletionMixin):
         min_score: Optional[float] = None,
     ) -> List[SearchResult]:
         """Search the knowledge base through the store's hybrid pipeline (the
-        investigation pre-fetch's door), row-checked by
+        knowledge-base question lookup's door), row-checked by
         :meth:`admitted_generations` before the store's top-k cut (#2397).
 
         Args:
@@ -821,8 +821,7 @@ class KnowledgeService(DocumentDeletionMixin):
                         # id/content/metadata/score, so reading them off the top
                         # level meant every hit came back titled "Untitled",
                         # typed "general" and untagged. That reached the model:
-                        # `case.kb_context` stores `r.title`, and the prompt
-                        # renders it as "MATCH 1: Untitled", so the LLM was shown
+                        # the prompt rendered "Untitled", so the LLM was shown
                         # runbook prose with no way to tell which runbook it was
                         # reading or to cite it back. Top level is still
                         # preferred, so a store that does supply these wins.
@@ -893,13 +892,12 @@ class KnowledgeService(DocumentDeletionMixin):
           published it, text included, and its row (``document_deletion``).
 
         **Invariant (#1966, #2397): a document reported removed has no chunk
-        retrievable through a KB door** — the push, ``kb_qa``,
+        retrievable through a KB door** — the question lookup, ``kb_qa``,
         ``search_documents`` and dedup — now or after any later restart,
         reconcile, repair or kb_seed run, whatever happened to its vectors.
         Every door admits a chunk only when its parent's row is complete,
         published and not marked at query time, and that commits before this
-        returns success. An excerpt a case's prompt already carries
-        (``case.kb_context``) stays there until that case's next KB fetch.
+        returns success.
 
         **What a restart (or kb_seed run) does to a removed document:**
 

@@ -1,13 +1,14 @@
 """The runbook sections a reply drew on, cited in the turn's ``sources``.
 
-``kb_qa`` returns sections, and a search also returns some about other
-problems, so what it found is not what the reply used (#3650). The reply
-declares the ids it drew on (``kb_sections_used``); each that was in front of
-it (``KbCitations.in_reply``) becomes an entry of the shape the push and the
-question lookup report (``TURN_METADATA_KB_PROMPTED``), with ``trigger``
-``kb_qa``. ``sources`` is the only citation of a runbook: it is checked for
-each reader, which a title written into the stored reply is not, so runbooks
-are taken out of a source line the model writes.
+A search also returns sections about other problems, so what was found is not
+what the reply used (#3650). The reply declares the ids it drew on
+(``kb_sections_used``); each that was in front of it, in a ``kb_qa`` result
+(``KbCitations.in_reply``) or in the prompt itself (``kb_prompt.py``), becomes
+an entry of the shape the question lookup reports
+(``TURN_METADATA_KB_PROMPTED``), its ``trigger`` saying which. ``sources`` is
+the only citation of a runbook: it is checked for each reader, which a title
+written into the stored reply is not, so runbooks are taken out of a source
+line the model writes.
 """
 
 from __future__ import annotations
@@ -16,13 +17,14 @@ import logging
 import re
 from typing import Any, Iterable, Optional
 
+from faultmaven.core.investigation.kb_prompt import PROMPT_SECTION_ID
 from faultmaven.core.investigation.kb_question import (
     KB_QA_TRIGGER,
     KB_QUESTION_TRIGGER,
+    KB_STATEMENT_TRIGGER,
     excerpt_of,
     section_heading,
     section_key,
-    take_over_pushed,
 )
 from faultmaven.core.investigation.milestone_engine.response_synthesis import (
     is_agent_response_synthesized,
@@ -31,8 +33,8 @@ from faultmaven.core.investigation.milestone_engine.response_synthesis import (
 logger = logging.getLogger(__name__)
 
 
-def kb_qa_entry(chunk: Any) -> Optional[dict[str, Any]]:
-    """One used section as a reported entry (the push's and lookup's shape), or
+def kb_entry(chunk: Any, trigger: str = KB_QA_TRIGGER) -> Optional[dict[str, Any]]:
+    """One used section as a reported entry (the lookup's shape), or
     ``None`` for a chunk that cannot be cited: bookkeeping never fails the
     reply."""
     if not isinstance(chunk, dict):
@@ -47,7 +49,7 @@ def kb_qa_entry(chunk: Any) -> Optional[dict[str, Any]]:
         "parent_document_id": metadata.get("parent_document_id"),
         "summary": excerpt_of(content if isinstance(content, str) else None),
         "score": float(score) if isinstance(score, (int, float)) else None,
-        "trigger": KB_QA_TRIGGER,
+        "trigger": trigger,
     }
 
 
@@ -55,32 +57,28 @@ def _key(entry: dict[str, Any]) -> tuple[str, str]:
     return section_key(entry.get("parent_document_id"), entry.get("summary"))
 
 
-def add_kb_qa_entries(rendered: list, cited: Iterable[dict[str, Any]]) -> None:
+def add_used_entries(rendered: list, cited: Iterable[dict[str, Any]]) -> None:
     """Add ``cited`` to the turn's report ``rendered``, each section once, the
     best-scored first.
 
     A section the question lookup also carries stays the lookup's: it answers
-    what the user asked. A section the push carried becomes ``kb_qa``'s: the
-    model fetched it to answer this turn, so it is new this turn whatever
-    earlier turns showed. Entries without a document id are not citable and
+    what the user asked. Entries without a document id are not citable and
     are left out. Changes ``rendered`` in place: it is the list the engine
     reports.
     """
-    lookup = {
+    added: list[dict[str, Any]] = []
+    seen = {
         _key(e)
         for e in rendered
         if isinstance(e, dict) and e.get("trigger") == KB_QUESTION_TRIGGER
     }
-    added: list[dict[str, Any]] = []
-    seen = set(lookup)
     for entry in sorted(cited, key=lambda e: -(e.get("score") or 0.0)):
         key = _key(entry)
         if not entry.get("parent_document_id") or key in seen:
             continue
         seen.add(key)
         added.append(entry)
-    if added:
-        rendered[:] = take_over_pushed(rendered, added) + added
+    rendered.extend(added)
 
 
 #: The start of a source line, and a heading over a list of sources.
@@ -176,7 +174,7 @@ def _runbook_titles(rendered: Optional[list], citations: Optional[Any]) -> set[s
     """The runbooks this turn put in front of the model, as it can name them."""
     titles = {str(e.get("title") or "") for e in rendered or [] if isinstance(e, dict)}
     for chunk in citations.found() if citations is not None else ():
-        entry = kb_qa_entry(chunk)
+        entry = kb_entry(chunk)
         if entry is None or not entry["title"]:
             continue
         titles.add(str(entry["title"]))
@@ -191,24 +189,41 @@ def settle_reply_sources(
 ) -> None:
     """Cite in ``rendered`` the sections ``response`` declares, and take the
     runbooks out of a source line in its text. ``citations`` is the turn's
-    ``KbCitations``, ``None`` on a turn without tools."""
+    ``KbCitations``, ``None`` on a turn that searched nothing.
+
+    ``rendered`` arrives with the sections the prompt carried still marked
+    (``PROMPT_SECTION_ID``). Whatever the reply is, they leave it here, and come
+    back as entries only when declared."""
+    in_prompt = {}
+    if rendered is not None:
+        in_prompt = {
+            e[PROMPT_SECTION_ID]: e["chunk"] for e in rendered if PROMPT_SECTION_ID in e
+        }
+        rendered[:] = [e for e in rendered if PROMPT_SECTION_ID not in e]
     if is_agent_response_synthesized(response):
         return  # the engine's own text, which draws on nothing
     response.agent_response = without_runbook_sources(
         response.agent_response, _runbook_titles(rendered, citations)
     )
     declared = response.kb_sections_used or []
-    seen = citations.in_reply if citations is not None else frozenset()
-    used = [section_id for section_id in declared if section_id in seen]
+    in_results = citations.in_reply if citations is not None else frozenset()
+    used = [i for i in declared if i in in_prompt or i in in_results]
     if citations is not None and (citations.searches or declared):
         logger.info(
-            "kb_qa sections: searches=%d shown=%d declared=%d refused=%d",
+            "runbook sections: searches=%d shown=%d declared=%d refused=%d",
             citations.searches,
-            len(seen),
+            len(in_prompt.keys() | in_results),
             len(declared),
             len(declared) - len(used),
         )
     if rendered is None or not used:
         return
-    entries = (kb_qa_entry(citations.section(section_id)) for section_id in used)
-    add_kb_qa_entries(rendered, [e for e in entries if e is not None])
+    entries = (
+        (
+            kb_entry(in_prompt[i], KB_STATEMENT_TRIGGER)
+            if i in in_prompt
+            else kb_entry(citations.section(i))
+        )
+        for i in used
+    )
+    add_used_entries(rendered, [e for e in entries if e is not None])

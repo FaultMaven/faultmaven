@@ -2,19 +2,14 @@
 
 Owns the backstop that gives a SERVICE-dispatched turn (greeting,
 file-reclassification, out-of-band) the same ``TurnProgress`` accounting the
-engine's own Step 6 would have written, the KB pre-fetch citation rendering,
+engine's own Step 6 would have written, the knowledge-base citation rendering,
 and the ``UploadedFile.data_type`` <-> ``EvidenceSourceType`` fold shared by
 the published attachment result and the reclassification metric's label.
 """
 
 from typing import Any
 
-from faultmaven.core.investigation.kb_push import TURN_METADATA_KB_PROMPTED
-from faultmaven.core.investigation.kb_question import (
-    KB_ENTRY_ALSO_PUSHED,
-    THIS_TURNS_SEARCH_TRIGGERS,
-    section_key,
-)
+from faultmaven.core.investigation.kb_prompt import TURN_METADATA_KB_PROMPTED
 from faultmaven.core.investigation.milestone_engine.progress import (
     record_promptless_turn,
     score_progress,
@@ -153,15 +148,9 @@ _DATA_TYPE_TO_SOURCE_TYPE: dict[DataType, EvidenceSourceType] = {
 def _kb_sources(entries: list[dict]) -> list[Source]:
     """Render the turn's runbook entries as citable ``Source`` entries.
 
-    ``entries`` is what the model answered from, as the engine reported it
-    (``TURN_METADATA_KB_PROMPTED``): what the prompt carried, and the sections
-    ``kb_qa`` found that the reply says it used
-    (``kb_tool_citations.py``). The prompt's are the entries
-    ``prompt_kb_entries`` selected, which applies the push gate of fm#1360,
-    whose header survived the section budget. Never
-    ``case.kb_context`` read after the turn: a pre-fetch fired while the
-    response is applied writes context the answer never saw, and citing a
-    runbook the model was not shown is worse than citing none.
+    ``entries`` is what the engine reported (``TURN_METADATA_KB_PROMPTED``):
+    the sections the question lookup showed, and those the reply says it drew
+    on (``kb_tool_citations.py``).
 
     ``Source`` was never constructed anywhere before fm#1361, which is why the
     Copilot's citation components were unreachable. Only ``knowledge_base`` is
@@ -170,13 +159,10 @@ def _kb_sources(entries: list[dict]) -> list[Source]:
 
     ``content`` carries the matched EXCERPT rather than the title: the client
     shows a content preview and reads the title from ``metadata``.
-    ``confidence`` is the retrieval score, on the same cosine scale the
-    pre-fetch floors with.
+    ``confidence`` is the retrieval score, a cosine.
 
-    Defensive about entry shape because ``kb_context`` round-trips through a
-    JSON blob: a row written by an older build is a plain dict of whatever it
-    happened to hold, and a citation list must never be the thing that fails a
-    turn that otherwise succeeded.
+    Defensive about entry shape: a citation list must never be the thing that
+    fails a turn that otherwise succeeded.
     """
     sources: list[Source] = []
     for entry in entries:
@@ -185,18 +171,13 @@ def _kb_sources(entries: list[dict]) -> list[Source]:
         metadata = {
             "document_id": entry.get("parent_document_id"),
             "title": entry.get("title"),
-            # Which query produced the hit: a pre-fetch — "symptom" (the
-            # problem statement) or "root_cause" (remediation) — or "question",
-            # the lookup for a question the user asked about the knowledge
-            # base (KB_QUESTION_TRIGGER), or "kb_qa", a section the model's own
-            # kb_qa call found and its reply used (KB_QA_TRIGGER). A reader measuring
-            # retrieval quality needs to know which.
+            # Which search found it: "question", the lookup for a question the
+            # user asked about the knowledge base (KB_QUESTION_TRIGGER); "kb_qa",
+            # the model's own (KB_QA_TRIGGER); "symptom", the engine's for the
+            # problem statement, on a turn whose model could not search
+            # (KB_STATEMENT_TRIGGER). Rows stored before also hold "root_cause".
             "trigger": entry.get("trigger"),
         }
-        if entry.get(KB_ENTRY_ALSO_PUSHED):
-            # The push carried this section too (``take_over_pushed``): the
-            # row's prompt carried the standing context.
-            metadata[KB_ENTRY_ALSO_PUSHED] = True
         score = entry.get("score")
         sources.append(
             Source(
@@ -209,77 +190,32 @@ def _kb_sources(entries: list[dict]) -> list[Source]:
     return sources
 
 
-def _from_this_turns_search(source: dict) -> bool:
-    """Whether a published source came from a search run for its own turn
-    (``THIS_TURNS_SEARCH_TRIGGERS``), not the standing pre-fetched context."""
-    return (source.get("metadata") or {}).get("trigger") in THIS_TURNS_SEARCH_TRIGGERS
-
-
-def _carried_pushed_context(source: dict) -> bool:
-    """Whether the row's prompt carried this source as pre-fetched context:
-    a pushed source, or one this turn's search took over from the push."""
-    return not _from_this_turns_search(source) or bool(
-        (source.get("metadata") or {}).get(KB_ENTRY_ALSO_PUSHED)
-    )
-
-
-def _source_key(source: dict) -> tuple[str, str]:
-    """One runbook section, whichever channel carried it (``section_key``)."""
-    metadata = source.get("metadata") or {}
-    return section_key(metadata.get("document_id"), str(source.get("content") or ""))
-
-
-def _record_turn_kb_sources(turn_meta: dict, case: Any) -> None:
-    """Build this turn's ``sources`` from what its prompt rendered, for the row.
+def _record_turn_kb_sources(turn_meta: dict) -> None:
+    """Build this turn's ``sources`` from what its reply cites, for the row.
 
     Takes the engine's raw report (``TURN_METADATA_KB_PROMPTED``) out of
     ``turn_meta`` and writes the published form under
     ``MESSAGE_METADATA_KB_SOURCES``, which the assistant row persists and the
-    turn response reads. A turn whose prompt carried no KB context (no engine
-    run, the push off, nothing fetched) records nothing.
-
-    ``new_this_turn`` is decided against the most recent EARLIER assistant row
-    that recorded sources, not against a turn number: the context stands in
-    every prompt until a pre-fetch replaces it, and a re-fetch can return the
-    same runbooks. Comparing persisted rows keeps the answer right across a
-    turn that failed before its row was written, a retried turn, and a
-    renumbered history, none of which a turn-number stamp survives. Call it
-    BEFORE the turn's own row is appended.
-
-    The earlier row is the most recent one whose prompt carried PUSHED
-    context: a pushed entry, or one this turn's search took over from the push
-    (``also_pushed``, ``take_over_pushed``). A row holding only what its own
-    searches found (a question lookup's runbooks, or the ``kb_qa`` sections
-    its reply used) would otherwise stand in for the push context and mark every
-    standing entry of the next turn as new; and without the takeover mark, a
-    row whose search took over every pushed section would be skipped, and the
-    standing context would read as new on the next turn. That row's other
-    entries count as shown too — they were in its prompt. Keyed by
-    ``section_key``, so a section matches whichever channel carried it. Those
-    searches' own entries are always new — they answer this turn, whatever an
-    earlier turn showed.
+    turn response reads. A turn that cites none records nothing. Every entry
+    came from a search run for this turn, so each is ``new_this_turn``.
     """
     sources = _kb_sources(turn_meta.pop(TURN_METADATA_KB_PROMPTED, None) or [])
     if not sources:
         return
-    earlier: set[tuple[str, str]] = set()
-    for row in reversed(getattr(case, "messages", None) or []):
-        recorded = (row.get("metadata") or {}).get(MESSAGE_METADATA_KB_SOURCES)
-        if row.get("role") != "assistant" or not recorded:
-            continue
-        entries = [s for s in recorded if isinstance(s, dict)]
-        if any(_carried_pushed_context(s) for s in entries):
-            earlier = {_source_key(s) for s in entries}
-            break
-    published = []
     for source in sources:
-        row_source = source.model_dump(mode="json")
-        source.new_this_turn = (
-            _from_this_turns_search(row_source)
-            or _source_key(row_source) not in earlier
-        )
-        published.append(source.model_dump(mode="json"))
-    turn_meta[MESSAGE_METADATA_KB_SOURCES] = published
+        source.new_this_turn = True
+    turn_meta[MESSAGE_METADATA_KB_SOURCES] = [
+        source.model_dump(mode="json") for source in sources
+    ]
+
+
+def cited_runbook_ids(turn_meta: dict) -> list[str]:
+    """The runbooks this turn's ``sources`` name, each once, in their order."""
+    ids = (
+        (source.get("metadata") or {}).get("document_id")
+        for source in turn_meta.get(MESSAGE_METADATA_KB_SOURCES) or []
+    )
+    return list(dict.fromkeys(str(i) for i in ids if i))
 
 
 def _infer_source_type(data_type: DataType) -> EvidenceSourceType:

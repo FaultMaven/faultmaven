@@ -5,15 +5,14 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from faultmaven.core.investigation.cause_assurance import reported_turn
-from faultmaven.core.investigation.kb_push import (
-    KB_PROMPT_MAX_ENTRIES,
-    kb_entries_rendered,
-    prompt_kb_entries,
+from faultmaven.core.investigation.kb_prompt import (
+    PromptSection,
+    prompt_sections,
+    render_knowledge_context,
 )
 from faultmaven.core.investigation.kb_question import (
     KbLookup,
     render_kb_lookup_block,
-    take_over_pushed,
 )
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     awaits_answer,
@@ -59,7 +58,6 @@ from .budget import (
     _SECTION_DROPPED_MARKER,
     _SILENT_DROP_MAX_TOKENS,
     EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM,
-    KB_MAX_SOLUTION_CHARS,
     STATE_SUMMARY_TURN_THRESHOLD,
     TokenBudget,
     get_token_budget_for_provider,
@@ -961,6 +959,10 @@ def _allocate_sections(
             rendered = _render_entries(
                 "investigation_journal", kept, len(narrative) - len(kept)
             ) or _journal_tail(text, alloc, budget)
+        elif key == "kb_results":
+            # Whole or not at all: a reply can cite a section it was shown, so
+            # a part of one must not stand as the section.
+            rendered = ""
         else:
             if key == "evidence":
                 # Unreachable while the renderer fits the block to
@@ -970,7 +972,7 @@ def _allocate_sections(
                     size,
                     alloc,
                 )
-            # The variable sections cut here (KB, tool results, entity
+            # The variable sections cut here (tool results, entity
             # highlights) are rank-ordered best-first, so the head is kept; the
             # journal keeps its newest end above (``_journal_tail``).
             rendered = budget._truncate_to(text, alloc, keep="head")
@@ -1404,7 +1406,7 @@ def _milestone_status_section(fold: NarrationFold) -> str:
 def build_investigation_context(
     case: Case,
     user_message: str,
-    kb_results: Optional[List[Dict[str, Any]]] = None,
+    kb_results: Sequence[PromptSection] = (),
     max_tokens: Optional[int] = None,
     provider_name: Optional[str] = None,
     model_name: Optional[str] = None,
@@ -1439,9 +1441,9 @@ def build_investigation_context(
     every other build, it renders nothing. ``tool_results_room`` is the part of
     the budget kept for them alone; the other sections are sized without it.
 
-    ``kb_rendered``, when given, is refilled with the KB entries whose header
-    survived the section budget in the returned ``kb_results`` text — what the
-    turn's ``sources`` report — followed by the entries of ``kb_lookup``'s
+    ``kb_rendered``, when given, is refilled with the ``kb_results`` sections
+    that survived the section budget, still marked as not declared used
+    (``kb_prompt.prompt_sections``), followed by the entries of ``kb_lookup``'s
     block, which is reserved and so always survives. The template decides
     whether each slot is used; ``get_prompt_for_case`` drops the entries of a
     slot it does not render.
@@ -1474,7 +1476,7 @@ def build_investigation_context(
     Args:
         case: Current case
         user_message: User's message this turn
-        kb_results: Optional knowledge base search results
+        kb_results: The runbook sections this prompt carries (``kb_prompt.py``)
         max_tokens: Optional explicit token limit (overrides provider-based calculation)
         provider_name: LLM provider name for dynamic budget calculation
         model_name: LLM model name for fine-grained budget calculation
@@ -1598,6 +1600,7 @@ def build_investigation_context(
         # (a personal or team runbook is user text), so the block is fenced
         # with the others.
         _fenced["kb_lookup"] = render_kb_lookup_block(kb_lookup, fence)
+        _fenced["kb_results"] = render_knowledge_context(kb_results, fence)
 
         # Conversation history — its fidelities, all fenced. ``floor`` is the
         # compact one, which always carries the latest turn; ``full`` is the
@@ -1782,62 +1785,8 @@ def build_investigation_context(
     # ``_build_compact_history``; it is now that function, so there is one
     # place the conversation channel is fenced rather than two (#1256).
 
-    # 7. Knowledge Base Results
-    # Cap individual solution text to prevent a single verbose runbook from
-    # consuming the remaining token budget.
-    # KB context: combine passed-in results with case-level pre-fetched context.
-    #
-    # ``case.kb_context`` is the PUSH channel (fm#1360) — runbooks the engine
-    # handed the model unasked, via ``MilestoneEngine._prefetch_kb_context``.
-    # ``KB_PREFETCH_ENABLED`` governs it, and THIS is the seam where the policy
-    # has to bite: the flag's whole claim is that the block is absent from the
-    # rendered prompt, and a producer-side guard alone cannot make that true for
-    # a case reloaded with context already persisted on it.
-    #
-    # ``kb_results`` (the parameter) is deliberately NOT gated. It is a
-    # caller-supplied channel, not the pre-fetch, and the flag is scoped to the
-    # push. It is ``None`` at the only production call site today, so the block
-    # below is the pre-fetch and nothing else — but scoping the gate to the
-    # field it names keeps that true if a caller ever starts passing results.
-    #
-    # Read through ``prompt_kb_entries`` (which applies ``visible_kb_context``)
-    # rather than off the case; what survives the section budget is reported
-    # through ``kb_rendered`` below and becomes the turn's ``sources``. Three
-    # copies of one predicate is how two of them ended up without the gate.
-    all_kb_results = list(kb_results or [])
-    all_kb_results.extend(prompt_kb_entries(case))
-
-    kb_str = ""
-    if all_kb_results:
-        kb_str = (
-            "<knowledge_context>\n"
-            "The following runbooks matched the investigation symptoms or root cause. "
-            "These are suggestions — do not force these solutions if the evidence "
-            "points to a different root cause.\n\n"
-        )
-        for i, res in enumerate(all_kb_results[:KB_PROMPT_MAX_ENTRIES]):
-            summary = res.get("summary", "")
-            solution = res.get("solution", "")
-            title = res.get("title", "")
-            # Several chunks of ONE runbook can now be rendered, and they share
-            # its title; the section is what distinguishes them. Absent on an
-            # entry written by an older build, which renders as it always did.
-            section = res.get("section", "")
-            if section:
-                title = f"{title} — {section}"
-            trigger = res.get("trigger", "")
-            trigger_label = f" [matched on {trigger}]" if trigger else ""
-            if len(solution) > KB_MAX_SOLUTION_CHARS:
-                solution = solution[:KB_MAX_SOLUTION_CHARS] + "... [truncated]"
-            # Every entry gets its header: it is how the turn's ``sources``
-            # learn which entries survived the section budget.
-            kb_str += f"MATCH {i + 1}: {title or 'Untitled runbook'}{trigger_label}\n"
-            if summary:
-                kb_str += f"  {summary}\n"
-            if solution:
-                kb_str += f"  SOLUTION: {solution}\n"
-            kb_str += "\n"
-        kb_str += "</knowledge_context>"
+    # 7. Knowledge base: the sections this prompt carries (``kb_prompt.py``),
+    # rendered inside the shared fence above.
 
     # 8. System Feedback (Validation errors from previous turn), then the
     # exclusions on record, in the slot read last before the user's message.
@@ -1970,7 +1919,7 @@ def build_investigation_context(
         journal_str=journal_str,
         conclusion_str=conclusion_str,
         standing_str=standing_str,
-        kb_str=kb_str,
+        kb_str=_fenced["kb_results"],
         hypothesis_str=hypothesis_str,
         evidence_needs_str=evidence_needs_str,
         entity_highlights_str=entity_highlights_str,
@@ -1987,10 +1936,7 @@ def build_investigation_context(
     if ctx["tool_results"]:  # its slot sits on the line before another block's
         ctx["tool_results"] += "\n\n"
     if kb_rendered is not None:
-        kb_rendered[:] = kb_entries_rendered(
-            ctx.get("kb_results", ""), all_kb_results[:KB_PROMPT_MAX_ENTRIES]
-        )
+        kb_rendered[:] = prompt_sections(ctx.get("kb_results", ""), kb_results)
         if ctx.get("kb_lookup") and kb_lookup is not None:
-            found = [dict(entry) for entry in kb_lookup.entries]
-            kb_rendered[:] = take_over_pushed(kb_rendered, found) + found
+            kb_rendered.extend(dict(entry) for entry in kb_lookup.entries)
     return ctx
