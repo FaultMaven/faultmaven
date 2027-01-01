@@ -888,11 +888,11 @@ class TestUpdate:
 
     async def test_no_shipped_body_becomes_uneditable(self, session_factory):
         """An admin's edit of a shipped runbook goes through the check: every
-        one of the 91 bodies passes it, re-saved as it is."""
+        one of the shipped bodies passes it, re-saved as it is."""
         service = _knowledge(session_factory)
         await service.ingest_runbook(**_ingest_args("global", shipped=True))
         bodies = sorted(PACK.rglob("*.md"))
-        assert len(bodies) == 91
+        assert len(bodies) > 50  # the pack is really being swept
 
         for path in bodies:
             text = path.read_text(encoding="utf-8")
@@ -904,14 +904,14 @@ class TestUpdate:
 
 class TestShippedPack:
     """The pack is the one exemption (``shipped=True``, ``kb_init`` only), and it
-    is exempt for nothing: none of its 91 bodies holds an error.
+    is exempt for nothing: none of its bodies holds an error.
 
     Mutation: judge every span a credential: 14 shipped bodies are refused.
     """
 
     def test_no_shipped_body_is_refused(self):
         bodies = sorted(PACK.rglob("*.md"))
-        assert len(bodies) == 91
+        assert len(bodies) > 50  # the pack is really being swept
         warned = []
         for path in bodies:
             text = path.read_text(encoding="utf-8")

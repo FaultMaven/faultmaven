@@ -59,14 +59,16 @@ def _vectors(*, seed: int = 0, ulp_row: int | None = None) -> np.ndarray:
     return v
 
 
-def _build(root: Path, vectors: np.ndarray) -> Path:
-    """Write a pack as the producer does, plus its runbook sources; return the pack."""
+def _build(root: Path, vectors: np.ndarray, **status: str) -> Path:
+    """Write a pack as the producer does, plus its runbook sources; return the pack.
+
+    ``status`` gives a runbook id another frontmatter status than verified."""
     pack = root / "pack"
     pack.mkdir(parents=True)
     np.savez(pack / "vectors.npz", vectors=vectors)
     runbooks, row = [], 0
     for relpath, (rid, texts) in RUNBOOKS.items():
-        md = f"---\nid: {rid}\ntitle: {rid}\nscope: global\n---\n# {rid}\n"
+        md = f"---\nid: {rid}\ntitle: {rid}\nstatus: {status.get(rid, 'verified')}\n---\n# {rid}\n"
         for base in (pack / "runbooks", root / "src"):
             (base / relpath).parent.mkdir(parents=True, exist_ok=True)
             (base / relpath).write_text(md, encoding="utf-8")
@@ -268,6 +270,37 @@ def test_pack_runbook_without_a_source_fails(check, tmp_path):
         "global/net/beta.md"
     ) in out
     assert "global/db/alpha.md" not in out
+
+
+@pytest.mark.parametrize("status", ["draft", "in-review", "deprecated", "Verified"])
+def test_pack_runbook_that_is_not_verified_fails(check, tmp_path, status):
+    """In the pack and a source, byte for byte, but not verified: it may not ship."""
+    code, out = check(_build(tmp_path, _vectors(), beta=status))
+    assert code == 1
+    expected = f"not verified (status: {status}): global/net/beta.md"
+    assert f"pack runbook is {expected}" in out
+    assert "alpha.md" not in out
+
+
+def test_a_draft_source_is_not_expected_in_the_pack(check, tmp_path):
+    pack = _build(tmp_path, _vectors())
+    draft = tmp_path / "src" / "global" / "net" / "gamma.md"
+    draft.write_text("---\nid: gamma\nstatus: draft\n---\n# gamma\n", encoding="utf-8")
+    code, out = check(pack)
+    assert code == 0, out
+    assert "1 source runbook(s) not verified, so not shipped" in out
+
+
+def test_a_verified_source_missing_from_the_pack_fails(check, tmp_path):
+    pack = _build(tmp_path, _vectors())
+    new = tmp_path / "src" / "global" / "net" / "gamma.md"
+    new.write_text("---\nid: gamma\nstatus: verified\n---\n# gamma\n", encoding="utf-8")
+    code, out = check(pack)
+    assert code == 1
+    assert (
+        "verified source runbook not in pack (rebuild needed): global/net/gamma.md"
+        in out
+    )
 
 
 def test_sources_holding_only_a_readme_fail(check, tmp_path):

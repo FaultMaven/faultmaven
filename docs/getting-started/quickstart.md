@@ -104,14 +104,14 @@ variables, or put them in `.env`, to bind where the URLs below expect.
 **First startup** is fast. FaultMaven automatically:
 - Creates data directories and runs database migrations
 - Creates a default admin account (`admin` / `admin@local.faultmaven`)
-- Ingests the 91 built-in runbooks from the **KB pack** — they ship pre-chunked and pre-embedded, so this is just vector writes (seconds), **not** an embedding run. Investigations leave them out until you [turn them on](../guides/knowledge-base.md#runbooks-in-investigations)
+- Ingests the built-in runbooks from the **KB pack** — they ship pre-chunked and pre-embedded, so this is just vector writes (seconds), **not** an embedding run. Investigations leave them out until you [turn them on](../guides/knowledge-base.md#runbooks-in-investigations)
 
 Subsequent startups skip already-ingested runbooks (by the pack content hash stamped on each row), so a shipped runbook you edit or unpublish stays that way until a new pack version of it arrives. Logs are
 structured JSON, one object per line (uvicorn's own lines included); you'll see,
 abridged:
 
 ```
-{"event": "KB bootstrap complete: 0 ingested, 91 unchanged, 0 failed, 0 pruned, 0 orphaned vectors cleaned, 0 unpublished built-ins' vectors cleaned, 0 authored orphans swept (report_only: 0 would be), 0 incomplete ingests swept (armed: 0 would be), 0 superseded chunks swept (armed: 0 would be), 0 rows repaired, 0 rows serving nothing", "logger": "faultmaven.bootstrap.kb_init", "level": "info", ...}
+{"event": "KB bootstrap complete: 0 ingested, 74 unchanged, 0 failed, 0 pruned, 0 orphaned vectors cleaned, 0 unpublished built-ins' vectors cleaned, 0 authored orphans swept (report_only: 0 would be), 0 incomplete ingests swept (armed: 0 would be), 0 superseded chunks swept (armed: 0 would be), 0 rows repaired, 0 rows serving nothing", "logger": "faultmaven.bootstrap.kb_init", "level": "info", ...}
 {"event": "🚀 FaultMaven API server startup COMPLETE - ready to serve fast requests!", "logger": "faultmaven.bootstrap.lifespan", "level": "info", ...}
 {"event": "Uvicorn running on http://0.0.0.0:8090 (Press CTRL+C to quit)", "logger": "uvicorn.error", "level": "info", ...}
 ```

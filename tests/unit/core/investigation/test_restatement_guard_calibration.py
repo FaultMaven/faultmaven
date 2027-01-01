@@ -1,6 +1,6 @@
 """Calibration pin for the §7.1 restatement guard (INV-27).
 
-Runs the REAL guard predicate over the shipped 91-runbook corpus: every
+Runs the REAL guard predicate over the shipped runbook corpus: every
 expert-authored (non-fallback) cause Statement, anchored on its own runbook's
 title-as-symptom, must PASS the guard — a guard that blocks real mechanism
 statements trades the #656 false-positive for false-negatives on correct

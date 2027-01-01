@@ -9,11 +9,12 @@ This check verifies three things:
 1. **Integrity** — the committed pack loads, every runbook's stored content hash
    matches its bundled markdown, its chunks' ``chunk_index`` run ``0..n-1`` in
    list order (as startup requires), and every chunk has a full-dimension vector.
-2. **Freshness** — both directions, by content hash: every source runbook under
-   ``resources/knowledge/runbooks/`` is in the pack, and every pack runbook is a
-   source runbook. This catches a runbook edited, added or deleted without
-   rebuilding the pack — i.e. a contributor's PR that changed a ``.md`` but not
-   the pack. A missing sources directory is itself a problem.
+2. **What ships** — the pack holds the source runbooks whose frontmatter says
+   ``status: verified`` and nothing else, by content hash in both directions. A
+   source with another status stays a source and does not ship; one in the pack
+   fails. This catches a runbook edited, added, deleted or given another status
+   without rebuilding the pack — i.e. a contributor's PR that changed a ``.md``
+   but not the pack. A missing sources directory is itself a problem.
 3. **Pairing** (#1286) — each chunk's text is the text its vector was embedded
    from: ``text_sha256`` and ``pair_sha256`` (the producer's recipe) match the
    chunk's text and ``vectors[vector_row]``, the rows run ``0..n-1`` in manifest
@@ -43,7 +44,9 @@ from faultmaven.bootstrap.kb_pack import (  # noqa: E402
     baseline_pack_dir,
     chunks_in_order,
 )
+from faultmaven.utils.frontmatter import parse_frontmatter  # noqa: E402
 
+SHIPPED_STATUS = "verified"  # what kb-build-pack packs
 RUNBOOKS_SRC = PROJECT_ROOT / "resources" / "knowledge" / "runbooks"
 REBUILD = (
     "rebuild the pack with faultmaven-kb-toolkit `kb-build-pack` and re-vendor "
@@ -140,11 +143,19 @@ def main(pack_dir: Optional[Path] = None, runbooks_src: Optional[Path] = None) -
                 )
                 break
 
-    # 2) Freshness — every source runbook is in the pack, and every pack
-    # runbook is a source runbook. Skip non-runbook markdown (README etc.):
-    # runbooks start with YAML frontmatter, docs do not. Pack relpaths carry a
-    # scope prefix (``global/...``), so the match is by hash, not path.
+    # 2) What ships — every verified source runbook is in the pack, and every
+    # pack runbook is a source runbook and verified. Skip non-runbook markdown
+    # (README etc.): runbooks start with YAML frontmatter, docs do not. Pack
+    # relpaths carry a scope prefix (``global/...``), so the match is by hash,
+    # not path.
+    for rb in pack.runbooks:
+        status = parse_frontmatter(rb.content).get("status")
+        if status != SHIPPED_STATUS:
+            problems.append(
+                f"pack runbook is not {SHIPPED_STATUS} (status: {status}): {rb.relpath}"
+            )
     stale = []
+    not_shipped = 0
     if not runbooks_src.is_dir():
         problems.append(f"runbook sources directory not found: {runbooks_src}")
     else:
@@ -155,7 +166,9 @@ def main(pack_dir: Optional[Path] = None, runbooks_src: Optional[Path] = None) -
                 continue
             digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
             source_hashes.add(digest)
-            if digest not in pack_hashes:
+            if parse_frontmatter(content).get("status") != SHIPPED_STATUS:
+                not_shipped += 1
+            elif digest not in pack_hashes:
                 stale.append(str(md.relative_to(runbooks_src)))
         for rb in pack.runbooks:
             if rb.content_hash not in source_hashes:
@@ -164,7 +177,7 @@ def main(pack_dir: Optional[Path] = None, runbooks_src: Optional[Path] = None) -
                     f"rebuild): {rb.relpath}"
                 )
     for s in stale:
-        problems.append(f"source runbook not in pack (rebuild needed): {s}")
+        problems.append(f"verified source runbook not in pack (rebuild needed): {s}")
 
     # 3) Pairing — the text each chunk ships is the text its vector came from.
     problems.extend(pairing_problems(pack_dir))
@@ -181,7 +194,8 @@ def main(pack_dir: Optional[Path] = None, runbooks_src: Optional[Path] = None) -
     total_chunks = sum(len(r.chunks) for r in pack.runbooks)
     print(
         f"OK: KB pack valid + in sync with sources — {len(pack)} runbooks, "
-        f"{total_chunks} chunks, dim {pack.dim} (version={pack.version})."
+        f"{total_chunks} chunks, dim {pack.dim} (version={pack.version}); "
+        f"{not_shipped} source runbook(s) not {SHIPPED_STATUS}, so not shipped."
     )
     return 0
 

@@ -26,6 +26,7 @@ domain: database
 service: postgresql
 scope: global
 tags: [postgres, latency]
+status: draft
 ---
 
 ## Problem Definition
@@ -35,6 +36,8 @@ tags: [postgres, latency]
 See [runbook-content-architecture.md](../../../docs/architecture/knowledge-and-ai/runbook-content-architecture.md)
 for the full template, taxonomy, and quality bar.
 
+A new runbook is a `draft`. It ships only when it is `verified`.
+
 ## How a runbook reaches the running KB
 
 These `.md` files are **not** ingested directly. They are compiled into a **KB
@@ -42,10 +45,11 @@ pack** (runbooks + pre-computed embeddings) that the app ingests at startup. So
 contributing is two steps:
 
 1. **You:** open a PR adding/editing a `.md` here.
-2. **A maintainer:** rebuilds the pack with the [KB Toolkit](../../../docs/architecture/knowledge-and-ai/kb-pack-architecture.md)
+2. **A maintainer:** has it reviewed ([what `verified` requires](../../../docs/development/runbook-verification.md)),
+   rebuilds the pack with the [KB Toolkit](../../../docs/architecture/knowledge-and-ai/kb-pack-architecture.md)
    (`kb-build-pack`) and commits the refreshed `resources/knowledge/pack/`. CI
-   (`scripts/check_kb_pack.py`) guards that every runbook here is in the shipped
-   pack and every shipped runbook is here (by content hash), and that each
+   (`scripts/check_kb_pack.py`) guards that the shipped pack holds exactly the
+   runbooks here with `status: verified` (by content hash), and that each
    chunk's text is the text its shipped vector was embedded from.
 
 > Do **not** hand-edit `resources/knowledge/pack/` — it is generated from the

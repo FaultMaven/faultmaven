@@ -628,7 +628,7 @@ def test_no_corpus_verdict_depends_on_a_masking_regex():
     (#3291), whose ``@`` a ``/`` follows: a text holding it gets the verdict
     it gets without it, and the exemption changes no other verdict."""
     texts = _corpus()
-    assert len(texts) >= 690
+    assert len(texts) >= 600  # a floor: the shipped set changes
     sed = _snippets(random.Random(0))[0]()
     assert any(sed in text for _, text in texts)
     assert [
