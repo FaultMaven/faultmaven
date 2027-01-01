@@ -105,7 +105,10 @@ from faultmaven.modules.case.contracts import (
 )
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
-from faultmaven.modules.case.domain.services.case_archiving import CaseArchiver
+from faultmaven.modules.case.domain.services.case_archiving import (
+    KEPT_BY_THE_TRIM,
+    CaseArchiver,
+)
 from faultmaven.modules.case.domain.services.case_driver import CaseDriverMixin
 from faultmaven.modules.case.domain.services.case_erasure import session_pointer_key
 from faultmaven.modules.case.infrastructure.archiving.archive import (
@@ -1539,7 +1542,10 @@ class CaseService(CaseDriverMixin, ICaseService):
     @property
     def archiver(self) -> CaseArchiver:
         """What ``fm-archive-cases`` archives with (``ICaseArchiver``)."""
-        return CaseArchiver(self.archive_storage, self.delete_gate)
+        cleared = [
+            e for e in self.store_erasers if e.store_name not in KEPT_BY_THE_TRIM
+        ]
+        return CaseArchiver(self.archive_storage, self.delete_gate, cleared)
 
     @trace("case_service_close_case")
     async def close_case(self, case_id: str, user_id: str) -> Case:

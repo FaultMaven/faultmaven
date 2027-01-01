@@ -1,9 +1,9 @@
-"""The row of an archived case, emptied as a later stage of #3576 will: the
+"""The row of an archived case, emptied by the steps of the trim (#3576): the
 answer of ``GET /cases/{case_id}`` stays, and no text of the case does.
 
 The real route, ``CaseService`` and repositories, on SQLite and on PostgreSQL
 (CI's postgres job) in the migrated world of ``test_deletion_mark_triggers``.
-Nothing marks or empties a case yet, so a test does.
+A test marks the case, and there is no archive of it in storage.
 """
 
 import itertools
@@ -12,11 +12,12 @@ import logging
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import delete, select, update
+from sqlalchemy import insert, select, update
 
 from faultmaven.api.exception_handlers import get_exception_handlers
 from faultmaven.api.v1.auth_dependencies import require_authentication
@@ -45,10 +46,10 @@ from faultmaven.modules.case.contracts import (
     TurnProgress,
 )
 from faultmaven.modules.case.domain.models.case import ARCHIVED_DESCRIPTION
-from faultmaven.modules.case.infrastructure.archiving.content_list import CASE_CONTENT
+from faultmaven.modules.case.infrastructure.archiving import trimming
+from faultmaven.modules.case.infrastructure.archiving.archive import Archive
 from faultmaven.modules.case.infrastructure.archiving.emptied_row import (
     CASE_ROW,
-    emptied_case_row,
 )
 from faultmaven.modules.case.infrastructure.case_metadata_reader import (
     SessionlessCaseMetadataReader,
@@ -319,26 +320,13 @@ class _Row:
         )
 
     async def empty(self, case_id):
-        """As the trim will: the case's other rows go, and one UPDATE."""
-        tables = CASE_CONTENT["tables"]
+        """By the trim's own steps, from its locks on, less the comparison."""
+        hash = "0" * 64
+        archive = Archive(uuid4().hex, self.stored.enterprise, case_id, hash, _T0)
         async with self.engine.begin() as conn:
-            row = await self.read(conn, case_id)
-            # The links, then evidence before the files it names.
-            for name in sorted(tables, key=lambda n: ("parent" not in tables[n], n)):
-                entry, table = tables[name], _TABLES[name]
-                if name == "cases":
-                    continue
-                key = table.c[entry["reached_by"]]
-                mine = key == case_id
-                if parent := entry.get("parent"):
-                    parent = _TABLES[parent]
-                    ids = select(parent.c[key.name]).where(parent.c.case_id == case_id)
-                    mine = key.in_(ids)
-                await conn.execute(delete(table).where(mine))
-            values = emptied_case_row(row) | {"version": _CASES.c.version + 1}
-            await conn.execute(
-                update(_CASES).where(_CASES.c.case_id == case_id).values(values)
-            )
+            await conn.execute(insert(_TABLES["case_archives"]).values(vars(archive)))
+            locked = await trimming.lock_rows(conn, case_id)
+            await trimming.remove_rows(conn, archive, locked, _T0)
 
     async def ask(self, case_id):
         transport = httpx.ASGITransport(app=self.app, raise_app_exceptions=False)

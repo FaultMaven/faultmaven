@@ -1,23 +1,36 @@
 """Archive the finished cases that are due (#3576), in every enterprise, then check
 the archives in the time that is left.
 
+A case whose archive was written 60 days ago is compared with it, in between. With
+``--trim`` its live data is then removed, so that the archive is the only copy, and
+the other stores are cleared of it. Without, the run says which it would trim. A
+run with ``--trim`` begins with the trimmed cases that were never cleared, and ends
+with clearing the others again, for 60 days. A store that only the clearing needs,
+and that fails once the run has begun, ends the clearing alone. A vector store that
+does not answer when the command starts refuses the run.
+
 For the hosted service (``DEPLOYMENT_MODE=cloud``), with the API's settings and its
 database role: one run of ``faultmaven/infrastructure/tasks/archive_cases.py``.
 Without ``CASE_ARCHIVING_START_DATE``, or before it, it archives nothing and counts
-the cases whose 90 days have passed. The archives there are, it still checks.
+the cases whose 90 days have passed, and it trims nothing, with ``--trim`` too. The
+archives there are, it still checks.
 
 One case is bounded only by the time limits of its database statements and of its
 calls to storage and Redis. SIGTERM ends the run at once: its case is then as it was,
-or archived.
+archived, or trimmed whole.
 
 Exit codes
 ----------
 | 0 | the run ended; cases in use, or left by a limit, wait for the next one |
-| 1 | refused (nothing done); ended early by a store's failure or SIGTERM; a case
-      failed or was refused, as when an upload is not in storage; a finished case has
-      no end time; an archive was not good, also when a new one was written, or was
-      not checked for 7 days; and, unless it only counts, no enterprise was seen, or
-      a case was left more than 14 days after it was due |
+| 1 | refused (nothing done), also when the vector store does not answer then; ended
+      early by a store's failure or SIGTERM, or its clearing by the failure of a store
+      that only that needs; a case failed or was refused, as when an upload is not in
+      storage, or differs from the one archived when the case is to be trimmed or to
+      get a new archive; a finished case has no end time; an archive was not good,
+      also when a new one was written, or was not checked for 7 days; a store was not
+      cleared of a trimmed case, or the case, which was to be cleared, was not for 7
+      days; and, unless it only counts, no enterprise was seen, or a case was left
+      more than 14 days after it was due |
 | 2 | argparse usage error |
 """
 
@@ -41,8 +54,9 @@ from faultmaven.config.tls_root_set import apply_root_set
 _SUMMARY = (
     "Archive the finished cases that are due, in every enterprise "
     "(DEPLOYMENT_MODE=cloud). Before CASE_ARCHIVING_START_DATE, or without one, "
-    "archive nothing and count the cases whose 90 days have passed. Then check the "
-    "archives there are, in the time that is left."
+    "archive nothing and count the cases whose 90 days have passed. Compare each case "
+    "archived 60 days ago with its archive, and remove its live data only with "
+    "--trim. Then check the archives there are, in the time that is left."
 )
 
 
@@ -86,12 +100,20 @@ async def archive_cases(args: argparse.Namespace) -> int:
             max_seconds=args.minutes * 60,
             only=args.case,
             accept_missing=args.accept_missing_uploads,
+            trim=args.trim,
         )
     except asyncio.CancelledError:
         print("❌ The run was ended by a signal.", file=sys.stderr)
         return 1
     _print(run, start, args.case)
     return 1 if run.failed else 0
+
+
+def _said(ends: Any, kinds: str, left: str = "Left by a limit") -> str:
+    """How many cases ended in each of these ways."""
+    names = {"bad": "Not good", "renewed": "New", "trimmable": "Would be trimmed"}
+    counts = [f"{names.get(k, k.capitalize())}: {ends[k]}" for k in kinds.split()]
+    return "  ".join([*counts, f"{left}: {ends['left']}"])
 
 
 def _print(run: Any, start: Any, named: Optional[str]) -> None:
@@ -101,31 +123,34 @@ def _print(run: Any, start: Any, named: Optional[str]) -> None:
         print(f"Nothing is archived: {when}.")
         print(f"Enterprises: {run.enterprises}  Due today by the 90 days: {run.due}")
     else:
-        ends = run.ends
-        print(
-            f"Enterprises: {run.enterprises}  Due: {run.due}  "
-            f"Archived: {ends['archived']}  Later: {ends['later']}  "
-            f"Refused: {ends['refused']}  Failed: {ends['failed']}  "
-            f"Left by a limit: {ends['left']}"
-        )
+        kinds = _said(run.ends, "archived later refused failed")
+        print(f"Enterprises: {run.enterprises}  Due: {run.due}  {kinds}")
     if run.oldest_due:
         print(f"The oldest that waits: due {(run.now - run.oldest_due).days} days ago")
-    if ends := run.checks:
-        print(
-            f"Archives checked: Good: {ends['good']}  Not good: {ends['bad']}  "
-            f"New: {ends['renewed']}  Damaged: {ends['damaged']}  "
-            f"Later: {ends['later']}  Refused: {ends['refused']}  "
-            f"Failed: {ends['failed']}  Left by the time: {ends['left']}"
-        )
+    if run.trims:
+        print(_said(run.trims, "trimmed trimmable bad later refused failed"))
+    for case_id in run.trimmable:
+        print(f"Case {case_id}: would be trimmed")
+    if run.clears:
+        kinds = _said(run.clears, "cleared later failed", "Left")
+        print(f"Other stores of trimmed cases: {kinds}")
+    if run.checks:
+        kinds = "good bad renewed damaged later refused failed"
+        print(f"Archives checked: {_said(run.checks, kinds, 'Left by the time')}")
     if run.oldest_unchecked:
         days = (run.now - run.oldest_unchecked).days
         print(f"The archive not checked for longest: {days} days")
+    if run.oldest_uncleared:
+        days = (run.now - run.oldest_uncleared).days
+        print(f"The trimmed case not cleared for longest: {days} days")
     for case_id, what in run.wrong.items():
         print(f"Case {case_id}: {what}")
     if named and not (run.due or run.checks or run.wrong or run.stopped):
         print(f"Case {named}: neither due nor archived, or not found")
     if run.stopped:
         print(f"❌ The run ended early: {run.stopped} failed.", file=sys.stderr)
+    if run.down:
+        print(f"❌ The clearing ended early: {run.down} failed.", file=sys.stderr)
 
 
 def main() -> None:
@@ -133,12 +158,14 @@ def main() -> None:
     _log_chain.install_command_logging()
     apply_root_set()
     parser = argparse.ArgumentParser(prog="fm-archive-cases", description=_SUMMARY)
-    cases, minutes = "archive at most this many (300)", "begin no case after (30)"
+    cases, minutes = "archive, and trim, at most (300)", "begin no case after (30)"
     lost = "with --case: write its archive though uploads of it are not in storage"
     parser.add_argument("--limit", type=int, default=300, metavar="CASES", help=cases)
     parser.add_argument("--minutes", type=int, default=30, help=minutes)
     parser.add_argument("--case", metavar="ID", help="this case alone")
     parser.add_argument("--accept-missing-uploads", action="store_true", help=lost)
+    trim = "remove the live data of each case archived 60 days ago"
+    parser.add_argument("--trim", action="store_true", help=trim)
     args = parser.parse_args()
     if args.accept_missing_uploads and not args.case:
         parser.error("--accept-missing-uploads needs --case")

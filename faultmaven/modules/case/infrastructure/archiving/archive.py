@@ -79,6 +79,10 @@ class UploadsMissingError(ArchiveContentError):
         super().__init__(f"not in storage: {', '.join(file_ids)}")
 
 
+class UploadsAlteredError(ArchiveContentError):
+    """Uploads differ from those of the archive to be replaced. It says which."""
+
+
 class ArchiveStorage(Protocol):
     """What this module needs of storage: ``FileStorageService`` has it. An
     object that is not there is None; every failure is raised."""
@@ -132,12 +136,15 @@ class ArchiveCheck:
     could be checked and it is the only one.
 
     ``never_held`` has the file ids of the uploads that the manifest itself names
-    as missing when it was written. Storage that was not there then can look like
-    that, so what removes live data has to look at these as well."""
+    as missing when it was written, and ``returned`` those of them that are in
+    storage now: storage that was not there then can look like that. ``manifest``
+    is the one that was read."""
 
     own: dict[str, str]
     uploads: dict[str, str]
     never_held: list[str] = field(default_factory=list)
+    returned: list[str] = field(default_factory=list)
+    manifest: dict = field(default_factory=dict, repr=False, compare=False)
 
 
 async def write_archive(
@@ -148,6 +155,7 @@ async def write_archive(
     *,
     archive_id: str | None = None,
     accept_missing: bool = False,
+    archived: dict[str, str] | None = None,
 ) -> Archive:
     """Write a new archive of the case, its manifest last.
 
@@ -158,7 +166,8 @@ async def write_archive(
     Raises:
         ArchiveContentError: the case as it is cannot be archived. It is an
             ``UploadsMissingError`` for uploads that are not in storage, unless the
-            caller does ``accept_missing`` ones. Nothing was written.
+            caller does ``accept_missing`` ones, and an ``UploadsAlteredError`` for
+            those that are not as :func:`archived_uploads`. Nothing was written.
     """
     case, archive_id = (enterprise_id, case_id), archive_id or str(uuid4())
     # Before the snapshot: it holds all that was committed until then.
@@ -172,6 +181,10 @@ async def write_archive(
         )
     rows = _parse(content.data)["tables"]["uploaded_files"]
     uploads = [await _upload(storage, case, row) for row in rows]
+    was = archived or {}
+    now = [(e["file_id"], e["sha256"]) for e in uploads if "sha256" in e]
+    if altered := " ".join(id for id, is_now in now if was.get(id, is_now) != is_now):
+        raise UploadsAlteredError(f"uploads that differ: {altered}")
     missing = [entry["file_id"] for entry in uploads if entry["status"] == "missing"]
     if missing and not accept_missing:
         raise UploadsMissingError(missing)
@@ -237,6 +250,15 @@ async def stored_archives(
     return ids
 
 
+async def archived_uploads(storage: ArchiveStorage, archive: Archive) -> dict[str, str]:
+    """The hash of each upload that was in storage for the archive, by file id.
+    ``ArchiveReadError`` when its manifest cannot be used."""
+    manifest, wrong = await _manifest(storage, archive)
+    if wrong:
+        raise ArchiveReadError(archive.archive_id, f"{MANIFEST} {wrong}")
+    return {e["file_id"]: e["sha256"] for e in manifest["uploads"] if "sha256" in e}
+
+
 async def own_damage(
     storage: ArchiveStorage, archive: Archive, *, in_full: bool
 ) -> str:
@@ -270,9 +292,8 @@ async def own_damage(
 
 
 async def verify_archive(storage: ArchiveStorage, archive: Archive) -> ArchiveCheck:
-    """Look at every object the manifest names, one at a time. An upload that it
-    names as missing is in ``never_held``, and not looked for; one that has no
-    key is not named.
+    """Look at every object the manifest names, one at a time. Of an upload that it
+    names as missing only the size is asked for; one that has no key is not named.
 
     An error of storage is raised: it says nothing about the object.
 
@@ -282,13 +303,16 @@ async def verify_archive(storage: ArchiveStorage, archive: Archive) -> ArchiveCh
     manifest, wrong = await _manifest(storage, archive)
     if wrong:
         return ArchiveCheck({MANIFEST: wrong}, {})
-    check = ArchiveCheck({}, {})
+    check = ArchiveCheck({}, {}, manifest=manifest)
+    case = (archive.enterprise_id, archive.case_id)
     for name, entry in manifest["objects"].items():
         if wrong := await _wrong(storage, archive, entry):
             check.own[name] = wrong
     for entry in manifest["uploads"]:
         if entry["status"] == "missing":
             check.never_held.append(entry["file_id"])
+            if await storage.case_object_size(*case, entry["key"]) is not None:
+                check.returned.append(entry["file_id"])
         elif entry["status"] == "stored" and (
             wrong := await _wrong(storage, archive, entry)
         ):
