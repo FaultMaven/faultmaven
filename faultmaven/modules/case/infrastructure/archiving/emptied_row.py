@@ -54,6 +54,12 @@ OUTCOME_TEXTS: dict[str, Any] = {
     "closure": {"statement"},
 }
 
+#: SQL on ``cases c``: the row is what ``emptied_case_row`` left, both of them written
+#: in one statement. A save never stores such metadata.
+IS_EMPTIED = (
+    f"c.description = '{ARCHIVED_DESCRIPTION}' AND CAST(c.metadata AS TEXT) = '{{}}'"
+)
+
 
 def emptied_case_row(stored: Mapping[str, Any]) -> dict[str, Any]:
     """The values that empty the case's row, for ``update()`` of its table.

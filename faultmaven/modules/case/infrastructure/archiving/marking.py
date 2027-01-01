@@ -7,8 +7,8 @@ from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from sqlalchemy import String, bindparam, text
 
-from faultmaven.modules.case.domain.models.case import ARCHIVED_DESCRIPTION
 from faultmaven.modules.case.infrastructure.archiving.archive import Archive
+from faultmaven.modules.case.infrastructure.archiving.emptied_row import IS_EMPTIED
 from faultmaven.utils.datetime import parse_utc_timestamp
 
 #: SQLite compares times as texts. Two spellings of one time can differ by a day
@@ -38,11 +38,8 @@ _RECORD = """
     FROM cases WHERE case_id = :case_id AND enterprise_id = :enterprise_id
     AND archived_at IS NOT NULL AND deleting_since IS NULL
 """
-#: ``emptied``: what ``emptied_case_row`` left. A save never stores such metadata.
 _WITH_ARCHIVES = f"""
-    SELECT c.case_id, c.version, c.archived_at, (
-        c.description = '{ARCHIVED_DESCRIPTION}' AND CAST(c.metadata AS TEXT) = '{{}}'
-    ) AS emptied,
+    SELECT c.case_id, c.version, c.archived_at, ({IS_EMPTIED}) AS emptied,
         a.archive_id, a.written_at, a.trimmed_at, a.checked_at
     FROM cases c JOIN enterprises e ON e.enterprise_id = c.enterprise_id
     LEFT JOIN case_archives a ON a.case_id = c.case_id
