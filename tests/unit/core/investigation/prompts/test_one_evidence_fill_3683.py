@@ -548,6 +548,14 @@ def test_the_instructions_ask_for_data_as_the_list_says(stage, mode, tools):
             in prompt
         )
     assert "Acknowledge the gap" not in prompt
+    # The output that shows a failed fix is evidence: the engine asks for it, also
+    # when the user says it printed the same.
+    recheck = re.search(r"Without that output the fix may [^.]*\.", prompt)
+    revises = stage == "treatment" and mode in ("triage", "directed_analysis")
+    assert bool(recheck) is revises
+    if revises:
+        assert "name that output in `system_state_report`." in recheck[0]
+        assert "LISTED FILES" not in recheck[0]
 
 
 @pytest.mark.parametrize("tools", cases.TOOL_SETS)

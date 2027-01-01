@@ -372,8 +372,8 @@ _UNSEEN_TEXT_TOOL_NOTICE = (
 )
 
 
-#: What the list of files in <evidence_collected> means (#3683). Every text that
-#: would ask the user for data points here, by this name.
+#: What the list of files in <evidence_collected> means (#3683). It governs every
+#: ask for data in the reply; the texts that can name it do.
 _LISTED_FILES_RULE = (
     "LISTED FILES: <evidence_collected> lists every file the user sent, by turn;"
     " some share one line, with their turns and count. A listed file was received,"

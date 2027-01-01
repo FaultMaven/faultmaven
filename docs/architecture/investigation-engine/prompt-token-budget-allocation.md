@@ -155,10 +155,13 @@ Each rule is stated here only; other documents point here.
    statement that a new run printed the same as a file already sent is answered from
    the listed file; it is never grounds to ask for that output again. Which earlier
    file the user's message points to, and its claim on the room, is not decided here
-   (#3643, stage 5). *Built* for the main prompt (#3683): `unseen_text_rule` carries
-   it as `LISTED FILES`, and every prompt text that would ask the user for data
-   points there by that name. *Not built* for the fallback prompt, which carries
-   neither.
+   (#3643, stage 5). The rule governs what the reply asks. It does not stop the
+   engine, which requests a reading that is needed as evidence (a check after a fix,
+   a state the user reports without data) through `system_state_report`, also when
+   the user says it printed the same. *Built* for the main prompt (#3683):
+   `unseen_text_rule` carries it as `LISTED FILES`, which governs every ask for data
+   in the reply; the texts in the audit table name it where they can. *Not built*
+   for the fallback prompt, which carries neither.
 4. **The 0.6 evidence cap's reason (§5.1) covers steps that have the tools it
    pushes toward.** *Design, not built:* `_evidence_bounds` applies the cap
    whatever tools the step is given.
@@ -184,7 +187,7 @@ earlier file with a usable index or a row (rule 2), and asks as that statement s
 | Symptom and cause: "look in `<evidence_collected>` … (or ask the user: LISTED FILES)" (`_symptom_signature_step`, without `search_file`); "ask as LISTED FILES says, naming the exact file, window and command" (`_search_strategy`), "asked for the same way" (`_zone_searches`), without search tools | evidence | Holds by `LISTED FILES` |
 | Changes: "look in `<evidence_collected>` for changes" (`_timeline_anchor`, without `search_file`), then "When no change on the failing path turns up — ask as LISTED FILES says" (`rca_diagnosis_block`) | evidence | Holds by `LISTED FILES` |
 | "When nothing on record excludes a competitor, leave it open and ask for the check that would settle it (LISTED FILES)" (`_EXCLUSION_GROUNDS_BLOCK`); "Identify data the new hypothesis requires that neither the pool nor a listed file covers" (`_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK`) | evidence | Holds by `LISTED FILES` |
-| After a fix: "No evidence sent yet: name the output of the post-fix checks", "ask for the re-check (LISTED FILES)" (`treatment_instructions`) | evidence, `<fix_verification>` | Holds by `LISTED FILES` |
+| After a fix: "No evidence sent yet: name the output of the post-fix checks", "name that output in `system_state_report`" when a fix failed with no submitted output showing it (`treatment_instructions`) | evidence, `<fix_verification>` | Holds: the reply does not ask. The engine does, for an output named in `system_state_report` (`mint_chat_data_offer`, `core/investigation/chat_data.py`) |
 | The raw lines: `<search_map>` "FIRST", then the raw lines "only when the search_map can't answer" (`evidence_grounding_block`); "If you need specific patterns" (`_specific_patterns`) | evidence, inside an item | With `search_file` holds: the model searches the file. Without it holds by `LISTED FILES`: the reply says the file is here and asks for the lines |
 | `UNSEEN TEXT` and `LISTED FILES` (`unseen_text_rule`) | evidence | Holds (rule 3) |
 | "User implies new data … ask for the file, unless they say it printed the same (LISTED FILES)" (`INVESTIGATION_BASE`); "they submitted no data showing it this turn" (`_CHAT_DATA_BLOCK`) | this turn's files; the exception reads evidence | The exception holds by `LISTED FILES`. The rest holds for a file shown, or counted as this turn's. **Fails** for one that is neither (rule 2) |
