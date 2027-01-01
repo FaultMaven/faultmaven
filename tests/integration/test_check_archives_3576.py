@@ -235,7 +235,9 @@ async def test_a_trimmed_case_is_reported_until_it_is_good(
 
 
 @pytest.mark.parametrize("trimmed", [False, True])
-async def test_a_manifest_that_cannot_be_used_is_not_good(here, trimmed):  # noqa: F811
+async def test_a_manifest_that_cannot_be_used_is_not_good(
+    here, trimmed, caplog  # noqa: F811
+):
     """Its hash is right, and its format is none that this program knows."""
     case = await _marked(here, trimmed)
     path = _folder(here, case) / (await _rows(here, case))[0][0] / MANIFEST
@@ -248,6 +250,42 @@ async def test_a_manifest_that_cannot_be_used_is_not_good(here, trimmed):  # noq
     assert run.checks["damaged" if trimmed else "renewed"] == 1
     said = "an unknown format" + ("" if trimmed else NOT_COMPARED)
     assert run.wrong[case].endswith(said)
+    assert (
+        f"Uploads of case {case} were archived uncompared" in caplog.text
+    ) != trimmed
+
+
+@pytest.mark.parametrize("db", ["sqlite"], indirect=True)
+async def test_a_manifest_that_storage_fails_to_give_is_no_useless_one(
+    here,  # noqa: F811
+):
+    """Of the reads, the third is for the uploads: no new archive takes the altered
+    one because what was archived could not be read."""
+    case, reads = await _marked(here), itertools.count(1)
+    query = "SELECT storage_ref FROM uploaded_files WHERE case_id = :c"
+    upload = here.backend.storage_root / (await here.rows(query, c=case))[0][0]
+    _damage(upload, "content")
+    _damage(_folder(here, case) / (await _rows(here, case))[0][0] / TEXT, "missing")
+
+    async def read():
+        here.steps[f"read {MANIFEST}"] = read
+        if next(reads) == 3:
+            raise ConnectionError("s3://secret-host")
+
+    here.steps[f"read {MANIFEST}"] = read
+    run = await here.run()
+    said = f"its archive is not good, {TEXT} missing; failed, a storage error"
+    assert (run.wrong, next(reads)) == ({case: said}, 4)
+    assert len(await _rows(here, case)) == len(_stored(here, case)) == 1
+
+
+@pytest.mark.parametrize("db", ["sqlite"], indirect=True)
+async def test_a_manifest_without_an_upload_was_compared(here, caplog):  # noqa: F811
+    case = await _marked(here, upload=False)
+    _damage(_folder(here, case) / (await _rows(here, case))[0][0] / TEXT, "missing")
+    run = await here.run()
+    said = f"its archive was not good and a new one was written, {TEXT} missing"
+    assert run.wrong == {case: said} and "uncompared" not in caplog.text
 
 
 async def test_a_marked_case_without_a_row_loses_nothing(here):  # noqa: F811

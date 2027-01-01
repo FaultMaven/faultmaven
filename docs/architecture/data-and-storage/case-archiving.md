@@ -175,10 +175,19 @@ write a new archive of it, and from its 60 days on at every run that compares it
 back from a backup. Beside a good archive it is not seen before those 60 days, as the check reads no
 uploads.
 
-What was archived is known by the manifest of the archive that counts. Two kinds of upload are not
-compared, and the new archive takes them as they are. Without a manifest that can be used, it is all
-of them, and the report says of the case that its uploads were not compared. The other is an upload
-that the manifest names as missing, which an operator had accepted, and that is in storage again.
+What was archived is known by the manifest of the archive that counts. An older archive of the case is
+not asked, even if it still knows the hash. Three kinds of upload are not compared, and the new
+archive takes them as they are:
+
+- Without a manifest that can be used, all of them. The report says of the case that its uploads were
+  not compared, and so does a line of the log.
+- An upload that the manifest names as missing, which an operator had accepted, and that is in storage
+  again.
+- An upload that the manifest does not name, which a write that lands after the mark can leave.
+
+The report does not say of the last two that they were not compared. Where the archive is damaged, it
+names the damage alone. Where it is whole, they are what the trim finds: the report then gives the
+upload that is there again by its id, or says that the case's content differs.
 
 A storage error says nothing about an object. Where another object of the archive is not good, the
 one that could not be read is named beside it as not read, and storage is not asked whether it

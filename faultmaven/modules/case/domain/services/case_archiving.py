@@ -152,8 +152,10 @@ class CaseArchiver:
             archived = await self._archived_uploads(case)
             given = (gate, look, record, accept_missing, archived)
             await self._write_and_record(case, *given)
-            unseen = "; its uploads were not compared" if archived is None else ""
-            return ArchivingEnd("renewed", found + unseen)
+            if archived is None:  # said here too: a run that is ended has no report
+                logger.warning("Uploads of case %s were archived uncompared", case_id)
+                found += "; its uploads were not compared"
+            return ArchivingEnd("renewed", found)
 
         failed = "Archive of case %s was not checked: %s"
         return await self._under_the_gate(case, work, failed)
