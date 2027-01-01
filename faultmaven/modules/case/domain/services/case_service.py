@@ -270,7 +270,7 @@ class CaseService(CaseDriverMixin, ICaseService):
         self.runbook_defaults = {
             "use_runbooks": getattr(knowledge, "investigation_runbooks_default", True),
             "use_builtin_runbooks": getattr(
-                knowledge, "investigation_builtin_runbooks_default", True
+                knowledge, "investigation_builtin_runbooks_default", False
             ),
         }
 

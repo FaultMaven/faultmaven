@@ -497,6 +497,7 @@ class TestTheInvestigatingTurn:
             )
 
         generator = MagicMock()
+        generator.why_no_runbook_search = AsyncMock(return_value="")
         generator.generate_structured_output = AsyncMock(side_effect=generate)
         generator.build_da_tool_schemas = MagicMock(return_value=[{"t": 1}])
         generator.build_tool_context = AsyncMock(return_value=_context())
@@ -534,6 +535,7 @@ class TestTheInvestigatingTurn:
 
     async def test_a_turn_without_tools_has_its_source_line_read_too(self, monkeypatch):
         generator = MagicMock()
+        generator.why_no_runbook_search = AsyncMock(return_value="")
         generator.generate_structured_output = AsyncMock(
             return_value=TerminalResponse(
                 agent_response="Scale.\n\n*Sources: Runbook rb_asked*",

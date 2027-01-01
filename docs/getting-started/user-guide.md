@@ -214,8 +214,8 @@ words, run a command, or send the data it names. `case_state` is the case's stat
 - Upload your team's runbooks and documentation
 - An investigation searches them when one could help, and its reply lists the ones it used
 - What you upload is private to you until you share it with a team
-- You can turn runbooks off, or leave out the built-in ones, for one case or for all your
-  new cases: [Runbooks in investigations](../guides/knowledge-base.md#runbooks-in-investigations)
+- The runbooks that ship with FaultMaven are left out until you turn them on. You can set
+  that, or turn runbooks off, for one case or for all your new cases: [Runbooks in investigations](../guides/knowledge-base.md#runbooks-in-investigations)
 
 ### Case Lifecycle
 A case starts in **inquiry**, where the problem is stated and confirmed, and

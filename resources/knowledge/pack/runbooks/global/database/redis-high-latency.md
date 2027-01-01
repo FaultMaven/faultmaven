@@ -6,10 +6,12 @@ service: redis
 symptom_class: [latency]
 severity: high
 scope: global
-version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+version: "2.1.0"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [slowlog, latency-monitor, persistence, transparent-huge-pages, swap, big-keys, aof, rdb]
 difficulty: intermediate
 ---
@@ -19,15 +21,15 @@ difficulty: intermediate
 - Application p95/p99 latency spikes on endpoints backed by Redis (caching, session, rate limiting, pub/sub).
 - Client-side timeout errors such as `ETIMEDOUT`, `redis.exceptions.TimeoutError`, or `connection reset by peer`.
 - `SLOWLOG GET` entries with durations above 10,000 µs (10 ms).
-- `LATENCY LATEST` reporting `command` or `fork` events above 100 ms.
+- `LATENCY LATEST` reporting `command` or `fork` events above 100 ms (only where the latency monitor is on; it is off by default).
 - `redis-cli --latency` showing average round-trip above 1 ms on a local or same-AZ instance.
-- System monitoring showing Redis process swap pages (`Swap:` rows in `/proc/<pid>/smaps` non-zero).
+- System monitoring showing Redis process swap pages (the sum of the `Swap:` rows in `/proc/<pid>/smaps` well above a few kB).
 - Latency spikes correlating with scheduled RDB snapshots or AOF rewrites.
 
 ## Applicability
 
-- Redis 6.0 and later (all commands used are available in Redis 5.0+; `LATENCY` subsystem requires Redis 2.8.13+).
-- Requires `redis-cli` with admin privileges: `SLOWLOG`, `LATENCY`, `INFO`, `CONFIG GET/SET`, `MEMORY USAGE`, `DEBUG`.
+- Redis 6.0 and later. Every command and setting used exists in 6.0, except `disable-thp` (6.2+).
+- Requires `redis-cli` with admin privileges: `SLOWLOG`, `LATENCY`, `INFO`, `CONFIG GET/SET/REWRITE`, `MEMORY USAGE`, `ACL LIST/SETUSER`.
 - ACL restrictions (Redis 6+) may block some commands; confirm with `ACL WHOAMI` and `ACL LIST`.
 - `--intrinsic-latency` must be run on the Redis server host, not remotely.
 - Root-level OS access needed for `/proc/<pid>/smaps`, `vmstat`, and `sysctl` commands.
@@ -40,7 +42,7 @@ difficulty: intermediate
 redis-cli SLOWLOG GET 25
 ```
 
-Each entry returns: `[id, timestamp, duration_microseconds, [command args], client-addr, client-name]`. Duration above 10,000 µs (10 ms) is problematic. Note command names for pattern analysis (`KEYS`, `SORT`, `SMEMBERS`, `HGETALL`, `LRANGE 0 -1`).
+Each entry returns: `[id, timestamp, duration_microseconds, [command args], client-addr, client-name]` (Redis 8.10 adds a seventh value, the number of arguments). Duration above 10,000 µs (10 ms) is problematic. Note command names for pattern analysis (`KEYS`, `SORT`, `SMEMBERS`, `HGETALL`, `LRANGE 0 -1`).
 
 Check the current threshold and lower it for deeper investigation:
 
@@ -49,7 +51,7 @@ redis-cli CONFIG GET slowlog-log-slower-than
 redis-cli CONFIG SET slowlog-log-slower-than 1000
 ```
 
-Expected output: `slowlog-log-slower-than` currently `10000`. After the `SET`, re-run `SLOWLOG GET 25` to capture sub-10ms commands.
+Expected output: `slowlog-log-slower-than` currently `10000`. After the `SET`, re-run `SLOWLOG GET 25` to capture sub-10ms commands. When done, and before any `CONFIG REWRITE`, set the threshold back to the value read above. SLOWLOG times the execution only, not the network or the time a command waited.
 
 ### Step 2: Run LATENCY DOCTOR and check event history
 
@@ -57,12 +59,13 @@ Expected output: `slowlog-log-slower-than` currently `10000`. After the `SET`, r
 redis-cli LATENCY LATEST
 redis-cli LATENCY HISTORY fork
 redis-cli LATENCY HISTORY command
+redis-cli LATENCY HISTORY expire-cycle
 redis-cli LATENCY DOCTOR
 ```
 
-`LATENCY LATEST` returns rows of `[event, timestamp, last_ms, max_ms]`. A `fork` event above 200 ms signals persistence overhead. A `command` event above 100 ms signals slow command execution. `LATENCY DOCTOR` produces a human-readable paragraph diagnosing the dominant cause.
+`LATENCY LATEST` returns rows of `[event, timestamp, last_ms, max_ms]`; `max_ms` is the maximum since the server started or `LATENCY RESET`, so an old spike stays in it. A `fork` event above 200 ms signals persistence overhead. A `command` event above 100 ms signals slow command execution. `LATENCY DOCTOR` produces a human-readable paragraph diagnosing the dominant cause.
 
-Enable the monitor if not already active:
+The latency monitor is off by default (`latency-monitor-threshold 0`): while it is off, no event is recorded and the commands above show none, which rules out no Cause. Check with `redis-cli CONFIG GET latency-monitor-threshold`; if it is `0`, enable it, wait for the next spike and re-run the commands above (`CONFIG SET` is lost at restart):
 
 ```bash
 redis-cli CONFIG SET latency-monitor-threshold 100
@@ -71,11 +74,12 @@ redis-cli CONFIG SET latency-monitor-threshold 100
 ### Step 3: Check for swap usage on the Redis process
 
 ```bash
-REDIS_PID=$(pgrep -f redis-server)
+# The PID of this instance (`pgrep` can return another instance or a Sentinel)
+REDIS_PID=$(redis-cli INFO server | grep '^process_id:' | cut -d: -f2 | tr -d '\r')
 awk '/^Swap:/ {sum+=$2} END {print sum " kB"}' /proc/${REDIS_PID}/smaps
 ```
 
-Expected output: `0 kB`. Any non-zero value means Redis pages have been evicted to swap, causing order-of-magnitude latency spikes.
+Expected output: `0 kB` or a few kB. Redis's guide calls sporadic 4 kB entries normal and a very small swapped amount harmless; suspect swap only when a non-trivial part of the process is swapped and `vmstat` (below) shows ongoing `si`/`so`.
 
 Also check system-level swap activity:
 
@@ -91,13 +95,13 @@ Expected output: `si` and `so` columns both `0` across all rows.
 redis-cli --bigkeys
 ```
 
-Reports the largest key per data type. Strings above 10 KB or collections above 1,000 elements cause elevated serialization, transfer, and deletion latency. For a targeted check on a suspect key:
+Reports the largest key per data type. As a rule of thumb, a string above 1 MiB or a collection above about 10,000 elements is slow to read whole, transfer and delete. For a targeted check on a suspect key:
 
 ```bash
 redis-cli MEMORY USAGE <key_name>
 ```
 
-Expected output: size in bytes. Values above 10,240 (10 KB) are candidates for optimization.
+Expected output: size in bytes. Values above 1,048,576 (1 MiB) are candidates for optimization.
 
 ### Step 5: Inspect persistence configuration and last fork duration
 
@@ -107,8 +111,8 @@ redis-cli INFO persistence
 
 Key fields to check:
 
-- `rdb_last_bgsave_time_sec` — last RDB snapshot wall-clock duration. Above 5 s is a latency risk.
-- `aof_last_rewrite_time_sec` — last AOF rewrite duration. Above 5 s is a latency risk.
+- `rdb_last_bgsave_time_sec` — last RDB snapshot wall-clock duration, in the child process. A long save means a long copy-on-write exposure, not a blocked server.
+- `aof_last_rewrite_time_sec` — last AOF rewrite duration, read the same way.
 - `aof_rewrite_in_progress` — `1` means a rewrite is active right now.
 - `rdb_last_bgsave_status` — should be `ok`; any other value indicates a failed save.
 
@@ -118,7 +122,7 @@ Check fork time from INFO stats:
 redis-cli INFO stats | grep latest_fork_usec
 ```
 
-Expected output: `latest_fork_usec:N`. Values above 1,000,000 µs (1 s) for large datasets indicate platform-level fork overhead.
+Expected output: `latest_fork_usec:N`, the time Redis served nobody while it forked. As a rule of thumb, above 200,000 µs clients notice it, and above 250,000 µs per GB of dataset the platform itself forks slowly.
 
 ### Step 6: Inspect memory fragmentation and maxmemory headroom
 
@@ -128,8 +132,9 @@ redis-cli INFO memory
 
 Key fields:
 
-- `mem_fragmentation_ratio` — RSS ÷ used_memory. Above 1.5 = significant fragmentation. Below 1.0 = swap in use (critical).
-- `used_memory_human` vs `maxmemory_human` — if used_memory is within 10% of maxmemory, active eviction is running.
+- `mem_fragmentation_ratio` — RSS ÷ used_memory. Above 1.5 with hundreds of MiB of `mem_fragmentation_bytes` suggests fragmentation; on a small instance a high ratio alone is not a problem. Below 1.0 = part of the memory is swapped.
+- `allocator_frag_ratio` — the true fragmentation metric; `mem_fragmentation_ratio` also counts other process overhead.
+- `used_memory_human` vs `maxmemory_human` — once used_memory reaches maxmemory, Redis evicts keys according to the policy (or refuses writes under `noeviction`).
 - `maxmemory_policy` — eviction policy. `noeviction` causes write errors when limit is hit; `allkeys-lru` silently drops keys.
 
 ### Step 7: Measure network round-trip and intrinsic system latency
@@ -138,7 +143,7 @@ Key fields:
 redis-cli --latency -h <redis-host> -p 6379
 ```
 
-Expected output: `min: X, max: Y, avg: Z, samples: N`. Average above 1 ms on same-AZ TCP indicates network overhead.
+Expected output: `min: X, max: Y, avg: Z (N samples)`, in milliseconds. As a rule of thumb, an average above 1 ms on a same-AZ connection deserves the comparison below.
 
 On the Redis server host only:
 
@@ -146,7 +151,7 @@ On the Redis server host only:
 redis-cli --intrinsic-latency 30
 ```
 
-Expected output: max latency below 1,000 µs on bare metal, below 10,000 µs on VMs. If `--latency` is much higher than `--intrinsic-latency`, the network is the bottleneck, not Redis itself.
+Expected output: lines `Max latency so far: N microseconds.`; as a rule of thumb the maximum stays below 1,000 µs on bare metal and below 10,000 µs on VMs. This test does not connect to Redis: it measures only the delay the kernel or hypervisor adds on this host, and it keeps one CPU core busy while it runs. To test the network, run `redis-cli --latency` on the server host (`-h 127.0.0.1`) and again from the client host: a low local average with a high remote one points to the network.
 
 ## Causes
 
@@ -160,7 +165,7 @@ Expected output: max latency below 1,000 µs on bare metal, below 10,000 µs on 
 - D: clients backed by Redis see p95/p99 latency spikes and timeout errors (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 1] `SLOWLOG GET` shows `KEYS`, `SORT`, `SMEMBERS`, `HGETALL`, or `LRANGE 0 -1` with duration above 10,000 µs.
+- root: [Step 1] `SLOWLOG GET` shows `KEYS` or `SORT`, or `SMEMBERS`, `HGETALL` or `LRANGE 0 -1` on many different keys, with duration above 10,000 µs (always the same large key: Cause E).
 - s1: [Step 2] `LATENCY HISTORY command` shows spikes correlated with the timestamps of those SLOWLOG entries.
 
 **Interventions:**
@@ -179,160 +184,167 @@ Expected output: max latency below 1,000 µs on bare metal, below 10,000 µs on 
   # Replace LRANGE 0 -1 with paginated reads
   redis-cli LRANGE mylist 0 99
 
-  # Use UNLINK instead of DEL for large keys (async, Redis 4.0+)
-  redis-cli UNLINK large_key
+  # Where the code deletes a large key anyway, call UNLINK instead of DEL (async, Redis 4.0+)
   ```
 
-  **Verification:** After code change deploys, `SLOWLOG GET 25` returns no entries with O(N) command names above 1,000 µs; `LATENCY LATEST` shows `command` event max below 10 ms.
-- **mitigation** (root): block dangerous O(N) commands at the access-control layer to stop the bleeding before code ships.
+  **Verification:** After the code change deploys, `SLOWLOG GET 25` has no O(N) command with a timestamp newer than the deploy, and `LATENCY HISTORY command` no newer entry (both keep the old ones).
+- **mitigation** (root): block the offending commands for the application's user until the code ships.
 
   ```bash
-  redis-cli ACL SETUSER app-user -@dangerous
+  # Note the user's current rules first (the output holds password hashes: do not share it).
+  # The user must be in the list: ACL SETUSER creates a missing one, with no privileges.
+  redis-cli ACL LIST
+  # Remove by name only the commands seen in SLOWLOG that the application can do without, for example:
+  redis-cli ACL SETUSER <app-user> -keys -sort
   ```
 
-  **Risk:** ACL takes effect immediately for existing connections; `rename-command` requires a restart. **Duration:** immediate for ACL; permanent after restart for `rename-command`. **Verification:** re-run Step 1; the blocked O(N) commands no longer appear in SLOWLOG.
+  **Risk:** medium — every call the application makes to a removed command then fails with a permission error, so its owner agrees first. The category `-@dangerous` is the wrong tool: it also removes `INFO`, `CLIENT` and `CONFIG`, and does not contain `SMEMBERS`, `HGETALL` or `LRANGE`. The change is lost at restart unless saved (`ACL SAVE` with an `aclfile`, else `CONFIG REWRITE`). Undo: add back (`+keys +sort`) only what `ACL LIST` showed the user had. **Duration:** until the code fix ships. **Verification:** re-run Step 1; SLOWLOG has no new entry of the removed commands.
 
 ---
 
 ### Cause B: Fork latency from RDB snapshot or AOF rewrite
 
-**Statement:** A `BGSAVE` or `BGREWRITEAOF` forked the Redis process, and OS copy-on-write page-table duplication caused a latency spike lasting hundreds of milliseconds to several seconds.
+**Statement:** A `BGSAVE` or `BGREWRITEAOF` forked the Redis process, which serves nobody while its page table is copied, and copy-on-write then slowed writes until the child finished.
 
 **Chain:**
-- root: a `BGSAVE` or `BGREWRITEAOF` triggers `fork()`, duplicating a page table proportional to dataset size (2–10 ms/GB bare metal, 200–400 ms/GB on Xen VMs).
-- s1: while the child writes the snapshot, every parent write triggers a copy-on-write page fault, adding CPU and memory-bus pressure.
-- s2: Transparent Huge Pages amplify this — a 2 MB huge page is fully copied on any byte change, up to 512× the cost of 4 KB pages.
-- D: latency spikes lasting hundreds of ms to seconds appear on a schedule matching persistence triggers (Symptom Recognition).
+- root: an RDB save or AOF rewrite calls `fork()`, whose time grows with the dataset (9–13 ms/GB on physical machines, 239–424 ms/GB on old Xen VMs in Redis's table).
+- s1: while the child writes, each page the parent changes is copied first; Transparent Huge Pages (THP) make each copy 2 MB instead of 4 KB.
+- D: latency spikes appear on a schedule matching persistence triggers (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 5] `rdb_last_bgsave_time_sec` above 5 s or `aof_last_rewrite_time_sec` above 5 s.
-- s1: [Step 2] `LATENCY HISTORY fork` shows values above 200 ms.
-- D: [Symptom] latency spikes occur on a predictable schedule matching RDB `save` trigger thresholds.
+- root: [Step 5] `latest_fork_usec` above 200,000 µs (rule of thumb); the `*_time_sec` fields time the child, not the blocked server.
+- root: [Step 2] `LATENCY HISTORY fork` shows values above 200 ms.
+- D: [Symptom] latency spikes match the RDB `save` triggers or the AOF rewrites.
 
 **Interventions:**
-- **remediation** (s2): disable Transparent Huge Pages and tune AOF/jemalloc to cut copy-on-write fork cost.
+- **remediation** (root): fork and sync less often, and turn THP off.
 
   ```bash
-  # Disable Transparent Huge Pages on the server (persist across reboots via rc.local or systemd)
-  echo never | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
-
-  # Tune AOF to avoid per-write fsync
-  redis-cli CONFIG SET appendfsync everysec
-  redis-cli CONFIG SET no-appendfsync-on-rewrite yes
-
-  # Enable jemalloc background threads to accelerate fork (Redis 6+)
-  redis-cli CONFIG SET jemalloc-bg-thread yes
-
-  # Space out RDB saves to reduce fork frequency
+  # Note the current values: they are the undo
+  redis-cli CONFIG GET save
+  redis-cli CONFIG GET appendonly
+  redis-cli CONFIG GET appendfsync
+  redis-cli CONFIG GET no-appendfsync-on-rewrite
+  cat /sys/kernel/mm/transparent_hugepage/enabled
+  # Run only what applies; each loses more writes in a crash, so the data's owner agrees first.
+  # Only if save points fire more often; replaces ALL of them, more is lost between saves:
   redis-cli CONFIG SET save "3600 1 300 1000"
+  # Only if it is "always"; up to about 1 s of writes can then be lost:
+  redis-cli CONFIG SET appendfsync everysec
+  # Up to 30 s of writes can be lost in a crash during a save:
+  redis-cli CONFIG SET no-appendfsync-on-rewrite yes
+  redis-cli CONFIG REWRITE
+  # THP: lost at reboot (persist it with a systemd unit); Redis must be restarted to profit
+  echo never | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
   ```
 
-  **Verification:** After THP disabled and AOF tuned, `LATENCY HISTORY fork` shows no events above 200 ms across two full RDB/AOF cycles; `latest_fork_usec` drops 50%+ from baseline. Rollback: `echo madvise | sudo tee /sys/kernel/mm/transparent_hugepage/enabled`.
-- **mitigation** (root): temporarily disable persistence to eliminate fork while investigating.
+  **Risk:** high — as in the comments. A restart closes every client, and an instance with an empty `save` and `appendonly no` comes back EMPTY and empties its replicas: never restart that one. From Redis 6.2 no restart is needed for THP while `disable-thp` is `yes` (the default). Undo: write back the values noted. **Verification:** over two save cycles `LATENCY HISTORY fork` has no new entry above 200 ms.
+- **mitigation** (root): with AOF on, stop automatic AOF rewrites for the incident. This runbook gives no command that turns snapshots or AOF off: a restart would then lose the data.
 
   ```bash
-  redis-cli CONFIG SET save ""
-  redis-cli CONFIG SET appendonly no
+  # Note the value: it is the undo (default 100)
+  redis-cli CONFIG GET auto-aof-rewrite-percentage
+  redis-cli CONFIG SET auto-aof-rewrite-percentage 0
   ```
 
-  **Risk:** disabling persistence creates a data-loss window; only use while actively investigating. **Duration:** until root cause is confirmed and persistence is re-enabled with tuned settings. **Verification:** re-run Step 2; no `fork` events appear in `LATENCY LATEST` while persistence is off.
+  **Risk:** low — no write is lost; the AOF grows until the value is set back: watch the free disk. Set it back before any `CONFIG REWRITE`, which would keep `0`. RDB saves still fork. **Duration:** hours. **Verification:** new `fork` spikes at RDB saves only.
 
 ---
 
 ### Cause C: Redis process swapping to disk
 
-**Statement:** The Redis process has been partially or fully swapped to disk, so every memory access hitting a swapped page incurs milliseconds of disk I/O instead of nanoseconds of RAM access.
+**Statement:** A non-trivial part of the Redis process has been swapped to disk, so commands touching a swapped page wait for disk I/O instead of RAM.
 
 **Chain:**
 - root: physical RAM runs low (often because `maxmemory` is unset and the dataset grew unconstrained), so the kernel swaps Redis pages to disk.
-- s1: because Redis is single-threaded, one swapped page during command execution blocks the whole event loop until the page fault resolves via disk I/O.
-- D: even a few KB of swap produces 50–500 ms latency spikes visible to clients (Symptom Recognition).
+- s1: because Redis executes commands on one thread, one swapped page blocks the whole event loop until it is read back from disk.
+- D: once a non-trivial part of the process is swapped, clients see latency spikes (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 3] `awk '/^Swap:/ {sum+=$2}' /proc/<pid>/smaps` returns a non-zero value.
+- root: [Step 3] the `Swap:` sum of `/proc/<pid>/smaps` is non-trivial (more than a few kB; sporadic 4 kB entries are normal).
 - s1: [Step 3] `vmstat 1` shows non-zero `si` (swap-in) or `so` (swap-out) columns.
 - s1: [Step 6] `mem_fragmentation_ratio` below 1.0.
 
 **Interventions:**
-- **remediation** (root): set `maxmemory` with headroom and an eviction policy so the dataset never exceeds physical RAM.
+- **remediation** (root): set `maxmemory` with headroom so the dataset never exceeds physical RAM.
 
   ```bash
-  # Set maxmemory to leave 20-30% of physical RAM for OS and fork operations
-  redis-cli CONFIG SET maxmemory 6gb
-  redis-cli CONFIG SET maxmemory-policy allkeys-lru
-
-  # Persist to redis.conf
-  echo "maxmemory 6gb" | sudo tee -a /etc/redis/redis.conf
-  echo "maxmemory-policy allkeys-lru" | sudo tee -a /etc/redis/redis.conf
+  # Note the current values first: they are the undo
+  redis-cli CONFIG GET maxmemory
+  redis-cli CONFIG GET maxmemory-policy
+  redis-cli INFO memory | grep -E '^(used_memory|maxmemory|total_system_memory):'
+  # <bytes>: ABOVE used_memory and at least 30% below physical RAM. No such value? Do not run it:
+  # add RAM, or move other memory-hungry processes off the host.
+  redis-cli CONFIG SET maxmemory <bytes>
+  # DELETES keys for good at the limit. Uncomment only if every key is a rebuildable cache entry:
+  # redis-cli CONFIG SET maxmemory-policy allkeys-lru
+  redis-cli CONFIG REWRITE
   ```
 
-  **Verification:** `awk '/^Swap:/ {sum+=$2}' /proc/$(pgrep -f redis-server)/smaps` returns `0 kB`; `vmstat 1 5` shows `si`/`so` at `0`; `redis-cli --latency` average below 1 ms. Rollback: `redis-cli CONFIG SET maxmemory 0`.
-- **mitigation** (s1): reduce swappiness and (only with confirmed free RAM) swap pages back to memory.
+  **Risk:** high — a `maxmemory` below `used_memory` makes Redis evict keys at once (deleted for good) or, under `noeviction`, refuse writes. Undo: set both back to the values noted (`0` = no limit), then `CONFIG REWRITE`; evicted keys do not come back. **Verification:** re-run Step 3; `si`/`so` at `0` and the smaps swap sum no longer growing.
+- **mitigation** (s1): reduce swappiness, and hand the decision about swap to the host's owner. This runbook gives no command that turns swap off.
 
   ```bash
-  # Reduce system swappiness to discourage swap use
-  sudo sysctl vm.swappiness=1
-
-  # Check available RAM before disabling swap
+  # Read-only evidence for the host's owner: free RAM, and swap activity
   free -h
-
-  # Disable swap only if sufficient free RAM exists
-  sudo swapoff -a
+  vmstat 1 5
+  # Host-wide setting. Note the current value first: it is the undo (kernel default 60)
+  sysctl vm.swappiness
+  sudo sysctl vm.swappiness=1
   ```
 
-  **Risk:** `swapoff -a` needs enough free RAM to absorb all swapped pages, else the kernel OOM-kills Redis. **Duration:** `sysctl` change is immediate but non-persistent; swap-off may take 1–5 minutes. **Verification:** re-run Step 3; smaps swap sum returns to `0 kB`.
+  **Risk:** low for the `sysctl`. Redis's guidance is to keep swap enabled: without it, a Redis that outgrows RAM can crash or be killed by the kernel's OOM killer. Turning swap off is the host owner's decision, after memory is freed. **Duration:** the `sysctl` change is immediate but lost at reboot. **Verification:** re-run Step 3; `si`/`so` at `0` and the smaps swap sum no longer growing.
 
 ---
 
 ### Cause D: High memory fragmentation
 
-**Statement:** Redis's allocator has fragmented physical memory so that RSS is much larger than logical used_memory, degrading allocator performance and increasing memory pressure.
+**Statement:** Redis's allocator has fragmented physical memory so that RSS is much larger than logical used_memory, wasting RAM and bringing the host closer to swapping.
 
 **Chain:**
 - root: workloads with highly variable key sizes or frequent delete/re-insert prevent jemalloc from reusing freed blocks efficiently.
 - s1: the fragmentation ratio (RSS ÷ used_memory) climbs above 1.5, so Redis consumes 50%+ more RAM than the data requires.
-- s2: wasted RAM raises swap-pressure likelihood and slows allocation paths as the allocator searches for suitable free blocks.
-- D: allocation latency and swap risk surface as client-visible latency spikes (Symptom Recognition).
+- s2: the wasted RAM raises memory pressure on the host and may slow allocation.
+- D: client latency may rise (Symptom Recognition). Redis's latency guide does not list fragmentation as a cause, so first rule out slow commands, fork and swap.
 
 **Indicators:**
-- s1: [Step 6] `mem_fragmentation_ratio` above 1.5.
+- s1: [Step 6] `mem_fragmentation_ratio` above 1.5 with a large `mem_fragmentation_bytes` (hundreds of MiB or more), and `allocator_frag_ratio` above about 1.1.
 - s1: [Step 6] `used_memory_rss_human` significantly larger than `used_memory_human`.
 
 **Interventions:**
-- **remediation** (root): enable active defragmentation so the allocator compacts freed blocks online.
+- **remediation** (root): make active defragmentation permanent so the allocator compacts freed blocks online.
 
   ```bash
   redis-cli CONFIG SET activedefrag yes
-  redis-cli CONFIG SET active-defrag-threshold-lower 10
+  redis-cli CONFIG REWRITE
+  ```
+
+  **Risk:** active defragmentation uses CPU on the main thread and can itself add latency (`active-defrag-cycle` in `LATENCY LATEST`); no data is lost. Refused on a Redis built without its bundled jemalloc. Undo: `CONFIG SET activedefrag no`, then `CONFIG REWRITE`. **Verification:** over an hour `mem_fragmentation_ratio` trends toward 1.0–1.3 and `used_memory_rss_human` converges toward `used_memory_human`.
+- **mitigation** (s1): enable active defragmentation at runtime only, with the default effort bounds.
+
+  ```bash
+  redis-cli CONFIG SET activedefrag yes
   redis-cli CONFIG SET active-defrag-cycle-min 1
   redis-cli CONFIG SET active-defrag-cycle-max 25
   ```
 
-  **Verification:** Over 30–60 minutes, `redis-cli INFO memory | grep mem_fragmentation_ratio` trends toward 1.0–1.3 and `used_memory_rss_human` converges toward `used_memory_human`.
-- **mitigation** (s1): run the same active-defrag settings as an immediate online interception while the durable config is persisted.
-
-  ```bash
-  redis-cli CONFIG SET activedefrag yes
-  redis-cli CONFIG SET active-defrag-cycle-max 25
-  ```
-
-  **Risk:** active defragmentation consumes CPU cycles; tune cycle percentages to avoid impacting foreground latency. **Duration:** runs continuously in the background; ratio improves over minutes to hours. **Verification:** re-run Step 6; `mem_fragmentation_ratio` trends downward.
+  **Risk:** active defragmentation consumes CPU cycles and can itself add latency; it works only on a Redis built with its bundled jemalloc (otherwise `CONFIG SET activedefrag yes` is refused). Undo: `CONFIG SET activedefrag no`. **Duration:** continuous, until the next restart. **Verification:** re-run Step 6; `mem_fragmentation_ratio` trends downward.
 
 ---
 
 ### Cause E: Large key causing serialization and transfer overhead
 
-**Statement:** One or more Redis keys hold values too large (strings above 10 KB or collections above 1,000 elements) for efficient single-command serialization, network transfer, and client deserialization.
+**Statement:** One or more Redis keys hold values too large (as a rule of thumb, strings above 1 MiB or collections above 10,000 elements) for efficient single-command serialization, network transfer, and client deserialization.
 
 **Chain:**
-- root: a key holds an oversized value — a string above 10 KB or a collection above 1,000 elements.
-- s1: reading/writing it forces Redis to serialize the whole value, fill the output buffer, and await client acknowledgement; large-collection ops (`HGETALL`, `SMEMBERS`) block the loop for the full enumeration, and `DEL` blocks while freeing memory.
-- D: each operation on the key adds ~1 ms serialization + ~1 ms transfer per MB, surfacing as client latency spikes (Symptom Recognition).
+- root: a key holds an oversized value — a string above 1 MiB or a collection above 10,000 elements (rule of thumb).
+- s1: reading/writing it forces Redis to build and send the whole value; large-collection ops (`HGETALL`, `SMEMBERS`) block the loop for the full enumeration, and `DEL` blocks while freeing memory.
+- D: each operation on the key adds execution and transfer time that grows with its size, surfacing as client latency spikes (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 4] `redis-cli --bigkeys` reports a key above 10,240 bytes (strings) or above 1,000 elements (collections).
-- root: [Step 4] `redis-cli MEMORY USAGE <key>` returns a value above 10,240.
-- s1: [Step 1] SLOWLOG shows `GET`, `HGETALL`, `SMEMBERS`, or `DEL` on the same key name with high duration.
+- root: [Step 4] `redis-cli --bigkeys` reports a string above 1 MiB or a collection above 10,000 elements.
+- root: [Step 4] `redis-cli MEMORY USAGE <key>` returns a value above 1,048,576 (1 MiB).
+- s1: [Step 1] SLOWLOG shows `HGETALL`, `SMEMBERS`, `DEL` or another whole-value command on the very key Step 4 reported; under Cause A the slow commands are `KEYS`/`SORT` or hit many different keys. (SLOWLOG times execution only, not the transfer to the client: a large string read by `GET` may not appear.)
 
 **Interventions:**
 - **remediation** (root): refactor oversized values via compression, bucketed sub-hashes, and paginated access.
@@ -351,15 +363,16 @@ Expected output: max latency below 1,000 µs on bare metal, below 10,000 µs on 
   redis-cli LRANGE mylist 0 99
   ```
 
-  **Verification:** `redis-cli --bigkeys` no longer reports keys above 10 KB or collections above 1,000 elements; `SLOWLOG GET 25` shows no GET/HGETALL/SMEMBERS above 10,000 µs.
-- **mitigation** (s1): delete the offending large key asynchronously to avoid a blocking `DEL`.
+  **Risk:** splitting a key is an application change; readers see partial data unless the switch to the new keys is handled in the code. **Verification:** `redis-cli --bigkeys` no longer reports strings above 1 MiB or collections above 10,000 elements; `SLOWLOG GET 25` shows no new HGETALL/SMEMBERS above 10,000 µs.
+- **mitigation** (s1): confirm which key it is and hand the decision to the owner of its data. This runbook gives no command that deletes a key.
 
   ```bash
-  # Delete a large key asynchronously (non-blocking, Redis 4.0+)
-  redis-cli UNLINK <large_key_name>
+  # Read-only evidence for the key's owner: its size, and the slow commands that touch it
+  redis-cli MEMORY USAGE <large_key_name>
+  redis-cli SLOWLOG GET 25
   ```
 
-  **Risk:** splitting keys requires application changes; interim state may cause partial reads if not handled atomically. **Duration:** `UNLINK` returns immediately; background deletion completes within seconds. **Verification:** re-run Step 4; the large key no longer appears in `--bigkeys`.
+  **Risk:** deleting the key (`UNLINK`, or `DEL`) removes its data for good; `UNLINK` only moves the memory reclaim to another thread (Redis 4.0+). Whether the data can be lost or rebuilt is the decision of the application's owner, who deletes it if so. **Duration:** until the owner decides. **Verification:** after the owner's change, re-run Step 4; the large key no longer appears in `--bigkeys`.
 
 ---
 
@@ -369,8 +382,8 @@ Expected output: max latency below 1,000 µs on bare metal, below 10,000 µs on 
 
 **Chain:**
 - root: thousands of keys are created with the same TTL (e.g. all sessions set to expire at the top of the hour).
-- s1: at the expiry moment the active expiration cycle (10×/sec, samples 20 keys, repeats without yielding when >25% expired) enters continuous repeat loops.
-- s2: those repeat loops saturate CPU and block command processing for hundreds of milliseconds.
+- s1: at the expiry moment the active expiration cycle (10×/sec, samples 20 keys per loop, repeats while more than 10% of the sample is expired at the default effort) keeps repeating.
+- s2: those repeat loops take CPU time on the main thread, and commands wait meanwhile.
 - D: brief latency spikes appear at the predictable TTL boundary (Symptom Recognition).
 
 **Indicators:**
@@ -384,20 +397,20 @@ Expected output: max latency below 1,000 µs on bare metal, below 10,000 µs on 
   ```bash
   # Application-side: add random jitter when setting TTL
   # Instead of: EXPIRE key 3600
-  # Use: EXPIRE key $((3600 + RANDOM % 600))  # +/- 10 minutes jitter
+  # Use: EXPIRE key $((3600 + RANDOM % 600))  # up to 10 minutes later
   # In Python: redis.expire(key, 3600 + random.randint(0, 600))
   ```
 
-  **Verification:** `LATENCY HISTORY expire-cycle` shows no events above 100 ms; spikes at the previous expiry boundary no longer occur over two full TTL cycles.
-- **mitigation** (s1): on Redis 7.0+, lower expiration-cycle aggressiveness to interrupt the repeat loop until jitter ships.
+  **Verification:** `LATENCY HISTORY expire-cycle` shows no new events above 100 ms; spikes at the previous expiry boundary no longer occur over two full TTL cycles.
+- **mitigation** (s1): keep the expire cycle at its lowest effort until jitter ships (Redis 6.0+).
 
   ```bash
-  # No immediate mitigation available without application code changes.
-  # Temporarily lower the expiration cycle aggressiveness if Redis 7.0+:
-  redis-cli CONFIG SET active-expire-enabled 0
+  # The expire cycle's effort is 1-10; 1 (the default) is the lowest. Read it, and lower it if it was raised:
+  redis-cli CONFIG GET active-expire-effort
+  redis-cli CONFIG SET active-expire-effort 1
   ```
 
-  **Risk:** disabling active expiration grows memory until keys are lazily expired on access; only viable on Redis 7.0+. **Duration:** temporary; re-enable after deploying jitter in the application. **Verification:** re-run Step 2; `expire-cycle` events above 100 ms disappear.
+  **Risk:** low — if the value was already `1` this changes nothing and the spikes stay until jitter ships; lowering a raised effort leaves expired keys in memory longer. `CONFIG SET` is lost at restart. **Duration:** until jitter is deployed; then set back the value read. **Verification:** re-run Step 2; no new `expire-cycle` events above 100 ms in `LATENCY HISTORY expire-cycle`.
 
 ---
 
@@ -411,38 +424,38 @@ Expected output: max latency below 1,000 µs on bare metal, below 10,000 µs on 
 - D: all commands are uniformly slow (not just specific types), surfacing as elevated client latency (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 7] `redis-cli --latency` average is significantly higher than `redis-cli --intrinsic-latency` on the server.
-- root: [Step 7] `--intrinsic-latency` on the server shows below 1,000 µs, confirming Redis itself is healthy.
-- D: [Symptom] all commands are uniformly slow (not just specific command types), ruling out O(N) commands.
+- root: [Step 7] `redis-cli --latency` from the client host averages well above the same command run on the server host against `127.0.0.1`.
+- root: [Step 1] SLOWLOG shows no slow command and [Step 2] the latency monitor, once on, no event while latency is high (a blocked server slows `--latency` too, so a high figure alone also fits Causes A–F).
+- D: [Symptom] all commands are slow all the time, not in spikes.
 
 **Interventions:**
-- **remediation** (root): co-locate via Unix domain socket and enable client-side connection pooling.
+- **remediation** (root): shorten the path (same zone, or a Unix domain socket on the same host) and reuse connections.
 
   ```bash
-  # Configure Unix domain socket in redis.conf (requires restart)
-  # unixsocket /var/run/redis/redis.sock
-  # unixsocketperm 777
-
   # Client-side: enable connection pooling
   # Python (redis-py): ConnectionPool(max_connections=50)
-  # Java (Lettuce/Jedis): configure pool size matching thread count
+  # Keep pool size x application instances below 80% of Redis's `maxclients`
 
-  # Enable pipelining for bulk operations:
-  # Send multiple commands in one network round-trip before reading responses
+  # Unix domain socket: `unixsocket <path>` and `unixsocketperm <mode>` in redis.conf (requires restart).
+  # The mode decides which local users can connect (redis.conf's example: 700, the server's user only).
+  # This runbook gives no value that opens the socket to every local user; the host's security owner decides the mode.
+  # Before the restart, is the dataset saved? If `save` is empty and `appendonly` is "no", do not restart.
+  redis-cli CONFIG GET save
+  redis-cli CONFIG GET appendonly
   ```
 
-  **Verification:** `redis-cli --latency -h <host>` average drops within 2× of `--intrinsic-latency`; application p99 on Redis-backed endpoints returns to pre-incident levels.
+  **Risk:** the restart (socket only) closes every client until the dataset is loaded; an instance with no save point and AOF off comes back EMPTY, and its replicas then copy the empty dataset. **Verification:** `redis-cli --latency` from the client host comes close to the figure measured on the server host; application p99 on Redis-backed endpoints returns to pre-incident levels.
 - **defensive_fix** (s1): batch sequential commands via pipelining so many commands share one round-trip.
 
   ```bash
-  # Test pipeline throughput (sends 100k SET commands in batches)
-  redis-cli --pipe < /dev/null
+  # Pipelining is done in the client library: queue the commands, send them in one write, read the replies once.
+  # (`redis-cli --pipe` is for bulk loading a file of Redis protocol from stdin; it is not a throughput test.)
 
-  # Use Unix domain socket for co-located deployments
+  # Where a Unix domain socket is configured, check that it answers
   redis-cli -s /var/run/redis/redis.sock PING
   ```
 
-  **Verification:** re-run Step 7; per-command latency drops toward intrinsic baseline as round-trips collapse into batches. (Note: pipelining changes error handling — errors return per-command in the pipeline response.)
+  **Verification:** the application's time for a batch of commands drops toward one round-trip; Step 7 does not change, since it times single `PING`s. (Note: pipelining changes error handling — errors return per-command in the pipeline response.)
 
 ---
 
@@ -458,45 +471,55 @@ Expected output: max latency below 1,000 µs on bare metal, below 10,000 µs on 
 - [Default] none of Causes A–G match findings from Steps 1–7.
 
 **Interventions:**
-- **mitigation** (D): capture a full diagnostic snapshot, enable the software watchdog, and escalate to the SME.
+- **mitigation** (D): capture a full diagnostic snapshot and escalate to the SME; the software watchdog is the last resort.
 
   ```bash
-  # Enable the software watchdog to capture stack traces on delays >500ms
-  redis-cli CONFIG SET watchdog-period 500
-
-  # Capture system-level scheduling jitter
+  # On the server: scheduling jitter of the host (100 seconds; keeps one CPU core busy)
   redis-cli --intrinsic-latency 100
 
   # Check for CPU frequency scaling on the server
   cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
   ```
 
-  **Risk:** the software watchdog logs stack traces and slightly increases overhead. **Duration:** run watchdog 10–30 minutes to capture events, then disable with `CONFIG SET watchdog-period 0`. **Verification:** escalation engaged with `LATENCY DOCTOR` output, `--intrinsic-latency 100` results, `dmesg` from the latency window, Redis logs (`/var/log/redis/redis-server.log`), and OS/hypervisor versions; any watchdog log lines identify the exact blocking subsystem.
+  ```bash
+  # Last resort, after a backup: log a stack trace whenever the server is blocked for more than 500 ms.
+  # Turn it off when done: redis-cli CONFIG SET watchdog-period 0
+  redis-cli CONFIG SET watchdog-period 500
+  ```
+
+  **Risk:** the software watchdog is an experimental, last-resort debugging feature: Redis's guide says to back up the database before enabling it, because it may interact unexpectedly with the running server. Minimum period 200 ms. **Duration:** run the watchdog only until it has logged a few events, then turn it off with `CONFIG SET watchdog-period 0`. **Verification:** escalation engaged with `LATENCY DOCTOR` output, `--intrinsic-latency 100` results, `dmesg` from the latency window, Redis logs (`/var/log/redis/redis-server.log`), and OS/hypervisor versions; any watchdog log lines identify the exact blocking subsystem.
 
 ## Prevention
 
-1. **Disable Transparent Huge Pages system-wide** — THP causes copy-on-write cost spikes after fork. Disable with `echo never > /sys/kernel/mm/transparent_hugepage/enabled` and persist via `/etc/rc.local` or a systemd unit.
+1. **Disable Transparent Huge Pages system-wide** — THP causes copy-on-write cost spikes after fork. Disable with `echo never > /sys/kernel/mm/transparent_hugepage/enabled`, persist via a systemd unit, and start Redis after it. From Redis 6.2 the default `disable-thp yes` turns them off for the Redis process itself.
 
-2. **Set maxmemory with 20–30% headroom** — Configure `maxmemory` so Redis never approaches available physical RAM. Leave headroom for fork copy-on-write, output buffers, and OS overhead. Use `allkeys-lru` or `volatile-lru` eviction policy for cache workloads.
+2. **Set maxmemory with at least 30% headroom** — Configure `maxmemory` so Redis never approaches available physical RAM. Leave headroom for fork copy-on-write, output buffers, and OS overhead. Use `allkeys-lru` only where every key is a rebuildable cache entry; eviction deletes keys for good.
 
-3. **Enable the latency monitor** — Set `latency-monitor-threshold 100` in `redis.conf`. Alerts when any event exceeds 100 ms and populates `LATENCY LATEST` for fast triage.
+3. **Enable the latency monitor** — Set `latency-monitor-threshold 100` in `redis.conf`. It is off by default. It records every event above 100 ms, and `LATENCY LATEST` shows them for fast triage.
 
 4. **Configure SLOWLOG with a meaningful threshold** — Set `slowlog-log-slower-than 10000` (10 ms) in production. Review `SLOWLOG GET 25` in runbooks and post-incident reviews.
 
-5. **Replace all O(N) keyspace commands** — Ban `KEYS`, `SMEMBERS` (on large sets), `HGETALL` (on large hashes), and `SORT` in application code. Enforce with Redis ACLs (`-@dangerous`) or CI linting.
+5. **Replace all O(N) keyspace commands** — Ban `KEYS`, `SMEMBERS` (on large sets), `HGETALL` (on large hashes), and `SORT` in application code. Enforce with CI linting, or with Redis ACLs that remove the commands by name (the category `@dangerous` also contains `INFO` and does not contain `SMEMBERS` or `HGETALL`).
 
 6. **Use `UNLINK` instead of `DEL` for large keys** — `UNLINK` performs asynchronous deletion (Redis 4.0+), preventing the event loop from blocking on memory reclaim.
 
-7. **Enable active defragmentation** — Set `activedefrag yes` with `active-defrag-cycle-max 25` to automatically reduce fragmentation without restarts.
+7. **Enable active defragmentation where fragmentation recurs** — `activedefrag yes` reduces it without a restart. It is off by default, needs the bundled jemalloc, and uses CPU on the main thread: do not enable it on an instance without fragmentation.
 
-8. **Add TTL jitter for bulk-created keys** — When creating many keys with the same lifetime, add ±10% random jitter to distribute expiry load across the expiration window.
+8. **Add TTL jitter for bulk-created keys** — When creating many keys with the same lifetime, add random jitter (Cause F's example: up to 10 minutes on a one-hour TTL) to distribute expiry load across the expiration window.
 
 9. **Co-locate Redis and application servers** — Deploy Redis in the same availability zone and, when latency is critical, use Unix domain sockets for same-host communication to eliminate TCP overhead.
 
-10. **Monitor `mem_fragmentation_ratio` and swap** — Alert when `mem_fragmentation_ratio` exceeds 1.5 or when `/proc/<pid>/smaps` swap sum is non-zero. Both conditions are early warnings of escalating latency.
+10. **Monitor `mem_fragmentation_ratio` and swap** — Alert when `mem_fragmentation_ratio` exceeds 1.5 with hundreds of MiB of `mem_fragmentation_bytes`, or when the `/proc/<pid>/smaps` swap sum grows beyond a few kB. Both conditions are early warnings of escalating latency.
 
 ## Sources
 
 - [Redis Latency Diagnosis Guide](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/) — Primary reference: causes table, fork timing benchmarks by platform, THP impact, AOF fsync options, intrinsic latency measurement, SLOWLOG and LATENCY commands. Priority 1.
 - [Redis Latency Monitor Reference](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency-monitor/) — Complete LATENCY subcommand reference, monitored event types, time series data structure, configuration. Priority 1.
 - [Redis Troubleshooting Overview](https://redis.io/docs/latest/operate/oss_and_stack/management/troubleshooting/) — Diagnostic tool index, crash vs latency triage split, RAM testing guidance. Priority 1.
+- [Redis SLOWLOG GET command](https://redis.io/docs/latest/commands/slowlog-get/) — What an entry holds, and that only the execution time is counted. Priority 1.
+- [Redis INFO command](https://redis.io/docs/latest/commands/info/) — `latest_fork_usec`, `mem_fragmentation_ratio`, `mem_fragmentation_bytes`, `allocator_frag_ratio`, persistence fields. Priority 1.
+- [Redis ACL](https://redis.io/docs/latest/operate/oss_and_stack/management/security/acl/) — Command rules, the members of `@dangerous`, and how ACL changes are saved. Priority 1.
+- [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) and [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/) — Durability of the fsync policies, and why a primary that restarts without persistence empties its replicas. Priority 1.
+- [Redis administration](https://redis.io/docs/latest/operate/oss_and_stack/management/admin/) — Keep swap enabled, set `maxmemory` with headroom. Priority 1.
+- [redis-cli](https://redis.io/docs/latest/develop/tools/cli/) — `--latency`, `--intrinsic-latency`, `--bigkeys`, `--pipe`. Priority 1.
+- [Self-documented redis.conf, 7.2](https://raw.githubusercontent.com/redis/redis/7.2/redis.conf) — Defaults and risks of `save`, `appendfsync`, `no-appendfsync-on-rewrite`, `auto-aof-rewrite-percentage`, `maxmemory-policy`, `active-expire-effort`, `activedefrag`, `disable-thp`, `unixsocketperm`. Priority 1.

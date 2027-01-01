@@ -8,10 +8,12 @@ symptom_class:
   - throughput_degradation
 severity: high
 scope: global
-version: "2.0.1"
-last_updated: "2026-08-26"
-verified_by: "kb-researcher"
-status: draft
+version: "2.0.2"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags:
   - kafka
   - consumer
@@ -31,20 +33,21 @@ difficulty: intermediate
 - `kafka-consumer-groups.sh --describe --group <g>` shows the `LAG` column rising over time on one or more partitions — `LAG = LOG-END-OFFSET - CURRENT-OFFSET` and a healthy consumer holds it in single digits.
 - The consumer JMX metric `kafka.consumer:type=consumer-fetch-manager-metrics,client-id=*` `records-lag-max` is non-zero and trending up; `records-consumed-rate` flat or down while broker `kafka.server:type=BrokerTopicMetrics,name=MessagesInPerSec,topic=*` is steady or up.
 - Consumer group state reported by `kafka-consumer-groups.sh ... --state` is repeatedly `PreparingRebalance` or `CompletingRebalance` rather than `Stable`; `kafka.consumer:type=consumer-coordinator-metrics` `rebalance-rate-per-hour` is elevated.
-- Consumer logs contain `Member ... sending LeaveGroup request`, `Attempt to heartbeat failed since group is rebalancing`, `consumer poll timeout has expired. This means the time between subsequent calls to poll() was longer than the configured max.poll.interval.ms`, or `CommitFailedException: Commit cannot be completed since the group has already rebalanced`.
+- Consumer logs contain `Member ... sending LeaveGroup request`, `Attempt to heartbeat failed since group is rebalancing` (clients up to 2.8; 3.x clients log a rejoin with the reason `group is already rebalancing`), `consumer poll timeout has expired. This means the time between subsequent calls to poll() was longer than the configured max.poll.interval.ms`, or `CommitFailedException: Commit cannot be completed since the group has already rebalanced`.
 - Downstream SLOs reported on producer-to-consumer end-to-end latency degrade; clients of the consuming service report stale data.
 - `LAG` is uneven across partitions in the same consumer group — some partitions sit at zero while others grow into the thousands or millions, indicating skewed assignment or hot keys rather than uniform under-capacity.
-- The `CURRENT-OFFSET` column in `--describe` shows `-` for one or more partitions, meaning the partition has no active consumer in the group (more partitions than members, or a member crashed mid-rebalance).
+- The `CONSUMER-ID` column in `--describe` shows `-` for one or more partitions, meaning no active member of the group owns the partition (a member crashed or is mid-rebalance). A `-` in `CURRENT-OFFSET` means something else: the group has no committed offset for that partition.
 
 ## Applicability
 
 - Apache Kafka 2.4+ brokers and Java client 2.4+ (or librdkafka 1.6+) where the cooperative rebalance protocol and static membership are available. The configuration defaults referenced below match Apache Kafka 3.x / Confluent Platform 7.x.
-- Shell access to a host with `kafka-consumer-groups.sh`, `kafka-topics.sh`, `kafka-run-class.sh`, and `kafka-console-consumer.sh` on the `PATH` (any Kafka client distribution).
+- Shell access to a host with `kafka-consumer-groups.sh`, `kafka-topics.sh`, `kafka-get-offsets.sh` (3.0 and later; `kafka-run-class.sh` before that), `kafka-configs.sh`, and `kafka-console-consumer.sh` on the `PATH` (any Kafka client distribution).
 - Network reachability from the diagnostic host to at least one broker's listener (typically `9092` PLAINTEXT or `9093` TLS); credentials for SASL/SSL listeners if enabled.
 - Read access to the consumer application's logs (typically `/var/log/<app>/consumer.log` or equivalent container `stdout`) and to its `consumer.properties` / programmatic `ConsumerConfig`.
 - Either JMX exposure on the consumer JVM (port and `-Dcom.sun.management.jmxremote*` flags) or a Prometheus JMX exporter scrape so consumer-side metrics are observable.
 - Permission to scale the consumer deployment (`kubectl scale`, ASG desired count, etc.) and to alter topic partition counts (`kafka-topics.sh --alter`) — the latter is irreversible.
 - Identity of the affected consumer group (`group.id`), the topic(s) it subscribes to, and the `bootstrap.servers` list.
+- The `KAFKA_CONSUMER_*` environment variables in the Interventions are placeholders, not Kafka settings: the client reads only the properties the application passes to it (for example `max.poll.records`). Use whatever your application maps to each property, and confirm the new value in the `ConsumerConfig values:` startup log (Step 6). `kubectl set env` changes the pod template, so it restarts every pod in a rolling update by itself.
 
 ## Diagnostic Steps
 
@@ -55,22 +58,22 @@ BS=kafka1:9092
 GROUP=my-consumer-group
 kafka-consumer-groups.sh --bootstrap-server $BS --describe --group $GROUP
 kafka-consumer-groups.sh --bootstrap-server $BS --describe --group $GROUP \
-  | awk 'NR>1 && $1!="" {sum+=$6; if($6>max){max=$6}; n++}
+  | awk '$6 ~ /^[0-9]+$/ {sum+=$6; if($6>max){max=$6}; n++}
          END {printf "total_lag=%d max_partition_lag=%d partitions=%d\n", sum+0, max+0, n+0}'
 ```
 
-Expected output: header row followed by one line per partition with columns `TOPIC PARTITION CURRENT-OFFSET LOG-END-OFFSET LAG CONSUMER-ID HOST CLIENT-ID`. The `awk` summary reports `total_lag`, `max_partition_lag`, and `partitions`. Any partition with `LAG` consistently >1000 (or growing faster than the consume rate) is lagging. A `CURRENT-OFFSET` of `-` means no active member owns that partition.
+Expected output: header row followed by one line per partition with columns `GROUP TOPIC PARTITION CURRENT-OFFSET LOG-END-OFFSET LAG CONSUMER-ID HOST CLIENT-ID` (`LAG` is the sixth; if your tool prints no `GROUP` column, use `$5` in the `awk`). The `awk` summary reports `total_lag`, `max_partition_lag`, and `partitions`. As a rule of thumb, a partition with `LAG` consistently >1000, or growing, is lagging. A `CONSUMER-ID` of `-` means no active member owns that partition; a `CURRENT-OFFSET` of `-` means no offset has been committed for it (its `LAG` is then `-` too).
 
 ### Step 2: Check group state and rebalance frequency
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server $BS --describe --group $GROUP --state
 kafka-consumer-groups.sh --bootstrap-server $BS --describe --group $GROUP --members --verbose
-grep -E "Rebalance|JoinGroup|SyncGroup|LeaveGroup|max\.poll\.interval|poll timeout|CommitFailed" \
+grep -iE "rebalanc|revoke previously|joining group|JoinGroup|SyncGroup|LeaveGroup|max\.poll\.interval|poll timeout|CommitFailed" \
   /var/log/<app>/consumer.log 2>/dev/null | tail -50
 ```
 
-Expected output: from `--state`, a line ending in `STATE: Stable` plus `#MEMBERS: <N>` and `ASSIGNMENT-STRATEGY`. From `--members --verbose`, each member with its `CLIENT-ID`, `HOST`, `#PARTITIONS`, and the per-partition assignment list. A state other than `Stable` (`PreparingRebalance`, `CompletingRebalance`, `Dead`, `Empty`) confirms the group is unhealthy. Log lines showing repeated `LeaveGroup` / `JoinGroup` within minutes, or `consumer poll timeout has expired`, prove rebalance churn rather than steady-state under-capacity.
+Expected output: from `--state`, a header `GROUP COORDINATOR (ID) ASSIGNMENT-STRATEGY STATE #MEMBERS` and one row with the values (for example `range`, `Stable`, `3`). From `--members --verbose`, each member with its `CLIENT-ID`, `HOST`, `#PARTITIONS`, and the per-partition assignment list. A state other than `Stable` (`PreparingRebalance`, `CompletingRebalance`, `Dead`, `Empty`) confirms the group is unhealthy. Log lines showing repeated `LeaveGroup` / `JoinGroup` within minutes, or `consumer poll timeout has expired`, prove rebalance churn rather than steady-state under-capacity.
 
 ### Step 3: Measure consumer-side fetch and processing balance via JMX
 
@@ -81,7 +84,7 @@ JMX_PORT=9999
 jcmd $(pgrep -of java) PerfCounter.print 2>/dev/null | head
 # Prometheus example
 curl -s http://$JMX_HOST:9404/metrics \
-  | grep -E '^kafka_consumer_(fetch_manager|coordinator)_(records_lag_max|records_consumed_rate|fetch_rate|poll_idle_ratio_avg|rebalance_rate_per_hour|last_rebalance_seconds_ago)' \
+  | grep -E '^kafka_consumer_.*(records_lag_max|records_consumed_rate|fetch_rate|poll_idle_ratio_avg|rebalance_rate_per_hour|last_rebalance_seconds_ago)' \
   | head -30
 ```
 
@@ -94,9 +97,9 @@ TOPIC=my-topic
 kafka-topics.sh --bootstrap-server $BS --describe --topic $TOPIC \
   | awk 'NR==1 {for(i=1;i<=NF;i++) if($i=="PartitionCount:") print "partitions="$(i+1)}'
 kafka-consumer-groups.sh --bootstrap-server $BS --describe --group $GROUP --members \
-  | awk 'NR>1 && $1!="" {n++; p+=$3} END {printf "members=%d total_partitions_assigned=%d\n", n+0, p+0}'
+  | awk '$NF ~ /^[0-9]+$/ {n++; p+=$NF} END {printf "members=%d total_partitions_assigned=%d\n", n+0, p+0}'
 kafka-consumer-groups.sh --bootstrap-server $BS --describe --group $GROUP --members \
-  | awk 'NR>1 && $1!="" {print $3}' | sort | uniq -c | sort -rn
+  | awk '$NF ~ /^[0-9]+$/ {print $NF}' | sort | uniq -c | sort -rn
 ```
 
 Expected output: a `partitions=<N>` line, a `members=<M> total_partitions_assigned=<P>` line, and a histogram of partition counts per member. Healthy: `M <= N`, every member has `floor(N/M)` or `ceil(N/M)` partitions, and `P == N`. Skew (e.g., one member with 6 partitions, others with 2) or `M > N` (excess idle members) localises the imbalance.
@@ -105,11 +108,13 @@ Expected output: a `partitions=<N>` line, a `members=<M> total_partitions_assign
 
 ```bash
 TOPIC=my-topic
+# On tools older than 3.0, replace kafka-get-offsets.sh --bootstrap-server with (2.7 syntax):
+#   kafka-run-class.sh kafka.tools.GetOffsetShell --broker-list
 WINDOW=60
-kafka-run-class.sh kafka.tools.GetOffsetShell --bootstrap-server $BS --topic $TOPIC --time -1 \
+kafka-get-offsets.sh --bootstrap-server $BS --topic $TOPIC --time -1 \
   | awk -F: '{s+=$3} END {print "log_end_total_t0=" s+0}' > /tmp/k0
 sleep $WINDOW
-kafka-run-class.sh kafka.tools.GetOffsetShell --bootstrap-server $BS --topic $TOPIC --time -1 \
+kafka-get-offsets.sh --bootstrap-server $BS --topic $TOPIC --time -1 \
   | awk -F: '{s+=$3} END {print "log_end_total_t1=" s+0}' > /tmp/k1
 paste /tmp/k0 /tmp/k1 \
   | awk -v w=$WINDOW '{split($1,a,"="); split($2,b,"="); printf "messages_in_per_sec=%.1f\n", (b[2]-a[2])/w}'
@@ -120,15 +125,15 @@ Expected output: `messages_in_per_sec=<rate>`. Compare against the baseline (`ka
 ### Step 6: Review consumer configuration for the rebalance-prone defaults
 
 ```bash
-# From a running JVM
-jcmd $(pgrep -of <app>) VM.system_properties 2>/dev/null \
-  | grep -E "max\.poll\.records|max\.poll\.interval\.ms|session\.timeout\.ms|heartbeat\.interval\.ms|partition\.assignment\.strategy|group\.instance\.id|fetch\.min\.bytes|fetch\.max\.wait\.ms|max\.partition\.fetch\.bytes"
+# Effective values: the client logs every setting at INFO on startup
+grep -A 200 "ConsumerConfig values" /var/log/<app>/consumer.log 2>/dev/null \
+  | grep -E "max\.poll\.records|max\.poll\.interval\.ms|session\.timeout\.ms|heartbeat\.interval\.ms|partition\.assignment\.strategy|group\.instance\.id|fetch\.min\.bytes|fetch\.max\.wait\.ms|max\.partition\.fetch\.bytes" | sort -u
 # Or from a static config file
 grep -E "max\.poll\.records|max\.poll\.interval\.ms|session\.timeout\.ms|heartbeat\.interval\.ms|partition\.assignment\.strategy|group\.instance\.id|fetch\.min\.bytes|fetch\.max\.wait\.ms|max\.partition\.fetch\.bytes" \
   /etc/<app>/consumer.properties 2>/dev/null
 ```
 
-Expected output: each configured key with its value, or no output if the key is left at the client default. Reference defaults (Apache Kafka 3.x / Confluent 7.x clients): `max.poll.records=500`, `max.poll.interval.ms=300000`, `session.timeout.ms=45000`, `heartbeat.interval.ms=3000`, `fetch.min.bytes=1`, `fetch.max.wait.ms=500`, `max.partition.fetch.bytes=1048576`, `partition.assignment.strategy=[RangeAssignor, CooperativeStickyAssignor]`, `group.instance.id=null`.
+Expected output: from the startup log, every key with its effective value (defaults included); from a static config file, only the keys the file sets. No output from the log means the startup lines were not captured, not that the defaults apply. Reference defaults (Apache Kafka 3.x / Confluent 7.x clients): `max.poll.records=500`, `max.poll.interval.ms=300000`, `session.timeout.ms=45000`, `heartbeat.interval.ms=3000`, `fetch.min.bytes=1`, `fetch.max.wait.ms=500`, `max.partition.fetch.bytes=1048576`, `partition.assignment.strategy=[RangeAssignor, CooperativeStickyAssignor]`, `group.instance.id=null`.
 
 ### Step 7: Capture the GC and processing profile of one slow consumer
 
@@ -147,11 +152,11 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
 
 ### Cause A: Per-batch processing exceeds `max.poll.interval.ms`
 
-**Statement:** The processing loop occasionally exceeds `max.poll.interval.ms` before calling `poll()` again, so the coordinator removes the member and triggers a rebalance.
+**Statement:** The processing loop occasionally exceeds `max.poll.interval.ms` before calling `poll()` again, so the consumer leaves the group and triggers a rebalance.
 
 **Chain:**
 - root: a slow downstream call, GC pause, or oversized batch pushes a batch's processing past `max.poll.interval.ms` (default 300000 ms) before `poll()` is called again.
-- s1: the coordinator marks the member dead and reassigns its partitions; its next `commitSync`/`commitAsync` fails with `CommitFailedException`.
+- s1: the client leaves the group on its own and the coordinator reassigns its partitions; its next `commitSync`/`commitAsync` fails with `CommitFailedException`.
 - s2: while the rebalance runs no member processes, so lag grows until the evicted member rejoins.
 - D: LAG rises across the group and consumer logs show poll-timeout / rebalance churn (Symptom Recognition).
 
@@ -167,28 +172,22 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
   kubectl set env deployment/<app> \
     KAFKA_CONSUMER_MAX_POLL_RECORDS=100 \
     KAFKA_CONSUMER_MAX_POLL_INTERVAL_MS=600000
-  kubectl rollout restart deployment/<app>
   ```
 
-  **Risk:** Lowering `max.poll.records` raises `poll()` round-trips — verify broker fetch capacity. Raising `max.poll.interval.ms` delays detecting a stuck consumer, so lag grows longer before recovery. **Duration:** Config-only stop-gap until the durable fix lands. **Verification:** poll-timeout log lines stop and Step 3's `rebalance-rate-per-hour` falls.
-- **remediation** (root): hand each `poll()` batch to a bounded worker pool and poll again immediately, keeping heartbeats flowing while workers do slow I/O.
+  **Risk:** The change restarts every consumer, with rebalances. Lowering `max.poll.records` raises `poll()` round-trips — verify broker fetch capacity. Raising `max.poll.interval.ms` delays detecting a stuck consumer, so lag grows longer before recovery. **Duration:** Config-only stop-gap until the durable fix lands. **Verification:** poll-timeout log lines stop and Step 3's `rebalance-rate-per-hour` falls.
+- **remediation** (root): hand each `poll()` batch to a bounded worker pool and keep polling while workers do slow I/O. Turn auto-commit off and commit an offset only after its record has been handled.
 
-  ```bash
-  # Java sketch: poll() enqueues to a bounded worker pool and polls again
-  # immediately, so the poll thread keeps heartbeats flowing while workers
-  # do slow I/O:
-  #   ConsumerRecords<K,V> recs = consumer.poll(Duration.ofMillis(500));
-  #   workerPool.submit(() -> processBatch(recs));
-  #   consumer.commitAsync(offsetsAfterEnqueue(recs), this::handleCommit);
-  # Pair with right-sized config:
-  cat > /etc/<app>/consumer.properties.d/poll-tuning.properties <<'EOF'
-  max.poll.records=200
-  max.poll.interval.ms=600000
-  EOF
-  kubectl rollout restart deployment/<app>
+  ```java
+  // Sketch. Consumer config: enable.auto.commit=false
+  ConsumerRecords<K,V> recs = consumer.poll(Duration.ofMillis(500));
+  workerPool.submit(() -> processBatch(recs));
+  consumer.pause(recs.partitions());    // the poll thread resume()s each when its batch is done;
+  // workers never call the consumer (it is not thread-safe). Skip partitions revoked meanwhile.
+  consumer.commitAsync(offsetsOfFinishedBatches(), this::handleCommit);
+  // never commit offsets of records that are only queued
   ```
 
-  **Verification:** After 30 minutes at load, `rebalance_rate_per_hour` nears zero, poll-timeout log lines stop, and Step 1's `total_lag` decreases. Decoupling shifts the at-least-once boundary — commit only after the worker durably handles records, or use idempotent writes. Rollback: remove the `poll-tuning.properties` drop-in and `kubectl rollout undo deployment/<app>`.
+  **Verification:** After 30 minutes at load, `rebalance_rate_per_hour` nears zero, poll-timeout log lines stop, and Step 1's `total_lag` decreases. **Risk:** committing the offset of a record that is still queued loses that record if the consumer crashes. Records handled but not yet committed are delivered again, so make writes idempotent. A rebalance clears the pause flags, and a partition revoked while its batch is running is read again from the committed offset, so that batch is handled twice. Rollback: redeploy the previous version.
 
 ### Cause B: Consumer count is less than partition count — sustained under-capacity
 
@@ -238,17 +237,17 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
   ```
 
   **Risk:** Diagnostic only — no change yet; reads the live topic description. **Duration:** Diagnostic only; the durable change is the remediation below. **Verification:** the reported `PartitionCount:` matches Step 4's `partitions=`.
-- **remediation** (root): increase the topic partition count and scale consumers to match.
+- **remediation** (root): increase the topic partition count and scale consumers to match. **Precondition:** every consumer of the topic tolerates re-keying, and brokers have disk and file-descriptor headroom.
 
   ```bash
-  # Double the partition count; pick a multiple that distributes hot keys evenly.
+  # IRREVERSIBLE: the partition count cannot be lowered again
   NEW=24
   kafka-topics.sh --bootstrap-server $BS --alter --topic $TOPIC --partitions $NEW
   # Scale consumers to match
   kubectl scale deployment/<app> --replicas=$NEW
   ```
 
-  **Verification:** Step 1's `total_lag` falls within minutes after the scale-up; Step 4's `partitions=` and `members=` both equal `NEW`; `kafka-topics.sh --describe --topic $TOPIC` lists `NEW` partitions with leaders and ISRs healthy. Adding partitions changes `hash(key) % partitions` and breaks key-based ordering — confirm downstream consumers tolerate the re-keying and verify broker disk and file-descriptor headroom. Rollback: partition count cannot be decreased; create a new topic with the old count, mirror data in (e.g. MirrorMaker 2), repoint clients, and decommission the over-partitioned topic.
+  **Verification:** Step 1's `total_lag` falls within minutes after the scale-up; Step 4's `partitions=` and `members=` both equal `NEW`; `kafka-topics.sh --describe --topic $TOPIC` lists `NEW` partitions with leaders and ISRs healthy. **Risk:** adding partitions changes `hash(key) % partitions`, so new records of a key can land on another partition than its old ones and per-key ordering breaks; existing records are not moved. There is no rollback: going back means a new topic with the old count, copying the data and repointing clients.
 
 ### Cause D: Eager rebalance protocol causes stop-the-world pauses
 
@@ -261,9 +260,9 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
 - D: LAG spikes across all partitions on every scale event (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 2] `--state` reports `ASSIGNMENT-STRATEGY: range` (or `roundrobin`, `sticky`) rather than `cooperative-sticky`.
-- root: [Step 6] `partition.assignment.strategy` lacks `CooperativeStickyAssignor`.
-- s1: [Step 2] consumer logs show `Revoking previously assigned partitions` then `(Re-)joining group` on each membership change.
+- root: [Step 2] `--state` shows `range` (or `roundrobin`, `sticky`) in the `ASSIGNMENT-STRATEGY` column rather than `cooperative-sticky`.
+- root: [Step 6] `partition.assignment.strategy` lacks `CooperativeStickyAssignor`, or still lists an eager assignor beside it (the 3.x default).
+- s1: [Step 2] consumer logs show `Revoke previously assigned partitions` then `(Re-)joining group` on each membership change.
 
 **Interventions:**
 - **mitigation** (root): first bounce — ADD `CooperativeStickyAssignor` alongside the existing eager assignor.
@@ -272,21 +271,19 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
   # First bounce: ADD CooperativeStickyAssignor alongside the existing eager one.
   kubectl set env deployment/<app> \
     KAFKA_CONSUMER_PARTITION_ASSIGNMENT_STRATEGY="org.apache.kafka.clients.consumer.CooperativeStickyAssignor,org.apache.kafka.clients.consumer.RangeAssignor"
-  kubectl rollout restart deployment/<app>
   ```
 
-  **Risk:** A single-bounce eager→cooperative swap is broker-rejected and stalls the group in `PreparingRebalance`; follow the two-step procedure exactly. **Duration:** Hold until every replica restarts and the group is `Stable`, then do the second bounce. **Verification:** all replicas restarted and `--state` reports `Stable`.
+  **Risk:** Each bounce restarts every consumer. Going straight from an eager-only to a cooperative-only list leaves old and new members no common protocol, and members are kicked out with a fatal error; keep to the two steps. Clients on the 3.x default (both assignors) need only the second bounce. **Duration:** Hold until every replica restarts and the group is `Stable`, then do the second bounce. **Verification:** all replicas restarted and `--state` reports `Stable`.
 - **remediation** (root): second bounce — REMOVE the eager assignor so all future membership changes use incremental cooperative rebalancing.
 
   ```bash
-  # Second bounce: REMOVE the eager assignor (only after the first bounce is Stable).
+  # Second bounce: only after EVERY replica has both assignors and the group is Stable.
   kubectl set env deployment/<app> \
     KAFKA_CONSUMER_PARTITION_ASSIGNMENT_STRATEGY="org.apache.kafka.clients.consumer.CooperativeStickyAssignor"
-  kubectl rollout restart deployment/<app>
   kafka-consumer-groups.sh --bootstrap-server $BS --describe --group $GROUP --state
   ```
 
-  **Verification:** `--state` reports `ASSIGNMENT-STRATEGY: cooperative-sticky`; subsequent scale events revoke only the partitions being moved, and Step 1's `total_lag` does not spike during scale-up. Rollback: reverse the env var (`kubectl rollout undo deployment/<app>` twice) — same two-bounce in reverse.
+  **Verification:** `--state` shows `cooperative-sticky`; subsequent scale events revoke only the partitions being moved, and Step 1's `total_lag` does not spike during scale-up. Rollback: the same two bounces in reverse: set both assignors, wait for `Stable`, then the eager one alone. Do not run `kubectl rollout undo` twice: the second undo reverts the first.
 
 ### Cause E: Transient consumer restarts trigger rebalances — static membership not configured
 
@@ -299,16 +296,17 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
 - D: LAG and `rebalance-rate-per-hour` spike on a cadence that tracks deployments rather than load (Symptom Recognition).
 
 **Indicators:**
-- root: [Step 6] `group.instance.id` is null (no output) for every consumer.
+- root: [Step 6] the startup log shows `group.instance.id = null` for every consumer.
 - s1: [Step 2] consumer logs show `LeaveGroup` followed by `JoinGroup` correlated with pod restarts, rollouts, or node maintenance.
 - s2: [Step 3] `kafka_consumer_coordinator_metrics_last_rebalance_seconds_ago` is small (recent) with `rebalance-rate-per-hour > 1`, timed to deployment activity rather than load changes.
 
 **Interventions:**
-- **remediation** (root): set a stable `group.instance.id` per replica (KIP-345 static membership) and tune `session.timeout.ms` so transient absences within the window do not rebalance.
+- **remediation** (root): set a stable `group.instance.id` per replica (KIP-345 static membership) and tune `session.timeout.ms` so transient absences within the window do not rebalance. **Precondition:** the consumers run as a StatefulSet.
 
   ```bash
-  # Set a stable instance id from the pod's ordinal index (StatefulSet) or pod name (Deployment)
-  kubectl patch deployment/<app> --type=strategic -p '
+  # StatefulSet only: the pod name (<name>-<ordinal>) survives restarts. Never on a
+  # Deployment: its pods get new names. Restarts every pod in a rolling update.
+  kubectl patch statefulset/<app> --type=strategic -p '
   spec:
     template:
       spec:
@@ -324,7 +322,7 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
   '
   ```
 
-  **Verification:** After a rolling restart of the consumer deployment, Step 3's `rebalance-rate-per-hour` stays at 0 over the rollout window (instead of spiking once per replica), and consumer logs show no `JoinGroup`/`SyncGroup` for transient restarts within `session.timeout.ms`. Static membership defers rebalance for up to `session.timeout.ms` (default 45000 ms; broker max raised to 1800000 ms under KIP-345) — a permanently-gone member leaves its partitions unassigned for that window, so size the timeout to balance restart tolerance against detection latency. Replacing a replica with a new pod name still counts as a new identity and triggers one rebalance. Rollback: remove the `KAFKA_CONSUMER_GROUP_INSTANCE_ID` env var via `kubectl patch` + `kubectl rollout restart` to revert to dynamic membership.
+  **Risk:** a stopped static member sends no `LeaveGroup`: its partitions stay unconsumed until it returns or `session.timeout.ms` expires (default 45000 ms; broker max 1800000 ms), so a longer timeout means slower detection of a dead one. On a Deployment that stall would follow every restart. **Verification:** a later rolling restart no longer raises Step 3's `rebalance-rate-per-hour` once per replica. Rollback: `kubectl set env statefulset/<app> KAFKA_CONSUMER_GROUP_INSTANCE_ID-` returns to dynamic membership.
 
 ### Cause F: Partition assignment is skewed — hot keys concentrate traffic
 
@@ -344,16 +342,12 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
 
   ```bash
   # Quantify the skew before changing the producer
-  TOPIC=my-topic
-  for P in $(seq 0 $(( $(kafka-topics.sh --bootstrap-server $BS --describe --topic $TOPIC \
-      | awk 'NR==1 {for(i=1;i<=NF;i++) if($i=="PartitionCount:") print $(i+1)}') - 1 ))); do
-    OFF=$(kafka-run-class.sh kafka.tools.GetOffsetShell --bootstrap-server $BS \
-      --topic $TOPIC --partition $P --time -1 | awk -F: '{print $3}')
-    echo "partition=$P log_end=$OFF"
-  done | sort -t= -k3 -n
+  # Output is topic:partition:log-end-offset (tools before 3.0: see Step 5)
+  kafka-get-offsets.sh --bootstrap-server $BS --topic $TOPIC --time -1 \
+    | sort -t: -k3 -n
   ```
 
-  **Risk:** Read-only; no production change. **Duration:** Diagnostic only. **Verification:** the `log_end` listing confirms a few partitions carry most offsets.
+  **Risk:** Read-only; no production change. **Duration:** Diagnostic only. **Verification:** run it twice, a minute apart: a few partitions account for most of the growth.
 - **remediation** (root): change producer partitioning so hot keys spread, then drain the hot partitions.
 
   ```bash
@@ -370,10 +364,10 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
 
 ### Cause G: Producer throughput spike — burst exceeds steady-state consumer capacity
 
-**Statement:** Producer message rate has spiked well above the historical baseline, and the consumer group — sized for steady-state — cannot keep up with the burst even though it is healthy.
+**Statement:** Producer message rate has spiked well above the historical baseline, and the consumer group — sized for steady-state — cannot keep up although it is healthy.
 
 **Chain:**
-- root: a traffic burst (marketing event, retry storm from a failing downstream, batch backfill, customer migration) pushes `MessagesInPerSec` above the consumer group's sustained drain rate.
+- root: a traffic burst (retry storm, batch backfill, migration) pushes `MessagesInPerSec` above the consumer group's sustained drain rate.
 - s1: lag accumulates at the difference between produce and drain rate for the duration of the burst, then drains once production returns to baseline.
 - D: LAG grows while rebalance/processing/config signals all look healthy — the problem is upstream (Symptom Recognition).
 
@@ -391,14 +385,15 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
   kubectl scale deployment/<app> --replicas=$PARTITIONS
   ```
 
-  **Risk:** Temporarily over-scaling consumers spends budget on capacity that is unneeded once the burst subsides; pair with a cool-down before scaling back. **Duration:** Until the burst subsides plus a 30-minute cool-down to confirm lag has drained. **Verification:** Step 1's `total_lag` drains toward baseline as replicas come up.
+  **Risk:** Each scale-up or scale-down rebalances the group, and the extra capacity costs money until it is scaled back. **Duration:** Until the burst subsides plus a 30-minute cool-down to confirm lag has drained. **Verification:** Step 1's `total_lag` drains toward baseline as replicas come up.
 - **remediation** (root): rate-limit the producer (or apply a broker quota) and autoscale consumers on lag so future bursts are absorbed automatically.
 
   ```bash
-  # Producer-side rate-limit (controllable bursts):
+  # Producer-side batching (fewer, larger requests; does not cap the rate):
   #   producer.properties: linger.ms=20  batch.size=131072  compression.type=lz4
   #
-  # Or use a Kafka quota on the producer client.id:
+  # Cap the rate with a quota on the producer client.id (bytes/s PER BROKER).
+  # Needs kafka-configs.sh 2.6 or later: 2.4 and 2.5 tools refuse --entity-type clients with --bootstrap-server.
   kafka-configs.sh --bootstrap-server $BS --alter \
     --add-config 'producer_byte_rate=10485760' \
     --entity-type clients --entity-name <producer-client-id>
@@ -407,7 +402,7 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
   #   trigger: type=kafka  lagThreshold=10000  consumerGroup=<group>  topic=<topic>
   ```
 
-  **Verification:** Step 1's `total_lag` falls to baseline within the expected drain time (`total_lag / (consume_rate - new_steady_rate)`); subsequent bursts of similar size do not produce lag because autoscaling provisioned capacity in advance. Producer quotas throttle producers cluster-wide for the matched `client-id` (they will see `ProduceResponse` throttle-time and may back-pressure). Rollback: remove the quota (`kafka-configs.sh ... --delete-config 'producer_byte_rate'`) or scale consumers back to baseline.
+  **Verification:** Step 1's `total_lag` falls to baseline within the expected drain time (`total_lag / (consume_rate - new_steady_rate)`). **Risk:** the quota is enforced per broker, not in total (`10485760` allows 10 MiB/s to each broker), and delays every producer that uses this `client-id`; check that they tolerate back-pressure. Rollback: remove the quota (`kafka-configs.sh ... --delete-config 'producer_byte_rate'`) or scale consumers back.
 
 ### Cause H: Fetch sizing starves the consumer of records per round-trip
 
@@ -431,49 +426,48 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
     KAFKA_CONSUMER_FETCH_MIN_BYTES=1 \
     KAFKA_CONSUMER_FETCH_MAX_WAIT_MS=500 \
     KAFKA_CONSUMER_MAX_PARTITION_FETCH_BYTES=1048576
-  kubectl rollout restart deployment/<app>
   ```
 
-  **Verification:** Step 3 shows `records_consumed_rate` rising materially per consumer at the same `fetch_rate`; Step 1's `total_lag` decreases at the new throughput. Raising `max.partition.fetch.bytes` increases consumer-side memory per partition per fetch (multiply by partition count to size heap headroom); lowering `fetch.min.bytes` slightly increases broker CPU per fetch. Default fetch sizing is the documented baseline — deviations should be backed by a measured workload reason. Rollback: revert the env vars to the previous values and `kubectl rollout restart deployment/<app>`.
+  **Verification:** Step 3 shows `records_consumed_rate` rising materially per consumer at the same `fetch_rate`; Step 1's `total_lag` decreases at the new throughput. Raising `max.partition.fetch.bytes` increases consumer-side memory per partition per fetch (multiply by partition count to size heap headroom); lowering `fetch.min.bytes` slightly increases broker CPU per fetch. Default fetch sizing is the documented baseline — deviations should be backed by a measured workload reason. The change restarts every consumer, with rebalances. Rollback: set the variables back to the previous values.
 
 ### Cause I: GC pauses on the consumer JVM exceed `max.poll.interval.ms`
 
-**Statement:** Long stop-the-world GC pauses on the consumer JVM block the poll thread past `max.poll.interval.ms`, so the coordinator evicts the member and triggers rebalances.
+**Statement:** Long stop-the-world GC pauses on the consumer JVM block the poll thread past `max.poll.interval.ms`, so the member drops out of the group and triggers rebalances.
 
 **Chain:**
 - root: heap pressure (large batches, `max.poll.records` * record size, or unbounded caches) drives a full GC (`FGC`) that freezes all Java threads, including the poll thread.
-- s1: the frozen poll thread misses `poll()` and heartbeats before `max.poll.interval.ms` / `session.timeout.ms` expire, so the coordinator evicts the member; the next poll sees `CommitFailedException`.
+- s1: `max.poll.interval.ms` passes without a `poll()` and the client leaves the group, or heartbeats stop for `session.timeout.ms` and the coordinator removes it; the next commit fails with `CommitFailedException`.
 - s2: the rebalance halts consumption while partitions move, so lag grows until the member rejoins.
 - D: LAG rises with poll-timeout / commit-failure log lines preceded by long GC pauses (Symptom Recognition).
 
 **Indicators:**
 - root: [Step 7] `jstat -gcutil` shows `O > 90` (old gen >90%) and `FGC` increments.
-- s1: [Step 2] `consumer poll timeout has expired` entries follow GC log `Pause Full` lines lasting hundreds of ms to seconds; [Step 7] `jstack` shows the poll thread inside `Consumer.poll()`/`Fetcher.fetchedRecords()` while app threads wait for memory.
+- s1: [Step 2] `consumer poll timeout has expired` entries follow GC log `Pause Full` lines lasting hundreds of ms to seconds.
 
 **Interventions:**
-- **mitigation** (root): take a heap snapshot and halve the batch size to cap heap growth per `poll()`.
+- **mitigation** (root): take a heap snapshot of one replica and shrink the batch to cap heap growth per `poll()`.
 
   ```bash
-  # Snapshot the heap; halve the batch size
+  # Dump ONE replica only (pauses it; see Risk); then shrink the batch
   jmap -dump:live,format=b,file=/tmp/consumer.hprof $(pgrep -of <app>)
   kubectl set env deployment/<app> KAFKA_CONSUMER_MAX_POLL_RECORDS=100
-  kubectl rollout restart deployment/<app>
   ```
 
-  **Risk:** Reducing `max.poll.records` lowers per-batch heap footprint but raises the fetch round-trip rate. **Duration:** Until the durable GC fix lands; caps heap growth, not the root fix. **Verification:** Step 7's `FGC` rate drops and poll-timeout log lines stop after restart.
+  **Risk:** The heap dump is high-impact: it requests a full GC and its cost grows with heap size, so it can push the member out of the group. The file holds message data; treat it as sensitive. The batch change restarts every consumer and raises the fetch round-trip rate. **Duration:** Until the durable GC fix lands; caps heap growth, not the root fix. **Verification:** Step 7's `FGC` rate drops and poll-timeout log lines stop after restart.
 - **remediation** (root): switch to a low-pause collector and right-size the heap.
 
   ```bash
-  # JVM-side: low-pause collector + right-sized heap (JDK 17+ ZGC example):
-  JAVA_TOOL_OPTIONS="-Xms4g -Xmx4g -XX:+UseZGC -XX:+ZGenerational \
+  # ZGC, JDK 17+. First check in the image: java -XX:+UseZGC -version
+  # Do not add -XX:+ZGenerational: JDK 17 has no such option and will not start.
+  JAVA_TOOL_OPTIONS="-Xms4g -Xmx4g -XX:+UseZGC \
     -Xlog:gc*,gc+age=trace,safepoint:file=/var/log/<app>/gc.log:time,uptime,level,tags"
   kubectl set env deployment/<app> JAVA_TOOL_OPTIONS="$JAVA_TOOL_OPTIONS"
-  kubectl rollout restart deployment/<app>
+  kubectl rollout status deployment/<app>
   kubectl exec -it deployment/<app> -- jcmd 1 GC.heap_info  # confirm collector + heap
   kubectl exec -it deployment/<app> -- grep -E "Pause" /var/log/<app>/gc.log | tail -20
   ```
 
-  **Verification:** Step 7's `jstat -gcutil` shows `FGC` count stable over 30 minutes; no poll-timeout log lines in the same window; Step 1 shows lag draining. ZGC costs more CPU/memory than G1 but keeps pauses sub-millisecond at any heap size — confirm the JDK supports it (17+) first. Rollback: restore the previous `JAVA_TOOL_OPTIONS` (or remove it for the JDK default) and restart the rollout.
+  **Verification:** Step 7's `jstat -gcutil` shows `FGC` count stable over 30 minutes; no poll-timeout log lines in the same window; Step 1 shows lag draining. **Risk:** restarts every consumer; a heap above the pod memory limit gets it killed. ZGC trades some throughput for max pauses of a few milliseconds, independent of heap size. Rollback: set the previous `JAVA_TOOL_OPTIONS` (or remove it).
 
 ### Cause Z: Unidentified
 
@@ -496,15 +490,15 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
   tar czf /tmp/kafka-lag-bundle-$(date +%s).tgz /tmp/lag-*.{describe,state,members,topic,consumer-metrics,broker-metrics}
   ```
 
-  **Risk:** Resetting consumer offsets to skip the backlog (`--reset-offsets --to-latest`) is destructive — affected messages are not consumed and any business logic depending on them is silently bypassed; only acceptable when the data is reproducible upstream or explicitly disposable. **Duration:** Minutes — collect, hand off, then escalate. **Verification:** an incident ticket is opened with the `kafka-lag-bundle-*.tgz`, consumer log, GC log, and broker controller log attached, and a follow-up owner is assigned by the Kafka platform on-call (given the affected `group.id`, `topic`, lag trajectory, and regression window).
+  **Risk:** The capture is read-only. Do not reset offsets to clear the backlog: `--reset-offsets --to-latest` makes the group skip every unread message, and whatever depends on them is silently bypassed. That is a decision for the data owner, only when the data is disposable or can be replayed. **Duration:** Minutes — collect, hand off, then escalate. **Verification:** an incident ticket is opened with the `kafka-lag-bundle-*.tgz`, consumer log, GC log, and broker controller log attached, and a follow-up owner is assigned by the Kafka platform on-call (given the affected `group.id`, `topic`, lag trajectory, and regression window).
 
 ## Prevention
 
 - Alert on `kafka_consumer_fetch_manager_metrics_records_lag_max` exceeding a per-topic budget (records, or wall-clock if produce rate is known) sustained for 5 minutes; page on growth, warn on absolute value.
 - Track and alert on `kafka_consumer_coordinator_metrics_rebalance_rate_per_hour > 1` — a stable consumer group should not rebalance once per hour under normal operation.
 - Set `partition.assignment.strategy=org.apache.kafka.clients.consumer.CooperativeStickyAssignor` on every new consumer at first deployment to avoid the two-bounce migration later.
-- Set `group.instance.id` to a stable per-replica string (StatefulSet ordinal, Deployment pod name with `fieldRef`) and tune `session.timeout.ms` to tolerate the longest expected restart window without overshooting failure-detection latency (defaults: `session.timeout.ms=45000`, broker max `1800000`).
-- Decouple `poll()` from message processing using a bounded worker pool; the poll thread should only enqueue and commit, never block on application I/O.
+- Set `group.instance.id` to a stable per-replica string (the StatefulSet pod name via `fieldRef`; a Deployment pod name is not stable) and tune `session.timeout.ms` to tolerate the longest expected restart window without overshooting failure-detection latency (defaults: `session.timeout.ms=45000`, broker max `1800000`).
+- Decouple `poll()` from message processing using a bounded worker pool; the poll thread should only enqueue and commit finished work, never block on application I/O.
 - Capacity-plan partition count and consumer replicas together. Always provision partitions ≥ peak parallelism target; remember that partition count cannot be decreased once raised.
 - Page on `kafka.server:type=BrokerTopicMetrics,name=MessagesInPerSec,topic=*` exceeding 2x baseline for 5 minutes — burst detection lets autoscalers respond before lag accumulates.
 - Configure KEDA (or equivalent) consumer autoscaling on consumer-group lag for production deployments; pin minimum replicas at baseline + 20% headroom, maximum at partition count.
@@ -519,3 +513,8 @@ Expected output: from `jstat`, ten lines of `S0 S1 E O M CCS YGC YGCT FGC FGCT G
 - [Confluent Platform — Scaling Kafka Consumer Groups](https://docs.confluent.io/platform/current/clients/consumer.html#scaling-consumer-groups) — Priority 1. Partition-to-consumer one-to-one rule within a group, idle-member behaviour when consumers exceed partitions, `CooperativeStickyAssignor` recommendation for minimising disruption, partition-ordering implications when altering partition count.
 - [Apache Kafka — KIP-429: Consumer Incremental Rebalance Protocol](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/103090108/KIP-429+Kafka+Consumer+Incremental+Rebalance+Protocol) — Priority 1. The eager-protocol "stop-the-world" problem, `CooperativeStickyAssignor` design (`ownedPartitions()` augmentation), two-bounce rolling-upgrade migration path from eager to cooperative assignors.
 - [Apache Kafka — KIP-345: Static Membership Protocol](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/87300241/KIP-345+Introduce+static+membership+protocol+to+reduce+consumer+rebalances) — Priority 1. `group.instance.id` semantics for static membership, interaction with `session.timeout.ms` as the sole liveness signal under static membership, broker-side `session.timeout.ms` cap raised to 1800000 (30 minutes), rationale for using static membership with stateful applications and MirrorMaker.
+- [Apache Kafka 3.7 — KafkaConsumer javadoc](https://kafka.apache.org/37/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html) — Priority 1. Processing in another thread: disable auto-commit, commit only handled records, pause the partitions; the client leaves the group when `max.poll.interval.ms` passes.
+- [Apache Kafka 3.7 source — ConsumerGroupCommand](https://github.com/apache/kafka/blob/3.7/core/src/main/scala/kafka/admin/ConsumerGroupCommand.scala) — Priority 1. Output columns of `kafka-consumer-groups.sh` and the meaning of `-`.
+- [Apache Kafka 3.9 — Design: Quotas](https://kafka.apache.org/39/design/design/) — Priority 1. Client quotas are enforced per broker.
+- [Kubernetes — StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) — Priority 1. Sticky pod identity, unlike a Deployment.
+- [Java 17 — java command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html) — Priority 1. `-XX:+UseZGC`; no `ZGenerational` option.

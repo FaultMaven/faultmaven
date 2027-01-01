@@ -7,10 +7,12 @@ symptom_class:
   - image_pull_failure
 severity: high
 scope: global
-version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: kb-researcher
-status: draft
+version: "2.1.0"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags:
   - kubernetes
   - image-pull
@@ -27,17 +29,17 @@ difficulty: intermediate
 
 - `kubectl get pods` shows `STATUS: ImagePullBackOff` or `STATUS: ErrImagePull` with `READY 0/1` and `RESTARTS 0`. The status alternates between `ErrImagePull` (pull just failed) and `ImagePullBackOff` (waiting for retry timer).
 - `kubectl describe pod` Events section contains lines such as `Failed to pull image "<ref>": rpc error: ...`, `Error: ErrImagePull`, `Back-off pulling image "<ref>"`, and `Error: ImagePullBackOff`.
-- Specific runtime error strings observed in events or container-runtime logs identify the failure family: `manifest unknown`, `unauthorized: authentication required`, `denied: requested access to the resource is denied`, `no basic auth credentials`, `dial tcp: lookup <host>: no such host`, `connection refused`, `i/o timeout`, `toomanyrequests` (HTTP 429), `x509: certificate signed by unknown authority`, `no match for platform in manifest`, `ErrImageNeverPull`.
+- Specific runtime error strings observed in events or container-runtime logs identify the failure family: `<ref>: not found` or `manifest unknown`, `unauthorized: authentication required`, `pull access denied, repository does not exist or may require authorization`, `no basic auth credentials`, `dial tcp: lookup <host>: no such host`, `connection refused`, `i/o timeout`, `toomanyrequests` (HTTP 429), `x509: certificate signed by unknown authority`, `no match for platform in manifest`, `ErrImageNeverPull`.
 - Container state in `kubectl get pod <name> -o jsonpath` shows `waiting.reason=ImagePullBackOff` or `waiting.reason=ErrImagePull` with `waiting.message` carrying the underlying error.
-- Prometheus `kube_pod_container_status_waiting_reason{reason="ImagePullBackOff"} > 0` fires for the affected pod.
+- A Prometheus alert on `kube_pod_container_status_waiting_reason{reason="ImagePullBackOff"} > 0` fires for the affected pod.
 
 ## Applicability
 
-- Kubernetes 1.24 or newer on any distribution (vanilla, EKS, GKE, AKS, OpenShift, Rancher) using containerd or CRI-O as the container runtime.
-- Requires `kubectl` access with `get`, `list`, `describe` verbs on `pods` and `serviceaccounts`, and `get` on `secrets` in the target namespace.
-- For network/registry probing from inside the cluster: ability to create short-lived debug pods on the same node (`kubectl run --rm` or `kubectl debug node/`).
+- Kubernetes 1.24 or newer on any distribution (vanilla, EKS, GKE, AKS, OpenShift, Rancher) using containerd or CRI-O as the container runtime. The node-level steps and fixes are written for containerd; `hosts.toml` and the containerd journal do not exist under CRI-O.
+- Requires `kubectl` access with `get` and `list` on `pods`, `events`, `nodes` and `serviceaccounts`, and `get` on `secrets` in the target namespace. The Interventions need `patch` on deployments, and some also `create` and `patch` on secrets, `patch` on serviceaccounts or on nodes, or `delete` on pods.
+- Node-level steps use `kubectl debug node/<node>` with `--profile=sysadmin` (`kubectl` 1.30 or later), which creates a privileged pod; with an older client run the same commands over SSH. Step 7 creates a pod on the host network, and node debugging a privileged pod in the host's namespaces; a namespace that enforces the `baseline` or `restricted` Pod Security Standard refuses both (run them from a namespace that allows `privileged`).
 - Image inspection from a workstation requires one of: `crane` (go-containerregistry), `skopeo`, or `docker` CLI configured for the target registry.
-- ECR-specific diagnostics require AWS CLI v2 and IAM permissions for `ecr:GetAuthorizationToken` and `ecr:BatchGetImage` against the target registry.
+- ECR-specific diagnostics require AWS CLI v2 and an identity with ECR pull permissions, plus read access to IAM and EC2 for Causes D and F.
 
 ## Diagnostic Steps
 
@@ -45,15 +47,17 @@ difficulty: intermediate
 
 ```bash
 kubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .status.containerStatuses[*]}{.name}{"  reason="}{.state.waiting.reason}{"  msg="}{.state.waiting.message}{"\n"}{end}'
+kubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .status.initContainerStatuses[*]}{.name}{"  reason="}{.state.waiting.reason}{"  msg="}{.state.waiting.message}{"\n"}{end}'
 kubectl describe pod <pod-name> -n <namespace> | sed -n '/Events:/,$p'
 ```
 
-Expected output: a line per container with `reason=ImagePullBackOff` or `reason=ErrImagePull` and a `msg=` field carrying the runtime error verbatim, plus the `Events` block listing `Failed to pull image "<ref>": <error>` warnings from `kubelet`.
+Expected output: a line per container (init containers come second) with `reason=ImagePullBackOff` or `reason=ErrImagePull` and a `msg=` field carrying the error, plus the `Events` block listing `Failed to pull image "<ref>": <error>` warnings from `kubelet`.
 
 ### Step 2: Read the image reference and pull policy from the pod spec
 
 ```bash
 kubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .spec.containers[*]}{.name}{"  image="}{.image}{"  imagePullPolicy="}{.imagePullPolicy}{"\n"}{end}'
+kubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .spec.initContainers[*]}{.name}{"  image="}{.image}{"  imagePullPolicy="}{.imagePullPolicy}{"\n"}{end}'
 ```
 
 Expected output: one line per container with the full image reference (`<registry>/<repo>:<tag>` or `<registry>/<repo>@sha256:<digest>`) and the resolved pull policy (`Always`, `IfNotPresent`, or `Never`).
@@ -68,7 +72,7 @@ skopeo inspect --raw docker://<registry>/<repo>:<tag>
 docker manifest inspect <registry>/<repo>:<tag>
 ```
 
-Expected output: a JSON manifest or manifest-list body. Non-zero exit with `MANIFEST_UNKNOWN`, `manifest unknown`, or `not found` means the tag does not exist in the repository. Authentication errors here mirror what the kubelet sees.
+Expected output: a JSON manifest or manifest-list body. Non-zero exit with `MANIFEST_UNKNOWN`, `manifest unknown`, or `not found` means the tag does not exist in the repository. An authentication error here concerns the workstation's own credentials, not the cluster's.
 
 ### Step 4: List per-architecture manifests for the image
 
@@ -76,7 +80,7 @@ Expected output: a JSON manifest or manifest-list body. Non-zero exit with `MANI
 crane manifest <registry>/<repo>:<tag> | jq -r '.manifests[]? | "\(.platform.os)/\(.platform.architecture)  \(.digest)"'
 ```
 
-Expected output: one row per supported platform (e.g., `linux/amd64`, `linux/arm64`). Empty output means the image is a single-platform manifest and only matches one node architecture.
+Expected output: one row per supported platform (e.g., `linux/amd64`, `linux/arm64`). Empty output means the image is a single-platform manifest; read its platform with `crane config <registry>/<repo>:<tag> | jq '{os, architecture}'`.
 
 ### Step 5: Identify which imagePullSecrets the pod actually resolves
 
@@ -86,7 +90,7 @@ SA=$(kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.spec.serviceAccoun
 kubectl get serviceaccount "$SA" -n <namespace> -o jsonpath='{.imagePullSecrets[*].name}{"\n"}'
 ```
 
-Expected output: two whitespace-separated lists — pull secrets declared on the pod itself, then those inherited from its ServiceAccount. Both empty means the kubelet pulls anonymously from the registry.
+Expected output: two whitespace-separated lists — pull secrets declared on the pod itself, then those inherited from its ServiceAccount. Both empty means no pull secret is in play; the kubelet may still get credentials from a kubelet credential provider or from node-level registry configuration, so this alone does not prove an anonymous pull.
 
 ### Step 6: Decode the referenced docker-registry secret
 
@@ -94,14 +98,14 @@ Expected output: two whitespace-separated lists — pull secrets declared on the
 kubectl get secret <secret-name> -n <namespace> -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d | jq '.auths | keys, (to_entries[] | {host: .key, user: (.value.username // (.value.auth | @base64d | split(":")[0]))})'
 ```
 
-Expected output: the list of registry hostnames the secret holds credentials for, plus the username for each. A `jq: error` from this command means the secret is malformed; an empty hostname list means the secret is `type: Opaque` rather than `type: kubernetes.io/dockerconfigjson`.
+Expected output: the list of registry hostnames the secret holds credentials for, plus the username for each. A `jq: error` from this command means the secret is malformed; no output at all usually means the secret has no `.dockerconfigjson` key, that is, another type than `kubernetes.io/dockerconfigjson`. The command prints no password.
 
-### Step 7: Test registry DNS and HTTPS reachability from a pod on the same node
+### Step 7: Test registry DNS and HTTPS reachability from the node's network
 
 ```bash
 NODE=$(kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.spec.nodeName}')
 kubectl run net-probe-$$ -n <namespace> --rm -i --tty --restart=Never \
-  --overrides="{\"spec\":{\"nodeName\":\"$NODE\"}}" \
+  --overrides="{\"apiVersion\":\"v1\",\"spec\":{\"nodeName\":\"$NODE\",\"hostNetwork\":true,\"dnsPolicy\":\"Default\"}}" \
   --image=alpine:3.20 -- sh -c '
     apk add --no-cache curl bind-tools >/dev/null
     nslookup <registry-host>
@@ -109,60 +113,55 @@ kubectl run net-probe-$$ -n <namespace> --rm -i --tty --restart=Never \
   '
 ```
 
-Expected output: a resolved A/AAAA record for the registry host, followed by an HTTP status code. `200` indicates an open public registry; `401` confirms TCP+TLS reachability for a private registry (the kubelet's credentials handle the auth). `000`, `i/o timeout`, or `Could not resolve host` localize the failure to DNS or network egress on that specific node.
+Expected output: a resolved A/AAAA record for the registry host, followed by an HTTP status code. `200` indicates an open public registry; `401` confirms TCP+TLS reachability for a private registry (the kubelet's credentials handle the auth). `000`, `i/o timeout`, or `Could not resolve host` localize the failure to DNS or network egress on that specific node. `hostNetwork` and `dnsPolicy: Default` give the probe the node's network and resolver, which image pulls use. `unable to get local issuer certificate` shows only that the registry's CA is not a public one: the probe has its own CA bundle. The probe image is itself pulled on that node from Docker Hub, and `apk add` needs the internet: where the node cannot reach them (Causes E, F, G) the probe stays in `ErrImagePull`; use an image with `curl` and `nslookup` from a registry the node can reach.
 
 ### Step 8: Pull the image directly with the container runtime on the node
 
 ```bash
-kubectl debug node/<node-name> -it --image=busybox -- chroot /host sh -c "crictl pull <registry>/<repo>:<tag>"
+kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- chroot /host sh -c "crictl pull <registry>/<repo>:<tag>"
+# This leaves a pod node-debugger-<node-name>-<suffix> in the current namespace; delete that pod, and only that one, when finished:
+kubectl delete pod <node-debugger-pod-name>
 ```
 
-Expected output: `Image is up to date for ...` on success. A failure here reproduces the kubelet's error without Kubernetes credential plumbing, isolating the cause to the registry/network rather than to secret resolution. ECR returns `no basic auth credentials` when the runtime has no ECR helper configured.
+Expected output: `Image is up to date for ...` on success. `crictl pull` sends no credentials unless `--creds <user>:<password>` is given: it uses neither the pod's imagePullSecrets nor the kubelet credential provider, so against a private registry (ECR included) it fails with an authentication error even when the cluster's credentials are correct. Use it to test DNS, network, TLS and platform errors, and to test one credential: put `-u <user>` after `pull` and crictl 1.26 or later asks for the password; `--creds <user>:<password>` works on older ones, but the password is then visible in the node's process list and stays in your shell history. An authentication failure with no credential given proves nothing. The debug pod's image (`busybox`, no tag, so pull policy `Always`) is pulled on the same node; where that pull fails, pass `--image=` an image the node can get, or use SSH.
 
 ### Step 9: Read the container runtime's own pull logs on the node
 
 ```bash
-kubectl debug node/<node-name> -it --image=busybox -- chroot /host sh -c "journalctl -u containerd -n 200 --no-pager | grep -iE 'pull|auth|x509|denied|429|manifest' | tail -40"
+kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- chroot /host sh -c "journalctl -u containerd -n 200 --no-pager | grep -iE 'pull|auth|x509|denied|429|manifest' | tail -40"
+# This leaves a pod node-debugger-<node-name>-<suffix> in the current namespace; delete that pod, and only that one, when finished:
+kubectl delete pod <node-debugger-pod-name>
 ```
 
-Expected output: containerd or CRI-O log lines with the full pull URL, the HTTP status from the registry, and any TLS or auth error. These are richer than the truncated messages surfaced via kubelet events and frequently disambiguate `denied` (RBAC on registry) from `unauthorized` (no/bad credentials).
+Expected output: containerd's log lines for the pull, with the registry host and any HTTP status, TLS or authorization error. `failed to fetch anonymous token` means containerd had no credential to send; `failed to fetch oauth token` means it had one and the token service refused it.
 
 ### Step 10: Check Docker Hub rate-limit headroom (only when the registry is Docker Hub)
 
 ```bash
 TOKEN=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:ratelimitpreview/test:pull" | jq -r .token)
-curl -sI -H "Authorization: Bearer $TOKEN" "https://registry-1.docker.io/v2/ratelimitpreview/test/manifests/latest" | grep -iE 'ratelimit-(limit|remaining)'
+curl -sI -H "Authorization: Bearer $TOKEN" "https://registry-1.docker.io/v2/ratelimitpreview/test/manifests/latest" | grep -iE 'ratelimit'
 ```
 
-Expected output: two header lines — `ratelimit-limit: <N>;w=21600` (limit per 6-hour window) and `ratelimit-remaining: <N>;w=21600`. `ratelimit-remaining: 0` means subsequent anonymous pulls return HTTP 429 with body `toomanyrequests`. Anonymous limit is 100 per 6 hours per IPv4/IPv6 /64; authenticated personal accounts get 200.
+Expected output: three header lines — `ratelimit-limit: <N>;w=21600` (limit per 6-hour window), `ratelimit-remaining: <N>;w=21600` and `docker-ratelimit-source: <ip>`. `ratelimit-remaining: 0` means subsequent anonymous pulls return HTTP 429 with body `toomanyrequests`. Anonymous limit is 100 per 6 hours per IPv4 address or IPv6 /64 subnet; authenticated Personal accounts get 200 per account. The anonymous count belongs to the source IP of the request: run the two commands from a host that leaves through the same public IP as the node, or they report another host's quota.
 
 ## Causes
 
 ### Cause A: Image tag or repository does not exist in the registry
 
-**Statement:** The image reference in the pod spec points to a tag or repository the registry cannot resolve, so the manifest request returns `manifest unknown` and the kubelet enters ImagePullBackOff.
+**Statement:** The image reference in the pod spec names a tag, digest or repository the registry does not have, so the manifest request fails as not found and the kubelet enters ImagePullBackOff.
 
 **Chain:**
-- root: the pod spec references a registry host, repository path, or tag that does not exist (typo, or a tag deleted/garbage-collected upstream).
-- s1: the runtime issues `GET /v2/<repo>/manifests/<tag>`; the registry returns HTTP 404 with body `{"errors":[{"code":"MANIFEST_UNKNOWN"}]}`.
-- s2: the runtime propagates `manifest unknown` to the kubelet, which emits a `Failed to pull image` warning and increments the backoff; retries take the same path because the cause is structural.
-- D: the pod remains in ImagePullBackOff indefinitely (see Symptom Recognition).
+- root: the pod spec references a tag or digest that does not exist in the repository, or a wrong repository path (typo, or a tag deleted upstream).
+- s1: the runtime requests the manifest; the registry answers HTTP 404, `MANIFEST_UNKNOWN` or `NAME_UNKNOWN`. Some registries answer a missing repository with an authorization error.
+- s2: the runtime reports the failure to the kubelet, which records `Failed to pull image` and backs off; every retry asks for the same reference.
+- D: the pod remains in ImagePullBackOff (see Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 1] pull error message contains `manifest unknown` or `MANIFEST_UNKNOWN`.
-- root: [Step 3] `crane manifest`/`skopeo inspect` from a workstation also fails not-found against the same reference.
-- root: [Symptom] the reference uses a humanly-mutable tag like `v1.2.4` or `latest` rather than an immutable digest.
+- s2: [Step 1] pull error ends in `<ref>: not found` (containerd), or contains `manifest unknown` or `name unknown`. If it mentions a platform, see Cause I.
+- root: [Step 3] `crane manifest`/`skopeo inspect` with valid credentials also fails with not found for the same reference.
 
 **Interventions:**
-- **mitigation** (root): roll the deployment back to a previously-validated tag.
-
-  ```bash
-  kubectl set image deployment/<deployment-name> -n <namespace> \
-    <container-name>=<registry>/<repo>:<known-good-tag>
-  ```
-
-  **Risk:** Pointing to a different tag changes what runs in production; pick a previously-validated tag, never substitute `latest`. **Duration:** Until the correct tag is published; safe to leave permanently if the rolled-back tag is the desired version. **Verification:** `kubectl get pod -n <namespace> -l app=<label>` shows pods `Running 1/1`.
-- **remediation** (root): verify the intended tag exists, then update the manifest source-of-truth and roll out.
+- **remediation** (root): confirm that the intended tag exists, correct the manifest in its source of truth, and roll out.
 
   ```bash
   crane manifest <registry>/<repo>:<correct-tag>
@@ -171,418 +170,443 @@ Expected output: two header lines — `ratelimit-limit: <N>;w=21600` (limit per 
   kubectl rollout status deployment/<deployment-name> -n <namespace>
   ```
 
-  **Verification:** Re-run Step 1; `kubectl describe pod` Events end with `Normal Pulled  Successfully pulled image "<correct-ref>"` with no further `Failed to pull image` warnings for 5 minutes.
+  **Risk:** Replaces every pod of the Deployment with the new image. Undo with `kubectl rollout undo deployment/<deployment-name> -n <namespace>`. A change made only in the cluster is overwritten by the next deploy from source. **Verification:** Step 1 on a new pod shows `Successfully pulled image` and the pod is `Running`.
+- **mitigation** (root): go back to a tag that ran before.
+
+  ```bash
+  kubectl rollout history deployment/<deployment-name> -n <namespace>
+  kubectl set image deployment/<deployment-name> -n <namespace> \
+    <container-name>=<registry>/<repo>:<known-good-tag>
+  ```
+
+  **Risk:** Changes the version that runs; an older version may not fit data or configuration already migrated. Never substitute `latest`. Undo with `kubectl rollout undo`. **Duration:** Until the correct tag is published. **Verification:** `kubectl get pods -n <namespace> -l app=<label>` shows the pods `Running` and ready.
 
 ### Cause B: Missing or unattached imagePullSecret for a private registry
 
-**Statement:** The pod and its ServiceAccount declare no imagePullSecret, so the kubelet pulls anonymously and the private registry rejects the manifest request with `unauthorized: authentication required`.
+**Statement:** No credential for the registry host reaches the runtime, so the kubelet pulls anonymously and the private registry rejects the request. (For Amazon ECR see Cause D.)
 
 **Chain:**
-- root: no pull credential covers the target registry host — `pod.spec.imagePullSecrets`, the ServiceAccount's `imagePullSecrets`, kubelet credential providers, and node-local `~/.docker/config.json` are all empty for that host.
-- s1: the runtime sends the manifest request with no `Authorization` header.
-- s2: the registry replies HTTP 401 with `WWW-Authenticate: Bearer realm=...` and body `errors: [{code: UNAUTHORIZED, message: "authentication required"}]`.
-- s3: the runtime surfaces `unauthorized: authentication required` to the kubelet, which records the event and enters backoff.
+- root: no pull credential covers the registry host: none in the pod's or its ServiceAccount's `imagePullSecrets`, and none from a kubelet credential provider or the node's registry configuration.
+- s1: the runtime sends the request without credentials.
+- s2: the registry answers HTTP 401.
+- s3: the runtime reports an authorization error and the kubelet enters backoff.
 - D: the pod stays in ImagePullBackOff (see Symptom Recognition).
 
 **Indicators:**
-- s3: [Step 1] pull error contains `unauthorized: authentication required` or `unauthorized` with no other qualifier.
-- root: [Step 5] both the pod's `spec.imagePullSecrets` and its ServiceAccount's `imagePullSecrets` are empty.
-- s2: [Step 7] HTTP probe to `/v2/` returns `401`, proving network reach and an auth-gated registry.
+- s3: [Step 1] pull error contains `pull access denied, repository does not exist or may require authorization`, `unauthorized`, `failed to fetch anonymous token`, or `no basic auth credentials` from a host that is not ECR.
+- root: [Step 5] both `imagePullSecrets` lists are empty, or [Step 6] no listed secret has an entry for the image's registry host.
 
 **Interventions:**
-- **mitigation** (root): create a docker-registry secret and patch it onto the deployment template.
+- **remediation** (root): create a pull secret with a read-only token and attach it to the ServiceAccount the pod uses, so that its new pods get it.
 
   ```bash
-  kubectl create secret docker-registry regcred \
-    --docker-server=<registry-host> \
-    --docker-username=<user> \
-    --docker-password=<token> \
-    -n <namespace>
-  kubectl patch deployment <deployment-name> -n <namespace> \
-    -p '{"spec":{"template":{"spec":{"imagePullSecrets":[{"name":"regcred"}]}}}}'
-  ```
-
-  **Risk:** A wrong `--docker-server` silently fails to match the image's host and the kubelet falls back to anonymous; use the exact hostname from the image reference (e.g., `ghcr.io`, `123456789012.dkr.ecr.us-east-1.amazonaws.com`, `https://index.docker.io/v1/` for Docker Hub). **Duration:** Permanent once the secret is owned by the namespace and the template references it. **Verification:** Re-run Step 1; the pod reaches `Running 1/1`.
-- **remediation** (root): attach the pull secret to the namespace's `default` ServiceAccount so every pod inherits it.
-
-  ```bash
-  kubectl create secret docker-registry regcred \
-    --docker-server=<registry-host> \
-    --docker-username=<user> --docker-password=<token> \
-    -n <namespace>
-  kubectl patch serviceaccount default -n <namespace> \
+  # --docker-server is the host in the image reference; for Docker Hub https://index.docker.io/v1/
+  read -rs TOKEN   # bash: paste the read-only token; not echoed, not in the shell history
+  kubectl create secret docker-registry regcred -n <namespace> \
+    --docker-server=<registry-host> --docker-username=<user> --docker-password "$TOKEN"
+  # REPLACES the ServiceAccount's whole list: read it first (Step 5) and add every existing name below
+  kubectl patch serviceaccount <service-account> -n <namespace> \
     -p '{"imagePullSecrets":[{"name":"regcred"}]}'
   kubectl rollout restart deployment/<deployment-name> -n <namespace>
   ```
 
-  **Verification:** `kubectl get pod -n <namespace> -l app=<label>` reaches `Running 1/1` within one rollout window; `kubectl describe pod` shows `Normal Pulled Successfully pulled image`; `kubectl get sa default -n <namespace> -o jsonpath='{.imagePullSecrets[*].name}'` returns `regcred`.
+  **Risk:** A name left out of the list breaks other workloads' pulls. New pods of that ServiceAccount pull with this token, and whoever can read Secrets in the namespace can read it. The token shows in your machine's process list while `kubectl` runs. The restart replaces every pod. Undo: patch the old list back. **Verification:** Step 1 on a new pod shows `Successfully pulled image`.
+- **mitigation** (root): create the secret as above and attach it to this one Deployment.
+
+  ```bash
+  # Merged by name into the template's list. A pod with its own list does NOT get its
+  # ServiceAccount's secrets. Name those here too if the pod needs them (Step 5)
+  kubectl patch deployment <deployment-name> -n <namespace> \
+    -p '{"spec":{"template":{"spec":{"imagePullSecrets":[{"name":"regcred"}]}}}}'
+  ```
+
+  **Risk:** Starts a rolling update of the Deployment. Undo with `kubectl rollout undo`. **Duration:** Until the secret is in the manifest's source or on the ServiceAccount. **Verification:** Step 1 on a new pod shows `Successfully pulled image`.
 
 ### Cause C: imagePullSecret credentials are revoked or expired
 
-**Statement:** A pull secret exists and is attached to the pod, but the embedded credential has been rotated, revoked, or has expired, so the registry returns `unauthorized` despite the kubelet sending an Authorization header.
+**Statement:** A pull secret for the registry host is attached to the pod, but its credential has been rotated, revoked or has expired, so the registry rejects the pull although credentials are sent. (For Amazon ECR see Cause D.)
 
 **Chain:**
-- root: the static credential captured into `.dockerconfigjson` at secret-creation time has been rotated in the IdP or the bearer token has expired; Kubernetes never refreshes it.
-- s1: the next manifest request authenticates with the stale credential and fails.
-- s2: the registry returns HTTP 401 with the `unauthorized` body, often with `token has expired` or `invalid_token` in the runtime log.
-- s3: backoff begins; restarts do not help because every retry reuses the same stale secret.
+- root: the credential stored in `.dockerconfigjson` when the secret was created is no longer valid; Kubernetes never refreshes it.
+- s1: the runtime authenticates with the stale credential.
+- s2: the registry or its token service refuses it (HTTP 401 or 403).
+- s3: the kubelet backs off; every retry uses the same secret.
 - D: the pod stays in ImagePullBackOff (see Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 1] pull error contains `unauthorized` or `token has expired` or `invalid_token`.
-- root: [Step 5] pod or ServiceAccount references a pull secret AND [Step 6] the secret decodes cleanly to a non-empty username for the target registry host.
-- s3: [Step 8] a manual `crictl pull` on the node fails the same way until fresh credentials are written.
+- s2: [Step 1] pull error contains `unauthorized`, `authorization failed` or `failed to fetch oauth token` (containerd had a credential to send).
+- root: [Step 5] the pod references a pull secret AND [Step 6] it has an entry with a user name for the image's registry host.
+- s1: [Step 8] `crictl pull` with the user and token from that secret, given as Step 8 says, fails the same way, and succeeds with a newly issued one.
 
 **Interventions:**
-- **mitigation** (root): delete and recreate the secret with a fresh credential.
+- **remediation** (root): issue a new token with the same rights and write it into the same secret.
 
   ```bash
-  kubectl delete secret regcred -n <namespace>
-  kubectl create secret docker-registry regcred \
+  # Saves the old content. It holds a credential, so delete the file afterwards
+  kubectl get secret <secret-name> -n <namespace> -o yaml > old-secret.yaml
+  # Replaces the whole content, with no moment without a secret. If Step 6 shows entries for
+  # several registries, edit the decoded file and use --from-file=.dockerconfigjson=<file>
+  read -rs TOKEN   # bash: paste the new token; not echoed, not in the shell history
+  kubectl create secret docker-registry <secret-name> -n <namespace> \
     --docker-server=<registry-host> \
-    --docker-username=<user> --docker-password=<new-token> \
-    -n <namespace>
-  ```
-
-  **Risk:** Recreating mid-rollout can race — new pods get the fresh secret, old pods keep retrying the stale one until evicted. **Duration:** Until the next credential rotation; for bounded-lifetime tokens, schedule renewal before expiry. **Verification:** Re-run Step 8; `crictl pull` succeeds with fresh credentials.
-- **remediation** (root): refresh the static secret, then drive an immediate rollout so all replicas pick up new credentials.
-
-  ```bash
-  kubectl delete secret regcred -n <namespace>
-  kubectl create secret docker-registry regcred \
-    --docker-server=<registry-host> \
-    --docker-username=<user> --docker-password=<new-token> \
-    -n <namespace>
-  kubectl rollout restart deployment/<deployment-name> -n <namespace>
-  ```
-
-  **Verification:** After rollout, `kubectl get pod -n <namespace> -l app=<label>` shows all pods `Running 1/1`; `kubectl get events -n <namespace> --sort-by='.lastTimestamp' | grep -i 'Failed to pull'` produces no entries for the past 10 minutes.
-
-### Cause D: ECR authorization token expired or ECR credential helper absent
-
-**Statement:** The node pulls from Amazon ECR but the authorization token has expired (12-hour lifetime) or the runtime lacks an ECR credential helper, so no credentials are sent and ECR replies `no basic auth credentials`.
-
-**Chain:**
-- root: the kubelet ECR credential provider (`ecr-credential-provider`) is missing/misconfigured, or the node IAM role lacks `ecr:GetAuthorizationToken` and `ecr:BatchGetImage` (region mismatch has the same effect).
-- s1: ECR needs a 12-hour bearer token from `aws ecr get-authorization-token`, but none is minted, so it falls through to anonymous auth.
-- s2: ECR responds HTTP 401 with body `code: DENIED, message: "Your authorization token has expired."`.
-- s3: containerd surfaces this as `no basic auth credentials` and the kubelet enters backoff.
-- D: the pod stays in ImagePullBackOff (see Symptom Recognition).
-
-**Indicators:**
-- s3: [Step 1] pull error contains `no basic auth credentials` or `Your authorization token has expired`.
-- root: [Step 2] image reference matches `<account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>`.
-- s2: [Step 9] containerd journal shows `failed to fetch oauth token` or `401 Unauthorized`.
-
-**Interventions:**
-- **mitigation** (root): mint a 12-hour token and write it into a static secret.
-
-  ```bash
-  aws ecr get-login-password --region <region> | kubectl create secret docker-registry ecr-creds \
-    --docker-server=<account>.dkr.ecr.<region>.amazonaws.com \
-    --docker-username=AWS --docker-password-stdin -n <namespace> \
+    --docker-username=<user> --docker-password "$TOKEN" \
     --dry-run=client -o yaml | kubectl apply -f -
+  ```
+
+  **Risk:** Every workload that uses this secret switches to the new credential at its next pull. The token shows in your machine's process list while `kubectl` runs. Renew again before the next expiry. **Verification:** the waiting pods pull at their next retry (at most 5 minutes apart), and Step 1 shows `Successfully pulled image`.
+- **mitigation** (s3): after the secret is renewed, skip the wait by deleting one stuck pod.
+
+  ```bash
+  # Prints the controller, then any emptyDir. No controller: do not delete the pod
+  kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.metadata.ownerReferences[*].kind} {.spec.volumes[*].emptyDir}'
+  kubectl delete pod <pod-name> -n <namespace>
+  ```
+
+  **Risk:** The pod's other containers stop and its `emptyDir` data is lost. Without the renewed secret this changes nothing. **Duration:** One pod; the others retry by themselves. **Verification:** the replacement pod is `Running`.
+
+### Cause D: ECR authorization token expired or ECR credential provider absent
+
+**Statement:** The node pulls from Amazon ECR without a valid authorization token: the kubelet's ECR credential provider is missing, its IAM role lacks ECR permissions, or a token kept in a secret is past its 12 hours.
+
+**Chain:**
+- root: the credential provider is missing or misconfigured, the node IAM role lacks ECR pull permissions, or a pull secret holds an old token.
+- s1: no valid token for that registry and Region is sent with the pull.
+- s2: ECR rejects it; AWS documents HTTP 403 or `no basic auth credentials` for a missing, wrong-Region or expired token.
+- s3: the kubelet records the error and enters backoff.
+- D: the pod stays in ImagePullBackOff (see Symptom Recognition).
+
+**Indicators:**
+- s2: [Step 1] pull error contains `no basic auth credentials`, `403 Forbidden` or `authorization failed`.
+- root: [Step 2] the image reference matches `<account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>`. This and the error above together select this Cause.
+
+**Interventions:**
+- **remediation** (root): find the missing part and have its owner restore it. These commands only read.
+
+  ```bash
+  # Policies of the node role
+  aws iam list-attached-role-policies --role-name <node-role>
+  aws iam list-role-policies --role-name <node-role>
+  # Provider configuration on the node (path of the EKS AMI)
+  kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- chroot /host \
+    cat /etc/eks/image-credential-provider/config.json
+  kubectl delete pod <node-debugger-pod-name>
+  ```
+
+  No ECR permission: the IAM owner decides on pull-only rights for the node role (`AmazonEC2ContainerRegistryPullOnly`, or only the needed repositories). This runbook gives no command that changes IAM. No provider: the owner of the node image adds it.
+
+  **Risk:** Rights on the role reach every node that has it, and any pod that can get the node's credentials. **Verification:** pods created after the change pull without a secret. (`crictl pull` does not use the provider and is no test.)
+- **mitigation** (s1): put a fresh token into a secret and attach it to the Deployment.
+
+  ```bash
+  # As an identity with pull-only rights: whoever can read Secrets here can use the token
+  kubectl create secret docker-registry ecr-creds -n <namespace> \
+    --docker-server=<account>.dkr.ecr.<region>.amazonaws.com --docker-username=AWS \
+    --docker-password=$(aws ecr get-login-password --region <region>) \
+    --dry-run=client -o yaml | kubectl apply -f -
+  # The pod then gets none of its ServiceAccount's secrets. Add their names if it needs them
   kubectl patch deployment <deployment-name> -n <namespace> \
     -p '{"spec":{"template":{"spec":{"imagePullSecrets":[{"name":"ecr-creds"}]}}}}'
   ```
 
-  **Risk:** Works for one 12-hour window; breaks on next expiry unless automated. **Duration:** ≤12 hours, while a durable fix is in flight. **Verification:** Re-run Step 1; the pod reaches `Running 1/1`.
-- **remediation** (root): use the kubelet credential provider — no secret, tokens refresh automatically.
-
-  ```bash
-  # Attach the managed read-only policy to the node IAM role (instance profile or IRSA):
-  aws iam attach-role-policy --role-name <node-role> \
-    --policy-arn arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly
-  # Verify the credential provider config exists on every node, then roll the deployment:
-  kubectl debug node/<node-name> -it --image=busybox -- chroot /host \
-    cat /etc/eks/image-credential-provider/config.json
-  kubectl rollout restart deployment/<deployment-name> -n <namespace>
-  ```
-
-  **Verification:** `crictl pull <account>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>` succeeds; pods reach `Running 1/1`; no `Failed to pull image` events for one hour.
+  **Risk:** Starts a rolling update. Undo with `kubectl rollout undo`. **Duration:** 12 hours at most, then pulls fail again. **Verification:** Step 1 on a new pod shows `Successfully pulled image`.
 
 ### Cause E: Node cannot resolve the registry hostname (DNS failure)
 
-**Statement:** DNS resolution for the registry hostname fails on the node, so the runtime cannot open a TCP connection and reports `dial tcp: lookup <host>: no such host`.
+**Statement:** DNS resolution of the registry hostname fails on the node, so the runtime cannot open a connection and reports `dial tcp: lookup <host>: no such host` or a lookup timeout.
 
 **Chain:**
-- root: the node's DNS path is broken — an unhealthy upstream resolver, a stale registry CNAME, or a NetworkPolicy/security-group rule blocking outbound DNS (UDP/TCP 53) from the node subnet.
-- s1: image pulls run in the node's host network namespace and use `/etc/resolv.conf`, so the registry-host lookup fails and Go's `net` package returns `no such host`.
-- s2: the runtime wraps it as `Failed to pull image "<ref>": ... dial tcp: lookup <host>: no such host`.
-- D: only pods on the affected node(s) show the symptom (see Symptom Recognition).
+- root: the node's own DNS path is broken: a wrong or unreachable resolver in `/etc/resolv.conf`, a missing private-zone record, or a firewall rule blocking DNS (UDP/TCP 53) from the node.
+- s1: the runtime pulls from the node's network and uses the node's resolver, not the cluster DNS; the lookup fails.
+- s2: the runtime reports `Failed to pull image "<ref>": ... dial tcp: lookup <host> ...`.
+- D: pods on the affected nodes stay in ImagePullBackOff (see Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 1] pull error contains `no such host` or `dial tcp: lookup`.
-- s1: [Step 7] `nslookup <registry-host>` from a pod on the same node fails (no answer, or `SERVFAIL`).
-- root: [Step 8] manual `crictl pull` on the affected node fails identically; nodes in different subnets succeed.
+- s2: [Step 1] pull error contains `dial tcp: lookup`, for example with `no such host` or `i/o timeout`.
+- s1: [Step 7] `nslookup <registry-host>` in the probe pod, which uses the node's resolver, fails.
+- root: [Step 8] `crictl pull` on that node fails with the same lookup error.
 
 **Interventions:**
-- **mitigation** (root): cordon and drain the broken node so new pods land on healthy nodes.
+- **remediation** (root): find which resolver the node asks, and have that resolver, its record or the path to it repaired. These commands only read.
+
+  ```bash
+  kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- sh
+  # in that shell
+  cat /host/etc/resolv.conf
+  nslookup <registry-host> <resolver-from-resolv.conf>
+  nslookup <registry-host> <another-internal-resolver>
+  # afterwards, outside it
+  kubectl delete pod <node-debugger-pod-name>
+  ```
+
+  One resolver fails: its owner repairs it. It does not answer at all: the network's owner checks the path and the firewall on port 53; this runbook gives no command that opens a firewall. All fail: the record is missing or the name is wrong. On AWS check the VPC's DHCP options set and DNS settings. Restarting CoreDNS does not help: the node does not use it.
+
+  **Risk:** Resolver, DHCP and firewall changes reach every host that uses them; record the old value first. **Verification:** Step 7 resolves the name, and new pods on the node pull.
+- **mitigation** (D): let the pod start on a node where the name resolves. Only if some nodes are healthy and have room.
 
   ```bash
   kubectl cordon <node-name>
-  kubectl drain <node-name> --ignore-daemonsets --delete-emptydir-data
+  # Prints the controller, then any emptyDir. No controller: do not delete the pod
+  kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.metadata.ownerReferences[*].kind} {.spec.volumes[*].emptyDir}'
+  kubectl delete pod <pod-name> -n <namespace>
+  kubectl uncordon <node-name>   # once DNS works again
   ```
 
-  **Risk:** Hard-coding a registry IP in node `/etc/hosts` bypasses DNS but breaks the moment the registry rotates IPs; cordon/drain is the safer stopgap but removes capacity. **Duration:** Until the underlying DNS path is restored. **Verification:** Re-run Step 7 on a remaining node; pods reschedule and reach `Running 1/1`.
-- **remediation** (root): diagnose the broken DNS path on the node, then fix at the right layer.
+  **Risk:** The node takes no new pods until `uncordon`; pods running there stay. The deleted pod's other containers stop and its `emptyDir` data is lost. **Duration:** Until the node's DNS works. **Verification:** the replacement is `Running` on another node.
 
-  ```bash
-  kubectl debug node/<node-name> -it --image=busybox -- chroot /host sh -c '
-    cat /etc/resolv.conf
-    nslookup <registry-host>
-    nslookup <registry-host> 8.8.8.8
-  '
-  # If only the node-local resolver fails: restart node-local-dns or kube-dns.
-  # If upstream VPC DNS fails: check VPC DHCP options set, Route53 Resolver health, security-group/NACL egress on UDP 53.
-  kubectl uncordon <node-name>
-  ```
+### Cause F: Registry network egress blocked by firewall or security group
 
-  **Verification:** From the previously affected node, `nslookup <registry-host>` returns an A/AAAA record in under 1s; `crictl pull <registry>/<repo>:<tag>` succeeds; new pods reach `Running 1/1` within one minute.
-
-### Cause F: Registry network egress blocked by firewall, security group, or NetworkPolicy
-
-**Statement:** DNS resolves correctly but TCP/443 from the node to the registry is blocked, so the runtime reports `connection refused` or `i/o timeout` on the manifest fetch.
+**Statement:** DNS resolves correctly but TCP/443 from the node to the registry is blocked, so the runtime reports `connection refused` or `i/o timeout` for the registry's address.
 
 **Chain:**
-- root: a network-path rule drops or rejects node→registry traffic — a misconfigured VPC route, security group, NACL, host-matching NetworkPolicy, or HTTP proxy.
-- s1: a dropped SYN to the registry produces `i/o timeout`; a reachable host that closes the port returns RST, producing `connection refused`.
-- s2: the runtime reports `Failed to pull image "<ref>": ... dial tcp <ip>:443: i/o timeout` or `connection refused`.
-- D: pods on nodes in a different subnet/AZ may pull fine; affected-path pods stay in ImagePullBackOff (see Symptom Recognition).
+- root: a rule on the network path drops or rejects traffic from the node to the registry: route, security group, NACL, firewall, or a required HTTP proxy that containerd is not told about.
+- s1: a dropped connection attempt ends in `i/o timeout`; a rejected one in `connection refused`.
+- s2: the runtime reports `Failed to pull image "<ref>": ... dial tcp <ip>:443: i/o timeout`.
+- D: pods on the affected path stay in ImagePullBackOff (see Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 1] pull error contains `i/o timeout` or `connection refused` against the registry host.
-- s1: [Step 7] DNS resolves but `curl https://<registry-host>/v2/` from a pod on the same node hangs or returns `000`.
-- root: [Step 8] `crictl pull` on the node times out identically; the same image pulls fine from a workstation outside the cluster network.
+- s2: [Step 1] pull error contains `dial tcp <ip>:443:` with `i/o timeout` or `connection refused`, and no `lookup` (that is Cause E).
+- s1: [Step 7] the name resolves, but `curl` to `/v2/` hangs or prints `000`.
+- root: [Step 8] `crictl pull` on the node fails the same way while the registry answers from outside that network.
 
 **Interventions:**
-- **mitigation** (root): temporarily open egress on TCP/443 from the node security group.
+- **remediation** (root): show what the nodes may reach now and which proxy containerd uses, and take it to the owner of the network policy. These commands only read.
 
   ```bash
-  # AWS example — temporarily allow egress on TCP/443 from the node security group:
-  aws ec2 authorize-security-group-egress --group-id <node-sg> \
-    --protocol tcp --port 443 --cidr 0.0.0.0/0
+  # AWS: egress rules of the nodes' security group
+  aws ec2 describe-security-groups --group-ids <node-sg> \
+    --query 'SecurityGroups[].IpPermissionsEgress'
+  # Proxy settings of containerd on the node
+  kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- chroot /host \
+    systemctl show containerd -p Environment -p DropInPaths
+  kubectl delete pod <node-debugger-pod-name>
   ```
 
-  **Risk:** `0.0.0.0/0:443` restores pulls but expands the node's attack surface; scope to the registry CIDR / FQDN if the firewall supports it. **Duration:** Until a narrowly scoped allow rule is in place; revert the broad rule the same day. **Verification:** Re-run Step 7; `/v2/` returns 200 or 401 in under 2s.
-- **remediation** (root): allow egress to the registry's actual range (or proxy), and configure containerd's proxy if required.
+  This runbook gives no command that opens egress. Ask for TCP/443 from the nodes to the registry's own addresses only, never to `0.0.0.0/0`. For ECR: its API and registry endpoints, and the Region's S3 prefix list (image layers). Where a proxy is mandatory, the owner of the node image sets `HTTPS_PROXY` and `NO_PROXY` for the containerd service.
+
+  **Risk:** An egress rule applies to everything on the nodes, all pods included. A new proxy setting needs a containerd restart, one node at a time. **Verification:** Step 7 prints `200` or `401`, and new pods pull.
+- **mitigation** (D): let the pod start on a node whose path works. Only if there is one with room.
 
   ```bash
-  # 1) Allow egress to the registry's IP range or the corporate proxy (for ECR, the regional S3 prefix list).
-  aws ec2 authorize-security-group-egress --group-id <node-sg> \
-    --ip-permissions IpProtocol=tcp,FromPort=443,ToPort=443,PrefixListIds=[{PrefixListId=pl-xxxxxxxx}]
-  # 2) If a corporate HTTP proxy is required, configure it in containerd's drop-in:
-  kubectl debug node/<node-name> -it --image=busybox -- chroot /host sh -c '
-    mkdir -p /etc/systemd/system/containerd.service.d
-    printf "[Service]\nEnvironment=\"HTTPS_PROXY=http://proxy.corp:3128\"\nEnvironment=\"NO_PROXY=10.0.0.0/8,.svc,.cluster.local\"\n" > /etc/systemd/system/containerd.service.d/http-proxy.conf
-    systemctl daemon-reload && systemctl restart containerd
-  '
+  kubectl cordon <node-name>
+  # Prints the controller, then any emptyDir. No controller: do not delete the pod
+  kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.metadata.ownerReferences[*].kind} {.spec.volumes[*].emptyDir}'
+  kubectl delete pod <pod-name> -n <namespace>
+  kubectl uncordon <node-name>   # once the path works
   ```
 
-  **Verification:** `curl -sSI https://<registry-host>/v2/` from a pod on the affected node returns HTTP 200 or 401 in under 2s; `crictl pull <registry>/<repo>:<tag>` completes; new pods reach `Running 1/1`.
+  **Risk:** No new pods on the node until `uncordon`. The deleted pod's other containers stop and its `emptyDir` data is lost. **Duration:** Until the path is open. **Verification:** the replacement is `Running`.
 
 ### Cause G: Docker Hub anonymous pull rate limit exhausted
 
-**Statement:** The node's egress IP has consumed its Docker Hub pull quota for the 6-hour window, so the registry returns HTTP 429 with body `toomanyrequests`.
+**Statement:** The node's egress IP has used up its Docker Hub pull quota for the 6-hour window, so the registry answers HTTP 429 with `toomanyrequests`.
 
 **Chain:**
-- root: the node's egress IP (often shared NAT) has exceeded Docker Hub's 100 anonymous pulls per 6-hour window per IPv4/IPv6 /64.
-- s1: manifest and blob requests return HTTP 429 with a `Retry-After` header and body `code: TOOMANYREQUESTS`.
-- s2: the runtime surfaces `pull access denied ... toomanyrequests: You have reached your pull rate limit`.
-- s3: backoff alone does not help — the next 6-hour window must elapse, or the kubelet must authenticate.
+- root: the node's egress IP (often a shared NAT address) has made more than Docker Hub's 100 anonymous pulls per 6 hours per IPv4 address or IPv6 /64 subnet.
+- s1: Docker Hub answers manifest requests with HTTP 429.
+- s2: the runtime reports `toomanyrequests` and a message about the pull rate limit.
+- s3: retries fail until the window has passed or the pull is authenticated.
 - D: the pod stays in ImagePullBackOff (see Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 1] pull error contains `toomanyrequests` or `pull rate limit`.
-- s1: [Step 10] `ratelimit-remaining: 0;w=21600` for the anonymous bearer token.
-- root: [Symptom] image reference uses `docker.io/` or no registry prefix at all (defaulting to Docker Hub).
+- s2: [Step 1] pull error contains `toomanyrequests`, `429 Too Many Requests` or `pull rate limit`.
+- s1: [Step 10] `ratelimit-remaining: 0` from a host with the node's public IP.
+- root: [Step 2] the image reference uses `docker.io/` or has no registry host.
 
 **Interventions:**
-- **mitigation** (root): authenticate to Docker Hub to raise the limit to 200/6h.
+- **remediation** (root): send Docker Hub pulls through a pull-through cache that you run.
 
   ```bash
-  kubectl create secret docker-registry dockerhub-creds \
-    --docker-server=https://index.docker.io/v1/ \
-    --docker-username=<user> --docker-password=<pat> \
-    -n <namespace>
-  kubectl patch serviceaccount default -n <namespace> \
-    -p '{"imagePullSecrets":[{"name":"dockerhub-creds"}]}'
-  ```
-
-  **Risk:** 200/6h scales poorly above a handful of nodes; for production fleets a paid tier or pull-through cache is the only durable answer. **Duration:** Until pull volume grows beyond 200/6h per node. **Verification:** Re-run Step 10; `ratelimit-limit` reflects the authenticated tier and pods reach `Running 1/1`.
-- **remediation** (root): run a pull-through cache so every node sees the registry as locally hosted.
-
-  ```bash
-  # Example: containerd hosts.toml mirror for docker.io pointing to an internal Harbor.
-  kubectl debug node/<node-name> -it --image=busybox -- chroot /host sh -c '
-    mkdir -p /etc/containerd/certs.d/docker.io
-    cat > /etc/containerd/certs.d/docker.io/hosts.toml <<EOF
+  # Try ONE node first, then node provisioning. Root shell; delete the node-debugger pod afterwards
+  kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- chroot /host sh
+  grep config_path /etc/containerd/config.toml   # must name /etc/containerd/certs.d
+  cat /etc/containerd/certs.d/docker.io/hosts.toml   # if it exists, stop: save it and edit it instead
+  mkdir -p /etc/containerd/certs.d/docker.io
+  cat > /etc/containerd/certs.d/docker.io/hosts.toml <<'TOML'
   server = "https://registry-1.docker.io"
-  [host."https://mirror.internal:5000"]
+  [host."https://<mirror-host>"]
     capabilities = ["pull", "resolve"]
-  EOF
-    systemctl restart containerd
-  '
+  TOML
   ```
 
-  **Verification:** `crictl pull docker.io/library/nginx:stable` on a node logs the mirror URL (`pulling from mirror.internal:5000`) in the containerd journal; Docker Hub `ratelimit-remaining` stops decrementing for cluster pulls; new pods using Docker Hub images reach `Running 1/1`. Deploy the mirror redundantly — a mirror failure blocks all new pod starts cluster-wide.
+  **Risk:** With `resolve` the mirror decides which image a tag means: use only one you control, over HTTPS. If it fails, containerd falls back to Docker Hub and its limit. No restart is needed for files under `certs.d`; setting a missing `config_path` needs one. Undo: remove the file or restore the saved one. **Verification:** Step 8 pulls a Docker Hub image, and the mirror's log shows the request.
+- **mitigation** (s3): authenticate this Deployment's pulls with a Docker Hub account and a read-only access token.
+
+  ```bash
+  read -rs TOKEN   # bash: the token; not echoed, not in the shell history
+  kubectl create secret docker-registry dockerhub-creds -n <namespace> \
+    --docker-server=https://index.docker.io/v1/ \
+    --docker-username=<user> --docker-password "$TOKEN"
+  # The pod then gets none of its ServiceAccount's secrets. Add their names if it needs them
+  kubectl patch deployment <deployment-name> -n <namespace> \
+    -p '{"spec":{"template":{"spec":{"imagePullSecrets":[{"name":"dockerhub-creds"}]}}}}'
+  ```
+
+  **Risk:** Starts a rolling update, whose pulls count too. Undo with `kubectl rollout undo`. **Duration:** While the account stays under its limit: 200 pulls per 6 hours for a Personal account, shared by all nodes that use it. **Verification:** new pods are `Running`.
 
 ### Cause H: Registry TLS certificate not trusted by the container runtime
 
-**Statement:** The registry presents a TLS certificate signed by a CA the node does not trust (self-signed, internal CA, or expired), so the runtime aborts the HTTPS handshake with `x509: certificate signed by unknown authority`.
+**Statement:** The registry's TLS certificate is signed by a CA the node does not trust (self-signed or internal CA), or has expired, so the runtime aborts the handshake with an `x509` error.
 
 **Chain:**
-- root: the registry's certificate chain leads to a CA not in the node's system bundle (`/etc/ssl/certs/ca-certificates.crt` on Debian/Ubuntu, `/etc/pki/tls/certs/ca-bundle.crt` on RHEL), or the leaf cert has expired.
-- s1: containerd/CRI-O's Go `crypto/tls` aborts the handshake before any manifest request is sent.
-- s2: the runtime emits `failed to do request: ... x509: certificate signed by unknown authority` (or `x509: certificate has expired or is not yet valid`).
+- root: the registry's certificate chain ends in a CA that is not in the node's trust store, or its certificate has expired.
+- s1: the runtime aborts the TLS handshake before any manifest request is sent.
+- s2: it reports `x509: certificate signed by unknown authority` or `x509: certificate has expired or is not yet valid`.
 - D: the pod stays in ImagePullBackOff (see Symptom Recognition).
 
 **Indicators:**
 - s2: [Step 1] pull error contains `x509: certificate signed by unknown authority` or `x509: certificate has expired`.
-- s1: [Step 7] `curl https://<registry-host>/v2/` from a pod returns `unable to get local issuer certificate`.
-- s1: [Step 9] containerd journal shows the TLS error at the connection layer, before any auth attempt.
+- s1: [Step 9] containerd's log shows the same `x509` error for that host.
 
 **Interventions:**
-- **mitigation** (root): configure `skip_verify` in containerd's `hosts.toml` for the registry.
+- **remediation** (root): find out who signed the certificate and what containerd trusts for this registry, and have the right owner fix it. These commands only read.
 
   ```bash
-  kubectl debug node/<node-name> -it --image=busybox -- chroot /host sh -c '
-    mkdir -p /etc/containerd/certs.d/<registry-host>
-    cat > /etc/containerd/certs.d/<registry-host>/hosts.toml <<EOF
-  server = "https://<registry-host>"
-  [host."https://<registry-host>"]
-    skip_verify = true
-  EOF
-    systemctl restart containerd
-  '
+  # Issuer, expiry and fingerprint of what the registry presents
+  openssl s_client -connect <registry-host>:443 -servername <registry-host> </dev/null \
+    | openssl x509 -noout -subject -issuer -enddate -fingerprint -sha256
+  # Is a CA already configured for it on the node?
+  kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- chroot /host \
+    sh -c 'grep config_path /etc/containerd/config.toml; cat /etc/containerd/certs.d/<registry-host>/hosts.toml'
+  kubectl delete pod <node-debugger-pod-name>
   ```
 
-  **Risk:** `skip_verify = true` accepts any certificate and exposes the cluster to TLS MitM; acceptable for a non-production cluster while CA distribution rolls out, never for production. **Duration:** Hours, not days. **Verification:** Re-run Step 8; `crictl pull` succeeds on that node.
-- **remediation** (root): install the registry CA into the node trust store.
+  Expired: the registry's owner renews the certificate. Unknown CA: the owner of the security policy decides whether the nodes should trust it. If so, they get the CA file from the registry's owner, compare its fingerprint by another channel, and have node provisioning install it for this registry only (the `ca` key of its `hosts.toml`). This runbook gives no command that changes what the nodes trust. Nobody should turn verification off: whoever is on the path could then serve any image.
+
+  **Risk:** A trusted CA can vouch for any server that presents itself as this registry. **Verification:** Step 8 no longer shows an `x509` error.
+- **mitigation** (D): let the pod start on a node that already trusts the CA. Only if there is one with room; no help with an expired certificate.
 
   ```bash
-  # On Debian/Ubuntu-based nodes:
-  kubectl debug node/<node-name> -it --image=busybox -- chroot /host sh -c '
-    cp /tmp/registry-ca.crt /usr/local/share/ca-certificates/registry-ca.crt
-    update-ca-certificates
-    systemctl restart containerd
-  '
-  # Or scope the trust to containerd only via hosts.toml + ca_file:
-  # [host."https://<registry-host>"]
-  #   ca = "/etc/containerd/certs.d/<registry-host>/ca.crt"
+  kubectl cordon <node-name>
+  # Prints the controller, then any emptyDir. No controller: do not delete the pod
+  kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.metadata.ownerReferences[*].kind} {.spec.volumes[*].emptyDir}'
+  kubectl delete pod <pod-name> -n <namespace>
+  kubectl uncordon <node-name>   # once the CA is installed
   ```
 
-  **Verification:** `openssl s_client -connect <registry-host>:443 -CAfile /etc/ssl/certs/ca-certificates.crt < /dev/null 2>&1 | grep "Verify return code: 0"` succeeds; `crictl pull <registry>/<repo>:<tag>` succeeds; pull events show `Normal Pulled`. Run via DaemonSet or node-bootstrap automation to cover every node.
+  **Risk:** No new pods on the node until `uncordon`. The deleted pod's other containers stop and its `emptyDir` data is lost. **Duration:** Until every node has the CA. **Verification:** the replacement is `Running`.
 
 ### Cause I: Image manifest has no entry for the node's architecture or OS
 
-**Statement:** The image is a single-architecture build (or a manifest list missing the node's platform), and the runtime rejects the pull with `no match for platform in manifest`.
+**Statement:** The image is built for one platform, or its manifest list lacks the node's platform, and the runtime rejects the pull with `no match for platform in manifest`.
 
 **Chain:**
-- root: the image is single-arch (built without `--platform`) or its manifest list lacks the scheduled node's `platform.os`/`platform.architecture` (e.g., a `linux/arm64`-only image on `linux/amd64` workers).
-- s1: when the runtime selects a platform from the manifest list, no entry matches the node.
-- s2: containerd emits `no match for platform in manifest <digest>: not found`.
-- D: on heterogeneous clusters the symptom appears only on mismatched nodes (see Symptom Recognition).
+- root: the image, or its manifest list, lacks the node's OS and architecture (for example a `linux/arm64`-only image on `linux/amd64` nodes).
+- s1: the runtime looks for the node's platform in the manifest and finds none.
+- s2: containerd reports `no match for platform in manifest`.
+- D: the symptom appears only on nodes of the other platform (see Symptom Recognition).
 
 **Indicators:**
 - s2: [Step 1] pull error contains `no match for platform in manifest` or `no matching manifest for linux/`.
-- root: [Step 4] manifest list does not include the node's `kubectl get node <node-name> -o jsonpath='{.status.nodeInfo.architecture}'` value.
-- root: [Symptom] cluster mixes `arm64` and `amd64` nodes; pull works on one architecture and fails on the other.
+- root: [Step 4] neither the manifest list nor, for a single-platform image, its config names the architecture that `kubectl get node <node-name> -o jsonpath='{.status.nodeInfo.architecture}'` prints.
 
 **Interventions:**
-- **mitigation** (s1): pin the deployment to the architecture the image supports.
+- **remediation** (root): build the image for every platform of the cluster, push it under a new tag, and roll it out.
 
   ```bash
-  kubectl patch deployment <deployment-name> -n <namespace> \
-    -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/arch":"amd64"}}}}}'
-  ```
-
-  **Risk:** A `nodeSelector` works around the missing manifest but reduces scheduling flexibility and capacity headroom. **Duration:** Until a multi-arch image is published. **Verification:** Re-run Step 1 on a matching-arch node; pods reach `Running 1/1`.
-- **remediation** (root): rebuild the image as a multi-arch manifest list with buildx.
-
-  ```bash
-  docker buildx create --use --name multiarch || true
+  docker buildx create --use --name multiarch
   docker buildx build --platform linux/amd64,linux/arm64 \
-    -t <registry>/<repo>:<tag> --push .
-  crane manifest <registry>/<repo>:<tag> | jq '.manifests[].platform'
-  kubectl rollout restart deployment/<deployment-name> -n <namespace>
+    -t <registry>/<repo>:<new-tag> --push .
+  crane manifest <registry>/<repo>:<new-tag> | jq '.manifests[].platform'
+  kubectl set image deployment/<deployment-name> -n <namespace> \
+    <container-name>=<registry>/<repo>:<new-tag>
   ```
 
-  **Verification:** `crane manifest <registry>/<repo>:<tag>` shows both `linux/amd64` and `linux/arm64` entries; pods scheduled to both architectures reach `Running 1/1`; no further `no match for platform` events.
+  **Risk:** Replaces every pod of the Deployment with a new build. Do not push over an existing tag: others may use it, and there is then nothing to go back to. Undo with `kubectl rollout undo deployment/<deployment-name> -n <namespace>`. **Verification:** the `crane` line lists every platform, and pods run on nodes of each.
+- **mitigation** (D): keep the Deployment on nodes of the image's architecture.
 
-### Cause J: imagePullPolicy is Never or IfNotPresent but the image is not on the node
+  ```bash
+  # <image-arch> from Step 4, for example arm64. Check that such nodes exist
+  kubectl get nodes -L kubernetes.io/arch,kubernetes.io/os
+  kubectl patch deployment <deployment-name> -n <namespace> \
+    -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/arch":"<image-arch>"}}}}}'
+  ```
 
-**Statement:** The pod's `imagePullPolicy` is `Never` (or `IfNotPresent` with no local image) and the target image has not been pre-pulled to the node, so the kubelet skips the pull and surfaces `ErrImageNeverPull`.
+  **Risk:** Starts a rolling update. With no matching node, or none with room, the pods stay `Pending`. Undo with `kubectl rollout undo`. **Duration:** Until the multi-platform image is deployed. **Verification:** new pods are `Running` on nodes of that architecture.
+
+### Cause J: imagePullPolicy is Never and the image is not on the node
+
+**Statement:** The container's `imagePullPolicy` is `Never` and the image has not been put on the node beforehand, so the kubelet does not try to pull it and reports `ErrImageNeverPull`.
 
 **Chain:**
-- root: the pod is configured `imagePullPolicy: Never` (or `IfNotPresent` with a never-pulled digest) and the image is not baked onto the node — common in air-gapped clusters where an operator forgot to update the node AMI.
-- s1: the kubelet only asks the runtime whether the image is on disk; `crictl images` does not contain it.
-- s2: the kubelet records `Failed to inspect image "<ref>": ErrImageNeverPull` and the container waits with reason `ErrImageNeverPull`.
-- D: the pod stays `Pending`/`Waiting` indefinitely — `imagePullPolicy` semantics are non-recoverable from inside the cluster (see Symptom Recognition).
+- root: the container has `imagePullPolicy: Never` and the image is not on the node (a node added or replaced without the image, or a policy copied from a local test cluster).
+- s1: the kubelet only asks the runtime whether the image is present; it is not.
+- s2: the kubelet records `Container image "<ref>" is not present with pull policy of Never`.
+- D: the container waits with reason `ErrImageNeverPull` until the image is on the node or the policy changes (see Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 1] pull error contains `ErrImageNeverPull` or `Container image "..." is not present with pull policy of Never`.
-- root: [Step 2] `imagePullPolicy` is `Never` or `IfNotPresent`.
-- s1: [Step 8] `crictl images | grep <repo>` on the node returns no rows for the requested tag/digest.
+- s2: [Step 1] the waiting reason is `ErrImageNeverPull`.
+- root: [Step 2] `imagePullPolicy` is `Never`.
 
 **Interventions:**
-- **mitigation** (s1): pre-pull the image onto the target node.
+- **remediation** (root): let the kubelet pull the image when it is missing. Not for clusters without access to a registry: there, load the image on every node as part of node provisioning.
 
   ```bash
-  kubectl debug node/<node-name> -it --image=busybox -- chroot /host sh -c "crictl pull <registry>/<repo>:<tag>"
+  # IfNotPresent suits a fixed tag or digest; use Always for a tag that moves
+  kubectl patch deployment <deployment-name> -n <namespace> \
+    -p '{"spec":{"template":{"spec":{"containers":[{"name":"<container-name>","imagePullPolicy":"IfNotPresent"}]}}}}'
   ```
 
-  **Risk:** Pre-pulling one node forces the pod to be re-scheduled there — fragile against drains, autoscaler scale-out, and node replacement. **Duration:** Until the image is baked into the node AMI or distributed via DaemonSet. **Verification:** Re-run Step 8 on that node; `crictl images` lists the tag and the pod transitions to `Running`.
-- **remediation** (root): switch the pull policy back to `Always` so the kubelet handles distribution.
+  **Risk:** Starts a rolling update. Pods now depend on the registry, its network path and its credentials; the registry's image may differ from one loaded by hand. Undo with `kubectl rollout undo deployment/<deployment-name> -n <namespace>`. **Verification:** Step 1 on a new pod shows `Successfully pulled image` or `already present on machine`.
+- **mitigation** (s1): pull the image onto the node where the pod waits.
 
   ```bash
-  kubectl patch deployment <deployment-name> -n <namespace> --type='json' \
-    -p='[{"op":"replace","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"Always"}]'
-  kubectl rollout restart deployment/<deployment-name> -n <namespace>
+  kubectl debug node/<node-name> -it --image=busybox --profile=sysadmin -- chroot /host \
+    crictl pull <registry>/<repo>:<tag>
+  # Private registry: add -u <user> after "pull" (crictl 1.26 or later asks for the token).
+  # --creds <user>:<token> also works, but shows in the node's process list and your shell history
+  kubectl delete pod <node-debugger-pod-name>
   ```
 
-  **Verification:** `kubectl get pod <pod-name> -n <namespace> -o jsonpath='{.spec.containers[0].imagePullPolicy}'` reports `Always`; new pods transition `ContainerCreating → Running` and Events show `Normal Pulling` followed by `Normal Pulled`.
+  **Risk:** Covers this node only, and the kubelet may remove the image again when it is unused and the disk fills. **Duration:** Until the pod is moved or the node is replaced. **Verification:** `crictl images` on the node lists the image, and the pod changes to `Running`.
 
 ### Cause Z: Unidentified
 
 **Statement:** Diagnostic steps did not converge on a known image-pull failure mode; the pull error string does not match the indicators of Causes A–J.
 
 **Chain:**
-- root: the true root cause is outside the documented failure modes — e.g., a registry-side outage with non-standard error codes, an authenticating proxy injecting unexpected responses, a kubelet bug specific to the cluster version, or a recent CRI/CNI upgrade destabilizing the pull path.
-- s1: the gathered evidence (image reference, pull policy, secret resolution, network probe, runtime journal, rate-limit headers, manifest platforms) does not isolate the cause.
+- root: the cause is outside the documented failure modes, for example a registry outage, a proxy that injects its own responses, or a runtime fault.
+- s1: the gathered evidence (image reference, pull policy, secrets, network probe, runtime log, manifest platforms) does not isolate it.
 - D: the kubelet recorded ImagePullBackOff but no Cause A–J indicator matched (see Symptom Recognition).
 
 **Indicators:**
 - root: [Default] ImagePullBackOff is confirmed (Step 1) but Causes A–J indicators do not match the pull error message and gathered evidence.
 
 **Interventions:**
-- **mitigation** (D): capture a full diagnostic snapshot, attempt a holding restart, and escalate to the SME.
+- **mitigation** (D): save the evidence, then escalate to the owner of the registry or the platform on-call. A restart is not needed: the kubelet retries by itself, at most 5 minutes apart.
 
   ```bash
-  kubectl rollout restart deployment/<deployment-name> -n <namespace>
-  kubectl get events -n <namespace> --sort-by='.lastTimestamp' --field-selector reason=Failed -o wide
+  kubectl describe pod <pod-name> -n <namespace> > pod-describe.txt
+  kubectl get events -n <namespace> --field-selector involvedObject.name=<pod-name> \
+    --sort-by='.lastTimestamp' -o wide > pod-events.txt
+  kubectl get pods -n <namespace> -o wide > pods.txt   # which nodes are affected
   ```
 
-  **Risk:** Restarting buys time only if the failure was transient; a persistent registry/network problem re-enters backoff within minutes. **Duration:** Use only as a holding action while gathering richer artefacts (registry logs, packet capture, kubelet debug logs). **Verification:** Artefacts from Steps 1, 3, 7, 8, 9 are captured and attached to an incident ticket; hand-off is acknowledged by the receiving engineer and the registry owner / platform on-call, with a follow-up owner assigned.
+  **Risk:** None to the workload: the commands only read. **Duration:** Evidence collection only; the pod keeps failing meanwhile. **Verification:** these files and the output of Steps 3, 7, 8 and 9 are attached to the incident, and the receiving engineer has acknowledged it.
 
 ## Prevention
 
 - Pin images by immutable digest, not by tag: `image: <registry>/<repo>@sha256:<digest>`. Tag-only references break silently when a tag is moved or deleted upstream; digests make pulls reproducible.
-- Set `imagePullPolicy: Always` on production deployments using mutable tags, and `imagePullPolicy: IfNotPresent` only when paired with a digest reference.
-- Attach pull secrets to the namespace's `default` ServiceAccount so every pod inherits them automatically; reserve pod-level `imagePullSecrets` for special cases. Audit with `kubectl get sa -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{"  "}{.imagePullSecrets[*].name}{"\n"}{end}'`.
-- For ECR, use the kubelet credential provider with an IAM role that carries `AmazonEC2ContainerRegistryReadOnly` (or a tighter custom policy). Never bake static `aws ecr get-login-password` tokens into Kubernetes secrets — they expire after 12 hours and require automation to refresh.
-- Run an in-cluster pull-through cache (Harbor, Distribution, Zot) for Docker Hub and any public registry to insulate the cluster from rate limits, registry outages, and external network failures. Configure containerd `hosts.toml` mirrors per registry host.
-- Validate image existence in CI before deployment: `crane manifest <registry>/<repo>:<tag> > /dev/null || exit 1`. For multi-arch fleets, also assert `linux/amd64` AND `linux/arm64` entries exist in the manifest list.
-- Rotate registry credentials with External Secrets Operator or Sealed Secrets backed by Vault/AWS Secrets Manager so token expiry triggers a controlled refresh rather than an outage.
+- Set `imagePullPolicy: Always` on deployments that use mutable tags; `IfNotPresent` is safe with a digest reference.
+- Attach pull secrets to the namespace's `default` ServiceAccount or to the ServiceAccount each workload uses, so new pods get them. A pod that declares its own `imagePullSecrets` gets none from its ServiceAccount, so list them all there. Audit with `kubectl get sa -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{"  "}{.imagePullSecrets[*].name}{"\n"}{end}'`.
+- For ECR, use the kubelet credential provider with a node IAM role limited to pulling (`AmazonEC2ContainerRegistryPullOnly` or a policy for the needed repositories); the IAM owner decides. Do not rely on `aws ecr get-login-password` tokens in Kubernetes secrets, since they expire after 12 hours.
+- Run an in-cluster pull-through cache (Harbor, Distribution, Zot) for Docker Hub and any public registry to insulate the cluster from rate limits, registry outages, and external network failures. Configure containerd `hosts.toml` mirrors per registry host, keep the upstream as `server` so that containerd can fall back to it, and use only mirrors you control.
+- Validate image existence in CI before deployment: `crane manifest <registry>/<repo>:<tag> > /dev/null || exit 1`. For multi-arch fleets, also assert that the manifest list has an entry for each platform of the cluster.
+- Renew registry credentials before they expire, with a tool that writes the new value into the Secret (for example External Secrets Operator).
 - Alert on the failure surface, not the symptom: page on `kube_pod_container_status_waiting_reason{reason=~"ImagePullBackOff|ErrImagePull"} > 0` for `for: 5m`, scoped to production namespaces.
-- Distribute trusted-registry CA certificates via the node-bootstrap process (cloud-init, AMI build, or node-bootstrap DaemonSet) so internal-CA registries work the first time a new node joins.
+- Where the owner of the security policy has approved an internal registry CA, install it through node provisioning, so that new nodes trust it from the start.
 - Enforce a registry allow-list with admission control (Kyverno, OPA Gatekeeper, or ImagePolicyWebhook) so pods cannot reference unknown registries that the cluster's network egress doesn't permit.
 
 ## Sources
 
-- [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/) — Priority 1. ImagePullPolicy defaults (Always/IfNotPresent/Never), ImagePullBackOff exponential backoff, imagePullSecrets, kubelet credential provider, multi-arch manifest lists, pre-pulled images and `ErrImageNeverPull`.
+- [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/) — Priority 1. ImagePullPolicy (Always/IfNotPresent/Never), ImagePullBackOff and its 5-minute limit, imagePullSecrets, kubelet credential provider, multi-architecture images, pre-pulled images.
 - [Kubernetes — Pull an Image from a Private Registry](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/) — Priority 1. `kubectl create secret docker-registry` exact syntax, `.dockerconfigjson` structure, attaching pull secrets to Pod and ServiceAccount, decoding existing secrets.
-- [Kubernetes — Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/) — Priority 1. `kubectl describe pod` Events for ImagePullBackOff diagnosis, typical `Failed to pull image` / `BackOff` / `ErrImagePull` / `ImagePullBackOff` event sequence.
+- [Kubernetes — Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/) — Priority 1. `kubectl describe pod` and the order of checks on a waiting pod.
 - [AWS ECR — Troubleshoot Docker commands and issues](https://docs.aws.amazon.com/AmazonECR/latest/userguide/common-errors-docker.html) — Priority 1. `no basic auth credentials` causes, 12-hour authorization-token expiry from `GetAuthorizationToken`, regional registry endpoint pattern `<account>.dkr.ecr.<region>.amazonaws.com`, region-mismatched-token failure mode.
 - [AWS EKS — Troubleshoot problems with Amazon EKS clusters and nodes](https://docs.aws.amazon.com/eks/latest/userguide/troubleshooting.html) — Priority 1. Node networking prerequisites for image pulls (public-IP or NAT route), `Not authorized for images` Windows-AMI variant, node-role IAM requirements for ECR.
 - [Docker — Docker Hub usage and limits](https://docs.docker.com/docker-hub/usage/) — Priority 1. Anonymous 100/6h per IPv4 or IPv6 /64, authenticated personal 200/6h, paid tier unlimited, 429 Too Many Requests response with `toomanyrequests` body, authentication for higher limits.
+- [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) — Priority 1. Adding `imagePullSecrets` to a ServiceAccount; the patch replaces the list.
+- [Kubernetes — Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Priority 1. `kubectl debug node`, the `sysadmin` profile, cleaning up the debug pod.
+- [containerd — Registry host configuration](https://github.com/containerd/containerd/blob/main/docs/hosts.md) — Priority 1 (vendor). `config_path`, `hosts.toml`, `server`, `capabilities`, `ca`; no restart for changes under `certs.d`.
+- [containerd source: resolver and authorizer](https://github.com/containerd/containerd/tree/release/1.7/remotes/docker) — Priority 1 (vendor). `not found`, `pull access denied`, `failed to fetch anonymous token` and `failed to fetch oauth token` messages.
+- [cri-tools source: crictl image commands](https://github.com/kubernetes-sigs/cri-tools/blob/master/cmd/crictl/image.go) — Priority 1 (vendor). `crictl pull`, its `--creds` and `-u` flags, `Image is up to date for`.
+- [Docker — Docker Hub pull usage and limits](https://docs.docker.com/docker-hub/usage/pulls/) — Priority 1. The `ratelimit-limit`, `ratelimit-remaining` and `docker-ratelimit-source` headers, the `ratelimitpreview/test` check, HEAD requests not counted.
