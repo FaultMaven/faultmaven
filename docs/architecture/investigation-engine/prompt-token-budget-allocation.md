@@ -159,7 +159,9 @@ Each rule is stated here only; other documents point here.
    engine, which requests a reading that is needed as evidence (a check after a fix,
    a state the user reports without data) through `system_state_report`, also when
    the user says it printed the same. It makes no such request while an earlier one
-   waits ([§5.3.1](./evidence-driven-investigation-framework.md#531-the-chat-data-offer)).
+   waits ([§5.3.1](./evidence-driven-investigation-framework.md#531-the-chat-data-offer)),
+   and none when the model names no output: on nine test turns where the user said
+   that an output was the same, none of 80 replies named one (#3697).
    *Built* for the main prompt (#3683): `unseen_text_rule` carries it as
    `LISTED FILES`, which governs every ask for data in the reply; the texts in the
    audit table name it where they can. *Not built* for the fallback prompt, which
