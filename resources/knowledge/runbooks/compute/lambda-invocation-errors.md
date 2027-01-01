@@ -6,10 +6,12 @@ service: aws-lambda
 symptom_class: [oom, auth_failure, connection_refused]
 severity: high
 scope: global
-version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+version: "2.0.1"
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [aws, lambda, serverless, runtime-error, oom, vpc, iam, handler, concurrency, throttling]
 difficulty: intermediate
 ---
@@ -29,7 +31,7 @@ Runtime.ExitError
 ```
 
 ```text
-[ERROR] Runtime.HandlerNotFound: handler is undefined or not exported
+Runtime.HandlerNotFound: index.handler is undefined or not exported
 ```
 
 ```text
@@ -51,7 +53,7 @@ Runtime.InvalidEntrypoint
 
 ## Applicability
 
-Applies to all AWS Lambda runtimes (Python 3.x, Node.js 18+, Java 11/17/21, .NET 8, Go 1.x, Ruby 3.x, custom `provided.al2023`) deployed as .zip archives or container images in any AWS region. Requires AWS CLI v2 with permissions: `lambda:GetFunction`, `lambda:GetFunctionConfiguration`, `lambda:InvokeFunction`, `logs:StartQuery`, `logs:GetQueryResults`, `iam:SimulatePrincipalPolicy`, and `cloudwatch:GetMetricStatistics`. For VPC-connected functions also requires `ec2:DescribeSubnets`, `ec2:DescribeRouteTables`, `ec2:DescribeVpcs`.
+Applies to all AWS Lambda runtimes (Python 3.x, Node.js 18+, Java 11/17/21, .NET 8, Ruby 3.x, and OS-only `provided.al2023`, which Go now uses since the `go1.x` runtime is deprecated) deployed as .zip archives or container images in any AWS region. Requires AWS CLI v2 with permissions: `lambda:GetFunction`, `lambda:GetFunctionConfiguration`, `lambda:InvokeFunction`, `logs:StartQuery`, `logs:GetQueryResults`, `iam:SimulatePrincipalPolicy`, `iam:ListRolePolicies`, `iam:ListAttachedRolePolicies`, `lambda:GetFunctionConcurrency`, `lambda:GetAccountSettings`, and `cloudwatch:GetMetricStatistics`. The Interventions also need the write action of each command they use (for example `lambda:UpdateFunctionConfiguration`, `lambda:UpdateFunctionCode`, `lambda:PutFunctionConcurrency`). An `AccessDenied` from a diagnostic command concerns your own identity, not the function's role. For VPC-connected functions also requires `ec2:DescribeSubnets`, `ec2:DescribeRouteTables`, `ec2:DescribeVpcs`, `ec2:DescribeVpcEndpoints`.
 
 ## Diagnostic Steps
 
@@ -65,6 +67,8 @@ QUERY_ID=$(aws logs start-query \
   --query-string 'filter @message like /ERROR|Error|Exception|killed|ImportModule|HandlerNotFound|InvalidEntrypoint/ | sort @timestamp desc | limit 30' \
   --query 'queryId' --output text)
 sleep 5
+# Results are partial while the status is Running or Scheduled: repeat until this prints Complete
+aws logs get-query-results --query-id "$QUERY_ID" --query 'status' --output text
 aws logs get-query-results --query-id "$QUERY_ID" \
   --query 'results[*][?field==`@message`].value' --output text
 ```
@@ -81,10 +85,11 @@ QUERY_ID=$(aws logs start-query \
   --query-string 'filter @type="REPORT" | stats max(@maxMemoryUsed/1000000) as maxMemMB, max(@memorySize/1000000) as limitMB by bin(5m)' \
   --query 'queryId' --output text)
 sleep 5
+# Partial while "status" is Running or Scheduled: repeat until it is Complete
 aws logs get-query-results --query-id "$QUERY_ID"
 ```
 
-Expected output: `maxMemMB` and `limitMB` columns per 5-minute bucket. If `maxMemMB` equals `limitMB`, the function is OOM-killing.
+Expected output: `maxMemMB` and `limitMB` columns per 5-minute bucket. If `maxMemMB` equals (or exceeds) `limitMB`, invocations are using all of the assigned memory; together with `signal: killed` in Step 1 the function is being OOM-killed.
 
 ### Step 3: Inspect the function handler configuration
 
@@ -120,7 +125,7 @@ aws iam simulate-principal-policy \
   --query 'EvaluationResults[*].{Action:EvalActionName,Decision:EvalDecision}'
 ```
 
-Expected output: `EvalDecision` is `allowed`. Any `implicitDeny` or `explicitDeny` confirms the execution role lacks the required permission.
+Expected output: `EvalDecision` is `allowed`. Any `implicitDeny` or `explicitDeny` confirms the execution role's own policies (with any boundary and SCPs) do not allow the action. The simulator does not read the resource's own policy for a role, so `allowed` here does not rule out a deny in a bucket, key or queue policy.
 
 ### Step 6: Inspect VPC routing for NAT Gateway or VPC endpoint
 
@@ -128,18 +133,30 @@ Expected output: `EvalDecision` is `allowed`. Any `implicitDeny` or `explicitDen
 aws lambda get-function-configuration --function-name my-function \
   --query 'VpcConfig.{SubnetIds:SubnetIds,SecurityGroupIds:SecurityGroupIds}'
 
+VPC_ID=$(aws lambda get-function-configuration --function-name my-function \
+    --query 'VpcConfig.VpcId' --output text)
 for SUBNET in $(aws lambda get-function-configuration --function-name my-function \
     --query 'VpcConfig.SubnetIds[]' --output text); do
   RTB=$(aws ec2 describe-route-tables \
     --filters "Name=association.subnet-id,Values=$SUBNET" \
     --query 'RouteTables[0].RouteTableId' --output text)
+  # No explicit association (None): the subnet uses the VPC's main route table
+  if [ "$RTB" = "None" ]; then
+    RTB=$(aws ec2 describe-route-tables \
+      --filters "Name=vpc-id,Values=$VPC_ID" "Name=association.main,Values=true" \
+      --query 'RouteTables[0].RouteTableId' --output text)
+  fi
   echo "Subnet: $SUBNET  RouteTable: $RTB"
   aws ec2 describe-route-tables --route-table-ids "$RTB" \
-    --query 'RouteTables[0].Routes[?DestinationCidrBlock==`0.0.0.0/0`]'
+    --query 'RouteTables[0].Routes[].{Dest:DestinationCidrBlock,PrefixList:DestinationPrefixListId,Nat:NatGatewayId,Gateway:GatewayId}'
 done
+
+# Interface endpoints are not in route tables: list every endpoint of the VPC
+aws ec2 describe-vpc-endpoints --filters "Name=vpc-id,Values=$VPC_ID" \
+  --query 'VpcEndpoints[].{Service:ServiceName,Type:VpcEndpointType,State:State}'
 ```
 
-Expected output: Each subnet's default route (`0.0.0.0/0`) targets a NAT Gateway ID (`nat-xxxx`). If `VpcConfig.SubnetIds` is empty the function is not VPC-attached. If no NAT Gateway route exists, the function cannot reach public AWS endpoints.
+Expected output: Each subnet's default route (`Dest` `0.0.0.0/0`) has a `Nat` value (`nat-xxxx`). A default route whose `Gateway` is an internet gateway (`igw-xxxx`) does not count: connecting a function to a public subnet doesn't give it internet access. A row with a `PrefixList` value (`pl-xxxx`) and a `Gateway` of `vpce-xxxx` is a gateway endpoint route for S3 or DynamoDB. If `VpcConfig.SubnetIds` is empty the function is not VPC-attached. If there is no NAT Gateway route, the function reaches only the services that have a VPC endpoint (interface endpoints do not appear in route tables; the last command lists them).
 
 ### Step 7: Check concurrency limits and throttle count
 
@@ -162,15 +179,17 @@ Expected output: `ReservedConcurrentExecutions` shows 0 only if the function is 
 ### Step 8: Run a synchronous test invocation
 
 ```bash
+# This runs the real handler once with this payload: use an event the function treats as a no-op
 aws lambda invoke \
   --function-name my-function \
+  --cli-binary-format raw-in-base64-out \
   --payload '{"_test":true}' \
   --log-type Tail \
   --query 'LogResult' --output text output.json | base64 -d
 cat output.json
 ```
 
-Expected output: Decoded log tail shows the last 4 KB of execution output including REPORT line and any error. `FunctionError` key present in `output.json` confirms an execution-level failure. `StatusCode` 429 confirms throttling.
+Expected output: Decoded log tail shows the last 4 KB of execution output including REPORT line and any error. Without `--query`, the command prints `StatusCode` (200 for a synchronous call, even when the function failed) and, on a function error, `FunctionError`; the error details are in `output.json`. A throttled call returns no output: the CLI exits with the error `TooManyRequestsException` (HTTP 429).
 
 ## Causes
 
@@ -183,7 +202,7 @@ Expected output: Decoded log tail shows the last 4 KB of execution output includ
 - s2: invocation aborts and emits `Runtime.ExitError` with `signal: killed`
 - D: invocation returns a non-200/FunctionError result (Symptom Recognition)
 **Indicators:**
-- root: [Step 2] `maxMemMB` equals `limitMB` in the REPORT query output
+- root: [Step 2] `maxMemMB` equals or exceeds `limitMB` in the REPORT query output
 - s2: [Step 1] log contains `signal: killed` in the `Runtime.ExitError` line
 **Interventions:**
 - **remediation** (root): profile 24h peak usage and set memory to ~1.5× peak so RSS never reaches the ceiling.
@@ -197,22 +216,23 @@ Expected output: Decoded log tail shows the last 4 KB of execution output includ
     --query-string 'filter @type="REPORT" | stats max(@maxMemoryUsed/1000000) as peakMB' \
     --query 'queryId' --output text)
   sleep 5
+  # Repeat until "status" is Complete: a partial peak is too low
   aws logs get-query-results --query-id "$QUERY_ID"
-  # Then set memory to ceil(peakMB * 1.5), rounded to nearest 64
+  # Then set memory to ceil(peakMB * 1.5): any whole number of MB from 128 to 10240
   aws lambda update-function-configuration --function-name my-function --memory-size <calculated-value>
   ```
 
-  **Verification:** Re-run Step 2 after 15 minutes of production traffic; `maxMemMB` should be ≤ 75% of new `limitMB`.
+  **Risk:** More memory costs more per millisecond. Undo: set back the `MemorySize` Step 3 showed. **Verification:** Re-run Step 2 after 15 minutes of production traffic; `maxMemMB` should be ≤ 75% of new `limitMB`.
 - **mitigation** (root): immediately double the memory size to lift the ceiling above current peak.
 
   ```bash
   CURRENT=$(aws lambda get-function-configuration --function-name my-function \
     --query 'MemorySize' --output text)
-  NEW=$((CURRENT * 2))
+  NEW=$((CURRENT * 2)); [ "$NEW" -gt 10240 ] && NEW=10240   # 10,240 MB is the maximum
   aws lambda update-function-configuration --function-name my-function --memory-size $NEW
   ```
 
-  **Risk:** Doubling memory doubles cost-per-invocation proportionally; it also increases CPU, which may reduce duration and partly offset the cost. **Duration:** Immediate; applies to the next cold start. **Verification:** Re-run Step 2; `maxMemMB` no longer equals `limitMB`.
+  **Risk:** Doubling memory doubles cost-per-invocation proportionally; it also increases CPU, which may reduce duration and partly offset the cost. Undo: `--memory-size "$CURRENT"`. **Duration:** Takes effect once `LastUpdateStatus` is `Successful`. **Verification:** Re-run Step 2; `maxMemMB` no longer equals `limitMB`.
 
 ---
 
@@ -233,37 +253,42 @@ Expected output: Decoded log tail shows the last 4 KB of execution output includ
   ```bash
   # Verify and redeploy (Python example)
   cd /path/to/project
-  zip -r function.zip handler.py requirements/ site-packages/
+  # Dependencies must sit at the ZIP root beside handler.py, not in a subfolder
+  pip install --target ./package -r requirements.txt
+  (cd package && zip -r ../function.zip .)
+  zip function.zip handler.py
   aws lambda update-function-code --function-name my-function --zip-file fileb://function.zip
+  # The next update is refused until this one finishes (polls every 5 s, exits 255 after 60 checks)
+  aws lambda wait function-updated --function-name my-function
   aws lambda update-function-configuration --function-name my-function --handler handler.lambda_handler
   ```
 
-  **Verification:** Run Step 8; the response must not contain `FunctionError` and the log tail must not contain `ImportModuleError` or `HandlerNotFound`.
+  **Risk:** The upload replaces the whole package of `$LATEST`. Keep Step 4's `/tmp/lambda.zip` and Step 3's `Handler`: putting them back is the undo. **Verification:** Run Step 8; the response must not contain `FunctionError` and the log tail must not contain `ImportModuleError` or `HandlerNotFound`.
 - **mitigation** (root): if the package is correct but the field is wrong, correct only the `Handler` configuration field.
 
   ```bash
-  # Python example: file handler.py at ZIP root, function named lambda_handler
+  # Run ONE of these. Python: file handler.py at ZIP root, function lambda_handler
   aws lambda update-function-configuration --function-name my-function \
     --handler handler.lambda_handler
 
-  # Node.js example: file index.js at ZIP root, export named handler
+  # Node.js: file index.js at ZIP root, export named handler
   aws lambda update-function-configuration --function-name my-function \
     --handler index.handler
 
-  # Java example: fully qualified class with method
+  # Java: fully qualified class with method
   aws lambda update-function-configuration --function-name my-function \
     --handler com.example.MyHandler::handleRequest
   ```
 
-  **Risk:** Low — only changes the handler configuration field; no code is modified. **Duration:** Immediate. **Verification:** Run Step 8; log tail must not contain `ImportModuleError` or `HandlerNotFound`.
+  **Risk:** Low — only changes the handler configuration field; no code is modified. Undo: set back the `Handler` Step 3 showed. **Duration:** Takes effect once `LastUpdateStatus` is `Successful`. **Verification:** Run Step 8; log tail must not contain `ImportModuleError` or `HandlerNotFound`.
 
 ---
 
 ### Cause C: Missing bootstrap — invalid entrypoint for custom runtime
 
-**Statement:** A `provided.al2023` custom-runtime function fails to start because the `bootstrap` executable is absent from or not at the root of the deployment package ZIP.
+**Statement:** A `provided.al2023` custom-runtime function fails to start because the `bootstrap` executable is absent from the root of the deployment package ZIP or is not executable.
 **Chain:**
-- root: `bootstrap` executable is missing, in a subdirectory, or a symlink rather than a real binary at the ZIP root
+- root: `bootstrap` is missing from the ZIP root, sits in a subdirectory, or is not executable
 - s1: Lambda's custom-runtime contract cannot find an executable at `/var/task/bootstrap`
 - s2: runtime emits `Runtime.InvalidEntrypoint` / `Couldn't find valid bootstrap` before any handler code runs
 - D: every invocation fails immediately (Symptom Recognition)
@@ -274,17 +299,18 @@ Expected output: Decoded log tail shows the last 4 KB of execution output includ
 - **remediation** (root): rebuild with an executable `bootstrap` (mode 755) at the ZIP root and redeploy.
 
   ```bash
-  # Verify bootstrap is executable and at ZIP root
-  unzip -l /tmp/lambda.zip | grep bootstrap
-  # Must show: <size> bootstrap  (no leading path)
+  # Verify bootstrap is executable and at ZIP root (the zipinfo listing shows the mode)
+  unzip -Z /tmp/lambda.zip | grep bootstrap
+  # Must show: -rwxr-xr-x ... bootstrap  (x set, no leading path)
 
   # Rebuild: bootstrap must be at root, mode 755
   chmod 755 bootstrap
   zip -j function.zip bootstrap   # -j strips directory paths
+  # Add every other file the function needs: the upload replaces the whole package
   aws lambda update-function-code --function-name my-function --zip-file fileb://function.zip
   ```
 
-  **Verification:** Run Step 8; the log tail must not contain `InvalidEntrypoint` or `Couldn't find valid bootstrap`.
+  **Risk:** Replaces the code of `$LATEST`. Undo: upload Step 4's `/tmp/lambda.zip` again. **Verification:** Run Step 8; the log tail must not contain `InvalidEntrypoint` or `Couldn't find valid bootstrap`.
 
 ---
 
@@ -300,42 +326,34 @@ Expected output: Decoded log tail shows the last 4 KB of execution output includ
 - s1: [Step 1] log contains `AccessDeniedException` with the denied action name
 - root: [Step 5] `EvalDecision` is `implicitDeny` or `explicitDeny` for that action
 **Interventions:**
-- **remediation** (root): generate a least-privilege policy from CloudTrail activity via IAM Access Analyzer and replace the inline policy.
+- **remediation** (root): generate a least-privilege policy from CloudTrail activity via IAM Access Analyzer and hand it to the role's owner to review and apply. This runbook gives no command that applies it.
 
   ```bash
+  # Starts a job; it changes no policy. Read the result with:
+  #   aws accessanalyzer get-generated-policy --job-id <jobId>
   aws accessanalyzer start-policy-generation \
-    --policy-generation-details '{
-      "principalArn": "arn:aws:iam::123456789012:role/my-function-role",
-      "cloudTrailDetails": {
-        "trailArn": "arn:aws:cloudtrail:us-east-1:123456789012:trail/my-trail",
-        "startTime": "2026-05-05T00:00:00Z",
-        "endTime": "2026-05-12T00:00:00Z",
-        "accessRole": "arn:aws:iam::123456789012:role/AccessAnalyzerRole"
-      }
+    --policy-generation-details '{"principalArn": "arn:aws:iam::123456789012:role/my-function-role"}' \
+    --cloud-trail-details '{
+      "trails": [{"cloudTrailArn": "arn:aws:cloudtrail:us-east-1:123456789012:trail/my-trail", "allRegions": true}],
+      "accessRole": "arn:aws:iam::123456789012:role/AccessAnalyzerRole",
+      "startTime": "2026-05-05T00:00:00Z",
+      "endTime": "2026-05-12T00:00:00Z"
     }'
   ```
 
-  **Verification:** Run Step 5; `EvalDecision` must be `allowed`. Then run Step 8 — `AccessDeniedException` must not appear in the log tail.
-- **mitigation** (root): attach a narrowly scoped inline policy granting the specific action on the specific resource ARN.
+  **Verification:** After the owner applies it, run Step 5 (`EvalDecision` is `allowed`), then Step 8 (no `AccessDeniedException`).
+- **mitigation** (root): no command here. A grant changes who may do what; the owner of the execution role decides it. Collect the evidence for them.
 
   ```bash
   ROLE_NAME=$(aws lambda get-function-configuration --function-name my-function \
     --query 'Role' --output text | awk -F/ '{print $NF}')
 
-  # Substitute the actual service, actions, and resource ARN
-  aws iam put-role-policy --role-name "$ROLE_NAME" \
-    --policy-name lambda-resource-access \
-    --policy-document '{
-      "Version": "2012-10-17",
-      "Statement": [{
-        "Effect": "Allow",
-        "Action": ["dynamodb:PutItem","dynamodb:GetItem","dynamodb:Query"],
-        "Resource": "arn:aws:dynamodb:us-east-1:123456789012:table/my-table"
-      }]
-    }'
+  # Read-only: what the role holds today
+  aws iam list-role-policies --role-name "$ROLE_NAME"
+  aws iam list-attached-role-policies --role-name "$ROLE_NAME"
   ```
 
-  **Risk:** Medium — overly broad permissions widen the blast radius (role-wide; all functions sharing the role are affected); scope to the specific resource ARN and action. Rollback: `aws iam delete-role-policy --role-name $ROLE_NAME --policy-name lambda-resource-access`. **Duration:** Allow 60 seconds for IAM propagation, then re-test. **Verification:** Re-run Step 5; `EvalDecision` is `allowed`.
+  The change, in words: allow only the action the `AccessDeniedException` names, on only the resource ARN it names, in the role's policy. If Step 5 shows `explicitDeny`, an allow does not help: the deny statement (role policy, permissions boundary or SCP) must change instead. **Risk:** every function sharing the role gets the grant, and `put-role-policy` under an existing inline policy's name replaces that whole policy. **Who decides:** the role's owner; give them the denied action, the resource ARN, the Step 5 result and the two listings. This runbook gives no command that grants a permission or edits a role's policy. **Duration:** until the owner acts. **Verification:** re-run Step 5 (`EvalDecision` is `allowed`), then Step 8.
 
 ---
 
@@ -349,72 +367,63 @@ Expected output: Decoded log tail shows the last 4 KB of execution output includ
 - D: the invocation fails on the timed-out downstream call (Symptom Recognition)
 **Indicators:**
 - s2: [Step 1] log contains `EndpointConnectionError`, `ConnectTimeoutError`, or `Could not connect to the endpoint URL`
-- root: [Step 6] subnet route table has no `0.0.0.0/0` route targeting a NAT Gateway
+- root: [Step 6] subnet route table has no `0.0.0.0/0` route targeting a NAT Gateway, and the service has no VPC endpoint
 **Interventions:**
-- **remediation** (root): add a NAT Gateway (public subnet) with a `0.0.0.0/0` route on the Lambda subnets, or remove the VPC config if no VPC resources are needed.
+- **remediation** (root): the fix is a NAT Gateway (public subnet) with a `0.0.0.0/0` route on the Lambda subnets' route table, or, if the function needs no VPC resource, removing its VPC configuration. Both open internet egress: the route for every subnet on that table, the detach for the function, which also leaves its security groups and loses its path to VPC resources. So this runbook gives no command that creates a route or a NAT gateway or detaches a function from its VPC: the VPC's network owner decides, for the detach together with the function's owner. Hand them Step 6's output. A NAT Gateway is billed per hour and per GB.
 
   ```bash
-  # If the function does not need VPC resources at all, detach VPC config
-  aws lambda update-function-configuration --function-name my-function \
-    --vpc-config SubnetIds=[],SecurityGroupIds=[]
+  # Read-only: the function's subnets and security groups (Step 6 prints their route tables)
+  aws lambda get-function-configuration --function-name my-function \
+    --query 'VpcConfig.{SubnetIds:SubnetIds,SecurityGroupIds:SecurityGroupIds}'
   ```
 
-  **Verification:** Run Step 8; `EndpointConnectionError`/`ConnectTimeoutError` must not appear. Confirm via Step 6 the route table now has a `0.0.0.0/0` route or a service prefix-list entry.
-- **mitigation** (root): add free Gateway VPC endpoints for DynamoDB/S3 to give those services a valid route without a NAT Gateway.
+  **Verification:** after the owner's change, run Step 8; `EndpointConnectionError`/`ConnectTimeoutError` must not appear. Step 6 shows a `0.0.0.0/0` route with a `Nat` value, or an empty `VpcConfig.SubnetIds`.
+- **mitigation** (root): if the failing calls go to DynamoDB or S3, a free Gateway VPC endpoint gives them a path. It adds a route to the subnets' route table, so this runbook gives no command that creates it: the VPC's network owner decides. Hand them Step 6's output (route tables, existing endpoints) and the service name.
 
-  ```bash
-  VPC_ID=$(aws lambda get-function-configuration --function-name my-function \
-    --query 'VpcConfig.VpcId' --output text)
-  RTB_ID=rtb-xxxxxxxx   # Route table associated with the Lambda subnets
-
-  # Free Gateway endpoints for DynamoDB and S3
-  aws ec2 create-vpc-endpoint --vpc-id "$VPC_ID" \
-    --service-name com.amazonaws.us-east-1.dynamodb \
-    --route-table-ids "$RTB_ID"
-
-  aws ec2 create-vpc-endpoint --vpc-id "$VPC_ID" \
-    --service-name com.amazonaws.us-east-1.s3 \
-    --route-table-ids "$RTB_ID"
-  ```
-
-  **Risk:** Low for free Gateway endpoints (S3/DynamoDB); the addition is VPC-wide for all resources using that route table. Rollback: `aws ec2 delete-vpc-endpoints --vpc-endpoint-ids <endpoint-id>`. **Duration:** VPC endpoints become active within 1–2 minutes. **Verification:** Run Step 8; the endpoint error must not appear for the covered service.
+  **Risk:** Step 6 only reads. No charge, but every resource in subnets using that route table then reaches the service through the endpoint, which by default gets a policy allowing full access to it. Creating it disconnects their open TCP connections to that service. S3 policies that use `aws:SourceIp` stop matching for that traffic. **Duration:** until the owner acts. **Verification:** after the owner's change, run Step 8; no endpoint error for that service.
 
 ---
 
 ### Cause F: Concurrency throttling — reserved concurrency zero or account limit reached
 
-**Statement:** Lambda rejects invocations with `TooManyRequestsException` because the function's reserved concurrency is set to 0 or the account-level concurrent execution limit is exhausted.
+**Statement:** Lambda rejects invocations with `TooManyRequestsException` because the function's reserved concurrency is 0 or used up, or the account-level concurrent execution limit is exhausted.
 **Chain:**
-- root: function reserved concurrency is 0, or the account unreserved concurrency pool (default 1000/region) is exhausted by other functions
+- root: function reserved concurrency is 0 or fully in use, or the account unreserved concurrency pool (default 1000/region) is exhausted by other functions
 - s1: Lambda throttles the invocation against the concurrency ceiling, returning HTTP 429 / `TooManyRequestsException`
-- s2: async callers retry up to 2× and may overflow to a DLQ backlog or lose events
+- s2: for asynchronous invocations Lambda returns a throttled event to its queue and retries for up to 6 hours by default; an event that expires is discarded, or sent to the dead-letter queue if one is configured. With reserved concurrency 0, new events go there at once, without retries
 - D: invocation is rejected (Symptom Recognition)
 **Indicators:**
 - root: [Step 7] `ReservedConcurrentExecutions` is 0, or the CloudWatch `Throttles` metric sum is non-zero
-- s1: [Step 8] `StatusCode` is 429 / `TooManyRequestsException` in the invoke response
+- s1: [Step 8] the invoke call fails with `TooManyRequestsException` (HTTP 429) instead of returning a `StatusCode`
 **Interventions:**
-- **remediation** (root): if the account limit is the constraint, request a concurrency quota increase.
+- **remediation** (root): if the account limit is the constraint, request a concurrency quota increase (it applies only once AWS grants it).
 
   ```bash
+  # Confirm the code for "Concurrent executions" (expected L-B99A9384) and the current value first
+  aws service-quotas list-service-quotas --service-code lambda \
+    --query "Quotas[?QuotaName=='Concurrent executions'].[QuotaCode,Value]" --output text
   aws service-quotas request-service-quota-increase \
     --service-code lambda \
     --quota-code L-B99A9384 \
-    --desired-value 3000
+    --desired-value <new-limit>
   ```
 
-  **Verification:** Run Step 7; `Throttles` sum drops to 0. Re-run Step 8 — `StatusCode` must be 200.
-- **mitigation** (root): raise the function's reserved concurrency from 0 to a safe value, or delete it to use the account pool.
+  **Verification:** Once granted, run Step 7; `Throttles` sum drops to 0. Re-run Step 8 — `StatusCode` must be 200.
+- **mitigation** (root): raise the function's reserved concurrency, or delete it to use the account pool.
 
   ```bash
-  # If reserved concurrency is 0, raise it to a safe value
-  aws lambda put-function-concurrency --function-name my-function \
-    --reserved-concurrent-executions 50
+  # Record the current value: the rollback needs it
+  aws lambda get-function-concurrency --function-name my-function
 
-  # Or delete the reserved concurrency (use account pool)
+  # Either raise it
+  aws lambda put-function-concurrency --function-name my-function \
+    --reserved-concurrent-executions <N, above the current value>
+
+  # or remove the limit (use the account pool)
   aws lambda delete-function-concurrency --function-name my-function
   ```
 
-  **Risk:** Removing the reserved cap may let the function consume all account concurrency, starving other functions. Rollback: `aws lambda put-function-concurrency --function-name my-function --reserved-concurrent-executions <original-value>`. **Duration:** Immediate. **Verification:** Re-run Step 7; `Throttles` sum is 0.
+  **Risk:** A reserved concurrency of 0 is how a function is stopped on purpose: find out who set it before lifting it. Reserving N takes N from the pool the account's other functions share and caps this function at N; the call is refused if it would leave fewer than 100 unreserved. Removing the reserved cap may let the function consume all account concurrency, starving other functions. Rollback: set the recorded value again with `put-function-concurrency`, or run `delete-function-concurrency` if none was set. **Duration:** Immediate. **Verification:** Re-run Step 7; `Throttles` sum is 0.
 
 ---
 
@@ -446,14 +455,15 @@ Expected output: Decoded log tail shows the last 4 KB of execution output includ
     --query-string 'filter @message like /Sandbox|KMS|EFS|NodejsExit|Init/ | sort @timestamp desc | limit 20' \
     --query 'queryId' --output text)
   sleep 5
+  # Repeat until "status" is Complete
   aws logs get-query-results --query-id "$QUERY_ID"
   ```
 
-  **Risk:** None — diagnostic only; no production change beyond enabling tracing. **Duration:** Diagnostic only; escalate with the function ARN, failing request IDs, and the CloudWatch output from Steps 1 and 8. **Verification:** Confirm the `Errors` metric returns to zero after the SME-identified fix is applied.
+  **Risk:** Low — the first and third commands only read. Enabling tracing is a configuration update that stays until set back (`--tracing-config Mode=PassThrough`), and traces are uploaded only if the execution role already has X-Ray write permission (`AWSXRayDaemonWriteAccess`); this runbook gives no command that adds it. **Duration:** Diagnostic only; escalate with the function ARN, failing request IDs, and the CloudWatch output from Steps 1 and 8. **Verification:** Confirm the `Errors` metric returns to zero after the SME-identified fix is applied.
 
 ## Prevention
 
-Configure a CloudWatch alarm on the `Errors` metric to detect failures within 5 minutes:
+Configure a CloudWatch alarm on the `Errors` metric to detect failures within 5 minutes (an existing alarm of the same name is overwritten). The `date -d` forms in this runbook are GNU date; on macOS/BSD use `date -v-1H`:
 
 ```bash
 aws cloudwatch put-metric-alarm \
@@ -471,19 +481,19 @@ Validate handler path in CI/CD before every deployment:
 
 ```bash
 # Python: assert the handler module exists at ZIP root
-unzip -l function.zip | grep -q "^.*handler\.py$" || { echo "handler.py missing at ZIP root"; exit 1; }
+unzip -Z1 function.zip | grep -qx 'handler\.py' || { echo "handler.py missing at ZIP root"; exit 1; }
 ```
 
 Generate execution role policies from real CloudTrail activity using IAM Access Analyzer rather than hand-crafting them. Review policies quarterly to remove unused permissions.
 
-Configure a Dead Letter Queue (SQS) for async-invoked functions so failures are preserved for analysis:
+Configure a Dead Letter Queue (SQS) for async-invoked functions so failures are preserved for analysis. The execution role needs `sqs:SendMessage` on the queue (the role's owner decides that), and the command replaces a dead-letter target already set:
 
 ```bash
 aws lambda update-function-configuration --function-name my-function \
   --dead-letter-config TargetArn=arn:aws:sqs:us-east-1:123456789012:my-function-dlq
 ```
 
-Enable AWS X-Ray active tracing to capture per-segment timing for Init and Invoke phases:
+Enable AWS X-Ray active tracing to capture per-segment timing for Init and Invoke phases (traces arrive only if the execution role has X-Ray write permission, which its owner decides):
 
 ```bash
 aws lambda update-function-configuration --function-name my-function \
