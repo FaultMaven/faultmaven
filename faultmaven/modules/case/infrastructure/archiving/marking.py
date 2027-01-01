@@ -3,7 +3,7 @@ the case's enterprise. Plain SQL for both databases, like ``case_driver_sql.py``
 ORM update would write ``updated_at``. A time comes back as the driver gives it."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from sqlalchemy import String, bindparam, text
 
@@ -37,6 +37,19 @@ _RECORD = """
     FROM cases WHERE case_id = :case_id AND enterprise_id = :enterprise_id
     AND archived_at IS NOT NULL AND deleting_since IS NULL
 """
+_WITH_ARCHIVES = """
+    SELECT c.case_id, c.version, c.archived_at,
+        a.archive_id, a.written_at, a.trimmed_at, a.checked_at
+    FROM cases c JOIN enterprises e ON e.enterprise_id = c.enterprise_id
+    LEFT JOIN case_archives a ON a.case_id = c.case_id
+    WHERE c.enterprise_id = :enterprise_id AND c.deleting_since IS NULL
+    AND e.deleted_at IS NULL AND e.deleting_since IS NULL AND
+"""
+_CHECKED = """
+    UPDATE case_archives SET checked_at = :now
+    WHERE archive_id = :archive_id AND manifest_hash = :manifest_hash
+    AND (trimmed_at IS NOT NULL) = :trimmed
+"""
 
 
 class FinishedCase(NamedTuple):
@@ -48,6 +61,16 @@ class FinishedCase(NamedTuple):
     ended_at: Any
     undone_at: Any
     user_turns: Tuple[Any, ...]
+
+
+class CaseArchives(NamedTuple):
+    """A case of an open enterprise that is not marked as being deleted, and what
+    the rows of its archives say."""
+
+    version: int
+    marked: bool
+    archive_ids: Set[str]
+    trimmed: bool
 
 
 async def cases_without_an_end(session: Any, enterprise_id: str) -> List[str]:
@@ -92,6 +115,35 @@ async def _with_user_turns(session: Any, rows: Any) -> List[FinishedCase]:
     return [FinishedCase(*row, tuple(turns[row.case_id])) for row in rows]
 
 
+async def marked_cases(
+    session: Any, enterprise_id: str
+) -> List[Tuple[bool, datetime, str, str]]:
+    """The fields of a ``MarkedCase`` for each marked case."""
+    query = f"{_WITH_ARCHIVES} c.archived_at IS NOT NULL"
+    query += " ORDER BY a.written_at, a.archive_id"
+    rows = await _run(session, query, enterprise_id=enterprise_id)
+    newest = {row.case_id: row for row in rows}  # a case's last row stays
+    return [
+        (bool(r.checked_at), _utc(since), id, enterprise_id)
+        for id, r in newest.items()
+        if (since := r.checked_at or r.written_at or r.archived_at)
+    ]
+
+
+async def case_archives(
+    session: Any, enterprise_id: str, case_id: str
+) -> Optional[CaseArchives]:
+    """The case, if it is such a one."""
+    query = f"{_WITH_ARCHIVES} c.case_id = :case_id"
+    given = {"enterprise_id": enterprise_id, "case_id": case_id}
+    rows = (await _run(session, query, **given)).all()
+    if not rows:
+        return None
+    ids = {row.archive_id for row in rows if row.archive_id}
+    trimmed = any(row.trimmed_at for row in rows)
+    return CaseArchives(rows[0].version, bool(rows[0].archived_at), ids, trimmed)
+
+
 async def lock_case(session: Any, case_id: str) -> None:
     """Keep every other writer off the case until the transaction ends. It has to be
     the first statement: then what is read next is what the last writer left."""
@@ -114,9 +166,17 @@ async def record_archive(session: Any, archive: Archive, now: datetime) -> None:
     query = "SELECT written_at FROM case_archives WHERE case_id = :case_id"
     rows = await _run(session, query, case_id=archive.case_id)
     for written_at in rows.scalars():
-        written_at = parse_utc_timestamp(str(written_at)).astimezone(timezone.utc)
-        now = max(now, written_at + timedelta(microseconds=1))
+        now = max(now, _utc(written_at) + timedelta(microseconds=1))
     await _write_one(session, _RECORD, **vars(archive) | {"written_at": now})
+
+
+async def record_check(
+    session: Any, archive: Archive, trimmed: bool, now: datetime
+) -> bool:
+    """Write when the archive was found good, unless its row is gone or was trimmed."""
+    of_it = {"archive_id": archive.archive_id, "manifest_hash": archive.manifest_hash}
+    result = await _run(session, _CHECKED, now=now, trimmed=trimmed, **of_it)
+    return bool(result.rowcount)
 
 
 async def is_recorded(session: Any, archive_id: str) -> bool:
@@ -127,6 +187,10 @@ async def is_recorded(session: Any, archive_id: str) -> bool:
 async def answer(session: Any) -> None:
     """Have the database answer something that needs no row."""
     await _run(session, "SELECT 1")
+
+
+def _utc(value: Any) -> datetime:
+    return parse_utc_timestamp(str(value)).astimezone(timezone.utc)
 
 
 async def _run(session: Any, query: str, **given: Any) -> Any:

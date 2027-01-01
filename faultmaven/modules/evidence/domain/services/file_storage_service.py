@@ -630,6 +630,13 @@ class FileStorageService(BaseService):
         call = partial(self.backend.delete_file, key)
         await self._on_case_key(enterprise_id, case_id, key, call)
 
+    async def list_archive_keys(self, enterprise_id: str, case_id: str) -> List[str]:
+        """What storage lists under the prefix of the case's archives. A caller
+        checks each key before it uses it."""
+        folder = f"{self._case_prefix(enterprise_id, case_id)}archive"
+        call = partial(self.backend.list_keys, prefix=f"{folder}/")
+        return await self._on_case_key(enterprise_id, case_id, folder, call)
+
     async def read_case_object(
         self, enterprise_id: str, case_id: str, key: str
     ) -> Optional[bytes]:

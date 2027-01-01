@@ -2841,8 +2841,8 @@ class CaseArchiveModel(Base):
     # When that data was cleared; NULL until then. From then on the database
     # refuses the case new rows and new content (``case_trimmed``).
     trimmed_at = Column(DateTime(timezone=True), nullable=True)
-    # When the other stores were last cleared of the case, and when this archive
-    # was last checked. Nothing sets either yet.
+    # When the other stores were last cleared of the case, which nothing sets yet,
+    # and when this archive was last found good.
     cleared_at = Column(DateTime(timezone=True), nullable=True)
     checked_at = Column(DateTime(timezone=True), nullable=True)
 

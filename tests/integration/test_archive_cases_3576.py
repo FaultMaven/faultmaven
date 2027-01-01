@@ -8,6 +8,7 @@ test names a step of the archiving of a case and has something happen before it.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import itertools
 import logging
 from datetime import date, datetime, timedelta, timezone
@@ -83,20 +84,29 @@ _STATEMENTS = {
     "uploaded_files": "content",
     "FOR UPDATE": "lock",
     "BEGIN IMMEDIATE": "lock",
+    "ORDER BY a.written_at": "marked",
+    "LEFT JOIN case_archives": "case",
+    "UPDATE case_archives SET checked_at": "checked",
     "UPDATE cases SET archived_at": "mark",
     "INSERT INTO case_archives": "record",
 }
 
 
+#: Set while the archives that no row names are removed.
+_REMOVING = contextvars.ContextVar("removing", default=False)
+
+
 class _Steps(dict):
     """What happens before a step, once: an async function by the step's name. Every
-    step that was come to is in ``seen``."""
+    step that was come to is in ``seen``. The steps of the removal of archives that
+    no row names begin with "unnamed"."""
 
     def __init__(self):
         super().__init__()
         self.seen = []
 
     async def come(self, name):
+        name = f"unnamed {name}" if _REMOVING.get() else name
         self.seen.append(name)
         if happens := self.pop(name, None):
             await happens()
@@ -107,14 +117,16 @@ class _Steps(dict):
         for part, name in _STATEMENTS.items():
             if part in statement:
                 await_only(self.come(name))
+                break
 
 
 class _Storage(FilesystemStorageBackend):
-    """A directory. A key that holds a text of ``broken`` cannot be used."""
+    """A directory. A key that holds a text of ``broken`` cannot be used, and with
+    "list" in it nothing is listed. ``also_lists``: keys that every listing has."""
 
     def __init__(self, root, steps):
         super().__init__(str(root))
-        self.steps, self.broken = steps, set()
+        self.steps, self.broken, self.also_lists = steps, set(), []
 
     async def _use(self, key, step):
         await self.steps.come(step)
@@ -126,8 +138,17 @@ class _Storage(FilesystemStorageBackend):
         return await super().store_file(key, data, *args, **kwargs)
 
     async def retrieve_file(self, key):
-        await self._use(key, "upload")
+        *_, folder, _, name = key.split("/")
+        await self._use(key, f"read {name}" if folder == "archive" else "upload")
         return await super().retrieve_file(key)
+
+    async def get_file_info(self, key):
+        await self._use(key, "size " + key.rsplit("/", 1)[1])
+        return await super().get_file_info(key)
+
+    async def list_keys(self, prefix=""):
+        await self._use("list", "list")
+        return await super().list_keys(prefix) + self.also_lists
 
     async def delete_file(self, key):
         await self._use(key, "remove")
@@ -172,6 +193,16 @@ class _Here:
         )
         archiver = service.archiver
         archiver.clock = lambda: self.now
+        remove = archiver.remove_unnamed_archives
+
+        async def removing(*given):
+            token = _REMOVING.set(True)
+            try:
+                await remove(*given)
+            finally:
+                _REMOVING.reset(token)
+
+        archiver.remove_unnamed_archives = removing
         return archiver
 
     async def rows(self, statement, **params):
@@ -323,6 +354,9 @@ def _time(stored):
 #: The steps of the archiving of one case, and the objects of its archive that a
 #: run which stops before the step leaves.
 STEPS = {
+    "unnamed lock": [],
+    "unnamed case": [],
+    "unnamed list": [],
     "read": [],
     "user turns": [],
     "content": [],
@@ -343,8 +377,8 @@ async def test_the_steps_are_these(here):
     here.steps.seen.clear()
     await here.run()
     seen = here.steps.seen
-    seen = list(dict.fromkeys(seen[seen.index("read") :]))
-    assert seen == [*STEPS, "committed"]
+    seen = seen[seen.index("unnamed lock") : seen.index("committed")]
+    assert list(dict.fromkeys(seen)) == [*STEPS]
 
 
 async def test_a_run_stopped_before_a_step_leaves_the_case_whole(here):
@@ -366,9 +400,8 @@ async def test_a_run_stopped_before_a_step_leaves_the_case_whole(here):
         assert not await here.held(case)
 
         assert (await here.run()).ends["archived"] == (not done), step
-        # What the stopped one wrote stays, and no row names it.
-        both = [] if done else left
-        assert await here.state(case) == (True, 1, sorted(ARCHIVED[2] + both)), step
+        # What the stopped one wrote is gone: no row named it.
+        assert await here.state(case) == ARCHIVED, step
 
 
 async def _turn(here, case):
@@ -387,7 +420,7 @@ async def _delete(here, case):
 async def _gone(here, case):
     """A whole delete, which has the gate for itself."""
     await here.redis.delete(tombstone_key((here.enterprises[0], case)))
-    for table in ("uploaded_files", "cases"):
+    for table in ("case_archives", "uploaded_files", "cases"):
         await here.rows(f"DELETE FROM {table} WHERE case_id = :c", c=case)  # noqa: S608
 
 
@@ -423,16 +456,18 @@ async def _second_job(here, case):
 )
 async def test_what_comes_first_is_not_archived_over(here, happens):
     """As if the gate had lapsed: with it held, most of these cannot begin."""
-    for step in ("read", "content", "upload", TEXT, "lock"):
+    for step in ("unnamed list", "read", "content", "upload", TEXT, "lock"):
         case = await here.case()
 
         async def now():
+            if (step, happens) == ("unnamed list", _second_job):  # the gate protects
+                await here.redis.delete(tombstone_key((here.enterprises[0], case)))
             await happens(here, case)
 
         here.steps[step] = now
         end = await _alone(here, case)
 
-        if happens is _hand_off and step == "read":
+        if happens is _hand_off and step in ("unnamed list", "read"):
             assert (end.kind, await here.state(case)) == ("archived", ARCHIVED)
             continue
         assert end.kind == "later", step
@@ -819,7 +854,9 @@ async def test_storage_down_too_is_logged_and_not_told_instead(here, caplog, sto
     assert await here.state(other) == UNTOUCHED
 
 
-@pytest.mark.parametrize("step", ["read", "content", "lock", "mark", CONTENT])
+@pytest.mark.parametrize(
+    "step", ["unnamed lock", "read", "content", "lock", "mark", CONTENT]
+)
 async def test_a_database_that_is_down_ends_the_run_at_that_case(here, step):
     """Before the commit nothing was committed, so the objects are removed first."""
     cases = [await here.case(101 * DAY), await here.case()]
@@ -841,7 +878,8 @@ async def test_a_database_that_is_down_ends_the_run_at_that_case(here, step):
 
 @pytest.mark.parametrize("lost", [False, True])
 async def test_a_case_that_another_connection_locks_is_that_cases(here, lost):
-    """It costs one wait for the row, and the run goes on."""
+    """Locked once its archives without a row are gone. It costs one wait for the
+    row, and the run goes on."""
     if here.db.kind == "sqlite":
         pytest.skip("SQLite locks no row")
     cases = [await here.case((120 - n) * DAY) for n in range(4)]
@@ -856,7 +894,11 @@ async def test_a_case_that_another_connection_locks_is_that_cases(here, lost):
     try:
         async with here.world.engine.connect() as other:
             lock = "SELECT 1 FROM cases WHERE case_id = $1 FOR UPDATE"
-            await other.exec_driver_sql(lock, (cases[0],))
+
+            async def locked():
+                await other.exec_driver_sql(lock, (cases[0],))
+
+            here.steps["read"] = locked
             here.steps.seen.clear()
             run = await here.run()
             await other.rollback()

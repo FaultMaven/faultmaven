@@ -1,10 +1,10 @@
 # Case Archiving
 
 **Status:** being built. *The mark*, *The job*, *The archive* and *Reading the record* describe what
-the code does, but for the repair and the removal of an archive that no row names. The trim and the
-undo are not built. No case is archived yet: no start date is set, and nothing schedules the job. The
-work is [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by
-default, and stays so: the hosted service switches it on after the last stage.
+the code does. The trim and the undo are not built. No case is archived yet: no start date is set,
+and nothing schedules the job. The work is
+[#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
+stays so: the hosted service switches it on after the last stage.
 
 A resolved or closed case becomes a read-only record after 90 days without a user turn. It is meant
 for the hosted service. A self-hosted server keeps export and delete, and archives nothing.
@@ -77,7 +77,7 @@ the trim on it does (*The trim*).
 database role, and begins with another one each day. One that is closed or being erased is passed
 over. In each it takes the cases that are due, the one that ended first in front. For a case it:
 
-1. takes the gate;
+1. takes the gate, and removes each archive of the case that no row names (*The archive*);
 2. reads the case, and its version;
 3. writes the archive, all three objects;
 4. in one transaction, locks the case's row, looks whether it still holds the gate, and looks at the
@@ -101,7 +101,8 @@ nothing, and it does not let the gate go but stops renewing it. The gate then la
 within 30 seconds, and keeps writes out until then. A commit that lands later than that can come
 after a write that the archive lacks, which is left to the trim too, or after a delete, which clears
 the case's stores before it writes to the row. A run that is ended from outside lets the gate go at
-once. In steps 3 and 4 it can leave objects that no row names.
+once. In steps 3 and 4 it can leave objects that no row names. They are removed before the case's
+next archive is written.
 
 How a case ends:
 
@@ -128,9 +129,44 @@ while the case's row is locked.
 It reports by counts and ids alone: enterprises, cases due, how they ended, those a limit left, by
 id each case that needs someone, and how long ago the oldest that waits was due. It also exits 1
 when a finished case has no end time, when it saw no enterprise, and when a case that waits was due
-more than 14 days ago. Before the start date, or without one, it takes no gate and writes nothing.
-It says how many cases are past their 90 days, and exits 1 only for a store that failed or a case
-without an end time.
+more than 14 days ago. Before the start date, or without one, it archives no case, and takes the
+gate of none that is due. It says how many cases are past their 90 days. Of the reasons above, only a
+store that failed and a case without an end time then make it exit 1. The check below runs all the
+same, for the cases that are marked.
+
+### The check of the archives
+
+When the cases that are due are done, and in the time that is left of the 30 minutes, the run looks
+at the archive that counts of each marked case. It reads the list of them from every open enterprise
+first, and then goes over all of them in one order: those never checked, then the one checked
+longest ago. So the order holds across enterprises, and every case is looked at bound to its own.
+Each look holds the case's gate.
+
+| The case | What is looked at | Not good |
+|---|---|---|
+| not trimmed | the manifest against its hash, and the sizes of the content and the text | it gets a new archive |
+| trimmed | all three objects in full, against their hashes | it is reported, and nothing is written or removed |
+
+The uploads are not read. A content or a text that was changed and kept its size is therefore found
+for a trimmed case only. Until the trim the rows still hold the case, and the trim reads everything.
+A manifest that is not used (*The manifest*) is not good either.
+A good archive gets the time of the check (`checked_at`), and nothing else of the case changes.
+
+**A new archive** is written as in steps 3 and 4, without a mark: in place of being due, the case has
+to be marked, not trimmed, not being deleted, and of an open enterprise. The old row stays, the
+newest counts, and the 60 days start again. An upload that is not in storage is refused as for a case
+that is due, and `--case` with `--accept-missing-uploads` accepts it here too. The new archives are
+written after every other case was looked at, because each reads all uploads of its case again, and
+one that is refused is tried again at every run. Where the time ends before that, the case is
+reported as not good; `--case` takes that case alone.
+
+Storage that fails says nothing about an object: it is the case's failure, and the third in a row
+ends the run, as above. After such a failure the next case is the one checked last, because those
+that fail at every run stay in front, and three of them would keep all others from their check.
+
+The run exits 1 when an archive was not good, also when a new one was written, when a case failed or
+was refused, and when an archive that was not found good in this run was last found good, or else
+written, more than 7 days ago. A case in use is looked at by the next run.
 
 ## The archive
 
@@ -165,11 +201,19 @@ they are. None of the three has the sidecar that the orphan clean-up reads, so i
   enterprise makes the attempt fail. Row-level security hides such a row before the builder can see
   it: a session bound to an enterprise leaves it out without an error.
 - **Never overwritten.** Each attempt writes under a new archive id. The database has one row per
-  finished archive, with its manifest's hash, and the newest counts. An archive with no row is
-  removed, unless the case is trimmed.
+  finished archive, with its manifest's hash, and the newest counts.
 - **Repaired until the trim.** A marked case that is not trimmed gets a new archive, and its 60 days
-  start again, when it has none that counts, or when an object the archive itself wrote is missing
-  or does not match. A lost upload is not repaired this way: see the trim.
+  start again, when it has none that counts, or when the daily check finds an object the archive
+  itself wrote missing or different. A lost upload is not repaired this way: see the trim.
+- **Without a row.** A run that was killed, a removal that failed or a commit whose outcome could not
+  be read can leave an archive, or part of one, that no row names. It is removed just before the case
+  gets its next archive, under the same gate. So what is left of a marked case stays while its archive
+  is good, and goes with its next one or with the case. The case's row is locked and its archives'
+  rows are read first. A run that still writes one has lost the gate by then: it has locked that row
+  already, and is waited for, or it gets no row. Of a trimmed case, and of a marked case without any
+  row, nothing is removed. A key that storage lists is used only if it is exactly that of an
+  archive's object of this case. A row that names another enterprise is hidden by row-level security
+  and protects nothing where the case has another row; the code writes none.
 
 Archiving never creates a runbook, and it leaves drafts and published runbooks alone.
 
@@ -336,7 +380,7 @@ under the case's prefix.
 
 After a restore from backup the job decides from what it finds. A marked case that is not trimmed
 and has no archive gets a new one; a trimmed case never does, as *The trim* says. A case that is no
-longer marked loses its archive, and is archived again when it is due. An undo made after that
+longer marked is archived again when it is due, and loses its old archive then. An undo made after that
 backup was taken is lost with it, and the operator repeats it. A deleted case stays deleted.
 
 ## Not in the first version

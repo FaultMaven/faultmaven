@@ -1,12 +1,13 @@
-"""One run of the archiving of finished cases (#3576), for ``fm-archive-cases``: each
-enterprise in turn, as the application's role. ``ICaseArchiver`` archives a case."""
+"""One run of the archiving of finished cases (#3576), for ``fm-archive-cases``, as
+the application's role: archive the cases that are due, each enterprise in turn, then
+check the archives. ``ICaseArchiver`` does either for one case."""
 
 import logging
 import time
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional
+from typing import Awaitable, Callable, Dict, List, Optional
 
 from sqlalchemy import select
 
@@ -20,6 +21,7 @@ from faultmaven.modules.case.contracts import (
     ArchivingEnd,
     ArchivingStopped,
     ICaseArchiver,
+    MarkedCase,
 )
 
 logger = logging.getLogger(__name__)
@@ -27,9 +29,18 @@ logger = logging.getLogger(__name__)
 #: A due case that is still not archived after this long fails the run.
 LATE_AFTER = timedelta(days=14)
 
+#: An archive that was not checked for longer than this fails the run.
+UNCHECKED_AFTER = timedelta(days=7)
+
 #: So many cases in a row that end in a storage error end the run: storage itself
 #: is failing then, and not one object.
 STORAGE_ERRORS = 3
+
+#: What the report says of a check that ended so, before its reason.
+_SAID = {
+    "renewed": "its archive was not good and a new one was written",
+    "damaged": "its archive, the only copy, is not good",
+}
 
 
 @dataclass
@@ -43,13 +54,35 @@ class ArchivingRun:
     ends: "Counter[str]" = field(default_factory=Counter)  # by ArchivingEnd.kind
     wrong: Dict[str, str] = field(default_factory=dict)  # what, by the case's id
     oldest_due: Optional[datetime] = None  # of the cases that wait for the next run
+    checks: "Counter[str]" = field(default_factory=Counter)  # by ArchivingEnd.kind
+    oldest_unchecked: Optional[datetime] = None  # since when; of those not found good
     stopped: str = ""  # the store whose failure ended the run
+    storage_errors: int = 0  # in a row
 
     @property
     def failed(self) -> bool:
         late = self.oldest_due and self.now - self.oldest_due > LATE_AFTER
+        unchecked = self.oldest_unchecked
+        late = late or unchecked and self.now - unchecked > UNCHECKED_AFTER
         unseen = not (self.enterprises or self.counting)
         return bool(self.stopped or self.wrong or late or unseen)
+
+    async def end_of(
+        self, ends: "Counter[str]", case_id: str, work: Awaitable[ArchivingEnd]
+    ) -> str:
+        """Do the work on the case, and count and report how it ended."""
+        try:
+            end = await work
+        except ArchivingStopped:
+            self.wrong[case_id] = "the run ended at this case"
+            raise
+        ends[end.kind] += 1
+        if end.reason and end.kind != "bad":
+            self.wrong[case_id] = f"{_SAID.get(end.kind, end.kind)}, {end.reason}"
+        self.storage_errors = self.storage_errors + 1 if end.storage_failed else 0
+        if self.storage_errors == STORAGE_ERRORS:
+            raise ArchivingStopped("the file storage")
+        return end.kind
 
 
 async def archive_cases(
@@ -63,18 +96,19 @@ async def archive_cases(
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     timer: Callable[[], float] = time.monotonic,
 ) -> ArchivingRun:
-    """Archive the cases that are due, ``max_cases`` at most, and begin none after
-    ``max_seconds``. The rest are counted. ``only``: the case of that id alone.
+    """Archive the cases that are due, ``max_cases`` at most, then check the archives
+    of the marked ones. Begin none after ``max_seconds``. The rest are counted.
+    ``only``: the case of that id alone.
 
-    Without a ``start``, or before that day, it takes no gate and writes nothing: it
-    counts the cases whose 90 days have passed. A store that fails ends the run."""
+    Without a ``start``, or before that day, it archives no case: it counts those
+    whose 90 days have passed. A store that fails ends the run."""
     now = clock()
     run = ArchivingRun(now, counting=start is None or now.date() < start)
     ends_at = timer() + max_seconds
-    storage_errors = 0
     bound = get_current_enterprise_id()
     try:
-        for enterprise_id in await _open_enterprises(now.date()):
+        enterprises = await _open_enterprises(now.date())
+        for enterprise_id in enterprises:
             # Every transaction from here on reads this enterprise's rows alone.
             set_current_enterprise_id(enterprise_id)
             run.enterprises += 1
@@ -89,23 +123,21 @@ async def archive_cases(
                 run.due += 1
                 if run.counting:
                     continue
-                end = ArchivingEnd("left")
                 if run.ends["archived"] < max_cases and timer() < ends_at:
-                    try:
-                        end = await archiver.archive(
-                            case_id, enterprise_id, start, accept_missing=accept_missing
-                        )
-                    except ArchivingStopped:
-                        run.wrong[case_id] = "the run ended at this case"
-                        raise
-                run.ends[end.kind] += 1
-                if end.kind in ("later", "left"):
+                    work = archiver.archive(
+                        case_id, enterprise_id, start, accept_missing=accept_missing
+                    )
+                    end = await run.end_of(run.ends, case_id, work)
+                else:
+                    run.ends[end := "left"] += 1
+                if end in ("later", "left"):
                     run.oldest_due = min(run.oldest_due or due_at, due_at)
-                elif end.kind != "archived":
-                    run.wrong[case_id] = f"{end.kind}, {end.reason}"
-                storage_errors = storage_errors + 1 if end.storage_failed else 0
-                if storage_errors == STORAGE_ERRORS:
-                    raise ArchivingStopped("the file storage")
+        marked: List[MarkedCase] = []
+        for enterprise_id in enterprises:
+            set_current_enterprise_id(enterprise_id)
+            of_it = await archiver.marked_cases(enterprise_id)
+            marked += [case for case in of_it if only in (None, case.case_id)]
+        await _check(archiver, run, marked, accept_missing, lambda: timer() < ends_at)
     except ArchivingStopped as error:
         run.stopped = error.store
         logger.error("The archiving run ended early", exc_info=error)
@@ -115,6 +147,36 @@ async def archive_cases(
     finally:
         set_current_enterprise_id(bound)
     return run
+
+
+async def _check(
+    archiver: ICaseArchiver,
+    run: ArchivingRun,
+    marked: List[MarkedCase],
+    accept_missing: bool,
+    in_time: Callable[[], bool],
+) -> None:
+    """Check the archives of the marked cases of all enterprises: those never checked
+    first, then the one checked longest ago. A case that needs a new archive, for
+    which its uploads are read, gets it once every other case was looked at."""
+    look, renew = deque(sorted(marked)), deque()
+    while left := look or renew:
+        # After a storage error the one checked last: those that fail every day are
+        # in front, and three of them would keep all others from their check.
+        case = left.pop() if run.storage_errors else left.popleft()
+        id, of_it = case.case_id, (case.case_id, case.enterprise_id)
+        if in_time():
+            set_current_enterprise_id(case.enterprise_id)
+            how = {"renew": left is renew, "accept_missing": accept_missing}
+            end = await run.end_of(run.checks, id, archiver.check(*of_it, **how))
+        else:
+            run.checks[end := "left"] += 1
+            if left is renew:
+                run.wrong[id] = "its archive is not good, and no time was left"
+        if end == "bad":
+            renew.append(case)
+        elif end not in ("good", "renewed"):
+            run.oldest_unchecked = min(run.oldest_unchecked or case.since, case.since)
 
 
 async def _open_enterprises(today: date) -> List[str]:

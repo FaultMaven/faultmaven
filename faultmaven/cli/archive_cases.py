@@ -1,9 +1,10 @@
-"""Archive the finished cases that are due (#3576), in every enterprise.
+"""Archive the finished cases that are due (#3576), in every enterprise, then check
+the archives in the time that is left.
 
 For the hosted service (``DEPLOYMENT_MODE=cloud``), with the API's settings and its
 database role: one run of ``faultmaven/infrastructure/tasks/archive_cases.py``.
 Without ``CASE_ARCHIVING_START_DATE``, or before it, it archives nothing and counts
-the cases whose 90 days have passed.
+the cases whose 90 days have passed. The archives there are, it still checks.
 
 One case is bounded only by the time limits of its database statements and of its
 calls to storage and Redis. SIGTERM ends the run at once: its case is then as it was,
@@ -14,8 +15,9 @@ Exit codes
 | 0 | the run ended; cases in use, or left by a limit, wait for the next one |
 | 1 | refused (nothing done); ended early by a store's failure or SIGTERM; a case
       failed or was refused, as when an upload is not in storage; a finished case has
-      no end time; and, unless it only counts, no enterprise was seen, or a case was
-      left more than 14 days after it was due |
+      no end time; an archive was not good, also when a new one was written, or was
+      not checked for 7 days; and, unless it only counts, no enterprise was seen, or
+      a case was left more than 14 days after it was due |
 | 2 | argparse usage error |
 """
 
@@ -39,7 +41,8 @@ from faultmaven.config.tls_root_set import apply_root_set
 _SUMMARY = (
     "Archive the finished cases that are due, in every enterprise "
     "(DEPLOYMENT_MODE=cloud). Before CASE_ARCHIVING_START_DATE, or without one, "
-    "archive nothing and count the cases whose 90 days have passed."
+    "archive nothing and count the cases whose 90 days have passed. Then check the "
+    "archives there are, in the time that is left."
 )
 
 
@@ -107,10 +110,20 @@ def _print(run: Any, start: Any, named: Optional[str]) -> None:
         )
     if run.oldest_due:
         print(f"The oldest that waits: due {(run.now - run.oldest_due).days} days ago")
+    if ends := run.checks:
+        print(
+            f"Archives checked: Good: {ends['good']}  New: {ends['renewed']}  "
+            f"Damaged: {ends['damaged']}  Later: {ends['later']}  "
+            f"Refused: {ends['refused']}  Failed: {ends['failed']}  "
+            f"Left by the time: {ends['left']}"
+        )
+    if run.oldest_unchecked:
+        days = (run.now - run.oldest_unchecked).days
+        print(f"The archive not checked for longest: {days} days")
     for case_id, what in run.wrong.items():
         print(f"Case {case_id}: {what}")
-    if named and not (run.due or run.wrong or run.stopped):
-        print(f"Case {named}: not due, or not found")
+    if named and not (run.due or run.checks or run.wrong or run.stopped):
+        print(f"Case {named}: neither due nor archived, or not found")
     if run.stopped:
         print(f"❌ The run ended early: {run.stopped} failed.", file=sys.stderr)
 
@@ -121,10 +134,10 @@ def main() -> None:
     apply_root_set()
     parser = argparse.ArgumentParser(prog="fm-archive-cases", description=_SUMMARY)
     cases, minutes = "archive at most this many (300)", "begin no case after (30)"
-    lost = "with --case: archive it though uploads of it are not in storage"
+    lost = "with --case: write its archive though uploads of it are not in storage"
     parser.add_argument("--limit", type=int, default=300, metavar="CASES", help=cases)
     parser.add_argument("--minutes", type=int, default=30, help=minutes)
-    parser.add_argument("--case", metavar="ID", help="archive this case alone")
+    parser.add_argument("--case", metavar="ID", help="this case alone")
     parser.add_argument("--accept-missing-uploads", action="store_true", help=lost)
     args = parser.parse_args()
     if args.accept_missing_uploads and not args.case:
