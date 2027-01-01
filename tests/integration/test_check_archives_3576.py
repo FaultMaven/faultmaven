@@ -416,6 +416,27 @@ async def test_an_object_that_is_not_read_hides_no_damage(
     assert "secret-host" not in caplog.text and old not in caplog.text
 
 
+@pytest.mark.parametrize("trimmed", [False, True])
+async def test_a_cancel_in_the_look_is_no_object_that_is_not_read(
+    here, trimmed  # noqa: F811
+):
+    """It comes at the second object, with the damage of the first one found."""
+    case = await _marked(here, trimmed)
+    rows = await _rows(here, case)
+    _damage(_folder(here, case) / rows[0][0] / TEXT, "missing")
+
+    async def stop():
+        run.cancel()
+        await asyncio.sleep(0)
+
+    here.steps[f"{'read' if trimmed else 'size'} {CONTENT}"] = stop
+    run = asyncio.create_task(here.run())
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert not await here.held(case)
+    assert await _rows(here, case) == rows
+
+
 @pytest.mark.parametrize("database_too", [False, True])
 @pytest.mark.parametrize("marked", [False, True])
 async def test_storage_that_is_gone_ends_the_run_at_the_first_case(
