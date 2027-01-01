@@ -7,6 +7,7 @@ The delete route over the case service, on the databases and record stores of
 from __future__ import annotations
 
 import asyncio
+import functools
 from types import SimpleNamespace
 
 import fakeredis
@@ -70,6 +71,20 @@ class _Store:
         return self.held.pop(case_id, 0)
 
 
+def _app():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    return app
+
+
+@functools.cache
+def _declared():
+    """The answers the route declares. The schema is the same for every test, and
+    building it takes longer than most of them."""
+    path = "/api/v1/cases/{case_id}"
+    return _app().openapi()["paths"][path]["delete"]["responses"]
+
+
 @pytest.fixture
 async def order(here):  # noqa: F811
     """``here`` with one case holding data, and its creator's DELETE."""
@@ -81,11 +96,9 @@ async def order(here):  # noqa: F811
     here.key = (here.enterprise, here.id)
     here.store.held[here.id] = 3
 
-    app = FastAPI()
-    app.include_router(router, prefix="/api/v1")
+    app, declared = _app(), _declared()
     app.dependency_overrides[_di_get_case_service_dependency] = lambda: here.service
     app.dependency_overrides[require_authentication] = lambda: _user(creator)
-    declared = app.openapi()["paths"]["/api/v1/cases/{case_id}"]["delete"]["responses"]
 
     async def delete():
         answer = await here.client.delete(f"/api/v1/cases/{here.id}")

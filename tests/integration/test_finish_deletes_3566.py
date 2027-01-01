@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import fakeredis.aioredis as fakeredis_aio
 import pytest
-from sqlalchemy import insert, make_url
+from sqlalchemy import insert, make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from faultmaven.config.settings import reset_settings
@@ -35,7 +35,6 @@ from faultmaven.modules.case.infrastructure.sessionless_case_repository import (
 )
 from faultmaven.utils.exception_name import exception_log_name
 from tests.case_builders import make_case
-from tests.integration.security.conftest import _execute
 from tests.integration.test_deletion_mark_triggers import _TABLES, _World
 from tests.integration.test_deletion_records import (  # noqa: F401 - bucket, db: fixtures
     _REQUIRES_BOTO3,
@@ -125,7 +124,9 @@ class _Deployment:
         return stored["storage_key"]
 
     async def rows(self, statement, **params):
-        return await _execute(self.db.owner, statement, params=params)
+        async with self.world.engine.begin() as conn:
+            result = await conn.execute(text(statement), params)
+            return list(result) if result.returns_rows else []
 
     async def left(self, case_id):
         """How many of the case's row, its share and its audit row there are."""
