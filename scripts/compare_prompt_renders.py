@@ -24,14 +24,10 @@ from collections import Counter, defaultdict
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VARIANTS = "tests/unit/core/investigation/prompts/prompt_variants.py"
-sys.path.insert(0, str(ROOT))
-
-from faultmaven.utils.token_estimation import estimate_tokens  # noqa: E402
-from tests import offline_tiktoken  # noqa: E402
 
 
-def render(commit: str, out: pathlib.Path) -> dict[str, str]:
-    """The texts of *commit* by file name, also written to *out*."""
+def render(commit: str, out: pathlib.Path) -> tuple[dict[str, str], dict[str, int]]:
+    """The texts of *commit* by file name, and their tokens; *out* gets both."""
     out.mkdir(parents=True)
     git = ["git", "-C", str(ROOT), "archive", commit]
     archive = subprocess.run(git, check=True, capture_output=True).stdout
@@ -44,7 +40,8 @@ def render(commit: str, out: pathlib.Path) -> dict[str, str]:
         run = [sys.executable, "-m", VARIANTS[:-3].replace("/", "."), out.resolve()]
         env = {**os.environ, "PYTHONPATH": tree}
         subprocess.run(run, check=True, cwd=tree, env=env, stderr=subprocess.DEVNULL)
-    return {path.stem: path.read_text() for path in sorted(out.iterdir())}
+    texts = {path.stem: path.read_text() for path in sorted(out.glob("*.txt"))}
+    return texts, json.loads((out / "tokens.json").read_text())
 
 
 def leaves(node, path=()) -> set:
@@ -70,21 +67,19 @@ def changes(old: str, new: str):
             yield " ".join(a[i:j]), " ".join(b[k:m])
 
 
-def summary(base: dict[str, str], head: dict[str, str]) -> str:
-    def tokens(texts) -> int:
-        return sum(estimate_tokens(t, provider="openai", model="gpt-4") for t in texts)
-
+def summary(old: tuple, new: tuple) -> str:
+    (base, was_tokens), (head, now_tokens) = old, new
     rows, passages = defaultdict(list), defaultdict(Counter)
     for name in sorted(base.keys() | head.keys()):
         pair = base.get(name, ""), head.get(name, "")
         if pair[0] != pair[1]:
             row = re.sub("__.*", "", name)
-            rows[row].append(pair)
+            rows[row].append((was_tokens.get(name, 0), now_tokens.get(name, 0)))
             for change in changes(*pair):
                 passages[change][row] += 1
     lines = ["| Changed texts | Tokens before | After | Change |", "|---|---|---|---|"]
     for row, pairs in rows.items():
-        was, now = map(tokens, zip(*pairs))
+        was, now = map(sum, zip(*pairs))
         lines.append(f"| {row} ({len(pairs)}) | {was} | {now} | {now - was:+} |")
     same = sum(base.get(name) == text for name, text in head.items())
     lines += ["", f"{same} of {len(head)} texts are the same.", ""]
@@ -97,7 +92,6 @@ def summary(base: dict[str, str], head: dict[str, str]) -> str:
 if __name__ == "__main__":
     if len(sys.argv) != 4:
         sys.exit(__doc__)
-    offline_tiktoken.install()
     target = pathlib.Path(sys.argv[3])
     sides = (render(c, target / s) for c, s in zip(sys.argv[1:3], ("base", "head")))
     (target / "summary.md").write_text(summary(*sides))

@@ -5,7 +5,7 @@ size ledger counts these texts, the named-things check reads them, and
 ``scripts/compare_prompt_renders.py`` writes them for two commits.
 
 ``python -m tests.unit.core.investigation.prompts.prompt_variants DIR`` writes each
-text to a file in DIR. With ``--ledger`` for DIR it writes the counts to
+text to a file in DIR, and their sizes to ``tokens.json``. With ``--ledger`` for DIR it writes the counts to
 ``prompt_ledger.json`` and leaves the record of the last full read as it is.
 """
 
@@ -189,10 +189,13 @@ def main(target: str) -> None:
         ledger["tokens"] = counts()
         LEDGER.write_text(json.dumps(ledger, indent=1) + "\n")
         return
+    tokens = {}
     for row, columns in texts().items():
         for column, text in columns.items():
-            name = f"{row}__{column}.txt".replace("/", "_").replace(" ", "-")
-            pathlib.Path(target, name).write_text(text)
+            name = f"{row}__{column}".replace("/", "_").replace(" ", "-")
+            pathlib.Path(target, f"{name}.txt").write_text(text)
+            tokens[name] = cases.count(text)
+    pathlib.Path(target, "tokens.json").write_text(json.dumps(tokens, indent=1))
 
 
 if __name__ == "__main__":
