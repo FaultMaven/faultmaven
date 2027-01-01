@@ -89,8 +89,11 @@ PREFIX_ALLOWLIST = {
     "page_capture_hint",
     # Constant per processing mode: the standard grounding block, or the
     # observation-time definition alone when knowledge_query / agent_meta
-    # waive grounding. A mode turn misses the cache, which is correct.
+    # waive grounding. A mode turn misses the cache, which is correct. TREATMENT
+    # leaves out one line, for a field its schema lacks.
     "evidence_grounding",
+    # The pointer to a section only some stages and modes hold, or "" (#3709).
+    "compliance_rule",
     # Constant per processing mode: the reasoning block, or "" when waived.
     "diagnostic_reasoning",
     # The turn's given tool set, stated (#1939). It varies with the deployment

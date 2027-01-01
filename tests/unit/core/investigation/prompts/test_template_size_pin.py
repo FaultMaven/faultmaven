@@ -49,20 +49,20 @@ _EVERY_TOOL = frozenset(
 _TOOLS = {"no-tools": frozenset(), "every-tool": _EVERY_TOOL}
 
 #: Ceilings in tokens (``len // 4``), set from the measured sizes (in
-#: brackets) when #3405's third cut landed. Lower one when a cut lands; raising
+#: brackets) after #3709's cuts. Lower one when a cut lands; raising
 #: one is the decision this file exists to surface. DIAGNOSIS is pinned on a
 #: symptom-verified case too: Zone 1's procedure renders in the per-turn tail
 #: only until the symptom is verified (#3405), and the squeezed late turns are
 #: verified ones.
 CEILINGS = {
-    ("diagnosis", "no-tools"): 25_000,  # [24,985]
-    ("diagnosis", "every-tool"): 26_000,  # [25,964]
-    ("diagnosis-verified", "no-tools"): 24_500,  # [24,474]
-    ("diagnosis-verified", "every-tool"): 25_350,  # [25,313]
-    ("mitigation", "no-tools"): 17_200,  # [17,169]
-    ("mitigation", "every-tool"): 17_750,  # [17,705]
-    ("treatment", "no-tools"): 20_350,  # [20,316]
-    ("treatment", "every-tool"): 20_850,  # [20,829]
+    ("diagnosis", "no-tools"): 25_000,  # [24,926]
+    ("diagnosis", "every-tool"): 26_000,  # [25,905]
+    ("diagnosis-verified", "no-tools"): 24_500,  # [24,418]
+    ("diagnosis-verified", "every-tool"): 25_350,  # [25,261]
+    ("mitigation", "no-tools"): 17_200,  # [17,105]
+    ("mitigation", "every-tool"): 17_750,  # [17,614]
+    ("treatment", "no-tools"): 20_200,  # [20,188]
+    ("treatment", "every-tool"): 20_750,  # [20,699]
 }
 #: How far under its ceiling a rendering may sit before the ceiling must be
 #: lowered to bank the cut.

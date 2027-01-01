@@ -185,7 +185,7 @@ earlier file with a usable index or a row (rule 2), and asks as that statement s
 | "ALREADY PROVIDED": "look for it among the listed files", "If none can be it, say what you have and ask for it" (`INVESTIGATION_BASE`) | evidence | Holds by `LISTED FILES` |
 | "Summaries stay when a file's text does not fit" (`INVESTIGATION_BASE`) | evidence | Holds while every row's summary fits; rows that do not are counted in the omission marker |
 | Next data point: "Otherwise ask the user for it as LISTED FILES says" (`evidence_grounding_block`) and "Ask the user for it, as LISTED FILES says" (`next_data_point_fetch`), both without search tools | evidence | Holds by `LISTED FILES` |
-| Data not sent: "For data never sent" (`_EVIDENCE_EXAMPLES`), "ASK the user for data they have not sent" (`_GROUNDING_FORBIDDEN_REST`), "When the user has sent no relevant evidence" (`_DIAGNOSTIC_REASONING_BLOCK`), "data never sent is neither a revision nor a false alarm — ask for the data" (`_get_diagnosis_focus_emphasis`), "If a sent file is itself corrupted, incomplete or unusable" and "what specific unsent data or input would unblock you" (`INVESTIGATION_BASE`) | evidence | Holds by `LISTED FILES` |
+| Data not sent: "For data never sent" (`_DATA_NEVER_SENT`), "ASK the user for data they have not sent" (`_GROUNDING_FORBIDDEN_REST`), "When the user has sent no relevant evidence" (`_DIAGNOSTIC_REASONING_BLOCK`), "data never sent is neither a revision nor a false alarm — ask for the data" (`_get_diagnosis_focus_emphasis`), "If a sent file is itself corrupted, incomplete or unusable" and "what specific unsent data or input would unblock you" (`INVESTIGATION_BASE`) | evidence | Holds by `LISTED FILES` |
 | The omission marker: "received but not shown this turn: see LISTED FILES" (`_omitted_marker`, without `search_file`) | evidence | Holds: it counts rows and this turn's files. The engine's own inferences, which nobody sent, have their own count |
 | "Nothing received: What data can you share?" (`INQUIRY_TEMPLATE`) | evidence | Holds by `LISTED FILES` |
 | Symptom and cause: "look in `<evidence_collected>` … (or ask the user, as LISTED FILES says)" (`_symptom_signature_step`, without `search_file`); "ask as LISTED FILES says, naming the exact file, window and command" (`_search_strategy`), "asked for the same way" (`_zone_searches`), without search tools | evidence | Holds by `LISTED FILES` |
@@ -211,6 +211,26 @@ earlier file with a usable index or a row (rule 2), and asks as that statement s
 | "If you proposed a diagnostic command or query in a prior turn" (`INVESTIGATION_BASE`); "Check: prior evidence in the case" (`_READING_DISCIPLINE_BLOCK`); "Ask on Inconsistencies" (`rca_diagnosis_block`); "say when a count or a specific line would need the raw file" (`inquiry_reading_uploaded_files`, without `search_file`); "You MUST read the evidence in `<evidence_collected>`" (`_build_da_system_instruction`, without a file reader) | conversation, evidence | Holds: each acts only on what it can see |
 
 What the rules leave open is in §15.
+
+**Rules for the text.** They hold for everything fixed that a turn sends: the
+templates, the tool messages, the reply schemas and the tool definitions.
+
+1. **A behaviour is stated in one place.** Other texts point to it.
+2. **An instruction gives the purpose and the next step,** not a ban on a result.
+   When the model gets something wrong, give it what it lacks.
+3. **A text names only the sections, fields and tools that its variant holds.** A
+   sentence that needs another is rendered only where that is given (§2.2 of
+   [Prompt Assembly](./prompt-assembly-architecture.md) does this for tools).
+4. **New text removes what it replaces.**
+5. **The whole text is read again, every variant in full,** before the live test of
+   each later stage of #3643, and when the total in the ledger has risen 5% since the
+   last read.
+
+`test_prompt_text_3709.py` (`tests/unit/core/investigation/prompts/`) checks rule 3 for
+fields and sections, with the known faults listed (#3711), and rule 5's 5% against
+`prompt_ledger.json`, which holds the size of each text and the last full read. To
+compare two commits, run `python scripts/compare_prompt_renders.py BASE HEAD OUT_DIR`:
+it writes every text in full for both, and a summary of what differs.
 
 ---
 
@@ -608,14 +628,14 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
 
 **Where the boundary is.** The fallback is for a target the template cannot
 fit. The template is most of the jar: on a minimal case (`len // 4`, through
-`get_prompt_for_case`, after #3405's third cut) the investigating templates
-measure 24,985 (DIAGNOSIS), 17,169 (MITIGATION) and 20,316 (TREATMENT) tokens
-with no tools, and 25,964, 17,705 and 20,829 with every tool name. DIAGNOSIS on
+`get_prompt_for_case`, after #3709's cuts) the investigating templates
+measure 24,926 (DIAGNOSIS), 17,105 (MITIGATION) and 20,188 (TREATMENT) tokens
+with no tools, and 25,905, 17,614 and 20,699 with every tool name. DIAGNOSIS on
 a symptom-verified case, as every squeezed late turn of the stored corpus was,
-measures 24,474 and 25,313:
+measures 24,418 and 25,261:
 Zone 1's procedure renders only until the symptom is verified. The smallest
-target that emits the main template on a minimal case is 11,546 (INQUIRY),
-18,859 (MITIGATION), 22,006 (TREATMENT) and 26,693 (DIAGNOSIS; 27,602 with
+target that emits the main template on a minimal case is 11,237 (INQUIRY),
+18,808 (MITIGATION), 21,891 (TREATMENT) and 26,629 (DIAGNOSIS; 27,608 with
 tools).
 Below those, every turn runs on the fallback (about 560 tokens), so a target
 chosen to fit a small model's window gives investigations no evidence,

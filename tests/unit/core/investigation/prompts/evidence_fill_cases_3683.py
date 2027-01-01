@@ -271,22 +271,11 @@ def fixed_prompt(stage: str, mode: str, tools: str) -> str:
         )
 
 
-def fixed_tokens() -> dict[str, dict[str, int]]:
-    return {
-        f"{stage}/{mode}": {
-            tools: count(fixed_prompt(stage, mode, tools)) for tools in TOOL_SETS
-        }
-        for stage in STAGES
-        for mode in MODES
-    }
-
-
 def captured() -> dict:
     return {
         "recorded": recorded_sections(),
         "built": built_sections(),
         "empty head": empty_head_sections(),
-        "fixed_tokens": fixed_tokens(),
     }
 
 

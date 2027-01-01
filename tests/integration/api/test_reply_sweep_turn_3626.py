@@ -198,7 +198,7 @@ def turn(send, monkeypatch):  # noqa: F811
     for schema in CASES:  # a third of a turn's time, and the same each time
         published = schema.model_json_schema()
         monkeypatch.setattr(
-            schema, "model_json_schema", lambda p=published: copy.deepcopy(p)
+            schema, "model_json_schema", lambda p=published, **_: copy.deepcopy(p)
         )
 
     def run(schema, reply, call=None, unit=re.compile(UNIT)):

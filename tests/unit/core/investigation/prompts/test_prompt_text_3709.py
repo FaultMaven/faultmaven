@@ -294,7 +294,12 @@ def _ledger() -> dict:
 
 
 def _total(tokens: dict) -> int:
-    return sum(sum(columns.values()) for columns in tokens.values())
+    """Each text counts, also in a merged row: two that part are no growth."""
+    return sum(
+        count * len(rows.split(", ")) * len(columns.split(", "))
+        for rows, counts in tokens.items()
+        for columns, count in counts.items()
+    )
 
 
 def test_the_ledger_holds_the_size_of_every_fixed_text():

@@ -5,6 +5,7 @@ loop that pins reasoning to "none" for tools it cannot use.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
@@ -152,6 +153,26 @@ async def test_single_shot_call_carries_intent_and_floor_when_declared():
     assert kwargs["reasoning_intent"] is ReasoningIntent.INFERENCE
     assert kwargs["min_output_tokens"] == TOOLLESS_INFERENCE_OUTPUT_FLOOR
     assert "tools" not in kwargs
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_single_shot_call_sends_the_schema_without_property_titles():
+    """#3709, as the adapters send it: test_schema_titles_3709."""
+    engine, provider = _engine_with_recording_provider()
+    await engine.generator.generate_structured_output(
+        "prompt",
+        InvestigationResponse_Diagnosis,
+        case=_case(),
+        user_message="hi",
+        redaction_ctx=disabled_redaction(),
+    )
+    asked = provider.get_structured_output_strategy.call_args.args[0]
+    assert asked["title"] == "InvestigationResponse_Diagnosis"
+    assert asked["properties"]["agent_response"]["description"]
+    for shown in (json.dumps(asked), provider.route.call_args.kwargs["prompt"]):
+        assert "agent_response" in shown
+        assert '"title": "Agent Response"' not in shown
 
 
 @pytest.mark.unit

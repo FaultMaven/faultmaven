@@ -601,8 +601,8 @@ async def test_a_fold_failure_also_omits_the_checklist(monkeypatch, failures):
         .replace(places["milestones"], MILESTONES_OMITTED)
         .replace(_ACTION_HALF, "")
         .replace(
-            "===\n\nSTATE: INVESTIGATING",
-            f"===\n\n{PROGRESS_OMITTED}\n\nSTATE: INVESTIGATING",
+            "===\n\n<case_identity>",
+            f"===\n\n{PROGRESS_OMITTED}\n\n<case_identity>",
         )
     )
     assert _rest(prompt, _block(prompt)) == _rest(want, _block(whole))

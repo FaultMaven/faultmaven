@@ -233,7 +233,9 @@ def test_every_stage_that_asks_for_checks_carries_the_rule(stage, given):
     assert flat.count(_RULE) == 1
     # Named as the schema spells it, so the model can write it.
     assert '`journal_entries` with `entry_type: "blocker"`' in flat
-    assert "also when you raise `missing_critical_data`" in flat
+    # Only a stage whose schema has the field is told of it; MITIGATION's has it.
+    raises = "also when you raise `missing_critical_data`"
+    assert (raises in flat) is (stage != "treatment")
     assert (
         "When no source still available can supply a `causal_verification` "
         "need's data, set `obtainability=unobtainable` on that need" in flat

@@ -931,7 +931,6 @@ YOUR TASK:
 
 === CURRENT CASE (this turn's state, evidence and conversation follow) ===
 {focus_emphasis}                               ← rendered here
-STATE: INVESTIGATING
 {identity}
 ...
 ```

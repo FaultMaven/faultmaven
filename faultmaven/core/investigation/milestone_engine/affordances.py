@@ -568,7 +568,7 @@ def _schema_prompt_instruction(schema: dict) -> str:
     ``evidence_trail``, milestone/outcome ``state_updates``, 2-4
     ``suggested_follow_ups``. Response models that don't carry that shape
     (TerminalResponse, InquiryResponse) must not receive it: instructing
-    "outcome: REQUIRED" against a schema with no such field, or "2-4
+    "outcome: …" against a schema with no such field, or "2-4
     suggestions" on a turn whose template says to leave them empty, misleads
     exactly the weak providers this path serves. The gate keys on the schema
     itself — does it declare ``evidence_trail``? — so any future model
