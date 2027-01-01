@@ -149,22 +149,22 @@ GIVEN_SETS = {"toolless": NO_TOOLS, "default_six": DEFAULT_GIVEN}
 @pytest.mark.parametrize("given", GIVEN_SETS.values(), ids=GIVEN_SETS.keys())
 class TestEvidenceRows:
     def test_tier_a_and_tier_b_rows_with_a_held_file_are_file_backed(self, given):
-        # Five rows over five held files: the three newest render the file
-        # extract (Tier A), the two oldest only their summary (Tier B).
+        # Five rows over five held files. With tools, a search step: the three
+        # newest render in full (Tier A, the extract elided), the two oldest
+        # only their summary (Tier B). Without, each is a summary (#3683).
         files = [_file(i, turn=i + 1) for i in range(1, 6)]
         rows = [_evidence(i, _fid(i), turn=i + 1) for i in range(1, 6)]
 
-        rendered = _build_evidence_context(_case(files, rows), given_tools=given)
+        rendered = _build_evidence_context(
+            _case(files, rows), "directed_analysis", given_tools=given
+        )
 
         for i in range(1, 6):
             tag = _open_tag(rendered, "evidence", id=_eid(i))
             assert FILE_BACKED in tag, tag
-        # Non-vacuity: the rows really span both tiers.
-        for tier_a in (3, 4, 5):
-            assert f"STRUCT-{tier_a}" in rendered
-        for tier_b in (1, 2):
-            assert f"STRUCT-{tier_b}" not in rendered
-            assert f"summary {tier_b}" in rendered
+            assert f"summary {i}" in rendered
+        # Non-vacuity: with tools the rows really span both tiers.
+        assert rendered.count("<file_extract role=") == (3 if given else 0)
         assert OLD_ATTRIBUTE not in rendered
 
     @pytest.mark.parametrize("with_older_rows", [False, True], ids=["tier_a", "tier_b"])
@@ -205,12 +205,13 @@ class TestEvidenceRows:
             [unstored, *held] if with_older_rows else [unstored],
         )
 
-        rendered = _build_evidence_context(case, given_tools=given)
+        rendered = _build_evidence_context(case, "directed_analysis", given_tools=given)
 
         tag = _open_tag(rendered, "evidence", id=_eid(9))
         assert FILE_BACKED not in tag, tag
         assert f'file_id="{_fid(9)}"' in tag, tag
-        assert ("STRUCT-9" in rendered) is not with_older_rows  # the tier is real
+        # The tier is real with tools; without, its text has its own block (#3683).
+        assert ("STRUCT-9" in rendered) is not bool(given and with_older_rows)
         if with_older_rows:
             for i in range(1, 4):
                 assert FILE_BACKED in _open_tag(rendered, "evidence", id=_eid(i))
@@ -379,7 +380,7 @@ class TestInstructionsKeyOnTheNewAttribute:
 
         assert (
             "the `id` of an <evidence> block or the `file_id` of an <uploaded_file> "
-            "block, which is how a file uploaded this turn appears"
+            "block."
         ) in block
         for name in ("search_file", "deep_analysis"):
             assert (f"calling {name}" in block or f"or {name}," in block) is (
@@ -415,7 +416,7 @@ class TestInstructionsKeyOnTheNewAttribute:
         # This turn's file is read by its file_id (#3596).
         assert (
             "the id of an <evidence> block, or the file_id of an <uploaded_file> "
-            "block, which is how a file uploaded this turn appears"
+            "block."
         ) in text
         assert "SEARCHABLE EVIDENCE" not in text
         assert OLD_ATTRIBUTE not in text

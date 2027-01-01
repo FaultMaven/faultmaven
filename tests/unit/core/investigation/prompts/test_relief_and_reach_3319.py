@@ -661,19 +661,21 @@ def test_each_blocker_kind_reopens_by_its_own_rule():
 
 #: sha256 of each stage's instructions with the shared evidence-needs block
 #: masked, as rendered on main at 512537e1e: the stage-specific MITIGATION and
-#: TREATMENT text this change leaves byte for byte as it was.
+#: TREATMENT text this change leaves byte for byte as it was. #3683 recaptured
+#: both TREATMENT texts and the tool-less MITIGATION one: each asks for data as
+#: LISTED FILES says.
 _STAGE_DIGESTS_ON_MAIN = {
     ("mitigation", "tools"): (
-        "68e75ad5750a6337be1835c18ffdbdb3306d486636a75c71ae70c54336bb6c97"
+        "68e75ad5750a6337be1835c18ffdbdb3306d486636a75c71ae70c54336bb6c97"  # pragma: allowlist secret
     ),
     ("mitigation", "toolless"): (
-        "7ee98c9c8c7849d65fa99acc01439e6dd569ef649381622336768a68e2c45567"
+        "e48e87a8ff874a547d487e37e477b4dd8d922ed96b7e6cff703d72e7fa42957d"  # pragma: allowlist secret
     ),
     ("treatment", "tools"): (
-        "75677c6de16d6a279e3caf3b49c99e9bd568aaa510476046049af2adfd075da1"
+        "e93638d7824a13447625e9a9b62a42fc535a9a821350000a5e0b66fc7f36e648"  # pragma: allowlist secret
     ),
     ("treatment", "toolless"): (
-        "088b04de19cb7be3ec02e0c698dc3ef2bef490989d851fcd68ed3a85f86dfca2"
+        "75c6ef8adffc39c84008ca770102117f60ced9f27dae49005f283652fa687c00"  # pragma: allowlist secret
     ),
 }
 

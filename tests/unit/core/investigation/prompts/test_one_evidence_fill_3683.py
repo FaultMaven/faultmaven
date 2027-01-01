@@ -1,0 +1,398 @@
+"""#3683: one fill for the evidence section, and one sentence on what it lists.
+
+On a step that reads files here, each earlier file has one place: its text in its
+own block, or a line that names it, or a count in the grouped line. Evidence rows
+are summaries beside them. A directed-analysis step that can search keeps its own
+render, and gains the grouped line. The instructions ask the user for data only as
+LISTED FILES says. Cases and ``main``'s output: ``evidence_fill_cases_3683``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+from faultmaven.config.settings import get_settings
+from faultmaven.core.investigation.prompts.context_builder import evidence
+from faultmaven.core.investigation.prompts.context_builder.history import (
+    _build_state_summary,
+)
+from faultmaven.infrastructure.security.secrets import engine
+from faultmaven.modules.case.contracts import EvidenceSourceType
+from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
+from tests.unit.core.investigation.prompts import evidence_fill_cases_3683 as cases
+from tests.unit.core.investigation.prompts.evidence_fill_cases_3683 import (
+    NO_TOOLS,
+    case,
+    file,
+    grouped,
+    measure,
+    output,
+    row,
+    section,
+    unnamed,
+)
+
+pytestmark = pytest.mark.unit
+
+ORACLE = json.loads((cases.HERE / "evidence_fill_oracle_3683.json").read_text())
+ROOMY = 50_000
+ROWS = pytest.mark.parametrize("rows", [True, False], ids=["rows", "no rows"])
+GIVEN = pytest.mark.parametrize(
+    "given", [NO_TOOLS, DEFAULT_GIVEN], ids=["reads", "searches"]
+)
+NOT_SHOWN = 'text="received, not shown"'
+
+
+def _tags(text: str, uf, element: str = "uploaded_file") -> list[str]:
+    """The opening tags of *element* that carry *uf*'s id."""
+    return re.findall(rf'<{element} [^>]*file_id="{uf.file_id}"[^>]*>', text)
+
+
+def _in_text(text: str, files: list) -> list[int]:
+    """The turns of *files* whose own text the section shows."""
+    return [
+        uf.uploaded_at_turn
+        for uf in files
+        if re.search(
+            rf'<uploaded_file file_id="{uf.file_id}"[^>]*[^/]>\n    <file_extract', text
+        )
+    ]
+
+
+# --- One place for each file -------------------------------------------------
+
+
+def test_a_cited_files_text_is_in_its_own_block_beside_its_row():
+    files = [file(1, 1, output(1)), file(2, 2, output(2))]
+    finding = row(1, files[0], extract="worker-1 handled request 00001")
+    text = section(case(4, files, [finding]), ROOMY)
+
+    (tag,) = _tags(text, files[0], "evidence")
+    assert 'turn="1"' in tag and "text=" not in tag
+    assert "<summary" in text and "<verbatim_quote" in text
+    for uf in files:
+        assert text.count(uf.structural_index) == 1
+        assert len(_tags(text, uf)) == 1
+    assert text.index(tag) < text.index(files[0].structural_index)
+    assert text.index(files[0].file_id) < text.index(files[1].file_id)
+    assert "<earlier_files" not in text
+
+
+def test_a_row_says_when_its_files_text_is_not_shown():
+    files = [file(1, 1, output(1, 3900)), file(2, 2, output(2, 300))]
+    a_case = case(4, files, [row(1, files[0]), row(2, files[1])])
+    text = section(a_case, 700)
+
+    assert _in_text(text, files) == [2]
+    (cut,) = _tags(text, files[0], "evidence")
+    (whole,) = _tags(text, files[1], "evidence")
+    assert 'turn="1" text="not shown"' in cut
+    assert 'turn="2"' in whole and "text=" not in whole
+    assert not _tags(text, files[0]), "its row names it"
+
+
+def test_a_file_with_no_index_is_listed_by_its_row_alone():
+    empty = file(1, 1, "")
+    text = section(case(3, [empty], [row(1, empty)]), ROOMY)
+    (tag,) = _tags(text, empty, "evidence")
+    assert 'text="not shown"' in tag and not _tags(text, empty)
+
+
+def test_a_cited_page_keeps_its_order_and_its_advisory(monkeypatch):
+    """The sections the question names survive the item cap, and the row's
+    low-confidence advisory stands above the text."""
+    page = cases.crowded(True).uploaded_files[3]
+    finding = row(4, page, turn=4)
+    marker = (' confidence="low"', "[Low confidence.]")
+    monkeypatch.setattr(evidence, "_confidence_marker", lambda ev: marker)
+    text = section(case(5, [page], [finding]), ROOMY, user_query="is the pool full?")
+    block = text[text.index(_tags(text, page)[0]) :]
+    assert block.index("value 9: pool full") < block.index("value 0: ok")
+    assert block.count("[Low confidence.]\n") == 1
+
+
+@GIVEN
+@ROWS
+def test_a_chosen_file_is_listed_by_its_name(rows, given):
+    named = file(1, 1, output(1), filename="nginx.log", upload_source="file_upload")
+    a_case = case(3, [named], [row(1, named)] if rows else [])
+    text = section(a_case, ROOMY, given)
+    assert unnamed(text, a_case) == []
+    tags = _tags(text, named, "evidence") + _tags(text, named)
+    assert tags and all('label="nginx.log"' in tag for tag in tags)
+
+
+@pytest.mark.parametrize("allotment", [ROOMY, 1100], ids=["in full", "as a stub"])
+def test_a_file_sent_again_this_turn_is_one_block_its_row_agrees_with(allotment):
+    again = file(1, 1, output(1, 3900))
+    again.mark_resubmitted(5)
+    text = section(case(5, [again], [row(1, again)]), allotment)
+    if allotment != ROOMY:
+        other = file(2, 5, output(2, 3900))
+        text = section(case(5, [other, again], [row(1, again)]), allotment)
+    (block,) = _tags(text, again)
+    assert 'identical_to_prior_upload_at_turn="1"' in block
+    (tag,) = _tags(text, again, "evidence")
+    shown = again.structural_index in text
+    assert shown is (allotment == ROOMY)
+    assert ('text="not shown"' in tag) is not shown
+
+
+# --- The order the room is given in ------------------------------------------
+
+
+def test_the_previous_turns_file_comes_before_smaller_older_ones():
+    older = [file(n, n, output(n, 1000)) for n in range(1, 7)]
+    last = file(7, 7, output(7, 2500))
+    a_case = case(8, older + [last], [row(n, uf) for n, uf in enumerate(older, 1)])
+    shown = _in_text(section(a_case, 2200), a_case.uploaded_files)
+    assert 7 in shown and 1 < len(shown) < 7
+
+
+def test_the_smallest_of_the_other_files_come_first():
+    files = [file(n, 1, output(n, 3900 if n < 4 else 500)) for n in range(1, 9)]
+    a_case = case(5, files)
+    text = section(a_case, 2600)
+    shown = [uf for uf in files if uf.structural_index in text]
+    assert shown[-5:] == files[3:] and len(shown) < 8
+
+
+def test_a_long_case_with_many_quoted_rows_still_shows_file_text():
+    """Only the first rows' quotes claim ahead of the files' text: given to every
+    row, they took the room of all of it."""
+    files = [file(n, n, output(n, 900)) for n in range(1, 41)]
+    quoted = [
+        row(n, uf, turn=n, extract=uf.structural_index[:300])
+        for n, uf in enumerate(files, 1)
+    ]
+    a_case = case(42, files, quoted)
+    text = section(a_case, 7000)
+    assert text.count("<summary") == 40
+    assert len(_in_text(text, files)) >= 3
+    kept = get_settings().investigation_context.recent_count
+    assert kept <= text.count("<verbatim_quote") < 40
+
+
+def test_names_stop_at_a_fifth_of_the_room_and_the_rest_are_grouped():
+    command = "kubectl get pods " * 9
+    files = [file(n, n, output(n, 3900, command)) for n in range(1, 101)]
+    a_case = case(102, files)
+    text = section(a_case, 4000)
+    names = re.findall(rf"  <uploaded_file [^>]*{NOT_SHOWN}[^>]*>\n.*?\n  </", text)
+    assert 0 < sum(measure(name) for name in names) <= 4000 // 5
+    left = [uf.uploaded_at_turn for uf in unnamed(text, a_case)]
+    assert grouped(text) == (len(left), min(left), max(left))
+    assert f'turn="{max(left) + 1}"' in names[0], "the newest are named"
+
+
+# --- Every file is named or counted ------------------------------------------
+
+
+def _long_case(rows: bool, *, every: int = 1):
+    """200 files over 80 turns; with *every*, on each such turn only."""
+    files = [
+        file(n, 1 + every * (n * 80 // 200 // every), output(n, 150 + n * 37 % 3800))
+        for n in range(200)
+    ]
+    cited = [
+        row(n, files[n], turn=files[n].uploaded_at_turn, extract=f"worker-{n} handled")
+        for n in range(0, 200, 3)
+    ]
+    return case(82, files, cited if rows else [])
+
+
+@GIVEN
+@ROWS
+@pytest.mark.parametrize("every", [1, 2], ids=["each turn", "alternate turns"])
+def test_every_file_is_named_or_grouped_at_every_size(rows, given, every):
+    a_case = _long_case(rows, every=every)
+    turns_of = {uf.file_id: uf.uploaded_at_turn for uf in a_case.uploaded_files}
+    for allotment in (300, 420, 600, 1000, 1700, 3000, 6000, 12_000, 24_000, 60_000):
+        text = section(a_case, allotment, given)
+        assert measure(text) <= allotment
+        left = [turns_of[uf.file_id] for uf in unnamed(text, a_case)]
+        expected = (len(left), min(left), max(left)) if left else None
+        assert grouped(text) == expected, allotment
+
+
+@GIVEN
+@ROWS
+def test_no_grouped_line_when_every_file_is_named(rows, given):
+    a_case = cases.crowded(rows)
+    text = section(a_case, ROOMY, given)
+    assert unnamed(text, a_case) == [] and grouped(text) is None
+
+
+@GIVEN
+def test_a_section_too_small_for_the_line_counts_the_files_in_the_marker(given):
+    files = [file(n, n, output(n)) for n in range(1, 6)]
+    a_case = case(9, files, [row(1, None)])
+    text = section(a_case, 90, given)
+    assert measure(text) <= 90 and grouped(text) is None
+    # A step that searches counts its inferences among the items.
+    assert f'<evidence_omitted count="{6 if given else 5}"' in text
+
+
+@GIVEN
+@ROWS
+def test_the_head_and_the_part_held_back_are_those_of_the_text(rows, given):
+    """The allocator floors on the head and records the rest as cut: both are
+    read from the render that is returned, the second when a file is grouped."""
+    a_case = _long_case(rows)
+    a_case.uploaded_files += [file(900 + n, 82, output(900 + n, 600)) for n in (1, 2)]
+    head: list[int] = []
+    withheld: list[int] = []
+    text = section(a_case, 3000, given, current_turn_head=head, withheld=withheld)
+    assert grouped(text)
+    start = text[: head[0]]
+    assert start.count("<uploaded_file ") == 2 and "worker-902" in start
+    assert start.endswith("</uploaded_file" + start.rsplit("</uploaded_file", 1)[1])
+    whole = section(a_case, 10**7, given)
+    assert withheld == [measure(whole) - measure(text)]
+
+
+# --- The command beside a name -----------------------------------------------
+
+
+def _name_line(text: str) -> str:
+    return evidence._name_line(
+        file(1, 1, text), cases.fence.PromptFence(cases.TOKEN), NO_TOOLS
+    )
+
+
+@pytest.mark.parametrize(
+    "text, shown",
+    [
+        ("$ kubectl get pods\nNAME", "$ kubectl get pods"),
+        ("Here it is:\n$ kubectl get pods\nNAME", "$ kubectl get pods"),
+        ("Here\nit is:\n$ kubectl get pods", None),
+        ("NAME READY\nweb-1 1/1", None),
+        ("$ kubectl get pods \\\n  -n shop", None),
+        ("$ " + "a" * 158 + "\nNAME", "$ " + "a" * 158),
+        ("$ " + "a" * 159 + "\nNAME", None),
+    ],
+    ids=["first", "second", "third", "none", "goes on", "at 160", "over 160"],
+)
+def test_a_name_line_shows_the_command_whole_or_not_at_all(text, shown):
+    line = _name_line(text)
+    assert NOT_SHOWN in line and 'turn="1"' in line
+    if shown is None:
+        assert line.rstrip().endswith("/>") and "$" not in line
+    else:
+        assert f">\n{shown}\n  </uploaded_file" in line
+
+
+#: No credential: the finder is asked where it hides this word.
+_WORD = "hunter2" * 2
+_COMMANDS = (
+    "mysql -u root -p{} -h db.internal",
+    "curl -u admin:{} https://api.example.com/v1/x",
+    'curl -H "Authorization: Bearer {}" https://api.example.com',
+    "export DB_PASSWORD={}",
+    "PGPASSWORD={} psql -h db -U app",
+    "psql postgres://app:{}@db.internal:5432/app",
+    "sshpass -p {} ssh ops@host uptime",
+    "kubectl create secret generic x --from-literal=password={}",
+    "docker login -u me -p {} registry.example.com",
+    "echo password: {}",
+    "echo 'password: {}",
+    'mysql --password="{}',
+    "helm upgrade app ./chart --set db.password={}",
+    "x --password={} and more words",
+)
+
+
+def _hidden(text: str, command: str) -> set[int]:
+    """The places in *command* the finder hides, in *text*."""
+    start = text.index(command)
+    return {
+        at - start
+        for span in engine.read(text).spans
+        for at in range(max(span.start, start), min(span.end, start + len(command)))
+    }
+
+
+@pytest.mark.security
+@pytest.mark.parametrize("template", _COMMANDS)
+def test_a_name_line_hides_what_the_file_hides(template):
+    command = "$ " + template.format(_WORD)
+    paste = f"Output:\n{command}\nNAME READY\n"
+    in_file = _hidden(paste, command)
+    assert in_file, "the finder hides it in the file"
+    beside = _name_line("$ kubectl get pods\n")
+    assert in_file <= _hidden(beside + _name_line(paste) + beside, command)
+
+
+# --- The step that searches --------------------------------------------------
+
+
+def test_where_no_file_is_left_out_the_search_step_is_as_it_was():
+    assert cases.recorded_sections() == ORACLE["recorded"]
+    assert cases.built_sections() == ORACLE["built"]
+
+
+# --- The instructions --------------------------------------------------------
+
+#: Wording that asked for data, or called it missing, without the list of files:
+#: each held on ``main`` in some render.
+_BEFORE = (
+    "never call the user's data missing, incomplete or truncated",
+    "missing data is neither a revision nor a false alarm",
+    "or ask the user for them",
+    "ask the user for it, with the file, window and command",
+    "name the exact file, window and command you need",
+    "When no evidence is available or relevant",
+    "If evidence is missing: Use missing_critical_data",
+    "If you need data not available from any source",
+    "corrupted, incomplete, missing critical fields",
+    "Identify data the new hypothesis requires that the pool doesn't yet cover",
+    "ask the user with specifics",
+    "the DR YAML hasn't come through yet",
+    "persist after the structural index is evicted",
+    "which is how a file uploaded this turn appears",
+    "Prior files remain in <evidence_collected>",
+)
+_PROMPTS = [(s, m) for s in cases.STAGES for m in cases.MODES]
+
+
+@pytest.mark.parametrize("tools", cases.TOOL_SETS)
+@pytest.mark.parametrize("stage, mode", _PROMPTS)
+def test_the_instructions_ask_for_data_as_the_list_says(stage, mode, tools):
+    prompt = " ".join(cases.fixed_prompt(stage, mode, tools).split())
+    assert [words for words in _BEFORE if words in prompt] == []
+    assert prompt.count("LISTED FILES: <evidence_collected> lists every file") == 1
+    assert "never ask for the same output again" in prompt
+    searches = "search_file" in cases.TOOL_SETS[tools]
+    assert ("read it with search_file by its file_id" in prompt) is searches
+    assert ("say you have the file from turn N" in prompt) is not searches
+    assert ("look in <tool_results> first, then say" in prompt) is (tools == "carried")
+
+
+@pytest.mark.parametrize("tools", cases.TOOL_SETS)
+def test_an_already_sent_claim_is_still_checked_before_agreeing(tools):
+    prompt = " ".join(cases.fixed_prompt("cause", "triage", tools).split())
+    assert "find it among the listed files BEFORE agreeing" in prompt
+    assert "If nothing listed can be it, do not agree" in prompt
+
+
+def test_the_fixed_text_is_no_longer_than_it_was():
+    now = cases.fixed_tokens()
+    longer = {
+        (name, tools): count - ORACLE["fixed_tokens"][name][tools]
+        for name, row_ in now.items()
+        for tools, count in row_.items()
+        if count > ORACLE["fixed_tokens"][name][tools]
+    }
+    assert longer == {}
+
+
+def test_the_digest_counts_files_and_findings_and_keeps_pasted_text():
+    files = [file(1, 1, output(1)), file(2, 2, output(2))]
+    pasted = row(1, files[0], summary="The pool is at 20 of 20.")
+    pasted.source_type = EvidenceSourceType.TEXT
+    summary = _build_state_summary(case(3, files, [pasted]))
+    assert "Evidence: 2 files received, 1 findings recorded" in summary
+    assert "[text] The pool is at 20 of 20." in summary

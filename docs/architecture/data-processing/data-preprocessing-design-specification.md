@@ -247,7 +247,7 @@ Three changes close a class of first-request cold-start incidents where a 225 KB
 | **Endpoint** | Endpoint-agnostic (`/queries` and `/data` both exist) | Unified `POST /cases/{id}/turns`. Old endpoints deleted. |
 | **Evidence form** | `USER_TEXT` / `SUBMITTED_DATA` (classification-driven via `submission_classification`) | Payload-driven: attachments → `DOCUMENT`, agent tools → `SUBMITTED_DATA`. `_determine_evidence_form()` and `SubmissionClassification` deleted. |
 | **Pipeline** | Preprocessing triggered by LLM classification for pasted text | Two-step: preprocess all attachments (Step 1, before LLM) → LLM inference (Step 2) |
-| **Context** | Evidence summaries only in LLM context | Context Sliding Window: structural indexes included for recent evidence (Tier A/B/C) |
+| **Context** | Evidence summaries only in LLM context | Context Sliding Window: structural indexes included for the files that fit; summaries or names for the rest |
 | **Config** | `TIER2_*` config names | Renamed to `DEEP_ANALYSIS_*`. New `EVIDENCE_CONTEXT_*` constants in `context_builder/budget.py`. |
 | **Pasted text** | Routed through Tier 0+1 (designed but endpoint-agnostic) | Submitted as `pasted_content` form field on `/turns`, preprocessed as attachment in Step 1 |
 
@@ -591,7 +591,7 @@ investigation_service.process_turn(payload: TurnPayload)
   │
   ├─ STEP 2: LLM INFERENCE
   │   Context includes file extracts via Context Sliding Window
-  │   (Tier A: recent data with <file_extract>, <search_map>, and <file_meta> elements, file_backed="true")
+  │   (a shown file has <file_extract>, <search_map> and <file_meta> elements; file_backed="true")
   │   Tools access raw files via ToolContext.in_memory_case
   │   → LLM responds with evidence_to_add — claim-anchored Evidence rows
   │     (category ∈ symptom/causal/symptom-absence/causal-absence evidence, source_file_id

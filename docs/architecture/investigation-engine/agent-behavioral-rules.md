@@ -85,7 +85,7 @@ Three inputs are answered from the case's own state with no LLM call (`modules/a
 
 **Injection point**: INVESTIGATING base template (forced structure). Anti-hallucination constraints (do not fabricate data sources) apply in all templates. Rule 2 lives in two structurally-distinct constants, each injected via its own placeholder:
 
-- **EVIDENCE GROUNDING** (hard constraints + 4-step procedure + USING EVIDENCE DATA): stored in `evidence_grounding_block(given)` and injected via `{evidence_grounding}`. Appears after `READING DISCIPLINE` and before the evidence-handling rules (EVIDENCE FROM ATTACHMENTS, WORKING WITH EVIDENCE DATA, CLASSIFICATION, etc.).
+- **EVIDENCE GROUNDING** (hard constraints + 4-step procedure + USING EVIDENCE DATA): stored in `evidence_grounding_block(given)` and injected via `{evidence_grounding}`. Appears after `READING DISCIPLINE` and before the evidence-handling rules (WORKING WITH EVIDENCE DATA, CLASSIFICATION, etc.).
 - **DIAGNOSTIC REASONING REQUIREMENTS** (OBSERVATION → ANALYSIS → CONCLUSION structure, kept internal + confidence calibration, including presenting competing possibilities + one sentence against step lists without reasoning, generic best practice and conclusions without case specifics + one good example): stored in `_DIAGNOSTIC_REASONING_BLOCK` and injected via `{diagnostic_reasoning}`. Appears after `CONCISENESS` and before `CRITICAL: EVIDENCE-FIRST REQUIREMENT`.
 
 For `knowledge_query` mode — and for `agent_meta` (Rule 9) — `{diagnostic_reasoning}` renders `""` and `{evidence_grounding}` renders only the observation-time definition (`_OBSERVATION_TIME_BLOCK`), so neither rule block appears in the rendered prompt. This matches the `knowledge_query_instructions(given)` waiver ("The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply") — rather than sandwiching the exemption text between constraint blocks.
@@ -479,7 +479,7 @@ The DA system instruction also carries six operational clauses that are not beha
 1. **DEFAULT: treat ambiguity as Type A.** When uncertain whether a question is case-specific or general knowledge, classify as Type A — evidence search is always safe. Prevents "I don't know" answers when evidence could have settled the question.
 2. **Search for the specific entity, not the event type.** When the user asks about a specific IP / hostname / username / error code / timestamp, `search_file` query must use THAT value directly (e.g., `query="173.234.31.186"`, not `query="Failed password"`). Searching for event types returns all entities and buries the relevant lines.
 3. **PII tokens vs raw data.** The `<evidence_collected>` summaries use PII placeholders (e.g., `<IP_ADDRESS_1>`); the raw files on disk contain ORIGINAL values. When calling `search_file`, use original values from the user's message, not PII tokens.
-4. **FILE-BACKED EVIDENCE attribute.** `search_file` only searches items marked `file_backed="true"` in `<evidence_collected>`, by the `id` of an `<evidence>` block or the `file_id` of an `<uploaded_file>` block; a file uploaded this turn appears as the second. Items without this attribute have no stored file to search.
+4. **FILE-BACKED EVIDENCE attribute.** `search_file` only searches items marked `file_backed="true"` in `<evidence_collected>`, by the `id` of an `<evidence>` block or the `file_id` of an `<uploaded_file>` block. Items without this attribute have no stored file to search.
 5. **EVIDENCE vs KNOWLEDGE distinction.** EVIDENCE is user-submitted case data; only this goes into `evidence_to_add`. KNOWLEDGE from `kb_qa` / `web_search` / training data informs analysis but is NEVER recorded as evidence. Prevents the agent from polluting the case's evidence trail with reference material.
 6. **RESPONSE FORMAT for case questions.** Cite filename + line numbers from search results (e.g., "In `data_6-1.log`, line 42: ..."). Reference evidence by filename or description, never by `ev_` IDs.
 
@@ -496,9 +496,8 @@ READING DISCIPLINE (Rules 7, 8)                         _READING_DISCIPLINE_BLOC
                                                         Signal Extraction + Full-Context Reasoning
 {evidence_grounding} (Rule 2 extension)                 evidence_grounding_block(given), rendered per the given tool set; replaced by the
                                                         observation-time definition alone for knowledge_query / agent_meta
-EVIDENCE FROM ATTACHMENTS                               Orientation: prior files remain searchable;
-                                                        attachments arrive pre-processed in structural indexes
-WORKING WITH EVIDENCE DATA                              _DATA_CITATION_RULE constant (also used in
+WORKING WITH EVIDENCE DATA                              Attachments arrive pre-processed in structural
+                                                        indexes; _DATA_CITATION_RULE constant (also used in
                                                         INQUIRY_TEMPLATE TRIAGE SUMMARY QUALITY)
 EVIDENCE CLASSIFICATION DECISION TREE                   4-category decision tree; causal = a change OR a measured state that IS the mechanism
 CREATING EVIDENCE RECORDS                               evidence_to_add schema + examples

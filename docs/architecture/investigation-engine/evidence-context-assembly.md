@@ -40,11 +40,11 @@ Two hard requirements follow:
 2. **No item silently vanishes.** Under budget pressure, items degrade from full
    structural index to summary-only; they are not dropped without a trace.
 
-## 2. Model: current-turn priority floor + graceful tiered fill
+## 2. Model: current-turn priority floor + graceful fill
 
 Assembly renders the **current-turn floor first**, then fills what it leaves
-with the historical evidence tiers, which degrade gracefully (full structural
-index → summary) instead of dropping at a cliff.
+with earlier evidence, which degrades gracefully (a file's text → its row's summary or
+its name → a count) instead of dropping at a cliff.
 
 ### 2.1 Current-turn floor (highest priority, bounded by the allotment)
 
@@ -54,8 +54,8 @@ earlier row the per-case dedup handed back for a byte-identical re-submission
 (#3431). A re-submitted row carries `identical_to_prior_upload_at_turn="N"`,
 N being its minted turn; the rows minted this turn come first and have the
 first claim on full renders. A re-submitted row that `Evidence` rows already
-cite is rendered here all the same, because those rows can give way to Tier B
-or be elided in directed analysis. They draw on the **whole** allotment of the evidence block,
+cite is rendered here all the same, because those rows can show its summary
+alone or be elided in directed analysis. They draw on the **whole** allotment of the evidence block,
 ahead of every historical item; no share of it is held back for history
 (#3252):
 
@@ -68,7 +68,7 @@ ahead of every historical item; no share of it is held back for history
   **smallest first** in measured tokens, with every stub costed first, so one large file cannot
   crowd out several small ones. At least one is in full: the smallest, when
   none fits the cap, while it fits the head limit below. They are marked
-  handled so the historical tiers neither re-render nor drop them.
+  handled so the fill of earlier evidence neither re-renders nor drops them.
 
 The block is fitted in **tokens**, each piece measured with the prompt
 budget's own counter (one token more a piece, for a merge across a seam), to
@@ -111,9 +111,8 @@ Before #3252 the floor was a reserve of half the allotment
 uploaded beside a large log was stubbed once the log had spent the reserve,
 while older turns' evidence filled the room it left. The setting is removed.
 
-Before a case has any `Evidence` row (INQUIRY), the block renders the uploaded
-files alone, fitted the same way: this turn's files first, then earlier turns'
-files in what they leave, those never forced to full.
+Before a case has any `Evidence` row (INQUIRY), the same floor and the same fill
+(§2.2) render the uploaded files alone.
 
 Why the floor keys on the **file** and not on the `Evidence` row: the turn
 number advances before the prompt is built, and a file-backed `Evidence` row is
@@ -130,66 +129,80 @@ for the `fresh_this_turn` attribute (#512).
 
 Scope note: the floor covers current-turn **file** items. Current-turn
 **engine-inferred** evidence (`source_file_id IS NULL`, the engine's own M6
-failed-treatment disconfirmation row) is rendered in Tier C under the shared budget, not
-the floor.
+failed-treatment disconfirmation row) is rendered with the other inferences (§2.2), not
+in the floor.
 
-### 2.2 Historical tiers (graceful fill of remaining budget)
+### 2.2 What follows this turn's files
 
-The remaining budget renders the historical items through the existing tiers,
-ranked by `_score_evidence_for_tier_a` (hypothesis linkage +3, diagnostic data
-type +2/+1, structural richness +1, time-window coverage +4, pre-mitigation
-up-weight +5, recency 0–1). The +5 pre-mitigation term fires only after a
-mitigation verifies or is declared stable (`progress.mitigation.completed_at_turn` set and the
-current turn past it) and applies to evidence collected at or before that
-boundary — post-mitigation telemetry typically shows a stabilized system that
-no longer exhibits the root cause's signature, so the RCA-relevant window is
-deliberately weighted to match/exceed the time-window bonus (INV-24 context;
-see [Lifecycle Logic §2](./investigation-lifecycle-logic.md)):
+What this turn's files leave goes to earlier evidence. Which fill takes it depends
+on whether the step can read a file for itself:
 
-- **Tier A** — top `recent_count` file-backed evidence by score → full structural
-  index.
-- **Tier B** — remaining file-backed evidence → summary only.
-- **Tier C** — engine inferences (`source_file_id IS NULL`, `source_type=ENGINE_INFERENCE`) → summary only,
-  the five most recent (by `collected_at_turn`, then `collected_at`), rendered
-  newest first so budget pressure drops the older of them.
+**A step that reads files by search** (directed analysis with `search_file`,
+`_fill_to_search`). The top `recent_count` rows with their file's `search_map`; the
+other rows as summary lines; the engine's own inferences; then the files no row
+cites, newest first. A stored file's extract is elided, because the model reads it
+with the tool. Before the case has a row, earlier files are rendered in full or as
+stubs, as this turn's are, but none is forced to full.
 
-**One ordering, stated by key.** The score ranking decides all three questions
-over file-backed evidence — which rows are Tier A, which of them keep their full
-render when the budget squeezes (§2.3), and which Tier B summaries survive when
-summaries do not all fit — and it is also the render order, most relevant first.
-Ties break on recency (`collected_at_turn`, then `collected_at`) as part of the
-sort key. Nothing here reads recency off `case.evidence` list order, because that
-order is not one thing: both repositories load it `ORDER BY created_at DESC`,
-while rows minted during a turn are appended to the end (#1609). Before #1609
-the ranking decided membership only; Tier A was then walked in list order, so
-the budget downgrade evicted the oldest row rather than the least relevant, and
-Tier C's `[-5:]` kept the five oldest chat rows.
-- **Tier D** — historical orphan uploads (older than the current turn, no Evidence
-  row) → full structural index, newest-first.
+**Every other step** (`_fill_to_read`, #3683), before and after the first row. Each
+claim takes its room from what the ones before it leave:
+
+1. every row as a **summary line** with the turn its file was sent on and, when that
+   file's text is not shown in the block, `text="not shown"`. When a summary does not
+   fit with these attributes, all rows are fitted again without them;
+2. the five newest **engine inferences** (`source_file_id IS NULL`), newest first;
+3. the verbatim **quotes** of the top `recent_count` rows;
+4. a **name line** for each earlier file no shown row names, newest first, up to a
+   fifth of the allotment: its id, label and turn, that it was received and is not
+   shown, and the command that produced a paste;
+5. the files' **own text**: the previous turn's files first, then the rest, smallest
+   first. It is the `<uploaded_file>` block, and it takes the place of the name line;
+6. the other rows' **quotes**. They come last because in a long case they would
+   otherwise take the room of every earlier file's text.
+
+An earlier file that nothing in the block names is counted in **one grouped line**,
+on either kind of step:
+`<earlier_files count="N" first_turn="A" last_turn="B" note="received, not shown"/>`.
+Its room is set aside only when a file is left out: the block is fitted without it,
+and fitted again with it when one is, as for the omission marker (#3264).
+
+**The command** is the first line that starts with `$ `, of the first two lines of
+raw text. It is shown whole or not at all (over 160 characters, or going on past a
+`\`), and on a line of its own: a cut, or words beside it, could hide from the secret
+finder what it would find in the file (#3595).
+
+**The ranking.** `_score_evidence_for_tier_a` ranks the rows: hypothesis linkage +3,
+diagnostic data type +2/+1, structural richness +1, time-window coverage +4,
+pre-mitigation up-weight +5, recency 0–1. The +5 pre-mitigation term fires only after
+a mitigation verifies or is declared stable (`progress.mitigation.completed_at_turn`
+set and the current turn past it) and applies to evidence collected at or before that
+boundary: post-mitigation telemetry typically shows a stabilized system that no longer
+exhibits the root cause's signature, so the RCA-relevant window is deliberately
+weighted to match/exceed the time-window bonus (INV-24 context; see
+[Lifecycle Logic §2](./investigation-lifecycle-logic.md)). The ranking decides which
+rows are in the top `recent_count`, which summaries and quotes give way, and the
+render order, most relevant first. It does not order the files' own text. Ties break on
+recency (`collected_at_turn`, then `collected_at`) as part of the sort key, never on
+the order of `case.evidence`: the repositories load it newest first, while rows minted
+during a turn are appended to the end (#1609).
 
 ### 2.3 No cliff — graceful degradation
 
-Once the case has an `Evidence` row, when the budget is exhausted mid-fill the
-builder **skips** (does not `break`)
-the over-budget item and continues — so a single large item never drops every
-lower-ranked item behind it. A Tier-A item that doesn't fit downgrades to a
-Tier-B summary — Tier A is walked in score order, so the item that gives way is
-the least relevant one that does not fit, and as a Tier-B summary it still
-ranks above every item that never made Tier A. A Tier-B summary or a historical
-orphan that doesn't fit is skipped: the omission marker counts it and does not
-name it, with or without tools. Historical
-orphans are filled **greedily, newest-first** — newer orphans are *attempted*
-before older ones, but this is a greedy fit, not a strict newest-wins policy: a
-large newer orphan may be skipped while a smaller older one fits. Current-turn
-items are unaffected by this — they are handled by the floor (§2.1)
-before the historical fill runs, so nothing here can evict them.
+An item that does not fit is skipped and the fill goes on (only the name lines stop at
+the first that does not fit, so that the grouped files are the oldest). A large item
+never drops what ranks below it. What is left out is always accounted for:
 
-Before the case has an `Evidence` row (§2.1), an earlier file is rendered in full
-or as a stub with its id. The stubs are kept in upload order; from the first that
-does not fit, that file and every later one are counted and not named.
+- an **earlier file** with a usable index or a row is named or is in the grouped line.
+  Naming every file comes first: a summary or quote can give way to that line's room;
+- a **row** or one of **this turn's files** is counted in the omission marker
+  (`<evidence_omitted>`), and the engine's inferences in a count of their own, because
+  nobody sent them;
+- a section too small for both the grouped line and the marker (about 115 tokens)
+  counts the earlier files in the marker.
 
-In both cases an earlier file with no usable index and no row is neither rendered
-nor counted. What the design asks for instead:
+The order has a cost: on a step without `search_file`, larger earlier files lose their
+text to smaller ones, whatever their relevance. Their row's summary or their name line
+stays. What is still not met:
 [Prompt Token Budget Allocation §2.1](./prompt-token-budget-allocation.md), rule 2.
 
 ## 3. Token budget (model-aware)
@@ -230,9 +243,10 @@ The budget is a share of the prompt's own target, not a fixed character count.
   ends where a cut could fall, and when the store had already cut the text. What
   accompanies the cut is the unseen-text rule (`unseen_text_rule`, `templates/blocks.py`, #2401), rendered
   in `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model describes only the
-  part of an item it was shown and never states what the rest contains. What the
-  rule does not cover yet: [Prompt Token Budget Allocation
-  §2.1](./prompt-token-budget-allocation.md), rule 3. The
+  part of an item it was shown and never states what the rest contains. With it goes
+  the statement on `LISTED FILES`: a file in the block's list was received, whether or
+  not its text is shown ([Prompt Token Budget Allocation
+  §2.1](./prompt-token-budget-allocation.md), rule 3). The
   fallback prompt's upload stub carries only the cut marker.
 - On a case long enough to need the second build, the share is far smaller than
   0.6 of 32,000: the template alone is most of the target in DIAGNOSIS
@@ -263,7 +277,7 @@ requiring an `Evidence` row to exist first.
 
 ## 5. Rejected alternative — auto-promoting uploads to Evidence stubs
 
-An earlier inline note in the Tier-D code anticipated a "layer-3 fix:
+An earlier inline note in the code for files no row cites anticipated a "layer-3 fix:
 engine-side auto-promotion of `UploadedFile` to `Evidence` stubs" so that every
 upload always has an `Evidence` row (and thus an `evidence_id` handle).
 
@@ -300,13 +314,10 @@ same turn or a later one.
   evidence.
 - **INV-EC-2 (no cliff):** an oversized item is skipped and the fill continues;
   it does not `break` and drop every lower-ranked item behind it.
-  Not fully met today:
-  [Prompt Token Budget Allocation §2.1](./prompt-token-budget-allocation.md), rule 2.
-- **INV-EC-3 (graceful degrade):** a Tier-A evidence item that cannot be rendered
-  in full downgrades to a Tier-B summary, and a current-turn orphan that cannot
-  fit the allotment degrades to a summary stub — rather than vanishing. Historical
-  orphans are filled greedily newest-first (a large newer orphan may be skipped
-  while a smaller older one fits — a greedy fit, not a strict newest-wins rule).
+- **INV-EC-3 (graceful degrade):** a row whose file's text cannot be shown keeps its
+  summary line, a current-turn orphan that cannot fit the allotment degrades to a
+  summary stub, and every earlier file with a usable index or a row is named in the
+  block or counted, exactly, in its grouped line — rather than vanishing.
 - **INV-EC-4 (model-aware):** the evidence token budget is a fraction of what
   the reserved sections leave of the budget the build is given (§3), which comes
   from the resolved prompt target: `min(PROMPT_TARGET_TOKENS, context_window −

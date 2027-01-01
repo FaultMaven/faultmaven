@@ -36,7 +36,7 @@ from tests.eval.prompt_composition import compare, replay, scores
 moment = replay.case_at(18)
 prompt = replay.prompt_for(moment)                           # no tools
 prompt = replay.prompt_for(moment, replay.WITH_TOOLS)        # an ordinary tool step
-scores.files_shown(prompt, moment)                           # file id -> whole / cut / named / absent
+scores.files_shown(prompt, moment)                           # file id -> whole / cut / named / grouped / absent
 scores.facts_held(prompt, replay.load_json("facts.json"), 18)
 scores.asks_held(prompt, moment)
 
@@ -52,7 +52,7 @@ Reported apart, never added.
 
 | Score | Read from | Counts |
 |---|---|---|
-| Files | prompt | each file sent before this turn: shown **whole**; **cut** (at least one of its lines, a quote included); **named** (its id only); or **absent**. A file that is only counted is absent |
+| Files | prompt | each file sent before this turn, in the evidence section: its own text shown **whole**, or **cut** (at least one of its lines; a line quoted by a finding does not count); **named** (its id only); **grouped** (counted in the line for the files with no id there, when that line gives exactly their number, first turn and last turn); or **absent** |
 | Facts | prompt | how many facts of `facts.json` it holds, in one of the listed texts. A fact put in other words is not seen |
 | Conversation | prompt | each earlier request: whether the prompt still shows it (its text, or an entry in the list of needs, which may shorten it), and holds the whole of the message the user sent next |
 | Answer without reasoning | the replay's record of the answer call | reasoning off, or no reasoning tokens. No recorded example is here |
@@ -87,7 +87,7 @@ Two yes/no fields stand beside the label:
   network policies). Every row states it, or none does; the recorded rows do
   not.
 
-The comparison reports, apart: **repeats** (R, P), **moved to logs** (L, X),
+The comparison reports, apart: **plain repeats** (R), **repeats** (R, P), **moved to logs** (L, X),
 **new kinds of check** (C, O), **asks for nothing** (N), and the two fields. Fewer
 repeats is not by itself a better next step: they can become requests for logs.
 On these turns the cause had not been found, so asking for nothing is counted as

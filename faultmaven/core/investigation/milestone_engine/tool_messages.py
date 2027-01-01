@@ -361,7 +361,7 @@ def _build_da_system_instruction(
         "FILE-BACKED EVIDENCE — search_file only searches items marked "
         'file_backed="true" in <evidence_collected>. Pass its id: the id '
         "of an <evidence> block, or the file_id of an <uploaded_file> "
-        "block, which is how a file uploaded this turn appears. "
+        "block. "
         "Take its label from the same item. Items WITHOUT this "
         "attribute have no file to search.\n\n"
         if has_search

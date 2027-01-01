@@ -152,8 +152,8 @@ existing pool against it in the SAME turn:
    new hypothesis when (further) fulfilled, emit an update on that
    need appending the hypothesis ID to `motivating_hypothesis_ids` —
    share, don't duplicate.
-3. **Gaps.** Identify data the new hypothesis requires that the pool
-   doesn't yet cover. Emit fresh `evidence_need_updates` entries with
+3. **Gaps.** Identify data the new hypothesis requires that neither the pool
+   nor a listed file covers. Emit fresh `evidence_need_updates` entries with
    `purpose=causal_verification` and `motivating_hypothesis_ids` set
    to the hypothesis ID (or `new_index_N` if same-turn).
 """
@@ -501,8 +501,8 @@ def _search_strategy(given: GivenTools, carried: bool = False) -> str:
         "  and check a mitigation's effect.\n"
         if searchers
         else "- The symptom, the cause and a mitigation's effect advance only on data\n"
-        "  in " + _case_data(carried) + "data the user submits; name the exact file,\n"
-        "  window and command you need.\n"
+        "  in " + _case_data(carried) + "data the user submits; ask as LISTED FILES\n"
+        "  says, naming the exact file, window and command.\n"
     )
     text += "- A user's confirmation needs no search: read their signal directly.\n\n"
     if len(searchers) == 2:
@@ -557,9 +557,9 @@ def _zone_searches(given: GivenTools, carried: bool = False) -> str:
         steps.append(_ZONE_2_CONCEPT_STEP)
     if not steps:
         return (
-            "Zone 2: the cause advances only on data in "
-            + _case_data(carried).rstrip()
-            + "\ndata the user submits; name the exact file, window and command you need.\n\n"
+            "Zone 2: the cause advances on the same data"
+            + (", <tool_results> included" if carried else "")
+            + ", asked for the same way.\n\n"
         )
     text = "Zone 2 — change event and causal evidence search:\n"
     text += "".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
@@ -614,7 +614,7 @@ def _symptom_signature_step(given: GivenTools, carried: bool = False) -> str:
         "(a) look in <evidence_collected> "
         + ("and <tool_results> " if carried else "")
         + "for symptom signatures\n"
-        "(or ask the user for them) "
+        "(or ask the user: LISTED FILES) "
     )
 
 
@@ -749,7 +749,7 @@ for the user to execute — their compliance implies acceptance and transitions 
   - **Two or more Causes plausibly match:** ask a disambiguating question that runs
     a specific Diagnostic Step whose finding distinguishes them. Do NOT propose
     multiple Causes' fixes simultaneously.
-  - **No Cause's Indicators match** (every real Cause is in conflict with evidence,
+  - **No Cause's Indicators match the evidence shown** (each conflicts with it,
     or only the `Cause Z: Unidentified` fallback applies): proceed with the standard
     discovery flow in YOUR PROGRESSION below — form hypotheses independently from
     the evidence. Do not force-fit a retrieved Cause.
@@ -838,7 +838,7 @@ evidence directly. You may do several in one turn if the evidence supports it.
      eligible for hypothesis linking.
    A deployment is a trigger. The changed `max_connections` value is a candidate root cause.
 
-   **When no change on the failing path turns up — ask specifically:** not what
+   **When no change on the failing path turns up — ask as LISTED FILES says:** not what
    changed since it last worked again, but for the record of what changed in the
    component on the failing path, back to the last known good.
    If causal mechanism search is also empty: "Which component or config controls

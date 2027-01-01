@@ -29,7 +29,7 @@ For the canonical enumeration of Stage 1 behaviour and its interaction with Tier
 
 ### Stage 2 — Implemented: Query-Time Section Reranking
 
-Stage 2 is backend query-time reranking of page-capture sections against the user's query, implemented in `_rerank_page_capture_sections()` (`faultmaven/core/investigation/prompts/context_builder/text_shaping.py`). When assembling Tier A evidence for an LLM call, page-capture structural indexes are split on `\n##` headings, each section scored by normalised keyword overlap against the user's query (stopwords excluded), and reassembled in descending relevance order. The `[captured_at: …]` preamble is pinned at position 0. Reranking runs **before** the per-item character cap so query-relevant sections survive truncation.
+Stage 2 is backend query-time reranking of page-capture sections against the user's query, implemented in `_rerank_page_capture_sections()` (`faultmaven/core/investigation/prompts/context_builder/text_shaping.py`). When a file that evidence rows cite is shown in an LLM call, page-capture structural indexes are split on `\n##` headings, each section scored by normalised keyword overlap against the user's query (stopwords excluded), and reassembled in descending relevance order. The `[captured_at: …]` preamble is pinned at position 0. Reranking runs **before** the per-item character cap so query-relevant sections survive truncation.
 
 Stage 2 complements Stage 1 by surfacing the most relevant portion of a long page capture within the evidence budget, without changing the frontend extractor.
 

@@ -70,7 +70,6 @@ from .investigation import (
     INVESTIGATION_BASE,
     SAVE_BEFORE_ANSWERING,
     next_data_point_fetch,
-    prior_files_note,
 )
 from .terminal import (
     NO_TERMINAL_AFFORDANCES,
@@ -418,7 +417,7 @@ problem statement and reach one of three verdicts:
 - It shows the reported symptom was NEVER present where and when it was
   reported (a false alarm) → verification_updates.problem_invalidated, citing
   symptom_absence_evidence from that window.
-The problem not happening right now is NOT a false alarm, and missing data is
+The problem not happening right now is NOT a false alarm, and data never sent is
 neither a revision nor a false alarm — ask for the data.
 
 Cause work waits for it: hypotheses, causal chains and root-cause conclusions
@@ -868,7 +867,6 @@ def get_prompt_for_case(
             return INVESTIGATION_BASE.format(
                 save_before_answering=SAVE_BEFORE_ANSWERING if save else "",
                 fetch_next_data_point=next_data_point_fetch(given_tools, carried),
-                prior_files=prior_files_note(given_tools),
                 adaptive_instructions=adaptive_instr,
                 focus_emphasis=focus_emphasis,
                 evidence_grounding=evidence_grounding,

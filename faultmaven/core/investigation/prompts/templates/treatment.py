@@ -36,11 +36,11 @@ def _specific_patterns(given: GivenTools, carried: bool = False) -> str:
     if carried:
         return (
             "If you need specific patterns (e.g., error rate after the fix), take them "
-            "from <tool_results> if they are there, else ask the user with specifics."
+            "from <tool_results>, else ask the user as LISTED FILES says."
         )
     return (
-        "If you need specific patterns (e.g., error rate after the fix), ask the "
-        "user with specifics."
+        "If you need specific patterns (e.g., error rate after the fix), ask as "
+        "LISTED FILES says."
     )
 
 
@@ -191,7 +191,7 @@ verify the outcome.
      """
         + _specific_patterns(given, carried)
         + """
-   - No evidence yet: name the output of the post-fix checks (metrics, error
+   - No evidence sent yet: name the output of the post-fix checks (metrics, error
      rates, the failing check re-run) in `system_state_report` — FaultMaven asks
      the user to submit it. The user's own account that it worked is a claim: it
      does not confirm the outcome.
@@ -268,7 +268,7 @@ The process:
      failure: the cause observed removed after the fix and the problem observed
      still present after that, never seen gone in between, both from submitted
      output. Without that output the fix may simply not have been applied as
-     intended, which disproves nothing: ask for the re-check instead. A problem
+     intended, which disproves nothing: ask for the re-check (LISTED FILES). A problem
      that went away after the fix and came back is a relapse, which by itself
      disproves nothing: re-check the cause. If it is back, the fix did not last
      and the next step is one that holds; if it is still gone while the problem

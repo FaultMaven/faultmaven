@@ -39,6 +39,7 @@ from faultmaven.core.investigation.prompts.templates import (
     tool_text,
     treatment,
 )
+from faultmaven.core.investigation.prompts.templates.blocks import _LISTED_FILES_RULE
 from faultmaven.core.investigation.prompts.templates.fallback import (
     _FALLBACK_FENCE_RULE_TEMPLATE,
     FALLBACK_INQUIRY_TEMPLATE,
@@ -166,7 +167,6 @@ EXPECTED_KEYS: dict[str, set[str]] = {
         "milestones",
         "page_capture_hint",
         "pending_action",
-        "prior_files",
         "save_before_answering",
         "standing_facts",
         "system_feedback",
@@ -176,6 +176,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
         "user_message",
         "working_conclusion",
     },
+    "_LISTED_FILES_RULE": {"how"},
 }
 
 #: The value for each `EXPECTED_KEYS` name, read from its defining module —
@@ -188,6 +189,7 @@ _VALUES: dict[str, str] = {
     "INQUIRY_TEMPLATE": INQUIRY_TEMPLATE,
     "TERMINAL_TEMPLATE": TERMINAL_TEMPLATE,
     "INVESTIGATION_BASE": INVESTIGATION_BASE,
+    "_LISTED_FILES_RULE": _LISTED_FILES_RULE,
 }
 
 

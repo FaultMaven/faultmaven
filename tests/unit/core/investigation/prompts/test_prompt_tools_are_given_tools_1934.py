@@ -556,8 +556,9 @@ def renders(g: frozenset[str]) -> dict[str, str]:
             given_tools=g,
             entity_highlight_groups=_GROUPS,
         )
-    out["evidence_over_budget"] = _build_evidence_context(
-        _crowded_case(), token_budget=3000, given_tools=g
+    out["evidence_over_budget"] = "\n".join(
+        _build_evidence_context(_crowded_case(), token_budget=budget, given_tools=g)
+        for budget in (1500, 3000)
     )
     for state in (CaseState.INQUIRY, CaseState.INVESTIGATING, CaseState.RESOLVED):
         out[f"fallback_{state.value}"] = get_fallback_prompt_for_case(
@@ -686,13 +687,13 @@ def test_no_turn_asks_for_the_deleted_runbook_fix_field(row: str) -> None:
 #: tool the turn lacks under a synonym either (#1939 review), so a tool-less
 #: turn renders none of them, and a turn missing one tool renders none of that
 #: tool's. Each phrase is one the six-tool renders use (non-vacuity, below):
-#: "tools for" left with the SEARCH STRATEGY heading that said it (#3405).
+#: "tools for" left with the SEARCH STRATEGY heading that said it (#3405), and
+#: "stay searchable" with the note on prior files (#3683).
 TOOL_IMPLYING = (
     "search for",
     "search strategy",
     "zone 2 change event search",
     "tool call",
-    "stay searchable",
 )
 MISSING_TOOL_IMPLYING = {
     "no_kb": ("search kb", "search the knowledge base", "knowledge base search"),
@@ -840,8 +841,11 @@ def test_the_synonym_probes_bite() -> None:
 
 def test_the_degraded_evidence_renders_were_reached() -> None:
     """Non-vacuity for the stub cells: the over-budget column really renders
-    the omitted-to-fit stub, the omission marker and a truncation marker."""
+    the omitted-to-fit stub, the omission marker, a truncation marker, a file
+    that is only named and the line for those that are not (#3683)."""
     text = renders(ROWS["six"])["evidence_over_budget"]
+    assert 'text="received, not shown; search_file reads it"' in text
+    assert "<earlier_files " in text
     assert "[Full content omitted to fit budget" in text
     assert "evidence_omitted" in text
     assert "[TRUNCATED:" in text
@@ -1042,23 +1046,25 @@ def test_the_terminal_da_message_column_is_not_vacuous() -> None:
 #: else in seven rows (``none`` renders no search_file text); recaptured for
 #: #3596, which added the ``file_id`` to that same paragraph, in the same seven
 #: rows; recaptured for #3650, which took "and cite the source" out of the
-#: ``kb_qa`` route, in the rows that have it. A change that edits this text on purpose recaptures these (the failure
-#: prints the digest).
+#: ``kb_qa`` route, in the rows that have it; recaptured for #3683, which took
+#: "which is how a file uploaded this turn appears" out of that paragraph, in
+#: the same seven rows. A change that edits this text on purpose recaptures these
+#: (the failure prints the digest).
 _MAIN_DA_INSTRUCTION_SHA256 = {
-    "entity": "8ed95b19e1968b2b56373406948838ec9f45aadb52c8d9cc4a94ae32cba12f9d",
+    "entity": "241559f673beb04a36fea638a7f1c424afc1a8ae3b7d91e9ae51cfa3c571a189",  # pragma: allowlist secret
     "no_deep_analysis": (
-        "851c3ca31c696ede137ff6624df146d4b0ee54b14fbae95a9d286902dfacd89b"
+        "ed329c747d1f06d2fc7c6b3fcd1cac4f61e5609a64f1fb43adbb8929a65683ea"  # pragma: allowlist secret
     ),
-    "no_kb": "f823551a923e1b22af1be811fb438550311ca71b4ad7149912845892fa00f7a9",
+    "no_kb": "90dfda62bdf9d461f690a036c121ceefab13977be25e027012bab2f88643880d",  # pragma: allowlist secret
     "no_vector_stores": (
-        "cc33e4d0b5a2e49de2617c15e29e239607c86b997eea8cd1cccbb48edc70820a"
+        "cfbfe73acd47741839e19e6acefdd53de716d1a853d57b823e88e6fcd2bbeba6"  # pragma: allowlist secret
     ),
     "no_web_search": (
-        "f46b3b76ca0fe58d7cf5aa8732f6f56e9806a422d044195ac57806fb09548078"
+        "30005321c1bb8d3b67b0988f634e528a8f164be555b706197d381fdc20fe72bf"  # pragma: allowlist secret
     ),
-    "none": "d936321c73db0ef7610e8e6d7f4709540d1dcace70f7f0f60e4a2d268386ed5d",
-    "reclassify": "0df70a8d19080a614b341a614867424dc37ebeffb22c758093b083adbe4f378e",
-    "six": "7653a10ff76d2a4a9736bb7296df0d329c7f98a8ee545de35836134a905d7b3e",
+    "none": "d936321c73db0ef7610e8e6d7f4709540d1dcace70f7f0f60e4a2d268386ed5d",  # pragma: allowlist secret
+    "reclassify": "95d15444912cdbe6db2109bbef4b97f1859146aaecc409755cf090181c09257b",  # pragma: allowlist secret
+    "six": "b4d51d6c43de81b34ebca5902abe2704245931bd4348e4eedb4e1db78b4fbfdb",  # pragma: allowlist secret
 }
 
 

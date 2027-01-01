@@ -127,47 +127,57 @@ Each rule is stated here only; other documents point here.
 2. **Every file the user sent has at least a stub in the evidence section, on
    every step:** its turn, its id and whether it is shown. The stub uses the
    section's own shortening, with room set aside as the omission marker's is.
-   Past a bound the oldest are grouped, never dropped. *Partly built.* This
-   turn's files in the main prompt: up to the head limit (§7) each is shown, in
-   full or as a stub; past it they are counted in the omission marker, which names
-   some by id. One with no usable index (`structural_index_is_searchable`) and no
-   evidence row citing it is neither shown nor counted. In the fallback prompt
-   (`_fallback_stub_block`): at most three have a stub, whatever their index, and
-   the rest are neither shown nor counted. Earlier files:
-   [Evidence Context Assembly §2.3](./evidence-context-assembly.md).
+   Past a bound the oldest are grouped, never dropped. *Partly built.* In the
+   main prompt:
+   - *This turn's files:* up to the head limit (§7) each is shown, in full or as a
+     stub; past it they are counted in the omission marker, which names some by id.
+   - *Earlier files* (#3683): each is named by a row that cites it, by its own block
+     or by a name line, or is counted in one grouped line that gives their number
+     and their first and last turn
+     ([Evidence Context Assembly §2.2](./evidence-context-assembly.md)).
+
+   Not built: in three places a named file shows no turn: a file with a real
+   filename shown as a block, a row on a directed-analysis step with
+   `search_file`, and the rows of a section too tight for their turn attributes.
+   Three kinds of file are still left out: one with no usable index
+   (`structural_index_is_searchable`) and no row citing it is neither shown nor
+   counted; one of this turn's past the head limit may be counted only; and the
+   fallback prompt (`_fallback_stub_block`) gives at most three of this turn's
+   files a stub, whatever their index, and neither shows nor counts the rest.
 3. **A file named but not shown is never called missing.** This extends the
    `UNSEEN TEXT` rule, in one place. With tools the model fetches it. Without,
-   the reply says it was received, and may ask for the part it needs. *Partly
-   built:* `unseen_text_rule` covers an item that carries a cut marker, and the
-   omission marker of a step without `search_file` says what it counts was
-   received and is not missing. (It also counts the engine's own inferences,
-   which nobody sent.) Neither covers an evidence row rendered as its summary
-   alone, which carries no marker.
+   the reply says it was received, and may ask for the part it needs. *Built* for
+   the main prompt (#3683): `unseen_text_rule` carries it as `LISTED FILES`, and
+   every prompt text that would ask the user for data points there by that name.
+   *Not built* for the fallback prompt, which carries neither.
 4. **The 0.6 evidence cap's reason (§5.1) covers steps that have the tools it
    pushes toward.** *Design, not built:* `_evidence_bounds` applies the cap
    whatever tools the step is given.
 
-**Audit of the prompt rules** (at `370d33a82`). It was made by searching the
+**Audit of the prompt rules** (at `370d33a82`; the rows on evidence brought up to
+date with #3683). It was made by searching the
 strings in `prompts/templates/`, `prompts/context_builder/` and
 `milestone_engine/tool_messages.py` for instructions to ask, to check, or not to
 repeat or re-propose, and reading the ones that depend on a section that can lose
 content. A rule worded another way can have been missed. A rule **fails** when it
-treats absence from such a section as a fact about the user or the case.
+treats absence from such a section as a fact about the user or the case. **Holds by
+`LISTED FILES`** means that the rule reads the list of files, which accounts for every
+earlier file with a usable index or a row (rule 2), and asks as that statement says.
 
 | Prompt rule | Reads | Verdict |
 |---|---|---|
-| "ALREADY PROVIDED": "If no match exists, do not agree" (`INVESTIGATION_BASE`) | evidence | **Fails** |
-| "Prior files remain in `<evidence_collected>`" (`prior_files_note`); summaries "persist after the structural index is evicted" (`INVESTIGATION_BASE`) | evidence | **Fails:** untrue when one is left out |
-| Next data point: "If it is in `<evidence_collected>`, use it", "Otherwise ask the user for it" (`evidence_grounding_block`) and "Ask the user for it" (`next_data_point_fetch`), both without search tools | evidence | **Fails** |
-| Missing data: "If evidence is missing" (`_EVIDENCE_EXAMPLES`), "data not available from any source" (`_GROUNDING_FORBIDDEN_REST`), "When no evidence is available or relevant" (`_DIAGNOSTIC_REASONING_BLOCK`), "missing data is neither a revision nor a false alarm — ask for the data" (`_get_diagnosis_focus_emphasis`), "incomplete, missing critical fields, or unusable" and "what specific data or input would unblock you" (`INVESTIGATION_BASE`) | evidence | **Fails** |
-| The omission marker: "received but not shown this turn; do not call it missing" (`_omitted_marker`, without `search_file`; it said "ask for what you need" until #3625) | evidence | Holds, but it names no earlier file (rule 2) |
-| "No evidence: What data can you share?" and "Do NOT ask the user to re-upload data that is already in `<evidence_collected>`" (`INQUIRY_TEMPLATE`) | evidence | **Fails:** silent on a file left out |
-| Symptom and cause: "look in `<evidence_collected>` … (or ask the user for them)" (`_symptom_signature_step`, without `search_file`); "name the exact file, window and command you need" (`_search_strategy`, `_zone_searches`, without search tools) | evidence | **Fails** |
-| Changes: "look in `<evidence_collected>` for changes" (`_timeline_anchor`, without `search_file`), then "When no change on the failing path turns up — ask specifically" (`rca_diagnosis_block`) | evidence | **Fails** |
-| "When nothing on record excludes a competitor, leave it open and ask for the check" (`_EXCLUSION_GROUNDS_BLOCK`); "Scan `<evidence_collected>`", then "Identify data the new hypothesis requires that the pool doesn't yet cover" (`_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK`) | evidence | **Fails:** the row that answers it may be one left out |
-| After a fix: "No evidence yet: name the output of the post-fix checks", "ask for the re-check instead" (`treatment_instructions`) | evidence, `<fix_verification>` | **Fails** for output left out, unless `<fix_verification>` shows its row |
-| The raw lines: `<search_map>` "FIRST", then the raw lines "only when the search_map can't answer" (`evidence_grounding_block`); "If you need specific patterns" (`_specific_patterns`) | evidence, inside an item | With `search_file` holds: the model searches the file. Without it **fails:** an item shown without its map has the user asked for lines the case holds |
-| `UNSEEN TEXT` (`unseen_text_rule`) | evidence | Holds, too narrow: rule 3 |
+| "ALREADY PROVIDED": "find it among the listed files BEFORE agreeing", "If nothing listed can be it, do not agree" (`INVESTIGATION_BASE`) | evidence | Holds by `LISTED FILES` |
+| "Summaries stay when a file's text does not fit" (`INVESTIGATION_BASE`) | evidence | Holds while every row's summary fits; rows that do not are counted in the omission marker |
+| Next data point: "Otherwise ask the user for it as LISTED FILES says" (`evidence_grounding_block`) and "Ask the user for it (LISTED FILES)" (`next_data_point_fetch`), both without search tools | evidence | Holds by `LISTED FILES` |
+| Data not sent: "For data never sent" (`_EVIDENCE_EXAMPLES`), "ASK the user for data they have not sent" (`_GROUNDING_FORBIDDEN_REST`), "When the user has sent no relevant evidence" (`_DIAGNOSTIC_REASONING_BLOCK`), "data never sent is neither a revision nor a false alarm — ask for the data" (`_get_diagnosis_focus_emphasis`), "If a sent file is itself corrupted, incomplete or unusable" and "what specific unsent data or input would unblock you" (`INVESTIGATION_BASE`) | evidence | Holds by `LISTED FILES` |
+| The omission marker: "received but not shown this turn; do not call it missing" (`_omitted_marker`, without `search_file`) | evidence | Holds: it counts rows and this turn's files. The engine's own inferences, which nobody sent, have their own count |
+| "Nothing received: What data can you share?" (`INQUIRY_TEMPLATE`) | evidence | Holds by `LISTED FILES` |
+| Symptom and cause: "look in `<evidence_collected>` … (or ask the user: LISTED FILES)" (`_symptom_signature_step`, without `search_file`); "ask as LISTED FILES says, naming the exact file, window and command" (`_search_strategy`), "asked for the same way" (`_zone_searches`), without search tools | evidence | Holds by `LISTED FILES` |
+| Changes: "look in `<evidence_collected>` for changes" (`_timeline_anchor`, without `search_file`), then "When no change on the failing path turns up — ask as LISTED FILES says" (`rca_diagnosis_block`) | evidence | Holds by `LISTED FILES` |
+| "When nothing on record excludes a competitor, leave it open and ask for the check that would settle it (LISTED FILES)" (`_EXCLUSION_GROUNDS_BLOCK`); "Identify data the new hypothesis requires that neither the pool nor a listed file covers" (`_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK`) | evidence | Holds by `LISTED FILES` |
+| After a fix: "No evidence sent yet: name the output of the post-fix checks", "ask for the re-check (LISTED FILES)" (`treatment_instructions`) | evidence, `<fix_verification>` | Holds by `LISTED FILES` |
+| The raw lines: `<search_map>` "FIRST", then the raw lines "only when the search_map can't answer" (`evidence_grounding_block`); "If you need specific patterns" (`_specific_patterns`) | evidence, inside an item | With `search_file` holds: the model searches the file. Without it holds by `LISTED FILES`: the reply says the file is here and asks for the lines |
+| `UNSEEN TEXT` and `LISTED FILES` (`unseen_text_rule`) | evidence | Holds (rule 3) |
 | "User implies new data … ask for the file" (`INVESTIGATION_BASE`); "they submitted no data showing it this turn" (`_CHAT_DATA_BLOCK`) | this turn's files | Holds for a file shown, or counted as this turn's. **Fails** for one that is neither (rule 2) |
 | "do not repeat the request", "repeat the ruled-out step" (`INVESTIGATION_BASE`); "Asking again for something the user has already declined" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "Do NOT repeat a previous approach without new input" (`treatment_instructions`); "If they ask again after you have answered" (`_EXCLUSION_GROUNDS_BLOCK`) | conversation | **Fails after a cut,** unless a standing fact still shown records it, or `<user_changes>` still shows it as an action the user reported carrying out |
 | Ask once: "at most once in total per outside operator", "ask once what access they have" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "ask once how it was issued or set" (`_ROOT_CAUSE_TEST_BLOCK`); "Ask once what drives that mechanism" (`HOLD_ASK_ONCE_EXIT`, in the graph's notes) | conversation | **Fails after a cut,** unless a need or a standing fact still shown records it |
@@ -181,7 +191,7 @@ treats absence from such a section as a fact about the user or the case.
 | "Re-check the data behind each one" (`_EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM`) | evidence needs, its checklist | Holds: findings past the cap are counted, and nothing is concluded from them |
 | "do not re-discover what is recorded" (`INVESTIGATION_BASE`) | journal | Holds: audited in [Investigation Journal](./investigation-journal.md) |
 | No relevant runbook: "proceed silently" (`_kb_none`), "proceed without mentioning the knowledge base" (`INQUIRY_TEMPLATE`) | runbooks | Holds: it concludes nothing about the user or the case |
-| "No Cause's Indicators match" (`rca_diagnosis_block`) | runbooks, evidence | **Fails:** it concludes that no Cause applies, when the Cause or the evidence that matches it may be left out |
+| "No Cause's Indicators match the evidence shown" (`rca_diagnosis_block`) | runbooks, evidence | Holds for evidence. **Fails** for runbooks: the Cause that matches may be one left out |
 | "If you proposed a diagnostic command or query in a prior turn" (`INVESTIGATION_BASE`); "Check: prior evidence in the case" (`_READING_DISCIPLINE_BLOCK`); "Ask on Inconsistencies" (`rca_diagnosis_block`); "say when a count or a specific line would need the raw file" (`inquiry_reading_uploaded_files`, without `search_file`); "You MUST read the evidence in `<evidence_collected>`" (`_build_da_system_instruction`, without a file reader) | conversation, evidence | Holds: each acts only on what it can see |
 
 What the rules leave open is in §15.
@@ -258,8 +268,8 @@ resolved_budget                         (§3; e.g. 32K, or clamped lower on a sm
 │                  cap: whole entries in keep order (decision/finding/ruled_out, then
 │                  milestones, each newest first); [... N entries omitted ...] marker;
 │                  a newest-end fragment when no whole entry is kept
-│        evidence: current-turn files first, then the Tier A/B/C/D window over
-│                  what they leave of its allotment (evidence-context-assembly.md §2.1)
+│        evidence: current-turn files first, then the fill of earlier
+│                  evidence in what they leave (evidence-context-assembly.md §2.2)
 │        KB: rank, keep what fits, drop lowest with a marker
 │
 ├─ 5. ASSEMBLE; MEASURE the real assembled total in tokens (§8). As built, steps
@@ -413,8 +423,8 @@ Per-section policies:
   standing entries first,
   at most 12 entries, each cut to the fallback's per-entry cap (120 characters
   by default, less when the fallback shrinks to fit its budget).
-- **Evidence** — this turn's files, then the existing Tier A/B/C/D sliding
-  window, drawing from its allotment. Each current-turn file renders **once**,
+- **Evidence** — this turn's files, then the fill of earlier evidence, drawing
+  from its allotment (evidence-context-assembly.md §2.2). Each current-turn file renders **once**,
   in full or as a stub, or past the head limit is counted in the omitted marker
   (evidence-context-assembly.md §2.1); the section's floor is that part of the
   block (bounded as §7 states).

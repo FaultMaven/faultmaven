@@ -98,11 +98,9 @@ PREFIX_ALLOWLIST = {
     # pays for it: a knowledge_query turn already has its own prefix (its
     # stage instructions), and the single-shot path sends no cache_prompt.
     "tools_this_turn",
-    # Where the next data point comes from, and whether prior files are
-    # searchable: a search tool when one is given, else the user and the
-    # extracts. Vary with the given set only, as above.
+    # Where the next data point comes from: a search tool when one is given,
+    # else the user. Varies with the given set only, as above.
     "fetch_next_data_point",
-    "prior_files",
     # The advisor block's note that tool calls are not banned actions: present
     # when the turn gives tools. Varies with the given set only, as above.
     "tool_results_rule",
@@ -206,7 +204,9 @@ class TestTemplateStructure:
         late = [n for n in PLACEHOLDERS if rendered.index(_sentinel(n)) > rules]
         assert not late, late
         closing = rendered[rules:]
-        assert closing.rstrip().endswith("specific data or input would unblock you.")
+        assert closing.rstrip().endswith(
+            "specific unsent data or input would unblock you."
+        )
         assert closing.index("</security_constraints>") < closing.index(
             "CRITICAL: Do NOT restate"
         )

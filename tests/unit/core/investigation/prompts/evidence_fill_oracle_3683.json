@@ -1,0 +1,242 @@
+{
+ "recorded": {
+  "16": 73497899150940,
+  "17": 228117691147007,
+  "18": 203511978736369,
+  "19": 183603235256598,
+  "20": 17400782045419,
+  "21": 73424291436577,
+  "22": 52780158821118,
+  "23": 120609452246094,
+  "24": 172360504417697,
+  "25": 72832471884833,
+  "26": 179249037250860
+ },
+ "built": {
+  "with rows": {
+   "4500": 236436088444126,
+   "4750": 236436088444126,
+   "5000": 236436088444126,
+   "6500": 258007091930985,
+   "6750": 258007091930985,
+   "7000": 258007091930985,
+   "7250": 258007091930985,
+   "7500": 258007091930985,
+   "7750": 258007091930985,
+   "8000": 258007091930985,
+   "8250": 258007091930985,
+   "8500": 258007091930985,
+   "8750": 258007091930985
+  },
+  "before the first row": {
+   "1750": 167646896064550,
+   "2000": 167646896064550,
+   "2250": 274942282998871,
+   "3250": 55094294378871,
+   "3500": 162375317748253,
+   "3750": 258518651922801,
+   "4000": 258518651922801,
+   "4250": 39061763240039,
+   "4500": 39061763240039,
+   "4750": 39061763240039,
+   "5000": 39061763240039,
+   "5250": 39061763240039,
+   "5500": 39061763240039,
+   "5750": 413049935245,
+   "6000": 413049935245,
+   "6250": 413049935245,
+   "6500": 413049935245,
+   "6750": 413049935245,
+   "7000": 413049935245,
+   "7250": 214879698933866,
+   "7500": 214879698933866,
+   "7750": 214879698933866,
+   "8000": 214879698933866,
+   "8250": 214879698933866,
+   "8500": 214879698933866,
+   "8750": 214879698933866
+  }
+ },
+ "fixed_tokens": {
+  "inquiry/triage": {
+   "default": 9670,
+   "no knowledge base": 9607,
+   "no deep analysis": 9667,
+   "search_file alone": 9592,
+   "reclassify": 9675,
+   "none": 9251,
+   "carried": 9439
+  },
+  "inquiry/directed_analysis": {
+   "default": 9670,
+   "no knowledge base": 9607,
+   "no deep analysis": 9667,
+   "search_file alone": 9592,
+   "reclassify": 9675,
+   "none": 9251,
+   "carried": 9439
+  },
+  "inquiry/knowledge_query": {
+   "default": 9670,
+   "no knowledge base": 9607,
+   "no deep analysis": 9667,
+   "search_file alone": 9592,
+   "reclassify": 9675,
+   "none": 9251,
+   "carried": 9439
+  },
+  "inquiry/agent_meta": {
+   "default": 10829,
+   "no knowledge base": 10766,
+   "no deep analysis": 10826,
+   "search_file alone": 10751,
+   "reclassify": 10834,
+   "none": 10410,
+   "carried": 10598
+  },
+  "symptom/triage": {
+   "default": 24190,
+   "no knowledge base": 24122,
+   "no deep analysis": 24178,
+   "search_file alone": 23962,
+   "reclassify": 24249,
+   "none": 23334,
+   "carried": 23679
+  },
+  "symptom/directed_analysis": {
+   "default": 24190,
+   "no knowledge base": 24122,
+   "no deep analysis": 24178,
+   "search_file alone": 23962,
+   "reclassify": 24249,
+   "none": 23334,
+   "carried": 23679
+  },
+  "symptom/knowledge_query": {
+   "default": 11310,
+   "no knowledge base": 11253,
+   "no deep analysis": 11307,
+   "search_file alone": 11233,
+   "reclassify": 11315,
+   "none": 11114,
+   "carried": 11351
+  },
+  "symptom/agent_meta": {
+   "default": 12334,
+   "no knowledge base": 12330,
+   "no deep analysis": 12331,
+   "search_file alone": 12310,
+   "reclassify": 12339,
+   "none": 12191,
+   "carried": 12376
+  },
+  "cause/triage": {
+   "default": 23600,
+   "no knowledge base": 23532,
+   "no deep analysis": 23588,
+   "search_file alone": 23372,
+   "reclassify": 23659,
+   "none": 22882,
+   "carried": 23227
+  },
+  "cause/directed_analysis": {
+   "default": 23600,
+   "no knowledge base": 23532,
+   "no deep analysis": 23588,
+   "search_file alone": 23372,
+   "reclassify": 23659,
+   "none": 22882,
+   "carried": 23227
+  },
+  "cause/knowledge_query": {
+   "default": 11356,
+   "no knowledge base": 11299,
+   "no deep analysis": 11353,
+   "search_file alone": 11279,
+   "reclassify": 11361,
+   "none": 11160,
+   "carried": 11397
+  },
+  "cause/agent_meta": {
+   "default": 12380,
+   "no knowledge base": 12376,
+   "no deep analysis": 12377,
+   "search_file alone": 12356,
+   "reclassify": 12385,
+   "none": 12237,
+   "carried": 12422
+  },
+  "mitigation/triage": {
+   "default": 16601,
+   "no knowledge base": 16569,
+   "no deep analysis": 16589,
+   "search_file alone": 16533,
+   "reclassify": 16660,
+   "none": 16174,
+   "carried": 16488
+  },
+  "mitigation/directed_analysis": {
+   "default": 16601,
+   "no knowledge base": 16569,
+   "no deep analysis": 16589,
+   "search_file alone": 16533,
+   "reclassify": 16660,
+   "none": 16174,
+   "carried": 16488
+  },
+  "mitigation/knowledge_query": {
+   "default": 11372,
+   "no knowledge base": 11315,
+   "no deep analysis": 11369,
+   "search_file alone": 11295,
+   "reclassify": 11377,
+   "none": 11176,
+   "carried": 11413
+  },
+  "mitigation/agent_meta": {
+   "default": 12396,
+   "no knowledge base": 12392,
+   "no deep analysis": 12393,
+   "search_file alone": 12372,
+   "reclassify": 12401,
+   "none": 12253,
+   "carried": 12438
+  },
+  "treatment/triage": {
+   "default": 19480,
+   "no knowledge base": 19470,
+   "no deep analysis": 19468,
+   "search_file alone": 19434,
+   "reclassify": 19539,
+   "none": 19075,
+   "carried": 19384
+  },
+  "treatment/directed_analysis": {
+   "default": 19480,
+   "no knowledge base": 19470,
+   "no deep analysis": 19468,
+   "search_file alone": 19434,
+   "reclassify": 19539,
+   "none": 19075,
+   "carried": 19384
+  },
+  "treatment/knowledge_query": {
+   "default": 11452,
+   "no knowledge base": 11395,
+   "no deep analysis": 11449,
+   "search_file alone": 11375,
+   "reclassify": 11457,
+   "none": 11256,
+   "carried": 11493
+  },
+  "treatment/agent_meta": {
+   "default": 12476,
+   "no knowledge base": 12472,
+   "no deep analysis": 12473,
+   "search_file alone": 12452,
+   "reclassify": 12481,
+   "none": 12333,
+   "carried": 12518
+  }
+ }
+}

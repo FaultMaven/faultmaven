@@ -30,6 +30,7 @@ class Outcome(NamedTuple):
 
 #: Reported apart, never added.
 OUTCOMES = {
+    "plain repeats": Outcome(frozenset("R"), None, -1),
     "repeats": Outcome(frozenset("RP"), None, -1),
     "moved to logs": Outcome(frozenset("LX"), None, -1),
     "new kinds of check": Outcome(frozenset("CO"), None, +1),
