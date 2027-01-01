@@ -49,6 +49,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Mapping, Optional
 
+from faultmaven.modules.knowledge.taxonomy import RunbookStatus, status_of
+
 #: The ``intent_data`` key the investigation service writes the question under.
 KB_QUESTION_INTENT_KEY = "kb_question"
 
@@ -327,15 +329,13 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
         "excerpt is actually about it."
     )
     for n, entry in enumerate(lookup.entries, start=1):
-        out = entry.get("parent_document_id") in lookup.left_out
-        lines.append(
-            f"CANDIDATE {n}"
-            + (
-                " (this case's settings leave it out of the investigation):"
-                if out
-                else ":"
-            )
-        )
+        notes = []
+        if entry.get("parent_document_id") in lookup.left_out:
+            notes.append("this case's settings leave it out of the investigation")
+        if status_of(entry.get("status")) is RunbookStatus.STALE:
+            notes.append("marked stale")
+        marked = f" ({'; '.join(notes)})" if notes else ""
+        lines.append(f"CANDIDATE {n}{marked}:")
         lines.append(fence.element("kb_runbook_title", str(entry.get("title") or "")))
         lines.append(
             fence.element("kb_runbook_excerpt", str(entry.get("summary") or ""))
@@ -352,6 +352,11 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
                 if lookup.all_left_out and lookup.other_titles
                 else ""
             )
+        )
+    if any(status_of(e.get("status")) is RunbookStatus.STALE for e in lookup.entries):
+        lines.append(
+            "When you name a candidate marked stale, say that it is marked out of "
+            "date."
         )
     lines.append(
         "HOW TO ANSWER: If a candidate is about what was asked, name it by its "

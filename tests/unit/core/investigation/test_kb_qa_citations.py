@@ -96,12 +96,16 @@ def _entry(parent: str, trigger: str, text: str = "Scale the consumers."):
 
 class TestTheEntry:
     def test_a_cited_chunk_becomes_a_kb_entry(self):
-        assert kb_entry(_chunk("rb_kafka", 0.71)) == {
+        chunk = _chunk("rb_kafka", 0.71)
+        chunk["metadata"].update(status="stale", last_updated="2026-06-24")
+        assert kb_entry(chunk) == {
             "title": "Runbook rb_kafka",
             "parent_document_id": "rb_kafka",
             "summary": "Scale the consumers.",
             "score": 0.71,
             "trigger": KB_QA_TRIGGER,
+            "status": "stale",
+            "last_updated": "2026-06-24",
         }
 
     def test_the_excerpt_is_bounded(self):

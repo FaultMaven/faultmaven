@@ -51,6 +51,8 @@ def kb_entry(chunk: Any, trigger: str = KB_QA_TRIGGER) -> Optional[dict[str, Any
         "summary": excerpt_of(content if isinstance(content, str) else None),
         "score": float(score) if isinstance(score, (int, float)) else None,
         "trigger": trigger,
+        "status": metadata.get("status"),
+        "last_updated": metadata.get("last_updated"),
     }
 
 

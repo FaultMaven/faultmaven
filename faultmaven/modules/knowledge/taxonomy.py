@@ -27,7 +27,7 @@ imports it; computed members would be invisible to it.
 """
 
 from enum import Enum
-from typing import Optional, Tuple, Type
+from typing import FrozenSet, Optional, Tuple, Type
 
 
 class RunbookDomain(str, Enum):
@@ -122,6 +122,23 @@ class RunbookStatus(str, Enum):
     VERIFIED = "verified"
     STALE = "stale"
     DEPRECATED = "deprecated"
+
+
+#: The lifecycle states no reader serves. Every read of the knowledge base is
+#: held to this set (``infrastructure/knowledge/admission.chunk_admitted``), so
+#: withholding another state is adding it here.
+WITHHELD_STATUSES: FrozenSet[RunbookStatus] = frozenset({RunbookStatus.DEPRECATED})
+
+
+def status_of(raw: object) -> Optional[RunbookStatus]:
+    """The lifecycle state ``raw`` names, whatever its case, or ``None``. An
+    uploaded document's frontmatter is stored as written."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        return RunbookStatus(raw.strip().lower())
+    except ValueError:
+        return None
 
 
 #: Every closed vocabulary, keyed by the frontmatter field it governs.

@@ -12,6 +12,7 @@ from typing import Any, Mapping, Optional, Sequence
 from faultmaven.core.investigation.kb_prompt import HOW_TO_USE_SECTIONS
 from faultmaven.core.investigation.kb_question import section_heading
 from faultmaven.core.investigation.prompts.fence import terminate_dangling
+from faultmaven.modules.knowledge.taxonomy import status_of
 
 #: The least cosine a section needs to be shown. Measured on the shipped
 #: 91-runbook knowledge base with BGE-M3 (#1072): the right runbook scored
@@ -64,7 +65,8 @@ def section_label(section_id: str, chunk: Mapping[str, Any]) -> str:
     notes = [f"scope: {metadata.get('scope') or 'global'}"]
     if isinstance(chunk.get("score"), (int, float)):
         notes.append(f"match: {chunk['score']:.2f}")
-    status = metadata.get("status")
+    known = status_of(metadata.get("status"))
+    status = known.value if known else _one_line(metadata.get("status"))
     if status and status != "verified":
         notes.append(f"status: {status}")
     age = _age_note(metadata.get("last_updated"))
