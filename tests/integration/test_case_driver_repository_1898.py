@@ -427,6 +427,57 @@ async def test_a_turns_save_does_not_undo_a_switch_changed_meanwhile(world):
     assert await _switches(world, case.case_id) == (False, True)
 
 
+OFF = {"use_runbooks": False, "use_builtin_runbooks": False}
+
+
+async def test_the_driver_changes_the_switches_and_nothing_else(world):
+    case = world.case(driver_id=world.driver)
+    await world.run("save", case)
+    before = await world.run("get", case.case_id)
+
+    change = ("update_runbook_use", case.case_id)
+    assert not await world.run(*change, driver_id=world.creator, **OFF)
+    assert await _switches(world, case.case_id) == (True, True)
+
+    assert await world.run(*change, driver_id=world.driver, **OFF)
+    after = await world.run("get", case.case_id)
+    assert after == before.model_copy(update=OFF)
+    assert after.version == before.version
+
+
+@pytest.mark.parametrize(
+    "sets",
+    [
+        # A finished case needs its end too, which the schema checks.
+        "state = 'resolved', closed_at = CURRENT_TIMESTAMP",
+        "state = 'closed', closed_at = CURRENT_TIMESTAMP",
+        "deleting_since = CURRENT_TIMESTAMP",
+        "archived_at = CURRENT_TIMESTAMP",
+    ],
+)
+async def test_the_switches_change_only_while_the_case_is_open(world, sets):
+    """On a case its creator drives, where ``driver_id`` is NULL."""
+    case = world.case(description="Checkout is slow")
+    await world.run("save", case)
+    change = ("update_runbook_use", case.case_id)
+    on = {"use_runbooks": True, "use_builtin_runbooks": True}
+    assert await world.run(*change, driver_id=world.creator, **OFF)
+
+    async with world.Session() as session:
+        await session.execute(
+            text(f"UPDATE cases SET {sets} WHERE case_id = :c"), {"c": case.case_id}
+        )
+        await session.commit()
+
+    assert not await world.run(*change, driver_id=world.creator, **on)
+    async with world.Session() as session:
+        row = await session.execute(
+            text("SELECT use_runbooks FROM cases WHERE case_id = :c"),
+            {"c": case.case_id},
+        )
+        assert bool(row.scalar_one()) is False
+
+
 async def test_a_case_stored_without_the_switches_searches_every_runbook(world):
     """A pod from before the columns does not name them in its INSERT."""
     case_id = f"case_{uuid4().hex[:12]}"

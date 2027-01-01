@@ -391,8 +391,8 @@ CREATE TABLE cases (
     -- NULL = the creator drives (effective driver = COALESCE(driver_id, user_id)).
     driver_id VARCHAR(36) REFERENCES users(user_id) ON DELETE SET NULL,
 
-    -- What the investigation may search (Case.runbook_use). Written by the INSERT,
-    -- never by a full-row save.
+    -- What the investigation may search (Case.runbook_use). Written by the INSERT
+    -- and by PUT /cases/{case_id}/runbook-use, never by a full-row save.
     use_runbooks BOOLEAN NOT NULL DEFAULT TRUE,
     use_builtin_runbooks BOOLEAN NOT NULL DEFAULT TRUE,
     title VARCHAR(200) NOT NULL,

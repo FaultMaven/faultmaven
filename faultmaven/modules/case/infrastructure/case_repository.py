@@ -949,6 +949,19 @@ class CaseRepository(ABC):
         pass
 
     @abstractmethod
+    async def update_runbook_use(
+        self,
+        case_id: str,
+        *,
+        driver_id: str,
+        use_runbooks: bool,
+        use_builtin_runbooks: bool,
+    ) -> bool:
+        """The case's runbook switches alone, unversioned. See
+        ``ICaseRepository.update_runbook_use``."""
+        pass
+
+    @abstractmethod
     async def release_driver(
         self, case_id: str, *, driver_id: str, change: CaseDriverChange
     ) -> bool:
@@ -1099,10 +1112,12 @@ class InMemoryCaseRepository(CaseRepository):
             # The stored driver is authoritative, as the SQL repositories'
             # UPDATE never writes ``driver_id`` (ADR-020): its one writer is
             # ``reassign_driver`` / ``release_driver``. Likewise the archive's
-            # mark and its undo, which no save writes.
+            # mark and its undo, and the runbook switches, which no save writes.
             case.driver_id = existing.driver_id
             case.archived_at = existing.archived_at
             case.archive_undone_at = existing.archive_undone_at
+            case.use_runbooks = existing.use_runbooks
+            case.use_builtin_runbooks = existing.use_builtin_runbooks
 
         case.mark_persisted()
         self._cases[case.case_id] = case
@@ -1146,6 +1161,33 @@ class InMemoryCaseRepository(CaseRepository):
         self._cases[case.case_id] = case.model_copy(
             update={"driver_id": driver_id, "version": case.version + 1}
         )
+
+    async def update_runbook_use(
+        self,
+        case_id: str,
+        *,
+        driver_id: str,
+        use_runbooks: bool,
+        use_builtin_runbooks: bool,
+    ) -> bool:
+        """The SQL repositories' narrow write, on a stored COPY: a turn holding
+        the old object keeps what it loaded."""
+        case = self._cases.get(case_id)
+        if (
+            case is None
+            or case.effective_driver_id != driver_id
+            or case.is_terminal
+            or case.deleting_since
+            or case.archived_at
+        ):
+            return False
+        self._cases[case_id] = case.model_copy(
+            update={
+                "use_runbooks": use_runbooks,
+                "use_builtin_runbooks": use_builtin_runbooks,
+            }
+        )
+        return True
 
     async def reassign_driver(
         self,

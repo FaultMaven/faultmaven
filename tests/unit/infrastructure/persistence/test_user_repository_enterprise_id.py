@@ -43,6 +43,8 @@ def _orm_stub(**overrides):
         deleted_at=None,
         dev_roles=None,
         account_kind="individual",
+        use_runbooks=None,
+        use_builtin_runbooks=None,
     )
     base.update(overrides)
     return SimpleNamespace(**base)

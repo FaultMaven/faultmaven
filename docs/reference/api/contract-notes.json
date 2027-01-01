@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.13.2",
+  "contractVersion": "19.14.0",
   "entries": [
+    {
+      "body": "`PUT /cases/{case_id}/runbook-use` sets a case's `use_runbooks` and\n`use_builtin_runbooks`. The case's driver sends both, while the case is open. They take\neffect from the next turn. `CaseDetail` carries both.\n\n`GET` and `PUT /auth/me/preferences` read and save what the caller's new cases start\nwith. Null is the deployment's default, which the answer carries under `defaults`. No\nexisting case changes.\n\nMINOR: three new operations and two new response fields. A client that does nothing keeps\ntoday's behaviour: both are true unless the deployment or the user chose otherwise.",
+      "level": "MINOR",
+      "title": "A case can leave runbooks out of its investigation, or only the built-in ones, and a user can choose what their new cases start with.",
+      "version": "19.14.0"
+    },
     {
       "body": "The engine used to fetch runbooks at set points of a case, keep them on it and\nshow them in every later prompt, and each turn listed them. It no longer does. `sources`\nis what the reply cites: the sections it says it used, and those found for the user's own\nquestion about the knowledge base. So a list is shorter, and often empty.\n\n`metadata.trigger` `symptom` now marks a section the engine found for the problem\nstatement on a turn that gives the model no search of its own, and is listed only when\nthe reply used it. New turns carry no `root_cause` and no `metadata.also_pushed`, and\n`new_this_turn` is always true on them. Turns stored before keep what they have.\n\nThe `features` map of `GET /admin/config/status` loses the key `kb_prefetch`, with the\nsetting `KB_PREFETCH_ENABLED` it reported.\n\nPATCH: no field, type or status changes.",
       "level": "PATCH",

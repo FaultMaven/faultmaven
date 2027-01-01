@@ -263,7 +263,8 @@ class CaseService(CaseDriverMixin, ICaseService):
             )
         else:
             self.max_cases_per_user = max_cases_per_user
-        #: What a new case starts with (``Case.runbook_use``).
+        #: What a new case starts with (``Case.runbook_use``) when its creator
+        #: saved no preference.
         knowledge = getattr(settings, "knowledge", None)
         self.runbook_defaults = {
             "use_runbooks": getattr(knowledge, "investigation_runbooks_default", True),
@@ -385,6 +386,16 @@ class CaseService(CaseDriverMixin, ICaseService):
             resolved_enterprise_id = get_current_enterprise_id()
             resolved_organization_id = get_current_billing_organization_id()
 
+            creator = (
+                await self._accounts(resolved_enterprise_id, [owner_id.strip()])
+            ).get(owner_id.strip())
+            runbook_use = dict(self.runbook_defaults)
+            if creator is not None:
+                for name in runbook_use:
+                    saved = getattr(creator, name)
+                    if saved is not None:
+                        runbook_use[name] = saved
+
             # Create new case using milestone-based model
             case = Case(
                 title=title,
@@ -393,7 +404,7 @@ class CaseService(CaseDriverMixin, ICaseService):
                 enterprise_id=resolved_enterprise_id,
                 organization_id=resolved_organization_id,
                 source=source if source in ("copilot", "slack", "api") else "copilot",
-                **self.runbook_defaults,
+                **runbook_use,
             )
 
             # The initial message, if there is one, is turn 1. A blank one —
@@ -771,6 +782,30 @@ class CaseService(CaseDriverMixin, ICaseService):
         except Exception as e:
             logger.error(f"Failed to update case {case_id}: {exception_log_name(e)}")
             raise ServiceException(f"Case update failed: {str(e)}") from e
+
+    async def set_runbook_use(
+        self,
+        case_id: str,
+        user_id: str,
+        *,
+        use_runbooks: bool,
+        use_builtin_runbooks: bool,
+    ) -> None:
+        """See ``ICaseService.set_runbook_use``. The write asks the same
+        conditions again, so one that wrote nothing met a change after the
+        read: the next read names it."""
+        for _attempt in range(2):
+            case = await self.require_case(case_id, user_id, driver_only=True)
+            if case.is_terminal:
+                raise _terminal_refusal(case_id, case.state)
+            if await self.repository.update_runbook_use(
+                case_id,
+                driver_id=user_id,
+                use_runbooks=use_runbooks,
+                use_builtin_runbooks=use_builtin_runbooks,
+            ):
+                return
+        raise _version_conflict(case_id, "its runbook settings were changed")
 
     async def _write_metadata(
         self, case_id: str, updates: Dict[str, Any], user_id: Optional[str]

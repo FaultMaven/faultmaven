@@ -332,6 +332,43 @@ class OrganizationSummary(BaseModel):
     )
 
 
+class RunbookDefaults(BaseModel):
+    """What a new case starts with when its creator chose nothing."""
+
+    use_runbooks: bool
+    use_builtin_runbooks: bool
+
+
+class UserPreferencesUpdate(BaseModel):
+    """What the caller's new cases start with. Both are sent; null is the
+    deployment's default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    use_runbooks: Optional[bool] = Field(
+        ...,
+        description=(
+            "Whether the investigation of a new case searches runbooks. Null: the "
+            "deployment's default."
+        ),
+    )
+    use_builtin_runbooks: Optional[bool] = Field(
+        ...,
+        description=(
+            "Whether that includes the built-in runbooks. Null: the deployment's "
+            "default."
+        ),
+    )
+
+
+class UserPreferences(UserPreferencesUpdate):
+    """The caller's preferences, with what stands in for a null."""
+
+    defaults: RunbookDefaults = Field(
+        description="The deployment's values, in force where a preference is null"
+    )
+
+
 # Response model for user info endpoint
 class UserInfoResponse(UserProfile):
     """Extended user information response

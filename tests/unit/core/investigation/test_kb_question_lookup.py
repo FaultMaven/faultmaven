@@ -97,13 +97,17 @@ def _deps(results=None, *, raises: Exception | None = None, team_raises=False):
     )
 
 
-def _case(description: str = "consumers fall behind on the orders topic"):
+def _case(
+    description: str = "consumers fall behind on the orders topic",
+    runbook_use: str = "all",
+):
     return SimpleNamespace(
         case_id="case_aabbccddeeff",
         description=description,
         effective_driver_id="user_driver",
         user_id="user_creator",
         enterprise_id="ent_1",
+        runbook_use=runbook_use,
     )
 
 
@@ -182,6 +186,39 @@ class TestTheLookup:
         assert parents.count("rb_a") == 2
         assert "rb_b" in parents
         assert lookup.other_titles == ("Runbook rb_c",)
+
+    @pytest.mark.parametrize(
+        "use, left_out",
+        [
+            ("all", set()),
+            ("own", {"kb_0123456789ab"}),
+            ("none", {"kb_0123456789ab", "rb_ours"}),
+        ],
+    )
+    async def test_it_finds_what_the_case_leaves_out_and_says_so(self, use, left_out):
+        """The user's own question searches every runbook they can read."""
+        deps = _deps([_hit("kb_0123456789ab", 0.7), _hit("rb_ours", 0.6)])
+        question = {"kind": "lookup", "topic": "kafka", "from_context": False}
+        lookup = await look_up_kb_question(deps, _case(runbook_use=use), question)
+        assert len(lookup.entries) == 2
+        assert lookup.left_out == left_out
+        block = _render(lookup)
+        marked = "(this case's settings leave it out of the investigation)"
+        assert block.count(marked) == len(left_out)
+        assert ("investigation does not use it" in block) is bool(left_out)
+        if use == "own":
+            assert f"CANDIDATE 1 {marked}:" in block
+
+    @pytest.mark.parametrize("use", ["all", "own", "none"])
+    async def test_a_further_runbook_is_left_out_too(self, use):
+        hits = [_hit(f"rb_{n}", 0.7 - n / 100) for n in range(5)]
+        question = {"kind": "lookup", "topic": "kafka", "from_context": False}
+        lookup = await look_up_kb_question(
+            _deps(hits), _case(runbook_use=use), question
+        )
+        assert lookup.other_titles, "premise"
+        said = "same goes for a further runbook" in _render(lookup)
+        assert said is (use == "none")
 
     async def test_an_excerpt_is_the_section_text_bounded(self):
         long_text = "## Symptom Recognition\n\n" + "lag " * 1000

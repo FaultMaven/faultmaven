@@ -308,14 +308,18 @@ A listed section counts as shown, and can be cited, only once `kb_qa` has read i
 | `own` | The same, less the built-in runbooks |
 | `none` | None: the model gets no `kb_qa`, the engine runs no search, and no earlier section is listed |
 
-A new case starts from `INVESTIGATION_RUNBOOKS_DEFAULT` and
-`INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT`; no API changes a case's values yet.
+A new case starts from what its creator saved (`PUT /auth/me/preferences`), and for each
+value they left unset, from `INVESTIGATION_RUNBOOKS_DEFAULT` or
+`INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT`. The case's driver changes its values while it is
+open (`PUT /cases/{case_id}/runbook-use`). That write bumps no version, so a turn that is
+running ends under the values it loaded.
 `investigation_scope` (`milestone_engine/retrieval_scope.py`) applies the value to the
 turn's filter: `own` adds the built-in runbooks' ids, read from `knowledge_items` on each
 turn, as an exclusion, and `none` gives no filter at all, which every reader refuses. When
 the built-in ids cannot be read, the case searches none rather than all. The user's own
 question about the knowledge base and the check for a duplicate runbook are not the
-investigation, and ignore the switches. Each turn's record (`TurnProgress.runbooks`) keeps
+investigation, and ignore the switches; the reply to such a question says which of the
+runbooks it names the case leaves out. Each turn's record (`TurnProgress.runbooks`) keeps
 the value and what the turn did with it, as counts.
 
 **What a turn cites.** A search also returns sections about other problems, so being found

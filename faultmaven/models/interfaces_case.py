@@ -417,6 +417,26 @@ class ICaseService(ABC):
         pass
 
     @abstractmethod
+    async def set_runbook_use(
+        self,
+        case_id: str,
+        user_id: str,
+        *,
+        use_runbooks: bool,
+        use_builtin_runbooks: bool,
+    ) -> None:
+        """Which runbooks the case's investigation may search, from its next
+        turn on. The driver's write, on an open case; bumps no version.
+
+        Raises:
+            NotFoundError: the case is absent or the caller cannot read it.
+            CaseNotDriverError: a reader who does not drive it.
+            ConflictError: ``CASE_TERMINAL``, or the case is being deleted or
+                archived (``CaseMarkedError``).
+        """
+        pass
+
+    @abstractmethod
     async def list_driver_candidates(self, case_id: str, actor_user_id: str) -> list:
         """Who the case's driver may be handed to: the creator, then the active
         individual members of the teams it is shared with (ADR-020 D4). Same

@@ -8,7 +8,7 @@ turn's save fails with a version conflict) and writes its
 
 It also holds the read an account deletion asks first: how many cases the
 account CREATED, since ``cases.user_id`` refuses the delete while any exist
-(#1923), a case's own hard delete: its share rows, its row and its
+(#1923), the write of a case's runbook switches, a case's own hard delete: its share rows, its row and its
 ``case_deleted`` audit row in ONE transaction (#1016), and the versioned write
 of the ``progress`` blob alone (#2636).
 
@@ -34,6 +34,16 @@ _RELEASE = text(
     "UPDATE cases SET driver_id = NULL, version = version + 1 "
     "WHERE case_id = :case_id AND driver_id = :driver_id "
     "AND deleting_since IS NULL"
+)
+
+# The case's driver, and a case still open to writes, are asked again in the
+# statement. No version bump: a turn in flight ends under what it loaded.
+_RUNBOOK_USE = text(
+    "UPDATE cases SET use_runbooks = :use_runbooks, "
+    "use_builtin_runbooks = :use_builtin_runbooks "
+    "WHERE case_id = :case_id AND COALESCE(driver_id, user_id) = :driver_id "
+    "AND state NOT IN ('resolved', 'closed') "
+    "AND deleting_since IS NULL AND archived_at IS NULL"
 )
 
 _VERSION = text("SELECT version FROM cases WHERE case_id = :case_id")
@@ -175,6 +185,32 @@ async def reassign_driver(
     version = (await db.execute(_VERSION, {"case_id": case_id})).scalar()
     await db.commit()
     return version
+
+
+async def update_runbook_use(
+    db: Any,
+    *,
+    case_id: str,
+    driver_id: str,
+    use_runbooks: bool,
+    use_builtin_runbooks: bool,
+) -> bool:
+    """Write the case's two runbook switches iff ``driver_id`` drives it and it
+    is open; commit. ``False`` (and a rollback) when not."""
+    result = await db.execute(
+        _RUNBOOK_USE,
+        {
+            "case_id": case_id,
+            "driver_id": driver_id,
+            "use_runbooks": use_runbooks,
+            "use_builtin_runbooks": use_builtin_runbooks,
+        },
+    )
+    if (result.rowcount or 0) != 1:
+        await db.rollback()
+        return False
+    await db.commit()
+    return True
 
 
 async def release_driver(

@@ -220,6 +220,23 @@ class IUserQuery(Protocol):
         ...
 
 
+class IUserPreferences(Protocol):
+    """What an account's new cases start with."""
+
+    async def get_user(self, user_id: str) -> Optional["User"]: ...
+
+    async def set_runbook_preferences(
+        self,
+        user_id: str,
+        *,
+        use_runbooks: Optional[bool],
+        use_builtin_runbooks: Optional[bool],
+    ) -> "User":
+        """Save both; ``None`` is the deployment's default. ``NotFoundError``
+        when there is no such account."""
+        ...
+
+
 # ============================================================
 # Service Contracts
 # ============================================================
@@ -1110,6 +1127,7 @@ __all__ = [
     "RETIREMENT_POLICY_FRESH_TENANT",
     # Repository Protocols
     "IUserRepository",
+    "IUserPreferences",
     "IUserQuery",
     "IOAuthCodeRepository",
     "IAccountDirectory",

@@ -19,6 +19,7 @@ from faultmaven.modules.case.api.routes.conversation import (
 from faultmaven.modules.case.api.routes.driver import router as driver_router
 from faultmaven.modules.case.api.routes.evidence import router as evidence_router
 from faultmaven.modules.case.api.routes.reports import router as reports_router
+from faultmaven.modules.case.api.routes.runbook_use import router as runbook_use_router
 from faultmaven.modules.case.api.routes.sharing import router as sharing_router
 
 # A keyed POST's cached answer is indexed by the case its path names, so the
@@ -30,3 +31,4 @@ router.include_router(reports_router)
 router.include_router(evidence_router)
 router.include_router(sharing_router)
 router.include_router(driver_router)
+router.include_router(runbook_use_router)
