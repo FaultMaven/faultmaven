@@ -18,6 +18,7 @@ from faultmaven.core.investigation.milestone_engine.terminal_turns import (
 from faultmaven.models.api_models import IntentType
 from faultmaven.modules.agent.domain.services.investigation_service.turn_bookkeeping import (
     _record_turn_kb_sources,
+    cited_runbook_ids,
 )
 from faultmaven.modules.agent.domain.services.orientation import OrientationKind
 from faultmaven.modules.case.contracts import (
@@ -118,7 +119,7 @@ def _append_turn_messages(*, agent_response_text, turn_meta, updated_case):
     # shows it where the live turn did; the turn response reads the same entry.
     # Before the append, so the comparison for ``new_this_turn`` sees only
     # earlier rows.
-    _record_turn_kb_sources(turn_meta, updated_case)
+    _record_turn_kb_sources(turn_meta)
     agent_message = append_message_row(
         updated_case,
         MessageRowKind.AGENT_ANSWER,
@@ -216,6 +217,7 @@ def _emit_committed_turn(
         # paragraph that produced nothing".
         user_message_chars=len(payload.users_query),
         attachment_count=len(attachment_metadata or []),
+        kb_runbook_ids=cited_runbook_ids(turn_metadata),
     )
 
 

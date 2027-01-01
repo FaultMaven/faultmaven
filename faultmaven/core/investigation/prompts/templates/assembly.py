@@ -5,6 +5,7 @@ import functools
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
+from faultmaven.core.investigation.kb_prompt import PromptSection
 from faultmaven.core.investigation.kb_question import KbLookup, lookup_entries_only
 from faultmaven.core.investigation.lifecycle_metrics import (
     prompt_allocation_turns_total,
@@ -63,6 +64,7 @@ from .diagnosis import _CHAIN_EMISSION_BLOCK, rca_diagnosis_block, zone_1_proced
 from .fallback import _FallbackCaps, get_fallback_prompt_for_case
 from .inquiry import (
     INQUIRY_TEMPLATE,
+    inquiry_knowledge_check,
     inquiry_knowledge_help,
     inquiry_reading_uploaded_files,
 )
@@ -628,7 +630,7 @@ def _page_capture_hint(source: "str | None") -> str:
 def get_prompt_for_case(
     case: Case,
     user_message: str,
-    kb_results: Optional[List[Dict[str, Any]]] = None,
+    kb_results: Sequence[PromptSection] = (),
     provider_name: Optional[str] = None,
     model_name: Optional[str] = None,
     use_state_summary: Optional[bool] = None,
@@ -646,7 +648,7 @@ def get_prompt_for_case(
     """Build the final prompt based on case state and stage.
 
     ``kb_rendered``, when given, is refilled with the KB entries the returned
-    prompt actually carries: the push entries whose header survived the
+    prompt actually carries: the ``kb_results`` sections that survived the
     section budget — none when the template has no ``{kb_results}`` slot
     (terminal) — then the entries of ``kb_lookup``'s block, which
     every template renders; and nothing at all when the minimal fallback
@@ -659,7 +661,7 @@ def get_prompt_for_case(
     Args:
         case: Current case
         user_message: User's message this turn
-        kb_results: Optional knowledge base search results
+        kb_results: The runbook sections this prompt carries (``kb_prompt.py``)
         provider_name: LLM provider name for dynamic budget calculation (Gap #6)
         model_name: LLM model name for fine-grained budget calculation (Gap #6)
         use_state_summary: Optional flag to use compact state summary (Gap #8)
@@ -783,6 +785,7 @@ def get_prompt_for_case(
         if case.state == CaseState.INQUIRY:
             return INQUIRY_TEMPLATE.format(
                 knowledge_help=inquiry_knowledge_help(given_tools, carried),
+                knowledge_check=inquiry_knowledge_check(given_tools, carried),
                 reading_uploaded_files=inquiry_reading_uploaded_files(
                     given_tools, carried
                 ),
@@ -916,7 +919,7 @@ def get_prompt_for_case(
     if prompt_report is not None:
         prompt_report.add_build(build)
     if kb_rendered is not None and fell_back:
-        # It carries no pushed KB context, only the lookup's verdict, which
+        # It carries no runbook section, only the lookup's verdict, which
         # names its candidates by title.
         kb_rendered[:] = lookup_entries_only(kb_rendered)
     return prompt

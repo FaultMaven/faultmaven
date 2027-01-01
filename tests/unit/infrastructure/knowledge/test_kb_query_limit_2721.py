@@ -19,8 +19,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from faultmaven.core.investigation.kb_question import KB_QUESTION_QUERY_MAX_CHARS
-from faultmaven.core.investigation.milestone_engine.kb_prefetch import (
-    SYMPTOM_QUERY_MAX_CHARS,
+from faultmaven.core.investigation.milestone_engine.kb_turn_search import (
+    STATEMENT_QUERY_MAX_CHARS,
 )
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
     IDENTIFIER_PATTERNS,
@@ -34,10 +34,6 @@ from faultmaven.modules.agent.domain.services.query_classifier import (
 )
 from faultmaven.modules.agent.tools.base import ToolContext
 from faultmaven.modules.agent.tools.kb_tool_adapter import KBToolAdapter
-from faultmaven.modules.case.domain.models.conclusion import (
-    RootCauseConclusion,
-    WorkingConclusion,
-)
 from tests.kb_store import kb_store
 from tests.model_content import disabled_redaction
 from tests.utils import admit_every_parent
@@ -80,14 +76,6 @@ def _context() -> ToolContext:
         user_id="user_1",
         kb_scope_filter={"scope": "global"},
         redaction_ctx=disabled_redaction(),
-    )
-
-
-def _max_length(model, field: str) -> int:
-    return next(
-        m.max_length
-        for m in model.model_fields[field].metadata
-        if getattr(m, "max_length", None) is not None
     )
 
 
@@ -142,12 +130,10 @@ def test_each_rewrite_answers_yes_no_as_before(index, source, alphabet, longest)
 @pytest.mark.parametrize(
     "bound",
     [
-        SYMPTOM_QUERY_MAX_CHARS,
+        STATEMENT_QUERY_MAX_CHARS,
         KB_QUESTION_QUERY_MAX_CHARS,
         _KB_TOPIC_MAX_CHARS,
         _KB_CONTEXT_MAX_CHARS,
-        _max_length(RootCauseConclusion, "root_cause"),
-        _max_length(WorkingConclusion, "statement"),
     ],
 )
 def test_every_bounded_caller_fits_the_limit(bound):

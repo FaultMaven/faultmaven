@@ -3,8 +3,7 @@
 ``search_knowledge`` read ``title``, ``document_type`` and ``tags`` off the TOP
 LEVEL of the vector store's formatted hit. The store puts them in
 ``metadata``, so every hit came back titled "Untitled", typed "general" and
-untagged — and ``case.kb_context`` stores ``r.title``, which the prompt renders
-as ``MATCH 1: Untitled``. The model was shown runbook prose with no way to tell
+untagged, and the prompt showed the model runbook prose with no way to tell
 which runbook it was reading or to cite it back.
 """
 

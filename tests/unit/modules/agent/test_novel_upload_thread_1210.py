@@ -388,7 +388,7 @@ class TestWhenDedupCouldNotRun:
 
         engine = MilestoneEngine.__new__(MilestoneEngine)
         engine.deps = EngineDeps()
-        engine.responses = ResponseApplier(deps=engine.deps, kb_prefetcher=None)
+        engine.responses = ResponseApplier(deps=engine.deps)
         case = Case(
             case_id="case_aabb11223344",
             enterprise_id="org_123",

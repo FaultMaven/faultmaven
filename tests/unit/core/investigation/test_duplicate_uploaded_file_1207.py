@@ -51,7 +51,7 @@ REUPLOAD_TURN = 5
 def engine():
     eng = MilestoneEngine.__new__(MilestoneEngine)
     eng.deps = EngineDeps()
-    eng.responses = ResponseApplier(deps=eng.deps, kb_prefetcher=None)
+    eng.responses = ResponseApplier(deps=eng.deps)
     return eng
 
 

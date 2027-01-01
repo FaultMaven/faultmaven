@@ -123,16 +123,10 @@ class Source(BaseModel):
     new_this_turn: Optional[bool] = Field(
         None,
         description=(
-            "For a knowledge-base source in a turn's `sources`: true when this "
-            "runbook excerpt was not in the prompt of the case's previous turn "
-            "that carried pre-fetched knowledge-base context. That context "
-            "stands in every prompt from the turn it is fetched until the next "
-            "fetch replaces it, so a client shows the list where something is "
-            "new rather than under every answer. Always true on a source whose "
-            "`metadata.trigger` is `question` (the runbooks a lookup found for "
-            "the user's own question about the knowledge base) or `kb_qa` (a "
-            "section the assistant's own knowledge-base search found and its "
-            "reply drew on): those answer that turn. Null on any other source."
+            "For a knowledge-base source in a turn's `sources`: true, because a "
+            "search run for that turn found it. On a turn stored by an earlier "
+            "version it can be false: the excerpt also stood in an earlier "
+            "turn's prompt. Null on any other source."
         ),
     )
 
@@ -615,10 +609,9 @@ class Message(BaseModel):
     sources: Optional[List[Source]] = Field(
         None,
         description=(
-            "On an assistant row: the knowledge-base sections the model was "
-            "given on that turn — pre-fetched, found for the user's question "
-            "about the knowledge base, or found by the assistant's own kb_qa "
-            "search and used in its reply (`metadata.trigger`) — exactly as the "
+            "On an assistant row: the knowledge-base sections found for the "
+            "user's question about the knowledge base on that turn, and those "
+            "the reply says it used (`metadata.trigger`), exactly as the "
             "live `TurnResponse.sources` "
             "returned them, `new_this_turn` included, and gated the same way "
             "for the reader making this request: an excerpt of a runbook the "

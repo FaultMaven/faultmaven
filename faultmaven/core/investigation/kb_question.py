@@ -3,17 +3,16 @@
 Design: ``docs/architecture/investigation-engine/orchestration-capabilities.md``
 §5.6. Knowledge reaches a turn three ways, and this is the one the USER starts:
 
-* the push (``kb_prefetch``): runbooks the engine fetches at case transitions
-  to help solve the problem; a miss is not worth mentioning;
-* the pull (``kb_qa``): a lookup the model elects while it works; same;
+* ``kb_qa``: a search the model runs while it works, when a runbook could help;
+  a miss is not worth mentioning;
+* the engine's search on a turn that gives the model no ``kb_qa``
+  (``milestone_engine/kb_turn_search.py``); same;
 * this lookup: the user asked what the knowledge base holds ("is there a
   runbook for X?", "what does our runbook on Y say?"). Here a miss IS the
   answer, so the reply has to report it.
 
 The lookup runs in the engine before the prompt is built, so it needs no tool
 and works on every route — the single-shot one included, which is given none.
-It is not governed by ``KB_PREFETCH_ENABLED``: that flag switches the push, and
-this is a read the user asked for.
 
 Status is decided in two steps, because the score alone cannot decide "found".
 Measured on the shipped pack through the real hybrid path (2026-11-14,
@@ -21,7 +20,7 @@ Measured on the shipped pack through the real hybrid path (2026-11-14,
 by ``test_kb_question_floor_recording.py``): for 16 bare topics the pack covers,
 the covering runbook's best chunk scored 0.585–0.724 (raw cosine); for 6 it
 does not cover, the closest chunk scored 0.493–0.541, and every one of them
-cleared the push's 0.5 floor ("SAP HANA backup failures" → a PostgreSQL
+cleared ``kb_qa``'s 0.5 floor ("SAP HANA backup failures" → a PostgreSQL
 runbook at 0.541). So:
 
 * below :data:`KB_QUESTION_CANDIDATE_FLOOR` nothing is shown and the reply says
@@ -53,25 +52,21 @@ from typing import Any, Callable, Mapping, Optional
 #: The ``intent_data`` key the investigation service writes the question under.
 KB_QUESTION_INTENT_KEY = "kb_question"
 
-#: The origin stamped on this lookup's entries — their ``trigger``, beside the
-#: push's ``symptom`` / ``root_cause`` — and so on the turn's ``sources``.
+#: The origin stamped on this lookup's entries — their ``trigger`` — and so on
+#: the turn's ``sources``.
 KB_QUESTION_TRIGGER = "question"
 
 #: ``metadata.trigger`` of a section a ``kb_qa`` call found and the reply used
 #: (``kb_tool_citations.py``).
 KB_QA_TRIGGER = "kb_qa"
 
-#: The searches run for a turn itself, as against the standing pre-fetched
-#: context: what they find is new that turn, whatever earlier turns showed.
-THIS_TURNS_SEARCH_TRIGGERS = frozenset({KB_QUESTION_TRIGGER, KB_QA_TRIGGER})
-
-#: Set on an entry a turn's own search found whose section the push also
-#: carried in that prompt: the row still records that its prompt carried the
-#: standing context, which the next turn's ``new_this_turn`` compares against.
-KB_ENTRY_ALSO_PUSHED = "also_pushed"
+#: ``metadata.trigger`` of a section the engine found for the problem statement
+#: on a turn whose model could not search (``milestone_engine/kb_turn_search.py``)
+#: and the reply used.
+KB_STATEMENT_TRIGGER = "symptom"
 
 #: Below this cosine nothing is a candidate (see the module docstring for the
-#: measurement). Not the push's 0.5: that floor admits two of six off-topic
+#: measurement). Not ``kb_qa``'s 0.5: that floor admits two of six off-topic
 #: negatives, and above this one the reply judges, rather than the score.
 KB_QUESTION_CANDIDATE_FLOOR = 0.45
 
@@ -125,9 +120,8 @@ class KbLookup:
     #: the topic), :data:`QUERY_FROM_MESSAGE` (the rest of the message, which
     #: the question pointed back at) or :data:`QUERY_FROM_PROBLEM_STATEMENT`.
     query_source: str = ""
-    #: Push-shaped entries (title, section, summary, score,
-    #: parent_document_id, trigger), so the turn's ``sources`` read them the
-    #: way they read the push.
+    #: Title, section, summary, score, parent_document_id and trigger: the
+    #: shape the turn's ``sources`` are built from.
     entries: tuple[dict, ...] = field(default_factory=tuple)
     #: Further runbook titles at or above the floor that were not shown.
     other_titles: tuple[str, ...] = field(default_factory=tuple)
@@ -156,8 +150,8 @@ def kb_question_of(intent_data: Optional[Mapping[str, Any]]) -> Optional[dict]:
 def lookup_entries_only(entries: list) -> list:
     """The entries of a rendered-entries report that came from this lookup.
 
-    A template without the push's ``{kb_results}`` slot still renders the
-    lookup's block, so its report keeps these and drops the push's.
+    A prompt without the ``{kb_results}`` slot still renders the lookup's
+    block, so its report keeps these and drops the sections of that slot.
     """
     return [
         e
@@ -166,9 +160,8 @@ def lookup_entries_only(entries: list) -> list:
     ]
 
 
-#: How much of a section's text identifies it. The push carries a section's
-#: snippet and this lookup its content, so the two forms of one section agree
-#: on their opening, not on their length.
+#: How much of a section's text identifies it: an entry holds an excerpt, so
+#: two forms of one section agree on their opening, not on their length.
 _SECTION_KEY_CHARS = 160
 
 
@@ -182,36 +175,6 @@ def section_key(document_id: Any, text: Optional[str]) -> tuple[str, str]:
     for mark in ("...", "…"):
         opening = opening.removesuffix(mark)
     return (str(document_id or ""), opening.rstrip())
-
-
-def take_over_pushed(rendered: list, found: list) -> list:
-    """``rendered`` without the pushed entries whose section ``found`` carries.
-
-    A section the push and a search run for this turn both carried is cited
-    once, as the search's: it answers this turn. Each entry of ``found`` that
-    took one over is marked ``KB_ENTRY_ALSO_PUSHED`` (in place), so the turn's
-    row still records that its prompt carried that standing section. Entries
-    of this turn's searches already in ``rendered`` are kept.
-    """
-    taken = {
-        section_key(e.get("parent_document_id"), e.get("summary")): e for e in found
-    }
-    kept = []
-    for entry in rendered:
-        if (
-            isinstance(entry, dict)
-            and entry.get("trigger") not in THIS_TURNS_SEARCH_TRIGGERS
-            and (
-                key := section_key(
-                    entry.get("parent_document_id"), entry.get("summary")
-                )
-            )
-            in taken
-        ):
-            taken[key][KB_ENTRY_ALSO_PUSHED] = True
-            continue
-        kept.append(entry)
-    return kept
 
 
 _HEADING_RE = re.compile(r"^\s*(#{2,4})[ \t]+(.+?)[ \t]*$", re.MULTILINE)

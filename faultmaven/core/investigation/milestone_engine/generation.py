@@ -1874,7 +1874,7 @@ class StructuredOutputGenerator:
 
         The KB scope ``kb_qa`` reads is keyed on the CASE, not on this
         principal: the case driver's knowledge (``case_retrieval_scope``,
-        #1919), the same scope the pre-fetch and the runbook dedup use. The
+        #1919), the same scope the runbook dedup uses. The
         driver is the case's effective driver (ADR-020), the only user who may
         submit a turn, so on a turn the two coincide.
 
@@ -1915,7 +1915,7 @@ class StructuredOutputGenerator:
             user_id=user_id,
             # No usable enterprise: no scope at all, so ``kb_qa`` refuses
             # rather than answer from the platform tier as if it were the
-            # driver's knowledge (#1775). The pre-fetch keeps that degrade.
+            # driver's knowledge (#1775).
             kb_scope_filter=(
                 await case_retrieval_scope(
                     case,
@@ -2222,7 +2222,7 @@ class StructuredOutputGenerator:
                 )
                 if kb_rendered is not None:
                     # The reply came from the minimal prompt, which carries no
-                    # pushed runbook; citing one it was not shown is worse
+                    # runbook section; citing one it was not shown is worse
                     # than citing none.
                     kb_rendered[:] = lookup_entries_only(kb_rendered)
                 if prompt_report is not None:

@@ -668,7 +668,7 @@ def test_no_turn_asks_for_the_deleted_runbook_fix_field(row: str) -> None:
     carries the variant that did. Each column still renders its block (the
     controls). Nor does any render name ``knowledge_match``: no schema carries
     it since it was removed as never read (INQUIRY's knowledge-base check
-    reads the pre-fetched ``<knowledge_context>`` instead)."""
+    reads ``<knowledge_context>`` instead)."""
     texts = renders(ROWS[row])
     assert "KNOWLEDGE BASE CHECK" in texts["inquiry"], "premise"
     assert "knowledge_match" not in texts["inquiry"]
@@ -681,6 +681,32 @@ def test_no_turn_asks_for_the_deleted_runbook_fix_field(row: str) -> None:
         assert "knowledge_resolution" not in texts[column], column
         assert "KB-RESOLUTION VARIANT" not in texts[column], column
         assert "knowledge_match" not in texts[column], column
+
+
+@pytest.mark.parametrize("row", sorted(ROWS))
+def test_only_a_turn_without_kb_qa_is_sent_to_the_engines_runbook(row: str) -> None:
+    """``<knowledge_context>`` is there only when the model cannot search
+    (``kb_turn_search.py``), so no other turn is told to read it."""
+    texts = renders(ROWS[row])
+    for column in ("inquiry", "diagnosis", "mitigation", "knowledge_query"):
+        named = "<knowledge_context>" in texts[column]
+        assert named == ("kb_qa" not in ROWS[row]), column
+
+
+@pytest.mark.parametrize("column", ["inquiry", *_INVESTIGATING])
+def test_an_answer_after_the_tools_ran_is_sent_to_their_results(column: str) -> None:
+    """It gives no tool, but its turn did, so the engine searched nothing."""
+    stage, mode = _INVESTIGATING.get(column, ("diagnosis", None))
+    state = CaseState.INQUIRY if column == "inquiry" else CaseState.INVESTIGATING
+    prompt = get_prompt_for_case(
+        _case(state, stage=stage),
+        _MSG,
+        processing_mode=mode,
+        given_tools=frozenset(),
+        gathered_results=("a result",),
+    )
+    assert "<tool_results" in prompt, "premise"
+    assert "<knowledge_context>" not in prompt
 
 
 #: Phrases that point at a tool without naming it. Text must not instruct a

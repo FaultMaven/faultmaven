@@ -32,13 +32,12 @@ from typing_extensions import get_type_hints, is_typeddict
 
 from faultmaven.container.providers.infrastructure import create_extractors
 from faultmaven.core.investigation.causal_graph.pruning import attach_root
-from faultmaven.core.investigation.kb_push import TURN_METADATA_KB_PROMPTED
-from faultmaven.core.investigation.kb_question import KB_ENTRY_ALSO_PUSHED
+from faultmaven.core.investigation.kb_prompt import TURN_METADATA_KB_PROMPTED
+from faultmaven.core.investigation.kb_tool_citations import kb_entry
 from faultmaven.core.investigation.milestone_engine.cause_state import (
     _investigation_confirmation_suggestions,
 )
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
-from faultmaven.core.investigation.milestone_engine.kb_prefetch import KbPrefetcher
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     declined_close_card,
 )
@@ -205,7 +204,7 @@ def _log_file(name: str) -> Attachment:
 
 async def _written(session: AsyncSession) -> None:
     """Three cases, saved with what the writers of a dict without a model put in
-    one. Only the LLM, the knowledge search and the blob store are doubles.
+    one. Only the LLM and the blob store are doubles.
 
     Not driven, as they write no other key: an aside, a save of output typed in
     chat, and a report or runbook asked for on a closed case."""
@@ -218,19 +217,9 @@ async def _written(session: AsyncSession) -> None:
             agent_response="", state_updates={}
         )
     )
-    hit = SimpleNamespace(
-        title="Pool", snippet="# Fix\nraise it", score=0.9, parent_document_id="kb_1"
-    )
-    knowledge = SimpleNamespace(search_knowledge=AsyncMock(return_value=[hit]))
-    prefetcher = KbPrefetcher(
-        deps=SimpleNamespace(
-            knowledge_service=knowledge, team_service=None, share_repository=None
-        )
-    )
 
     # What the engine writes on a case outside a turn's own rows.
     case, *_ = roundtrip_fixtures("ent", "org", "creator", "driver")
-    await prefetcher.prefetch_kb_context(case, "pool", "symptom")
     problem, root = case.causal_nodes.values()
     above = CausalNode(statement="a leak", node_type=NodeType.ROOT, generated_at_turn=3)
     case.causal_nodes[above.node_id] = above
@@ -259,7 +248,13 @@ async def _written(session: AsyncSession) -> None:
     row.record_rechecks("ev_1", "the log")
     hold_premature_absence(row)
     case.uploaded_files[0].storage_ref = "blob"
-    entry = {**case.kb_context[0], KB_ENTRY_ALSO_PUSHED: True}
+    entry = kb_entry(
+        {
+            "content": "# Fix\nraise it",
+            "score": 0.9,
+            "metadata": {"title": "Pool", "parent_document_id": "kb_1"},
+        }
+    )
     _append_turn_messages(
         agent_response_text="answer",
         turn_meta={TURN_METADATA_KB_PROMPTED: [entry]},

@@ -67,7 +67,6 @@ _MODULES_UNDER_GUARD = {
     "faultmaven.core.investigation.milestone_engine.vectorization": (
         "EvidenceVectorizer"
     ),
-    "faultmaven.core.investigation.milestone_engine.kb_prefetch": "KbPrefetcher",
     "faultmaven.core.investigation.milestone_engine.terminal_turns": (
         "TerminalTurnHandler"
     ),

@@ -11,8 +11,7 @@ is answered as an ordinary turn with the revision still standing.
 
 Confirmation runs BEFORE the turn's LLM call (section 0b of the engine), so the
 model works the turn on the revised statement. The commit writes the statement
-into every store that holds it (``problem_status.commit_revision``), re-runs the
-KB pre-fetch on the new wording, and replays the cause
+into every store that holds it (``problem_status.commit_revision``) and replays the cause
 work staged while the revision waited — through the normal apply path, with the
 evidence ids each staged turn resolved against. So the confirmation turn can
 verify the revised problem, form its hypotheses, ground the chain and identify
@@ -157,7 +156,6 @@ async def confirm_revision(
     a later bundle's mitigation answers are discarded as its are.
     """
     pending = commit_revision(case, via=via)
-    await responses.kb_prefetcher.prefetch_symptom(case, pending.text)
 
     replayed: dict[str, list] = {key: [] for key in REPLAYED_KEYS}
     fix_slots: list = []

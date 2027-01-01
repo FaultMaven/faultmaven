@@ -122,6 +122,7 @@ EXPECTED_KEYS: dict[str, set[str]] = {
         "identity",
         "inquiry_state",
         "kb_results",
+        "knowledge_check",
         "knowledge_help",
         "page_capture_hint",
         "system_feedback",

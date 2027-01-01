@@ -78,14 +78,6 @@ _CAUSE = "chronyd is disabled on app-02 and its clock runs 247 s fast"
 _COMPETITOR = "app-02 signs tokens with a stale or different signing key"
 
 
-class _NoKb:
-    async def prefetch_kb_context(self, *args, **kwargs) -> None:
-        return None
-
-    async def prefetch_symptom(self, *args, **kwargs) -> None:
-        return None
-
-
 def _engine() -> MilestoneEngine:
     eng = MilestoneEngine.__new__(MilestoneEngine)
     eng.deps = EngineDeps()
@@ -94,7 +86,7 @@ def _engine() -> MilestoneEngine:
     eng.deps.share_repository = None
     eng.deps.conversion_service = None
     eng.deps.hypothesis_manager = HypothesisManager()
-    eng.responses = ResponseApplier(deps=eng.deps, kb_prefetcher=_NoKb())
+    eng.responses = ResponseApplier(deps=eng.deps)
     return eng
 
 

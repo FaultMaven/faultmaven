@@ -3,8 +3,8 @@
 The owner's ruling (#2397, 2026-10-30): one knowledge-owned check,
 ``IKnowledgeService.admitted_generations``, admits a KB hit only when its parent
 has a complete, published ``knowledge_items`` row, and every read door applies
-it — the investigation pre-fetch (push), ``search_documents``, the ``kb_qa``
-pull and runbook dedup. Writers no longer delete vectors in-process: what a
+it — ``search_knowledge`` (a question about the knowledge base),
+``search_documents``, the model's ``kb_qa`` and runbook dedup. Writers no longer delete vectors in-process: what a
 failed or cancelled write leaves is never served; a stale incomplete row and
 its vectors are removed by the incomplete-ingest sweep, a built-in's leftover
 vectors by the next pack-loading bootstrap's reconcile, and an authored
@@ -45,7 +45,6 @@ from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.container.providers.services import _create_investigation_tools
 from faultmaven.core.investigation import terminal_transitions as tt
 from faultmaven.core.investigation.milestone_engine.dependencies import EngineDeps
-from faultmaven.core.investigation.milestone_engine.kb_prefetch import KbPrefetcher
 from faultmaven.exceptions import DatabaseTimeout
 from faultmaven.infrastructure.knowledge.admission import MAX_DEEPENING
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
@@ -270,7 +269,7 @@ def _context() -> ToolContext:
 # --- the four doors ----------------------------------------------------------
 
 
-async def _push(kb) -> List[str]:
+async def _search_knowledge(kb) -> List[str]:
     results = await kb.service.search_knowledge(
         QUERY, limit=3, filters=SCOPE, min_score=0.5
     )
@@ -297,7 +296,7 @@ def _registered_kb_qa(kb):
     return registry.get("kb_qa")
 
 
-async def _pull(kb) -> str:
+async def _kb_qa(kb) -> str:
     result = await _registered_kb_qa(kb).execute_with_context(
         {"question": QUERY}, _context()
     )
@@ -320,10 +319,10 @@ async def test_the_strays_outrank_the_real_runbooks(kb):
     assert _raw_top(kb, 3) == set(STRAYS)
 
 
-async def test_the_push_serves_no_stray_and_fills_its_window_with_real_hits(kb):
+async def test_search_knowledge_serves_no_stray_and_fills_its_window_with_real_hits(kb):
     """k real hits come back where k exist within the recall window, though
     every stray outranks every one of them: the check runs before the cut."""
-    assert sorted(await _push(kb)) == sorted(REALS)
+    assert sorted(await _search_knowledge(kb)) == sorted(REALS)
 
 
 async def test_search_documents_serves_no_stray(kb):
@@ -331,7 +330,7 @@ async def test_search_documents_serves_no_stray(kb):
 
 
 async def test_kb_qa_hands_the_model_no_stray(kb):
-    seen = await _pull(kb)
+    seen = await _kb_qa(kb)
     assert _markers(seen) == set()
     assert "MARKER::real-0::" in seen  # control: it did return sections
     assert not any(f"Runbook {m}" in seen for m in STRAYS.values())
@@ -351,23 +350,6 @@ def check_down():
     failing = AsyncMock(side_effect=DatabaseTimeout("the database did not answer"))
     with patch.object(DatabaseKnowledgeItemRepository, "admitted_generations", failing):
         yield failing
-
-
-async def test_the_push_goes_on_without_kb_when_the_check_fails(kb, check_down):
-    deps = EngineDeps()
-    deps.knowledge_service = kb.service
-    case = SimpleNamespace(case_id="case-2397", user_id=OWNER, driver_id=None)
-    case.kb_context = None
-    case.kb_context_origin = None
-    case.enterprise_id = STANDALONE_ENTERPRISE_ID
-
-    completed = await KbPrefetcher(deps=deps).prefetch_kb_context(
-        case, QUERY, "symptom"
-    )
-
-    assert completed is False
-    assert case.kb_context is None
-    check_down.assert_awaited()  # it failed at the check, not before it
 
 
 async def test_search_documents_answers_the_unavailable_body_when_the_check_fails(
@@ -511,9 +493,9 @@ def _chunk_parents(kb) -> set[str]:
 
 
 async def _no_door_serves(kb, item_id: str) -> None:
-    assert item_id not in await _push(kb)
+    assert item_id not in await _search_knowledge(kb)
     assert item_id not in await _documents(kb)
-    assert "MARKER::late::" not in await _pull(kb)
+    assert "MARKER::late::" not in await _kb_qa(kb)
     assert item_id not in await _dedup(kb)
 
 
@@ -601,8 +583,8 @@ async def test_an_authored_cancel_after_completion_keeps_the_row_and_no_vector(k
     async with kb.factory() as session:
         row = await DatabaseKnowledgeItemRepository(session).get_by_id(AUTHORED_LATE)
     assert row is not None and row.ingest_complete
-    assert AUTHORED_LATE in await _push(kb)
-    assert "MARKER::after-completion::" in await _pull(kb)
+    assert AUTHORED_LATE in await _search_knowledge(kb)
+    assert "MARKER::after-completion::" in await _kb_qa(kb)
 
 
 # --- #3566: a document marked as being deleted --------------------------------
@@ -619,7 +601,9 @@ async def test_a_marked_document_whose_vectors_are_kept_is_served_nowhere(kb):
         owner_id=OWNER,
         record=record_nothing,
     )
-    assert AUTHORED_LATE in await _push(kb)  # control: a live document is served
+    assert AUTHORED_LATE in await _search_knowledge(
+        kb
+    )  # control: a live document is served
 
     kb.service._deletion_records = RecordsInMemory()
     with patch.object(
@@ -638,8 +622,8 @@ async def test_a_marked_document_whose_vectors_are_kept_is_served_nowhere(kb):
 
 CROWD_PUBLISHED = item_id_from_runbook_id("crowd-published")
 CROWD_RETIRED = item_id_from_runbook_id("crowd-unpublished")
-#: At least every door's first fetch: the push's and the pull's 15-chunk
-#: recall, ``search_documents``' ``limit * 3`` and dedup's ``top_k * 3``.
+#: At least every door's first fetch: ``search_knowledge``'s and ``kb_qa``'s
+#: 15-chunk recall, ``search_documents``' ``limit * 3`` and dedup's ``top_k * 3``.
 CROWD_CHUNKS = 16
 
 
@@ -705,8 +689,8 @@ async def crowded(factory, tmp_path):
     return kb
 
 
-async def test_the_push_reads_past_an_unpublished_builtins_chunks(crowded):
-    assert await _push(crowded) == [CROWD_PUBLISHED]
+async def test_search_knowledge_reads_past_an_unpublished_builtins_chunks(crowded):
+    assert await _search_knowledge(crowded) == [CROWD_PUBLISHED]
 
 
 async def test_search_documents_reads_past_an_unpublished_builtins_chunks(crowded):
@@ -714,7 +698,7 @@ async def test_search_documents_reads_past_an_unpublished_builtins_chunks(crowde
 
 
 async def test_kb_qa_reads_past_an_unpublished_builtins_chunks(crowded):
-    seen = await _pull(crowded)
+    seen = await _kb_qa(crowded)
     assert "MARKER::crowd-published::" in seen
     assert "MARKER::crowd-unpublished::" not in seen
 
@@ -749,7 +733,7 @@ async def test_both_hybrid_arms_read_deeper_on_a_crowded_page(crowded):
             wraps=store._keyword_constrained_search,
         ) as keyword,
     ):
-        assert await _push(crowded) == [CROWD_PUBLISHED]
+        assert await _search_knowledge(crowded) == [CROWD_PUBLISHED]
 
     assert [c.kwargs["k"] for c in recall.call_args_list][:2] == [15, 30]
     assert [c.kwargs["k"] for c in keyword.call_args_list][:2] == [6, 12]

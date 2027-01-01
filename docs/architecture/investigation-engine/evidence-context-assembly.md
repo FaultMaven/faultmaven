@@ -203,8 +203,8 @@ never drops what ranks below it. What is left out is always accounted for:
   Naming every file has the first claim: on a step that leaves a file out, that line
   can displace a row summary or a quote that fitted without it, and the omission marker
   counts that row. The limit accepted for #3683, over the stored cases' steps with
-  `search_file`: at most one row summary fewer than before the line existed (1,946
-  against 1,947), and none on a step that left no file unmentioned;
+  `search_file`: at most one row summary fewer than without the line, and none on a
+  step that leaves no file unmentioned;
 - a **row** or one of **this turn's files** is counted in the omission marker
   (`<evidence_omitted>`), and the engine's inferences in a count of their own, because
   nobody sent them;

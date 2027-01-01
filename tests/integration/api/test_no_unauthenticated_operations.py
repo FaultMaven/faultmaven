@@ -1483,8 +1483,8 @@ def test_whether_the_debug_router_mounted_is_reported_not_only_logged(
     one startup line — which has rolled out of ``kubectl logs`` on any pod that
     has been up a while, so a runbook saying "grep for it" returns empty on a
     healthy deployment and teaches the wrong conclusion. It is now reported by
-    ``GET /admin/config/status`` beside ``kb_prefetch`` and
-    ``first_party_consent_skip``, which are there for the same reason.
+    ``GET /admin/config/status`` beside ``first_party_consent_skip``, which is
+    there for the same reason.
 
     Driven through the built app rather than by calling
     ``_is_debug_enabled()``, because the flag is written by the branch that

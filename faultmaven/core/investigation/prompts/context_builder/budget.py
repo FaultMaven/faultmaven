@@ -63,8 +63,6 @@ STATE_SUMMARY_MAX_EVIDENCE_DIGESTS = 8
 STATE_SUMMARY_MAX_HYPOTHESES = 10
 # Max chars per evidence digest entry
 STATE_SUMMARY_DIGEST_CHARS = 180
-# Max chars per KB solution in context (prevents verbose runbooks from consuming budget)
-KB_MAX_SOLUTION_CHARS = 800
 
 
 # Min structural-index length for an uploaded file to count as a searchable

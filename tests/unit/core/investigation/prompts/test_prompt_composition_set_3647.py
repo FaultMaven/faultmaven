@@ -15,7 +15,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from faultmaven.core.investigation.kb_push import prompt_kb_entries
 from faultmaven.modules.case.contracts import (
     CaseState,
     Evidence,
@@ -268,10 +267,6 @@ def _mismatches(moment: Moment, record: dict) -> list[str]:
         "hypotheses": set(case.hypotheses),
         "solutions": {s.solution_id for s in case.solutions},
         "journal": len(case.investigation_journal),
-        "runbooks": [
-            (e["parent_document_id"], e["summary"], e["score"])
-            for e in prompt_kb_entries(case)
-        ],
     }
     recorded = {
         "files": set().union(*sent),
@@ -280,11 +275,6 @@ def _mismatches(moment: Moment, record: dict) -> list[str]:
         "hypotheses": added("hypotheses_generated"),
         "solutions": added("solutions_proposed"),
         "journal": history[turn]["prompt_allocation"]["journal_entries"],
-        "runbooks": [
-            (s["metadata"]["document_id"], s["content"], s["confidence"])
-            for s in reply["kb_sources"]
-            if s["metadata"]["trigger"] == "symptom"
-        ],
     }
     return [name for name in held if held[name] != recorded[name]]
 

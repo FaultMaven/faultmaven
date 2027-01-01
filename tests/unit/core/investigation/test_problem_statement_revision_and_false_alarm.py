@@ -218,11 +218,6 @@ def _propose(case: Case, text: str = REVISED, *, evidence=None) -> None:
     )
 
 
-class _NoKb:
-    async def prefetch_kb_context(self, *args, **kwargs) -> None:
-        return None
-
-
 def _engine(agent_response: str = "Noted.") -> MilestoneEngine:
     repo = MagicMock()
     repo.save = AsyncMock(side_effect=lambda c, **_: c)
@@ -233,7 +228,6 @@ def _engine(agent_response: str = "Noted.") -> MilestoneEngine:
             agent_response=agent_response, state_updates={}
         )
     )
-    engine.kb_prefetcher.prefetch_kb_context = AsyncMock(return_value=None)
     return engine
 
 

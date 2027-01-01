@@ -325,14 +325,13 @@ class RunbookCreator:
 
         Dedup answers for the principal who will act on the answer, the case
         driver (the effective driver, ADR-020), whose Dashboard the suggestion
-        points at (owner decision, fm#1030). It searches the same scope as the
-        pre-fetch and ``kb_qa`` (``case_retrieval_scope``, #1919): global ∪ the
+        points at (owner decision, fm#1030). It searches the same scope as
+        ``kb_qa`` (``case_retrieval_scope``, #1919): global ∪ the
         driver's personal KB ∪ the runbooks shared to the driver's teams.
 
-        One deliberate divergence from the pre-fetch: the resolver does NOT
-        degrade (``raise_on_failure=True``). The pre-fetch narrows on a lookup
-        failure, which is correct for seeding and wrong here, because a
-        silently narrowed search would underpin a "checked, nothing similar"
+        One deliberate divergence from ``kb_qa``: the resolver does NOT degrade
+        (``raise_on_failure=True``). ``kb_qa`` narrows on a lookup failure,
+        which is wrong here, because a silently narrowed search would underpin a "checked, nothing similar"
         claim it did not establish. A failure raises out of the resolver, and
         ``evaluate_runbook_suggestion`` (which awaits it inside its dedup
         ``try``) takes the failure-caveat branch instead of answering.
