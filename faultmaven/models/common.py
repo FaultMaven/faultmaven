@@ -200,6 +200,15 @@ class SearchResult(BaseModel):
         ),
     )
 
+    status: Optional[str] = Field(
+        default=None,
+        description="The runbook's lifecycle state, as its frontmatter gives it.",
+    )
+    last_updated: Optional[str] = Field(
+        default=None,
+        description="The date the runbook's frontmatter says it was last updated.",
+    )
+
     rerank_score: Optional[float] = Field(
         default=None,
         description=(

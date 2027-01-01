@@ -188,6 +188,8 @@ async def look_up_kb_question(deps: Any, case: Any, question: dict) -> KbLookup:
             "type": getattr(r, "document_type", "runbook"),
             "parent_document_id": getattr(r, "parent_document_id", None),
             "trigger": KB_QUESTION_TRIGGER,
+            "status": getattr(r, "status", None),
+            "last_updated": getattr(r, "last_updated", None),
         }
         for r in shown
     )

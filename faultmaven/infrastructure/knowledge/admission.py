@@ -7,7 +7,8 @@ A KB chunk is served only when its parent document has a complete, published
 as an ``admit`` callback (:data:`faultmaven.models.interfaces.AdmitParents`).
 The readers never read ``knowledge_items`` themselves: they name each hit's
 parent by the one rule below, await ``admit`` once per page read, and drop every
-hit that :func:`chunk_admitted` refuses.
+hit that :func:`chunk_admitted` refuses. It also refuses a chunk whose runbook
+is in a lifecycle state no reader serves (``taxonomy.WITHHELD_STATUSES``, #3685).
 """
 
 from typing import (
@@ -23,6 +24,7 @@ from typing import (
 )
 
 from faultmaven.models.interfaces import AdmitParents
+from faultmaven.modules.knowledge.taxonomy import WITHHELD_STATUSES, status_of
 
 #: A reader deepens a thinned page by doubling its fetch, up to this many times
 #: the first.
@@ -77,7 +79,11 @@ def chunk_admitted(
     """Whether ``admitted`` (an ``admit`` answer) admits this chunk: its parent
     is a key, and its ``metadata["vector_generation"]`` is a non-empty string
     equal to that key's value (#2388). A chunk with no generation, or another
-    lifetime's, is never admitted."""
+    lifetime's, is never admitted.
+
+    Nor is one whose ``metadata["status"]`` is withheld. The chunk's copy of the
+    status is its row's: both come from the content that minted the generation.
+    One that names no state is not withheld."""
     parent = chunk_parent_id(chunk_id_, metadata)
     generation = (metadata or {}).get("vector_generation")
     return (
@@ -85,6 +91,7 @@ def chunk_admitted(
         and isinstance(generation, str)
         and bool(generation)
         and admitted.get(parent) == generation
+        and status_of((metadata or {}).get("status")) not in WITHHELD_STATUSES
     )
 
 
