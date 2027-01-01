@@ -1038,7 +1038,7 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
         "\nUSING EVIDENCE DATA (file extracts):\n"
         f"Read `<file_extract>` for orientation and characterization; {read_raw}\n"
         "for specific values, exact counts, or content the extract does not surface"
-        + (".\n" if sf else " (LISTED FILES).\n")
+        + (".\n" if sf else " (see LISTED FILES).\n")
         + "Always cite the metadata in FILE SUMMARY (host, version, sampling interval,\n"
         "time span) when characterizing a file.\n"
         "\n"
