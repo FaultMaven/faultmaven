@@ -276,7 +276,7 @@ The process:
      failure: the cause observed removed after the fix and the problem observed
      still present after that, never seen gone in between, both from submitted
      output. Without that output the fix may simply not have been applied as
-     intended, which disproves nothing: name that output in `system_state_report`. A problem
+     intended, which disproves nothing: ask for the re-check instead. A problem
      that went away after the fix and came back is a relapse, which by itself
      disproves nothing: re-check the cause. If it is back, the fix did not last
      and the next step is one that holds; if it is still gone while the problem

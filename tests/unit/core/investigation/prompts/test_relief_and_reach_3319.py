@@ -663,9 +663,8 @@ def test_each_blocker_kind_reopens_by_its_own_rule():
 #: masked, as rendered on main at 512537e1e: the stage-specific MITIGATION and
 #: TREATMENT text this change leaves byte for byte as it was. #3683 recaptured
 #: both TREATMENT texts and the tool-less MITIGATION one: each asks for data as
-#: LISTED FILES says, except the output that shows a failed fix, which the
-#: TREATMENT texts have the engine ask for. The two with-tools rows were
-#: recaptured when the runbook search became the model's choice.
+#: LISTED FILES says. The two with-tools rows were recaptured when the runbook
+#: search became the model's choice.
 _STAGE_DIGESTS_ON_MAIN = {
     ("mitigation", "tools"): (
         "7b05c98787f30bbe0521bc21deb702e2c0fde0a27424ad10bf3215dc0d9d2ae8"  # pragma: allowlist secret
@@ -674,10 +673,10 @@ _STAGE_DIGESTS_ON_MAIN = {
         "e48e87a8ff874a547d487e37e477b4dd8d922ed96b7e6cff703d72e7fa42957d"  # pragma: allowlist secret
     ),
     ("treatment", "tools"): (
-        "e50d429a6266f2f5f28e092e073eacfb3f1df43a6cec4a4287f657d395ecd276"  # pragma: allowlist secret
+        "ddc8270f4cac8f57373e4073cdc4613852bbc25f319026d74e2ea8647ce20562"  # pragma: allowlist secret
     ),
     ("treatment", "toolless"): (
-        "23a11c53cfa523b563a612404f95db45eb6ace35a8747a0aa04b75d0cca6bd65"  # pragma: allowlist secret
+        "d296ec021d926516c7cebdc3064adc6bd6cf440a8c58c1a634c114d9a459278c"  # pragma: allowlist secret
     ),
 }
 

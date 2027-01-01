@@ -489,12 +489,26 @@ def test_a_name_line_hides_what_the_file_hides(template):
 # --- The step that searches --------------------------------------------------
 
 
-def test_where_no_file_is_left_out_the_search_step_is_as_it_was():
+@pytest.fixture
+def main_note(monkeypatch):
+    """``main``'s words in the omission marker: its note, and so the room it takes,
+    is the one thing that changed on this step."""
+    marker = evidence._omitted_marker
+
+    def as_on_main(*args, **kwargs):
+        return marker(*args, **kwargs).replace(
+            "this turn: see LISTED FILES.", "this turn; use search_file to reach it."
+        )
+
+    monkeypatch.setattr(evidence, "_omitted_marker", as_on_main)
+
+
+def test_where_no_file_is_left_out_the_search_step_is_as_it_was(main_note):
     assert cases.recorded_sections() == ORACLE["recorded"]
     assert cases.built_sections() == ORACLE["built"]
 
 
-def test_a_step_with_no_new_file_has_the_room_it_had():
+def test_a_step_with_no_new_file_has_the_room_it_had(main_note):
     assert cases.empty_head_sections() == ORACLE["empty head"]
 
 
@@ -527,42 +541,42 @@ _PROMPTS = [(s, m) for s in cases.STAGES for m in cases.MODES]
 def test_the_instructions_ask_for_data_as_the_list_says(stage, mode, tools):
     prompt = " ".join(cases.fixed_prompt(stage, mode, tools).split())
     assert [words for words in _BEFORE if words in prompt] == []
-    assert prompt.count("LISTED FILES: <evidence_collected> lists every file") == 1
-    assert (
-        "never ask for the same output again, nor for a new run the user says"
-        " printed the same." in prompt
-    )
+    assert prompt.count("LISTED FILES: <evidence_collected> lists files the user") == 1
+    # A ban on a result cannot be followed: the model is told where to look first,
+    # and may ask.
+    assert "never ask for the same output again" not in prompt
+    assert "look for it in the listed files" in prompt
+    assert "Unsure which file the user means: ask." in prompt
     searches = "search_file" in cases.TOOL_SETS[tools]
-    assert ("read it with search_file by its file_id" in prompt) is searches
-    assert ("say you have the file from turn N" in prompt) is not searches
-    # The results can hold it: the model asks, or says it could not see, only
-    # when they do not.
-    look = "look in <tool_results>; if not there, say "
-    for then in ("you have the file from turn N", "which part you could not see"):
+    assert ("read it with search_file by its id" in prompt) is searches
+    assert ("say you have that file (its label, " in prompt) is not searches
+    # The results can hold it: the model asks only when they do not.
+    look = "look in <tool_results>; if not there, "
+    for then in ("say you have that file", "see LISTED FILES."):
         assert (look + then in prompt) is (tools == "carried")
     assert prompt.count("look in <tool_results>") == 2 * (tools == "carried")
-    assert "some share one line, with their turns and count" in prompt
     if stage != "inquiry":
         assert (
             "ask for the file, unless they say it printed the same (LISTED FILES)."
             in prompt
         )
     assert "Acknowledge the gap" not in prompt
-    # The output that shows a failed fix is evidence: the engine asks for it, also
-    # when the user says it printed the same.
+    # After a failed fix with no output the reply asks for the re-check; the engine
+    # asks for an output only when the message itself reports the state.
     recheck = re.search(r"Without that output the fix may [^.]*\.", prompt)
     revises = stage == "treatment" and mode in ("triage", "directed_analysis")
     assert bool(recheck) is revises
     if revises:
-        assert "name that output in `system_state_report`." in recheck[0]
-        assert "LISTED FILES" not in recheck[0]
+        assert "ask for the re-check instead." in recheck[0]
+        assert "set `system_state_report.request` to the output that would" in prompt
 
 
 @pytest.mark.parametrize("tools", cases.TOOL_SETS)
 def test_an_already_sent_claim_is_still_checked_before_agreeing(tools):
     prompt = " ".join(cases.fixed_prompt("cause", "triage", tools).split())
-    assert "find it among the listed files BEFORE agreeing" in prompt
-    assert "If nothing listed can be it, do not agree" in prompt
+    assert "look for it among the listed files and cite its label" in prompt
+    assert "ask which file it was, or for the lines" in prompt
+    assert "If none can be it, say what you have and ask for it" in prompt
 
 
 def test_the_fixed_text_is_no_longer_than_it_was():

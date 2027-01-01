@@ -262,8 +262,8 @@ The budget is a share of the prompt's own target, not a fixed character count.
   accompanies the cut is the unseen-text rule (`unseen_text_rule`, `templates/blocks.py`, #2401), rendered
   in `INQUIRY_TEMPLATE` and `INVESTIGATION_BASE`: the model describes only the
   part of an item it was shown and never states what the rest contains. With it goes
-  the statement on `LISTED FILES`: a file in the block's list was received, whether or
-  not its text is shown ([Prompt Token Budget Allocation
+  the statement on `LISTED FILES`, which says what the block's list means and how to ask
+  ([Prompt Token Budget Allocation
   §2.1](./prompt-token-budget-allocation.md), rule 3). The
   fallback prompt's upload stub carries only the cut marker.
 - On a case long enough to need the second build, the share is far smaller than

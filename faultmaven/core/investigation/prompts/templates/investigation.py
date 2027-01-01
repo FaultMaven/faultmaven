@@ -35,13 +35,13 @@ def next_data_point_fetch(given: GivenTools, carried: bool = False) -> str:
     if carried:
         return (
             "Take it from <tool_results> if it is there;\n"
-            "  otherwise ask the user for it (LISTED FILES)"
+            "  otherwise ask the user for it, as LISTED FILES says"
         )
     if not searchers:
-        return "Ask the user for it (LISTED FILES)"
+        return "Ask the user for it, as LISTED FILES says"
     return (
         f"Fetch it via {' / '.join(searchers)} if reachable;\n"
-        "  otherwise ask the user (LISTED FILES)"
+        "  otherwise ask the user, as LISTED FILES says"
     )
 
 
@@ -326,11 +326,10 @@ KEY PRINCIPLES:
   was already tried, acknowledge the correction explicitly in this turn and update your
   working model. Do not reintroduce the refuted claim or repeat the ruled-out step in
   subsequent turns.
-- VERIFY BEFORE ACKNOWLEDGING "ALREADY PROVIDED": When the user claims data was already
-  submitted ("I already sent that", "the output hasn't changed"), find it among the
-  listed files BEFORE agreeing and cite its label and turn. If nothing listed can be it,
-  do not agree — say what was received, name what's missing and ask for it. Agreeing
-  with a false "already sent" claim strands the investigation.
+- VERIFY BEFORE ACKNOWLEDGING "ALREADY PROVIDED": When the user claims data was already submitted
+  ("I already sent that", "the output hasn't changed"), look for it among the listed files and
+  cite its label (its turn if shown). A file not shown or only counted may be it: say so and ask
+  which file it was, or for the lines. If none can be it, say what you have and ask for it.
 - CHECK BACK ON SUGGESTED ACTIONS: If you proposed a diagnostic command or query in a
   prior turn and the user's reply doesn't reference its outcome, ask explicitly what
   happened before suggesting the next thing. A terse reply that doesn't mention your

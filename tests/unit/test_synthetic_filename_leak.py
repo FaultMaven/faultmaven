@@ -512,7 +512,9 @@ class TestCitationInstructions:
             SCHEMA_INSTRUCTIONS,
         )
 
-        assert "cite its label and turn" in INVESTIGATION_BASE
+        assert "cite its label (its turn if shown)" in " ".join(
+            INVESTIGATION_BASE.split()
+        )
         assert "Reference evidence by its label attribute" in SCHEMA_INSTRUCTIONS
         assert "Never invent a filename" in SCHEMA_INSTRUCTIONS
 

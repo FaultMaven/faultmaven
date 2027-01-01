@@ -375,22 +375,20 @@ _UNSEEN_TEXT_TOOL_NOTICE = (
 #: What the list of files in <evidence_collected> means (#3683). It governs every
 #: ask for data in the reply; the texts that can name it do.
 _LISTED_FILES_RULE = (
-    "LISTED FILES: <evidence_collected> lists every file the user sent, by turn;"
-    " some share one line, with their turns and count. A listed file was received,"
-    " whether or not its text is shown: never call it missing, and never ask for the"
-    " same output again, nor for a new run the user says printed the same. To use a"
-    " file whose text is not shown, {how} A new reading is a different request: say"
-    " why the state may have changed since turn N."
+    "LISTED FILES: <evidence_collected> lists files the user sent, by label; some are"
+    " only counted (<earlier_files>, <evidence_omitted>). Each was received, shown or"
+    " not. Before asking for data, look for it in the listed files. Shown: use it. Not"
+    " shown: {how} If the user says a new run printed the same, work from the earlier"
+    " file. Ask for a new run when the state may have changed, and say why. Unsure"
+    " which file the user means: ask."
 )
 _LISTED_FILES_ASK = (
-    "say you have the file from turn N and ask for the lines or field you need. If"
-    " the user says they sent something that may be among the grouped files, say so"
-    " and ask for the lines."
+    "say you have that file (its label, its turn if shown) and ask for the lines or"
+    " field you need; a counted file may be the one: say so."
 )
 _LISTED_FILES_SEARCH = (
-    "read it with search_file by its file_id; ask the user only for what the search"
-    " cannot return. A file in the shared line has no id here; if you need it, say"
-    " which turn's file and ask the user for the lines."
+    "read it with search_file by its id; ask the user only for what the search cannot"
+    " return. A counted file with no id: say it was received and ask for the lines."
 )
 
 
@@ -419,10 +417,10 @@ def _unseen_text(given: GivenTools, carried: bool) -> str:
         )
     if carried:
         return rule + (
-            " If you need the rest, look in <tool_results>; if not there, say"
-            " which part you could not see."
+            " If you need the rest, look in <tool_results>; if not there, see"
+            " LISTED FILES."
         )
-    return rule + " If you need the rest, say which part you could not see."
+    return rule + " If you need the rest, see LISTED FILES."
 
 
 # What the user tells FaultMaven in their message (#1930) — used in
@@ -488,7 +486,7 @@ RULING OUT A CAUSE:
   earlier, or when a failed fix of it is recorded. A row already on record
   counts: look there first.
 - When nothing on record excludes a competitor, leave it open and ask for the
-  check that would settle it (LISTED FILES), or set state=RETIRED if you are
+  check that would settle it, as LISTED FILES says, or set state=RETIRED if you are
   setting it aside without a disproof.
 - Say "ruled out" only of a cause refuted on record (shown in <causal_graph>
   with "Refuted because"). Once the fix is confirmed (the cause and the problem

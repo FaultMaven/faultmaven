@@ -615,7 +615,7 @@ def _symptom_signature_step(given: GivenTools, carried: bool = False) -> str:
         "(a) look in <evidence_collected> "
         + ("and <tool_results> " if carried else "")
         + "for symptom signatures\n"
-        "(or ask the user: LISTED FILES) "
+        "(or ask the user, as LISTED FILES says) "
     )
 
 

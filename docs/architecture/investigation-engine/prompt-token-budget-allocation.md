@@ -151,17 +151,17 @@ Each rule is stated here only; other documents point here.
    files a stub, whatever their index, and neither shows nor counts the rest.
 3. **A file named but not shown is never called missing.** This extends the
    `UNSEEN TEXT` rule, in one place. With tools the model fetches it. Without,
-   the reply says it was received, and may ask for the part it needs. A user's
-   statement that a new run printed the same as a file already sent is answered from
-   the listed file; it is never grounds to ask for that output again. Which earlier
-   file the user's message points to, and its claim on the room, is not decided here
-   (#3643, stage 5). The rule governs what the reply asks. It does not stop the
-   engine, which requests a reading that is needed as evidence (a check after a fix,
-   a state the user reports without data) through `system_state_report`, also when
-   the user says it printed the same. It makes no such request while an earlier one
-   waits ([§5.3.1](./evidence-driven-investigation-framework.md#531-the-chat-data-offer)),
-   and none when the model names no output: on nine test turns where the user said
-   that an output was the same, none of 80 replies named one (#3697).
+   the reply says it was received, and may ask for the part it needs. When the user
+   says that a new run printed the same, the reply works from the listed file. It asks
+   when it is unsure which file is meant, and may ask for a new run, with the reason.
+   Which earlier file the user's message points to, and its claim on the room, is not
+   decided here (#3643, stage 5). After a failed fix without output the reply asks for
+   the re-check. The engine asks for an output only when the user's message reports the
+   state and the model names that output in `system_state_report`, and not while an
+   earlier request waits
+   ([§5.3.1](./evidence-driven-investigation-framework.md#531-the-chat-data-offer)): on
+   nine test turns where the user said that an output was the same, none of 80 replies
+   named one (#3697).
    *Built* for the main prompt (#3683): `unseen_text_rule` carries it as
    `LISTED FILES`, which governs every ask for data in the reply; the texts in the
    audit table name it where they can. *Not built* for the fallback prompt, which
@@ -182,16 +182,16 @@ earlier file with a usable index or a row (rule 2), and asks as that statement s
 
 | Prompt rule | Reads | Verdict |
 |---|---|---|
-| "ALREADY PROVIDED": "find it among the listed files BEFORE agreeing", "If nothing listed can be it, do not agree" (`INVESTIGATION_BASE`) | evidence | Holds by `LISTED FILES` |
+| "ALREADY PROVIDED": "look for it among the listed files", "If none can be it, say what you have and ask for it" (`INVESTIGATION_BASE`) | evidence | Holds by `LISTED FILES` |
 | "Summaries stay when a file's text does not fit" (`INVESTIGATION_BASE`) | evidence | Holds while every row's summary fits; rows that do not are counted in the omission marker |
-| Next data point: "Otherwise ask the user for it as LISTED FILES says" (`evidence_grounding_block`) and "Ask the user for it (LISTED FILES)" (`next_data_point_fetch`), both without search tools | evidence | Holds by `LISTED FILES` |
+| Next data point: "Otherwise ask the user for it as LISTED FILES says" (`evidence_grounding_block`) and "Ask the user for it, as LISTED FILES says" (`next_data_point_fetch`), both without search tools | evidence | Holds by `LISTED FILES` |
 | Data not sent: "For data never sent" (`_EVIDENCE_EXAMPLES`), "ASK the user for data they have not sent" (`_GROUNDING_FORBIDDEN_REST`), "When the user has sent no relevant evidence" (`_DIAGNOSTIC_REASONING_BLOCK`), "data never sent is neither a revision nor a false alarm — ask for the data" (`_get_diagnosis_focus_emphasis`), "If a sent file is itself corrupted, incomplete or unusable" and "what specific unsent data or input would unblock you" (`INVESTIGATION_BASE`) | evidence | Holds by `LISTED FILES` |
-| The omission marker: "received but not shown this turn; do not call it missing" (`_omitted_marker`, without `search_file`) | evidence | Holds: it counts rows and this turn's files. The engine's own inferences, which nobody sent, have their own count |
+| The omission marker: "received but not shown this turn: see LISTED FILES" (`_omitted_marker`, without `search_file`) | evidence | Holds: it counts rows and this turn's files. The engine's own inferences, which nobody sent, have their own count |
 | "Nothing received: What data can you share?" (`INQUIRY_TEMPLATE`) | evidence | Holds by `LISTED FILES` |
-| Symptom and cause: "look in `<evidence_collected>` … (or ask the user: LISTED FILES)" (`_symptom_signature_step`, without `search_file`); "ask as LISTED FILES says, naming the exact file, window and command" (`_search_strategy`), "asked for the same way" (`_zone_searches`), without search tools | evidence | Holds by `LISTED FILES` |
+| Symptom and cause: "look in `<evidence_collected>` … (or ask the user, as LISTED FILES says)" (`_symptom_signature_step`, without `search_file`); "ask as LISTED FILES says, naming the exact file, window and command" (`_search_strategy`), "asked for the same way" (`_zone_searches`), without search tools | evidence | Holds by `LISTED FILES` |
 | Changes: "look in `<evidence_collected>` for changes" (`_timeline_anchor`, without `search_file`), then "When no change on the failing path turns up — ask as LISTED FILES says" (`rca_diagnosis_block`) | evidence | Holds by `LISTED FILES` |
-| "When nothing on record excludes a competitor, leave it open and ask for the check that would settle it (LISTED FILES)" (`_EXCLUSION_GROUNDS_BLOCK`); "Identify data the new hypothesis requires that neither the pool nor a listed file covers" (`_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK`) | evidence | Holds by `LISTED FILES` |
-| After a fix: "No evidence sent yet: name the output of the post-fix checks", "name that output in `system_state_report`" when a fix failed with no submitted output showing it (`treatment_instructions`) | evidence, `<fix_verification>` | Holds: the reply does not ask. The engine does, for an output named in `system_state_report`, unless an earlier request still waits (`mint_chat_data_offer`, `core/investigation/chat_data.py`) |
+| "When nothing on record excludes a competitor, leave it open and ask for the check that would settle it, as LISTED FILES says" (`_EXCLUSION_GROUNDS_BLOCK`); "Identify data the new hypothesis requires that neither the pool nor a listed file covers" (`_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK`) | evidence | Holds by `LISTED FILES` |
+| After a fix: "No evidence sent yet: name the output of the post-fix checks", "ask for the re-check instead" when a fix failed with no submitted output showing it (`treatment_instructions`) | evidence, `<fix_verification>` | The first holds: the engine asks, for an output named in `system_state_report`, unless an earlier request still waits (`mint_chat_data_offer`, `core/investigation/chat_data.py`). The second holds by `LISTED FILES`, which lets the reply ask for a new run |
 | The raw lines: `<search_map>` "FIRST", then the raw lines "only when the search_map can't answer" (`evidence_grounding_block`); "If you need specific patterns" (`_specific_patterns`) | evidence, inside an item | With `search_file` holds: the model searches the file. Without it holds by `LISTED FILES`: the reply says the file is here and asks for the lines |
 | `UNSEEN TEXT` and `LISTED FILES` (`unseen_text_rule`) | evidence | Holds (rule 3) |
 | "User implies new data … ask for the file, unless they say it printed the same (LISTED FILES)" (`INVESTIGATION_BASE`); "they submitted no data showing it this turn" (`_CHAT_DATA_BLOCK`) | this turn's files; the exception reads evidence | The exception holds by `LISTED FILES`. The rest holds for a file shown, or counted as this turn's. **Fails** for one that is neither (rule 2) |

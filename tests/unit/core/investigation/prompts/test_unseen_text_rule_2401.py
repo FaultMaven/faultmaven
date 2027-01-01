@@ -88,7 +88,7 @@ _READ_STORED = (
     "with its id; an item without it cannot be read further, so say which part "
     "you could not see."
 )
-_SAY_WHICH = "If you need the rest, say which part you could not see."
+_SAY_WHICH = "If you need the rest, see LISTED FILES."
 
 
 def _paste(turn: int, file_id: str = _FILE_ID) -> UploadedFile:

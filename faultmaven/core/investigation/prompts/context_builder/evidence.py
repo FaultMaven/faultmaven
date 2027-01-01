@@ -900,10 +900,10 @@ def _omitted_marker(
     if not count and not inferences:
         return ""
     note = (
-        "More evidence exists but did not fit this turn; use search_file to reach it."
+        "More evidence exists but did not fit this turn: see LISTED FILES."
         if has(given_tools, "search_file")
         # Not "ask for what you need": the user already sent it (#3625).
-        else "More evidence was received but not shown this turn; do not call it missing."
+        else "More evidence was received but not shown this turn: see LISTED FILES."
     )
     attrs = f' count="{count}"' if count else ""
     if this_turn:

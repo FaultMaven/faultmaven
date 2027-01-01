@@ -2695,12 +2695,12 @@ def test_evidence_omitted_marker_when_budget_drops_items():
 
 
 def test_the_omitted_marker_does_not_have_the_user_send_a_file_again():
-    """What did not fit was received (#3625): only a step that can search is
-    told how to reach it, and no step is told to ask for it."""
+    """What did not fit was received (#3625): the marker itself asks for nothing,
+    and points to the statement that says how to reach it."""
     toolless = _omitted_marker(PromptFence("t"), 3, [], frozenset())
     searching = _omitted_marker(PromptFence("t"), 3, [], frozenset({"search_file"}))
-    assert "received but not shown this turn; do not call it missing" in toolless
-    assert "use search_file to reach it" in searching
+    assert "received but not shown this turn: see LISTED FILES." in toolless
+    assert "did not fit this turn: see LISTED FILES." in searching
     for marker in (toolless, searching):
         assert "ask for" not in marker
 
