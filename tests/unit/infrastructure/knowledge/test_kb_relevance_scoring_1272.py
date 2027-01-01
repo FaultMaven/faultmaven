@@ -123,6 +123,50 @@ class TestTermOverlapIsIdfWeighted:
         ) == pytest.approx(0.0)
 
 
+class TestTheTitleCountsForTermOverlap:
+    def test_a_section_matches_on_its_documents_title(self):
+        """A section seldom repeats what its runbook's title says. Read without
+        it, a section of the runbook asked for lost to another runbook's that
+        merely says every word of the query."""
+        ranked = KnowledgeVectorStore._rerank(
+            candidates=[
+                _hit(
+                    "other",
+                    0.57,
+                    "the linux server writes the response to disk when it is full",
+                    title="NGINX Request Latency Spikes",
+                ),
+                _hit(
+                    "asked",
+                    0.61,
+                    "the server cannot write: copy the logs off first",
+                    title="Linux Disk Full",
+                ),
+            ],
+            query_terms=["disk", "full", "linux", "server"],
+            context_metadata={},
+            query="disk full on a linux server",
+        )
+        assert [hit["id"] for hit in ranked] == ["asked", "other"]
+        assert "Linux Disk Full" not in ranked[0]["content"]
+
+    @pytest.mark.parametrize("title", [{}, {"title": None}, {"title": ""}])
+    def test_a_chunk_without_a_title_is_scored_on_its_text(self, title):
+        ranked = KnowledgeVectorStore._rerank(
+            candidates=[_hit("a", 0.5, "disk full", **title)],
+            query_terms=["disk", "none"],
+            context_metadata={},
+            query="disk none",
+        )
+        bare = KnowledgeVectorStore._rerank(
+            candidates=[_hit("a", 0.5, "disk")],
+            query_terms=["disk", "none"],
+            context_metadata={},
+            query="disk none",
+        )
+        assert ranked[0]["rerank_score"] == pytest.approx(bare[0]["rerank_score"])
+
+
 class TestTrustDemotionSurvives:
     def test_lifecycle_states_are_strictly_ordered(self):
         trust = KnowledgeVectorStore._compute_trust_score

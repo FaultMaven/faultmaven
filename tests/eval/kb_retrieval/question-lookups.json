@@ -192,6 +192,20 @@
     {
      "title": "NGINX 502 Bad Gateway",
      "parent_document_id": "kb_717edaec5594",
+     "score": 0.6361,
+     "rerank_score": 0.5194,
+     "head": "### Cause B: Connect timeout to upstream because the network path is slow or partitioned\n\n**Statement:** A firewall, security group, network policy or route sil"
+    },
+    {
+     "title": "NGINX 502 Bad Gateway",
+     "parent_document_id": "kb_717edaec5594",
+     "score": 0.6272,
+     "rerank_score": 0.5159,
+     "head": "### Step 1: Confirm 502 is served by NGINX and capture an error-log excerpt\n\n```bash\ncurl -sS -o /dev/null -D - https://<host>/<path> | grep -iE '^(HTTP/|server"
+    },
+    {
+     "title": "NGINX 502 Bad Gateway",
+     "parent_document_id": "kb_717edaec5594",
      "score": 0.6244,
      "rerank_score": 0.5148,
      "head": "### Cause C: Upstream prematurely closes the connection mid-response\n\n**Statement:** The upstream accepts the connection but its worker or handler aborts before"
@@ -206,37 +220,23 @@
     {
      "title": "NGINX 502 Bad Gateway",
      "parent_document_id": "kb_717edaec5594",
-     "score": 0.5942,
-     "rerank_score": 0.5027,
-     "head": "### Cause J: SELinux denying NGINX outbound network connection\n\n**Statement:** SELinux is in `Enforcing` mode and the active policy does not permit the `httpd_t"
+     "score": 0.6053,
+     "rerank_score": 0.5071,
+     "head": "### Cause D: Read or send timeout because the upstream is slow to respond\n\n**Statement:** The upstream is alive but sends nothing for longer than `proxy_read_ti"
     },
     {
      "title": "NGINX 502 Bad Gateway",
      "parent_document_id": "kb_717edaec5594",
-     "score": 0.5876,
-     "rerank_score": 0.5,
-     "head": "### Cause G: Upstream response headers exceed NGINX proxy/fastcgi buffer size\n\n**Statement:** The upstream returns response headers larger than NGINX's `proxy_b"
+     "score": 0.6041,
+     "rerank_score": 0.5066,
+     "head": "### Cause I: NGINX worker out of file descriptors or connection slots\n\n**Statement:** NGINX workers cannot open new sockets to the upstream because they have hi"
     },
     {
      "title": "NGINX 502 Bad Gateway",
      "parent_document_id": "kb_717edaec5594",
-     "score": 0.5794,
-     "rerank_score": 0.4968,
-     "head": "### Cause F: Upstream hostname cannot be resolved by NGINX\n\n**Statement:** NGINX cannot resolve the upstream's DNS name at request time because the `resolver` d"
-    },
-    {
-     "title": "NGINX 502 Bad Gateway",
-     "parent_document_id": "kb_717edaec5594",
-     "score": 0.5334,
-     "rerank_score": 0.4784,
-     "head": "### Cause E: TLS handshake to the upstream fails\n\n**Statement:** NGINX cannot complete the TLS handshake with an HTTPS upstream because of a protocol-version mi"
-    },
-    {
-     "title": "AWS CloudFront 502/504 errors: origin connection, SSL/cipher, timeout, and cache-behavior misrouting",
-     "parent_document_id": "kb_8069927ba5d0",
-     "score": 0.6491,
-     "rerank_score": 0.4597,
-     "head": "## Sources\n\n- [HTTP 502 status code (Bad Gateway) — Amazon CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/http-502-bad-gateway.h"
+     "score": 0.5988,
+     "rerank_score": 0.5045,
+     "head": "## Prevention\n\n- Use `proxy_next_upstream error timeout http_502 http_503 http_504;` with `proxy_next_upstream_tries 3;` and `proxy_next_upstream_timeout 10s;` "
     }
    ]
   },
@@ -390,9 +390,9 @@
     {
      "title": "Redis Out of Memory (maxmemory exceeded)",
      "parent_document_id": "kb_ddeb0ff4ad80",
-     "score": 0.63,
-     "rerank_score": 0.517,
-     "head": "### Step 9: Check Linux memory overcommit configuration\n\n```bash\ncat /proc/sys/vm/overcommit_memory\ngrep -i swap /proc/$(pgrep -of redis-server)/smaps_rollup 2>"
+     "score": 0.6372,
+     "rerank_score": 0.5199,
+     "head": "### Cause G: BGSAVE / AOF rewrite copy-on-write exhausts host memory\n\n**Statement:** During an RDB save or AOF rewrite the kernel copies every page the parent w"
     }
    ]
   },
@@ -441,6 +441,13 @@
     {
      "title": "TLS Certificate Expiry Causing Service Outage",
      "parent_document_id": "kb_41ab740f6d7b",
+     "score": 0.6355,
+     "rerank_score": 0.5192,
+     "head": "## Diagnostic Steps\n\n### Step 1: Check certificate expiry on the live endpoint\n\n```bash\nopenssl s_client -connect <host>:443 -servername <host> </dev/null 2>/de"
+    },
+    {
+     "title": "TLS Certificate Expiry Causing Service Outage",
+     "parent_document_id": "kb_41ab740f6d7b",
      "score": 0.6348,
      "rerank_score": 0.5189,
      "head": "## Causes\n\n### Cause A: Leaf certificate passed notAfter and was not renewed\n\n**Statement:** The X.509 leaf certificate served by the endpoint has passed its `n"
@@ -465,13 +472,6 @@
      "score": 0.6087,
      "rerank_score": 0.5085,
      "head": "### Cause E: System clock skew making valid certificates appear expired\n\n**Statement:** The local system clock is significantly ahead of real UTC, so in-date ce"
-    },
-    {
-     "title": "TLS Certificate Expiry Causing Service Outage",
-     "parent_document_id": "kb_41ab740f6d7b",
-     "score": 0.5807,
-     "rerank_score": 0.4973,
-     "head": "### Cause B: Renewed certificate on disk but web server never reloaded\n\n**Statement:** Automated renewal wrote a valid certificate to disk, but the web server w"
     }
    ]
   },
@@ -498,6 +498,13 @@
     {
      "title": "Kubernetes ImagePullBackOff",
      "parent_document_id": "kb_8a20f91458d4",
+     "score": 0.5408,
+     "rerank_score": 0.5502,
+     "head": "### Cause J: imagePullPolicy is Never and the image is not on the node\n\n**Statement:** The container's `imagePullPolicy` is `Never` and the image has not been p"
+    },
+    {
+     "title": "Kubernetes ImagePullBackOff",
+     "parent_document_id": "kb_8a20f91458d4",
      "score": 0.5362,
      "rerank_score": 0.5491,
      "head": "## Prevention\n\n- Pin images by immutable digest, not by tag: `image: <registry>/<repo>@sha256:<digest>`. Tag-only references break silently when a tag is moved "
@@ -519,6 +526,20 @@
     {
      "title": "Kubernetes ImagePullBackOff",
      "parent_document_id": "kb_8a20f91458d4",
+     "score": 0.5334,
+     "rerank_score": 0.5484,
+     "head": "### Step 2: Read the image reference and pull policy from the pod spec\n\n```bash\nkubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .spec.containers[*"
+    },
+    {
+     "title": "Kubernetes ImagePullBackOff",
+     "parent_document_id": "kb_8a20f91458d4",
+     "score": 0.5277,
+     "rerank_score": 0.5469,
+     "head": "### Step 5: Identify which imagePullSecrets the pod actually resolves\n\n```bash\nkubectl get pod <pod-name> -n <namespace> -o jsonpath='{.spec.imagePullSecrets[*]"
+    },
+    {
+     "title": "Kubernetes ImagePullBackOff",
+     "parent_document_id": "kb_8a20f91458d4",
      "score": 0.5264,
      "rerank_score": 0.5466,
      "head": "### Step 1: Capture the pod's waiting reason and exact pull error message\n\n```bash\nkubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .status.contain"
@@ -529,27 +550,6 @@
      "score": 0.5264,
      "rerank_score": 0.5466,
      "head": "### Cause D: Container image is missing or its tag/digest does not exist\n\n**Statement:** The image reference in the pod spec is misspelled, points to a deleted "
-    },
-    {
-     "title": "Kubernetes ImagePullBackOff",
-     "parent_document_id": "kb_8a20f91458d4",
-     "score": 0.5239,
-     "rerank_score": 0.546,
-     "head": "### Cause Z: Unidentified\n\n**Statement:** Diagnostic steps did not converge on a known image-pull failure mode; the pull error string does not match the indicat"
-    },
-    {
-     "title": "Kubernetes ImagePullBackOff",
-     "parent_document_id": "kb_8a20f91458d4",
-     "score": 0.5101,
-     "rerank_score": 0.5425,
-     "head": "## Causes\n\n### Cause A: Image tag or repository does not exist in the registry\n\n**Statement:** The image reference in the pod spec names a tag, digest or reposi"
-    },
-    {
-     "title": "Kubernetes ImagePullBackOff",
-     "parent_document_id": "kb_8a20f91458d4",
-     "score": 0.4691,
-     "rerank_score": 0.5323,
-     "head": "### Cause G: Docker Hub anonymous pull rate limit exhausted\n\n**Statement:** The node's egress IP has used up its Docker Hub pull quota for the 6-hour window, so"
     }
    ]
   },
@@ -559,6 +559,62 @@
     "Linux Disk Full"
    ],
    "results": [
+    {
+     "title": "Linux Disk Full",
+     "parent_document_id": "kb_dc601a7a98ff",
+     "score": 0.5518,
+     "rerank_score": 0.479,
+     "head": "## Applicability\n\nApplies to any Linux host (kernel 3.x+) running ext4, XFS, or tmpfs filesystems. Covers bare-metal servers, virtual machines, and container ho"
+    },
+    {
+     "title": "Linux Disk Full",
+     "parent_document_id": "kb_dc601a7a98ff",
+     "score": 0.6105,
+     "rerank_score": 0.4485,
+     "head": "### Cause Z: Unidentified\n\n**Statement:** The filesystem is full but the cause cannot be determined from the standard diagnostic steps.\n\n**Chain:**\n- root: A le"
+    },
+    {
+     "title": "Linux Disk Full",
+     "parent_document_id": "kb_dc601a7a98ff",
+     "score": 0.5826,
+     "rerank_score": 0.4373,
+     "head": "### Cause D: Docker or container runtime storage accumulation\n\n**Statement:** Docker or another container runtime has accumulated stopped containers, unused ima"
+    },
+    {
+     "title": "Linux Disk Full",
+     "parent_document_id": "kb_dc601a7a98ff",
+     "score": 0.5762,
+     "rerank_score": 0.4348,
+     "head": "## Symptom Recognition\n\n- `No space left on device` (errno ENOSPC) returned on any write operation\n- Services fail to start or crash with write errors referenci"
+    },
+    {
+     "title": "Linux Disk I/O Saturation",
+     "parent_document_id": "kb_ab91b6988c67",
+     "score": 0.5704,
+     "rerank_score": 0.4324,
+     "head": "### Cause D: Swap thrashing converting memory pressure into I/O saturation\n\n**Statement:** The system is actively paging anonymous memory to and from swap, gene"
+    },
+    {
+     "title": "Linux Disk Full",
+     "parent_document_id": "kb_dc601a7a98ff",
+     "score": 0.561,
+     "rerank_score": 0.4287,
+     "head": "### Cause C: Inode exhaustion from small file accumulation\n\n**Statement:** Millions of small files have consumed all inodes on the filesystem, preventing new fi"
+    },
+    {
+     "title": "Linux Disk Full",
+     "parent_document_id": "kb_dc601a7a98ff",
+     "score": 0.5568,
+     "rerank_score": 0.427,
+     "head": "## Sources\n\n- [Linux man pages: df(1)](https://man7.org/linux/man-pages/man1/df.1.html) — Priority 1. Authoritative reference for filesystem disk space reportin"
+    },
+    {
+     "title": "Linux Disk Full",
+     "parent_document_id": "kb_dc601a7a98ff",
+     "score": 0.5557,
+     "rerank_score": 0.4265,
+     "head": "## Prevention\n\nConfigure disk usage and inode monitoring alerts at multiple thresholds:\n\n```yaml\n# Prometheus alerting rules (prometheus/rules/disk.yml)\ngroups:"
+    },
     {
      "title": "MySQL Replication Broken",
      "parent_document_id": "kb_126014d2b2d7",
@@ -572,62 +628,6 @@
      "score": 0.558,
      "rerank_score": 0.4243,
      "head": "### Step 9: Check Linux memory overcommit configuration\n\n```bash\ncat /proc/sys/vm/overcommit_memory\ngrep -i swap /proc/$(pgrep -of redis-server)/smaps_rollup 2>"
-    },
-    {
-     "title": "Amazon RDS instance reaches allocated storage (storage-full)",
-     "parent_document_id": "kb_b2167c89a7de",
-     "score": 0.5259,
-     "rerank_score": 0.4214,
-     "head": "## Diagnostic Steps\n\n### Step 1: Confirm storage state and allocated vs. autoscale ceiling\n\n```bash\naws rds describe-db-instances --db-instance-identifier <db-i"
-    },
-    {
-     "title": "Kafka Broker Failure and Partition Unavailability",
-     "parent_document_id": "kb_314e10076ad3",
-     "score": 0.5656,
-     "rerank_score": 0.4207,
-     "head": "## Causes\n\n### Cause A: JVM Heap Exhaustion (OOM-Kill)\n\n**Statement:** The broker's JVM ran out of heap memory, causing the Linux kernel to send SIGKILL to the "
-    },
-    {
-     "title": "Kafka Broker Failure and Partition Unavailability",
-     "parent_document_id": "kb_314e10076ad3",
-     "score": 0.6013,
-     "rerank_score": 0.4186,
-     "head": "### Cause B: Disk Full or I/O Error on Log Directory\n\n**Statement:** The broker's Kafka log directory filesystem reached 100% utilisation or a hardware-level I/"
-    },
-    {
-     "title": "Amazon RDS instance reaches allocated storage (storage-full)",
-     "parent_document_id": "kb_b2167c89a7de",
-     "score": 0.5721,
-     "rerank_score": 0.4136,
-     "head": "## Sources\n\n- [CHAP Troubleshooting](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Troubleshooting.html) — RDS troubleshooting overview; storage-f"
-    },
-    {
-     "title": "NGINX 502 Bad Gateway",
-     "parent_document_id": "kb_717edaec5594",
-     "score": 0.5026,
-     "rerank_score": 0.4022,
-     "head": "# NGINX 502 Bad Gateway\n\n## Symptom Recognition\n\n- Clients receive HTTP `502 Bad Gateway` responses; NGINX is the responding server (`Server: nginx` header) and"
-    },
-    {
-     "title": "Redis Out of Memory (maxmemory exceeded)",
-     "parent_document_id": "kb_ddeb0ff4ad80",
-     "score": 0.5305,
-     "rerank_score": 0.397,
-     "head": "### Cause H: Replication buffers grow for a lagging or resyncing replica\n\n**Statement:** A lagging or resyncing replica makes the primary hold a large replica o"
-    },
-    {
-     "title": "Linux Disk Full",
-     "parent_document_id": "kb_dc601a7a98ff",
-     "score": 0.5568,
-     "rerank_score": 0.3751,
-     "head": "## Sources\n\n- [Linux man pages: df(1)](https://man7.org/linux/man-pages/man1/df.1.html) — Priority 1. Authoritative reference for filesystem disk space reportin"
-    },
-    {
-     "title": "Linux Disk I/O Saturation",
-     "parent_document_id": "kb_ab91b6988c67",
-     "score": 0.5475,
-     "rerank_score": 0.3713,
-     "head": "## Applicability\n\n- Linux kernel 4.18+ with any storage backend: local HDD, SSD, NVMe, AWS EBS, GCP Persistent Disk, Azure Managed Disks, SAN/NAS\n- Requires roo"
     }
    ]
   },
@@ -694,18 +694,18 @@
      "head": "## Prevention\n\n- Enable crash diagnostics in all environments: `-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/var/dumps/ -XX:+ExitOnOutOfMemoryError`. `Exit"
     },
     {
+     "title": "Java JVM OutOfMemoryError",
+     "parent_document_id": "kb_67d7849104a4",
+     "score": 0.5895,
+     "rerank_score": 0.5557,
+     "head": "## Applicability\n\nApplies to Java 11+ (HotSpot JVM) on Linux. Requires access to the JVM process via `jcmd`, `jmap`, and `jstat`. For Kubernetes, `kubectl exec`"
+    },
+    {
      "title": "AWS ECS tasks repeatedly stop and won't stay running",
      "parent_document_id": "kb_455caf7121af",
      "score": 0.5609,
      "rerank_score": 0.5552,
      "head": "### Cause B: Container exhausts its memory allocation and is OOM-killed\n**Statement:** The container's working-set memory exceeds the memory allocated in the ta"
-    },
-    {
-     "title": "Jenkins build/agent failures: remoting, controller OOM, full workspace, or plugin mismatch",
-     "parent_document_id": "kb_fcd504b34177",
-     "score": 0.5588,
-     "rerank_score": 0.5484,
-     "head": "## Prevention\n\n- Set the controller heap explicitly (`-Xmx` = `-Xms`) with G1GC and `-XX:+HeapDumpOnOutOfMemoryError`; size heap to live data plus headroom for "
     }
    ]
   },
@@ -721,6 +721,13 @@
      "score": 0.7244,
      "rerank_score": 0.5894,
      "head": "### Cause Z: Unidentified\n\n**Statement:** The ArgoCD sync failure cause cannot be determined from the available diagnostic output produced by Steps 1–7.\n\n**Indi"
+    },
+    {
+     "title": "ArgoCD Application Sync Failure",
+     "parent_document_id": "kb_c350de1303f6",
+     "score": 0.6665,
+     "rerank_score": 0.5749,
+     "head": "### Step 6: Check ArgoCD application controller logs\n\nCheck ArgoCD application controller logs for internal errors such as manifest generation failures, Helm te"
     },
     {
      "title": "ArgoCD Application Sync Failure",
@@ -777,13 +784,6 @@
      "score": 0.6222,
      "rerank_score": 0.4551,
      "head": "### Cause B: Sync Wave Ordering Misconfiguration\n\n**Statement:** A resource is applied before a prerequisite resource because sync wave annotations are missing "
-    },
-    {
-     "title": "ArgoCD Application Sync Failure",
-     "parent_document_id": "kb_c350de1303f6",
-     "score": 0.6118,
-     "rerank_score": 0.4525,
-     "head": "## Symptom Recognition\n\n- Application status shows `SyncFailed` with message `one or more synchronization tasks are not valid` or `one or more synchronization t"
     }
    ]
   },
@@ -886,6 +886,20 @@
      "head": "### Cause D: Search thread pool saturation\n\n**Statement:** The search thread pool is exhausted, causing incoming queries to queue and eventually be rejected, pr"
     },
     {
+     "title": "Elasticsearch Cluster Yellow or Red Health Status",
+     "parent_document_id": "kb_bd8cd039d094",
+     "score": 0.5905,
+     "rerank_score": 0.5626,
+     "head": "### Cause Z: Unidentified allocation failure\n\n**Statement:** Shards remain unassigned and none of the identified deciders or configuration causes account for th"
+    },
+    {
+     "title": "Elasticsearch Cluster Yellow or Red Health Status",
+     "parent_document_id": "kb_bd8cd039d094",
+     "score": 0.584,
+     "rerank_score": 0.561,
+     "head": "## Diagnostic Steps\n\n### Step 1: Check cluster health summary\n\n```bash\ncurl -s \"http://localhost:9200/_cluster/health?pretty\"\n```\n\nExpected output: JSON with `s"
+    },
+    {
      "title": "Elasticsearch Search Latency Spikes",
      "parent_document_id": "kb_bd6002068e11",
      "score": 0.574,
@@ -898,6 +912,13 @@
      "score": 0.5704,
      "rerank_score": 0.5576,
      "head": "## Applicability\n\nApplies to self-managed Elasticsearch 7.x and 8.x and Elastic Cloud. Amazon OpenSearch Service is covered only in part: of the APIs used here "
+    },
+    {
+     "title": "Elasticsearch Cluster Yellow or Red Health Status",
+     "parent_document_id": "kb_bd8cd039d094",
+     "score": 0.5668,
+     "rerank_score": 0.5567,
+     "head": "## Sources\n\n- [Elasticsearch Reference — Fix Common Cluster Issues](https://www.elastic.co/docs/troubleshoot/elasticsearch/fix-common-cluster-issues) — priority"
     },
     {
      "title": "Elasticsearch Cluster Yellow or Red Health Status",
@@ -916,30 +937,9 @@
     {
      "title": "Elasticsearch Cluster Yellow or Red Health Status",
      "parent_document_id": "kb_bd8cd039d094",
-     "score": 0.5668,
-     "rerank_score": 0.4687,
-     "head": "## Sources\n\n- [Elasticsearch Reference — Fix Common Cluster Issues](https://www.elastic.co/docs/troubleshoot/elasticsearch/fix-common-cluster-issues) — priority"
-    },
-    {
-     "title": "Elasticsearch Cluster Yellow or Red Health Status",
-     "parent_document_id": "kb_bd8cd039d094",
      "score": 0.5144,
-     "rerank_score": 0.4556,
+     "rerank_score": 0.5436,
      "head": "### Cause F: Allocation retry limit exhausted\n\n**Statement:** Elasticsearch attempted to allocate a shard multiple times, exhausted its retry limit (default 5),"
-    },
-    {
-     "title": "Elasticsearch Cluster Yellow or Red Health Status",
-     "parent_document_id": "kb_bd8cd039d094",
-     "score": 0.514,
-     "rerank_score": 0.4555,
-     "head": "## Prevention\n\n1. Implement Index Lifecycle Management (ILM): configure rollover, shrink, and delete phases to control index and shard count proactively. Target"
-    },
-    {
-     "title": "Elasticsearch Cluster Yellow or Red Health Status",
-     "parent_document_id": "kb_bd8cd039d094",
-     "score": 0.5123,
-     "rerank_score": 0.4551,
-     "head": "### Cause B: Node failure or departure\n\n**Statement:** A data node left the cluster unexpectedly, leaving its primary or replica shards with no host until Elast"
     }
    ]
   },
@@ -952,72 +952,72 @@
     {
      "title": "Kubernetes CoreDNS Resolution Failures",
      "parent_document_id": "kb_411f0459e060",
-     "score": 0.6415,
-     "rerank_score": 0.5754,
-     "head": "### Cause Z: Unidentified\n\n**Statement:** DNS resolution failures are present but no specific cause above has been confirmed through the diagnostic steps.\n\n**In"
-    },
-    {
-     "title": "Kubernetes Service Unreachable",
-     "parent_document_id": "kb_b167d4e23007",
-     "score": 0.5087,
-     "rerank_score": 0.5422,
-     "head": "## Sources\n\n- [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/) — Primary diagnostic workflow for service co"
-    },
-    {
-     "title": "Kubernetes Service Unreachable",
-     "parent_document_id": "kb_b167d4e23007",
-     "score": 0.7114,
-     "rerank_score": 0.4792,
-     "head": "### Cause D: DNS Resolution Failure (CoreDNS Down or Misconfigured)\n\n**Statement:** CoreDNS pods are unavailable or misconfigured, preventing pods from resolvin"
-    },
-    {
-     "title": "Kubernetes ImagePullBackOff",
-     "parent_document_id": "kb_8a20f91458d4",
-     "score": 0.6455,
-     "rerank_score": 0.4627,
-     "head": "### Cause E: Node cannot resolve the registry hostname (DNS failure)\n\n**Statement:** DNS resolution of the registry hostname fails on the node, so the runtime c"
-    },
-    {
-     "title": "Kubernetes CoreDNS Resolution Failures",
-     "parent_document_id": "kb_411f0459e060",
-     "score": 0.627,
-     "rerank_score": 0.4581,
-     "head": "## Diagnostic Steps\n\n### Step 1: Check CoreDNS pod status\n\n```bash\nkubectl get pods -n kube-system -l k8s-app=kube-dns -o wide\n```\n\nExpected output: two or more"
-    },
-    {
-     "title": "Kubernetes CoreDNS Resolution Failures",
-     "parent_document_id": "kb_411f0459e060",
-     "score": 0.6029,
-     "rerank_score": 0.4521,
-     "head": "## Sources\n\n- [Kubernetes: Debugging DNS Resolution](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/) — Priority 1. Official diagn"
-    },
-    {
-     "title": "Kubernetes Service Unreachable",
-     "parent_document_id": "kb_b167d4e23007",
-     "score": 0.6019,
-     "rerank_score": 0.4518,
-     "head": "### Step 5: Test DNS resolution for the Service name\n\n```bash\nkubectl run -it --rm dns-test --image=busybox:1.36 --restart=Never -- \\\n  nslookup <service-name>."
-    },
-    {
-     "title": "AKS cluster/node-pool upgrade fails: PDB eviction, quota, subnet, or allocation",
-     "parent_document_id": "kb_72b0e998acd8",
-     "score": 0.5751,
-     "rerank_score": 0.3987,
-     "head": "## Sources\n\n- [Troubleshoot UpgradeFailed errors due to eviction failures caused by PDBs (PodDrainFailure)](https://learn.microsoft.com/en-us/troubleshoot/azure"
-    },
-    {
-     "title": "Kubernetes CoreDNS Resolution Failures",
-     "parent_document_id": "kb_411f0459e060",
      "score": 0.6763,
-     "rerank_score": 0.3378,
+     "rerank_score": 0.5841,
      "head": "### Cause G: Upstream DNS forwarder unreachable\n\n**Statement:** The upstream resolvers in the CoreDNS `forward` directive cannot be reached from the CoreDNS pod"
     },
     {
      "title": "Kubernetes CoreDNS Resolution Failures",
      "parent_document_id": "kb_411f0459e060",
      "score": 0.6585,
-     "rerank_score": 0.3334,
+     "rerank_score": 0.5796,
      "head": "## Causes\n\n### Cause A: CoreDNS pods not running\n\n**Statement:** No CoreDNS pod is Ready (the pods are absent, `Pending`, evicted or crashing for a reason other"
+    },
+    {
+     "title": "Kubernetes CoreDNS Resolution Failures",
+     "parent_document_id": "kb_411f0459e060",
+     "score": 0.6562,
+     "rerank_score": 0.5791,
+     "head": "### Cause B: Forwarding loop — CoreDNS resolves back to itself\n\n**Statement:** CoreDNS forwards external queries to an address that leads back to itself, usuall"
+    },
+    {
+     "title": "Kubernetes CoreDNS Resolution Failures",
+     "parent_document_id": "kb_411f0459e060",
+     "score": 0.6415,
+     "rerank_score": 0.5754,
+     "head": "### Cause Z: Unidentified\n\n**Statement:** DNS resolution failures are present but no specific cause above has been confirmed through the diagnostic steps.\n\n**In"
+    },
+    {
+     "title": "Kubernetes CoreDNS Resolution Failures",
+     "parent_document_id": "kb_411f0459e060",
+     "score": 0.6355,
+     "rerank_score": 0.5739,
+     "head": "## Symptom Recognition\n\n- Pods receive `connection refused` or `timeout` errors when contacting other services by name\n- `nslookup <service-name>` or `dig` from"
+    },
+    {
+     "title": "Kubernetes CoreDNS Resolution Failures",
+     "parent_document_id": "kb_411f0459e060",
+     "score": 0.627,
+     "rerank_score": 0.5717,
+     "head": "## Diagnostic Steps\n\n### Step 1: Check CoreDNS pod status\n\n```bash\nkubectl get pods -n kube-system -l k8s-app=kube-dns -o wide\n```\n\nExpected output: two or more"
+    },
+    {
+     "title": "Kubernetes CoreDNS Resolution Failures",
+     "parent_document_id": "kb_411f0459e060",
+     "score": 0.6029,
+     "rerank_score": 0.5657,
+     "head": "## Sources\n\n- [Kubernetes: Debugging DNS Resolution](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/) — Priority 1. Official diagn"
+    },
+    {
+     "title": "Kubernetes CoreDNS Resolution Failures",
+     "parent_document_id": "kb_411f0459e060",
+     "score": 0.6019,
+     "rerank_score": 0.5655,
+     "head": "### Cause C: RBAC missing — CoreDNS cannot list Services or EndpointSlices\n\n**Statement:** The `system:coredns` ClusterRole lacks `list` or `watch` on `services"
+    },
+    {
+     "title": "Kubernetes CoreDNS Resolution Failures",
+     "parent_document_id": "kb_411f0459e060",
+     "score": 0.596,
+     "rerank_score": 0.564,
+     "head": "### Step 6: Inspect the CoreDNS Corefile ConfigMap\n\n```bash\nkubectl get configmap coredns -n kube-system -o yaml\n```\n\nExpected output: a valid Corefile with a `"
+    },
+    {
+     "title": "Kubernetes CoreDNS Resolution Failures",
+     "parent_document_id": "kb_411f0459e060",
+     "score": 0.5853,
+     "rerank_score": 0.5613,
+     "head": "## Prevention\n\n1. **Consider NodeLocal DNSCache** — A DNS cache on each node, which skips connection tracking for DNS, lowers latency and answers cached names w"
     }
    ]
   },
@@ -1094,9 +1094,9 @@
     {
      "title": "AWS S3 403 Access Denied",
      "parent_document_id": "kb_156b0852069a",
-     "score": 0.5632,
-     "rerank_score": 0.4839,
-     "head": "### Cause B: Bucket policy contains an explicit Deny matching the request\n\n**Statement:** A `Deny` statement in the bucket policy (or access-point policy) match"
+     "score": 0.5645,
+     "rerank_score": 0.4844,
+     "head": "## Applicability\n\n- AWS S3 general-purpose buckets in any commercial or GovCloud region; directory buckets (`*--xa-s3`) follow the same policy model but do not "
     }
    ]
   },
@@ -1110,70 +1110,70 @@
      "title": "Terraform State Lock Stuck or Orphaned",
      "parent_document_id": "kb_c23d43f56dc8",
      "score": 0.6587,
-     "rerank_score": 0.461,
+     "rerank_score": 0.5285,
      "head": "### Cause Z: Unidentified\n\n**Statement:** The state lock failure does not match any of the recognized patterns above and originates from a backend-specific bug,"
     },
     {
      "title": "Terraform State Lock Stuck or Orphaned",
      "parent_document_id": "kb_c23d43f56dc8",
      "score": 0.6496,
-     "rerank_score": 0.4574,
+     "rerank_score": 0.5248,
      "head": "### Cause D: Zombie Terraform process on local machine holding the lock\n\n**Statement:** A Terraform process on the local machine was suspended, backgrounded or "
     },
     {
      "title": "Terraform State Lock Stuck or Orphaned",
      "parent_document_id": "kb_c23d43f56dc8",
      "score": 0.6393,
-     "rerank_score": 0.4533,
+     "rerank_score": 0.5207,
      "head": "## Applicability\n\n- Terraform v1.0 through v1.11+ and OpenTofu v1.6+\n- Any backend that supports locking: S3 (DynamoDB table or S3 lock file), Azure Blob Storag"
     },
     {
      "title": "Terraform State Lock Stuck or Orphaned",
      "parent_document_id": "kb_c23d43f56dc8",
      "score": 0.6348,
-     "rerank_score": 0.4515,
+     "rerank_score": 0.5189,
      "head": "## Causes\n\n### Cause A: Orphaned lock from a killed CI/CD pipeline run\n\n**Statement:** A prior CI/CD pipeline run was terminated (runner timeout, spot instance "
     },
     {
      "title": "Terraform State Lock Stuck or Orphaned",
      "parent_document_id": "kb_c23d43f56dc8",
      "score": 0.6332,
-     "rerank_score": 0.4508,
+     "rerank_score": 0.5183,
      "head": "### Step 4: Inspect the backend lock entry directly\n\nQuery the lock storage to confirm the entry exists and retrieve its raw content. Useful when the Terraform "
     },
     {
      "title": "Terraform State Lock Stuck or Orphaned",
      "parent_document_id": "kb_c23d43f56dc8",
      "score": 0.6194,
-     "rerank_score": 0.4453,
+     "rerank_score": 0.5128,
      "head": "### Cause E: Backend lock release failed after a successful apply\n\n**Statement:** The Terraform apply completed successfully but a transient backend error preve"
     },
     {
      "title": "Terraform State Lock Stuck or Orphaned",
      "parent_document_id": "kb_c23d43f56dc8",
      "score": 0.618,
-     "rerank_score": 0.4448,
+     "rerank_score": 0.5122,
      "head": "### Cause B: Concurrent parallel Terraform runs against the same workspace\n\n**Statement:** Multiple CI/CD jobs or developers triggered Terraform operations agai"
     },
     {
      "title": "Terraform State Lock Stuck or Orphaned",
      "parent_document_id": "kb_c23d43f56dc8",
      "score": 0.5775,
-     "rerank_score": 0.4286,
+     "rerank_score": 0.496,
      "head": "## Diagnostic Steps\n\n### Step 1: Capture the Lock Info block\n\nRecord the full lock metadata from the error output. All downstream steps depend on these values.\n"
     },
     {
      "title": "Terraform State Lock Stuck or Orphaned",
      "parent_document_id": "kb_c23d43f56dc8",
      "score": 0.5707,
-     "rerank_score": 0.4258,
+     "rerank_score": 0.4933,
      "head": "## Sources\n\n- [Terraform Language: State Locking](https://developer.hashicorp.com/terraform/language/state/locking) — Priority 1. Lock behavior, the multiple-wr"
     },
     {
      "title": "Terraform State Lock Stuck or Orphaned",
      "parent_document_id": "kb_c23d43f56dc8",
      "score": 0.569,
-     "rerank_score": 0.4252,
+     "rerank_score": 0.4926,
      "head": "## Prevention\n\n- **Serialize Terraform operations in CI/CD.** Never allow parallel runs against the same state. Use GitHub Actions `concurrency` groups, GitLab "
     }
    ]
@@ -1222,6 +1222,13 @@
     {
      "title": "MySQL Replication Broken",
      "parent_document_id": "kb_126014d2b2d7",
+     "score": 0.5619,
+     "rerank_score": 0.4897,
+     "head": "### Cause G: Network interruption disconnected IO thread\n\n**Statement:** A transient or persistent network failure between the replica and source dropped the IO"
+    },
+    {
+     "title": "MySQL Replication Broken",
+     "parent_document_id": "kb_126014d2b2d7",
      "score": 0.5515,
      "rerank_score": 0.4856,
      "head": "### Step 7: Examine Performance Schema for worker errors (MTS)\n\n```bash\nmysql -e \"\nSELECT CHANNEL_NAME, SERVICE_STATE, LAST_ERROR_NUMBER, LAST_ERROR_MESSAGE\nFRO"
@@ -1246,13 +1253,6 @@
      "score": 0.6061,
      "rerank_score": 0.423,
      "head": "### Step 5: Confirm unique server IDs and network connectivity\n\n```bash\nmysql -e \"SELECT @@server_id AS replica_server_id;\"\nmysql -h SOURCE_HOST -e \"SELECT @@se"
-    },
-    {
-     "title": "MySQL Replication Broken",
-     "parent_document_id": "kb_126014d2b2d7",
-     "score": 0.5866,
-     "rerank_score": 0.4152,
-     "head": "## Applicability\n\n- MySQL 8.0.26 and later (8.0 and 8.4) on self-managed instances, replicating through the binary log. The statements and names used here do no"
     }
    ]
   },
@@ -1289,6 +1289,13 @@
      "head": "### Cause Z: Unidentified\n\n**Statement:** DNS resolution failures are present but no specific cause above has been confirmed through the diagnostic steps.\n\n**In"
     },
     {
+     "title": "Kubernetes CoreDNS Resolution Failures",
+     "parent_document_id": "kb_411f0459e060",
+     "score": 0.455,
+     "rerank_score": 0.2673,
+     "head": "### Cause B: Forwarding loop — CoreDNS resolves back to itself\n\n**Statement:** CoreDNS forwards external queries to an address that leads back to itself, usuall"
+    },
+    {
      "title": "Amazon RDS instance reaches allocated storage (storage-full)",
      "parent_document_id": "kb_b2167c89a7de",
      "score": 0.4864,
@@ -1322,13 +1329,6 @@
      "score": 0.5076,
      "rerank_score": 0.2191,
      "head": "## Causes\n\n### Cause A: Duplicate key error on replica (data drift)\n\n**Statement:** A row inserted directly on the replica conflicts with an incoming replicatio"
-    },
-    {
-     "title": "MySQL Replication Broken",
-     "parent_document_id": "kb_126014d2b2d7",
-     "score": 0.4976,
-     "rerank_score": 0.2166,
-     "head": "### Cause B: Missing row error on replica (error 1032)\n\n**Statement:** A row deleted or modified directly on the replica is later targeted by a source UPDATE/DE"
     }
    ]
   },
