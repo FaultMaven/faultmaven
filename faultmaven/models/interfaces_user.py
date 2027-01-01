@@ -114,6 +114,8 @@ class AuditEventType(str, Enum):
     # A case was hard-deleted, every store first (#1016). Written in the
     # DELETE's transaction; ``details`` names what was cleared and what not.
     CASE_DELETED = "case_deleted"
+    # An operator undid a case's archiving (#3576); ``details`` names the archives.
+    CASE_ARCHIVING_UNDONE = "case_archiving_undone"
     KB_DOCUMENT_SHARED = "kb_document_shared"
     TEAM_CREATED = "team_created"
 

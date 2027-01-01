@@ -445,6 +445,23 @@ async def test_what_a_restore_brought_back_goes_again(world, restored, ended):
 
 
 @IN_OBJECTS
+async def test_an_archive_that_lands_after_an_erasure_goes_with_the_next_pass(world):
+    """Archiving that had lost the gate writes its objects late (#3576). No record of a
+    delete names this case, whose replay would clear it before the erasure's does."""
+    await world.ask()
+    await world.erased()
+    files, of_it = world.erasers.files, (world.id, "case_0a1b2c3d4e5f")
+    key = files.archive_key(*of_it, str(uuid4()), "content.json")
+    await files.store_archive_object(*of_it, key, b"x", "text/plain")
+    assert await world.left(world.id) == [key]
+
+    assert (await world.run()).text == "gone"
+
+    assert await world.left(world.id) == []
+    assert await world.unharmed()
+
+
+@IN_OBJECTS
 async def test_a_row_gone_with_its_erasure_not_ended_has_its_stores_cleared(world):
     """The database was restored to before the person signed up."""
     await world.ask()

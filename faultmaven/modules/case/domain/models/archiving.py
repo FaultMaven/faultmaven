@@ -10,11 +10,15 @@ from faultmaven.utils.datetime import parse_utc_timestamp
 
 ARCHIVE_AFTER = timedelta(days=90)
 NOTICE_BEFORE = timedelta(days=14)
+#: How long the live data stays after the archive that counts was written.
+TRIM_AFTER = timedelta(days=60)
 
 
 #: Of a check. ``bad``: the case needs a new archive. ``renewed``: it got one.
 #: ``damaged``: the case is trimmed, and gets none.
 _OfACheck = Literal["good", "bad", "renewed", "damaged"]
+#: Of an undo: the case is live again, or it was before. No archive of it is left.
+_OfAnUndo = Literal["undone", "cleared"]
 
 
 class ArchivingEnd(NamedTuple):
@@ -23,7 +27,9 @@ class ArchivingEnd(NamedTuple):
     be archived as it is. ``failed``: an error at this case. ``reason`` says what is
     wrong, with ids alone."""
 
-    kind: Literal["archived", "left", "later", "refused", "failed", _OfACheck]
+    kind: Literal[
+        "archived", "left", "later", "refused", "failed", _OfACheck, _OfAnUndo
+    ]
     reason: str = ""
 
 

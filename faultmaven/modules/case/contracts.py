@@ -931,6 +931,12 @@ class ICaseArchiver(Protocol):
         new one if it needs one: ``accept_missing`` is then as for ``archive``."""
         ...
 
+    async def undone_cases(self, enterprise_id: str, since: datetime) -> List[str]: ...
+
+    async def clear_undone(self, case_id: str, enterprise_id: str) -> ArchivingEnd:
+        """Remove the archives that an undo left of a case in storage."""
+        ...
+
 
 class ICaseAccountReader(Protocol):
     """The accounts among ``user_ids`` anchored to ``enterprise_id``, in one

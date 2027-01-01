@@ -1,7 +1,7 @@
 # Case Archiving
 
-**Status:** being built. *The mark*, *The job*, *The archive* and *Reading the record* describe what
-the code does. The trim and the undo are not built. No case is archived yet: no start date is set,
+**Status:** being built. *The mark*, *The job*, *The archive*, *Reading the record* and *The undo*
+describe what the code does. The trim is not built. No case is archived yet: no start date is set,
 and nothing schedules the job. The work is
 [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
 stays so: the hosted service switches it on after the last stage.
@@ -50,7 +50,8 @@ hand-off, a resume and a conversion. Two stay allowed, unsharing and deleting. A
 as being deleted too answers writes with the delete's code. A driver who leaves the team or is
 deactivated is still released, and an account's deletion and an operator's reassignment keep
 working. The operator's command that backfills the case outcome passes over a marked case and lists
-it. A runbook conversion that ends after the mark leaves no notice in the case.
+it; once the archiving is undone, its next run writes the case. A runbook conversion that ends after
+the mark leaves no notice in the case.
 
 Its link still works. Whoever may read the case may read the record, checked at every read. From the
 mark on, `GET /cases/{id}` keeps its shape and adds `archive`. Its description is a fixed text, its
@@ -62,9 +63,10 @@ files, analytics and reports, and the stored answer of a turn sent again under i
 the people the case can be handed to can still be read, and so can the runbook drafts made from it,
 which are not part of the case.
 
-The operator's list of cases keeps marked cases, because an operator must find a case to undo its
-archiving. The operator's audited reads of a case and of its messages answer 409 `CASE_ARCHIVED` from
-the mark on, after the access is recorded: after the trim they would show an emptied case as the case.
+The operator's list of cases keeps marked cases, because it serves to find a case. It does not show
+which are archived: an operator who undoes an archiving comes with the case's id. The operator's
+audited reads of a case and of its messages answer 409 `CASE_ARCHIVED` from the mark on, after the
+access is recorded: after the trim they would show an emptied case as the case.
 
 The mark is written only if the case's version is the one that was checked, and it raises that
 version, so a save that began before it fails, and a save of a case loaded with the mark is refused.
@@ -180,6 +182,11 @@ alone.
 A run that a signal ends prints no report, so it names no case. It exits 1. No check of an archive
 that was not good is recorded, so the next run with time for the checks looks at the case again.
 
+When the checks are done, and in the time that is left, the run removes what an undo left in
+storage, for each case that is not archived and whose archiving was undone in the last 30 days. It
+takes the case's gate and removes every archive of it that no row names. A case for which storage
+failed is named, and the run exits 1.
+
 The run exits 1 when an archive was not good, also when a new one was written, when a case failed or
 was refused, and when an archive that was not found good in this run was last found good, or else
 written, more than 7 days ago. A case in use is looked at by the next run.
@@ -221,9 +228,11 @@ they are. None of the three has the sidecar that the orphan clean-up reads, so i
 - **Repaired until the trim.** A marked case that is not trimmed gets a new archive, and its 60 days
   start again, when it has none that counts, or when the daily check finds an object the archive
   itself wrote missing or different. A lost upload is not repaired this way: see the trim.
-- **Without a row.** A run that was killed, a removal that failed or a commit whose outcome could
-  not be read can leave an archive, or part of one, that no row names. It is removed just before the
-  case gets its next archive, under the same gate. So what is left of a marked case stays while its
+- **Without a row.** A run that was killed, a removal that failed, a commit whose outcome could
+  not be read or an undo that stopped after its commit can leave an archive, or part of one, that no
+  row names. Nothing searches the storage for them: they are removed where their case is handled, just
+  before it gets its next archive, by an undo, and by each run for 30 days after an undo, always under
+  the case's gate. So what is left of a marked case stays while its
   archive is good, and goes with its next one or with the case. What storage cannot list or remove
   then is logged with the case's id, and the case is archived all the same. The case's row is locked
   and its archives' rows are read first. A run that still writes one has lost the gate by then: it
@@ -385,15 +394,50 @@ it, the content is lost, and the alert ends when the case is deleted.
 
 ## The undo
 
-Until the trim, an operator can undo the archiving. One transaction checks that the case is marked
-and not trimmed, clears the mark, deletes its archive rows and stores the time of the undo. The case
-returns to the lists as it was, the 90 days start again, and its archives are removed. After the
-trim there is no undo, because a restore from the archive is not built.
+Until the trim, an operator can undo the archiving of a case, by its id and its enterprise's:
+`fm-undo-case-archiving`, with `--dry-run` or `--yes`. It runs as the application's database role. A
+dry run says when the case was archived, when it can be trimmed at the earliest, and the ids of its
+archives. No title and no text of a case is printed.
+
+It takes the case's gate. One transaction then
+
+1. locks the case's row, as its first statement, and looks whether the gate is still held;
+2. reads the case and the rows of its archives;
+3. clears the mark, stores the time of the undo and raises the version, and leaves `updated_at`;
+4. deletes the rows of its archives;
+5. writes a row in `user_audit_log`: the case, the ids of its archives, and the account and host that
+   ran the command, which nobody has authenticated.
+
+After the commit it removes the archives whose ids it read in that transaction, also if the gate was
+lost: no new row can name them. Then, if it still holds the gate, it removes every other archive of
+the case in storage. It prints the ids that it removed and those that may be left. In the latter case
+it exits 1, and running it again finishes it, as the daily run does for 30 days (*The check of the
+archives*).
+
+The case is served as before the mark, but for a higher version and a new date: its 90 days start
+again at the undo.
+
+| | What it does |
+|---|---|
+| The case is trimmed | Refused. Its archive is the only copy, and a restore from it is not built. The code asks before it writes: the database refuses to clear the mark of such a case, but not to delete the row that says that it is trimmed |
+| No such case in the enterprise, or it is being deleted | Refused |
+| The case is archived and has no archive's row | Refused. The mark and the row are one transaction, so a row was lost, and it may have said that the case is trimmed |
+| The case is in use, or the job or a delete has its gate | It changes nothing and exits 1 |
+| The case is not archived | There is nothing to undo. It removes what storage still has of its archives, and exits 0 |
+| The commit was not answered | It reads under the case's lock whether the rows are gone, as the job does. When that cannot be read, it removes nothing, exits 1 and lets the gate lapse |
+
+An undo that was refused, or that failed before its commit, changed nothing.
+
+**Not brought back:** a driver's release, an unshare and a reassignment made while the case was
+archived, and the notice in the case of a runbook conversion that ended then.
 
 ## Delete, erasure and backups
 
 A case's delete and its enterprise's erasure remove the archive with the uploads, because both are
-under the case's prefix.
+under the case's prefix. Archiving that lost its gate can still write its objects after a delete's
+last clearing. `fm-finish-deletes` clears the stores of each finished delete and erasure again on
+every run, for as long as its record is kept, so those objects go with its next run. It has to be
+scheduled wherever the job is.
 
 After a restore from backup the job decides from what it finds. A marked case that is not trimmed
 and has no archive gets a new one; a trimmed case never does, as *The trim* says. A case that is no

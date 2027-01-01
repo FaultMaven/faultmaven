@@ -191,6 +191,30 @@ async def test_what_a_restore_brought_back_is_gone(
     assert await replay(here) == Replay(replayed=3)
 
 
+@IN_OBJECTS
+async def test_an_archive_that_lands_after_a_delete_goes_with_the_next_pass(
+    here, composed, reset_container  # noqa: F811
+):
+    """Archiving that had lost the gate writes its objects after the delete cleared
+    the stores for the last time (#3576)."""
+    here.service, _ = await composed()
+    here.service.deletion_records = here.records
+    files = reset_container.get_service("file_storage_service")
+    enterprise = here.enterprises[0]
+    case, live = [await here.case(marked=False, records=()) for _ in range(2)]
+    creator = here.creators[enterprise]
+    assert await here.service.hard_delete_case(case, creator) == "deleted"
+    for each in (case, live):
+        key = files.archive_key(enterprise, each, str(uuid4()), "content.json")
+        await files.store_archive_object(enterprise, each, key, b"x", "text/plain")
+    assert await files.list_archive_keys(enterprise, case)
+
+    assert await replay(here) == Replay(replayed=1)
+
+    assert await files.list_archive_keys(enterprise, case) == []
+    assert len(await files.list_archive_keys(enterprise, live)) == 1
+
+
 async def test_a_recorded_draft_goes_and_a_conversion_in_use_stays(order):  # noqa: F811
     """The backup holds the drafts, and no row of the documents deleted later."""
     alone, other, shared, idle = [

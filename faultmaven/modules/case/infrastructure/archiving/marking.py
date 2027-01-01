@@ -68,9 +68,10 @@ class CaseArchives(NamedTuple):
     the rows of its archives say."""
 
     version: int
-    marked: bool
+    marked: Optional[datetime]
     archive_ids: Set[str]
     trimmed: bool
+    last_written: Optional[datetime]
 
 
 async def cases_without_an_end(session: Any, enterprise_id: str) -> List[str]:
@@ -141,7 +142,9 @@ async def case_archives(
         return None
     ids = {row.archive_id for row in rows if row.archive_id}
     trimmed = any(row.trimmed_at for row in rows)
-    return CaseArchives(rows[0].version, bool(rows[0].archived_at), ids, trimmed)
+    marked = _utc(rows[0].archived_at) if rows[0].archived_at else None
+    written = max((_utc(r.written_at) for r in rows if r.written_at), default=None)
+    return CaseArchives(rows[0].version, marked, ids, trimmed, written)
 
 
 async def lock_case(session: Any, case_id: str) -> None:

@@ -9,7 +9,7 @@ archived. At most, objects that no row names are left in storage.
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import Any, AsyncIterator, Awaitable, Callable, List, Optional, Tuple
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from faultmaven.exceptions import CaseBeingDeletedError, CaseStorageError
@@ -28,7 +28,7 @@ from faultmaven.modules.case.domain.models.archiving import (
     MarkedCase,
     archive_due_from_rows,
 )
-from faultmaven.modules.case.infrastructure.archiving import marking
+from faultmaven.modules.case.infrastructure.archiving import marking, undoing
 from faultmaven.modules.case.infrastructure.archiving.archive import (
     Archive,
     ArchiveReadError,
@@ -100,7 +100,7 @@ class CaseArchiver:
             await self._mark(case, gate, start, accept_missing)
             return ArchivingEnd("archived")
 
-        return await self._under_the_gate(case, work)
+        return await self.under_the_gate(case, work)
 
     async def marked_cases(self, enterprise_id: str) -> List[MarkedCase]:
         async with get_db_session() as session:
@@ -130,7 +130,7 @@ class CaseArchiver:
             await self._write_and_record(case, gate, look, record, accept_missing)
             return ArchivingEnd("renewed", wrong)
 
-        return await self._under_the_gate(case, work, checking=True)
+        return await self.under_the_gate(case, work, checking=True)
 
     async def _look_at_the_archive(self, case: CaseKey) -> Tuple[bool, str]:
         """Whether the marked case is trimmed, and what is wrong with the archive that
@@ -153,41 +153,63 @@ class CaseArchiver:
                     raise _Later()
         return found.trimmed, wrong
 
-    async def remove_unnamed_archives(self, case: CaseKey, gate: CaseTombstone) -> None:
+    async def undone_cases(self, enterprise_id: str, since: datetime) -> List[str]:
+        async with get_db_session() as session:
+            return await undoing.undone_cases(session, enterprise_id, since)
+
+    async def clear_undone(self, case_id: str, enterprise_id: str) -> ArchivingEnd:
+        case = (enterprise_id, case_id)
+
+        async def work(gate: CaseTombstone) -> ArchivingEnd:
+            gone = await self.remove_unnamed_archives(case, gate)
+            if gone is None or not all(gone.values()):
+                raise _ObjectsLeft(f"Archives of case {case_id} may be left")
+            return ArchivingEnd("cleared")
+
+        return await self.under_the_gate(case, work, checking=True)
+
+    async def remove_unnamed_archives(
+        self, case: CaseKey, gate: CaseTombstone
+    ) -> Optional[Dict[str, bool]]:
         """Remove each archive of the case in storage that no row names, while the
         caller holds the gate. Of a case that is not found, is being deleted or is
         trimmed, or that is marked and has no row, nothing is removed. What storage
         cannot list or remove is logged and left: the case does not wait for it.
+        Returns whether each is gone, by its id, or None when it could not list them.
 
         An archive that another run still writes is safe. Either that run has locked
         the case's row, which this waits for, or it finds the gate lost and gets no row.
         """
-        enterprise_id, case_id = case
+        (enterprise_id, case_id), gone = case, {}
         async with get_db_session() as session:
             await marking.lock_case(session, case_id)
             found = await marking.case_archives(session, *case)
         if not found or found.trimmed or (found.marked and not found.archive_ids):
-            return
+            return gone
         try:
             stored = await stored_archives(self.storage, case_id, enterprise_id)
         except CaseStorageError:
             logger.error("The archives of case %s could not be listed", case_id)
-            return
+            return None
         for archive_id in sorted(stored - found.archive_ids):
             if not await gate.held():
                 raise _Later()
             try:
                 await remove_archive(self.storage, case_id, enterprise_id, archive_id)
+                gone[archive_id] = True
             except CaseStorageError:
                 what = "Archive %s of case %s, which no row names, may be left"
                 logger.error(what, archive_id, case_id)
+                gone[archive_id] = False
+        return gone
 
-    async def _under_the_gate(
+    async def under_the_gate(
         self,
         case: CaseKey,
         work: Callable[[CaseTombstone], Awaitable[ArchivingEnd]],
         *,
         checking: bool = False,
+        failed: str = "Case %s was not archived",
     ) -> ArchivingEnd:
         """Take the case's gate, do the work, and say how it ended."""
         if self.storage is None:
@@ -219,7 +241,7 @@ class CaseArchiver:
                 logger.error("Archive of case %s was not checked: %s", case_id, why)
             else:
                 # The frames say which check refused it, or where it failed.
-                logger.error("Case %s was not archived", case_id, exc_info=error)
+                logger.error(failed, case_id, exc_info=error)
             return _end_of(error)
 
     async def _mark(
@@ -281,7 +303,7 @@ class CaseArchiver:
                 await record(session, archive, before)
                 committing = True  # last: an error before it committed nothing
         except Exception as error:
-            if committing and await self._is_recorded(case_id, archive_id):
+            if committing and await self.is_recorded(case_id, archive_id):
                 return  # it was committed, and only the answer was lost
             left = None
             try:
@@ -295,7 +317,7 @@ class CaseArchiver:
                 raise _Later() from error  # a delete can have taken the rows
             raise
 
-    async def _is_recorded(self, case_id: str, archive_id: str) -> bool:
+    async def is_recorded(self, case_id: str, archive_id: str) -> bool:
         """Whether the last transaction was committed. A commit that was not answered
         can still land: it holds the case's row until then, and this waits for it."""
         try:

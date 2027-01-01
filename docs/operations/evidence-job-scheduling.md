@@ -470,6 +470,51 @@ the run's total stays within `KB_REPAIR_MAX_ROWS`. Chunks of a built-in
 (`kb_<12 hex>`) parent with no row are not the sweep's: the KB bootstrap's
 reconcile removes them, at web startup (single-tenant) or in `kb_seed`.
 
+### 1d. Case Archiving (`fm-archive-cases`, #3576)
+
+**Purpose:** Archive the finished cases whose 90 days have passed, check the
+archives there are, and remove what an undo left. Hosted service only
+(`DEPLOYMENT_MODE=cloud`). What a run does:
+[Case Archiving](../architecture/data-and-storage/case-archiving.md#the-job).
+Nothing in this repository schedules it.
+
+**How to run it:** once a day, with the API's image, settings and database role.
+It is a command, not a job of `faultmaven.jobs.run`, and needs no maintenance
+role: it goes through the enterprises one at a time under row security, and refuses
+a role that row security does not bind.
+
+| Switch | Effect |
+|--------|--------|
+| `CASE_ARCHIVING_START_DATE` | No case is archived before this day, or without it. The checks run all the same |
+| `--limit`, `--minutes` | At most so many cases archived (300), and none begun after so many minutes (30) |
+| `--case`, `--accept-missing-uploads` | By hand: one case alone, and also when its uploads are lost |
+
+| Exit | Meaning |
+|------|---------|
+| 0 | The run ended. Cases in use, or left by a limit, wait for the next one |
+| 1 | It refused to run, a store failed, a signal ended it, or something needs you: a case that was refused or failed, one more than 14 days late, an archive that was not good or was not checked for 7 days, what an undo left and storage did not remove. The output names the cases, except when a signal ended the run |
+| 2 | Wrong arguments |
+
+> **A deployment has to alert on the time of the last successful run**, and not
+> only on a run that failed. A run that never started has no exit code and prints
+> nothing, and neither the API nor `GET /admin/config/status` shows that it is
+> missing. Alert when the last run that exited 0 is more than two days old.
+
+**The order of switching it on:**
+
+1. The mark, the job, the undo and the trim are released, and the API contract no
+   longer says that no case is archived. The trim is not built yet.
+2. Released clients know `CASE_ARCHIVED` and `CASE_ARCHIVE_IN_PROGRESS` and show an
+   archived case, and the published privacy text agrees with what is kept.
+3. `fm-finish-deletes` ([Case deletion](./case-deletion.md#the-order-of-a-delete-3566))
+   and this job are scheduled, and the alert was seen firing. Without the first, an
+   archive that lands after a case's delete stays. The storage keeps no old versions
+   of removed objects.
+4. A rehearsal: mark a case, undo it (`fm-undo-case-archiving`), mark it again.
+5. The start date, at least 14 days ahead, so that every case shows its notice first.
+6. The trim, last: after runs that only reported what it would do and found no
+   difference, and with every backup kept for less than 60 days.
+
 ---
 
 ### 2. Retry Queue Monitoring (Future)
@@ -1373,6 +1418,7 @@ counters have no emit sites; keep this as the intended procedure):
 |-----|----------|----------|--------------|-----------|
 | case_cleanup | Daily 2 AM UTC | k8s CronJob | kubectl logs / Loki | log-based |
 | storage_cleanup | Daily 3 AM UTC (after case_cleanup) | cron/systemd/k8s | journalctl / kubectl logs / Loki | log-based — `found=`, `skipped_db_referenced=` and the `authority:` block in the run summary; counters are not scrapable from a CronJob |
+| `fm-archive-cases` | Daily; not scheduled yet | fm-* command, as a k8s CronJob | kubectl logs / Loki | exit code, and the age of the last successful run ([§1d](#1d-case-archiving-fm-archive-cases-3576)) |
 | retry_monitoring | Every 5min | (future) | journalctl / kubectl logs | (future) |
 
 ---

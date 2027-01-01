@@ -34,6 +34,7 @@ class _Archiver:
     def __init__(self):
         self.due, self.no_end, self.archived = {}, [], []
         self.marked, self.since, self.checked = {}, YESTERDAY, []
+        self.undone = {}
 
     async def without_an_end(self, enterprise_id):
         return self.no_end
@@ -58,6 +59,12 @@ class _Archiver:
         if end.kind in ("renewed", "refused") and not renew:
             return ArchivingEnd("bad", "why")
         return end
+
+    async def undone_cases(self, enterprise_id, since):
+        return list(self.undone)
+
+    async def clear_undone(self, case_id, enterprise_id):
+        return self.undone[case_id]
 
 
 @pytest.fixture
@@ -227,6 +234,16 @@ def test_exit_codes(
     assert ("Case c: the run ended at this case" in said.out) == stopped
     if not start:
         assert deployment.archiver.archived == []
+
+
+def test_what_an_undo_left_is_in_the_report(deployment, monkeypatch, capsys):
+    deployment.archiver.undone = {"case_1": ArchivingEnd("cleared")}
+    assert _main(monkeypatch, "--case", "case_1") == 0
+    said = "Undone: Cleared: 1  Later: 0  Failed: 0  Left by the time: 0"
+    assert capsys.readouterr().out.splitlines()[1:] == [said]
+    deployment.archiver.undone["case_2"] = ArchivingEnd("failed", "a storage error")
+    assert _main(monkeypatch) == 1
+    assert "Case case_2: failed, a storage error" in capsys.readouterr().out
 
 
 def test_a_named_case(deployment, monkeypatch, capsys):

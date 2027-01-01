@@ -1,13 +1,14 @@
 """One run of the archiving of finished cases (#3576), for ``fm-archive-cases``, as
 the application's role: archive the cases that are due, each enterprise in turn, then
-check the archives. ``ICaseArchiver`` does either for one case."""
+check the archives, then remove what an undo left. ``ICaseArchiver`` does each for
+one case."""
 
 import logging
 import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Awaitable, Callable, Dict, List, Optional
+from typing import Awaitable, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import select
 
@@ -32,6 +33,9 @@ LATE_AFTER = timedelta(days=14)
 #: An archive that was not checked for longer than this fails the run.
 UNCHECKED_AFTER = timedelta(days=7)
 
+#: For how long after an undo each run removes what it left in storage.
+CLEARED_FOR = timedelta(days=30)
+
 #: What the report says of a check that ended so, before its reason.
 _SAID = {
     "bad": "its archive is not good",
@@ -53,6 +57,7 @@ class ArchivingRun:
     oldest_due: Optional[datetime] = None  # of the cases that wait for the next run
     checks: "Counter[str]" = field(default_factory=Counter)  # by ArchivingEnd.kind
     oldest_unchecked: Optional[datetime] = None  # since when; of those not found good
+    undone: "Counter[str]" = field(default_factory=Counter)  # by ArchivingEnd.kind
     stopped: str = ""  # the store whose failure ended the run
 
     @property
@@ -94,8 +99,8 @@ async def archive_cases(
     timer: Callable[[], float] = time.monotonic,
 ) -> ArchivingRun:
     """Archive the cases that are due, ``max_cases`` at most, then check the archives
-    of the marked ones. Begin none after ``max_seconds``. The rest are counted.
-    ``only``: the case of that id alone.
+    of the marked ones, then clear those undone of late. Begin none after
+    ``max_seconds``. The rest are counted. ``only``: the case of that id alone.
 
     Without a ``start``, or before that day, it archives no case: it counts those
     whose 90 days have passed. A store found not to answer ends the run."""
@@ -130,11 +135,21 @@ async def archive_cases(
                 if end in ("later", "left"):
                     run.oldest_due = min(run.oldest_due or due_at, due_at)
         marked: List[MarkedCase] = []
+        undone: List[Tuple[str, str]] = []
         for enterprise_id in enterprises:
             set_current_enterprise_id(enterprise_id)
             of_it = await archiver.marked_cases(enterprise_id)
             marked += [case for case in of_it if only in (None, case.case_id)]
+            ids = await archiver.undone_cases(enterprise_id, now - CLEARED_FOR)
+            undone += [(id, enterprise_id) for id in ids if only in (None, id)]
         await _check(archiver, run, marked, accept_missing, lambda: timer() < ends_at)
+        for case_id, enterprise_id in undone:
+            if timer() < ends_at:
+                set_current_enterprise_id(enterprise_id)
+                work = archiver.clear_undone(case_id, enterprise_id)
+                await run.end_of(run.undone, case_id, work)
+            else:
+                run.undone["left"] += 1
     except ArchivingStopped as error:
         run.stopped = error.store
         logger.error("The archiving run ended early", exc_info=error)

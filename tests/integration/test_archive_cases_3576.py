@@ -89,6 +89,9 @@ _STATEMENTS = {
     "UPDATE case_archives SET checked_at": "checked",
     "UPDATE cases SET archived_at": "mark",
     "INSERT INTO case_archives": "record",
+    "SET archived_at = NULL": "unmark",
+    "DELETE FROM case_archives": "unname",
+    "INSERT INTO user_audit_log": "audit",
 }
 
 
@@ -199,7 +202,7 @@ class _Here:
         async def removing(*given):
             token = _REMOVING.set(True)
             try:
-                await remove(*given)
+                return await remove(*given)
             finally:
                 _REMOVING.reset(token)
 
@@ -299,7 +302,7 @@ async def here(db, tmp_path, monkeypatch):  # noqa: F811
     commit = engine.dialect.do_commit
 
     def do_commit(connection):
-        last = here.steps.seen[-1:] == ["record"]
+        last = here.steps.seen[-1:] in (["record"], ["audit"])
         if last:
             await_only(here.steps.come("commit"))
         commit(connection)

@@ -48,6 +48,9 @@ AUDITED_REFUSALS = frozenset(
         "faultmaven.infrastructure.chroma_client.ChromaClientConfigError",
         # 1 raise: a literal.
         "faultmaven.infrastructure.observability.opik_sdk.TraceContentCaptureRefused",
+        # 3 raises and 1: a store's name, a literal.
+        "faultmaven.modules.case.domain.models.archiving.ArchivingStopped",
+        "faultmaven.modules.case.domain.services.case_archiving._OutcomeUnknown",
         # 1 raise (through ``misscoped``): ids and literals.
         "faultmaven.modules.auth.domain.services.organization_membership_service"
         ".MembershipRemovalMisscoped",

@@ -105,6 +105,7 @@ from faultmaven.modules.case.contracts import (
 )
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
+from faultmaven.modules.case.domain.services.archiving_undo import ArchivingUndo
 from faultmaven.modules.case.domain.services.case_archiving import CaseArchiver
 from faultmaven.modules.case.domain.services.case_driver import CaseDriverMixin
 from faultmaven.modules.case.domain.services.case_erasure import session_pointer_key
@@ -1541,6 +1542,11 @@ class CaseService(CaseDriverMixin, ICaseService):
         """What ``fm-archive-cases`` archives with (``ICaseArchiver``)."""
         return CaseArchiver(self.archive_storage, self.delete_gate)
 
+    @property
+    def archiving_undo(self) -> ArchivingUndo:
+        """What ``fm-undo-case-archiving`` undoes with."""
+        return ArchivingUndo(self.archiver)
+
     @trace("case_service_close_case")
     async def close_case(self, case_id: str, user_id: str) -> Case:
         """Close a case from the API surface (user-initiated, no chat gate).
@@ -1968,7 +1974,7 @@ class CaseService(CaseDriverMixin, ICaseService):
             limit=limit,
             offset=offset,
             source=source_filter,
-            # An operator has to find an archived case to undo its archiving.
+            # It serves to find any case, an archived one too.
             include_archived=True,
         )
 
