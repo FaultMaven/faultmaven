@@ -237,6 +237,7 @@ def test_smallest_first_is_chosen_in_measured_tokens():
         PromptFence(mint_token()),
         NO_TOOLS,
         measure,
+        {},
         one_in_full=True,
     )
 

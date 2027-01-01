@@ -10,7 +10,7 @@ the earlier counter instrumentation.
 
 Gauges (no-ops unless ``ENABLE_METRICS=true``; see ``shims/metrics.py``):
 
-- ``faultmaven_cases{state, closure_reason}`` -- the funnel: count of ONLINE
+- ``faultmaven_cases{state, closure_reason}`` -- the funnel: count of all
   cases by workflow state. ``closure_reason`` sub-classifies CLOSED by
   ``ClosureReason`` (``unknown`` for closes that reached terminal without a
   classified reason -- the integrity gap D4 closes). ``none`` for non-closed
@@ -34,9 +34,9 @@ bound datetime compares wrongly inside the boundary day. SQL applies a coarse
 prefilter one day wider than the window, which can only over-select and bounds
 the fetch; the exact cut is made in Python through ``_as_utc``.
 
-All cases are ONLINE today (no archive tier exists yet -- see the Case Data
-Archival & Retention problem statement). When archival lands, scope the queries
-to the online tier.
+An archived case keeps its row, and a trimmed one its state and closure reason
+(#3576), so the count includes both. The quantiles read what the trim changes, and
+never see a trimmed case: it ended at least 150 days ago.
 """
 
 import asyncio
@@ -76,7 +76,7 @@ _EFFORT_CLOSE_REASONS = tuple(
 _EFFORT_TO_STATES = ("resolved", *_EFFORT_CLOSE_REASONS)
 
 _CASES_HELP = (
-    "Online cases by workflow state; closure_reason sub-classifies CLOSED "
+    "Cases by workflow state; closure_reason sub-classifies CLOSED "
     f"({' / '.join(_CLOSED_REASONS)})."
 )
 #: The two quantile gauges' label values.

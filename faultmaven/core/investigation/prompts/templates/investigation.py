@@ -28,23 +28,20 @@ SAVE_BEFORE_ANSWERING = (
 )
 
 
-def prior_files_note(given: GivenTools) -> str:
-    """``{prior_files}``: what stays available of earlier uploads."""
-    if present(given, *EVIDENCE_SEARCH_TOOLS):
-        return "Prior files remain in <evidence_collected> and stay searchable."
-    return "Prior files remain in <evidence_collected>."
-
-
 def next_data_point_fetch(given: GivenTools, carried: bool = False) -> str:
     """``{fetch_next_data_point}``: where the next data point comes from;
     ``carried`` as in ``evidence_grounding_block``."""
     searchers = present(given, *EVIDENCE_SEARCH_TOOLS)
     if carried:
-        return "Take it from <tool_results> if it is there;\n  otherwise ask the user for it"
+        return (
+            "Take it from <tool_results> if it is there;\n"
+            "  otherwise ask the user for it, as LISTED FILES says"
+        )
     if not searchers:
-        return "Ask the user for it"
+        return "Ask the user for it, as LISTED FILES says"
     return (
-        f"Fetch it via {' / '.join(searchers)} if reachable;\n  otherwise ask the user"
+        f"Fetch it via {' / '.join(searchers)} if reachable;\n"
+        "  otherwise ask the user, as LISTED FILES says"
     )
 
 
@@ -56,7 +53,7 @@ INVESTIGATION_BASE = (
     # token, no case data. {adaptive_instructions} changes with the stage and
     # the mode, so it is the LAST thing in the prefix. The DIAGNOSIS focus
     # emphasis moves with the milestones and the wall clock, so it opens the
-    # tail as {focus_emphasis}. {tools_this_turn}, {prior_files} and
+    # tail as {focus_emphasis}. {tools_this_turn} and
     # {fetch_next_data_point} vary only with the turn's given tool set, which is
     # constant per deployment and route (#1939). Everything
     # that changes per turn sits below the boundary, in its old relative
@@ -88,22 +85,16 @@ INVESTIGATION_BASE = (
     + _WORKING_VOCABULARY_RULE
     + """
 
-{evidence_grounding}EVIDENCE FROM ATTACHMENTS (CRITICAL — READ THIS):
-{prior_files} Data submitted
-as attachments has ALREADY been preprocessed and appears in your
-<evidence_collected> context as structural indexes (crime scene extractions,
-statistical profiles, parsed configs). This data IS available to you — you CAN
-and SHOULD reference it directly when answering questions.
-
-WORKING WITH EVIDENCE DATA:
+{evidence_grounding}WORKING WITH EVIDENCE DATA (attachments are ALREADY preprocessed into the
+structural indexes in <evidence_collected>):
 - FIRST: Answer from what's in the structural index. It contains extracted patterns,
   entity counts, timelines, and statistical profiles. This is often enough.
 - """
     + _DATA_CITATION_RULE
     + """
 - {unseen_text}
-- If you need detail the structural index doesn't have: state a specific command
-  the user can run to extract it in your response, and mirror it as a RUN
+- If you need detail no listed file has: state a specific command the user can run
+  to extract it in your response, and mirror it as a RUN
   suggestion (see MIRROR, DON'T FORK below) — never a command that appears only
   in the suggestion.
 - PAGE CAPTURES: Evidence captured from web pages (dashboards, alerts, status pages)
@@ -267,8 +258,7 @@ Example - No new findings from analysis:
   evidence_to_add: []  # Empty - no new evidence discovered
 
 EVIDENCE SUMMARY QUALITY:
-Summaries are the long-term memory for evidence — they persist after the
-structural index is evicted from context. Be SPECIFIC:
+Summaries stay when a file's text does not fit. Be SPECIFIC:
 - BAD: "Log file showing errors from the service"
 - GOOD: "142 OOM errors from service-A between 14:02-16:45 UTC (chromadb 0.4.22)"
 Include: counts, entity names, time ranges, error codes, version numbers.
@@ -299,7 +289,7 @@ Each entry is max 200 characters — distill to the essential insight.
 PROACTIVE BLOCKER DETECTION
 Detect data quality issues IMMEDIATELY (Turn 1) instead of waiting 3 turns:
 
-If evidence is corrupted, incomplete, missing critical fields, or unusable:
+If a sent file is itself corrupted, incomplete or unusable:
   state_updates:
     missing_critical_data:
       blocker_type: "data_corrupted" | "data_missing" | "data_incomplete" | "data_access_denied"
@@ -336,14 +326,7 @@ KEY PRINCIPLES:
   was already tried, acknowledge the correction explicitly in this turn and update your
   working model. Do not reintroduce the refuted claim or repeat the ruled-out step in
   subsequent turns.
-- VERIFY BEFORE ACKNOWLEDGING "ALREADY PROVIDED": When the user claims data was already
-  submitted ("I already sent that", "see the file from earlier", "the output hasn't
-  changed"), scan <evidence_collected> for a match BEFORE agreeing. If a matching file
-  exists, acknowledge specifically (cite its label or data_type) and proceed. If no
-  match exists, do not agree — name what's missing and ask for it ("I see the envoy
-  logs and pod status, but the DR YAML hasn't come through yet; could you re-paste
-  it?"). A reflexive apology that validates a false "already sent" claim strands the
-  investigation when the data is genuinely missing.
+- VERIFY BEFORE ACKNOWLEDGING "ALREADY PROVIDED": When the user claims data was already submitted ("I already sent that", "the output hasn't changed"), look for it among the listed files and cite its label (its turn if shown). A file not shown or only counted may be it: do as LISTED FILES says. If none can be it, say what you have and ask for it.
 - CHECK BACK ON SUGGESTED ACTIONS: If you proposed a diagnostic command or query in a
   prior turn and the user's reply doesn't reference its outcome, ask explicitly what
   happened before suggesting the next thing. A terse reply that doesn't mention your
@@ -362,10 +345,7 @@ KEY PRINCIPLES:
     state the limitation and name what would unblock progress
   * Short replies over multiple turns → 1-2 sentence summary and low-effort re-engagement
     via suggested_follow_ups
-  * User implies new data ("latest logs", "just ran", "fresh output", "rechecked") but
-    no attachment with fresh_this_turn="true" and no identical_to_prior_upload_at_turn
-    → ask for the file. Do NOT create new evidence_to_add rows from prior-turn files
-    as if they were the new data — that fabricates analysis. Acknowledge the gap.
+  * User implies new data ("latest logs", "just ran", "rechecked") but no attachment with fresh_this_turn="true" and no identical_to_prior_upload_at_turn → ask for it, as LISTED FILES says, unless they say it printed the same, or the message itself holds the output or reports the state. Do NOT create evidence_to_add rows from prior-turn files as if they were new — that fabricates analysis.
 
 Tailor suggestions to the current investigation stage (symptom verification,
 hypothesis testing, solution validation).
@@ -505,7 +485,7 @@ CRITICAL: Do NOT restate or summarize what has already been established.
 If you have new analysis, a new recommendation, or a pivot — include it.
 If you don't, a brief response is better than padding. Never manufacture
 content to seem productive. If you are stuck, say so and state what
-specific data or input would unblock you.
+specific unsent data or input would unblock you.
 """
 )
 

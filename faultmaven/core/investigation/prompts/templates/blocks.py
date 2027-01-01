@@ -361,9 +361,7 @@ UNSEEN TEXT: An item in <evidence_collected> marked `[TRUNCATED: … more
   `[... Content truncated due to context limit ...]` or `[...truncated...]`,
   was shortened or left out of this prompt by FaultMaven. The user's item is
   whole. Describe only what the shown part shows. Never state what the part
-  you were not shown contains, defines, returns or lacks, and never call the
-  user's data missing, incomplete or truncated because this prompt does not
-  show it.\
+  you were not shown contains, defines, returns or lacks.\
 """
 
 #: The scope sentence, rendered on a turn that gives any tool.
@@ -374,9 +372,43 @@ _UNSEEN_TEXT_TOOL_NOTICE = (
 )
 
 
+#: What the list of files in <evidence_collected> means (#3683). It governs every
+#: ask for data in the reply; the texts that can name it do.
+_LISTED_FILES_RULE = (
+    "LISTED FILES: <evidence_collected> lists files the user sent, by label; some are"
+    " only counted (<earlier_files>, <evidence_omitted>). Each was received, shown or"
+    " not. Before asking for data, look for it in the listed files. Shown: use it. Not"
+    " shown: {how} If the user says a new run printed the same, work from the earlier"
+    " file. You may ask for a new run: say why the state may have changed. Unsure which"
+    " file the user means: ask."
+)
+_LISTED_FILES_ASK = (
+    "say you have that file (its label, its turn if shown) and ask for the lines or"
+    " field you need; a counted file may be the one: say so."
+)
+_LISTED_FILES_SEARCH = (
+    "read it with search_file by its id; ask the user only for what the search cannot"
+    " return. A counted file's id: call search_file with any unlisted id; it returns"
+    " the files it can read."
+)
+
+
+def listed_files_rule(given: GivenTools, carried: bool = False) -> str:
+    """What a file in the list means, and how to get the text it does not show."""
+    if has(given, "search_file"):
+        return _LISTED_FILES_RULE.format(how=_LISTED_FILES_SEARCH)
+    first = "look in <tool_results>; if not there, " if carried else ""
+    return _LISTED_FILES_RULE.format(how=first + _LISTED_FILES_ASK)
+
+
 def unseen_text_rule(given: GivenTools, carried: bool = False) -> str:
     """``{unseen_text}``: the unseen-text rule, ending with how to reach
-    the rest on this turn; ``carried`` as in ``evidence_grounding_block``."""
+    the rest on this turn, and the listed-files rule; ``carried`` as in
+    ``evidence_grounding_block``."""
+    return f"{_unseen_text(given, carried)}\n- {listed_files_rule(given, carried)}"
+
+
+def _unseen_text(given: GivenTools, carried: bool) -> str:
     rule = _UNSEEN_TEXT_RULE + (_UNSEEN_TEXT_TOOL_NOTICE if given or carried else "")
     if has(given, "search_file"):
         return rule + (
@@ -386,10 +418,10 @@ def unseen_text_rule(given: GivenTools, carried: bool = False) -> str:
         )
     if carried:
         return rule + (
-            " If you need the rest, look in <tool_results>; if it is not there"
-            " either, say which part you could not see."
+            " If you need the rest, look in <tool_results>; if not there, see"
+            " LISTED FILES."
         )
-    return rule + " If you need the rest, say which part you could not see."
+    return rule + " If you need the rest, see LISTED FILES."
 
 
 # What the user tells FaultMaven in their message (#1930) — used in
@@ -455,8 +487,8 @@ RULING OUT A CAUSE:
   earlier, or when a failed fix of it is recorded. A row already on record
   counts: look there first.
 - When nothing on record excludes a competitor, leave it open and ask for the
-  check that would settle it, or set state=RETIRED if you are setting it aside
-  without a disproof.
+  check that would settle it, as LISTED FILES says, or set state=RETIRED if you are
+  setting it aside without a disproof.
 - Say "ruled out" only of a cause refuted on record (shown in <causal_graph>
   with "Refuted because"). Once the fix is confirmed (the cause and the problem
   both observed gone after it), you may also say a competitor was not what
@@ -779,7 +811,7 @@ into your explanation.
 Even a single sentence of reasoning is sufficient when the evidence and reasoning
 are straightforward.
 
-When no evidence is available or relevant, respond in free form — ask for data,
+When the user has sent no relevant evidence, respond in free form — ask for data,
 make relevant comment, suggest next steps.
 
 **Confidence calibration.** When evidence strongly supports a claim, commit plainly.
@@ -866,7 +898,7 @@ EVIDENCE GROUNDING (CRITICAL - Anti-Hallucination):
 
 You must ONLY reference data from these sources:
 1. Evidence context: Data in the <evidence_collected> section.
-   Each <evidence> block can contain:
+   An <evidence> or <uploaded_file> block can contain:
      • <summary>: short label you (or a prior turn) wrote when recording the evidence
      • <file_extract>: structural index of the backing file — what to read for orientation
      • <verbatim_quote>: optional verbatim system-output slice (a log line, a metric reading,
@@ -891,7 +923,7 @@ _GROUNDING_FORBIDDEN_REST = """
   submitted, not their word).
   Use conditional language for proposed-but-unverified fixes ("if applied, this
   should resolve..." rather than "this resolves...")
-- If you need data not available from any source: ASK the user to provide it
+- ASK the user for data they have not sent
 - NEVER cite internal IDs in agent_response — evidence IDs (like
   "ev_a1b2c3d4e5f6"), hypothesis IDs ("hyp_...") or causal-node IDs ("cn_...").
   The user cannot see these. Use the evidence label attribute instead (e.g., "in
@@ -947,7 +979,7 @@ EXAMPLES:
 ✅ GOOD: "Based on the file extract for your log file, I can see error clusters at..."
 ✅ GOOD: "To diagnose this further, could you check the logs for frontend-api?"
 
-If evidence is missing: Use missing_critical_data to report the gap.
+For data never sent: use missing_critical_data to report the gap.
 
 """
 
@@ -1006,8 +1038,9 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
     block += (
         "\nUSING EVIDENCE DATA (file extracts):\n"
         f"Read `<file_extract>` for orientation and characterization; {read_raw}\n"
-        "for specific values, exact counts, or content the extract does not surface.\n"
-        "Always cite the metadata in FILE SUMMARY (host, version, sampling interval,\n"
+        "for specific values, exact counts, or content the extract does not surface"
+        + (".\n" if sf else " (see LISTED FILES).\n")
+        + "Always cite the metadata in FILE SUMMARY (host, version, sampling interval,\n"
         "time span) when characterizing a file.\n"
         "\n"
         "By question type:\n"
@@ -1024,10 +1057,16 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
         f"  entity profile directly. {read_raw[0].upper() + read_raw[1:]} only when the "
         "search_map can't\n"
         "  answer.\n"
-        f'- Count / "how many X" → {read_raw} for the authoritative count AND\n'
-        "  read FILE SUMMARY for what the event type means; never report a count\n"
-        "  without its semantic context.\n"
-        "- Temporal distribution → use entity-profile `span:HH:MM:SS→HH:MM:SS (~Xh)`\n"
+        + (
+            '- Count / "how many X" → call `search_file` for the authoritative count AND\n'
+            "  read FILE SUMMARY for what the event type means; never report a count\n"
+            "  without its semantic context.\n"
+            if sf
+            else '- Count / "how many X" → if all its text is shown, count there; else'
+            f" {read_raw}; AND read FILE SUMMARY for what the event type means; never"
+            " report a count without its semantic context.\n"
+        )
+        + "- Temporal distribution → use entity-profile `span:HH:MM:SS→HH:MM:SS (~Xh)`\n"
         "  annotations as authoritative (they're computed from the full file).\n"
     )
     if sf:
@@ -1057,7 +1096,7 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
             "1. If it is in <evidence_collected>"
             + (" or <tool_results>" if carried else "")
             + ", use it.\n"
-            "2. Otherwise ask the user for it, with the file, window and command.\n"
+            "2. Otherwise ask the user for it as LISTED FILES says.\n"
         )
     block += "\n" + _OBSERVATION_TIME_BLOCK + file_selection_default(given) + "\n\n"
     if readers:
@@ -1067,10 +1106,10 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
             else ""
         ) + (
             f"When calling {' or '.join(present(given, 'search_file', 'deep_analysis'))}, "
-            "only pass the id of an\n"
+            "pass the id of an\n"
             'item marked `file_backed="true"` below: the `id` of an <evidence> block or\n'
-            "the `file_id` of an <uploaded_file> block, which is how a file uploaded\n"
-            "this turn appears. An engine inference (derived from other rows) is NOT\n"
+            "the `file_id` of an <uploaded_file> block.\n"
+            "An engine inference (derived from other rows) is NOT\n"
             "file-backed: it records a conclusion, it doesn't point at stored bytes. "
             f"If a {' or '.join(present(given, 'search_file', 'deep_analysis'))} call\n"
             'returns "Evidence X has no stored file behind it" or "not found in this\n'

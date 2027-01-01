@@ -513,7 +513,8 @@ def test_the_three_instants_are_named_apart(given):
 def test_an_empty_change_look_does_not_re_ask_the_standing_question(given):
     text = _diagnosis(given)
     assert (
-        "**When no change on the failing path turns up — ask specifically:** not "
+        "**When no change on the failing path turns up — ask as LISTED FILES "
+        "says:** not "
         "what changed since it last worked again, but for the record of what "
         "changed in the component on the failing path, back to the last known "
         "good." in text

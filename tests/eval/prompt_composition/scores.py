@@ -16,7 +16,8 @@ from faultmaven.core.investigation.prompts.context_builder.text_shaping import (
 from faultmaven.modules.case.domain.models.evidence_needs import EvidenceNeed
 from tests.eval.prompt_composition.replay import FENCE, Moment
 
-WHOLE, CUT, NAMED, ABSENT = "whole", "cut", "named", "absent"
+WHOLE, CUT, NAMED = "whole", "cut", "named"
+GROUPED, ABSENT = "grouped", "absent"
 _TAG = re.compile(rf'<[^<>]* fence="{FENCE}"[^<>]*>')
 
 
@@ -24,16 +25,21 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def _elements(prompt: str, name: str, attribute: str = "") -> str:
-    """The text inside the prompt's own ``name`` elements (a pattern), without
-    their tags. A look-alike tag in quoted data has no fence value."""
+def _bodies(prompt: str, name: str, attribute: str = "") -> str:
+    """What is inside the prompt's own ``name`` elements (a pattern), tags
+    included. A look-alike tag in quoted data has no fence value."""
     found = re.findall(
         rf'<({name})\b[^<>]*{attribute}[^<>]*fence="{FENCE}">(.*?)'
         rf'</\1 fence="{FENCE}">',
         prompt,
         re.DOTALL,
     )
-    return "\n".join(_TAG.sub("\n", body) for _, body in found)
+    return "\n".join(body for _, body in found)
+
+
+def _elements(prompt: str, name: str) -> str:
+    """The text inside the prompt's own ``name`` elements, without their tags."""
+    return _TAG.sub("\n", _bodies(prompt, name))
 
 
 def _needs_listed(prompt: str) -> dict[str, str]:
@@ -54,22 +60,36 @@ def _needs_listed(prompt: str) -> dict[str, str]:
 
 
 def files_shown(prompt: str, moment: Moment) -> dict[str, str]:
-    """How the prompt shows each file sent before this turn: ``whole``, ``cut``
-    (at least one of its lines), ``named`` (its id only) or ``absent``. A file
-    that is only counted is absent."""
+    """How the evidence section shows each file sent before this turn: its own
+    text ``whole`` or ``cut`` (at least one line of it; a quoted line is not its
+    text), ``named`` (its id only), ``grouped`` or ``absent``. A file is grouped
+    only when the line for the files with no id there gives exactly their number,
+    first turn and last turn."""
+    section = _bodies(prompt, "evidence_collected")
+    earlier = [
+        file
+        for file in moment.case.uploaded_files
+        if file.uploaded_at_turn < moment.case.current_turn
+    ]
+    turns = [f.uploaded_at_turn for f in earlier if f.file_id not in section]
+    grouped = turns and (
+        f'<earlier_files count="{len(turns)}" first_turn="{min(turns)}" '
+        f'last_turn="{max(turns)}"' in section
+    )
     shown = {}
-    for file in moment.case.uploaded_files:
-        if file.uploaded_at_turn >= moment.case.current_turn:
-            continue
+    for file in earlier:
         text = _parse_extract(file.structural_index or "")[0].strip()
-        body = _elements(prompt, r"\w+", re.escape(f'file_id="{file.file_id}"'))
+        holders = _bodies(section, r"\w+", re.escape(f'file_id="{file.file_id}"'))
+        body = _elements(holders, "file_extract")
         lines = {line.strip() for line in body.splitlines()} - {""}
         if text and text in body:
             state = WHOLE
         elif any(line.strip() in lines for line in text.splitlines()):
             state = CUT
+        elif file.file_id in section:
+            state = NAMED
         else:
-            state = NAMED if file.file_id in prompt else ABSENT
+            state = GROUPED if grouped else ABSENT
         shown[file.file_id] = state
     return shown
 

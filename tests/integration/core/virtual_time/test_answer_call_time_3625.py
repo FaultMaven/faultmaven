@@ -14,6 +14,7 @@ import json
 
 import pytest
 
+from faultmaven.core.investigation import turn_budget
 from faultmaven.core.investigation.milestone_engine import generation
 from faultmaven.core.investigation.milestone_engine.tool_messages import (
     FINISH_GATHERING_TOOL,
@@ -28,6 +29,7 @@ from tests.integration.core.virtual_time.test_tool_loop_deadline_handoff_2319 im
     _virtual_clocks,
     adapter,
     build_router,
+    calls_search_file,
     run_turn,
     sends,
 )
@@ -137,6 +139,45 @@ class TestTheAnswerIsGivenItsTime:
 
         assert outcome.code == "answered"
         assert outcome.elapsed < 120.0
+
+    async def test_a_dedicated_providers_slow_gathering_leaves_a_whole_answer(
+        self, monkeypatch
+    ):
+        """Its sends reach it without the router, whose attempts clamp their own
+        deadline: the third is cut where the answer's time begins, and the
+        answer is written from what the first two found. Mutant: that send
+        unbounded while gathering."""
+        da = adapter("groq")
+
+        async def search(**kwargs):
+            da.sends.append(("tool_loop", virtual_now()))
+            await asyncio.sleep(30.0)
+            return calls_search_file()
+
+        da._generate = search
+        da.tools_disable_reasoning = lambda model=None: True
+        chat = gathers_then_answers(45.0)
+        given = []
+
+        outcome = await run_turn(
+            build_router(monkeypatch, [chat], request_timeout=BASE),
+            agent_timeout=120.0,
+            da=da,
+            fallback_prompt_builder=lambda gathered, **kw: (
+                given.extend(gathered) or "why is node-3 NotReady?"
+            ),
+        )
+
+        gathering = (
+            120.0
+            - turn_budget.TURN_BUDGET_RESERVE_SECONDS
+            - turn_budget.TURN_COMMIT_RESERVE_SECONDS
+            - generation.ANSWER_SECONDS
+        )
+        assert outcome.code == "answered"
+        assert sends(da) == [0.0, pytest.approx(30.0), pytest.approx(60.0)]
+        assert sends(chat) == [pytest.approx(gathering)]
+        assert sum("no match" in result for result in given) == 2
 
     async def test_a_providers_own_override_is_kept(self, monkeypatch):
         """The operator's entry for this provider decides, below the answer's

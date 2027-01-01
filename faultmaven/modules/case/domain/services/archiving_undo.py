@@ -62,8 +62,8 @@ class ArchivingUndo:
                 # It was committed, and only the answer was lost.
             return await self._remove_archives(case, gate, ids)
 
-        failed = "The archiving of case %s was not undone"
-        return await archiver.under_the_gate(case, work, failed=failed)
+        failed = "The archiving of case %s was not undone: %s"
+        return await archiver.under_the_gate(case, work, failed)
 
     async def _remove_archives(
         self, case: CaseKey, gate: CaseTombstone, ids: list[str]

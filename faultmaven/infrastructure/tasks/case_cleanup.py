@@ -39,7 +39,7 @@ async def cleanup_orphaned_collections_task(
     Background task to clean up orphaned case collections.
 
     An orphaned collection is one with NO corresponding case row at all (any
-    state — terminal/archived cases keep their collections). This is a safety
+    state — terminal/archived cases keep theirs, until the trim). This is a safety
     net for collections that weren't properly deleted.
 
     Args:

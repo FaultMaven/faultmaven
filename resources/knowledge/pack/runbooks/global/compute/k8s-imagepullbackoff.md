@@ -183,7 +183,7 @@ Expected output: three header lines — `ratelimit-limit: <N>;w=21600` (limit pe
 
 ### Cause B: Missing or unattached imagePullSecret for a private registry
 
-**Statement:** No credential for the registry host reaches the runtime, so the kubelet pulls anonymously and the private registry rejects the request. (For Amazon ECR see Cause D.)
+**Statement:** No credential for the registry host reaches the runtime, so the kubelet pulls anonymously and the private registry rejects the request.
 
 **Chain:**
 - root: no pull credential covers the registry host: none in the pod's or its ServiceAccount's `imagePullSecrets`, and none from a kubelet credential provider or the node's registry configuration.
@@ -193,7 +193,7 @@ Expected output: three header lines — `ratelimit-limit: <N>;w=21600` (limit pe
 - D: the pod stays in ImagePullBackOff (see Symptom Recognition).
 
 **Indicators:**
-- s3: [Step 1] pull error contains `pull access denied, repository does not exist or may require authorization`, `unauthorized`, `failed to fetch anonymous token`, or `no basic auth credentials` from a host that is not ECR.
+- s3: [Step 1] pull error contains `pull access denied, repository does not exist or may require authorization`, `unauthorized`, `failed to fetch anonymous token`, or `no basic auth credentials` from a host that is not ECR (ECR: Cause D).
 - root: [Step 5] both `imagePullSecrets` lists are empty, or [Step 6] no listed secret has an entry for the image's registry host.
 
 **Interventions:**
@@ -224,7 +224,7 @@ Expected output: three header lines — `ratelimit-limit: <N>;w=21600` (limit pe
 
 ### Cause C: imagePullSecret credentials are revoked or expired
 
-**Statement:** A pull secret for the registry host is attached to the pod, but its credential has been rotated, revoked or has expired, so the registry rejects the pull although credentials are sent. (For Amazon ECR see Cause D.)
+**Statement:** A pull secret for the registry host is attached to the pod, but its credential has been rotated, revoked or has expired, so the registry rejects the pull although credentials are sent.
 
 **Chain:**
 - root: the credential stored in `.dockerconfigjson` when the secret was created is no longer valid; Kubernetes never refreshes it.
@@ -234,7 +234,7 @@ Expected output: three header lines — `ratelimit-limit: <N>;w=21600` (limit pe
 - D: the pod stays in ImagePullBackOff (see Symptom Recognition).
 
 **Indicators:**
-- s2: [Step 1] pull error contains `unauthorized`, `authorization failed` or `failed to fetch oauth token` (containerd had a credential to send).
+- s2: [Step 1] pull error contains `unauthorized`, `authorization failed` or `failed to fetch oauth token` (containerd had a credential to send), from a host that is not ECR (ECR: Cause D).
 - root: [Step 5] the pod references a pull secret AND [Step 6] it has an entry with a user name for the image's registry host.
 - s1: [Step 8] `crictl pull` with the user and token from that secret, given as Step 8 says, fails the same way, and succeeds with a newly issued one.
 

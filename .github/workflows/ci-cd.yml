@@ -947,13 +947,12 @@ jobs:
       && needs.code-quality.result == 'success'
       && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
-    # 25, not 15: the job usually takes 6-7 min, but its install of
-    # requirements/cloud.txt downloaded ~3 GB from PyPI (torch with its CUDA
-    # wheels), and on a slow runner that alone took 589 s (run 41506167045,
-    # job 14.8 min against a 15 min cap). A cancelled required check blocks
-    # the merge with no diagnostic. scripts/install-lockfile.sh has since
-    # dropped the CUDA wheels (~0.6 GB now); the cap stays until runs show
-    # what a slow runner takes without them.
+    # On 2027-01-01 the job took 15 and 18 min on main, with 1,318 tests, and
+    # one with 75 more was cancelled at this limit. About 40% of the tests' time
+    # was no test: a login in Python for each of 15,000 connections, half a
+    # second to stop a server, one schema built a hundred times. Without that
+    # the same runs come to 10 and 12 min, by both versions timed on one machine.
+    # When it fills again, look there first (`--durations=0`), not at the limit.
     timeout-minutes: 25
     name: Test PostgreSQL Integration
 
@@ -992,6 +991,15 @@ jobs:
           python -m pip install --upgrade pip
           sh scripts/install-lockfile.sh requirements/cloud.txt
           pip install -e . --no-deps
+
+      # A login costs 4,096 rounds of a hash by default, which asyncpg runs in
+      # Python, and these tests log in thousands of times. The method stays.
+      - name: Make a login cheap
+        run: |
+          psql "${DATABASE_URL/+asyncpg/}" -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET scram_iterations = 1" -c "SELECT pg_reload_conf()" \
+            -c "SET scram_iterations = 1" \
+            -c "ALTER ROLE CURRENT_USER PASSWORD 'fmtest'"  # pragma: allowlist secret
 
       - name: Apply Migrations to PostgreSQL
         run: alembic upgrade head
@@ -1043,7 +1051,8 @@ jobs:
       && needs.code-quality.result == 'success'
       && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
-    # 25 for the reason given on test-postgres: the same install.
+    # As test-postgres. The tests take about 30% longer on this server: the
+    # same runs took 19 and 23 min, and come to 13 and 15.
     timeout-minutes: 25
     name: Test PostgreSQL Integration (FIPS, PostgreSQL 18)
 
@@ -1112,6 +1121,15 @@ jobs:
           print("::error::This job's server computed md5(): it is not in FIPS mode, so the job tests nothing it exists for.")
           sys.exit(1)
           PY
+
+      # A login costs 4,096 rounds of a hash by default, which asyncpg runs in
+      # Python, and these tests log in thousands of times. The method stays.
+      - name: Make a login cheap
+        run: |
+          psql "${DATABASE_URL/+asyncpg/}" -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET scram_iterations = 1" -c "SELECT pg_reload_conf()" \
+            -c "SET scram_iterations = 1" \
+            -c "ALTER ROLE CURRENT_USER PASSWORD 'fmtest'"  # pragma: allowlist secret
 
       - name: Apply Migrations to PostgreSQL
         run: alembic upgrade head

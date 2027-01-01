@@ -42,11 +42,11 @@ def _specific_patterns(given: GivenTools, carried: bool = False) -> str:
     if carried:
         return (
             "If you need specific patterns (e.g., error rate after the fix), take them "
-            "from <tool_results> if they are there, else ask the user with specifics."
+            "from <tool_results>, else ask the user as LISTED FILES says."
         )
     return (
-        "If you need specific patterns (e.g., error rate after the fix), ask the "
-        "user with specifics."
+        "If you need specific patterns (e.g., error rate after the fix), ask as "
+        "LISTED FILES says."
     )
 
 
@@ -197,7 +197,7 @@ verify the outcome.
      """
         + _specific_patterns(given, carried)
         + """
-   - No evidence yet: name the output of the post-fix checks (metrics, error
+   - No evidence sent yet: name the output of the post-fix checks (metrics, error
      rates, the failing check re-run) in `system_state_report` — FaultMaven asks
      the user to submit it. The user's own account that it worked is a claim: it
      does not confirm the outcome.

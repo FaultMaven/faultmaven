@@ -246,8 +246,8 @@ is safe: nothing runs and nothing is cleared, and a retry decides. The
 tombstone is renewed while the delete runs, and the delete removes it when it
 is refused or fails. Otherwise (a successful delete, or a removal that failed
 or never ran) it lapses 30 s after it was written or last renewed, and holds
-the case's turns, title calls and writes above off until then. Archiving will
-take the same key, with a value that names it, and is not a delete:
+the case's turns, title calls and writes above off until then. Archiving takes
+the same key, with a value that names it, and is not a delete:
 [Case Archiving](../architecture/data-and-storage/case-archiving.md).
 
 While a delete's tombstone stands, `GET /cases/{case_id}` reads `deleting: true`

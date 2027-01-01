@@ -31,11 +31,12 @@ from faultmaven.modules.case.contracts import (
 from faultmaven.modules.case.domain.models.case import ARCHIVED_DESCRIPTION
 from faultmaven.modules.case.domain.services.archiving_undo import ArchivingUndo
 from faultmaven.modules.case.domain.services.case_service import CaseService
-from faultmaven.modules.case.infrastructure.archiving import marking
+from faultmaven.modules.case.infrastructure.archiving import marking, trimming
 from faultmaven.modules.case.infrastructure.archiving.archive import (
     CONTENT,
     MANIFEST,
     TEXT,
+    archive_that_counts,
     write_archive,
 )
 from tests.integration.test_archive_cases_3576 import (
@@ -67,7 +68,7 @@ from tests.integration.test_check_archives_3576 import (
 )
 from tests.integration.test_deletion_mark_triggers import _TABLES, _World
 from tests.integration.test_deletion_records import db  # noqa: F401 - a fixture
-from tests.integration.test_emptied_case_row_3576 import _Row, _turns
+from tests.integration.test_emptied_case_row_3576 import _turns
 
 pytestmark = [pytest.mark.integration]
 
@@ -148,7 +149,7 @@ async def test_the_case_is_served_as_before_the_mark(here):  # noqa: F811
     end = await _undo(here, case)
 
     removed = " ".join([named, left])
-    assert end == ("undone", f"it was undone; archives removed: {removed}")
+    assert end[:2] == ("undone", f"it was undone; archives removed: {removed}")
     assert await _reads(here, case) == reads
     assert reads[1][0] == ([other, case], 2)
     now = await _all_rows(here, case, changes)
@@ -196,10 +197,10 @@ async def test_a_look_says_since_when_and_until_when_and_writes_nothing(
     end = await _look(here, case)
     until = here.now + 60 * DAY
     said = f"archived {marked_at}, can be trimmed from {until}, archives: "
-    assert end == ("good", said + " ".join(sorted(ids))) and len(ids) == 2
+    assert end[:2] == ("good", said + " ".join(sorted(ids))) and len(ids) == 2
     assert await _whole(here, case) == before
     live = await here.case()
-    assert await _look(here, live) == ("cleared", "it is not archived")
+    assert (await _look(here, live))[:2] == ("cleared", "it is not archived")
 
 
 # ------------------------------------------------------------------- refusals
@@ -261,14 +262,13 @@ async def _with_turns(here, asides=(), **fields):  # noqa: F811
 
 
 async def _emptied(here, case):  # noqa: F811
-    """As the trim will: the rows, the case's own row, and last ``trimmed_at``."""
-    empties = object.__new__(_Row)
-    empties.engine = here.world.engine
-    await empties.empty(case)
-    newest = (await _rows(here, case))[-1][0]
-    trim = "UPDATE case_archives SET trimmed_at = :n WHERE archive_id = :a"
-    await here.rows(trim, n=here.now, a=newest)
-    return newest
+    """By the trim's own steps, from its locks on, less the comparison."""
+    set_current_enterprise_id(here.enterprises[0])
+    async with get_db_session() as session:
+        archive = await archive_that_counts(session, here.enterprises[0], case)
+        locked = await trimming.lock_rows(session, case)
+        await trimming.remove_rows(session, archive, locked, here.now)
+    return archive.archive_id
 
 
 async def _archive_of_what_is_there(here, case):  # noqa: F811
@@ -426,7 +426,7 @@ async def test_how_an_operator_repairs_the_rows_of_a_trimmed_case(
     await repair()
     assert (await _check(here, case)).kind == "damaged"
     text.write_bytes(kept)
-    assert await _check(here, case) == ("good", "")
+    assert (await _check(here, case))[:2] == ("good", "")
     assert (await _undo(here, case)).kind == "refused"
 
 
@@ -688,7 +688,7 @@ async def test_what_storage_did_not_remove_is_said_until_it_is_gone(
         "one": (named, left),
     }[broken]
     said = f"; archives removed: {removed}; may be left in storage: {may_be_left}"
-    assert end == ("failed", "it was undone" + said)
+    assert end[:2] == ("failed", "it was undone" + said)
     live = "SELECT archived_at FROM cases WHERE case_id = :c"
     assert await here.rows(live, c=case) == [(None,)]
     end = await _undo(here, case)

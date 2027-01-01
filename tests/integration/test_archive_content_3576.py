@@ -462,12 +462,15 @@ def _json_columns() -> list[tuple[str, str]]:
     ]
 
 
-async def test_it_refuses_to_read_more_than_one_state(world):  # noqa: F811
+@pytest.mark.parametrize("by_locks", [False, True])
+async def test_it_refuses_to_read_more_than_one_state(world, by_locks):  # noqa: F811
+    """Under locks, a snapshot is refused: it can be older than they are."""
+    of_it = (world.other["case_id"], world.other["enterprise_id"], CASE_CONTENT)
     async with world.engine.connect() as conn:
+        if by_locks and conn.dialect.name == "postgresql":
+            await conn.execution_options(isolation_level="REPEATABLE READ")
         with pytest.raises(ArchiveContentError, match="one snapshot"):
-            await build_case_content(
-                conn, world.other["case_id"], world.other["enterprise_id"], CASE_CONTENT
-            )
+            await build_case_content(conn, *of_it, every_row_is_locked=by_locks)
 
 
 async def test_what_is_left_out_is_not_in_the_bytes(world):  # noqa: F811

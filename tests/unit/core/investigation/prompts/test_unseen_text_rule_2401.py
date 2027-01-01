@@ -79,8 +79,7 @@ def _paste_text() -> str:
 _PASTE = _paste_text()
 _RULE_SENTENCE = (
     "Never state what the part you were not shown contains, defines, returns or "
-    "lacks, and never call the user's data missing, incomplete or truncated "
-    "because this prompt does not show it."
+    "lacks."
 )
 _HELD = "FaultMaven holds the whole item."
 _LEFT_OUT = "was shortened or left out of this prompt by FaultMaven."
@@ -89,7 +88,7 @@ _READ_STORED = (
     "with its id; an item without it cannot be read further, so say which part "
     "you could not see."
 )
-_SAY_WHICH = "If you need the rest, say which part you could not see."
+_SAY_WHICH = "If you need the rest, see LISTED FILES."
 
 
 def _paste(turn: int, file_id: str = _FILE_ID) -> UploadedFile:
@@ -168,17 +167,16 @@ def test_the_fixture_has_3031s_shape():
 
 _CUT = len(_PASTE) - EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
 _ORPHAN = "file_id above for specific lookups"
-_TIER_A = "evidence id above to search"
 #: (turn, cited, processing mode) → the tool sentence the paste's cut marker
 #: ends with. The arrival turn renders through the current-turn floor, which
-#: never elides; the turn after renders the cited paste as Tier A and the
-#: uncited one as a Tier-D orphan; directed analysis elides a stored item's
-#: extract there (``None``: the elided marker).
+#: never elides; the turn after renders a cited paste in the same block as an
+#: uncited one (#3683); directed analysis elides a stored item's extract there
+#: (``None``: the elided marker).
 _CELLS = {
     "arrival_triage": (10, False, "triage", _ORPHAN),
     "arrival_directed": (10, False, "directed_analysis", _ORPHAN),
     "after_uncited_triage": (11, False, "triage", _ORPHAN),
-    "after_cited_triage": (11, True, "triage", _TIER_A),
+    "after_cited_triage": (11, True, "triage", _ORPHAN),
     "after_uncited_directed": (11, False, "directed_analysis", None),
     "after_cited_directed": (11, True, "directed_analysis", None),
 }

@@ -9,6 +9,7 @@ At the end: what ``fm-reset-kb`` deletes, keeps and records.
 from __future__ import annotations
 
 import asyncio
+import functools
 import shutil
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -112,6 +113,19 @@ class _Vectors:
         ]
 
 
+def _app():
+    app = FastAPI()
+    app.include_router(router)
+    return app
+
+
+@functools.cache
+def _declared():
+    """The answers the route declares: one schema for every test."""
+    path = "/knowledge/documents/{document_id}"
+    return _app().openapi()["paths"][path]["delete"]["responses"]
+
+
 @pytest.fixture
 async def order(here):  # noqa: F811
     """``here`` with one document published from a conversion, and its owner's
@@ -165,14 +179,11 @@ async def order(here):  # noqa: F811
     now = datetime.now(timezone.utc)
     user = DevUser(owner, owner, "o@e", "o", now, roles=["user"])
     user.enterprise_id = here.enterprise
-    app = FastAPI()
-    app.include_router(router)
+    app, declared = _app(), _declared()
     for exc_type, handler in get_exception_handlers().items():
         app.add_exception_handler(exc_type, handler)
     app.dependency_overrides[get_knowledge_service] = lambda: here.knowledge
     app.dependency_overrides[require_authentication] = lambda: user
-    path = "/knowledge/documents/{document_id}"
-    declared = app.openapi()["paths"][path]["delete"]["responses"]
 
     async def delete(id=None):
         answer = await here.client.delete(f"/knowledge/documents/{id or here.id}")

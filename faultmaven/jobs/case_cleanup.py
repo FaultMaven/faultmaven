@@ -99,7 +99,7 @@ async def run(
 
         # The reference set: EVERY case row's id (any state). A collection is
         # orphaned only when no case row exists for it at all, so terminal/
-        # archived cases keep their collections. Under multi the jobs runner
+        # archived cases keep theirs, until the trim. Under multi the jobs runner
         # only lets this job run on the maintenance path (BYPASSRLS role), so
         # the set is complete — never a partial single-org view.
         active_case_ids = await case_repository.list_all_case_ids()

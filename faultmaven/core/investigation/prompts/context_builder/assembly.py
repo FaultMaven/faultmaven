@@ -1557,8 +1557,6 @@ def build_investigation_context(
         milestones_str = _milestone_status_section(narration_fold)
 
     # 4. Evidence Context (Sliding Window)
-    # Three-tier system: Tier A (recent data with structural index),
-    # Tier B (older data, summary only), Tier C (user text, summary only).
     # Fixes "I don't have access to file content" bug by including
     # structural indexes in the LLM context for recent evidence.
     # The evidence block is fitted in tokens, measured with the budget's own

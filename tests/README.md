@@ -83,6 +83,7 @@ python scripts/tests.py --ci-cloud
 
 # The PostgreSQL suite (marked `postgres`), as CI runs it, with DATABASE_URL
 # naming a PostgreSQL server on localhost: the tests expect the schema at head
+# (CI's job makes a login cheap first, in its step of that name)
 alembic upgrade head
 SKIP_SERVICE_CHECKS=true pytest tests/ -m postgres
 ```

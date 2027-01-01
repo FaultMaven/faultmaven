@@ -2605,16 +2605,16 @@ class PreprocessingSettings(BaseSettings):
     # Phase 3c: Context-builder rerank on time-window queries. When
     # True, ``context_builder._build_evidence_context`` inspects the
     # user's current-turn message for a simple time-range pattern and,
-    # if found, boosts Tier A ranking for evidence whose
+    # if found, boosts the ranking of evidence whose
     # ``coverage_*_ts`` intersects the window. Pure reordering — no
     # evidence is dropped, no new evidence is fetched. When OFF, the
-    # Tier A ranking matches Phase 2 behaviour (recency-scored). Default
+    # ranking matches Phase 2 behaviour (recency-scored). Default
     # OFF — ships dark, and is enabled explicitly.
     timeline_rerank_enabled: bool = Field(
         default=False,
         validation_alias="FAULTMAVEN_TIMELINE_RERANK",
         description=(
-            "Phase 3c feature flag: boost Tier A ranking for evidence "
+            "Phase 3c feature flag: boost the ranking of evidence "
             "whose coverage window matches a time range mentioned in "
             "the current user turn."
         ),
@@ -2658,7 +2658,7 @@ class InvestigationContextSettings(BaseSettings):
         ge=1,
         le=20,
         validation_alias="EVIDENCE_CONTEXT_RECENT_COUNT",
-        description="How many most-recent data evidence items get full file_extract (Tier A).",
+        description="How many evidence rows, most relevant first, get their file's search map on a step that searches files, and keep their quote ahead of file text on any other.",
     )
 
     max_chars_per_item: int = Field(

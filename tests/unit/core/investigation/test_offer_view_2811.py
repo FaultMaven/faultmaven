@@ -45,7 +45,9 @@ re-check's wording;
 ``turn:cycle:unbound_with_no_pool``, whose fixtures now hold the root by a
 cited mechanism row, in the hold's texts; and
 ``turn:cycle:unbound_on_an_uncited_pool_root``, whose re-check of the
-uncited root's state row now binds, so no notice renders.
+uncited root's state row now binds, so no notice renders. #3683: the four
+``prompt:`` entries whose ``steered_text`` is the focus on a wrong problem
+statement, which says "data never sent" for "missing data"; in no other byte.
 """
 
 from __future__ import annotations

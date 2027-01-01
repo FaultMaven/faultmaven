@@ -7,9 +7,11 @@ symptom_class: [auth_failure, deployment_failure]
 severity: high
 scope: global
 version: "2.0.1"
-last_updated: "2026-08-17"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [terraform, plan, iac, infrastructure-as-code, provider, state-drift]
 difficulty: intermediate
 ---
@@ -17,13 +19,13 @@ difficulty: intermediate
 ## Symptom Recognition
 
 - `Error: error configuring Terraform AWS Provider: no valid credential sources found` — provider credentials absent or expired
-- `Error: Error refreshing state: resource "aws_instance.web" not found` — resource deleted outside Terraform (state drift)
+- `Note: Objects have changed outside of Terraform` with `# aws_instance.web has been deleted` — drift; the plan itself succeeds, and only `-detailed-exitcode` turns it into exit code 2 (Cause B)
 - `Error: Cycle: aws_security_group.a, aws_security_group.b` — circular dependency in the resource graph
 - `Error: Unsupported argument: An argument named "enable_dns" is not expected here` — provider upgrade renamed or removed an attribute
 - `Error: Failed to query available provider packages` — provider registry unreachable or version constraints unsatisfiable
-- `Error: Backend initialization required` / `Error: Failed to get existing workspaces` — remote state backend unreachable
+- `Error: Failed to get existing workspaces` with a network error in its detail — remote state backend unreachable (`Error: Backend initialization required, please run "terraform init"` means the directory is not initialized for the current backend configuration: run `terraform init`)
 - `Error: Invalid count argument` / `Error: Inconsistent conditional result types` — HCL type or expression errors
-- `Error: no matching AMI found` — data source lookup returns zero results
+- `Error: Your query returned no results. Please change your search criteria and try again.` (`aws_ami`) or `Error: no matching EC2 VPC found` — data source lookup returns zero results
 - `terraform plan` exits with a non-zero code and prints an error block; CI pipeline stage fails
 
 ## Applicability
@@ -37,18 +39,18 @@ difficulty: intermediate
 
 ### Step 1: Run plan with full output captured
 
-Run plan with full output captured. This produces the exact error message and any partial plan output that preceded the failure.
+Run plan with full output captured. This produces the exact error message and any partial plan output that preceded the failure. `tfplan` holds every planned value in clear text, sensitive ones included: keep it and `plan-output.txt` out of tickets and shared storage.
 
 ```bash
 terraform plan -out=tfplan 2>&1 | tee plan-output.txt
-echo "Exit code: $?"
+echo "Exit code: ${PIPESTATUS[0]}"   # bash: terraform's status; a plain $? here is tee's
 ```
 
 Expected output: a changeset summary ending with `Plan: X to add, Y to change, Z to destroy` and exit code 0. A non-zero exit code with an `Error:` block identifies the failure category — use the error text to select the relevant cause below.
 
 ### Step 2: Enable debug logging
 
-Enable debug logging when the error from Step 1 is generic or truncated. Shows the full provider API interaction including raw HTTP request/response.
+Enable debug logging when the error from Step 1 is generic or truncated. Provider logs at this level can include API requests and responses, and with them resource attributes and sometimes credentials: treat `plan-debug.txt` as sensitive and read it before sharing.
 
 ```bash
 TF_LOG=DEBUG terraform plan 2>&1 | tee plan-debug.txt
@@ -66,7 +68,7 @@ Verify provider credentials are valid and scoped to the correct account or proje
 aws sts get-caller-identity
 
 # Azure
-az account show --output json | jq '{subscriptionId, tenantId, user}'
+az account show --output json | jq '{id, tenantId, user}'   # id = the subscription
 
 # GCP
 gcloud auth application-default print-access-token > /dev/null && echo "GCP credentials OK"
@@ -86,7 +88,7 @@ terraform plan -refresh-only -detailed-exitcode
 echo "Exit code: $?"
 ```
 
-Expected output when no drift: `No changes. Your infrastructure matches the configuration.` with exit code 0. Exit code 2 means drift was detected — the diff output shows which resources were modified or deleted outside Terraform.
+Expected output when no drift: `No changes. Your infrastructure still matches the configuration.` with exit code 0; exit code 1 means the refresh itself failed (the `Error:` block says why). Exit code 2 means drift was detected — the diff output shows which resources were modified or deleted outside Terraform.
 
 ### Step 5: Validate HCL syntax and schema
 
@@ -103,10 +105,10 @@ Expected output: `Success! The configuration is valid.` If validation fails, the
 Inspect the resource dependency graph for cycles.
 
 ```bash
-terraform graph 2>&1 | grep -E "(Cycle|->)" | head -30
+terraform graph -type=plan -draw-cycles 2>&1 | grep -E "(Cycle|->)" | head -30
 ```
 
-Expected output when no cycle: dot-format graph lines showing directed edges with no loops. If the plan error from Step 1 contains `Cycle:`, the graph output will show the circular edges. Run this step only when Step 1 reported a cycle error.
+Expected output when no cycle: dot-format graph lines showing directed edges with no loops. If the plan error from Step 1 contains `Cycle:`, `-draw-cycles` marks the circular edges with a colour attribute in the DOT output; without that option the command stops with the same `Cycle:` error and draws nothing. Run this step only when Step 1 reported a cycle error.
 
 ### Step 7: Check installed provider versions
 
@@ -133,11 +135,11 @@ az storage blob exists \
   --name terraform.tfstate \
   --account-name <account>
 
-# GCS backend
+# GCS backend (gsutil is the legacy CLI; `gcloud storage ls gs://<bucket>/<state-path>` is the current form)
 gsutil ls gs://<bucket>/<state-path>
 ```
 
-Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure). A permission-denied or no-such-bucket error confirms backend connectivity as the root cause.
+Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure). A network error (timeout, could not connect, DNS failure) confirms backend connectivity as the root cause (Cause E). An access-denied or expired-token answer means the backend was reached: go to Cause A. No-such-bucket or a missing key means the backend configuration names the wrong bucket or key.
 
 ## Causes
 
@@ -152,7 +154,7 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
 
 **Indicators:**
 - root: [Step 3] `aws sts get-caller-identity` exits non-zero or returns the wrong account ID
-- s1: [Step 1] error message contains `no valid credential sources found`, `AuthFailure`, or `403 Forbidden`
+- s1: [Step 1] error message contains `No valid credential sources found` (current AWS provider; older versions print it in lower case, so search case-insensitively), `AuthFailure`, or `403 Forbidden`
 
 **Interventions:**
 - **remediation** (root): refresh the credentials so the provider authenticates against the expected account, then re-run plan.
@@ -173,7 +175,9 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
   aws sso login --profile <profile>
   aws sts get-caller-identity --profile <profile>
 
-  # AWS assumed role (CI)
+  # AWS assumed role (CI). <arn> is the role this pipeline already uses: same identity and scope, nothing wider.
+  # If assume-role fails, export receives no arguments and prints every exported variable, secrets
+  # included, into the terminal or CI log: run the assume-role command alone first.
   export $(aws sts assume-role \
     --role-arn <arn> \
     --role-session-name terraform \
@@ -185,43 +189,51 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
   az account set --subscription <subscription-id>
   ```
 
-  **Risk:** refreshing SSO or re-assuming a role may change the IAM principal briefly; verify the refreshed identity matches the expected account before retrying plan. **Duration:** credential refresh lasts for the token TTL (AWS STS default 1 hour, SSO default 8 hours). **Verification:** `aws sts get-caller-identity` returns the expected account ID; plan no longer reports authentication errors.
+  **Risk:** refreshing SSO or re-assuming a role may change the IAM principal briefly; verify the refreshed identity matches the expected account before retrying plan. **Duration:** credential refresh lasts for the token TTL (AWS STS `assume-role` default 1 hour; IAM Identity Center permission set default 1 hour, configurable up to 12). **Verification:** `aws sts get-caller-identity` returns the expected account ID; plan no longer reports authentication errors.
 
 ---
 
-### Cause B: State Drift — Resource Deleted Outside Terraform
+### Cause B: State Drift — Resource Changed or Deleted Outside Terraform
 
-**Statement:** A resource recorded in the Terraform state file was deleted or modified directly in the cloud provider, causing plan to fail when it attempts to refresh the now-absent resource.
+**Statement:** A resource in the Terraform state was changed or deleted directly in the cloud. The plan succeeds and has changes to show; run with `-detailed-exitcode` it exits 2, and a pipeline that treats every non-zero code as an error fails.
 
 **Chain:**
-- root: a state-tracked resource was deleted or modified directly in the cloud, outside Terraform
-- s1: during refresh the cloud API returns a 404 for that resource address
-- D: plan surfaces a state refresh error and cannot produce a changeset
+- root: a state-tracked resource was changed or deleted directly in the cloud, outside Terraform
+- s1: the refresh reads the change (a deleted object drops out of the refreshed state), so the plan is not empty
+- s2: `-detailed-exitcode` returns 2 ("succeeded with non-empty diff"), which the job counts as a failure
+- D: the pipeline's plan stage fails although Terraform printed no `Error:` block
 
 **Indicators:**
-- root: [Step 4] exit code 2 and output shows resources marked `(deleted)` or `must be replaced`
-- s1: [Step 1] error message contains `Error refreshing state` and a resource address
+- root: [Step 4] exit code 2 and the output lists `# <address> has been deleted` or changed attributes under `Objects have changed outside of Terraform`. Exit code 0 there means no drift: the job's code 2 is an ordinary pending change
+- s2: [Step 1] the plan ends with exit code 0 and no `Error:` block, while the failing job passes `-detailed-exitcode` and reports exit code 2
 
 **Interventions:**
-- **remediation** (root): reconcile state with reality — remove a permanently-deleted resource from state and config, or re-import a manually-recreated one.
+- **remediation** (root): decide for each listed object whether the outside change stays, make the configuration say so, then record it.
 
   ```bash
-  # If the resource was deleted and should stay deleted, remove it from state AND config:
-  terraform state rm <resource-address>
-  # Then remove the corresponding resource block from the .tf file.
-
-  # If the resource should be re-imported (was recreated manually):
-  terraform import <resource-address> <cloud-resource-id>
+  aws sts get-caller-identity     # the right account? (Step 3)
+  terraform plan -refresh-only    # read the whole list
+  terraform state show '<resource-address>'
+  terraform plan                  # what an apply would undo or re-create
+  # Writes state only. The state's owner agrees; yes only if the list is as expected:
+  terraform state pull > state-backup-$(date +%Y%m%d%H%M%S).json
+  terraform apply -refresh-only
   ```
 
-  **Verification:** `terraform plan -refresh-only` exits 0 with `No changes`; subsequent full `terraform plan` completes without refresh errors.
-- **mitigation** (s1): write the refreshed state without touching cloud resources to clear the blocking refresh error.
+  **Risk:** to keep an outside change, write it into the `.tf` file (a deleted object: delete its block); otherwise the next apply undoes it or creates the object again. `apply -refresh-only` changes no cloud resource but rewrites the state: under the wrong account or region it records live resources as deleted and the next apply creates duplicates, so never add `-auto-approve`. The backup holds secrets in clear: keep it out of git and tickets. A deleted object needs no `state rm`, which forgets every instance under an address and leaves live objects unmanaged; the state's owner decides that, an `import`, or restoring an earlier state. This runbook gives no command for those. **Verification:** Step 4 exits 0.
+- **mitigation** (s2): let the job tell drift (2) from an error (1); a job that saves a plan keeps its own options.
 
   ```bash
-  terraform apply -refresh-only -auto-approve
+  code=0
+  terraform plan -refresh-only -detailed-exitcode || code=$?
+  case "$code" in
+    0) echo "no drift" ;;
+    2) echo "drift: tell the owner of this configuration" ;;
+    *) exit "$code" ;;
+  esac
   ```
 
-  **Risk:** `apply -refresh-only` updates the state file without touching cloud resources; safe to run, but deleted resources will appear as "to be created" in subsequent plans if still in config. Restore the previous state file from backend versioning (S3/GCS object versioning) if the refresh was incorrect. **Duration:** 1–5 minutes depending on resource count; no cloud resources are modified. **Verification:** `terraform plan -refresh-only` no longer reports a refresh error for the affected resource.
+  **Risk:** drift no longer stops the job: it goes unseen unless the message reaches the owner. **Duration:** permanent. **Verification:** the job passes on exit codes 0 and 2 and still fails on 1.
 
 ---
 
@@ -258,7 +270,7 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
   grep -n "resource\|ingress\|egress\|depends_on" <file>.tf | head -40
   ```
 
-  **Risk:** low — inspection is read-only; refactoring inline rules to standalone resources changes Terraform resource addresses and will show a destroy+create for those rules at apply. **Duration:** immediate diagnostic; the structural fix lands once the cycle is broken in config (re-run `terraform init` only if module references changed). **Verification:** the offending cross-reference is identified in the named `.tf` files.
+  **Risk:** low — inspection is read-only; refactoring inline rules to standalone resources changes Terraform resource addresses and will show a destroy+create for those rules at apply, which can interrupt traffic those rules allow; move every inline rule of a group at once (the AWS provider warns against mixing inline and standalone rules on one group, and now recommends `aws_vpc_security_group_ingress_rule` / `aws_vpc_security_group_egress_rule` over `aws_security_group_rule`). **Duration:** immediate diagnostic; the structural fix lands once the cycle is broken in config (re-run `terraform init` only if module references changed). **Verification:** the offending cross-reference is identified in the named `.tf` files.
 
 ---
 
@@ -280,7 +292,7 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
 
   ```bash
   # Consult the provider changelog for the migration path, then update the config:
-  # Example: rename attribute "enable_dns" -> "enable_dns_support" per provider v5.0 changelog
+  # Example (illustrative names): rename attribute "old_name" -> "new_name" as the provider's upgrade guide says
   # After updating all affected resource blocks:
   terraform validate
   terraform plan -out=tfplan
@@ -303,11 +315,12 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
   Then reinitialize:
 
   ```bash
-  terraform init -upgrade
-  terraform providers   # confirm pinned version is installed
+  terraform init -upgrade          # needed to leave the locked version; it re-selects EVERY provider and module
+  terraform version                # lists the installed provider versions: confirm the pinned one
+  git diff .terraform.lock.hcl     # revert any other provider the upgrade moved
   ```
 
-  **Risk:** low — pinning the provider version delays security patches but restores plan without any infrastructure change; roll back by re-pinning and re-running `terraform init -upgrade`. **Duration:** 1–2 minutes; no cloud resources are modified. **Verification:** `terraform providers` shows the pinned version installed and plan no longer reports the schema error.
+  **Risk:** low — pinning delays security patches but restores plan without any infrastructure change. `init -upgrade` also takes the newest version the constraints allow of every other provider and module, which can bring in a second breaking change: check the lock file diff. Roll back by re-pinning and re-running `terraform init -upgrade`. **Duration:** 1–2 minutes; no cloud resources are modified. **Verification:** `terraform version` shows the pinned version installed and plan no longer reports the schema error.
 
 ---
 
@@ -317,15 +330,15 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
 
 **Chain:**
 - root: the provider registry or the remote state backend is unreachable (network policy, VPN drop, or outage)
-- s1: implicit init cannot fetch uncached provider binaries, or the backend cannot load the state file
+- s1: `terraform init` (plan never runs it implicitly) cannot fetch uncached provider binaries, or the backend cannot load the state file
 - D: plan aborts during initialization before any changeset is computed
 
 **Indicators:**
-- root: [Step 8] backend access command returns a network error or permission-denied
-- s1: [Step 1] error message contains `Failed to query available provider packages`, `Backend initialization required`, or `Failed to get existing workspaces`
+- root: [Step 8] backend access command returns a network error (timeout, could not connect, DNS failure); access-denied points to Cause A
+- s1: `terraform init` fails with `Failed to query available provider packages`, or [Step 1] plan fails with `Failed to get existing workspaces`, and the detail is a network error. `Backend initialization required` alone is not this Cause: run `terraform init`
 
 **Interventions:**
-- **remediation** (root): restore the network path to the registry and backend, then re-run plan.
+- **remediation** (root): show with the read-only checks below which path is closed (registry, backend, or both) and hand that to the owner of the network (firewall, proxy, VPN, egress policy), who decides and makes the change; then re-run plan. This runbook gives no command that opens a firewall, proxy or egress rule.
 
   ```bash
   # Verify network path to registry:
@@ -345,10 +358,11 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
   # Re-initialize (downloads providers if registry is reachable):
   terraform init
 
-  # If registry is blocked, use a local filesystem mirror:
-  terraform providers mirror /tmp/tf-mirror
-  # Then set provider_installation in ~/.terraformrc:
-  # filesystem_mirror { path = "/tmp/tf-mirror" }
+  # If the registry is blocked from this host: build the mirror on a host that CAN reach it,
+  # from this same configuration, then copy the directory here:
+  terraform providers mirror -platform=<os_arch> <mirror-dir>
+  # On this host, in ~/.terraformrc (it then applies to every Terraform run of this user):
+  # provider_installation { filesystem_mirror { path = "<mirror-dir>" } }
   terraform init
   ```
 
@@ -385,14 +399,14 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
   ```
 
   **Verification:** `terraform validate` returns `Success! The configuration is valid.` and plan completes without expression evaluation errors.
-- **mitigation** (s1): plan only the unaffected resources with `-target` to keep working while fixing the broken config.
+- **mitigation** (s1): only for `Invalid count argument` / `Invalid for_each argument` with "cannot be determined until apply": plan the resources the value depends on with `-target`, as the error message itself suggests. An error that Step 5 (`terraform validate`) also reports cannot be bypassed: plan validates the whole configuration first, with or without `-target`.
 
   ```bash
-  # Use -target to plan only the unaffected resources while fixing the broken config:
-  terraform plan -target=<unaffected-resource-address>
+  # Plan only the resources the count/for_each value depends on:
+  terraform plan -target=<address-the-count-depends-on>
   ```
 
-  **Risk:** none — configuration changes do not affect cloud resources until apply; `-target` plans a partial graph and must not be used for apply. **Duration:** immediate; targeted plan bypasses the failing resource until the fix lands. **Verification:** the targeted plan completes for the unaffected resource address.
+  **Risk:** the plan changes nothing, but it is partial: HashiCorp provides `-target` for exceptional circumstances and does not recommend it for routine use, because it can leave undetected drift. Applying a targeted plan is the configuration owner's decision and is followed by a full plan. **Duration:** immediate. **Verification:** the targeted plan completes and the following full plan no longer reports the count/for_each error.
 
 ---
 
@@ -406,7 +420,7 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
 - D: plan aborts because downstream resources cannot resolve the data source's `id`/attributes
 
 **Indicators:**
-- root: [Step 1] error message references a `data.` address and contains `no matching` followed by a resource type (e.g., `no matching AMI found`, `no matching VPC found`)
+- root: [Step 1] error message references a `data.` address and says the lookup matched nothing: `Your query returned no results. Please change your search criteria and try again.` (`aws_ami`), or `no matching <type> found` (e.g., `no matching EC2 VPC found`, `no matching EC2 Subnet found`); wording is per provider and data source
 
 **Interventions:**
 - **remediation** (root): update the data source filter to match an existing resource, then validate and plan.
@@ -455,21 +469,25 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
 - **mitigation** (D): capture a full TRACE diagnostic snapshot and escalate to the platform/infrastructure team.
 
   ```bash
-  # Clear the plugin cache and reinitialize:
+  # Note the selected workspace and look at what will go, then clear the cache and reinitialize
+  # (run in the Terraform working directory only; pass init the same -backend-config options as before):
+  terraform workspace show
+  ls -la .terraform
   rm -rf .terraform
   terraform init
+  terraform workspace select <workspace-noted-above>
 
   # Run plan with maximum verbosity for escalation:
   TF_LOG=TRACE terraform plan 2>&1 | tee plan-trace.txt
   ```
 
-  Escalate to the platform/infrastructure team with `plan-trace.txt` and the full `plan-output.txt` from Step 1. File a GitHub issue on the relevant provider repository if the trace shows a provider panic or unexpected API response.
+  Escalate to the platform/infrastructure team with `plan-trace.txt` and the full `plan-output.txt` from Step 1. File a GitHub issue on the relevant provider repository if the trace shows a provider panic or unexpected API response; a provider repository is public, so attach only the excerpt that shows the fault, with account IDs, tokens and resource attributes removed.
 
-  **Risk:** low — clearing the plugin cache and reinitializing is non-destructive; the SME owns root-cause analysis from here. **Duration:** 5–15 minutes for provider re-download and trace capture. **Verification:** escalation ticket created with trace logs attached; platform team confirms root cause.
+  **Risk:** low — `.terraform` holds the downloaded providers and modules, the directory's backend settings and the selected workspace; `terraform init` rebuilds it but comes back on workspace `default`, so re-select before any plan. State is not in it. The SME owns root-cause analysis from here. **Duration:** 5–15 minutes for provider re-download and trace capture. **Verification:** escalation ticket created with trace logs attached; platform team confirms root cause.
 
 ## Prevention
 
-- **Pin provider versions with pessimistic constraints.** Use `~> 5.30` (allow patch updates only) rather than `>= 5.0` (allows major/minor upgrades). Commit `.terraform.lock.hcl` to version control so all team members and CI use identical provider versions. Run `terraform init -upgrade` deliberately when adopting new versions.
+- **Pin provider versions with pessimistic constraints.** Use `~> 5.30.0` (patch updates only: 5.30.x) or `~> 5.30` (minor and patch updates within 5.x, not 6.0) rather than `>= 5.0` (allows major upgrades). Commit `.terraform.lock.hcl` to version control so all team members and CI use identical provider versions. Run `terraform init -upgrade` deliberately when adopting new versions.
 
 - **Add `terraform validate` as an early CI step before plan.** Validate catches syntax, type, and schema errors without provider API calls, providing faster feedback:
 
@@ -480,7 +498,7 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
       terraform validate
   ```
 
-- **Run scheduled drift detection.** Execute `terraform plan -refresh-only -detailed-exitcode` daily in CI. Exit code 2 indicates drift; alert the team before drift accumulates into plan failures:
+- **Run scheduled drift detection.** Execute `terraform plan -refresh-only -detailed-exitcode` daily in CI. Exit code 2 indicates drift and fails the step unless the job handles it (Cause B); alert the team:
 
   ```yaml
   - name: Drift Detection
@@ -490,11 +508,11 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
 
 - **Enforce Terraform-only changes with cloud policies.** Use AWS SCPs, Azure Policy, or GCP Organization Policies to restrict manual modifications to Terraform-managed resources. Tag all managed resources with `ManagedBy = "terraform"` to make drift detection reliable.
 
-- **Separate state files by environment and component.** Avoid monolithic state files that increase plan time and blast radius. Use separate backend keys per environment (e.g., `env:/production/terraform.tfstate`).
+- **Separate state files by environment and component.** Avoid monolithic state files that increase plan time and blast radius. Use separate backend keys per environment (e.g., `production/network/terraform.tfstate`); `env:/<workspace>/<key>` is where the S3 backend itself puts non-default workspaces.
 
 - **Use pre-commit hooks to catch issues locally.** Install `terraform_fmt`, `terraform_validate`, and `terraform_tflint` hooks to catch formatting, validation, and linting errors before code reaches CI.
 
-- **Enable S3 versioning (or GCS object versioning) on the state bucket.** State versioning allows rollback of state mutations and recovery from accidental `state rm` operations.
+- **Enable S3 versioning (or GCS object versioning) on the state bucket.** Versioning keeps the earlier states to recover from. Restoring one is a hand edit of state: the state's owner decides, and this runbook gives no command for it.
 
 ## Sources
 
@@ -502,5 +520,5 @@ Expected output: the state file listing (S3/GCS) or `{ "exists": true }` (Azure)
 - [Terraform Internals: Debugging](https://developer.hashicorp.com/terraform/internals/debugging) — Priority 1. TF_LOG levels (TRACE, DEBUG, INFO, WARN, ERROR), provider crash logs, interpreting debug output.
 - [Terraform Language: Provider Requirements](https://developer.hashicorp.com/terraform/language/providers/requirements) — Priority 1. Version constraints, lock file (.terraform.lock.hcl), provider installation, pessimistic constraint operator.
 - [Terraform Language: State](https://developer.hashicorp.com/terraform/language/state) — Priority 1. State purpose, drift detection, remote storage, locking.
-- [Terraform CLI: State Commands](https://developer.hashicorp.com/terraform/cli/state) — Priority 1. state rm, state mv, state import, state list — used in Cause B resolution.
+- [Terraform CLI: State Commands](https://developer.hashicorp.com/terraform/cli/state) — Priority 1. state show, state pull, state rm — referenced in Cause B.
 - [Terraform Language: Backend Configuration](https://developer.hashicorp.com/terraform/language/backend) — Priority 1. S3, Azure Blob, GCS backend setup, authentication, initialization errors.

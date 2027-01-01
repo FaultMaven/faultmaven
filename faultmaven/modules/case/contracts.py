@@ -556,6 +556,8 @@ class CaseDTO:
 # ``case.contracts`` instead of reaching into ``case.domain.models``
 # directly (per the layer-boundary import-linter contract).
 from faultmaven.modules.case.domain.models.archiving import (
+    CLEARED_FOR,
+    TRIM_AFTER,
     ArchivingEnd,
     ArchivingStopped,
     MarkedCase,
@@ -925,10 +927,31 @@ class ICaseArchiver(Protocol):
     async def marked_cases(self, enterprise_id: str) -> List[MarkedCase]: ...
 
     async def check(
-        self, case_id: str, enterprise_id: str, *, renew: bool, accept_missing: bool
+        self,
+        case_id: str,
+        enterprise_id: str,
+        *,
+        renew: bool,
+        accept_missing: bool,
+        wrong: str = "",
     ) -> ArchivingEnd:
         """Look at the archive that counts of a marked case. With ``renew``, write a
-        new one if it needs one: ``accept_missing`` is then as for ``archive``."""
+        new one if it needs one: ``accept_missing`` is then as for ``archive``.
+        ``wrong``: what ``trim`` found, and then it is not looked at again. Refused
+        while an upload differs from the one archived."""
+        ...
+
+    async def trim(
+        self, case_id: str, enterprise_id: str, *, remove: bool
+    ) -> ArchivingEnd:
+        """Read the archive of a marked case in full and compare it with the case.
+        If nothing is missing and both are equal, and with ``remove``, remove the
+        case's live data. Whatever happens, the case is whole or it is trimmed."""
+        ...
+
+    async def clear(self, case_id: str, enterprise_id: str) -> ArchivingEnd:
+        """Clear the other stores of a trimmed case, except its uploads, its archive
+        and the runbook drafts. One that is down is in ``down`` of the end."""
         ...
 
     async def undone_cases(self, enterprise_id: str, since: datetime) -> List[str]: ...
@@ -1004,6 +1027,8 @@ __all__ = [
     "TurnReceiptExistsError",
     "TurnReceiptKey",
     # Case domain models
+    "CLEARED_FOR",
+    "TRIM_AFTER",
     "ArchivingEnd",
     "ArchivingStopped",
     "MarkedCase",
