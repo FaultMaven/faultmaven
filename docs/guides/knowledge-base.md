@@ -47,7 +47,8 @@ none until you turn the built-in ones on.
   cases". Cases you already have keep their own setting.
 - **For a deployment:** `INVESTIGATION_RUNBOOKS_DEFAULT` and
   `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT` apply where a user saved no default. Unless
-  you set them, the first is on and the second is off
+  you set them, the first is on and the second is off. They reach the cases created
+  afterwards, not the ones that exist
   ([environment variables](../development/environment-variables.md)).
 
 The switches are for the investigation only. If you ask what the knowledge base holds, it
