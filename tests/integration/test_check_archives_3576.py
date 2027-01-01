@@ -387,7 +387,8 @@ async def test_failing_cases_keep_no_other_from_its_turn(here):  # noqa: F811
 
 @pytest.mark.parametrize("trimmed", [False, True])
 @pytest.mark.parametrize(
-    "damaged, unread", [(TEXT, CONTENT), (CONTENT, TEXT), (None, CONTENT)]
+    "damaged, unread",
+    [(TEXT, CONTENT), (CONTENT, TEXT), (None, CONTENT), (None, f"{CONTENT} {TEXT}")],
 )
 async def test_an_object_that_is_not_read_hides_no_damage(
     here, trimmed, damaged, unread, caplog  # noqa: F811
@@ -397,7 +398,7 @@ async def test_an_object_that_is_not_read_hides_no_damage(
     ((old, _),) = await _rows(here, case)
     if damaged:
         _damage(_folder(here, case) / old / damaged, "missing")
-    here.backend.broken = {f"{old}/{unread}"}
+    here.backend.broken = {f"{old}/{name}" for name in unread.split()}
     run = await here.run()
     what = f"{damaged} missing, {unread} not read"
     if damaged == CONTENT:

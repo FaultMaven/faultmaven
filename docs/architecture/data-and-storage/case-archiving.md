@@ -114,15 +114,16 @@ How a case ends:
 | failed | An error at this case, also a statement that the database refused for it | goes on, exit 1 |
 | failed, a storage error | Storage failed at an object of it, and still answers | goes on, exit 1 |
 
-Redis, a database or a file storage that does not answer ends the run at once with exit 1. After an
-error at a case, the job asks the database something that needs no case's row. After a storage error
-it then asks storage for an object that was never written, under a key that is no case's. A store
-that answers is taken not to have failed: the error is that case's, however many cases have one. So
-storage that answers and refuses writes, full or read-only, is not named. Every due case is tried
-and named as failed until the run's time ends, which can leave none for the checks, and the run exits
-1. When both stores have failed, the database is named, because it is asked first. The case at which
-a run ended is named with "the run ended at this case". An operator can archive a case whose upload
-is lost, by its id (`--case`, `--accept-missing-uploads`); its archive names the upload as missing.
+Redis, a database or a file storage that is found not to answer ends the run at once with exit 1.
+After an error at a case, the job asks the database something that needs no case's row. After a
+storage error, except one beside damage (*The check of the archives*), it then asks storage for an
+object that was never written, under a key that is no case's. A store that answers is taken not to
+have failed: the error is that case's, however many cases have one. So storage that answers and
+refuses writes, full or read-only, is not named. Every due case is tried and named as failed until
+the run's time ends, which can leave none for the checks, and the run exits 1. When both stores have
+failed, the database is named, because it is asked first. The case at which a run ended is named with
+"the run ended at this case". An operator can archive a case whose upload is lost, by its id
+(`--case`, `--accept-missing-uploads`); its archive names the upload as missing.
 
 A run archives at most 300 cases and begins none after 30 minutes, unless told otherwise. A case
 that was not archived does not count towards the 300. Nothing bounds the time of one case but the
@@ -163,8 +164,10 @@ written after every other case was looked at, because each reads all uploads of 
 one that is refused is tried again at every run.
 
 A storage error says nothing about an object. Where another object of the archive is not good, the
-one that could not be read is named beside it as not read. Otherwise the error is the case's failure,
-or ends the run, as above.
+one that could not be read is named beside it as not read, and storage is not asked whether it
+answers. If it is gone, the next look or the new archive ends the run. Where there is neither, the
+run ends without naming storage, and exits 1. Without damage the error is the case's failure, or ends
+the run, as above.
 
 A case is named with what is wrong with its archive as soon as that is found, and stays named when a
 store ends the run or the time ends before the new archive, or when the case is then in use. Only a

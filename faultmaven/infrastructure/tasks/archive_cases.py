@@ -98,7 +98,7 @@ async def archive_cases(
     ``only``: the case of that id alone.
 
     Without a ``start``, or before that day, it archives no case: it counts those
-    whose 90 days have passed. A store that does not answer ends the run."""
+    whose 90 days have passed. A store found not to answer ends the run."""
     now = clock()
     run = ArchivingRun(now, counting=start is None or now.date() < start)
     ends_at = timer() + max_seconds
