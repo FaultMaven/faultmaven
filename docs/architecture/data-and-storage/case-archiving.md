@@ -189,11 +189,16 @@ archive takes them as they are:
   archive nothing is said.
 - An upload that the manifest names as missing, which an operator had accepted, and that is in storage
   again.
-- An upload that the manifest does not name, which a write that lands after the mark can leave.
+- An upload that the manifest does not name. A write that lands after the mark can leave one, and a
+  case can get one while it is live after an undo.
 
-The report does not say of the last two that they were not compared. Where the archive is damaged, it
-names the damage alone. Where it is whole, they are what the trim finds: the report then gives the
-upload that is there again by its id, or says that the case's content differs.
+When a case is archived again after an undo, the report and the log name each upload of the second
+kind as not compared, and the run exits 1: whether it is the file that was lost, nobody can say. Of
+the third kind nothing is said, and the trim finds no fault with it.
+
+Without an undo, the report does not say of the last two that they were not compared. Where the
+archive is damaged, it names the damage alone. Where it is whole, they are what the trim finds: the
+report then gives the upload that is there again by its id, or says that the case's content differs.
 
 A storage error says nothing about an object. Where another object of the archive is not good, the
 one that could not be read is named beside it as not read, and storage is not asked whether it
@@ -513,8 +518,16 @@ longer marked is archived again when it is due, and loses then each old archive 
 undo made after that backup was taken is lost with it, and the operator repeats it. A deleted case
 stays deleted.
 
-An archive's row that is lost alone is put back by hand before any command runs on the case: once the
-case gets another archive, what no row names can go.
+**A row of `case_archives` that is lost alone** is put back by hand.
+
+- **The case is trimmed.** It is still known as trimmed: the trim leaves the case's own row in a form
+  that no save writes. Each run that looks at it reports it as damaged, with the reason that no
+  archive's row says that it is trimmed, and exits 1. No archive of it is written and nothing of it
+  is removed, and an undo is refused. The database's triggers go by the lost row and refuse nothing.
+  The record cannot be read, or it is that of an archive from before whose row is left. With the row
+  back the case is good again.
+- **The case is not trimmed.** It still has its content. Once it gets another archive, what no row
+  names can go.
 
 ## Not in the first version
 

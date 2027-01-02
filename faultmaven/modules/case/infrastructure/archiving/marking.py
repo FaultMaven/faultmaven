@@ -11,6 +11,7 @@ from sqlalchemy import String, bindparam, text
 from faultmaven.infrastructure.persistence.models import UserAuditLogModel
 from faultmaven.models.interfaces_user import AuditCategory, AuditEventType
 from faultmaven.modules.case.infrastructure.archiving.archive import Archive
+from faultmaven.modules.case.infrastructure.archiving.emptied_row import IS_EMPTIED
 from faultmaven.utils.datetime import parse_utc_timestamp
 
 #: SQLite compares times as texts. Two spellings of one time can differ by a day
@@ -45,8 +46,8 @@ _RECORD = """
     FROM cases WHERE case_id = :case_id AND enterprise_id = :enterprise_id
     AND archived_at IS NOT NULL AND deleting_since IS NULL
 """
-_WITH_ARCHIVES = """
-    SELECT c.case_id, c.version, c.archived_at,
+_WITH_ARCHIVES = f"""
+    SELECT c.case_id, c.version, c.archived_at, ({IS_EMPTIED}) AS emptied,
         a.archive_id, a.written_at, a.trimmed_at, a.cleared_at, a.checked_at
     FROM cases c JOIN enterprises e ON e.enterprise_id = c.enterprise_id
     LEFT JOIN case_archives a ON a.case_id = c.case_id
@@ -83,13 +84,15 @@ class FinishedCase(NamedTuple):
 class CaseArchives(NamedTuple):
     """A case of an open enterprise that is not marked as being deleted, when it was
     marked as archived, and what the rows of its archives say: a live case has some
-    once its archiving was undone. ``last_written`` is when the newest was."""
+    once its archiving was undone. ``last_written`` is when the newest was. A case
+    without its content is ``trimmed`` also when no row says so: ``unrecorded``."""
 
     version: int
     marked: Optional[datetime]
     archive_ids: Set[str]
     trimmed: bool
     last_written: Optional[datetime]
+    unrecorded: bool
 
 
 async def cases_without_an_end(session: Any, enterprise_id: str) -> List[str]:
@@ -158,10 +161,11 @@ async def case_archives(
     if not rows:
         return None
     ids = {row.archive_id for row in rows if row.archive_id}
-    trimmed = any(row.trimmed_at for row in rows)
+    recorded, emptied = any(row.trimmed_at for row in rows), bool(rows[0].emptied)
     marked = _utc(rows[0].archived_at) if rows[0].archived_at else None
     written = max((_utc(r.written_at) for r in rows if r.written_at), default=None)
-    return CaseArchives(rows[0].version, marked, ids, trimmed, written)
+    trims = {"trimmed": recorded or emptied, "unrecorded": emptied and not recorded}
+    return CaseArchives(rows[0].version, marked, ids, last_written=written, **trims)
 
 
 async def lock_case(session: Any, case_id: str) -> bool:

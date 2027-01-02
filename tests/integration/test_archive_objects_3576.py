@@ -150,7 +150,7 @@ class _Kept:
 
     async def write(self, storage=None, **options) -> Archive:
         case, storage = self.case[::-1], storage or self.storage
-        return await write_archive(self.engine, storage, *case, **options)
+        return (await write_archive(self.engine, storage, *case, **options))[0]
 
     def key(self, archive: Archive, name: str) -> str:
         return f"{'/'.join(self.case)}/archive/{archive.archive_id}/{name}"
@@ -878,7 +878,7 @@ async def test_the_writer_sets_the_enterprise_that_row_security_asks_for(
     storage = FileStorageService(backend=FilesystemStorageBackend(str(tmp_path)))
     key = world.other["case_id"], world.other["enterprise_id"]
     try:
-        archive = await write_archive(engine, storage, *key)
+        archive, _ = await write_archive(engine, storage, *key)
         content, _ = await read_archive(storage, archive)
         assert all(json.loads(content)["tables"].values())
         with pytest.raises(ArchiveContentError, match="no such case"):

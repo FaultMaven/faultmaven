@@ -108,7 +108,7 @@ class _Record:
     async def archive(self, **columns):
         """Write an archive, and its row; its text."""
         ids = (self.case_id, self.enterprise)
-        written = await write_archive(self.kept.engine, self.kept.storage, *ids)
+        written, _ = await write_archive(self.kept.engine, self.kept.storage, *ids)
         await self.row(written, **columns)
         return written, self.path(written, TEXT).read_text()
 

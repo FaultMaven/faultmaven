@@ -153,7 +153,7 @@ class CaseArchiver:
             given = (gate, look, record, accept_missing, archived)
             await self._write_and_record(case, *given)
             if archived is None:
-                found += f"; {_uncompared(case_id)}"
+                found += f"; {_uncompared(case_id, ())}"
             return ArchivingEnd("renewed", found)
 
         failed = "Archive of case %s was not checked: %s"
@@ -255,6 +255,8 @@ class CaseArchiver:
             found = await marking.case_archives(session, *case)
             if not found or not found.marked:
                 raise _Later()
+            if found.unrecorded:  # a row that is there is of an archive before it
+                return True, "no archive's row says that the case is trimmed"
             try:
                 archive = await archive_that_counts(session, *case)
             except ArchiveReadError as error:
@@ -270,8 +272,8 @@ class CaseArchiver:
         return found.trimmed, wrong
 
     async def _archived_uploads(
-        self, case: CaseKey, without_one: Optional[Dict[str, str]] = None
-    ) -> Optional[Dict[str, str]]:
+        self, case: CaseKey, without_one: Optional[Dict[str, Any]] = None
+    ) -> Optional[Dict[str, Any]]:
         """Of the archive that counts, or None when it cannot be used."""
         with suppress(ArchiveReadError):
             async with get_db_session() as session:
@@ -367,8 +369,9 @@ class CaseArchiver:
             await marking.record_archive(session, archive, now)
 
         archived = await self._archived_uploads(case, {})
-        await self._write_and_record(case, gate, look, record, accept_missing, archived)
-        return _uncompared(case[1]) if archived is None else ""
+        given = (gate, look, record, accept_missing, archived)
+        returned = await self._write_and_record(case, *given)
+        return _uncompared(case[1], returned) if archived is None or returned else ""
 
     async def _write_and_record(
         self,
@@ -377,9 +380,10 @@ class CaseArchiver:
         look: Callable[[Any], Awaitable[Any]],
         record: Callable[[Any, Archive, Any], Awaitable[None]],
         accept_missing: bool,
-        archived: Optional[Dict[str, str]],
-    ) -> None:
-        """Write a new archive of the case, and record it in one transaction.
+        archived: Optional[Dict[str, Any]],
+    ) -> Tuple[str, ...]:
+        """Write a new archive of the case, and record it in one transaction. Returns
+        the uploads that it has and ``archived`` names as missing.
 
         ``look`` reads the case, or raises when it is not to be archived. It is asked
         before, and again in that transaction, once the case's row is locked and the
@@ -395,7 +399,7 @@ class CaseArchiver:
         try:
             async with get_db_session() as session:
                 before = await look(session)
-            archive = await write_archive(
+            archive, returned = await write_archive(
                 get_engine(),
                 self.storage,
                 case_id,
@@ -415,7 +419,7 @@ class CaseArchiver:
                 committing = True  # last: an error before it committed nothing
         except Exception as error:
             if committing and await self._is_recorded(case_id, archive_id):
-                return  # it was committed, and only the answer was lost
+                return returned  # it was committed, and only the answer was lost
             left = None
             try:
                 await remove_archive(self.storage, case_id, enterprise_id, archive_id)
@@ -427,6 +431,7 @@ class CaseArchiver:
             if isinstance(error, ArchiveContentError) and not await gate.held():
                 raise _Later() from error  # a delete can have taken the rows
             raise
+        return returned
 
     async def _is_recorded(
         self, case_id: str, archive_id: str, trimmed: bool = False
@@ -462,10 +467,12 @@ def _due_at(case: marking.FinishedCase, start: date) -> datetime:
     return archive_due_from_rows(*times, start=start)
 
 
-def _uncompared(case_id: str) -> str:
-    """Said of a new archive, in the log too: a run that is ended has no report."""
-    logger.warning("Uploads of case %s were archived uncompared", case_id)
-    return "its uploads were not compared"
+def _uncompared(case_id: str, ids: Tuple[str, ...]) -> str:
+    """Said of a new archive, of all its uploads or of those ``ids``, in the log too: a
+    run that is ended has no report."""
+    which = " ".join(("uploads", *ids))
+    logger.warning("Case %s was archived, its %s uncompared", case_id, which)
+    return f"its {which} were not compared"
 
 
 def _end_of(error: Exception) -> ArchivingEnd:

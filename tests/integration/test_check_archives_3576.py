@@ -250,7 +250,7 @@ async def test_a_manifest_that_cannot_be_used_is_not_good(
     said = "an unknown format" + ("" if trimmed else NOT_COMPARED)
     assert run.wrong[case].endswith(said)
     assert (
-        f"Uploads of case {case} were archived uncompared" in caplog.text
+        f"Case {case} was archived, its uploads uncompared" in caplog.text
     ) != trimmed
 
 

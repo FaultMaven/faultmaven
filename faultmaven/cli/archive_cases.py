@@ -26,7 +26,7 @@ Exit codes
       early by a store's failure or SIGTERM, or its clearing by the failure of a store
       that only that needs; a case failed or was refused, as when an upload is not in
       storage, or differs from the one archived when the case is to be trimmed or to
-      get a new archive; a new archive took the uploads without comparing them; a
+      get a new archive; a new archive took uploads without comparing them; a
       finished case has no end time; an archive was not good,
       also when a new one was written, or was not checked for 7 days; a store was not
       cleared of a trimmed case, or the case, which was to be cleared, was not for 7

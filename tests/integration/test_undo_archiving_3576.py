@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from faultmaven.config.tenant_context import set_current_enterprise_id
@@ -24,6 +25,7 @@ from faultmaven.infrastructure.persistence.database import (
 )
 from faultmaven.modules.agent.jobs.storage_cleanup import cleanup_orphaned_files
 from faultmaven.modules.case.contracts import MessageRowKind, append_message_row
+from faultmaven.modules.case.domain.models.case import ARCHIVED_DESCRIPTION
 from faultmaven.modules.case.domain.services.archiving_undo import ArchivingUndo
 from faultmaven.modules.case.domain.services.case_service import CaseService
 from faultmaven.modules.case.infrastructure.archiving import marking
@@ -414,11 +416,96 @@ async def test_an_upload_altered_since_is_not_archived(here, caplog):  # noqa: F
     run = await here.run()
     assert run.ends == {"refused": 1, "archived": 1} and run.failed
     assert file_id in run.wrong[case] and "not compared" in run.wrong[other]
-    assert f"case {other} were archived uncompared" in caplog.text
+    assert f"Case {other} was archived, its uploads uncompared" in caplog.text
     assert await _archives(here, case) == before
     upload.write_bytes(was)
     run = await here.run()
     assert (run.ends, run.wrong) == ({"archived": 1}, {})
+
+
+@on_sqlite
+async def test_an_upload_that_was_missing_and_is_back_is_named(
+    here, caplog  # noqa: F811
+):
+    """Nobody can say whether it is the one that was lost. One that the case got while
+    it was live is none of these."""
+    case = await here.case()
+    upload, lost = _upload(here, case), await _table(here, "uploaded_files", case)
+    upload.unlink()
+    run = await here.run(only=case, accept_missing=True)
+    assert run.ends == {"archived": 1}
+    assert (await _undo(here, case)).kind == "undone"
+    await here.upload(here.enterprises[0], case)
+    here.now += 91 * DAY
+    assert (await here.run()).ends == {"refused": 1}  # it is still missing
+    upload.write_bytes(b"something else")
+    run = await here.run()
+    assert run.ends == {"archived": 1} and run.failed
+    said = f"uploads {lost[0]['file_id']} "
+    assert f"its {said}were not compared" in run.wrong[case]
+    assert f"Case {case} was archived, its {said}" in caplog.text
+    run = await here.run()
+    assert (run.checks, run.wrong) == ({"good": 1}, {})
+
+
+# ------------------------------------------ a trimmed case whose row is lost
+
+
+@pytest.mark.parametrize("older", [False, True])
+async def test_a_trimmed_case_whose_row_is_lost_keeps_its_only_copy(
+    here, older  # noqa: F811
+):
+    """Also when the row of an archive from before an undo is left, whose objects are
+    good. With its row back the case is good again."""
+    case = await _marked(here)
+    if older:
+        assert (await _undo(here, case)).kind == "undone"
+        here.now += 91 * DAY
+        assert (await here.run()).ends == {"archived": 1}
+    here.now += 60 * DAY
+    assert (await here.run(trim=True)).trims == {"trimmed": 1}
+    only_copy, _ = (await _rows(here, case))[-1]
+    rows = await _table(here, "case_archives", case)
+    (lost,) = [row for row in rows if row["archive_id"] == only_copy]
+    of_it = {"a": only_copy}
+    await here.rows("DELETE FROM case_archives WHERE archive_id = :a", **of_it)
+    before = await _whole(here, case)
+    assert len(before[2][0]) == older
+
+    for days in (1, 90):
+        here.now += days * DAY
+        run = await here.run(trim=True)
+        assert (run.due, run.checks, run.clears) == (0, {"damaged": 1}, {})
+        assert run.failed and "no archive's row says" in run.wrong[case]
+        for end in (await _look(here, case), await _undo(here, case)):
+            assert end.kind == "refused" and "trimmed" in end.reason
+    assert await _whole(here, case) == before
+
+    table = _TABLES["case_archives"]
+    times = {k: _time(v) for k, v in lost.items() if v and k.endswith("_at")}
+    await here.world.run(insert(table).values(lost | times))
+    run = await here.run(trim=True)
+    assert (run.checks, run.wrong) == ({"good": 1}, {})
+
+
+@pytest.mark.parametrize("like", ["description", "metadata"])
+async def test_a_case_that_was_not_trimmed_is_not_taken_for_one(
+    here, like  # noqa: F811
+):
+    """Its user typed the words that a trimmed case shows, and it has no turn, message
+    or offer. Or its metadata are the column's default, which no save writes."""
+    case = await here.case(upload=False)
+    set_current_enterprise_id(here.enterprises[0])
+    if like == "description":
+        words = {"description": ARCHIVED_DESCRIPTION, "title": ARCHIVED_DESCRIPTION}
+        loaded = await here.repository.get(case)
+        await here.repository.save(loaded.model_copy(update=words))
+    else:
+        await here.rows("UPDATE cases SET metadata = '{}' WHERE case_id = :c", c=case)
+    assert (await here.run()).ends == {"archived": 1}
+    await here.rows("DELETE FROM case_archives WHERE case_id = :c", c=case)
+    assert (await here.run()).checks["renewed"] == 1
+    assert (await _undo(here, case)).kind == "undone"
 
 
 # ------------------------------------------------- what removes them in the end
