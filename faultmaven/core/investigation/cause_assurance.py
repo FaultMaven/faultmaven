@@ -2469,10 +2469,10 @@ def latest_decided_fix_window(case: "Case") -> FixWindow | None:
 def cause_work_live(case: "Case") -> bool:
     """Whether the cause is still to be worked out (#3711), read by the prompt and
     its context: it is not identified, or the latest fix anyone looked at FAILED,
-    or the problem was seen present after it and its window has not SUCCEEDED. As
-    in ``fix_windows``, no later relief ends that: only the cause re-checked gone
-    with the problem gone, or a newer fix that was looked at. A window that can
-    never succeed keeps it live until the case closes, which costs room only."""
+    or the problem was seen present after it and its window has not SUCCEEDED. No
+    relief alone ends it, as in ``fix_windows``: a newer fix that was looked at
+    does, or, unless the window FAILED, its success. Staying live longer than
+    needed costs room only."""
     if case.progress.cause_state != CauseState.IDENTIFIED:
         return True
     observed = [w for w in carried_fix_windows(case) if w.observed]

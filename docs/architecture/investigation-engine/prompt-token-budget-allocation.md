@@ -1059,10 +1059,13 @@ sim/playbook eval before merge.
      (`azure`), 5 files are shown of 5, but 2 of 6, of 8 and of 12. The model can search
      the others. Another base for the cap would change the size of those prompts, which
      needs real data and a live test;
-   - what the answer after a gathering step leaves empty beside the caller's room (§7). In
-     authored cases with 20 files of 3,900 characters it shows 13 files at DIAGNOSIS, 13
-     at MITIGATION and 14 at TREATMENT. Under the target plus that room, less the margin,
-     it leaves about 5,000, 7,500 and 6,500 of the production model's tokens (`azure`).
+   - what the answer after a gathering step leaves empty beside the caller's room (§7). That
+     room is the same at every investigating stage, which all send one schema (#3711): about
+     16,500 of the production model's tokens (`azure`). In authored cases with 20 files of
+     3,900 characters it shows 13 files at DIAGNOSIS, 15 at MITIGATION and 14 at TREATMENT;
+     once no cause work is live (`cause_work_live`), 16 at MITIGATION and 15 at TREATMENT.
+     Under the target plus that room, less the margin, it leaves about 5,000, 6,500 and
+     5,500 tokens, and then 7,500 and 6,500.
      Giving it that room without showing another file less fully needs a second pass;
    - where a healthy reading is kept once its paste is cut. A stub names a file
      but does not keep what it showed. The reading may be kept as an evidence row

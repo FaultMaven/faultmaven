@@ -572,8 +572,10 @@ Stage instructions are injected as `{adaptive_instructions}` in `INVESTIGATION_B
 
 **In MITIGATION and TREATMENT** the cause rules (`_HYPOTHESIS_EVIDENCE_ORDERING_BLOCK` and the
 chain-emission block) and the whole `<causal_graph>` are shown while `cause_work_live(case)`
-(`cause_assurance.py`, #3711): the cause is not identified, or the problem was seen present
-after the latest fix anyone looked at, and that fix is not confirmed. Otherwise the prompt has neither, and `<working_hypotheses>` lists the standing causes.
+(`cause_assurance.py`, #3711): the cause is not identified, or the problem was seen present after
+the latest fix anyone looked at, and that fix is not confirmed. Once a fix has failed, only a
+newer fix that was looked at can end this. Otherwise the prompt has neither, and
+`<working_hypotheses>` lists the standing causes.
 
 **In DIAGNOSIS**, post-redesign, there is **no path fork**. `_select_diagnosis_block(case)` returns a
 single block — `rca_diagnosis_block(given)` plus the chain-emission block — and
