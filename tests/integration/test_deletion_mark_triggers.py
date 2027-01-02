@@ -37,11 +37,11 @@ from faultmaven.modules.case.infrastructure.sqlite_case_repository.repository im
 )
 from tests.case_builders import make_case
 from tests.integration.security.conftest import (
-    alembic_on,
     create_limited_role,
     drop_limited_role,
     limited_url,
 )
+from tests.integration.test_alembic_migrations import prepare_database
 from tests.unit.modules.case.test_case_driver_1898 import _Accounts, _Shares, _Teams
 
 pytestmark = [pytest.mark.integration]
@@ -202,8 +202,7 @@ async def world(request, tmp_path):
     role = f"fm_mark_{uuid4().hex[:8]}"
     if request.param == "sqlite":
         url = f"sqlite:///{tmp_path / 'mark.db'}"
-        result = alembic_on(url, "upgrade head")
-        assert result.returncode == 0, result.stderr
+        prepare_database("head", url)
         owner = create_async_engine(make_url(url).set(drivername="sqlite+aiosqlite"))
         engine = owner
 
