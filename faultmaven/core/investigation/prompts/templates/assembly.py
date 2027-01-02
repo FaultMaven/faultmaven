@@ -81,7 +81,13 @@ from .terminal import (
     terminal_runbook_rule,
     terminal_summary_rule,
 )
-from .tool_text import NO_TOOLS, GivenTools, tools_line
+from .tool_text import (
+    EVIDENCE_SEARCH_TOOLS,
+    NO_TOOLS,
+    GivenTools,
+    present,
+    tools_line,
+)
 from .treatment import mitigation_instructions, treatment_instructions
 
 logger = logging.getLogger(__name__)
@@ -160,6 +166,8 @@ class _PromptBuild:
     by_ctx: Dict[int, tuple] = dataclasses.field(default_factory=dict)
     fallback_reason: str = "none"
     record: Optional[PromptAllocation] = None
+    #: The caller's list, which every build refills (``get_prompt_for_case``).
+    kb_rendered: Optional[List[Dict[str, Any]]] = None
 
     def track(self, ctx: dict, allocation: SectionAllocation) -> dict:
         self.by_ctx[id(ctx)] = (ctx, allocation)
@@ -709,7 +717,8 @@ def get_prompt_for_case(
             window, and that room is theirs. 0: they share the target.
         files_room: The most the evidence section, and so the prompt, may grow
             by, never past the model's window (#3726): the tokens of the reply
-            schema's text, where the send leaves it out.
+            schema's text, where the send leaves it out. A step that can search
+            no file adds what the target leaves empty (#3737).
         runbooks: False when the case has no runbook to search
             (``why_no_search``). The prompt then gives no instruction about
             runbooks or the knowledge base; the description of FaultMaven
@@ -733,7 +742,7 @@ def get_prompt_for_case(
     # return instead renders several candidates; every block of all of
     # them folds and reads the needs pool once.
     narration_fold = NarrationFold(case)
-    build = _PromptBuild()
+    build = _PromptBuild(kb_rendered=kb_rendered)
 
     def _build_ctx(section_budget: Optional[int], **cap) -> dict:
         """Build the section ctx dict sized to *section_budget*; ``cap`` holds
@@ -1223,8 +1232,8 @@ def _assemble_allocated(
 
     # Re-size sections so the WHOLE prompt fits the target (template reserved) —
     # but skip the re-assembly when the first cut already fits the target (small
-    # cases): the sections didn't use their full allotment, so re-sizing is a
-    # wasted second assembly + tokenization.
+    # cases): the sections didn't use their full allotment, so re-sizing them is
+    # a wasted second assembly + tokenization. What they left is the files' below.
     limit = target
     section_budget = target - template_overhead - margin
     if total > target and section_budget < target:
@@ -1280,12 +1289,27 @@ def _assemble_allocated(
         )
 
     # The files' room (#3726): the same build, with more in the evidence block only.
-    room = files_room if ceiling is None else min(files_room, ceiling - total)
+    # A step that can search no file adds what the target leaves empty (#3737).
+    room = files_room
+    searches = present(given_tools, *EVIDENCE_SEARCH_TOOLS)
+    if not (searches or case.is_terminal) and (case.evidence or case.uploaded_files):
+        room += max(0, target - margin - total)
+    if ceiling is not None:
+        room = min(room, ceiling - margin - total)
     if room > 0:
-        resolved = dataclasses.replace(resolved, prompt_target=target + room)
-        ctx = build_ctx(limit, files_room=room)
-        prompt = render(ctx)
-        total = count(prompt)
+        kb_rendered = build.kb_rendered if build is not None else None
+        kb_before = list(kb_rendered or ())
+        grown = build_ctx(limit, files_room=room)
+        grown_prompt = render(grown)
+        grown_total = count(grown_prompt)
+        # Its new fence token can cost more than the margin; then the one before
+        # it is sent, and everything recorded describes that one.
+        if ceiling is None or grown_total <= ceiling:
+            ctx, prompt, total = grown, grown_prompt, grown_total
+            raised = min(target + files_room, ceiling or target + files_room)
+            resolved = dataclasses.replace(resolved, prompt_target=raised)
+        elif kb_rendered is not None:
+            kb_rendered[:] = kb_before
 
     logger.debug(
         "prompt_budget_ok",

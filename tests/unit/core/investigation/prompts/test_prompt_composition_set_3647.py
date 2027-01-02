@@ -80,7 +80,8 @@ def _shown(moment: Moment, tools=NO_TOOLS) -> list[str]:
 
 
 def test_a_file_scores_worse_for_each_way_the_prompt_loses_it():
-    small, long = _output(1, 400), _output(1, 9_000)
+    # Past the four item caps up to which a step without tools shows a file whole.
+    small, long = _output(1, 400), _output(1, 17_500)
     assert _shown(_files(small)) == [scores.WHOLE]
     assert _shown(_files(long)) == [scores.CUT]
     assert _shown(_files(small), WITH_TOOLS) == [scores.NAMED]
@@ -122,7 +123,7 @@ def test_a_quoted_line_is_not_a_files_own_text():
 
 def test_a_fact_in_the_part_cut_from_a_file_is_not_held():
     fact = {"fact": "the port", "sent_on_turn": 1, "texts": ["port:  8085"]}
-    lines = _output(1, 9_000).splitlines()
+    lines = _output(1, 17_500).splitlines()
     lines.insert(len(lines) // 2, "port: 8085")
 
     def held(moment: Moment, turn: int) -> dict:

@@ -167,8 +167,10 @@ Each rule is stated here only; other documents point here.
    audit table name it where they can. *Not built* for the fallback prompt, which
    carries neither.
 4. **The 0.6 evidence cap's reason (§5.1) covers steps that have the tools it
-   pushes toward.** *Design, not built:* `_evidence_bounds` applies the cap
-   whatever tools the step is given.
+   pushes toward.** *Built* (#3737). On a step given no tool that searches a file
+   (`EVIDENCE_SEARCH_TOOLS`) the evidence section also takes the room that no other
+   section uses, because what such a step is not shown is out of its reach. How: §7,
+   "The files' room". A step given such a tool keeps the cap as it is.
 
 **Audit of the prompt rules** (at `370d33a82`; the rows on evidence brought up to
 date with #3683). It was made by searching the
@@ -323,7 +325,8 @@ The **reserve** is non-negotiable; everything else competes for `section_budget`
 by priority. What a small or absent section does not use flows down to the next
 one in the greedy second pass. Room can still go unused: the evidence cap leaves
 it on purpose (§5.1), and the conversation renders one of a few sizes, not the
-exact allotment (§5.2).
+exact allotment (§5.2). On a step that can search no file, the case's files take it
+(§2.1, rule 4).
 
 ---
 
@@ -723,13 +726,32 @@ every prompt budget, the main prompt's too.
 **The files' room (#3726).** A model that is shown the schema in the request's
 format is not sent it as text (`schema_reaches_model`). On the answer after a
 gathering step, which can open no file, the room that leaves goes to the case's
-files. The prompt is that of the steps above, byte for byte, except for the evidence
-block: every section is sized with the block as fitted without the room, and the
-block is then replaced by that fit with the room added to it. So no file, row or
-quote is shown less fully for it. The room is the tokens of that text, never past the
-model's window, and what the block does not use of it stays unused.
-The fallback prompt gets no such room. A fallback provider that needs the text is
-sent the larger prompt and the text, so up to that many tokens more than before.
+files. The prompt is that of the steps above, byte for byte but for its fence value, except
+for the evidence block: every section is sized with the block as fitted without the
+room, and the block is then replaced by that fit with the room added to it. So no
+file, row or quote is shown less fully for it. What the block does not use of the
+room stays unused. The fallback prompt gets no such room.
+
+The room has two parts:
+
+- **the caller's** (#3726): the tokens of the schema's text. The recorded target
+  rises by it, never past the model's window;
+- **what the target leaves empty** after the margin (#3737), on a step given no tool
+  that searches a file (§2.1, rule 4), when the case has files or evidence rows and
+  is not terminal. The target does not rise.
+
+Both leave the margin free under the model's window. The larger prompt is counted
+again, because its fence value is new and can cost more; when it is past the window,
+the prompt built before it is sent and recorded.
+
+The room also shows whole a file that the per-item cap had cut, up to four item caps,
+so a single cut file is enough for a step to use it. The prompts get longer for it,
+within the target.
+
+A schema sent as text is outside every budget, as said above, and the room under the
+target that used to offset part of it is now used. A fallback provider that needs the
+text after a prompt with the caller's room is sent both, so up to that many tokens
+more.
 
 When the window is unknown (local/uncurated) and the caller sets no cap (§3),
 there is no hard limit to check;
@@ -845,7 +867,7 @@ evidence renderer and the backstop already hold; nothing is rendered to measure.
 
 - **Per-turn record.** One INFO `prompt_allocation` line per turn, and the same
   record on the turn history (`TurnProgress.prompt_allocation`, never rendered
-  into a prompt): the resolved target (with the files' room, §7) and hard ceiling,
+  into a prompt): the resolved target (with the caller's files' room, §7) and hard ceiling,
   the assembled total,
   the uncut total (assembled plus what budget cuts withheld, each up to its own
   cap), `{natural, allotted, cause}` for each section cut, the fallback reason,
@@ -897,7 +919,9 @@ INV-1 to INV-5 are properties of the allocator's structure, asserted by tests
 - **INV-3 (fits the budget):** the assembled prompt's measured tokens are **≤ the
   model hard limit** (strict — the safety-critical bound), and **≤ resolved
   budget within the §6 `margin` tolerance** (not exact equality, since the
-  Anthropic-proxy estimate is inexact).
+  Anthropic-proxy estimate is inexact), plus the caller's files' room where there is
+  one (§7). A prompt grown by the files' room is sent only when its own count is within
+  the hard limit.
 - **INV-4 (no silent loss):** any compaction/elision/drop leaves a marker; a
   non-empty section is never quietly removed. *As built*, the rule is keyed on
   the **outcome**, not on an allotment threshold: any variable section that had
@@ -937,6 +961,7 @@ INV-1 to INV-5 are properties of the allocator's structure, asserted by tests
 | Runtime context-length-error recovery → one `FALLBACK_*` retry (§7.1) | Implemented — `milestone_engine.generation.StructuredOutputGenerator.generate_structured_output` wrapper |
 | Token-native accounting (§8) | Implemented (`TokenBudget`, token-native only) |
 | Sole assembly path | The allocator is the only path — the char-based first draft and the `PROMPT_ALLOCATOR_*` gate flags were removed |
+| Unused room to the case's files on a step that can search none (§2.1 rule 4, §7) | Implemented (#3737) — `templates.assembly._assemble_allocated` |
 | Composition rules 1 to 3 on every prompt (§2.1, INV-6) | Design, not built; no test. §2.1 says which part of each rule is built |
 | Invariant test matrix (§14) | Implemented — `tests/.../test_prompt_budget_allocator.py` |
 
@@ -1004,10 +1029,16 @@ sim/playbook eval before merge.
 4. **What the composition rules (§2.1) leave open.** No answer is proposed here:
    - the order that decides what stays whole beyond this turn's files;
    - whether the limits by turn count (§13) stay;
-   - how evidence, conversation, runbooks and journal share the room;
+   - how evidence, conversation, runbooks and journal share the room. Rule 4 gives the
+     files only what the sections below them leave;
    - how small the fixed instructions must get (their sizes:
      [Prompt-Sizing Optimization §7](./prompt-sizing-optimization.md));
-   - whether an answer step without tools keeps the 0.6 evidence cap;
+   - the evidence cap's cliff on a step that has search tools. A prompt just past the
+     target is built again with the template taken out of the budget, and the cap, now a
+     share of less, drops about half of the files. At DIAGNOSIS with `search_file`, in
+     authored cases with files of 3,900 characters, 3 files are shown of 6, of 8 and of
+     12. The model can search the others. Another base for the cap would change the size
+     of those prompts, which needs real data and a live test;
    - where a healthy reading is kept once its paste is cut. A stub names a file
      but does not keep what it showed. The reading may be kept as an evidence row
      or as a journal `finding`; nothing guarantees either, and the narrative

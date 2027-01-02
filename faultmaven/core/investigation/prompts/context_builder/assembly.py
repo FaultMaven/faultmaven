@@ -1456,8 +1456,8 @@ def build_investigation_context(
     ``ctx["tool_results"]`` for the non-tool fallback (#3253); empty, as on
     every other build, it renders nothing. ``tool_results_room`` is the part of
     the budget kept for them alone; the other sections are sized without it.
-    ``files_room`` is what the evidence block then grows by at most, beyond the
-    budget; every other section is what it is without it (#3726).
+    ``files_room`` is what the evidence block then grows by at most, beyond its
+    share and the budget; every other section is what it is without it (#3726).
 
     ``kb_rendered``, when given, is refilled with the ``kb_results`` sections
     that survived the section budget, still marked as not declared used
