@@ -155,9 +155,10 @@ async def write_archive(
     *,
     archive_id: str | None = None,
     accept_missing: bool = False,
-    archived: dict[str, str] | None = None,
-) -> Archive:
-    """Write a new archive of the case, its manifest last.
+    archived: dict[str, str | None] | None = None,
+) -> tuple[Archive, tuple[str, ...]]:
+    """Write a new archive of the case, its manifest last. Returns it, and the uploads
+    that it has and ``archived`` names as missing.
 
     Whatever stops it leaves objects whose manifest's hash was not returned. A
     caller that gave the ``archive_id`` can remove them (:func:`remove_archive`). An
@@ -182,9 +183,10 @@ async def write_archive(
     rows = _parse(content.data)["tables"]["uploaded_files"]
     uploads = [await _upload(storage, case, row) for row in rows]
     was = archived or {}
-    now = [(e["file_id"], e["sha256"]) for e in uploads if "sha256" in e]
-    if altered := " ".join(id for id, is_now in now if was.get(id, is_now) != is_now):
-        raise UploadsAlteredError(f"uploads that differ: {altered}")
+    held = {e["file_id"]: e["sha256"] for e in uploads if "sha256" in e}
+    if altered := [id for id in held if was.get(id) not in (None, held[id])]:
+        raise UploadsAlteredError(f"uploads that differ: {' '.join(altered)}")
+    returned = tuple(id for id in held if id in was and was[id] is None)
     missing = [entry["file_id"] for entry in uploads if entry["status"] == "missing"]
     if missing and not accept_missing:
         raise UploadsMissingError(missing)
@@ -220,7 +222,8 @@ async def write_archive(
     for name, (data, content_type) in files.items():
         await storage.store_archive_object(*case, keys[name], data, content_type)
     manifest_hash = _measured(last)["sha256"]
-    return Archive(archive_id, *case, manifest_hash, datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
+    return Archive(archive_id, *case, manifest_hash, now), returned
 
 
 async def remove_archive(
@@ -250,13 +253,16 @@ async def stored_archives(
     return ids
 
 
-async def archived_uploads(storage: ArchiveStorage, archive: Archive) -> dict[str, str]:
-    """The hash of each upload that was in storage for the archive, by file id.
-    ``ArchiveReadError`` when its manifest cannot be used."""
+async def archived_uploads(
+    storage: ArchiveStorage, archive: Archive
+) -> dict[str, str | None]:
+    """The hash of each upload that the archive names, by file id, and None for one
+    that was missing. ``ArchiveReadError`` when its manifest cannot be used."""
     manifest, wrong = await _manifest(storage, archive)
     if wrong:
         raise ArchiveReadError(archive.archive_id, f"{MANIFEST} {wrong}")
-    return {e["file_id"]: e["sha256"] for e in manifest["uploads"] if "sha256" in e}
+    named = [entry for entry in manifest["uploads"] if entry["key"] is not None]
+    return {entry["file_id"]: entry.get("sha256") for entry in named}
 
 
 async def own_damage(

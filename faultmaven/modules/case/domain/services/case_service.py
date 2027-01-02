@@ -105,6 +105,7 @@ from faultmaven.modules.case.contracts import (
 )
 from faultmaven.modules.case.domain.models.case import Case
 from faultmaven.modules.case.domain.models.lifecycle import CaseState
+from faultmaven.modules.case.domain.services.archiving_undo import ArchivingUndo
 from faultmaven.modules.case.domain.services.case_archiving import (
     KEPT_BY_THE_TRIM,
     CaseArchiver,
@@ -664,10 +665,11 @@ class CaseService(CaseDriverMixin, ICaseService):
         """The text of the archive that counts, or an error, never an empty
         record (#3576). A failure of the database is raised untouched.
 
-        A delete, an undo or a repair can take the archive away between its row
-        and its objects. So when it cannot be read, the case and the row are read
-        once more, the caller's access included, and answer as they are then. It
-        is logged only if the second look finds the same and no delete runs.
+        A delete can take the archive away between its row and its objects, an undo
+        can make the case live, and a new archive can count. So when it cannot be
+        read, the case and the row are read once more, the caller's access included,
+        and answer as they are then. It is logged only if the second look finds the
+        same and no delete runs.
         """
         failed: Optional[ArchiveReadError] = None
         for _ in range(2):
@@ -1546,6 +1548,11 @@ class CaseService(CaseDriverMixin, ICaseService):
             e for e in self.store_erasers if e.store_name not in KEPT_BY_THE_TRIM
         ]
         return CaseArchiver(self.archive_storage, self.delete_gate, cleared)
+
+    @property
+    def archiving_undo(self) -> ArchivingUndo:
+        """What ``fm-undo-case-archiving`` undoes with."""
+        return ArchivingUndo(self.delete_gate)
 
     @trace("case_service_close_case")
     async def close_case(self, case_id: str, user_id: str) -> Case:

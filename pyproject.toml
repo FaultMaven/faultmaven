@@ -363,6 +363,7 @@ fm-llm-overrides = "faultmaven.cli.llm_overrides:main"
 fm-migrate = "faultmaven.cli.migrate:main"
 fm-purge-traces = "faultmaven.cli.purge_traces:main"
 fm-archive-cases = "faultmaven.cli.archive_cases:main"
+fm-undo-case-archiving = "faultmaven.cli.undo_case_archiving:main"
 fm-finish-deletes = "faultmaven.cli.finish_deletes:main"
 fm-erase-tenant = "faultmaven.cli.erase_tenant:main"
 

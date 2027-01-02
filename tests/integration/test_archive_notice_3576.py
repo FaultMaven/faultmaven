@@ -1,6 +1,6 @@
 """The date a case will be archived (#3576), from the case as each of the three
-repositories loads it, and in ``GET /cases/{case_id}``. Nothing writes an undo
-yet, so a test does.
+repositories loads it, and in ``GET /cases/{case_id}``. The undo itself is
+in ``test_undo_archiving_3576.py``: here a test writes its time.
 """
 
 from datetime import date, datetime, timedelta, timezone

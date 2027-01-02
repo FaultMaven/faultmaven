@@ -2516,7 +2516,7 @@ async def test_an_archived_cases_record_is_refused_to_the_other_party(
     monkeypatch.setattr(world.app.state.case_service, "archive_storage", storage)
     case_id, enterprise_id = world.b.case.case_id, world.b.enterprise_id
     async with _as_enterprise(enterprise_id):
-        archive = await write_archive(get_engine(), storage, case_id, enterprise_id)
+        archive, _ = await write_archive(get_engine(), storage, case_id, enterprise_id)
         async with get_session_factory()() as session:
             await session.execute(
                 text(
