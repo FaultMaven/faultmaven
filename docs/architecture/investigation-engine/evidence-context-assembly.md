@@ -90,7 +90,8 @@ out are named in the omitted marker as this turn's (`current_turn_count`,
 and `current_turn_file_ids` for as many of the first 20 as the room set
 aside holds: fewer when the ids left out cost more tokens than the ones that
 room was measured on, even where the block has room to spare, and never
-more ids than that measurement named). The block never exceeds what the allocator grants, so the allocator
+more ids than that measurement named). Without the files' room (§3), which is added after
+the allocator has run, the block never exceeds what the allocator grants, so the allocator
 does not cut it, while the head limit holds the block's envelope and a marker
 of counts alone (about 80 tokens); its cut of an evidence block remains as a
 net, logged as a warning.
@@ -234,12 +235,13 @@ The budget is a share of the prompt's own target, not a fixed character count.
   block at a fraction (`evidence_budget_fraction`, default `0.6`) of what the
   reserved sections leave of that budget, no more than leaves the conversation
   its compact floor, and no less than one item (`max_chars_per_item`), within
-  the section budget (§2.1).
+  the section budget (§2.1). On a step that can search no file, the block
+  then takes the files' room
+  ([Prompt Token Budget §7](./prompt-token-budget-allocation.md), #3726, #3737).
 - Accounting is in **tokens** (via `faultmaven.utils.token_estimation`), with the
   char≈token/4 fallback when a tokenizer is unavailable. The per-item cap
   (`max_chars_per_item`) still bounds any one structural index, except where the
-  prompt has the files' room
-  ([Prompt Token Budget §7](./prompt-token-budget-allocation.md), #3726): there,
+  prompt has the files' room: there,
   everything is shown at least as fully as without that room, which then buys, in
   turn: this turn's files in place of stubs; the texts of earlier files without one;
   whole, each earlier file that was cut, if it fits and is at most four item caps

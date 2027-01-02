@@ -32,6 +32,7 @@ from faultmaven.core.investigation.problem_status import (
     pending_revision,
     problem_on_hold,
 )
+from faultmaven.core.investigation.prompts import fence as prompt_fence
 from faultmaven.core.investigation.prompts.fence import (
     PromptFence,
     render_fenced,
@@ -1441,6 +1442,7 @@ def build_investigation_context(
     working_conclusion_cap: int = WORKING_CONCLUSION_MAX_TOKENS,
     user_message_cap: Optional[int] = None,
     allocation: Optional[SectionAllocation] = None,
+    fence_token: Optional[List[str]] = None,
 ) -> Dict[str, str]:
     """
     Gather and format context elements within token budget.
@@ -1457,8 +1459,8 @@ def build_investigation_context(
     ``ctx["tool_results"]`` for the non-tool fallback (#3253); empty, as on
     every other build, it renders nothing. ``tool_results_room`` is the part of
     the budget kept for them alone; the other sections are sized without it.
-    ``files_room`` is what the evidence block then grows by at most, beyond the
-    budget; every other section is what it is without it (#3726).
+    ``files_room`` is what the evidence block then grows by at most, beyond its
+    share and the budget; every other section is what it is without it (#3726).
 
     ``kb_rendered``, when given, is refilled with the ``kb_results`` sections
     that survived the section budget, still marked as not declared used
@@ -1487,6 +1489,9 @@ def build_investigation_context(
     was rejected: it turns the rule the model must follow from one anchor into
     an N-entry token→block binding table, and it lets content in one block
     forge another block's opening tag with a GENUINE token. See :mod:`.fence`.
+    ``fence_token``, when given, holds the token to try first, if any, and is
+    refilled with the one the blocks carry: for the build that grows another of the
+    same assembly (#3737).
 
     Gap #10: Stage-Specific Context Loading
     - Skip irrelevant sections based on investigation stage
@@ -1606,6 +1611,8 @@ def build_investigation_context(
     _fenced: Dict[str, str] = {}
 
     def _render_caller_controlled_blocks(fence: PromptFence) -> str:
+        if fence_token is not None:
+            fence_token[:] = [fence.token]
         _fenced["core_context"] = _render_problem_context(case, fence)
         _fenced["entity_highlights"] = _render_entity_highlights(
             entity_highlight_groups, fence, given_tools
@@ -1895,7 +1902,11 @@ def build_investigation_context(
 
     # The fenced blocks render last, once every reserved section is built: the
     # evidence block is sized from what they leave (#3252 review).
-    render_fenced(_render_caller_controlled_blocks)
+    first = iter(tuple(fence_token or ()))
+    render_fenced(
+        _render_caller_controlled_blocks,
+        token_source=lambda: next(first, None) or prompt_fence.mint_token(),
+    )
     core_context = _fenced["core_context"]
     evidence_str = _fenced["evidence"]
     recent_history = _fenced["conversation_full"]
