@@ -2078,9 +2078,9 @@ class OpenCaseResponse(BaseInteractionResponse):
         default=None,
         description=(
             "Set when the user's CURRENT message reports the state of their "
-            "system (it works now, it's still failing), no data they sent shows "
-            "it as it is now, and you are not waiting for the output that would. "
-            "Leave empty otherwise."
+            "system (it works, it still fails) and, since the system was last "
+            "changed, they neither submitted output showing it nor were asked "
+            "to. Leave empty otherwise."
         ),
     )
 

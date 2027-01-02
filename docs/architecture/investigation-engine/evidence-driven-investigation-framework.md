@@ -568,11 +568,13 @@ words; the user declares what is data (#1930).
   the engine cannot tell which upload shows what (#1938). That data
   still answers any earlier request that was waiting.
 - The model judges whether two requests ask for the same output (#3697).
-  It names none when the user was already asked to submit that output and
-  has submitted nothing since, or when the user says an output is the same
-  as one they sent and nothing was changed on the system since then. After
-  a change, such as an applied fix, it names a fresh output even then: only
-  data from after the change can record its result.
+  Wherever the prompt says to name an output, it names none if the user was
+  already asked to submit that output and has not, or submitted it and says
+  it still reads the same, and in either case nothing was changed on the
+  system since. After a change, such as an applied fix, it names the output
+  again, as taken after the change: only that data can record the result.
+  Until it arrives, the reply works from the earlier file as the user's
+  account.
 - The engine finds the named lines in the user's message (after
   reversing PII placeholders) and takes the full lines between them. An
   anchor that matches nothing is dropped (`block_unmatched`). A block

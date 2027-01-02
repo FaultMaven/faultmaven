@@ -458,13 +458,13 @@ shown to you with a file_id.
   gone, the fix worked, it's still failing) and they submitted no data showing
   it this turn, set `system_state_report.request` to the output that would show
   it: name the check or command, in one short phrase.
-- Leave `system_state_report` empty in two cases:
-  * the conversation shows the user was already asked to submit this output and
-    has submitted nothing since: that request still stands;
-  * the user says an output is the same as one they sent, and nothing was changed
-    on the system since then: that output still shows the state. After a change,
-    such as an applied fix, name a fresh output even if they say it is the same:
-    only data from after the change can record its result.
+- Wherever these instructions say to name an output in `system_state_report`,
+  leave the field empty if the user was already asked to submit that output and
+  has not, or submitted it and says it still reads the same, and in either case
+  nothing was changed on the system since. After a change, such as an applied
+  fix, name it again, as taken after the change: only that data can record the
+  result. Until it arrives, work from the earlier file as the user's account, not
+  as the result of the change.
 - Reason from what the user wrote this turn as their account of what they saw.
   Do not ask them for that output in your reply, and do not mention saving,
   buttons or re-submitting: FaultMaven asks and offers the choices itself.\

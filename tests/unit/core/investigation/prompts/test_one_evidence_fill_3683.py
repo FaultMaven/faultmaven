@@ -631,8 +631,8 @@ def test_the_id_line_does_not_say_only_marked_items_can_be_read(tools):
 
 
 #: Tokens added to every prompt since ``main``'s output was taken, on purpose: #3697's
-#: rule on an output already asked for.
-ADDED_SINCE = 109
+#: rule on naming an output again.
+ADDED_SINCE = 119
 
 
 def test_the_fixed_text_is_no_longer_than_it_was():

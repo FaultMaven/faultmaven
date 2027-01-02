@@ -411,9 +411,10 @@ class TestTheStateRequest:
         assert offer.blocks == [_PODS] and offer.request is None
         assert events == ["state_request_dropped", "offered"]
 
-    def test_the_rule_gives_both_cases_wherever_the_block_renders(self):
+    def test_a_change_ends_both_cases_wherever_the_block_renders(self):
         """The engine compares words only, so the prompt says when two requests
-        are one, and that a change calls for a fresh output."""
+        are one. A change on the system ends both cases: the output is named
+        again, or a request ignored before a fix would silence the one after."""
         carry = {
             f"{row}/{tools}": " ".join(text.split())
             for row, columns in prompt_variants.prompts().items()
@@ -423,9 +424,14 @@ class TestTheStateRequest:
         stages = {row.partition("/")[0] for row in carry}
         assert stages >= {"inquiry", "symptom", "cause", "mitigation", "treatment"}
         for row, text in carry.items():
-            assert "already asked to submit this output" in text, row
-            assert "an output is the same as one they sent" in text, row
-            assert "After a change, such as an applied fix, name a fresh" in text, row
+            assert (
+                "Wherever these instructions say to name an output in"
+                " `system_state_report`, leave the field empty if the user was"
+                " already asked to submit that output and has not, or submitted it"
+                " and says it still reads the same, and in either case nothing was"
+                " changed on the system since. After a change, such as an applied"
+                " fix, name it again, as taken after the change"
+            ) in text, row
 
     def test_not_asked_again_while_the_same_request_waits(self):
         """The user who keeps saying "still stable" is not asked every turn;
