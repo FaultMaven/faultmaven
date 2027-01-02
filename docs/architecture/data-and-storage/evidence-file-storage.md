@@ -98,7 +98,8 @@ committed row with an unflipped sidecar means `mark_linked` itself failed or
 timed out after the commit; the database reference keeps that blob.) The `storage_cleanup` job sweeps sidecars via
 `IFileStorageBackend.list_keys()` and deletes only files that are
 `linked=false`, older than `ORPHAN_FILE_TTL_HOURS`, **not named by any
-`uploaded_files.storage_ref` row**, and not of an archived case. A file with no
+`uploaded_files.storage_ref` row**, and not of a case that is archived or whose
+archive an undo kept. A file with no
 sidecar is *never* deleted, and neither is one whose sidecar cannot be read — unknown state is not a
 licence to delete. The objects of a case's archive are written without one
 ([Case Archiving](case-archiving.md)).
