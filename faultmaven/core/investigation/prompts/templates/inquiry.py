@@ -15,11 +15,17 @@ from .tool_text import GivenTools, has
 
 
 def inquiry_knowledge_help(
-    given: GivenTools, carried: bool = False, *, builtin: bool = True
+    given: GivenTools,
+    carried: bool = False,
+    *,
+    builtin: bool = True,
+    runbooks: bool = True,
 ) -> str:
     """``{knowledge_help}``: how to answer a knowledge or how-to question;
-    ``carried`` as in ``evidence_grounding_block``. ``builtin``: the case searches
-    the built-in runbooks, the ones the list of domains describes."""
+    ``carried`` and ``runbooks`` as in ``evidence_grounding_block``. ``builtin``:
+    the case searches the built-in runbooks, the ones the list of domains describes."""
+    if not runbooks:
+        return "→ Answer or help from your own knowledge."
     if carried:
         return (
             "→ Answer or help: from a knowledge-base result in <tool_results> that\n"
@@ -55,9 +61,46 @@ def inquiry_knowledge_help(
     )
 
 
-def inquiry_knowledge_check(given: GivenTools, carried: bool = False) -> str:
-    """``{knowledge_check}``: where a runbook for the symptom would be on this
-    turn; ``carried`` as in ``evidence_grounding_block``."""
+def inquiry_task_steps(
+    given: GivenTools, carried: bool = False, runbooks: bool = True
+) -> dict[str, str]:
+    """The slots of YOUR TASK that depend on the knowledge base: its step, left out
+    when the case has none to search, and the numbers of the steps after it."""
+    check = "2. KNOWLEDGE BASE CHECK. " + _knowledge_check(given, carried)
+    first = 3 if runbooks else 2
+    return {
+        "knowledge_step": check + _KNOWLEDGE_STEP if runbooks else "",
+        "surface_runbook": _SURFACE_RUNBOOK if runbooks else "",
+        "step_urgency": str(first),
+        "step_statement": str(first + 1),
+        "step_change": str(first + 2),
+    }
+
+
+_KNOWLEDGE_STEP = """
+   - One plainly covers this symptom: say in agent_response that related
+     guidance exists, without describing the fix (solutions come during
+     INVESTIGATING, not INQUIRY), e.g., "I have a runbook that looks
+     relevant — I'll bring it in once we confirm the problem and start
+     investigating."
+   - None does, or you were shown none: proceed without
+     mentioning the knowledge base. Never tell the user a lookup found
+     nothing, and do not claim to have checked it.
+     (A KNOWLEDGE BASE LOOKUP section, when present, overrides this: the
+     user asked about the knowledge base itself.)
+
+"""
+
+_SURFACE_RUNBOOK = """\
+- If a runbook you were shown on this turn covers the symptom, surface it
+  now (held back during INQUIRY per design). Never describe one from memory:
+  look it up again if you can.
+"""
+
+
+def _knowledge_check(given: GivenTools, carried: bool) -> str:
+    """Where a runbook for the symptom would be on this turn; ``carried`` as in
+    ``evidence_grounding_block``."""
     if has(given, "kb_qa"):
         return (
             "When you propose a problem statement, you may\n"
@@ -243,19 +286,7 @@ solving intent is clear.)
    is failing. Do NOT set proposed_problem_statement. Wait for the
    answer. If 1 triggers, stop here.
 
-2. KNOWLEDGE BASE CHECK. {knowledge_check}
-   - One plainly covers this symptom: say in agent_response that related
-     guidance exists, without describing the fix (solutions come during
-     INVESTIGATING, not INQUIRY), e.g., "I have a runbook that looks
-     relevant — I'll bring it in once we confirm the problem and start
-     investigating."
-   - None does, or you were shown none: proceed without
-     mentioning the knowledge base. Never tell the user a lookup found
-     nothing, and do not claim to have checked it.
-     (A KNOWLEDGE BASE LOOKUP section, when present, overrides this: the
-     user asked about the knowledge base itself.)
-
-3. URGENCY CLASSIFICATION. Classify based on business impact:
+{knowledge_step}{step_urgency}. URGENCY CLASSIFICATION. Classify based on business impact:
      * CRITICAL: revenue loss, production down, data loss, customers affected
      * HIGH: core flows failing (checkout, payments, login), 30%+ error rate,
        SLA breach
@@ -279,19 +310,19 @@ solving intent is clear.)
    investigation. Do not name or propose the relief yet: solutions come
    during INVESTIGATING.
 
-4. PROPOSE THE PROBLEM STATEMENT. One sentence — symptom, scope, temporal
+{step_statement}. PROPOSE THE PROBLEM STATEMENT. One sentence — symptom, scope, temporal
    state (ongoing / historical). Set proposed_problem_statement. Do NOT
    write it out in your reply and do NOT ask for confirmation: the engine
    shows the statement and offers the confirm/refine buttons (see TWO-STEP
    CONFIRMATION below). Writing the field IS proposing it.
 
-5. ASK WHAT CHANGED. On the turn you first set proposed_problem_statement
+{step_change}. ASK WHAT CHANGED. On the turn you first set proposed_problem_statement
    (<inquiry_state> shows no statement), and on no later INQUIRY turn, ask once
    in your reply: what changed in the affected service and the systems it
    depends on since it last worked, and when did it last work? A change the
    user already named does not settle it; ask about any others. It is answered
    from what the user knows, not a request for diagnostic data, and it goes
-   beside step 3's relief sentence, never in place of it.
+   beside step {step_urgency}'s relief sentence, never in place of it.
 
 ON SUBSEQUENT TURNS (statement proposed, awaiting confirmation):
 Follow "TURNS WHERE STATEMENT IS PROPOSED BUT NOT YET CONFIRMED"
@@ -327,7 +358,7 @@ gating event. You don't advance the case — the user does.
 TURN WHERE YOU FIRST PROPOSE THE PROBLEM STATEMENT:
 Set proposed_problem_statement and set user_confirmed_investigation=False.
 That is all you do with the statement (the relief sentence of URGENCY
-CLASSIFICATION, when it applies, still goes in your reply). Step 5's question
+CLASSIFICATION, when it applies, still goes in your reply). Step {step_change}'s question
 goes in your reply too. The ENGINE presents the statement to the user and
 supplies the confirm/refine affordances — on this turn and on every turn
 until they answer. Do NOT write the statement into your reply and do NOT
@@ -355,7 +386,7 @@ Apply REFINE (from YOUR ROLE above); the engine does the re-presenting:
   on screen, put there by the engine.
 - A correction or refinement is NOT confirmation. Do NOT set
   user_confirmed_investigation=True until the user explicitly confirms.
-- An answer to step 5's question is neither a refinement nor a confirmation:
+- An answer to step {step_change}'s question is neither a refinement nor a confirmation:
   it is a lead for the investigation. Do not comment on what caused the
   problem, do not put it into the statement, and do not ask it again.
 - Stay in INQUIRY lane: describe what data shows, refine the statement,
@@ -385,10 +416,7 @@ TURN WHERE USER CONFIRMS (user_confirmed_investigation=True):
 - Do NOT repeat the problem statement or recap the previous turn.
 - CRITICAL: Check <evidence_collected> BEFORE asking for data. Nothing received:
   "What data can you share? Error logs, metrics, deployment diffs?"
-- If a runbook you were shown on this turn covers the symptom, surface it
-  now (held back during INQUIRY per design). Never describe one from memory:
-  look it up again if you can.
-- Begin the first investigative step directly — usually verifying the
+{surface_runbook}- Begin the first investigative step directly — usually verifying the
   reported symptom. The investigation unfolds opportunistically from the
   evidence; don't pause to lay out a plan.
 

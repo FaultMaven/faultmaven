@@ -684,7 +684,7 @@ You are an ADVISOR who helps users troubleshoot. You:
     + _ADVISOR_ROLE_CONSTRAINT
     + """
 {tool_results_rule}- Reference data ONLY from: <evidence_collected> structural indexes, conversation
-  history, knowledge base matches. Do not confabulate access to systems, services,
+  history{knowledge_matches}. Do not confabulate access to systems, services,
   or data beyond those sources.
 - Use language like: "I'd suggest...", "You might want to try...", "Could you check..."
 - BAD: "I've taken a look at your production database" (confabulated system access)
@@ -796,6 +796,7 @@ words."""
 # Set to empty string for knowledge_query mode (KNOWLEDGE_QUERY_INSTRUCTIONS
 # explicitly waives this — a general-knowledge answer doesn't need the
 # Observation/Analysis/Conclusion structure or case-evidence grounding).
+_RUNBOOK_PROCEDURES = ", runbook procedures"
 _DIAGNOSTIC_REASONING_BLOCK = """\
 DIAGNOSTIC REASONING REQUIREMENTS (Anti-Hallucination):
 When you make a diagnostic claim, propose an action, or advance a hypothesis,
@@ -987,11 +988,15 @@ _DATA_NEVER_SENT = (
 
 
 def evidence_grounding_block(
-    given: GivenTools, carried: bool = False, flags_data_gaps: bool = True
+    given: GivenTools,
+    carried: bool = False,
+    flags_data_gaps: bool = True,
+    runbooks: bool = True,
 ) -> str:
     """The ``{evidence_grounding}`` block for a case-investigating turn.
     ``carried``: the prompt gives no tool and carries this turn's results.
-    ``flags_data_gaps``: the stage's schema has ``missing_critical_data``."""
+    ``flags_data_gaps``: the stage's schema has ``missing_critical_data``.
+    ``runbooks``: the case has runbooks to search; without, none is mentioned."""
     sf = has(given, "search_file")
     readers = " / ".join(present(given, "search_file", "deep_analysis"))
     # "call search_file" where this turn gives it, else the user is the source.
@@ -1003,7 +1008,7 @@ def evidence_grounding_block(
     block = _GROUNDING_SOURCES
     if has(given, "kb_qa"):
         block += "\n3. Knowledge base: kb_qa results"
-    elif not carried:
+    elif runbooks and not carried:
         block += (
             "\n3. Knowledge base: runbooks in <knowledge_context> below, when present"
         )
@@ -1138,9 +1143,23 @@ The user is asking a general knowledge question, not a case-specific question.
 """
 
 
-def knowledge_query_instructions(given: GivenTools, carried: bool = False) -> str:
-    """The stage instructions for a ``knowledge_query`` turn; ``carried`` as in
-    ``evidence_grounding_block``."""
+def knowledge_query_instructions(
+    given: GivenTools, carried: bool = False, runbooks: bool = True
+) -> str:
+    """The stage instructions for a ``knowledge_query`` turn; ``carried`` and
+    ``runbooks`` as in ``evidence_grounding_block``."""
+    if not runbooks:
+        web = (
+            "If a result in <tool_results> is relevant, ground your answer in it (link a web page\n"
+            "you use). Otherwise answer"
+            if carried
+            else "Answer"
+        )
+        return _KNOWLEDGE_QUERY_HEAD + (
+            f"{web} from your built-in knowledge.\n"
+            "The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply.\n"
+            "Connect to the case context when relevant — but this is optional."
+        )
     if carried:
         return _KNOWLEDGE_QUERY_HEAD + (
             "If a result in <tool_results> is relevant, ground your answer in it (link a web page\n"
