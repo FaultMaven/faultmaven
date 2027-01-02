@@ -236,10 +236,11 @@ class DeepAnalysisTool(AgentTool):
             )
 
             # Invoke Tier 2, which redacts its own model call
-            search_query, hidden_note = context.redaction_ctx.release(query)
+            search_text, hidden_note = context.redaction_ctx.release(query)
             result = await self.tier2_service.analyze(
                 file_ref=file_ref,
-                query=search_query,
+                question=query,
+                search_text=search_text,
                 context=analysis_context,
                 data_type=data_type,
                 redaction_ctx=context.redaction_ctx,

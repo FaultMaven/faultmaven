@@ -81,7 +81,8 @@ class TestLocalTier2Analyze:
     async def test_successful_analysis(self, service, context):
         result = await service.analyze(
             file_ref="ref_1",
-            query="what errors occurred",
+            question="what errors occurred",
+            search_text="what errors occurred",
             context=context,
             data_type=UnifiedDataType.LOGS,
             redaction_ctx=disabled_redaction("case_2102"),
@@ -98,7 +99,8 @@ class TestLocalTier2Analyze:
         service.storage_service.retrieve_file.return_value = b"all good\nno issues"
         result = await service.analyze(
             file_ref="ref_1",
-            query="critical database failure",
+            question="critical database failure",
+            search_text="critical database failure",
             context=context,
             data_type=UnifiedDataType.LOGS,
             redaction_ctx=disabled_redaction(),
@@ -111,7 +113,8 @@ class TestLocalTier2Analyze:
         service.llm_client.route.side_effect = RuntimeError("LLM offline")
         result = await service.analyze(
             file_ref="ref_1",
-            query="error",
+            question="error",
+            search_text="error",
             context=context,
             data_type=UnifiedDataType.LOGS,
             redaction_ctx=disabled_redaction(),
@@ -124,7 +127,8 @@ class TestLocalTier2Analyze:
         service.storage_service.retrieve_file.return_value = b"error log data"
         result = await service.analyze(
             file_ref="ref_1",
-            query="error",
+            question="error",
+            search_text="error",
             context=context,
             data_type=UnifiedDataType.LOGS,
             redaction_ctx=disabled_redaction(),
@@ -136,7 +140,8 @@ class TestLocalTier2Analyze:
         service.storage_service.retrieve_file.return_value = "string error content"
         result = await service.analyze(
             file_ref="ref_1",
-            query="error",
+            question="error",
+            search_text="error",
             context=context,
             data_type=UnifiedDataType.LOGS,
             redaction_ctx=disabled_redaction(),
@@ -164,7 +169,8 @@ class TestLocalTier2Analyze:
 
         result = await service.analyze(
             file_ref="ref_1",
-            query="error",
+            question="error",
+            search_text="error",
             context=context,
             data_type=UnifiedDataType.LOGS,
             redaction_ctx=disabled_redaction(),
@@ -191,7 +197,8 @@ class TestLocalTier2Analyze:
 
         result = await service.analyze(
             file_ref="ref_1",
-            query="error",
+            question="error",
+            search_text="error",
             context=context,
             data_type=UnifiedDataType.LOGS,
             redaction_ctx=disabled_redaction(),

@@ -3,6 +3,7 @@
 With redaction on the model holds only placeholders, and the stored files hold the
 values. ``search_file``, ``deep_analysis`` and ``find_entity`` look for the address
 itself, what they return still reaches the model hidden, and no secret is turned back.
+The address is only for finding: no tool writes it into a prompt or a result.
 The context, the sanitizer and the tools are the real ones; the storage, the analyzer
 and the model are stubs.
 """
@@ -45,6 +46,8 @@ pytestmark = [pytest.mark.unit, pytest.mark.security]
 
 FILE = "file_aaaaaaaaaaaa"
 IP, MAC, MAIL = "10.61.3.99", "00:1A:2B:3C:4D:5E", "ann.lee@shop.example"
+#: Where a placeholder (``{}``) turned back would not be redacted again.
+GLUED = pytest.mark.parametrize("glued", ["{0}.1", "{0}{0}", "1{0}"])
 #: A stored secret: joined, so that no scanner reads one here.
 HIDDEN = "zk8v" + "-qw3rlm"
 
@@ -171,31 +174,54 @@ async def test_the_keyword_limit_reads_the_query_that_is_searched():
     assert not (await _search(redaction, query + "x")).success
 
 
-async def test_deep_analysis_finds_the_section_and_sends_its_model_no_address():
+@GLUED
+async def test_deep_analysis_finds_the_section_and_sends_its_model_no_address(glued):
     redaction = _redaction()
     placeholder = await redaction.asanitize(IP)
+    question = f"Why was {placeholder} turned away, not {glued.format(placeholder)}?"
     answer = LLMResponse("ok", 0.9, "test", "m", 1, 1)
     model = AsyncMock(route=AsyncMock(return_value=answer))
     tool = DeepAnalysisTool(LocalTier2Service(model, _storage(IP)))
 
     result = await tool.execute_with_context(
-        {"evidence_id": FILE, "query": f"Why was {placeholder} turned away?"},
+        {"evidence_id": FILE, "query": question},
         _context(redaction),
     )
 
     assert f"refused from {IP}" in result.data["excerpts"]
     sent = model.route.await_args.kwargs["messages"][0]["content"]
     assert f"refused from {placeholder}" in sent and IP not in sent
+    assert f"Question: {question}" in sent
     assert IP not in await _relayed(result, "deep_analysis", redaction)
 
 
-async def test_find_entity_asks_the_store_for_the_address():
+@GLUED
+@pytest.mark.parametrize("fmt", ["excerpts", "count"])
+@pytest.mark.parametrize("search_type", ["keyword", "regex"])
+async def test_search_file_names_what_it_found_as_it_was_sent(glued, search_type, fmt):
+    """Only the file's own lines hold the address; all else in the answer is ours."""
     redaction = _redaction()
-    placeholder = await redaction.asanitize(IP)
+    sent = glued.format(await redaction.asanitize(IP))
+    value = glued.format(IP)
+    found = (await _search(redaction, sent, value, search_type, fmt)).data
+    missed = (await _search(redaction, sent, MAC, search_type, fmt)).data
+    assert (found["results_count"], missed["results_count"]) == (2, 0)
+    for window in found.pop("results", []):
+        assert value in window.pop("excerpt")
+        assert window.get("matched_keywords", [sent]) == [sent]
+        assert IP not in str(window)
+    assert all(value in line for line in found.pop("matched_lines", []))
+    assert IP not in str(found) and IP not in str(missed)
+
+
+@pytest.mark.parametrize("glued", ["{0}", "{0}.1", "{0}{0}", "1{0}"])
+async def test_find_entity_asks_the_store_for_the_address(glued):
+    redaction = _redaction()
+    placeholder = glued.format(await redaction.asanitize(IP))
     row = CaseEntity(
         case_id="case_3710",
         entity_type=EntityType.IP,
-        entity_value=IP,
+        entity_value=glued.format(IP),
         evidence_id="ev_aaaaaaaaaaaa",
         mention_count=2,
         in_error_context=True,
@@ -207,8 +233,9 @@ async def test_find_entity_asks_the_store_for_the_address():
         {"entity_value": placeholder}, _context(redaction)
     )
 
-    assert store.find_entity.await_args.kwargs["entity_value"] == IP
+    assert store.find_entity.await_args.kwargs["entity_value"] == glued.format(IP)
     assert result.data["entity_value"] == placeholder
+    assert result.data["matches"][0]["entity_value"] == placeholder
     assert IP not in await _relayed(result, "find_entity", redaction)
 
 
@@ -249,7 +276,7 @@ async def test_deep_analysis_and_find_entity_do_not_turn_a_secret_back():
         {"entity_value": placeholder}, _context(redaction)
     )
 
-    assert tier2.analyze.await_args.kwargs["query"] == placeholder
+    assert tier2.analyze.await_args.kwargs["search_text"] == placeholder
     assert store.find_entity.await_args.kwargs["entity_value"] == placeholder
     assert placeholder in analysis.data["hidden_value_note"]
     assert placeholder in lookup.data["note"]

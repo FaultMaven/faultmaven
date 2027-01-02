@@ -44,9 +44,11 @@ REDACTION_PLACEHOLDER_RE = re.compile(r"<[A-Z][A-Z0-9_]*_[0-9a-f]+>")
 _REVERSE_TOKEN_RE = re.compile(r"<[^<>]+>")
 
 #: The types :meth:`CaseRedactionContext.release` turns back: those recognised
-#: by their form alone, whatever stands around them and in any letter case, so
-#: the redaction of a tool's result hides the value again. What shows a secret
-#: to be one can be the words beside it, which a result need not hold.
+#: by their form alone, in any letter case, except where digits or another
+#: address touch them. So the redaction of a tool's result hides the file's own
+#: text again, and the text turned back is never put in a prompt or a result.
+#: What shows a secret to be one can be the words beside it, which a result
+#: need not hold.
 RELEASED_TYPES = ("IP_ADDRESS", "MAC_ADDRESS", "EMAIL_ADDRESS")
 
 
@@ -354,7 +356,9 @@ class CaseRedactionContext:
         written by ``encode``, and a note for the tool's result.
 
         Only for a tool that reads this deployment's own stores and whose
-        result is redacted before the model reads it. Placeholders of
+        result is redacted before the model reads it. The text is for finding
+        only: a prompt or a result says the argument as it was sent, since an
+        address that digits touch is not redacted again. Placeholders of
         :data:`RELEASED_TYPES` are turned back. The note, empty when there is
         nothing to say, names the placeholders of this case that are not.
         """

@@ -145,7 +145,12 @@ class FindEntityTool(AgentTool):
                 "matches": [
                     {
                         "entity_type": r.entity_type.value,
-                        "entity_value": r.entity_value,
+                        # The value looked up, as it was sent.
+                        "entity_value": (
+                            entity_value
+                            if r.entity_value == search_value
+                            else r.entity_value
+                        ),
                         "evidence_id": r.evidence_id,
                         "mention_count": r.mention_count,
                         "in_error_context": r.in_error_context,

@@ -499,7 +499,8 @@ class SearchFileTool(AgentTool):
         if not query:
             return ToolResult(success=False, data=None, error="query is required")
 
-        # ``search_query`` is what is searched; the answer repeats ``query``.
+        # ``search_query`` only finds: the answer names what was sent, ``query``
+        # and its words, never the address turned back.
         search_query, hidden_note = context.redaction_ctx.release(
             query, re.escape if search_type == "regex" else str
         )
@@ -585,6 +586,16 @@ class SearchFileTool(AgentTool):
                 searched = search_file_worker.keyword_excerpts(
                     content, search_query, self.context_lines, effective_max_results
                 )
+                if search_query != query:
+                    sent = {
+                        found.lower(): word
+                        for word in query.split()
+                        for found in context.redaction_ctx.release(word)[0].split()
+                    }
+                    for window in searched[0]:
+                        window["matched_keywords"] = [
+                            sent[keyword] for keyword in window["matched_keywords"]
+                        ]
 
             # Route by output format
             if output_format == "count":

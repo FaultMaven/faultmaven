@@ -63,13 +63,19 @@ class LocalTier2Service:
     async def analyze(
         self,
         file_ref: str,
-        query: str,
         context: AnalysisContext,
         data_type: UnifiedDataType,
         *,
+        question: str,
+        search_text: str,
         redaction_ctx: Any,
     ) -> DeepAnalysisResult:
-        """Interpret the file's sections relevant to ``query``.
+        """Interpret the file's sections relevant to ``question``.
+
+        ``question`` is the query as the calling model sent it, and the only
+        form written into the prompt. ``search_text`` is the same query with
+        its hidden addresses turned back (``CaseRedactionContext.release``): it
+        only finds the sections.
 
         ``redaction_ctx`` is the turn's case redaction context (#1956): the
         sections are raw file content, and the prompt goes through it before
@@ -87,11 +93,11 @@ class LocalTier2Service:
             raw_content = raw_content.decode("utf-8", errors="replace")
 
         # Use keyword search to narrow down relevant sections
-        relevant_sections = self._find_relevant_sections(raw_content, query)
+        relevant_sections = self._find_relevant_sections(raw_content, search_text)
 
         # Build prompt and send to local LLM
         prompt = self._build_analysis_prompt(
-            query, relevant_sections, context, data_type
+            question, relevant_sections, context, data_type
         )
 
         messages = await case_redacted_messages(
@@ -160,15 +166,15 @@ class LocalTier2Service:
             backend_used="local_llm",
         )
 
-    def _find_relevant_sections(self, content: str, query: str) -> List[dict]:
+    def _find_relevant_sections(self, content: str, search_text: str) -> List[dict]:
         """The first ``max_excerpts`` sections of ``content`` around a line
-        holding any of the query's words of three or more characters, as
+        holding any of ``search_text``'s words of three or more characters, as
         ``{"text", "start", "end"}`` (1-based, inclusive lines).
 
-        Distinct words are taken in query order while they number at most
+        Distinct words are taken in order while they number at most
         ``DEEP_ANALYSIS_MAX_KEYWORDS`` and hold at most
         ``DEEP_ANALYSIS_MAX_KEYWORD_CHARS`` characters in all; the rest are
-        ignored, not refused, since the query reaches the model whole. So the
+        ignored, not refused, since the question reaches the model whole. So the
         cost is linear in the content.
 
         Each line's window spans ``context_lines`` either side and extends an
@@ -178,7 +184,7 @@ class LocalTier2Service:
         lines = content.split("\n")
         keywords: list[str] = []
         chars = 0
-        for kw in dict.fromkeys(w.lower() for w in query.split() if len(w) > 2):
+        for kw in dict.fromkeys(w.lower() for w in search_text.split() if len(w) > 2):
             chars += len(kw)
             if len(keywords) == DEEP_ANALYSIS_MAX_KEYWORDS or (
                 chars > DEEP_ANALYSIS_MAX_KEYWORD_CHARS
