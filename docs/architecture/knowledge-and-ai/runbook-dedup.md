@@ -43,6 +43,10 @@ the same allowlist as every other KB read) is the only isolation on the path.
 - **The engine scopes on the case owner** (`case.user_id`): the terminal-turn
   suggestion points at the owner's Dashboard and personal corpus.
 
+Both leave the built-in runbooks out unless the case includes them (`Case.runbook_use` is
+`all`): a runbook the case does not include is not named (owner, 2027-01-02). A case that
+uses no runbooks is still checked against personal and team ones.
+
 Accepted consequence: the two call sites may legitimately disagree on the same
 case.
 

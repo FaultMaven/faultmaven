@@ -77,6 +77,7 @@ def _kb(search_result=None) -> RunbookKnowledgeBase:
 
 def _case() -> MagicMock:
     case = MagicMock()
+    case.runbook_use = "all"
     case.case_id = "case-1"
     case.title = "Pods OOMKilled after deploy"
     case.description = "memory limit too low"
@@ -103,7 +104,7 @@ async def test_recommendation_issues_a_real_embedding_under_the_requesters_scope
     the defect.
     """
     kb = _kb()
-    service = ReportRecommendationService(runbook_kb=kb)
+    service = ReportRecommendationService(runbook_kb=kb, knowledge_service=None)
 
     with patch(_EMBED_QUERY, new=AsyncMock(return_value=[0.1] * 1024)):
         await service.get_available_report_types(
@@ -149,7 +150,7 @@ def test_search_by_text_exists_with_the_signature_both_callers_use():
 
 @pytest.mark.asyncio
 async def test_unavailable_embedder_refuses_instead_of_recommending_generate():
-    service = ReportRecommendationService(runbook_kb=_kb())
+    service = ReportRecommendationService(runbook_kb=_kb(), knowledge_service=None)
 
     with patch(
         _EMBED_QUERY, new=AsyncMock(side_effect=QueryEmbedUnavailable("no model"))
@@ -468,6 +469,7 @@ async def test_the_confirm_payload_dispatches_with_dedup_confirmed():
         deps=engine.deps, generator=None, runbooks=engine.runbooks
     )
     case = MagicMock()
+    case.runbook_use = "all"
     case.state = CaseState.RESOLVED
 
     plan = TurnCommitPlan()
@@ -535,7 +537,7 @@ async def test_the_recommendation_service_never_answers_reuse():
         scope="global",
         similarity_score=0.99,
     )
-    service = ReportRecommendationService(runbook_kb=_kb())
+    service = ReportRecommendationService(runbook_kb=_kb(), knowledge_service=None)
 
     rec = service._generate_runbook_recommendation([match])
 

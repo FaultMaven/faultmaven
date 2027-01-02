@@ -151,6 +151,20 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.15.3",
+        level="PATCH",
+        title=(
+            "The check for a similar runbook leaves out the built-in ones when the case "
+            "does not include them."
+        ),
+        body=r"""Making a runbook from a resolved case, and
+`GET /cases/{case_id}/report-recommendations`, look for a similar runbook first. Neither
+names a built-in runbook any more unless the case's `use_runbooks` and
+`use_builtin_runbooks` are both true. Personal and team runbooks are always checked.
+
+PATCH: no field, type or status changes.""",
+    ),
+    ContractChange(
         version="19.15.2",
         level="PATCH",
         title=(

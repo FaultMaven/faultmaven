@@ -118,7 +118,8 @@ async def get_report_recommendations(
 
     Returns recommendations for which reports to generate, including runbook
     suggestions based on a similarity search of the published runbooks the
-    REQUESTER can read (global ∪ their own ∪ shared to their teams). The
+    REQUESTER can read (global ∪ their own ∪ shared to their teams), less the
+    built-in ones unless the case includes them. The
     requester is the principal who will act on the answer, so their scope
     governs here; the engine's terminal-turn dedup scopes on the case owner
     (fm#1030).
@@ -175,6 +176,7 @@ async def get_report_recommendations(
         # the team arm is empty by construction, not a narrowed search).
         recommendation_service = ReportRecommendationService(
             runbook_kb=runbook_kb,
+            knowledge_service=getattr(request.app.state, "knowledge_service", None),
             team_service=getattr(request.app.state, "team_service", None),
             share_repository=getattr(request.app.state, "share_repository", None),
         )

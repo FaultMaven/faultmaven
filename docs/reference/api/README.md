@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.15.2
+**Version:** 19.15.3
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -2234,7 +2234,8 @@ Get intelligent report recommendations for a resolved case.
 
 Returns recommendations for which reports to generate, including runbook
 suggestions based on a similarity search of the published runbooks the
-REQUESTER can read (global ∪ their own ∪ shared to their teams). The
+REQUESTER can read (global ∪ their own ∪ shared to their teams), less the
+built-in ones unless the case includes them. The
 requester is the principal who will act on the answer, so their scope
 governs here; the engine's terminal-turn dedup scopes on the case owner
 (fm#1030).

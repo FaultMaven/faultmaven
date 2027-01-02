@@ -223,6 +223,16 @@ def _read_tags(
     return []
 
 
+async def without_builtin_runbooks(
+    scope: Dict[str, Any], knowledge_service: Any
+) -> Dict[str, Any]:
+    """``scope`` less the built-in runbooks. Raises when they cannot be listed."""
+    builtin = await knowledge_service.builtin_document_ids()
+    if not builtin:
+        return scope
+    return {"$and": [scope, {"parent_document_id": {"$nin": builtin}}]}
+
+
 def build_kb_scope_filter(
     owner_id: Optional[str],
     shared_ids: Optional[List[str]] = None,

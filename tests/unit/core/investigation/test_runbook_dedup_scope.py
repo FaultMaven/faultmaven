@@ -283,6 +283,41 @@ async def test_the_engine_resolver_does_not_swallow_a_team_arm_failure():
         await resolver()
 
 
+BUILTIN = ["kb_0123456789ab"]
+
+
+@pytest.mark.parametrize(
+    "switches, left_out",
+    [((True, True), False), ((True, False), True), ((False, True), True)],
+)
+async def test_a_builtin_runbook_is_looked_for_only_when_the_case_includes_it(
+    switches, left_out
+):
+    """One the case does not include is not named (owner, 2027-01-02). Personal
+    and team ones are checked even when the case uses no runbooks."""
+    engine, case = _engine(), _case()
+    engine.deps.knowledge_service = MagicMock(
+        builtin_document_ids=AsyncMock(return_value=BUILTIN)
+    )
+    whole = await engine.runbooks._runbook_dedup_scope_resolver(case)()
+    case.use_runbooks, case.use_builtin_runbooks = switches
+
+    scope = await engine.runbooks._runbook_dedup_scope_resolver(case)()
+
+    less = {"$and": [whole, {"parent_document_id": {"$nin": BUILTIN}}]}
+    assert scope == (less if left_out else whole)
+
+
+async def test_builtin_runbooks_that_cannot_be_listed_fail_the_check():
+    engine, case = _engine(), _case()
+    engine.deps.knowledge_service = MagicMock(
+        builtin_document_ids=AsyncMock(side_effect=RuntimeError("db down"))
+    )
+    case.use_builtin_runbooks = False
+    with pytest.raises(RuntimeError, match="db down"):
+        await engine.runbooks._runbook_dedup_scope_resolver(case)()
+
+
 @pytest.mark.asyncio
 async def test_the_engine_passes_its_injected_kb_and_owner_resolver_to_dedup(
     monkeypatch,

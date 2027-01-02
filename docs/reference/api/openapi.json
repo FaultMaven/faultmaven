@@ -8649,7 +8649,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "19.15.2"
+    "version": "19.15.3"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -13093,7 +13093,7 @@
     },
     "/api/v1/cases/{case_id}/report-recommendations": {
       "get": {
-        "description": "Get intelligent report recommendations for a resolved case.\n\nReturns recommendations for which reports to generate, including runbook\nsuggestions based on a similarity search of the published runbooks the\nREQUESTER can read (global \u222a their own \u222a shared to their teams). The\nrequester is the principal who will act on the answer, so their scope\ngoverns here; the engine's terminal-turn dedup scopes on the case owner\n(fm#1030).\n\nRecommendation Logic:\n- Always available: the case's terminal summary\n- Runbook: a \u226570% best-chunk match is surfaced by title and score for the\n  user to judge; below that, generation is recommended. There is no\n  auto-\"reuse\" verdict.\n\nArgs:\n    case_id: Case identifier\n    case_service: Injected case service\n    current_user: Authenticated user\n\nReturns:\n    ReportRecommendation with available types and runbook suggestion\n\nRaises:\n    400: Case not in resolved state\n    404: Case not found or access denied\n    500: Internal server error",
+        "description": "Get intelligent report recommendations for a resolved case.\n\nReturns recommendations for which reports to generate, including runbook\nsuggestions based on a similarity search of the published runbooks the\nREQUESTER can read (global \u222a their own \u222a shared to their teams), less the\nbuilt-in ones unless the case includes them. The\nrequester is the principal who will act on the answer, so their scope\ngoverns here; the engine's terminal-turn dedup scopes on the case owner\n(fm#1030).\n\nRecommendation Logic:\n- Always available: the case's terminal summary\n- Runbook: a \u226570% best-chunk match is surfaced by title and score for the\n  user to judge; below that, generation is recommended. There is no\n  auto-\"reuse\" verdict.\n\nArgs:\n    case_id: Case identifier\n    case_service: Injected case service\n    current_user: Authenticated user\n\nReturns:\n    ReportRecommendation with available types and runbook suggestion\n\nRaises:\n    400: Case not in resolved state\n    404: Case not found or access denied\n    500: Internal server error",
         "operationId": "get_report_recommendations_api_v1_cases__case_id__report_recommendations_get",
         "parameters": [
           {

@@ -8,7 +8,7 @@ from faultmaven.core.investigation.milestone_engine.regeneration import (
     _remaining_regens_for,
 )
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
-    case_retrieval_scope,
+    similar_runbook_scope,
 )
 from faultmaven.core.investigation.milestone_engine.turn_commit import TurnCommitPlan
 from faultmaven.infrastructure.concurrency import inflight
@@ -325,27 +325,27 @@ class RunbookCreator:
 
         Dedup answers for the principal who will act on the answer, the case
         driver (the effective driver, ADR-020), whose Dashboard the suggestion
-        points at (owner decision, fm#1030). It searches the same scope as
-        ``kb_qa`` (``case_retrieval_scope``, #1919): global ∪ the
-        driver's personal KB ∪ the runbooks shared to the driver's teams.
+        points at (owner decision, fm#1030). It searches
+        ``similar_runbook_scope``: the driver's personal runbooks ∪ those shared
+        to the driver's teams ∪, when the case includes them, the built-in ones.
 
-        One deliberate divergence from ``kb_qa``: the resolver does NOT degrade
-        (``raise_on_failure=True``). ``kb_qa`` narrows on a lookup failure,
-        which is wrong here, because a silently narrowed search would underpin a "checked, nothing similar"
+        One deliberate divergence from ``kb_qa``: the resolver does NOT degrade.
+        ``kb_qa`` narrows on a lookup failure, which is wrong here, because a
+        silently narrowed search would underpin a "checked, nothing similar"
         claim it did not establish. A failure raises out of the resolver, and
         ``evaluate_runbook_suggestion`` (which awaits it inside its dedup
         ``try``) takes the failure-caveat branch instead of answering.
 
         Standalone is not a failure: ``team_service`` is None there, and the
-        scope is global ∪ the driver's personal KB.
+        scope has no team arm.
         """
 
         async def _resolve() -> dict:
-            return await case_retrieval_scope(
+            return await similar_runbook_scope(
                 case,
                 team_service=self.deps.team_service,
                 share_repository=self.deps.share_repository,
-                raise_on_failure=True,
+                knowledge_service=self.deps.knowledge_service,
             )
 
         return _resolve

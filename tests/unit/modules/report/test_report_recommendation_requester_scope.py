@@ -92,7 +92,7 @@ async def test_the_requesters_scope_governs_not_the_case_owners():
     """The filter is keyed on the REQUESTER's ids — the case owner's personal
     corpus must not widen a stranger's search."""
     kb = _RecordingRunbookKB()
-    service = ReportRecommendationService(runbook_kb=kb)
+    service = ReportRecommendationService(runbook_kb=kb, knowledge_service=None)
 
     await service._find_similar_runbooks(
         _case(), requester_user_id=REQUESTER, requester_enterprise_id=ENTERPRISE
@@ -118,6 +118,28 @@ async def test_the_requesters_scope_governs_not_the_case_owners():
 
 
 @pytest.mark.unit
+async def test_a_builtin_runbook_the_case_leaves_out_is_not_searched():
+    """It is not named either (owner, 2027-01-02)."""
+    kb, case = _RecordingRunbookKB(), _case()
+    knowledge = MagicMock(builtin_document_ids=AsyncMock(return_value=["kb_shipped"]))
+    service = ReportRecommendationService(runbook_kb=kb, knowledge_service=knowledge)
+    who = dict(requester_user_id=REQUESTER, requester_enterprise_id=ENTERPRISE)
+
+    await service._find_similar_runbooks(case, **who)
+    case.use_builtin_runbooks = False
+    await service._find_similar_runbooks(case, **who)
+
+    whole, less = kb.scopes
+    left_out = {"parent_document_id": {"$nin": ["kb_shipped"]}}
+    assert less == {"$and": [whole, left_out]}
+
+    knowledge.builtin_document_ids.side_effect = RuntimeError("db down")
+    with pytest.raises(KnowledgeBaseError):
+        await service._find_similar_runbooks(case, **who)
+    assert len(kb.scopes) == 2, "a search ran under a scope that was not read whole"
+
+
+@pytest.mark.unit
 @pytest.mark.security
 @pytest.mark.asyncio
 async def test_the_requesters_team_shared_items_widen_the_scope():
@@ -127,7 +149,10 @@ async def test_the_requesters_team_shared_items_widen_the_scope():
     share_repository = MagicMock()
     share_repository.list_resource_ids = AsyncMock(return_value=["kb-shared-7"])
     service = ReportRecommendationService(
-        runbook_kb=kb, team_service=team_service, share_repository=share_repository
+        runbook_kb=kb,
+        knowledge_service=None,
+        team_service=team_service,
+        share_repository=share_repository,
     )
 
     await service._find_similar_runbooks(
@@ -156,7 +181,10 @@ async def test_a_scope_resolution_failure_is_a_typed_refusal_not_a_narrower_sear
         side_effect=RuntimeError("team lookup failed")
     )
     service = ReportRecommendationService(
-        runbook_kb=kb, team_service=team_service, share_repository=MagicMock()
+        runbook_kb=kb,
+        knowledge_service=None,
+        team_service=team_service,
+        share_repository=MagicMock(),
     )
 
     with pytest.raises(KnowledgeBaseError) as excinfo:
@@ -176,7 +204,7 @@ async def test_standalone_without_team_deps_is_a_clean_search_not_a_failure():
     single-tenant the Standalone enterprise is the one real tenant (the value
     the route binds), so the real ``usable_tenant_id`` admits it."""
     kb = _RecordingRunbookKB()
-    service = ReportRecommendationService(runbook_kb=kb)
+    service = ReportRecommendationService(runbook_kb=kb, knowledge_service=None)
 
     with patch(
         "faultmaven.providers.tenancy.factory.requested_tenant_provider",
@@ -214,7 +242,10 @@ async def test_a_requester_with_no_usable_enterprise_is_refused_not_narrowed(
     team_service = MagicMock()
     team_service.list_all_user_team_ids = AsyncMock(return_value=["team-1"])
     service = ReportRecommendationService(
-        runbook_kb=kb, team_service=team_service, share_repository=MagicMock()
+        runbook_kb=kb,
+        knowledge_service=None,
+        team_service=team_service,
+        share_repository=MagicMock(),
     )
 
     with patch(
