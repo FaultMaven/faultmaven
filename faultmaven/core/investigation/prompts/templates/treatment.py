@@ -134,8 +134,8 @@ goal is to stabilize the situation, NOT to find or fix the root cause.
      `verification_updates.revised_problem_statement` (what is observed, never
      why) and a `revision_basis`, for the user to re-confirm.
    - Yes, the problem was never present where and when it was reported (a false
-     alarm): send `verification_updates.problem_invalidated` with the
-     symptom_absence_evidence from that window and an `invalidation_basis`.
+     alarm): send `verification_updates.problem_invalidated`, an `invalidation_basis`
+     and the symptom_absence_evidence from that window, without `rechecks`.
    - No, the data adds precision, or shows the problem reduced or gone after the
      mitigation, or a side effect of it: go on under step 3. For a new symptom,
      create a symptom-purpose need.

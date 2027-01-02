@@ -65,8 +65,8 @@ CEILINGS = {
     ("diagnosis", "every-tool"): 26_028,
     ("diagnosis-verified", "no-tools"): 24_541,
     ("diagnosis-verified", "every-tool"): 25_383,
-    ("mitigation", "no-tools"): 17_453,
-    ("mitigation", "every-tool"): 17_962,
+    ("mitigation", "no-tools"): 17_457,
+    ("mitigation", "every-tool"): 17_966,
     ("treatment", "no-tools"): 20_311,
     ("treatment", "every-tool"): 20_821,
 }

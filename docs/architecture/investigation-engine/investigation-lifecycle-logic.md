@@ -1561,7 +1561,9 @@ case to where it was, records the wording, and tells the model which staged
 work it discarded.
 
 **(c) False alarm.** The LLM sends `verification_updates.problem_invalidated`
-with `symptom_absence_evidence` from where and when the symptom was reported.
+with `symptom_absence_evidence` from where and when the symptom was reported. Such
+a row re-checks nothing, so it names no `rechecks`, also when its data is uploaded
+after a mitigation or a fix (#3734).
 "Not happening right now" is not a false alarm, and neither is missing data. The
 guard refuses it once the problem was acted on (the same bar as (b)), while the
 case record holds a bound row showing the problem present after the mitigation

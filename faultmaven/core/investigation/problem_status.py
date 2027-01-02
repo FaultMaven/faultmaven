@@ -354,8 +354,8 @@ def invalidation_refusal(case: Case, evidence_ids: list[str], basis: str) -> str
         and e.category == EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
     ):
         return (
-            "a re-check after a change shows the problem gone, not that it never "
-            "existed; cite evidence from where and when it was reported"
+            "a re-check after a change shows the problem gone, not that it never was; "
+            "data of the reported window is no re-check: send it without `rechecks`"
         )
     return None
 

@@ -28,6 +28,7 @@ from faultmaven.modules.case.contracts import (
     EvidenceCategory,
     InvestigationActionType,
     InvestigationStage,
+    MitigationRecord,
     ProblemStatus,
     ProposedAction,
 )
@@ -35,6 +36,7 @@ from tests.unit.core.investigation.bound_rows import (
     bound_row,
     bound_to_add,
     mitigated,
+    upload,
 )
 from tests.unit.core.investigation.test_problem_statement_revision_and_false_alarm import (
     REVISED,
@@ -373,6 +375,37 @@ async def test_the_notice_names_only_what_is_discarded():
     assert "SYSTEM: mitigation_accepted from turn 6 not recorded" in _notices(case)
 
 
+@pytest.mark.parametrize(
+    "answer, named",
+    [
+        (_STABLE, "mitigation_disposition declared_stable"),
+        ({"milestones": {"relief": "unavailable"}}, "relief unavailable"),
+    ],
+    ids=["declared", "unavailable"],
+)
+async def test_an_offer_not_yet_accepted_keeps_nothing_held_beside_a_workaround(
+    answer, named
+):
+    """The record alone is no mitigation the answer can be about: the answer may
+    name the discarded workaround, and the offer still awaits one."""
+    engine, case = _engine(), _in_mitigation()
+    case.progress.mitigation = MitigationRecord(proposed_at_turn=4)
+    (offer,) = case.proposed_actions
+    offer.state, offer.accepted_in_turn = "pending", None
+    sent = {**_revision(), "solutions_to_add": [_WORKAROUND]}
+    await _turn(engine, case, "the log", sent)
+    case.current_turn = 6
+    await _turn(engine, case, "about the workaround", answer)
+    case = await _answer(engine, case, "no")
+
+    assert case.progress.mitigation == MitigationRecord(proposed_at_turn=4)
+    assert [a.state for a in case.proposed_actions] == ["pending"]
+    assert (
+        f"SYSTEM: {named} from turn 6 not recorded: held with a workaround that "
+        "was discarded with the revision."
+    ) in _notices(case)
+
+
 # --- which statement's row a re-check names while a revision waits ----------------
 
 
@@ -388,6 +421,19 @@ async def test_the_prompt_names_the_revised_statement_s_rows(build):
     assert not set(revised) & set(case.problem_verification.verifying_evidence_ids)
     case.proposed_actions.clear()
     assert _said_to_be_revised(case) == [], "nothing was changed yet"
+
+
+async def test_the_prompt_names_only_the_symptom_rows_the_revision_cites():
+    """A row of another category cannot have shown the problem."""
+    engine, case = _engine(), _in_mitigation()
+    sent = _revision()
+    sent["evidence_to_add"].append(_sent(_row(_GONE, "a1")))
+    sent["verification_updates"]["revision_evidence_ids"].append("new_index_1")
+    await _turn(engine, case, "here is the gateway log", sent)
+
+    shown, gone = pending_revision(case).evidence_ids
+    assert {e.category for e in case.evidence if e.evidence_id == gone} == {_GONE}
+    assert _said_to_be_revised(case) == [shown]
 
 
 @pytest.mark.parametrize(
@@ -451,6 +497,45 @@ async def test_a_row_from_the_reported_window_still_makes_one():
     window = _row(_GONE, "a1")
     await _reply(_engine(), case, _never_there(bound_to_add(case, turn=5), window))
     assert case.progress.problem_status == ProblemStatus.INVALIDATED
+
+
+async def test_data_of_the_reported_window_sent_after_the_change_is_no_re_check():
+    """Whole turns. Sent with ``rechecks`` it reads as a relief, and the refusal
+    says what to change; sent again without, it makes the false alarm."""
+    engine, case = _engine(), _in_mitigation()
+    (shown,) = case.problem_verification.verifying_evidence_ids
+    window = _row(_GONE, "a1").model_copy(
+        update={"source_file_id": upload(case, 5), "rechecks": shown}
+    )
+    sent = _never_there(window)
+    del sent["milestones"]
+    await _turn(engine, case, "the log of that hour", sent)
+    assert case.progress.problem_status == ProblemStatus.VERIFIED
+    assert "is no re-check: send it without `rechecks`" in _notices(case)
+
+    case.current_turn = 6
+    sent["evidence_to_add"][0]["rechecks"] = None
+    await _turn(engine, case, "it is the log of that hour", sent)
+    assert case.progress.problem_status == ProblemStatus.INVALIDATED
+
+
+async def test_a_symptom_row_cited_beside_a_relief_row_does_not_make_one():
+    case = _in_mitigation()
+    shown = _row(_SHOWN, "s1")
+    await _reply(_engine(), case, _never_there(bound_to_add(case, turn=5), shown))
+    assert case.progress.problem_status == ProblemStatus.VERIFIED
+
+
+async def test_the_earlier_of_two_changes_counts():
+    """A mitigation at 4, the problem re-checked gone at 5, a fix at 6."""
+    case = _in_mitigation()
+    row = bound_row(case, turn=5)
+    (fix,) = _in_treatment().proposed_actions
+    fix.accepted_in_turn = 6
+    case.proposed_actions.append(fix)
+    assert "a re-check after a change" in invalidation_refusal(
+        case, [row.evidence_id], "no timeout"
+    )
 
 
 async def test_a_re_check_after_a_fix_alone_does_not_make_one_either():
