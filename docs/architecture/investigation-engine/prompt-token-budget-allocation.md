@@ -519,7 +519,8 @@ exceeding the hard limit).
 - **`hypotheses`** (#3395) is the turn's id surface: the schema lets the model
   write against its `cn_...` and `[hyp_...]` ids, and a turn that cannot see
   them restates causes as duplicate nodes. In DIAGNOSIS it is the whole
-  `<causal_graph>` on every turn; in MITIGATION and TREATMENT, the standing
+  `<causal_graph>` on every turn, and in MITIGATION and TREATMENT while cause
+  work is live (`cause_work_live`, #3711); otherwise those two show the standing
   causes, each with its chain's node ids. It is capped at
   `CAUSAL_GRAPH_MAX_TOKENS` by whole lines, never by a head cut, and a
   per-root note is never dropped while the notes fit: over the cap each
@@ -630,15 +631,17 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
 
 **Where the boundary is.** The fallback is for a target the template cannot
 fit. The template is most of the jar: on a minimal case (`len // 4`, through
-`get_prompt_for_case`, after #3734) the investigating templates
-measure 25,049 (DIAGNOSIS), 17,457 (MITIGATION) and 20,311 (TREATMENT) tokens
-with no tools, and 26,028, 17,966 and 20,821 with every tool name. DIAGNOSIS on
+`get_prompt_for_case`, after #3711) the investigating templates
+measure 25,049 (DIAGNOSIS), 20,150 (MITIGATION) and 22,934 (TREATMENT) tokens
+with no tools, and 26,028, 20,659 and 23,445 with every tool name. MITIGATION and
+TREATMENT end with the cause rules while cause work is live; once it is not they
+measure 17,560 and 20,344 with no tools, 18,069 and 20,854 with every tool name. DIAGNOSIS on
 a symptom-verified case, as every squeezed late turn of the stored corpus was,
 measures 24,541 and 25,383:
 Zone 1's procedure renders only until the symptom is verified. The smallest
-target that emits the main template on a minimal case is 11,360 (INQUIRY),
-19,160 (MITIGATION), 22,014 (TREATMENT) and 26,752 (DIAGNOSIS; 27,731 with
-tools).
+target that emits the main template on a minimal case is 11,519 (INQUIRY),
+21,854 (MITIGATION), 24,639 (TREATMENT) and 26,754 (DIAGNOSIS; 27,733 with
+tools); with no cause work live, 19,264 (MITIGATION) and 22,049 (TREATMENT).
 Below those, every turn runs on the fallback (about 560 tokens), so a target
 chosen to fit a small model's window gives investigations no evidence,
 conversation or KB context: serve the model with a larger window instead.

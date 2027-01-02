@@ -414,7 +414,8 @@ The **mitigation insert**: apply a temporary fix to stop active impact when an A
 4. Request post-fix data — metrics, error rates, user observation — confirming the symptom has stopped.
 5. Post-mitigation data the user submitted that shows the problem relieved: (1) record a `symptom_absence_evidence` row in `evidence_to_add` with `rechecks` naming a row that showed the problem (the symptom is no longer present, while the cause may persist), (2) emit `mitigation_verified=True`; the engine derives `mitigation.verified` + `completed_at_turn` from that bound row (#2100). The user's own account ("it's stable") is theirs to give, never a row: emit `mitigation_disposition: declared_stable`.
 6. Iterate if ineffective — propose a modified approach, stay in the mitigation insert.
-7. Whether to form hypotheses here follows the single rule: do so iff `cause_state ∈ {UNKNOWN, CANDIDATES}`. There is no separate ban tied to being mid-mitigation.
+7. Put the mitigation first, and the cause second (#3711). Each reply deals with the steps, the rollback and the re-check of the relief before anything about the cause. What the user's data shows about the cause is recorded in the same response, with the same fields and rules as in DIAGNOSIS. Nothing about the cause is asked for until the mitigation has been carried out; from then on the re-check is the first ask until it is recorded or the user cannot run it, and an ask about the cause may follow it.
+8. Correct the problem statement when new data shows that it is wrong: a revision for the user to re-confirm, or a false alarm (#3734).
 
 **`mitigation_verified`** — Emitted with the post-mitigation re-check; recorded only when a `symptom_absence_evidence` row bound to the problem is observed at or after the mitigation's attempt, with no bound persistence after it (#2100). Subjective confirmation ("it's better", "seems stable") is `mitigation_disposition: declared_stable`, recorded as the user's declaration, never as verified. Forward-only: `mitigation.accepted`/`.verified`/`.disposition` are never reset. The case returns to DIAGNOSIS via the `current_stage` property's fall-through (the "Mitigating" branch requires neither a verdict nor a disposition).
 
@@ -429,7 +430,7 @@ The **mitigation insert**: apply a temporary fix to stop active impact when an A
 
 **Anti-Patterns:**
 
-- Pursuing root cause analysis during MITIGATION
+- Asking for data about the cause before the mitigation is carried out, or in place of its re-check
 - Giving up after one failed attempt
 - Not stating the fix is temporary or not providing rollback
 
@@ -562,14 +563,19 @@ Stage instructions are injected as `{adaptive_instructions}` in `INVESTIGATION_B
 | ----- | ----------------- | ---- |
 | INQUIRY | `INQUIRY_TEMPLATE` (YOUR TASK section) | Self-contained shell |
 | DIAGNOSIS | `_select_diagnosis_block(case)` | cause_state-driven (see below); single block |
-| MITIGATION | `mitigation_instructions(given)` | Injected as `{adaptive_instructions}` |
-| TREATMENT | `treatment_instructions(given)` | Injected as `{adaptive_instructions}` |
+| MITIGATION | `mitigation_instructions(given)` | Injected as `{adaptive_instructions}`; the cause rules follow it while `cause_work_live(case)` (see below) |
+| TREATMENT | `treatment_instructions(given)` | The same |
 | TERMINAL | `TERMINAL_TEMPLATE` | Self-contained shell |
 | Knowledge query | `knowledge_query_instructions(given)` | Replaces stage dispatch entirely |
 
 #### cause_state-driven investigation guidance
 
-Post-redesign there is **no path fork**. `_select_diagnosis_block(case)` returns a
+**In MITIGATION and TREATMENT** the cause rules (`_HYPOTHESIS_EVIDENCE_ORDERING_BLOCK` and the
+chain-emission block) and the whole `<causal_graph>` are shown while `cause_work_live(case)`
+(`cause_assurance.py`, #3711): the cause is not identified, or the latest fix whose outcome was
+observed failed. Otherwise the prompt has neither, and `<working_hypotheses>` lists the standing causes.
+
+**In DIAGNOSIS**, post-redesign, there is **no path fork**. `_select_diagnosis_block(case)` returns a
 single block — `rca_diagnosis_block(given)` plus the chain-emission block — and
 `_get_diagnosis_focus_emphasis(zone)` (the zone the record selects, #2811) renders beside it as
 `{focus_emphasis}`, at the top of the prompt's per-turn tail (#613). The hypothesis-creation mandate

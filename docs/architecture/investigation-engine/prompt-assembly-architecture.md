@@ -220,8 +220,8 @@ The `{adaptive_instructions}` placeholder is filled by `_select_diagnosis_block(
 | Stage / mode | Adaptive instructions |
 | --- | --- |
 | DIAGNOSIS | `rca_diagnosis_block(given)` + `_CHAIN_EMISSION_BLOCK` (the focus emphasis renders separately, below) |
-| MITIGATION | `mitigation_instructions(given)` |
-| TREATMENT | `treatment_instructions(given)` |
+| MITIGATION | `mitigation_instructions(given)`, then the cause rules while `cause_work_live(case)` (#3711): `_HYPOTHESIS_EVIDENCE_ORDERING_BLOCK` + `_CHAIN_EMISSION_BLOCK` |
+| TREATMENT | `treatment_instructions(given)`, then the same |
 | Knowledge query | `knowledge_query_instructions(given)` |
 
 `rca_diagnosis_block(given)` is composed from a shared vocabulary of sub-blocks (`_DIAGNOSIS_ZONES_PREAMBLE`, `_EVIDENCE_REQUEST_FORMAT_BLOCK`, `_URGENCY_RECOGNITION_BLOCK`). The hypothesis-creation mandate (`_HYPOTHESIS_EVIDENCE_ORDERING_BLOCK`) is contained inside it and reached on every DIAGNOSIS turn — the former path-conditional blocks (`_SYMPTOM_VALIDATION_BLOCK`, `_GATE3_PENDING_BLOCK`, `_POST_MITIGATION_RCA_PREFIX`) and their pre-mitigation emission ban were removed. See `agent-stage-playbook.md` for the current DIAGNOSIS routing.

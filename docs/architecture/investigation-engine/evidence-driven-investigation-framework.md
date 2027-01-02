@@ -221,7 +221,7 @@ There is no separate confirmation turn. The agent proposes, the user acts (or do
 
 ### 3.3 MITIGATION Stage
 
-**Purpose**: Apply a temporary fix to stop the bleeding. This is a controlled detour — stabilize the situation, then return to diagnosis for root cause analysis.
+**Purpose**: Apply a temporary fix to stop the bleeding. Stabilizing the situation comes first; the cause comes second, and the case then returns to DIAGNOSIS.
 
 **Entry**: User complies with a proposed mitigation action during DIAGNOSIS (inferred from submitted results).
 
@@ -237,12 +237,13 @@ Mitigation is **not assumed to be one-shot**. It is dynamic, interactive, and po
 **Evidence types accepted**:
 
 - `symptom_absence_evidence` — confirmation the symptom is no longer present after the workaround (the cause may persist)
+- `symptom_evidence` and `causal_evidence`, as in DIAGNOSIS
 
 **Exit condition**: The problem is re-checked relieved after the mitigation (a `symptom_absence_evidence` row bound to the problem, from which the engine derives `mitigation.verified`), or the mitigation carries a disposition — the user's declaration (`declared_stable`) or the stall's choice (`proceed_unmitigated`), #2100 → post-mitigation behavior depends on `rca_infeasible` (see [Lifecycle Logic §2.4](./investigation-lifecycle-logic.md#24-diagnostic-feasibility-advisory-signal)). Default: return to **DIAGNOSIS** for root cause analysis. When `rca_infeasible=True`: agent proposes closure as mitigated (User-Agent Handshake). The user can always override in either direction.
 
 **No re-entry under forward-only design**: Once the mitigation is verified or disposed of, the case returns to the unified flow for the rest of the investigation. As shipped, the LLM still emits `mitigation_accepted` / `mitigation_verified` symbols, which the engine materializes into the single forward-only `progress.mitigation: MitigationRecord` (INV-24) — acceptance/verification are set-once, the engine does not reset them, and the case does not re-enter a "Mitigating" detour on the same investigation. The `current_stage` display property falls through to "Investigating" once the mitigation is verified or carries a disposition. If a regression occurs afterward, the agent handles it opportunistically in-flow (analogous to extended diagnosis after a failed fix); if the regression is fundamentally a different problem, the user opens a new linked case. Mitigation attempts are preserved in the `action_attempts` list for history and audit.
 
-**Scope**: The agent should NOT pursue root cause analysis during MITIGATION. Focus solely on applying and verifying the temporary fix.
+**Scope**: The temporary fix comes first: its steps, its rollback and its re-check. What the data shows about the cause is recorded meanwhile, by the same rules as in DIAGNOSIS, and an ask about the cause never replaces the re-check (#3711).
 
 ### 3.4 TREATMENT Stage (Iterative Resolution)
 
@@ -476,8 +477,8 @@ two tables play distinct roles and never carry duplicate information.
 
 | Category | Description | Used In Stage | Example |
 |----------|-------------|--------------|---------|
-| `symptom_evidence` | Data showing the problem exists | DIAGNOSIS, TREATMENT | Error logs, latency spikes, alert notifications |
-| `causal_evidence` | Data bearing on why the problem happened: a change, OR a measured state that is the hypothesised mechanism itself | DIAGNOSIS, TREATMENT | Deploy logs, config diffs, code changes; a filesystem at 100%, an exhausted pool, a reached limit |
+| `symptom_evidence` | Data showing the problem exists | every stage | Error logs, latency spikes, alert notifications |
+| `causal_evidence` | Data bearing on why the problem happened: a change, OR a measured state that is the hypothesised mechanism itself | every stage | Deploy logs, config diffs, code changes; a filesystem at 100%, an exhausted pool, a reached limit |
 | `symptom_absence_evidence` | Confirmation the symptom is gone after a workaround (cause may persist) | MITIGATION | Post-mitigation metrics, error-rate drop |
 | `causal_absence_evidence` | Confirmation the root cause is eliminated after the fix (RESOLVED also needs the symptom row at or after it) | TREATMENT | Submitted post-fix metrics, clean logs |
 
@@ -721,9 +722,9 @@ This model enforces the constraint: **a hypothesis must exist before evidence ca
 
 The single-shot validation pattern still works — the agent creates a hypothesis and links causal evidence in the same turn. The constraint only prevents causal classification without any hypothesis at all.
 
-### 6.3 Hypotheses Within DIAGNOSIS and TREATMENT
+### 6.3 Hypotheses Within Each Stage
 
-Hypotheses are created and managed during both DIAGNOSIS and TREATMENT:
+Hypotheses are created and managed in every stage, with the same reply fields:
 
 **In DIAGNOSIS** (initial investigation):
 
@@ -739,7 +740,7 @@ Hypotheses are created and managed during both DIAGNOSIS and TREATMENT:
 - The agent requests targeted new data, then forms **new hypotheses** that account for all evidence (original + failure + new)
 - This is a limited-use capability — most investigations resolve on the first fix. Extended diagnosis handles the minority of cases that need iteration
 
-Hypotheses are not used during MITIGATION (focused on applying and verifying the temporary fix).
+**In MITIGATION**, the temporary fix comes first. Data that shows something about the cause still forms, supports or refutes a hypothesis (#3711).
 
 ---
 
