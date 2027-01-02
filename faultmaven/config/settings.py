@@ -2408,8 +2408,8 @@ class KnowledgeSettings(BaseSettings):
         validation_alias="INVESTIGATION_RUNBOOKS_DEFAULT",
         description="Whether a new case's investigation may search runbooks.",
     )
-    # Off, the safer default: the built-in runbooks were checked against vendor
-    # documentation, but their commands were not run.
+    # Off: the built-in runbooks are an optional extra, with no guarantee that
+    # they help, so leaving them out is the lower risk.
     investigation_builtin_runbooks_default: bool = Field(
         default=False,
         validation_alias="INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT",

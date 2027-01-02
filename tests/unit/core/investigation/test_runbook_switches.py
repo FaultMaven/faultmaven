@@ -339,7 +339,7 @@ class TestTheTurnsRecord:
 
 
 def test_the_shipped_default_searches_only_the_users_own(monkeypatch):
-    """The safer default, kept once they were all reviewed (owner, 2027-01-02)."""
+    """The built-in runbooks are an optional extra (owner, 2027-01-02)."""
     for name in ("RUNBOOKS", "BUILTIN_RUNBOOKS"):
         monkeypatch.delenv(f"INVESTIGATION_{name}_DEFAULT", raising=False)
     shipped = KnowledgeSettings(_env_file=None)
