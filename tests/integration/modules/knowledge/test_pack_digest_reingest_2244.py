@@ -277,9 +277,9 @@ TITLE, TAGS = {"title": "Operator title"}, {"tags": ["edited"]}
     ],
 )
 async def test_an_edit_survives_a_chunks_only_change(
-    factory, tmp_path, edit, legacy  # noqa: F811
+    factory, tmp_path, monkeypatch, edit, legacy  # noqa: F811
 ):
-    """A1, and review item 4: an edit writes no new generation, so the content
+    """A1, and review item 4: an edit leaves the content as it was, so its
     hash alone read it as unedited. Pin (title, tags). Mutation:
     ``fields_digest`` over the content alone. ``item_type`` and a metadata key
     fail on e8cfe73e: the re-ingest wrote RUNBOOK back and dropped the key.
@@ -287,6 +287,7 @@ async def test_an_edit_survives_a_chunks_only_change(
     ``updated_at`` and content) fails on b1893598: the edit was replaced."""
     world = _world(factory, tmp_path)
     await _ingest(world, _pack("v0"))
+    _embedder(monkeypatch)  # a new type re-indexes (#3702)
     await world.service.update_document_metadata(DOC, principal="user-1", **edit)
     if legacy:
         await _restamp(world, {PACK_CONTENT_HASH_KEY: MD_HASH})

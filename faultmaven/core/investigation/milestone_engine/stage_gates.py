@@ -2602,7 +2602,7 @@ def _apply_stage_gate_signals(
                 metadata,
                 "SYSTEM: 'mitigation_accepted' was not re-registered — the "
                 "case's single mitigation record already registered "
-                "acceptance (no mitigation re-entry, INV-24). Treat the "
+                "acceptance (no mitigation re-entry). Treat the "
                 "executed workaround as part of the standing mitigation: "
                 "record the post-mitigation re-check (rechecks) or the "
                 "user's declaration (mitigation_disposition).",

@@ -151,6 +151,23 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.15.4",
+        level="PATCH",
+        title=(
+            "Search shows a knowledge document's current title, tags and type after an "
+            "edit that leaves its text alone (#3702)."
+        ),
+        body=r"""`PUT /knowledge/documents/{document_id}` with a new `title` or `tags` and no
+`content` changed the document, but searches and a turn's `sources` kept the old ones
+until the text was next edited. They now use the current ones at once, and rank by the
+current title. Sources already stored with a message keep the title they had.
+
+A new `document_type` now re-indexes the document, so it can answer the same 413 and 503
+as new `content`, and then nothing is saved.
+
+PATCH: no field, type or status changes.""",
+    ),
+    ContractChange(
         version="19.15.3",
         level="PATCH",
         title=(

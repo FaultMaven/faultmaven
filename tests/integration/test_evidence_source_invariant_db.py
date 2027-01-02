@@ -31,33 +31,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from faultmaven.config.settings import set_env_var
+from tests.integration.test_alembic_migrations import prepare_database
 
 pytestmark = pytest.mark.integration
 
 
 @asynccontextmanager
 async def _fresh_db_session(db_path: str) -> AsyncIterator[AsyncSession]:
-    """Run all migrations on a fresh SQLite file and yield a session over it.
+    """Yield a session over a migrated SQLite file of the test's own.
 
     The session is closed and its engine disposed on exit, on the test's own
     loop: an undisposed engine's pooled aiosqlite connection is collected
     unclosed later, and its worker thread then reports to a closed loop.
     """
-    import subprocess
-    import sys
-
-    env = os.environ.copy()
-    set_env_var(env, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
-    # Use the running interpreter rather than hardcoding ``.venv/bin/python``;
-    # the local-dev venv path does not exist in the CI runner (Python lives
-    # at /opt/hostedtoolcache/Python/.../python there).
-    subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
-        cwd=Path(__file__).parents[2],
-        env=env,
-        check=True,
-        capture_output=True,
-    )
+    prepare_database("head", f"sqlite:///{db_path}")
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", future=True)
     try:
         async with AsyncSession(engine, expire_on_commit=False) as session:

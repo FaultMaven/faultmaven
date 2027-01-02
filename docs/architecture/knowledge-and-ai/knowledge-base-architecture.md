@@ -321,7 +321,9 @@ turn's filter: `own` adds the built-in runbooks' ids, read from `knowledge_items
 turn, as an exclusion, and `none` gives no filter at all, which every reader refuses. When
 the built-in ids cannot be read, the case searches none rather than all. Where `own` leaves
 nothing to search, as for a user with no runbooks of their own, the turn goes as under
-`none` (`why_no_search`), and its record says which of the two it was. The user's own
+`none` (`why_no_search`), and its record says which of the two it was. The prompt of such a
+turn gives no instruction about runbooks or the knowledge base (`get_prompt_for_case`'s
+`runbooks`); FaultMaven's description of itself still names both. The user's own
 question about the knowledge base follows the switches too: a runbook the case does not
 include is not mentioned, and a miss is reported as none found among the runbooks this case
 uses. The check for a similar runbook leaves the built-in ones out unless the case is
@@ -556,7 +558,7 @@ Managed through the Knowledge module (`/api/v1/knowledge/`):
 - `POST /documents` — Upload document (SQLite record + chunked vector indexing). Its accepted formats are in [Ingestion Details](#ingestion-details); others are rejected with 415.
 - `GET /documents` — List documents — reads from SQLite. **Note:** `domain=`, `service=`, and `severity=` filter query params are specified but not yet implemented; all documents in scope are returned.
 - `GET /documents/{id}` — Get specific document (SQLite + file from disk)
-- `PUT /documents/{id}` — Update document metadata in-place (`update_document_metadata`: loads the row, applies updates, persists, and re-indexes ChromaDB on content change). New content is stored as sent, line endings normalised, and never rewritten; content holding a credential or a destructive command is refused with 422 naming each one's line and type, and nothing is saved (#2012, [Case-Scoped PII Redaction](../security/case-scoped-pii-redaction.md) §Knowledge Item Titles).
+- `PUT /documents/{id}` — Update document metadata in-place (`update_document_metadata`: loads the row, applies updates, persists, and re-indexes ChromaDB when the content or the type changes). A new title or new tags write only the row, which every search reads them from (#3702). New content is stored as sent, line endings normalised, and never rewritten; content holding a credential or a destructive command is refused with 422 naming each one's line and type, and nothing is saved (#2012, [Case-Scoped PII Redaction](../security/case-scoped-pii-redaction.md) §Knowledge Item Titles).
 - `DELETE /documents/{id}` — Delete document and remove from ChromaDB
 - `POST /search` — Semantic search (vector embeddings + hybrid reranker) across user's authorized scopes
 - `POST /documents/search` — Full-text keyword search over document **title and content**, on word boundaries (#1288). Scored `0.7 * title + 0.3 * content` on a 0–1 scale; documents matching neither field are not returned. Distinct from `/search` — no vector retrieval.

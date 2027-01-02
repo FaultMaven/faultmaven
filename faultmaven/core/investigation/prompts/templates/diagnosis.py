@@ -36,6 +36,8 @@ Why: [diagnostic value]"
 """
 
 
+_ALSO_ON_BAD_DATA = " — also when you raise\n    `missing_critical_data`"
+
 # Universal evidence-needs lifecycle rules — composed into the
 # INVESTIGATING dispatch blocks (_RCA_DIAGNOSIS_BLOCK,
 # MITIGATION_INSTRUCTIONS, TREATMENT_INSTRUCTIONS).
@@ -47,7 +49,8 @@ Why: [diagnostic value]"
 # is NOT restated here — context_builder/evidence_needs.py renders it once at the top
 # of the <evidence_needs> block (design §6.1). Restating it would burn
 # tokens for no signal.
-_EVIDENCE_NEEDS_LIFECYCLE_BLOCK = """\
+_EVIDENCE_NEEDS_LIFECYCLE_BLOCK = (
+    """\
 **EVIDENCE NEEDS (demand-side pool):**
 The case carries a pool of needs — what data would advance the
 investigation. You see it in <evidence_needs>; you mutate it via
@@ -118,8 +121,9 @@ investigation. You see it in <evidence_needs>; you mutate it via
   `journal_entries` with `entry_type: "blocker"`:
   - when output the user shared shows a check cannot run in their
     environment (its tool is missing, access is denied): record it that
-    turn, quoting the item and the reason — also when you raise
-    `missing_critical_data`;
+    turn, quoting the item and the reason"""
+    + _ALSO_ON_BAD_DATA
+    + """;
   - for a refusal no `causal_verification` need carries: quote the item
     refused and what the refusal covers (the item, or the boundary it
     states).
@@ -132,6 +136,11 @@ investigation. You see it in <evidence_needs>; you mutate it via
   evidence on record at any time, earlier included. Otherwise ask for a
   source still available.
 """
+)
+#: The same block for TREATMENT, whose schema has no ``missing_critical_data``.
+_EVIDENCE_NEEDS_LIFECYCLE_TREATMENT = _EVIDENCE_NEEDS_LIFECYCLE_BLOCK.replace(
+    _ALSO_ON_BAD_DATA, ""
+)
 
 
 # RCA addendum — three-step pool evaluation at hypothesis creation.
@@ -475,7 +484,9 @@ def _kb_none(given: GivenTools, carried: bool = False) -> str:
     )
 
 
-def _search_strategy(given: GivenTools, carried: bool = False) -> str:
+def _search_strategy(
+    given: GivenTools, carried: bool = False, runbooks: bool = True
+) -> str:
     """Where each kind of fact comes from, naming only the tools ``given``."""
     kb = has(given, "kb_qa")
     searchers = present(given, *EVIDENCE_SEARCH_TOOLS)
@@ -491,10 +502,14 @@ def _search_strategy(given: GivenTools, carried: bool = False) -> str:
         "  this incident. Call it when USING RUNBOOKS above says to; never for\n"
         "  incident facts (deployments, error counts, config values).\n"
         if kb
-        else "- Hypotheses: reason from your own knowledge and any runbook in\n"
-        "  "
-        + ("<tool_results> " if carried else "<knowledge_context> below ")
-        + "(diagnostic approaches and fix steps).\n"
+        else (
+            "- Hypotheses: reason from your own knowledge and any runbook in\n"
+            "  "
+            + ("<tool_results> " if carried else "<knowledge_context> below ")
+            + "(diagnostic approaches and fix steps).\n"
+            if runbooks
+            else "- Hypotheses: reason from your own knowledge.\n"
+        )
     )
     text += (
         f"- {named}: facts from the user's files, what happened, never fix\n"
@@ -680,44 +695,17 @@ def zone_1_procedure(given: GivenTools, carried: bool = False) -> str:
 # renders in the prompt's per-turn tail as {focus_emphasis}, not in this block
 # (#613).
 # =============================================================================
-def rca_diagnosis_block(given: GivenTools, carried: bool = False) -> str:
-    """The DIAGNOSIS stage instructions, naming only the tools ``given``."""
+_LEADING_CAUSE_FROM_A_RUNBOOK = """\
+A leading Cause from USING RUNBOOKS above is one hypothesis here: test it (step 3)
+and propose its fix (step 4) like any other. With none (no retrieved runbook was
+relevant, or only `Cause Z: Unidentified` applied), form hypotheses from the
+"""
+
+
+def _using_runbooks(given: GivenTools, carried: bool) -> str:
+    """How to use a runbook: for a case that has some to search."""
     return (
-        """
-**FOCUS: DIAGNOSIS** (Understand the problem, find the cause, propose a solution)
-
-"""
-        + _diagnosis_zones_preamble(given)
-        + """
-"""
-        + _HYPOTHESIS_EVIDENCE_ORDERING_BLOCK
-        + """
-"""
-        + _EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK
-        + """
-**HYPOTHESIS STATE — REFUTED vs RETIRED:**
-- REFUTED = evidence directly disproves the hypothesis. When setting
-  state=REFUTED you MUST also supply `refutation_reason` (max 200 chars)
-  citing the specific evidence that disproves it. Example: "metrics at
-  14:02 show only 12/50 pool connections in use, ruling out exhaustion."
-  state=REFUTED and refutation_reason travel together as a pair — an
-  update carrying one without the other is rejected. The reason is not the
-  disproof; the disproof is the evidence row, linked REFUTES to the
-  hypothesis or its chain root (RULING OUT A CAUSE).
-- RETIRED = abandoning a hypothesis without disproof (superseded by a
-  stronger hypothesis, lower priority, blocked on data). No reason field
-  is required on RETIRED.
-
-Do NOT use REFUTED as a shortcut for "I no longer want to pursue this."
-That's RETIRED. REFUTED claims disproof and requires evidence; RETIRED is
-the appropriate state when there is no disproof to cite.
-
-**OBJECTIVE:**
-Build a complete understanding of the problem through evidence collection, hypothesis
-formation, and root cause identification. End this stage by proposing a concrete action
-for the user to execute — their compliance implies acceptance and transitions to TREATMENT.
-
-**USING RUNBOOKS (Zone 2 only):**
+        """**USING RUNBOOKS (Zone 2 only):**
 """
         + _kb_first(given, carried)
         + """□ Retrieved runbooks are structured around per-Cause subsections (`### Cause A`,
@@ -766,17 +754,61 @@ for the user to execute — their compliance implies acceptance and transitions 
 """
         + _kb_none(given, carried)
         + """"""
-        + _search_strategy(given, carried)
+    )
+
+
+def rca_diagnosis_block(
+    given: GivenTools, carried: bool = False, runbooks: bool = True
+) -> str:
+    """The DIAGNOSIS stage instructions, naming only the tools ``given``;
+    ``carried`` and ``runbooks`` as in ``evidence_grounding_block``."""
+    return (
+        """
+**FOCUS: DIAGNOSIS** (Understand the problem, find the cause, propose a solution)
+
+"""
+        + _diagnosis_zones_preamble(given)
+        + """
+"""
+        + _HYPOTHESIS_EVIDENCE_ORDERING_BLOCK
+        + """
+"""
+        + _EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK
+        + """
+**HYPOTHESIS STATE — REFUTED vs RETIRED:**
+- REFUTED = evidence directly disproves the hypothesis. When setting
+  state=REFUTED you MUST also supply `refutation_reason` (max 200 chars)
+  citing the specific evidence that disproves it. Example: "metrics at
+  14:02 show only 12/50 pool connections in use, ruling out exhaustion."
+  state=REFUTED and refutation_reason travel together as a pair — an
+  update carrying one without the other is rejected. The reason is not the
+  disproof; the disproof is the evidence row, linked REFUTES to the
+  hypothesis or its chain root (RULING OUT A CAUSE).
+- RETIRED = abandoning a hypothesis without disproof (superseded by a
+  stronger hypothesis, lower priority, blocked on data). No reason field
+  is required on RETIRED.
+
+Do NOT use REFUTED as a shortcut for "I no longer want to pursue this."
+That's RETIRED. REFUTED claims disproof and requires evidence; RETIRED is
+the appropriate state when there is no disproof to cite.
+
+**OBJECTIVE:**
+Build a complete understanding of the problem through evidence collection, hypothesis
+formation, and root cause identification. End this stage by proposing a concrete action
+for the user to execute — their compliance implies acceptance and transitions to TREATMENT.
+
+"""
+        + (_using_runbooks(given, carried) if runbooks else "")
+        + _search_strategy(given, carried, runbooks)
         + _pick_targets(given)
         + """
 """
         + _zone_searches(given, carried)
         + """**YOUR PROGRESSION:**
 
-A leading Cause from USING RUNBOOKS above is one hypothesis here: test it (step 3)
-and propose its fix (step 4) like any other. With none (no retrieved runbook was
-relevant, or only `Cause Z: Unidentified` applied), form hypotheses from the
-evidence directly. You may do several steps in one turn if the evidence supports it.
+"""
+        + (_LEADING_CAUSE_FROM_A_RUNBOOK if runbooks else "Form hypotheses from the\n")
+        + """evidence directly. You may do several steps in one turn if the evidence supports it.
 
 1. **Verify the Problem** — Confirm what's happening using evidence the user
    provides. While the symptom is unverified, VERIFYING THE SYMPTOM in this
@@ -933,7 +965,7 @@ and let TREATMENT run the failure analysis; do not keep it pending.
 - User asks clarifying questions about the command itself
 - User brings NEW DIAGNOSTIC evidence WITHOUT executing the fix — a competing
   cause, a dispute of the fix, or fresh data they gathered instead of running it.
-  This is not post-fix output; it REOPENS diagnosis (INV-33 zone exit). Leave
+  This is not post-fix output; it REOPENS diagnosis. Leave
   solution_accepted unset, engage the new signal, and resume root-cause analysis.
 
 """

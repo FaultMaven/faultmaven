@@ -9,9 +9,9 @@ whole content of this one: a conversion that produced some drafts and some
 errors is ``'partial'``, and a schema that refused it would fail the write at
 the end of a job that had already done its work.
 
-So every claim below is a round trip through a real row, over a database built
-by the real migration runner (``python -m alembic``, the same invocation
-``test_alembic_migrations.py`` uses) rather than by ``create_all`` — the
+So every claim below is a round trip through a real row, over a copy of the
+database the real migration runner built (``prepare_database`` in
+``test_alembic_migrations.py``) rather than one ``create_all`` made — the
 constraint under test has to be the one a deployment gets.
 
 Both directions, on the same run: the value must be admitted, AND a value that
@@ -19,41 +19,13 @@ was never in the set must still be refused. Either alone is satisfied by a
 schema with no constraint at all.
 """
 
-import os
-import shlex
 import sqlite3
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-from faultmaven.config.settings import set_env_var
+from tests.integration.test_alembic_migrations import prepare_database
 
 pytestmark = pytest.mark.integration
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _alembic(command: str, database_url: str) -> None:
-    """Run one alembic command, failing loudly. Mirrors the sibling suite's
-    runner: ``sys.executable -m alembic`` so PATH cannot hijack it, and
-    ``PYTHONPATH`` prepended so ``env.py`` binds to THIS checkout rather than to
-    an editable install pointing somewhere else."""
-    env = os.environ.copy()
-    set_env_var(env, "DATABASE_URL", database_url)
-    existing = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = (
-        f"{PROJECT_ROOT}{os.pathsep}{existing}" if existing else str(PROJECT_ROOT)
-    )
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", *shlex.split(command)],
-        cwd=PROJECT_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, f"alembic {command} failed:\n{result.stderr}"
 
 
 def _accepts(db_path: str, job_id: str, status: str) -> bool:
@@ -89,7 +61,7 @@ def _accepts(db_path: str, job_id: str, status: str) -> bool:
 def db(tmp_path):
     """A throwaway database at head — the schema a deployment actually gets."""
     path = tmp_path / "conversion_status.db"
-    _alembic("upgrade head", f"sqlite:///{path}")
+    prepare_database("head", f"sqlite:///{path}")
     return str(path)
 
 

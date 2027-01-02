@@ -528,6 +528,39 @@ class TestPrepareDatabase:
             assert not Path(f"{db}{sidecar}").exists()
         assert get_tables(str(db)) == ["alembic_version", "rev_a"]
 
+    def test_a_copy_has_the_schema_of_a_fresh_upgrade(self, tmp_path):
+        """The real build: every object and column, and the settings the file keeps.
+
+        A table alembic rebuilds gets its constraints and indexes in the order of
+        a set, another in each run, so those are compared without their order."""
+        fresh, copy = tmp_path / "fresh.db", tmp_path / "copy.db"
+        result = run_alembic("upgrade head", f"sqlite:///{fresh}")
+        assert result.returncode == 0, result.stderr
+        prepare_database("head", f"sqlite:///{copy}")
+
+        def schema(db: Path) -> dict[str, list]:
+            def query(sql: str) -> list[tuple]:
+                return query_rows(str(db), sql)
+
+            objects = query("SELECT type, name, tbl_name, sql FROM sqlite_master")
+            settings = ("journal_mode", "page_size", "encoding", "auto_vacuum")
+            return {
+                "objects": sorted(
+                    (*names, sorted(x.strip(" ,\t") for x in (sql or "").split("\n")))
+                    for *names, sql in objects
+                ),
+                "columns": sorted(
+                    query(
+                        "SELECT m.name, c.cid, c.name FROM sqlite_master m, "
+                        "pragma_table_info(m.name) c WHERE m.type = 'table'"
+                    )
+                ),
+                "settings": [query(f"PRAGMA {name}") for name in settings],
+            }
+
+        assert set(get_tables(str(fresh))) >= set(EXPECTED_TABLES)
+        assert schema(copy) == schema(fresh)
+
     def test_only_an_absolute_sqlite_file_is_prepared(self, builds):
         for url in ("sqlite:///relative.db", "sqlite://", "postgresql://h/db"):
             with pytest.raises(AssertionError):

@@ -89,8 +89,11 @@ PREFIX_ALLOWLIST = {
     "page_capture_hint",
     # Constant per processing mode: the standard grounding block, or the
     # observation-time definition alone when knowledge_query / agent_meta
-    # waive grounding. A mode turn misses the cache, which is correct.
+    # waive grounding. A mode turn misses the cache, which is correct. TREATMENT
+    # leaves out one line, for a field its schema lacks.
     "evidence_grounding",
+    # The pointer to a section only some stages and modes hold, or "" (#3709).
+    "compliance_rule",
     # Constant per processing mode: the reasoning block, or "" when waived.
     "diagnostic_reasoning",
     # The turn's given tool set, stated (#1939). It varies with the deployment
@@ -105,6 +108,9 @@ PREFIX_ALLOWLIST = {
     # The advisor block's note that tool calls are not banned actions: present
     # when the turn gives tools. Varies with the given set only, as above.
     "tool_results_rule",
+    # "knowledge base matches", or "" on a case with no runbook to search. Changes
+    # with the case's switches or its driver's own runbooks, a few times at most.
+    "knowledge_matches",
     # The unseen-text rule's scope sentence (rendered on a turn that gives any
     # tool) and its reading sentence (search_file when it is given, else say
     # what could not be seen) (#2401). Both vary with the given set only.

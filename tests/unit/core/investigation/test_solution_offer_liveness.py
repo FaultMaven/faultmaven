@@ -915,9 +915,9 @@ class TestMitigationRejectionCoherence:
         await _make_engine().responses._apply_investigation_updates(
             case, _milestone_updates(mitigation_accepted=True), metadata
         )
-        assert "was not re-registered" in "\n".join(
-            metadata.get("system_notices") or []
-        )
+        notices = "\n".join(metadata.get("system_notices") or [])
+        assert "was not re-registered" in notices
+        assert "INV-" not in notices  # the model has no list of our invariants
         assert second.state == "pending"
         assert "mitigation_accepted" not in metadata["milestones_completed"]
 

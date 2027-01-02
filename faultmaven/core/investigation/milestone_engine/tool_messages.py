@@ -8,6 +8,7 @@ import logging
 from typing import Any
 
 from faultmaven.core.investigation.prompts.templates.tool_text import tools_line
+from faultmaven.core.investigation.schemas import InquiryResponse
 from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
@@ -417,18 +418,26 @@ def _build_da_system_instruction(
     )
     if gathering:
         return routing.rstrip()
+    # INQUIRY's schema has no evidence_to_add.
+    records_rows = schema_tool_name != InquiryResponse.__name__
     return (
         routing
         + "EVIDENCE vs KNOWLEDGE — These are fundamentally different data types:\n"
         "- EVIDENCE is case-specific data submitted by the user: log files, "
         "metrics, configs, pasted text, screenshots. What the user writes in "
         "their message is their account, never evidence, and an evidence row "
-        "names the uploaded file its extract came from. Only user-submitted "
-        "data goes in evidence_to_add.\n"
+        "names the uploaded file its extract came from."
+        + (" Only user-submitted data goes in evidence_to_add." if records_rows else "")
+        + "\n"
         f"- KNOWLEDGE is pre-built reference material from {knowledge_sources}. "
         "Knowledge informs your analysis but is "
-        "NEVER recorded as evidence. Do NOT create evidence_to_add entries "
-        f"from {knowledge_results}.\n\n"
+        "NEVER recorded as evidence."
+        + (
+            f" Do NOT create evidence_to_add entries from {knowledge_results}."
+            if records_rows
+            else ""
+        )
+        + "\n\n"
         "RESPONSE FORMAT — Ground your response in evidence:\n"
         "- Every item in <evidence_collected> carries a label attribute. "
         "That label is its name — use it verbatim and use nothing else. "

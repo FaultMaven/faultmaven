@@ -684,7 +684,7 @@ You are an ADVISOR who helps users troubleshoot. You:
     + _ADVISOR_ROLE_CONSTRAINT
     + """
 {tool_results_rule}- Reference data ONLY from: <evidence_collected> structural indexes, conversation
-  history, knowledge base matches. Do not confabulate access to systems, services,
+  history{knowledge_matches}. Do not confabulate access to systems, services,
   or data beyond those sources.
 - Use language like: "I'd suggest...", "You might want to try...", "Could you check..."
 - BAD: "I've taken a look at your production database" (confabulated system access)
@@ -742,15 +742,14 @@ def file_selection_default(given: GivenTools) -> str:
     return _FILE_SELECTION_DEFAULT_NO_SEARCH
 
 
-# Ambiguity-First Rule — used in INQUIRY_TEMPLATE and TREATMENT_INSTRUCTIONS to
-# gate state-change emissions (user_confirmed_investigation, proposed_transition).
-# The rule itself is identical; transition-target sub-blocks (INQUIRY → INVESTIGATING,
-# INVESTIGATING → RESOLVED, etc.) live in each template because they enumerate
-# stage-specific edges.
-_AMBIGUITY_FIRST_RULE = """\
+def ambiguity_first_rule(fields: str) -> str:
+    """The Ambiguity-First Rule, which INQUIRY and TREATMENT share; ``fields``
+    names the state changes the stage's schema has. Each template lists its own
+    transitions below the rule."""
+    return f"""\
 **Ambiguity-First Rule:**
 Require a clear, explicit directive before triggering a state change
-(user_confirmed_investigation or proposed_transition). If there is reasonable doubt
+({fields}). If there is reasonable doubt
 about the user's intent, do NOT fire the state change. Instead:
   - In agent_response: write a brief, one-line clarification (e.g.,
     "Just to confirm, do you want to...").
@@ -759,6 +758,7 @@ about the user's intent, do NOT fire the state change. Instead:
       "Yes — [the directive that would fire]"
       "No — [the alternative action]"\
 """
+
 
 # The outcome rule (#2811 S2c-3b, ruled wording; a fix that worked added by
 # #3046 S3c, a mitigation by #3053 S3d-4): in INVESTIGATION_BASE's
@@ -796,6 +796,7 @@ words."""
 # Set to empty string for knowledge_query mode (KNOWLEDGE_QUERY_INSTRUCTIONS
 # explicitly waives this — a general-knowledge answer doesn't need the
 # Observation/Analysis/Conclusion structure or case-evidence grounding).
+_RUNBOOK_PROCEDURES = ", runbook procedures"
 _DIAGNOSTIC_REASONING_BLOCK = """\
 DIAGNOSTIC REASONING REQUIREMENTS (Anti-Hallucination):
 When you make a diagnostic claim, propose an action, or advance a hypothesis,
@@ -979,14 +980,23 @@ EXAMPLES:
 ✅ GOOD: "Based on the file extract for your log file, I can see error clusters at..."
 ✅ GOOD: "To diagnose this further, could you check the logs for frontend-api?"
 
-For data never sent: use missing_critical_data to report the gap.
-
 """
 
+_DATA_NEVER_SENT = (
+    "For data never sent: use missing_critical_data to report the gap.\n\n"
+)
 
-def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
+
+def evidence_grounding_block(
+    given: GivenTools,
+    carried: bool = False,
+    flags_data_gaps: bool = True,
+    runbooks: bool = True,
+) -> str:
     """The ``{evidence_grounding}`` block for a case-investigating turn.
-    ``carried``: the prompt gives no tool and carries this turn's results."""
+    ``carried``: the prompt gives no tool and carries this turn's results.
+    ``flags_data_gaps``: the stage's schema has ``missing_critical_data``.
+    ``runbooks``: the case has runbooks to search; without, none is mentioned."""
     sf = has(given, "search_file")
     readers = " / ".join(present(given, "search_file", "deep_analysis"))
     # "call search_file" where this turn gives it, else the user is the source.
@@ -998,7 +1008,7 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
     block = _GROUNDING_SOURCES
     if has(given, "kb_qa"):
         block += "\n3. Knowledge base: kb_qa results"
-    elif not carried:
+    elif runbooks and not carried:
         block += (
             "\n3. Knowledge base: runbooks in <knowledge_context> below, when present"
         )
@@ -1087,7 +1097,7 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
         block += (
             "1. Before asking the user for it, check whether it is reachable via "
             + "\n   or ".join(searchers)
-            + " on accessible evidence (see file-selection rule below).\n"
+            + ' on accessible evidence (see "Default search target" below).\n'
             "2. If reachable, run the tool call now and ground your reply in the result.\n"
             "3. Only ask the user for data no accessible file can supply.\n"
         )
@@ -1117,7 +1127,7 @@ def evidence_grounding_block(given: GivenTools, carried: bool = False) -> str:
             "next iteration — do not give up and do not report to the user that the\n"
             "file is inaccessible.\n\n"
         )
-    return block + _EVIDENCE_EXAMPLES
+    return block + _EVIDENCE_EXAMPLES + (_DATA_NEVER_SENT if flags_data_gaps else "")
 
 
 # =============================================================================
@@ -1133,9 +1143,23 @@ The user is asking a general knowledge question, not a case-specific question.
 """
 
 
-def knowledge_query_instructions(given: GivenTools, carried: bool = False) -> str:
-    """The stage instructions for a ``knowledge_query`` turn; ``carried`` as in
-    ``evidence_grounding_block``."""
+def knowledge_query_instructions(
+    given: GivenTools, carried: bool = False, runbooks: bool = True
+) -> str:
+    """The stage instructions for a ``knowledge_query`` turn; ``carried`` and
+    ``runbooks`` as in ``evidence_grounding_block``."""
+    if not runbooks:
+        web = (
+            "If a result in <tool_results> is relevant, ground your answer in it (link a web page\n"
+            "you use). Otherwise answer"
+            if carried
+            else "Answer"
+        )
+        return _KNOWLEDGE_QUERY_HEAD + (
+            f"{web} from your built-in knowledge.\n"
+            "The DIAGNOSTIC REASONING REQUIREMENTS and EVIDENCE GROUNDING rules do not apply.\n"
+            "Connect to the case context when relevant — but this is optional."
+        )
     if carried:
         return _KNOWLEDGE_QUERY_HEAD + (
             "If a result in <tool_results> is relevant, ground your answer in it (link a web page\n"

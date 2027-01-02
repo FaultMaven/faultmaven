@@ -147,16 +147,12 @@ class TestTheSearchIsTheModelsChoice:
         assert "kb_qa" not in mitigation_instructions(NO_TOOLS)
         assert "kb_qa" not in treatment_instructions(NO_TOOLS)
 
-    def test_every_template_that_names_the_section_uses_its_name(self):
+    def test_only_the_stage_that_has_the_section_is_pointed_at_it(self):
+        """INQUIRY is not given the DIAGNOSIS template, so it names no part of it."""
         assert "**USING RUNBOOKS (Zone 2 only):**" in rca_diagnosis_block(DEFAULT_GIVEN)
-        naming = [
-            text
-            for text in vars(inquiry).values()
-            if isinstance(text, str) and "Cause-attribution behaviour" in text
-        ]
-        assert naming, "premise: INQUIRY's confirm turn points at the section"
-        for text in naming:
-            assert "USING RUNBOOKS section for Cause-attribution" in _flat(text)
+        texts = [text for text in vars(inquiry).values() if isinstance(text, str)]
+        assert any("held back during INQUIRY" in text for text in texts), "premise"
+        assert [text for text in texts if "USING RUNBOOKS" in text] == []
 
 
 def _diagnosis_case() -> Case:

@@ -36,7 +36,7 @@ class TestSchemaPromptInstruction:
 
     def test_inquiry_schema_omits_field_documentation(self):
         """InquiryResponse has no evidence_trail / milestones / outcome —
-        "outcome: REQUIRED" against that schema is a contradiction."""
+        "outcome: …" against that schema is a contradiction."""
         text = _schema_prompt_instruction(InquiryResponse.model_json_schema())
         assert SCHEMA_INSTRUCTIONS not in text
         assert "You MUST respond with valid JSON" in text

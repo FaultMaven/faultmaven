@@ -40,6 +40,7 @@ from faultmaven.core.investigation.prompts.templates.blocks import (
 )
 from faultmaven.core.investigation.prompts.templates.diagnosis import (
     _EVIDENCE_NEEDS_LIFECYCLE_BLOCK,
+    _EVIDENCE_NEEDS_LIFECYCLE_TREATMENT,
     _EVIDENCE_REQUEST_FORMAT_BLOCK,
     _URGENCY_RECOGNITION_BLOCK,
     rca_diagnosis_block,
@@ -512,7 +513,7 @@ def _fallback_relief_lines() -> list[str]:
 
 
 def _inquiry_hint() -> str:
-    text = _flat(INQUIRY_TEMPLATE)
+    text = _flat(get_prompt_for_case(inquiry_case(), "hi", given_tools=DEFAULT_GIVEN))
     return _section(
         text, "3. URGENCY CLASSIFICATION", "4. PROPOSE THE PROBLEM STATEMENT"
     )
@@ -664,7 +665,8 @@ def test_each_blocker_kind_reopens_by_its_own_rule():
 #: TREATMENT text this change leaves byte for byte as it was. #3683 recaptured
 #: both TREATMENT texts and the tool-less MITIGATION one: each asks for data as
 #: LISTED FILES says. The two with-tools rows were recaptured when the runbook
-#: search became the model's choice.
+#: search became the model's choice, and both TREATMENT rows for #3709, which cut
+#: what that stage's schema or prompt lacks.
 _STAGE_DIGESTS_ON_MAIN = {
     ("mitigation", "tools"): (
         "7b05c98787f30bbe0521bc21deb702e2c0fde0a27424ad10bf3215dc0d9d2ae8"  # pragma: allowlist secret
@@ -673,25 +675,30 @@ _STAGE_DIGESTS_ON_MAIN = {
         "e48e87a8ff874a547d487e37e477b4dd8d922ed96b7e6cff703d72e7fa42957d"  # pragma: allowlist secret
     ),
     ("treatment", "tools"): (
-        "ddc8270f4cac8f57373e4073cdc4613852bbc25f319026d74e2ea8647ce20562"  # pragma: allowlist secret
+        "45b57d0407799e1619f41f70fbf32b89293561e9deddb97a1a96e1af3f8393c9"  # pragma: allowlist secret
     ),
     ("treatment", "toolless"): (
-        "d296ec021d926516c7cebdc3064adc6bd6cf440a8c58c1a634c114d9a459278c"  # pragma: allowlist secret
+        "a1ac7a0b0fca4a967df8e561e48a7a4b8834fecfc59c1e5d2186db77abdaa5e4"  # pragma: allowlist secret
     ),
 }
 
 
 @pytest.mark.parametrize(
-    "stage, render",
-    [("mitigation", mitigation_instructions), ("treatment", treatment_instructions)],
+    "stage, render, shared",
+    [
+        ("mitigation", mitigation_instructions, _EVIDENCE_NEEDS_LIFECYCLE_BLOCK),
+        ("treatment", treatment_instructions, _EVIDENCE_NEEDS_LIFECYCLE_TREATMENT),
+    ],
 )
 @pytest.mark.parametrize(
     "given, label", [(DEFAULT_GIVEN, "tools"), (NO_TOOLS, "toolless")]
 )
-def test_mitigation_and_treatment_text_is_unchanged(stage, render, given, label):
+def test_mitigation_and_treatment_text_is_unchanged(
+    stage, render, shared, given, label
+):
     text = render(given)
-    assert text.count(_EVIDENCE_NEEDS_LIFECYCLE_BLOCK) == 1
-    masked = text.replace(_EVIDENCE_NEEDS_LIFECYCLE_BLOCK, "<<SHARED>>")
+    assert text.count(shared) == 1
+    masked = text.replace(shared, "<<SHARED>>")
     digest = hashlib.sha256(masked.encode()).hexdigest()
     assert digest == _STAGE_DIGESTS_ON_MAIN[(stage, label)]
 

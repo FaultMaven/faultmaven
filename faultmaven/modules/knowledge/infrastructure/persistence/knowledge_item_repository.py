@@ -68,6 +68,7 @@ from faultmaven.infrastructure.persistence.models import (
     KnowledgeItemModel,
     ResourceShareModel,
 )
+from faultmaven.models.interfaces import AdmittedRow
 from faultmaven.modules.knowledge.domain.models.knowledge_item import (
     KnowledgeItem,
     KnowledgeItemType,
@@ -403,9 +404,12 @@ class KnowledgeItemRepository(ABC):
         pass
 
     @abstractmethod
-    async def admitted_generations(self, item_ids: Sequence[str]) -> Dict[str, str]:
+    async def admitted_generations(
+        self, item_ids: Sequence[str]
+    ) -> Dict[str, AdmittedRow]:
         """Of ``item_ids``, each whose row is complete, published (#2397) and not
-        marked (#3566), mapped to the ``vector_generation`` it carries (#2388).
+        marked (#3566), mapped to its ``AdmittedRow``: the ``vector_generation``
+        it carries (#2388), its title and its tags.
 
         The KB retrieval admission rule, in ONE query: a chunk is served only
         when its parent is a key here and the chunk carries that key's
@@ -987,14 +991,19 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
                 f"Failed to resolve visible knowledge item ids: {e}"
             ) from e
 
-    async def admitted_generations(self, item_ids: Sequence[str]) -> Dict[str, str]:
-        """One SELECT of each complete, published row's id and generation."""
+    async def admitted_generations(
+        self, item_ids: Sequence[str]
+    ) -> Dict[str, AdmittedRow]:
+        """One SELECT over the complete, published rows."""
         ids = sorted({i for i in item_ids if i})
         if not ids:
             return {}
         try:
             stmt = select(
-                KnowledgeItemModel.item_id, KnowledgeItemModel.vector_generation
+                KnowledgeItemModel.item_id,
+                KnowledgeItemModel.vector_generation,
+                KnowledgeItemModel.title,
+                KnowledgeItemModel.tags,
             ).where(
                 and_(
                     KnowledgeItemModel.item_id.in_(ids),
@@ -1004,7 +1013,10 @@ class DatabaseKnowledgeItemRepository(KnowledgeItemRepository):
                 )
             )
             result = await self.db.execute(stmt)
-            return {item_id: generation for item_id, generation in result.all()}
+            return {
+                item_id: AdmittedRow(generation, title, tuple(tags or ()))
+                for item_id, generation, title, tags in result.all()
+            }
 
         except Exception as e:
             logger.error(
@@ -1484,10 +1496,14 @@ class InMemoryKnowledgeItemRepository(KnowledgeItemRepository):
                 visible.add(item_id)
         return visible
 
-    async def admitted_generations(self, item_ids: Sequence[str]) -> Dict[str, str]:
-        """Each committed complete, published row's id and generation."""
+    async def admitted_generations(
+        self, item_ids: Sequence[str]
+    ) -> Dict[str, AdmittedRow]:
+        """Each committed complete, published row."""
         return {
-            item_id: item.vector_generation
+            item_id: AdmittedRow(
+                item.vector_generation, item.title, tuple(item.tags or ())
+            )
             for item_id in {i for i in item_ids if i}
             if (item := self._items.get(item_id)) is not None
             and item.ingest_complete

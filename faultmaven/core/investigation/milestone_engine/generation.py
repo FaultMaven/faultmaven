@@ -123,7 +123,7 @@ from faultmaven.modules.case.contracts import Case
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.model_context import prompt_sizing_identity
-from faultmaven.utils.schema_converter import omit_schema_properties
+from faultmaven.utils.schema_converter import omit_schema_properties, response_schema
 
 from .affordances import (
     _schema_prompt_instruction,
@@ -2436,7 +2436,7 @@ class StructuredOutputGenerator:
                                 exception_log_name(rebuild_exc),
                             )
 
-        schema = schema_model.model_json_schema()
+        schema = response_schema(schema_model)
 
         def _request_shape(reduced: bool) -> tuple[Any, Any]:
             """The strategy and prompt for the full schema, or for the schema
