@@ -567,12 +567,20 @@ words; the user declares what is data (#1930).
   the request: the model judged that data does not show the state, and
   the engine cannot tell which upload shows what (#1938). That data
   still answers any earlier request that was waiting.
+- The model judges whether two requests ask for the same output (#3697).
+  Wherever the prompt says to name an output, it names none if, since the
+  last change to the system (an applied fix is one; there may be none), the
+  user submitted output that shows the state they now report, or was asked
+  to submit that output and has not. Output from before a change does not
+  show its result, even when the user says a new run printed the same: that
+  is their account, and the output to name is one taken after the change.
 - The engine finds the named lines in the user's message (after
   reversing PII placeholders) and takes the full lines between them. An
   anchor that matches nothing is dropped (`block_unmatched`). A block
-  already offered on the case is never offered again, and a state
-  request is not repeated while an earlier one waits with no data
-  submitted since.
+  already offered on the case is never offered again.
+- The engine makes a request for a different output while others wait, up to
+  three waiting (`MAX_WAITING_STATE_REQUESTS`), and never one that waits in
+  the same words. It counts a request it drops (`state_request_dropped`).
 - A located block that is the user speaking to the assistant is dropped
   (`block_user_prose`, #2718): every non-blank line holds a double-quoted
   span (`"…"` or `“…”`) and opens, at its first character, with one of:
@@ -623,7 +631,7 @@ words; the user declares what is data (#1930).
   before the turn is consumed. A click that saves nothing (the offer is
   already saved, or holds no output) is answered without a model call.
 - Counter: `faultmaven_chat_data_offer_events_total{event=offered|
-  state_requested|block_unmatched|block_user_prose|saved}`.
+  state_requested|state_request_dropped|block_unmatched|block_user_prose|saved}`.
 
 ### 5.4 Evidence Creation Pipeline (single path)
 

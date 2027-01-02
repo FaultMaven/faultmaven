@@ -39,6 +39,10 @@ logger = logging.getLogger(__name__)
 #: The engine result's metadata key naming the offer a turn made, if any.
 TURN_METADATA_CHAT_DATA_OFFER = "chat_data_offer_id"
 
+#: Most state requests that wait on a case at once. Three left unanswered are
+#: the user's "no": ignoring a request is how they decline it.
+MAX_WAITING_STATE_REQUESTS = 3
+
 
 def _comparable(line: str) -> str:
     """A line as an anchor is compared: surrounding whitespace ignored.
@@ -137,14 +141,19 @@ def _offered_block_keys(case: Case) -> set[str]:
     return {key for offer in case.chat_data_offers for key in offer.block_keys}
 
 
-def _state_request_open(case: Case) -> bool:
-    """Is a state request still waiting? Then a new state report is not asked
-    about again: asking every time the user says "still stable" would be
-    nagging, not cooperation. A request closes on the first later turn that
-    submits data (``close_state_requests``)."""
-    return any(
-        offer.request and offer.decided_at_turn is None
+def _may_request(case: Case, request: str) -> bool:
+    """Is ``request`` made, given the state requests still waiting? Whether two
+    name the same output is the model's judgement (``_CHAT_DATA_BLOCK``); this
+    holds without it: no more than ``MAX_WAITING_STATE_REQUESTS`` wait, and none
+    twice in the same words, case and spacing aside (#3697)."""
+    waiting = [
+        offer.request.casefold().split()
         for offer in case.chat_data_offers
+        if offer.request and offer.decided_at_turn is None
+    ]
+    return (
+        len(waiting) < MAX_WAITING_STATE_REQUESTS
+        and request.casefold().split() not in waiting
     )
 
 
@@ -178,8 +187,8 @@ def mint_chat_data_offer(
 
     ``state_report`` is the model's ``StateReport``: the message reports the
     state of the user's system with no data showing it, and names the output
-    that would. It is asked for unless an earlier request is still waiting with
-    nothing submitted since. A turn that submitted data closes the earlier
+    that would. It is asked for within the bound of ``_may_request``; a request
+    past it is dropped and counted. A turn that submitted data closes the earlier
     requests first (``close_state_requests``) and does not stop this one: the
     model sets a request only when it judged this turn's data does not show
     the reported state, and the engine cannot tell which upload shows what
@@ -235,14 +244,13 @@ def mint_chat_data_offer(
             ):
                 seen.add(key)
                 blocks.append(block)
-    request = (getattr(state_report, "request", None) or "").strip() or None
-    if request is not None and _state_request_open(case):
+    request = reverse((getattr(state_report, "request", None) or "").strip()) or None
+    if request is not None and not _may_request(case, request):
+        CHAT_DATA_OFFER_EVENTS_TOTAL.labels(event="state_request_dropped").inc()
         request = None
     if not blocks and request is None:
         return None
-    offer = ChatDataOffer(
-        turn=case.current_turn, blocks=blocks, request=reverse(request or "") or None
-    )
+    offer = ChatDataOffer(turn=case.current_turn, blocks=blocks, request=request)
     case.chat_data_offers.append(offer)
     CHAT_DATA_OFFER_EVENTS_TOTAL.labels(
         event="offered" if blocks else "state_requested"

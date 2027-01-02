@@ -428,9 +428,11 @@ def _unseen_text(given: GivenTools, carried: bool) -> str:
 # INQUIRY_TEMPLATE and INVESTIGATION_BASE. The user declares what is data: the
 # model only names the blocks, by their first and last line, and the output a
 # reported state needs; the engine finds the lines in the user's own message
-# and offers the choices. The model is told not to mention them, because the
-# engine drops a block it cannot find and does not repeat a waiting request, so
-# a reply promising buttons could be wrong.
+# and offers the choices. Whether an output was already asked for is a question
+# of meaning, so the model judges it; the engine only bounds the requests that
+# wait (#3697). The model is told not to mention the choices, because the engine
+# drops a block it cannot find and a request past that bound, so a reply
+# promising buttons could be wrong.
 _CHAT_DATA_BLOCK = """\
 DATA IN THE USER'S MESSAGE (chat_data_blocks):
 What the user writes in their message is their account — a claim, never
@@ -456,6 +458,13 @@ shown to you with a file_id.
   gone, the fix worked, it's still failing) and they submitted no data showing
   it this turn, set `system_state_report.request` to the output that would show
   it: name the check or command, in one short phrase.
+- Wherever these instructions say to name an output in `system_state_report`,
+  leave the field empty if, since the last change to the system (an applied fix
+  is one; there may be none), the user submitted output that shows the state they
+  now report, or was asked to submit that output and has not. Output from before
+  a change does not show its result, even when the user says a new run printed
+  the same: that is their account, and the output to name is one taken after the
+  change.
 - Reason from what the user wrote this turn as their account of what they saw.
   Do not ask them for that output in your reply, and do not mention saving,
   buttons or re-submitting: FaultMaven asks and offers the choices itself.\

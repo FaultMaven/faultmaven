@@ -630,13 +630,18 @@ def test_the_id_line_does_not_say_only_marked_items_can_be_read(tools):
         assert line[1] == "pass the id of an item"
 
 
+#: Tokens added to every prompt since ``main``'s output was taken, on purpose: #3697's
+#: rule on when to name an output.
+ADDED_SINCE = 115
+
+
 def test_the_fixed_text_is_no_longer_than_it_was():
     now = cases.fixed_tokens()
     longer = {
         (name, tools): count - ORACLE["fixed_tokens"][name][tools]
         for name, row_ in now.items()
         for tools, count in row_.items()
-        if count > ORACLE["fixed_tokens"][name][tools]
+        if count > ORACLE["fixed_tokens"][name][tools] + ADDED_SINCE
     }
     assert longer == {}
 
