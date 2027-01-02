@@ -103,9 +103,6 @@ def _case(stage=InvestigationStage.DIAGNOSIS, *, key_refuted: bool) -> Case:
     elif stage == InvestigationStage.TREATMENT:
         case.progress.solution_accepted = True
     assert case.current_stage == stage
-    if stage != InvestigationStage.DIAGNOSIS:
-        # No cause work is live, so the stage condenses the graph (#3711).
-        case.progress.cause_state = CauseState.IDENTIFIED
     for h_id, statement, state, reason in (
         (_CAUSE, "app-02's clock runs 247 s fast", HypothesisState.VALIDATED, None),
         (
@@ -159,6 +156,13 @@ def test_the_graph_names_what_is_excluded_on_record():
     assert "Refuted because: the gateway rejected with a time check" in block
 
 
+def _settled(stage, *, key_refuted: bool) -> Case:
+    """No cause work is live, so the stage condenses the graph (#3711)."""
+    case = _case(stage, key_refuted=key_refuted)
+    case.progress.cause_state = CauseState.IDENTIFIED
+    return case
+
+
 @pytest.mark.parametrize(
     "stage", [InvestigationStage.TREATMENT, InvestigationStage.MITIGATION]
 )
@@ -166,14 +170,14 @@ def test_a_condensed_stage_block_keeps_the_exclusions(stage):
     """The charter-1 challenge came after the fix, in TREATMENT, whose block
     shows the standing causes. The refuted competitor and the summary
     must survive the condensing, or the answer is re-derived from scratch."""
-    working = _working(_case(stage, key_refuted=True))
+    working = _working(_settled(stage, key_refuted=True))
     assert f"[{_KEY}] app-02 signs with a stale signing key (REFUTED)" in working
     assert "Refuted because: the gateway rejected with a time check" in working
     assert f"Ruled out on record: {_KEY}" in working
 
 
 def test_a_condensed_stage_block_says_when_nothing_is_excluded():
-    working = _working(_case(InvestigationStage.TREATMENT, key_refuted=False))
+    working = _working(_settled(InvestigationStage.TREATMENT, key_refuted=False))
     assert "Ruled out on record: nothing." in working
 
 
