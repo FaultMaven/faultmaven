@@ -221,7 +221,7 @@ There is no separate confirmation turn. The agent proposes, the user acts (or do
 
 ### 3.3 MITIGATION Stage
 
-**Purpose**: Apply a temporary fix to stop the bleeding. Stabilizing the situation comes first; the cause comes second, and the case then returns to DIAGNOSIS.
+**Purpose**: Apply a temporary fix to stop the bleeding. Stabilizing the situation comes first; the cause and its permanent fix come second.
 
 **Entry**: User complies with a proposed mitigation action during DIAGNOSIS (inferred from submitted results).
 
@@ -238,12 +238,13 @@ Mitigation is **not assumed to be one-shot**. It is dynamic, interactive, and po
 
 - `symptom_absence_evidence` — confirmation the symptom is no longer present after the workaround (the cause may persist)
 - `symptom_evidence` and `causal_evidence`, as in DIAGNOSIS
+- `causal_absence_evidence` — only for the result of a permanent fix that arrives while the stage is open, never for the mitigation
 
-**Exit condition**: The problem is re-checked relieved after the mitigation (a `symptom_absence_evidence` row bound to the problem, from which the engine derives `mitigation.verified`), or the mitigation carries a disposition — the user's declaration (`declared_stable`) or the stall's choice (`proceed_unmitigated`), #2100 → post-mitigation behavior depends on `rca_infeasible` (see [Lifecycle Logic §2.4](./investigation-lifecycle-logic.md#24-diagnostic-feasibility-advisory-signal)). Default: return to **DIAGNOSIS** for root cause analysis. When `rca_infeasible=True`: agent proposes closure as mitigated (User-Agent Handshake). The user can always override in either direction.
+**Exit condition**: The problem is re-checked relieved after the mitigation (a `symptom_absence_evidence` row bound to the problem, from which the engine derives `mitigation.verified`), or the mitigation carries a disposition — the user's declaration (`declared_stable`) or the stall's choice (`proceed_unmitigated`), #2100 → post-mitigation behavior depends on `rca_infeasible` (see [Lifecycle Logic §2.4](./investigation-lifecycle-logic.md#24-diagnostic-feasibility-advisory-signal)). Default: **DIAGNOSIS** for root cause analysis, or **TREATMENT** when a permanent fix was accepted meanwhile. When `rca_infeasible=True`: agent proposes closure as mitigated (User-Agent Handshake). The user can always override in either direction.
 
 **No re-entry under forward-only design**: Once the mitigation is verified or disposed of, the case returns to the unified flow for the rest of the investigation. As shipped, the LLM still emits `mitigation_accepted` / `mitigation_verified` symbols, which the engine materializes into the single forward-only `progress.mitigation: MitigationRecord` (INV-24) — acceptance/verification are set-once, the engine does not reset them, and the case does not re-enter a "Mitigating" detour on the same investigation. The `current_stage` display property falls through to "Investigating" once the mitigation is verified or carries a disposition. If a regression occurs afterward, the agent handles it opportunistically in-flow (analogous to extended diagnosis after a failed fix); if the regression is fundamentally a different problem, the user opens a new linked case. Mitigation attempts are preserved in the `action_attempts` list for history and audit.
 
-**Scope**: The temporary fix comes first: its steps, its rollback and its re-check. What the data shows about the cause is recorded meanwhile, by the same rules as in DIAGNOSIS, and an ask about the cause never replaces the re-check (#3711).
+**Scope**: The temporary fix comes first: its steps, its rollback and its re-check. What the data shows about the cause is recorded meanwhile, by the same rules as in DIAGNOSIS, and no ask about the cause comes before the re-check's or replaces it (#3711).
 
 ### 3.4 TREATMENT Stage (Iterative Resolution)
 
@@ -361,7 +362,7 @@ Gate milestones drive stage transitions. They are **set by the LLM in structured
 | `solution_accepted` | User acknowledges executing proposed solution | DIAGNOSIS → TREATMENT |
 | `solution_verified` | User confirms fix worked (via User-Agent Handshake) | TREATMENT → RESOLVED |
 | `mitigation_accepted` | User acknowledges executing proposed temp fix | DIAGNOSIS → MITIGATION |
-| `mitigation_verified` | User confirms mitigation worked (subjective confirmation sufficient) | MITIGATION → DIAGNOSIS (return for RCA) |
+| `mitigation_verified` | User confirms mitigation worked (subjective confirmation sufficient) | MITIGATION → DIAGNOSIS (return for RCA), or TREATMENT when a permanent fix was accepted meanwhile |
 
 **How inference works**: The system (or classification layer) detects whether the user's input matches the expected evidence of the proposed action. This is distinct from the three other transition types:
 
@@ -391,17 +392,17 @@ Only variables that pass both design tests are progress indicators: (a) they mus
 ```python
 # Stage is computed from gate milestones
 def current_stage(case) -> InvestigationStage:
+    if case.mitigation_accepted and not case.mitigation_settled:
+        return InvestigationStage.MITIGATION
     if case.solution_accepted and not case.solution_verified:
         return InvestigationStage.TREATMENT
-    if case.mitigation_accepted and not case.mitigation_verified:
-        return InvestigationStage.MITIGATION
     return InvestigationStage.DIAGNOSIS
 ```
 
 Key properties:
 
 - **No regression**: Once in TREATMENT, the case stays in TREATMENT (extended diagnosis happens within TREATMENT)
-- **Mitigation is a detour**: MITIGATION always returns to DIAGNOSIS when verified
+- **Mitigation is a detour**: once it is verified the case goes to DIAGNOSIS, or to TREATMENT when a permanent fix was accepted meanwhile
 - **Inference-based**: Non-disposition case actions are inferred from user compliance, not explicit confirmation
 
 ### 4.4 What Happened to the 9 Old Milestones?
@@ -480,7 +481,7 @@ two tables play distinct roles and never carry duplicate information.
 | `symptom_evidence` | Data showing the problem exists | every stage | Error logs, latency spikes, alert notifications |
 | `causal_evidence` | Data bearing on why the problem happened: a change, OR a measured state that is the hypothesised mechanism itself | every stage | Deploy logs, config diffs, code changes; a filesystem at 100%, an exhausted pool, a reached limit |
 | `symptom_absence_evidence` | Confirmation the symptom is gone after a workaround (cause may persist) | MITIGATION | Post-mitigation metrics, error-rate drop |
-| `causal_absence_evidence` | Confirmation the root cause is eliminated after the fix (RESOLVED also needs the symptom row at or after it) | TREATMENT | Submitted post-fix metrics, clean logs |
+| `causal_absence_evidence` | Confirmation the root cause is eliminated after the fix (RESOLVED also needs the symptom row at or after it) | TREATMENT; MITIGATION for a permanent fix's result | Submitted post-fix metrics, clean logs |
 
 Contextual material (architecture diagrams, baseline configs,
 deployment timestamps) is data, not evidence — it lives on
@@ -1213,6 +1214,7 @@ stateDiagram-v2
             [*] --> DIAGNOSIS
             DIAGNOSIS --> MITIGATION: user complies with<br/>proposed temp fix
             MITIGATION --> DIAGNOSIS: mitigation_verified
+            MITIGATION --> TREATMENT: mitigation_verified,<br/>permanent fix accepted
             DIAGNOSIS --> TREATMENT: user complies with<br/>proposed solution
             TREATMENT --> TREATMENT: fix failed →<br/>extended diagnosis → new fix
             TREATMENT --> [*]: solution_verified
@@ -1400,7 +1402,7 @@ All open questions from the initial draft have been resolved.
 
 3. **Escalation via capability exhaustion, not a fixed counter.** The agent suggests escalation when it has no more viable options — not after a fixed number of cycles. The principle: do not repeat a task without new input. For genuine external blockers (limited data, hypothesis deadlock, external dependencies), the agent communicates limitations naturally in its responses and suggests escalation. Simple lack of progress (5+ turns) receives a gentle stagnation nudge — a prompt hint, not a mode change. FaultMaven is a copilot that patiently serves the user while keeping the diagnostic thread visible.
 
-4. **MITIGATION is iterative until verified, then forward-only.** Mitigation is not assumed to be one-shot. It is dynamic, interactive, and potentially iterative — multiple attempts may be needed until the user verifies the situation is stabilized. The MITIGATION stage stays active until verified, supporting multiple mitigation actions within a single MITIGATION detour. Once verified, however, the case transitions forward to post-mitigation DIAGNOSIS for cause-phase work and does not re-enter MITIGATION on the same investigation. Gate milestones are set-once; regressions during post-mitigation DIAGNOSIS are handled as in-stage actions (analogous to TREATMENT failure handling), and a fundamentally different problem is treated as a new linked case rather than a MITIGATION re-entry.
+4. **MITIGATION is iterative until verified, then forward-only.** Mitigation is not assumed to be one-shot. It is dynamic, interactive, and potentially iterative — multiple attempts may be needed until the user verifies the situation is stabilized. The MITIGATION stage stays active until verified, supporting multiple mitigation actions within a single MITIGATION detour. Once verified, however, the case transitions forward to post-mitigation DIAGNOSIS for cause-phase work, or to TREATMENT when a permanent fix was accepted meanwhile, and does not re-enter MITIGATION on the same investigation. Gate milestones are set-once; regressions during post-mitigation DIAGNOSIS are handled as in-stage actions (analogous to TREATMENT failure handling), and a fundamentally different problem is treated as a new linked case rather than a MITIGATION re-entry.
 
 5. **Compliance detection: default to no-transition when ambiguous.** The inference-based transition depends on classifying whether the user's message is compliance with a proposed action. When ambiguous (e.g., "I ran the command but got a different error", "Here are the results, but I'm not sure I did it right"), the system defaults to no-transition and the LLM handles it within the current stage. It is safer to stay in the current stage and let the LLM ask for clarification than to transition incorrectly. The `ProposedAction.expected_command` field (Section 10.5) provides a structured reference point for matching user submissions against the proposed action, improving detection accuracy over free-text inference alone.
 

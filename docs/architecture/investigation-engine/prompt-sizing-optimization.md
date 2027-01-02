@@ -343,8 +343,9 @@ the large win is in not re-paying for the stable prefix every tool iteration.
 
 This sizes a later trim (#3643) and proposes none. Tokens are tiktoken
 `cl100k_base` counts of the template text at `370d33a82`, before its slots are
-filled, with no tools given; a second figure is with every tool. The MITIGATION
-and TREATMENT rows, and where the cause rules are sent, are as after #3711. §4.3's figures
+filled, with no tools given; a second figure is with every tool. The MITIGATION,
+TREATMENT and chain-emission rows, and where the cause rules are sent, are as
+after #3711. §4.3's figures
 are from an earlier date, and
 [`prompt-token-budget-allocation.md`](./prompt-token-budget-allocation.md) §7
 counts by `len // 4`. `get_prompt_for_case` (`templates/assembly.py`) decides
@@ -385,9 +386,9 @@ and not a full split of it.
 | Runbook Causes, attribution and conflicts | 662 | when a runbook was retrieved | Yes, on other DIAGNOSIS turns |
 | `_HYPOTHESIS_EVIDENCE_ORDERING_BLOCK` (296; also in MITIGATION and TREATMENT while cause work is live) and `_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK` | 571 | once the symptom is verified | Yes, before it is |
 | Compliance detection | 343 | once a fix is proposed | Yes, on earlier DIAGNOSIS turns |
-| **`_CHAIN_EMISSION_BLOCK`** | 2,174 | DIAGNOSIS, once the symptom is verified; MITIGATION and TREATMENT while cause work is live | Yes, before it is |
+| **`_CHAIN_EMISSION_BLOCK`** | 2,168 | DIAGNOSIS, once the symptom is verified; MITIGATION and TREATMENT while cause work is live | Yes, before it is |
 | **`zone_1_procedure`** | 453 / 591 | DIAGNOSIS, until the symptom is verified | No, unless the case record cannot be read |
-| **`mitigation_instructions`** | 3,673 / 3,685 | MITIGATION | No |
+| **`mitigation_instructions`** | 3,761 / 3,773 | MITIGATION | No |
 | **`treatment_instructions`** | 6,166 / 6,183 | TREATMENT | No |
 | Failure path (extended diagnosis) | 886 | when the fix failed | Yes, on other TREATMENT turns |
 | **`knowledge_query_instructions`** | 86 / 140 | a knowledge question that reaches this template | No |

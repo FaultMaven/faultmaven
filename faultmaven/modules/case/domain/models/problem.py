@@ -55,7 +55,7 @@ class InvestigationStage(str, Enum):
     Apply and verify a temporary fix to stop the bleeding.
 
     Optional stage — only entered when user accepts a mitigation proposal
-    during DIAGNOSIS. The goal is to stabilize, NOT to find root cause.
+    during DIAGNOSIS. Stabilizing comes first, the cause second.
 
     Activities:
     - Guide user through applying temporary fix
@@ -64,7 +64,8 @@ class InvestigationStage(str, Enum):
 
     Transitions:
     - A bound re-check shows the mitigation worked (mitigation_verified), or the
-      mitigation carries a disposition (#2100) → back to DIAGNOSIS
+      mitigation carries a disposition (#2100) → DIAGNOSIS, or TREATMENT when a
+      permanent fix was accepted meanwhile
     - For root cause analysis and permanent fix
     """
 

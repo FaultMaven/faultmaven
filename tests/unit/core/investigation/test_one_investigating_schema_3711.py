@@ -37,6 +37,7 @@ from faultmaven.modules.case.contracts import (
 from tests.unit.core.investigation.bound_rows import (
     BOUND_ROOT_ID,
     bound_row,
+    bound_to_add,
     ensure_subjects,
     mitigated,
 )
@@ -187,24 +188,50 @@ async def test_a_refutation_during_mitigation_applies():
     assert hyp.state == HypothesisState.REFUTED
 
 
-async def test_a_permanent_fix_found_during_mitigation_waits_for_it_to_settle():
-    """The fix is proposed on the cause identified then, and accepted; the case
-    stays in MITIGATION until the re-check, then goes to TREATMENT."""
-    engine, case = _engine(), _in_mitigation()
+async def _fix_accepted_during_mitigation(engine, case: Case) -> None:
+    """The fix is proposed at turn 5 with the cause it is for, and accepted at 6."""
     await _reply(engine, case, {**_cause_work(), "solutions_to_add": [_FIX]})
     fix = case.proposed_actions[-1]
     assert fix.action_type == InvestigationActionType.SOLUTION
     assert fix.downgrade_reason is None
-
     case.current_turn = 6
     accepted = {"solution_accepted": True, "accepted_action_ref": fix.action_id}
     await _reply(engine, case, {"milestones": accepted})
+
+
+async def test_a_permanent_fix_found_during_mitigation_waits_for_it_to_settle():
+    """The fix is proposed on the cause identified then, and accepted; the case
+    stays in MITIGATION until the re-check, then goes to TREATMENT."""
+    engine, case = _engine(), _in_mitigation()
+    await _fix_accepted_during_mitigation(engine, case)
     assert case.progress.solution_accepted
     assert case.current_stage == InvestigationStage.MITIGATION
 
     case.current_turn = 7
     await _reply(engine, case, _relief(case))
     assert case.current_stage == InvestigationStage.TREATMENT
+
+
+async def test_a_fixs_result_sent_while_the_mitigation_is_open_is_kept():
+    """The cause seen gone counts at once, so once the problem is re-checked too
+    the case is ready to resolve and the cause is not asked for again."""
+    engine, case = _engine(), _in_mitigation()
+    await _fix_accepted_during_mitigation(engine, case)
+    case.current_turn = 7
+    row = bound_to_add(case, _CAUSE_GONE, turn=7)
+    await _reply(engine, case, {"evidence_to_add": [_sent(row)]})
+    kept = case.evidence[-1]
+    assert kept.category == _CAUSE_GONE
+    assert case.current_stage == InvestigationStage.MITIGATION
+    prompt = get_prompt_for_case(case, "what now?")
+    assert f"  - cause: {kept.evidence_id}\n  - problem: missing" in prompt
+
+    case.current_turn = 8
+    await _reply(engine, case, _relief(case))
+    assert case.current_stage == InvestigationStage.TREATMENT
+    prompt = get_prompt_for_case(case, "what now?")
+    assert f"  - cause: {kept.evidence_id}\n  - problem: ev_" in prompt
+    assert "Resolution readiness (the engine's): ready" in prompt
 
 
 async def test_cause_work_sent_while_a_revision_waits_is_replayed_on_the_yes():
@@ -445,11 +472,15 @@ def test_mitigation_puts_its_own_work_and_re_check_first():
     prompt = _flat(get_prompt_for_case(case, "what now?"))
     assert "needs a SECOND INDEPENDENT causal observation" in prompt, "premise"
     for rule in (
-        "what the mitigation still needs comes before anything about the cause",
+        "What the mitigation still needs comes before anything about the cause",
         "When data the user sent shows something about the cause, record it",
         "Ask for nothing about the cause until the mitigation has been carried out",
-        "the re-check is the first ask of every reply until it is recorded",
-        "an ask about the cause may follow it, never replace it",
+        "its re-check (a need, as RE-VERIFICATION says) comes before any ask about"
+        " the cause, until it is recorded or no longer asked for",
+        "the user cannot run it, or its ask has stopped (Mention decay)",
+        "One ask about the cause may go with it as the turn's second request"
+        " (ONE PRIMARY ASK), never in its place",
+        "that is its ask: FaultMaven asks",
         "What a note in the case says is still missing on a cause is asked for in"
         " this order too",
         "When the user asks what else you need, list all of it",
@@ -457,3 +488,20 @@ def test_mitigation_puts_its_own_work_and_re_check_first():
         assert rule in prompt
     for ban in ("Do NOT pursue root cause", "NOT to find or fix", "can begin"):
         assert ban not in prompt
+
+
+@pytest.mark.parametrize("stage", _LATER)
+def test_the_stage_text_says_what_a_permanent_fix_changes(stage):
+    """A fix can be accepted while the mitigation is open: its result is recorded
+    then, and the case goes on to TREATMENT. Neither stage's prompt names a
+    section that only DIAGNOSIS has."""
+    prompt = _flat(get_prompt_for_case(_shown(stage, live=True), "what now?"))
+    assert "URGENCY RECOGNITION" not in prompt
+    if stage == InvestigationStage.MITIGATION:
+        assert "recorded only for a PERMANENT fix that has eliminated the cause," in (
+            prompt
+        )
+        assert "also when its result arrives while this stage is open" in prompt
+        assert "or for TREATMENT when a permanent fix was accepted meanwhile" in prompt
+        assert "returns to DIAGNOSIS" not in prompt
+        assert "only in TREATMENT" not in prompt

@@ -167,7 +167,7 @@ existing pool against it in the SAME turn:
 # leave the checklist incomplete).
 #
 # When an ask about the cause goes out is the stage's to say: MITIGATION puts
-# its re-check first ("WHAT COMES FIRST"), TREATMENT asks on its failure path.
+# its re-check before the cause ("WHAT COMES FIRST"), TREATMENT asks on its failure path.
 _EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM = """\
 **RE-VERIFICATION:**
 <evidence_needs> renders a "Re-verification checklist" in this stage —
@@ -379,9 +379,8 @@ A certificate is meant to be renewed: the openssl row shows its fixed lifetime,
 so the expiry fails clause (b) of the ROOT-CAUSE TEST and the verdict cites
 that row; ask what renews it before proposing the remediation. With
 clients failing now, offer renewing it by hand as the mitigation in the same
-turn (URGENCY RECOGNITION: a solutions_to_add entry with
-solution_type: workaround). The turn the renewal config shows why it did not,
-deepen the chain:
+turn (a solutions_to_add entry with solution_type: workaround). The turn the
+renewal config shows why it did not, deepen the chain:
   evidence_to_add:
     [0] {summary:"change log: auto-renewal on api-tls set to false by a manual edit on 3 Oct", category:"causal_evidence",
          source_type:"configuration", source_file_id:"file_...changelog", extract:"2026-10-03 ops: autoRenew=false on api-tls (manual edit)"}
