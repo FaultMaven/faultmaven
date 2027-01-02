@@ -32,6 +32,8 @@ R24 = "aB3dE5gH7jK9" + "mN1pQ3rS5tU7"
 #: names, every one a warning. The others are silent.
 PACK_WARNINGS = {
     "aws-iam-role-assumption-failure.md": ["a token on line 376 (TOKEN)"],
+    "cert-manager-issuance-failure.md": ["a token on line 37 (TOKEN)"],
+    "gcs-access-denied.md": ["a secret on line 80 (SECRET)"],
     "terraform-plan-failures.md": ["a secret on line 185 (SECRET)"],
 }
 

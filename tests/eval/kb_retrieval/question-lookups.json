@@ -1,6 +1,6 @@
 {
  "pack_version": "2027-01-01",
- "pack_vectors_sha256": "0502599c7bdb75b6f91bf917ff5b307e0d4ddcb5ff3df2a01f7f93a1c83449e5",
+ "pack_vectors_sha256": "cbf79437c1e1df369d793743c03a66b51593fdbc8b8d7ceb8bba59a014d8672b",
  "fetch_limit": 10,
  "admission_floor": 0.45,
  "rows": [
@@ -19,6 +19,13 @@
      "head": "# Kubernetes Container OOMKilled\n\n## Symptom Recognition\n\n- Pod status shows `Reason: OOMKilled` and `Exit Code: 137` in `kubectl describe pod` output (the `Sta"
     },
     {
+     "title": "GKE Workloads Not Running: Pods Unschedulable or Crashing",
+     "parent_document_id": "kb_505ea65e4303",
+     "score": 0.6351,
+     "rerank_score": 0.5738,
+     "head": "### Cause D: Container OOMKilled because memory limit is below working-set demand\n**Statement:** The container's memory limit is set below its actual working-se"
+    },
+    {
      "title": "Kubernetes Pod CrashLoopBackOff",
      "parent_document_id": "kb_ace096516d41",
      "score": 0.5903,
@@ -33,6 +40,13 @@
      "head": "## Sources\n\n- [Kubernetes — Manage Resources for Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — Priority 1. Per-c"
     },
     {
+     "title": "GKE Workloads Not Running: Pods Unschedulable or Crashing",
+     "parent_document_id": "kb_505ea65e4303",
+     "score": 0.5489,
+     "rerank_score": 0.5522,
+     "head": "## Symptom Recognition\n\n- Pods stuck in `Pending`, `kubectl get pods` STATUS column shows `Pending` or reason `PodUnschedulable`.\n- Pod event (reason `FailedSch"
+    },
+    {
      "title": "Kubernetes Container OOMKilled",
      "parent_document_id": "kb_eb43dc4a0ed8",
      "score": 0.5253,
@@ -43,43 +57,29 @@
      "title": "Kubernetes Container OOMKilled",
      "parent_document_id": "kb_eb43dc4a0ed8",
      "score": 0.6491,
-     "rerank_score": 0.5157,
+     "rerank_score": 0.5153,
      "head": "### Step 1: Confirm OOMKilled termination reason and exit code\n\n```bash\nkubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .status.containerStatuses["
     },
     {
      "title": "Kubernetes Pod CrashLoopBackOff",
      "parent_document_id": "kb_ace096516d41",
      "score": 0.6384,
-     "rerank_score": 0.5131,
+     "rerank_score": 0.5127,
      "head": "### Step 4: Capture the structured exit code and reason\n\n```bash\nkubectl get pod <pod-name> -n <namespace> -o jsonpath='{range .status.containerStatuses[*]}{.na"
     },
     {
      "title": "Kubernetes Container OOMKilled",
      "parent_document_id": "kb_eb43dc4a0ed8",
      "score": 0.6333,
-     "rerank_score": 0.5118,
+     "rerank_score": 0.5114,
      "head": "### Step 2: Read pod description for limits, restart count, and events\n\n```bash\nkubectl describe pod <pod-name> -n <namespace>\n```\n\nExpected output: `State` / `"
     },
     {
      "title": ".NET High Memory and GC Pressure: Managed Leaks, LOH Fragmentation, Excessive Gen2 GC",
      "parent_document_id": "kb_10a04f35bfb5",
      "score": 0.6212,
-     "rerank_score": 0.5087,
+     "rerank_score": 0.5084,
      "head": "## Symptom Recognition\n\n- `System.OutOfMemoryException` thrown in application logs, often during a large allocation.\n- Container OOM-killed: `OOMKilled` reason "
-    },
-    {
-     "title": "Kubernetes Pod CrashLoopBackOff",
-     "parent_document_id": "kb_ace096516d41",
-     "score": 0.6075,
-     "rerank_score": 0.5053,
-     "head": "### Step 7: Measure memory and CPU usage versus configured limits\n\n```bash\nkubectl top pod <pod-name> -n <namespace> --containers\nkubectl get pod <pod-name> -n "
-    },
-    {
-     "title": "Prometheus High Cardinality",
-     "parent_document_id": "kb_87186c1ff8f0",
-     "score": 0.5651,
-     "rerank_score": 0.4947,
-     "head": "# Prometheus High Cardinality\n\n## Symptom Recognition\n\n- Prometheus process is OOMKilled or restarted by the supervisor; container exit code is 137 on Kubernete"
     }
    ]
   },
@@ -112,53 +112,53 @@
      "head": "## Causes\n\n### Cause A: Application connection pools oversized for the instance limit\n**Statement:** The sum of `pool_max` across all running application instan"
     },
     {
+     "title": "GCP Cloud SQL connection refused or timed out from clients and Auth Proxy",
+     "parent_document_id": "kb_3376ebde38c3",
+     "score": 0.5512,
+     "rerank_score": 0.5528,
+     "head": "## Symptom Recognition\n\n- Client error: `could not connect to server: Connection refused` / `Is the server running on host ... and accepting TCP/IP connections "
+    },
+    {
      "title": "PostgreSQL Connection Pool Exhaustion",
      "parent_document_id": "kb_191b82ff68a3",
      "score": 0.7026,
-     "rerank_score": 0.531,
+     "rerank_score": 0.5297,
      "head": "## Symptom Recognition\n\nNew client connections fail with one of these PostgreSQL server errors. A non-superuser role gets one of the \"remaining connection slots"
+    },
+    {
+     "title": "GCP Cloud SQL connection refused or timed out from clients and Auth Proxy",
+     "parent_document_id": "kb_3376ebde38c3",
+     "score": 0.6873,
+     "rerank_score": 0.5259,
+     "head": "### Cause D: Connection slots exhausted — max_connections limit reached\n**Statement:** The number of established sessions has reached the instance's `max_connec"
     },
     {
      "title": "AWS RDS Connection Exhaustion: max_connections Reached",
      "parent_document_id": "kb_8741e005e4da",
      "score": 0.6609,
-     "rerank_score": 0.5206,
+     "rerank_score": 0.5193,
      "head": "## Symptom Recognition\n\n- MySQL/MariaDB clients fail with: `ERROR 1040 (HY000): Too many connections`\n- PostgreSQL clients fail with: `FATAL: remaining connecti"
     },
     {
      "title": "PostgreSQL Connection Pool Exhaustion",
      "parent_document_id": "kb_191b82ff68a3",
      "score": 0.6434,
-     "rerank_score": 0.5162,
+     "rerank_score": 0.5149,
      "head": "### Step 8: Verify reserved slots and emergency access\n\n```bash\npsql -U postgres -h <host> -c \"SHOW superuser_reserved_connections;\"\npsql -U postgres -h <host> "
     },
     {
      "title": "PostgreSQL Connection Pool Exhaustion",
      "parent_document_id": "kb_191b82ff68a3",
      "score": 0.6399,
-     "rerank_score": 0.5153,
+     "rerank_score": 0.514,
      "head": "### Cause C: Aggregate client pools exceed max_connections (no pooler in front)\n**Statement:** Each application instance opens a direct PostgreSQL pool and the "
     },
     {
      "title": "PostgreSQL Connection Pool Exhaustion",
      "parent_document_id": "kb_191b82ff68a3",
      "score": 0.6208,
-     "rerank_score": 0.5105,
+     "rerank_score": 0.5093,
      "head": "## Prevention\n\n1. **Deploy a connection pooler in transaction mode.** Put PgBouncer (or an equivalent) in front of PostgreSQL for any deployment with more than "
-    },
-    {
-     "title": "PostgreSQL Connection Pool Exhaustion",
-     "parent_document_id": "kb_191b82ff68a3",
-     "score": 0.5903,
-     "rerank_score": 0.5029,
-     "head": "## Causes\n\n### Cause A: Idle-in-transaction sessions hold slots indefinitely\n**Statement:** Application code begins transactions but neither commits nor rolls b"
-    },
-    {
-     "title": "AWS RDS Connection Exhaustion: max_connections Reached",
-     "parent_document_id": "kb_8741e005e4da",
-     "score": 0.5798,
-     "rerank_score": 0.5003,
-     "head": "### Cause B: Leaked / idle-in-transaction connections never returned to the pool\n**Statement:** Application code paths open connections (or begin transactions) "
     }
    ]
   },
@@ -250,70 +250,70 @@
      "title": "Kafka Consumer Lag",
      "parent_document_id": "kb_dc30379818dc",
      "score": 0.7138,
-     "rerank_score": 0.5935,
+     "rerank_score": 0.5505,
      "head": "# Kafka Consumer Lag\n\n## Symptom Recognition\n\n- `kafka-consumer-groups.sh --describe --group <g>` shows the `LAG` column rising over time on one or more partiti"
     },
     {
      "title": "Kafka Consumer Lag",
      "parent_document_id": "kb_dc30379818dc",
      "score": 0.6309,
-     "rerank_score": 0.5727,
+     "rerank_score": 0.5173,
      "head": "## Prevention\n\n- Alert on `kafka_consumer_fetch_manager_metrics_records_lag_max` exceeding a per-topic budget (records, or wall-clock if produce rate is known) "
     },
     {
      "title": "Kafka Consumer Lag",
      "parent_document_id": "kb_dc30379818dc",
      "score": 0.6092,
-     "rerank_score": 0.5673,
+     "rerank_score": 0.5087,
      "head": "### Cause B: Consumer count is less than partition count — sustained under-capacity\n\n**Statement:** The consumer group has fewer members than the topic has part"
     },
     {
      "title": "Kafka Consumer Lag",
      "parent_document_id": "kb_dc30379818dc",
      "score": 0.6002,
-     "rerank_score": 0.565,
+     "rerank_score": 0.5051,
      "head": "### Cause Z: Unidentified\n\n**Statement:** Lag is confirmed real and the group is the bottleneck, but the indicators for Causes A through I did not match the gat"
     },
     {
      "title": "Kafka Consumer Lag",
      "parent_document_id": "kb_dc30379818dc",
      "score": 0.5971,
-     "rerank_score": 0.5643,
+     "rerank_score": 0.5039,
      "head": "### Cause G: Producer throughput spike — burst exceeds steady-state consumer capacity\n\n**Statement:** Producer message rate has spiked well above the historical"
     },
     {
      "title": "Kafka Consumer Lag",
      "parent_document_id": "kb_dc30379818dc",
      "score": 0.5844,
-     "rerank_score": 0.5611,
+     "rerank_score": 0.4988,
      "head": "## Diagnostic Steps\n\n### Step 1: Capture per-partition lag and confirm the group is the bottleneck\n\n```bash\nBS=kafka1:9092\nGROUP=my-consumer-group\nkafka-consume"
     },
     {
      "title": "Kafka Consumer Lag",
      "parent_document_id": "kb_dc30379818dc",
      "score": 0.5705,
-     "rerank_score": 0.5576,
+     "rerank_score": 0.4932,
      "head": "### Cause E: Transient consumer restarts trigger rebalances — static membership not configured\n\n**Statement:** Each consumer restart — pod rescheduling, rolling"
     },
     {
      "title": "Kafka Consumer Lag",
      "parent_document_id": "kb_dc30379818dc",
      "score": 0.5694,
-     "rerank_score": 0.5573,
+     "rerank_score": 0.4927,
      "head": "### Cause C: Partition count is the ceiling — topic is under-partitioned\n\n**Statement:** The consumer group already has one member per partition, so adding more"
     },
     {
      "title": "Kafka Consumer Lag",
      "parent_document_id": "kb_dc30379818dc",
      "score": 0.5693,
-     "rerank_score": 0.5573,
+     "rerank_score": 0.4927,
      "head": "## Causes\n\n### Cause A: Per-batch processing exceeds `max.poll.interval.ms`\n\n**Statement:** The processing loop occasionally exceeds `max.poll.interval.ms` befo"
     },
     {
      "title": "Kafka Consumer Lag",
      "parent_document_id": "kb_dc30379818dc",
      "score": 0.5567,
-     "rerank_score": 0.5542,
+     "rerank_score": 0.4877,
      "head": "## Applicability\n\n- Apache Kafka 2.4+ brokers and Java client 2.4+ (or librdkafka 1.6+) where the cooperative rebalance protocol and static membership are avail"
     }
    ]
@@ -425,6 +425,13 @@
      "head": "### Cause D: Expired intermediate certificate in the trust chain\n\n**Statement:** The leaf certificate is valid but an intermediate CA certificate in the served "
     },
     {
+     "title": "Kafka Producer Timeout and Message Loss",
+     "parent_document_id": "kb_32dcfd1a0a18",
+     "score": 0.645,
+     "rerank_score": 0.523,
+     "head": "### Cause D: SSL/TLS handshake failure or certificate expiry\n\n**Statement:** The producer cannot complete the TLS handshake to broker SSL listeners because of a"
+    },
+    {
      "title": "Kubernetes ImagePullBackOff",
      "parent_document_id": "kb_8a20f91458d4",
      "score": 0.6401,
@@ -465,13 +472,6 @@
      "score": 0.6087,
      "rerank_score": 0.5085,
      "head": "### Cause E: System clock skew making valid certificates appear expired\n\n**Statement:** The local system clock is significantly ahead of real UTC, so in-date ce"
-    },
-    {
-     "title": "TLS Certificate Expiry Causing Service Outage",
-     "parent_document_id": "kb_41ab740f6d7b",
-     "score": 0.5986,
-     "rerank_score": 0.5044,
-     "head": "### Cause F: AWS ACM auto-renewal failed because the DNS validation record was removed\n\n**Statement:** AWS Certificate Manager could not auto-renew a certificat"
     }
    ]
   },
@@ -584,50 +584,50 @@
      "title": "Linux Disk Full",
      "parent_document_id": "kb_dc601a7a98ff",
      "score": 0.6151,
-     "rerank_score": 0.4547,
+     "rerank_score": 0.4569,
      "head": "### Cause Z: Unidentified\n\n**Statement:** The filesystem is full but the cause cannot be determined from the standard diagnostic steps.\n\n**Chain:**\n- root: A le"
     },
     {
      "title": "Linux Disk I/O Saturation",
      "parent_document_id": "kb_ab91b6988c67",
      "score": 0.5711,
-     "rerank_score": 0.4371,
+     "rerank_score": 0.4393,
      "head": "### Cause D: Swap thrashing converting memory pressure into I/O saturation\n\n**Statement:** The system is actively paging anonymous memory to and from swap, gene"
     },
     {
      "title": "Linux Disk Full",
      "parent_document_id": "kb_dc601a7a98ff",
      "score": 0.5667,
-     "rerank_score": 0.4353,
+     "rerank_score": 0.4375,
      "head": "## Symptom Recognition\n\n- `No space left on device` (errno ENOSPC) returned on any write operation\n- Services fail to start or crash with write errors referenci"
     },
     {
      "title": "Linux Disk Full",
      "parent_document_id": "kb_dc601a7a98ff",
      "score": 0.5595,
-     "rerank_score": 0.4324,
+     "rerank_score": 0.4346,
      "head": "## Diagnostic Steps\n\n### Step 1: Identify the full filesystem and exhaustion type\n\n```bash\ndf -h && echo \"---\" && df -i\n```\n\nExpected output: `Use%` at 100% for"
     },
     {
      "title": "Linux Disk Full",
      "parent_document_id": "kb_dc601a7a98ff",
      "score": 0.5562,
-     "rerank_score": 0.4311,
+     "rerank_score": 0.4333,
      "head": "### Cause D: Docker or container runtime storage accumulation\n\n**Statement:** Docker or another container runtime has accumulated stopped containers, unused ima"
     },
     {
      "title": "Linux Disk Full",
      "parent_document_id": "kb_dc601a7a98ff",
-     "score": 0.5539,
-     "rerank_score": 0.4302,
-     "head": "### Cause E: systemd journal consuming excessive space\n\n**Statement:** The systemd journal has no size cap of its own configured and has grown to a significant "
+     "score": 0.551,
+     "rerank_score": 0.4312,
+     "head": "## Sources\n\n- [Linux man pages: df(1)](https://man7.org/linux/man-pages/man1/df.1.html) — Priority 1. Authoritative reference for filesystem disk space reportin"
     },
     {
-     "title": "Linux Disk Full",
-     "parent_document_id": "kb_dc601a7a98ff",
-     "score": 0.551,
-     "rerank_score": 0.429,
-     "head": "## Sources\n\n- [Linux man pages: df(1)](https://man7.org/linux/man-pages/man1/df.1.html) — Priority 1. Authoritative reference for filesystem disk space reportin"
+     "title": "Linux OOM Killer Invocation",
+     "parent_document_id": "kb_9bcf2994e9f0",
+     "score": 0.5374,
+     "rerank_score": 0.4271,
+     "head": "## Prevention\n\n### Set systemd Memory Limits on Services\n\nUse `MemoryHigh` (throttle) and `MemoryMax` (hard limit) on service units; both need cgroup v2. Above "
     }
    ]
   },
@@ -673,6 +673,13 @@
      "head": "## Prevention\n\n- Enable crash diagnostics: `-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/var/dumps/ -XX:+ExitOnOutOfMemoryError`. `ExitOnOutOfMemoryError` "
     },
     {
+     "title": "Kafka Broker Failure and Partition Unavailability",
+     "parent_document_id": "kb_314e10076ad3",
+     "score": 0.6573,
+     "rerank_score": 0.5793,
+     "head": "## Causes\n\n### Cause A: Broker Out of Memory (JVM Heap or Kernel OOM Kill)\n\n**Statement:** The broker process ended for lack of memory: either the JVM ran out o"
+    },
+    {
      "title": "Java JVM OutOfMemoryError",
      "parent_document_id": "kb_67d7849104a4",
      "score": 0.6559,
@@ -699,13 +706,6 @@
      "score": 0.59,
      "rerank_score": 0.5625,
      "head": "### Step 4: Capture a heap dump for offline analysis\n\nCapture a heap dump for offline analysis to identify which objects are consuming memory and why they canno"
-    },
-    {
-     "title": "Java JVM OutOfMemoryError",
-     "parent_document_id": "kb_67d7849104a4",
-     "score": 0.5883,
-     "rerank_score": 0.5621,
-     "head": "## Applicability\n\nApplies to Java 11+ (HotSpot JVM) on Linux. Requires access to the JVM process via `jcmd`, `jmap`, and `jstat`. For Kubernetes, `kubectl exec`"
     }
    ]
   },
@@ -747,42 +747,42 @@
      "title": "ArgoCD Application Sync Failure",
      "parent_document_id": "kb_c350de1303f6",
      "score": 0.6815,
-     "rerank_score": 0.4723,
+     "rerank_score": 0.4749,
      "head": "### Cause E: Manifest Generation Failure (Helm or Kustomize)\n\n**Statement:** ArgoCD cannot render the application manifests because a Helm template error or Kus"
     },
     {
      "title": "ArgoCD Application Sync Failure",
      "parent_document_id": "kb_c350de1303f6",
      "score": 0.6728,
-     "rerank_score": 0.4701,
+     "rerank_score": 0.4727,
      "head": "### Cause F: Git Repository Unreachable or Credentials Expired\n\n**Statement:** ArgoCD cannot fetch manifests because the configured repository credentials are e"
     },
     {
      "title": "ArgoCD Application Sync Failure",
      "parent_document_id": "kb_c350de1303f6",
      "score": 0.6659,
-     "rerank_score": 0.4684,
+     "rerank_score": 0.471,
      "head": "### Cause D: Resource Version Conflict from Concurrent Controllers\n\n**Statement:** ArgoCD's sync fails with a `resourceVersion` conflict because another control"
     },
     {
      "title": "ArgoCD Application Sync Failure",
      "parent_document_id": "kb_c350de1303f6",
      "score": 0.6374,
-     "rerank_score": 0.4612,
+     "rerank_score": 0.4639,
      "head": "### Cause C: Phantom Drift from Server-Side Field Mutations\n\n**Statement:** ArgoCD continuously reports `OutOfSync` because server-side controllers mutate field"
     },
     {
      "title": "ArgoCD Application Sync Failure",
      "parent_document_id": "kb_c350de1303f6",
      "score": 0.6339,
-     "rerank_score": 0.4604,
+     "rerank_score": 0.463,
      "head": "## Causes\n\n### Cause A: Resource Hook Failure\n\n**Statement:** A PreSync, Sync, or PostSync hook Job failed or timed out, blocking the entire sync operation from"
     },
     {
      "title": "ArgoCD Application Sync Failure",
      "parent_document_id": "kb_c350de1303f6",
      "score": 0.6295,
-     "rerank_score": 0.4593,
+     "rerank_score": 0.4619,
      "head": "### Cause B: Sync Wave Ordering Misconfiguration\n\n**Statement:** A resource is applied before a prerequisite resource because sync wave annotations are missing "
     }
    ]
@@ -825,42 +825,42 @@
      "title": "AWS SQS Dead Letter Queue Buildup",
      "parent_document_id": "kb_440cadc94faf",
      "score": 0.6799,
-     "rerank_score": 0.4079,
+     "rerank_score": 0.4097,
      "head": "### Step 6: Compare visibility timeout to observed consumer processing duration\n\n```bash\nFUNCTION_NAME=\"my-queue-processor\"\n\n# Check Lambda function timeout con"
     },
     {
      "title": "AWS SQS Dead Letter Queue Buildup",
      "parent_document_id": "kb_440cadc94faf",
      "score": 0.642,
-     "rerank_score": 0.3927,
+     "rerank_score": 0.3945,
      "head": "### Step 4: Search consumer logs for the specific failure reason\n\n```bash\n# For Lambda-triggered consumers\naws logs filter-log-events \\\n  --log-group-name \"/aws"
     },
     {
      "title": "AWS Lambda Function Timeout",
      "parent_document_id": "kb_9373f5cf8736",
      "score": 0.6391,
-     "rerank_score": 0.3915,
+     "rerank_score": 0.3934,
      "head": "## Sources\n\n- [AWS Lambda: Troubleshoot invocation issues](https://docs.aws.amazon.com/lambda/latest/dg/troubleshooting-invocation.html) — Priority 1. Official "
     },
     {
      "title": "AWS Lambda Function Timeout",
      "parent_document_id": "kb_9373f5cf8736",
      "score": 0.634,
-     "rerank_score": 0.3895,
+     "rerank_score": 0.3913,
      "head": "### Cause C: Insufficient memory causing CPU starvation\n\n**Statement:** The function is allocated insufficient memory, resulting in proportionally low CPU that "
     },
     {
      "title": "AWS Lambda Function Timeout",
      "parent_document_id": "kb_9373f5cf8736",
      "score": 0.6276,
-     "rerank_score": 0.3869,
+     "rerank_score": 0.3888,
      "head": "## Applicability\n\n- Applies to all Lambda runtimes (Python, Node.js, Java, Go, .NET, Ruby, custom runtimes) in any AWS region\n- Required IAM permissions: `lambd"
     },
     {
      "title": "AWS Lambda Function Timeout",
      "parent_document_id": "kb_9373f5cf8736",
      "score": 0.6264,
-     "rerank_score": 0.3864,
+     "rerank_score": 0.3883,
      "head": "## Causes\n\n### Cause A: Cold start exhausts the timeout budget\n\n**Statement:** The Init phase (loading code, global state) overruns its own 10-second limit, so "
     }
    ]
@@ -1251,7 +1251,7 @@
      "title": "MySQL Replication Broken",
      "parent_document_id": "kb_126014d2b2d7",
      "score": 0.6061,
-     "rerank_score": 0.4251,
+     "rerank_score": 0.4254,
      "head": "### Step 5: Confirm unique server IDs and network connectivity\n\n```bash\nmysql -e \"SELECT @@server_id AS replica_server_id;\"\nmysql -h SOURCE_HOST -e \"SELECT @@se"
     }
    ]
@@ -1264,71 +1264,71 @@
      "title": "PostgreSQL Connection Pool Exhaustion",
      "parent_document_id": "kb_191b82ff68a3",
      "score": 0.4519,
-     "rerank_score": 0.3224,
+     "rerank_score": 0.3214,
      "head": "### Cause E: PgBouncer pool sizing is the bottleneck (not PostgreSQL itself)\n**Statement:** PostgreSQL has free `max_connections` capacity, but PgBouncer's `def"
     },
     {
      "title": "MySQL Replication Broken",
      "parent_document_id": "kb_126014d2b2d7",
      "score": 0.5505,
-     "rerank_score": 0.2929,
+     "rerank_score": 0.2918,
      "head": "### Cause C: GTID gap — source purged required binary logs (error 1236)\n\n**Statement:** The source purged binary logs containing transactions the replica has no"
     },
     {
      "title": "Terraform Plan Failures",
      "parent_document_id": "kb_3a219a4e0d59",
      "score": 0.4745,
-     "rerank_score": 0.2739,
+     "rerank_score": 0.2728,
      "head": "### Cause B: State Drift — Resource Changed or Deleted Outside Terraform\n\n**Statement:** A resource in the Terraform state was changed or deleted directly in th"
-    },
-    {
-     "title": "Kubernetes CoreDNS Resolution Failures",
-     "parent_document_id": "kb_411f0459e060",
-     "score": 0.4643,
-     "rerank_score": 0.2714,
-     "head": "### Cause Z: Unidentified\n\n**Statement:** DNS resolution failures are present but no specific cause above has been confirmed through the diagnostic steps.\n\n**In"
     },
     {
      "title": "Amazon RDS instance reaches allocated storage (storage-full)",
      "parent_document_id": "kb_b2167c89a7de",
      "score": 0.5053,
-     "rerank_score": 0.2712,
+     "rerank_score": 0.2717,
      "head": "## Sources\n\n- [CHAP Troubleshooting](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Troubleshooting.html) — RDS troubleshooting overview; storage-f"
     },
     {
      "title": "Kubernetes CoreDNS Resolution Failures",
      "parent_document_id": "kb_411f0459e060",
+     "score": 0.4643,
+     "rerank_score": 0.2703,
+     "head": "### Cause Z: Unidentified\n\n**Statement:** DNS resolution failures are present but no specific cause above has been confirmed through the diagnostic steps.\n\n**In"
+    },
+    {
+     "title": "Kubernetes CoreDNS Resolution Failures",
+     "parent_document_id": "kb_411f0459e060",
      "score": 0.455,
-     "rerank_score": 0.269,
+     "rerank_score": 0.2679,
      "head": "### Cause B: Forwarding loop — CoreDNS resolves back to itself\n\n**Statement:** CoreDNS forwards external queries to an address that leads back to itself, usuall"
     },
     {
      "title": "Amazon RDS instance reaches allocated storage (storage-full)",
      "parent_document_id": "kb_b2167c89a7de",
      "score": 0.4864,
-     "rerank_score": 0.2665,
+     "rerank_score": 0.267,
      "head": "## Prevention\n\n- Enable storage autoscaling with a sensible ceiling: `aws rds modify-db-instance --db-instance-identifier <db-id> --max-allocated-storage <N>` ("
+    },
+    {
+     "title": "AKS cluster/node-pool upgrade fails: PDB eviction, quota, subnet, or allocation",
+     "parent_document_id": "kb_72b0e998acd8",
+     "score": 0.4843,
+     "rerank_score": 0.2665,
+     "head": "## Symptom Recognition\n\nAn `az aks upgrade` or `az aks nodepool upgrade` operation fails and the cluster/node pool enters a `Failed` provisioning state. The ope"
     },
     {
      "title": "Kubernetes StatefulSet Stuck During Rolling Update",
      "parent_document_id": "kb_6efda58f9648",
      "score": 0.4634,
-     "rerank_score": 0.2607,
+     "rerank_score": 0.2613,
      "head": "## Prevention\n\nConfigure readiness and startup probes with sufficient timeouts for the application's actual startup time:\n\n```yaml\nreadinessProbe:\n  httpGet:\n  "
     },
     {
      "title": "Node.js Event Loop Blocked",
      "parent_document_id": "kb_743d6cc54f1e",
      "score": 0.4621,
-     "rerank_score": 0.2604,
+     "rerank_score": 0.2609,
      "head": "### Cause F: V8 garbage collection pauses on oversized heap\n\n**Statement:** V8 full-GC pauses exceed 100 ms because the application heap has grown too large or "
-    },
-    {
-     "title": "AWS SQS Dead Letter Queue Buildup",
-     "parent_document_id": "kb_440cadc94faf",
-     "score": 0.4585,
-     "rerank_score": 0.2595,
-     "head": "## Symptom Recognition\n\n- `ApproximateNumberOfMessagesVisible` on the DLQ queue rises steadily in CloudWatch; any non-zero value on a DLQ warrants immediate inv"
     }
    ]
   },
@@ -1340,71 +1340,71 @@
      "title": "Java JVM OutOfMemoryError",
      "parent_document_id": "kb_67d7849104a4",
      "score": 0.4913,
-     "rerank_score": 0.4121,
+     "rerank_score": 0.4109,
      "head": "## Prevention\n\n- Enable crash diagnostics: `-XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/var/dumps/ -XX:+ExitOnOutOfMemoryError`. `ExitOnOutOfMemoryError` "
     },
     {
      "title": "Java JVM OutOfMemoryError",
      "parent_document_id": "kb_67d7849104a4",
      "score": 0.5028,
-     "rerank_score": 0.3643,
+     "rerank_score": 0.3646,
      "head": "## Sources\n\n- [Oracle — Troubleshoot Memory Leaks, Java SE 21](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshooting-memory-leaks.html) — Offic"
+    },
+    {
+     "title": "Istio 503 Upstream Connect Error",
+     "parent_document_id": "kb_ffed77153bcd",
+     "score": 0.5119,
+     "rerank_score": 0.3191,
+     "head": "## Sources\n\n- [Istio — Common Problems: Network Issues](https://istio.io/latest/docs/ops/common-problems/network-issues/) — response flags `NR`, `UO`, `UF`; 503"
+    },
+    {
+     "title": "RabbitMQ Queue Backlog and Dead-Letter Accumulation",
+     "parent_document_id": "kb_3679d7952c30",
+     "score": 0.5017,
+     "rerank_score": 0.3166,
+     "head": "### Step 5: Check consumer application logs for processing errors\n\n```bash\ngrep -E \"error|exception|timeout|nack|reject|failed|refused|OOM\" \\\n  /var/log/consume"
     },
     {
      "title": "Elasticsearch Search Latency Spikes",
      "parent_document_id": "kb_bd6002068e11",
      "score": 0.5013,
-     "rerank_score": 0.3167,
+     "rerank_score": 0.3165,
      "head": "### Cause C: Circuit breaker tripped\n\n**Statement:** A circuit breaker (`request`, `fielddata`, or `parent`) has tripped, rejecting memory-intensive operations "
     },
     {
      "title": "AWS Lambda Runtime Invocation Errors",
      "parent_document_id": "kb_55f15bd503fc",
      "score": 0.4985,
-     "rerank_score": 0.316,
+     "rerank_score": 0.3158,
      "head": "## Sources\n\n- [AWS Lambda — Troubleshoot invocation issues](https://docs.aws.amazon.com/lambda/latest/dg/troubleshooting-invocation.html) (Priority 1) — Runtime"
     },
     {
      "title": "Datadog Agent Running but No Metrics Reaching Datadog",
      "parent_document_id": "kb_3637d971870c",
      "score": 0.4909,
-     "rerank_score": 0.3141,
+     "rerank_score": 0.3139,
      "head": "## Sources\n\n- [Agent Troubleshooting](https://docs.datadoghq.com/agent/troubleshooting/) — top-level no-metrics flow: confirm API key matches the platform, chec"
-    },
-    {
-     "title": "PostgreSQL Connection Pool Exhaustion",
-     "parent_document_id": "kb_191b82ff68a3",
-     "score": 0.4811,
-     "rerank_score": 0.3116,
-     "head": "### Cause D: Long-running queries occupy slots beyond budget\n**Statement:** A handful of unbounded queries (analytical scans, missing indexes, accidental cross "
     },
     {
      "title": "AWS IAM Role Assumption Failure",
      "parent_document_id": "kb_13b2c57069b7",
      "score": 0.5399,
-     "rerank_score": 0.2758,
+     "rerank_score": 0.2769,
      "head": "## Prevention\n\n1. **Use specific principal ARNs in trust policies.** Prefer `arn:aws:iam::111111111111:role/SpecificRole` over `arn:aws:iam::111111111111:root`."
     },
     {
      "title": "AWS RDS Connection Exhaustion: max_connections Reached",
      "parent_document_id": "kb_8741e005e4da",
      "score": 0.5161,
-     "rerank_score": 0.2698,
+     "rerank_score": 0.2709,
      "head": "## Sources\n\n- [Troubleshooting for Amazon RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Troubleshooting.html) — RDS connection troubleshootin"
     },
     {
      "title": "MySQL InnoDB Deadlocks",
      "parent_document_id": "kb_5833c6fff9f7",
      "score": 0.5085,
-     "rerank_score": 0.2679,
+     "rerank_score": 0.269,
      "head": "### Cause D: Long-Running or Idle-in-Transaction Sessions Holding Locks\n\n**Statement:** A transaction that holds locks for an extended period — running a slow q"
-    },
-    {
-     "title": "AWS RDS Connection Exhaustion: max_connections Reached",
-     "parent_document_id": "kb_8741e005e4da",
-     "score": 0.5072,
-     "rerank_score": 0.2676,
-     "head": "### Cause C: Instance memory too small, capping max_connections below real demand\n**Statement:** The DB instance class has too little memory, and because RDS de"
     }
    ]
   },
@@ -1413,10 +1413,17 @@
    "covered_by": null,
    "results": [
     {
+     "title": "GCE Instance Unreachable via SSH (connection refused / timeout / publickey)",
+     "parent_document_id": "kb_8e2903f84d1e",
+     "score": 0.4972,
+     "rerank_score": 0.2127,
+     "head": "### Cause A: Ingress firewall rule does not allow TCP 22 from the client (or IAP range)\n**Statement:** No VPC ingress firewall rule permits `tcp:22` from the co"
+    },
+    {
      "title": "AWS EFS mount fails or hangs: connection timeout, access denied, and burst-credit exhaustion",
      "parent_document_id": "kb_79009fc860f1",
      "score": 0.4853,
-     "rerank_score": 0.2096,
+     "rerank_score": 0.2098,
      "head": "### Cause Z: Unidentified\n**Statement:** The mount failure or hang does not match Causes A–E (e.g. NFS client kernel/module issue, stale `efs-utils`, efs-proxy "
     },
     {
@@ -1427,11 +1434,39 @@
      "head": "## Prevention\n\n- Enforce `enableDnsSupport=true` and `enableDnsHostnames=true` as part of VPC provisioning (Terraform/CloudFormation guardrails); audit with a s"
     },
     {
+     "title": "Istio 503 Upstream Connect Error",
+     "parent_document_id": "kb_ffed77153bcd",
+     "score": 0.4739,
+     "rerank_score": 0.2069,
+     "head": "# Istio 503 Upstream Connect Error\n\n## Symptom Recognition\n\n- Clients receive HTTP `503 Service Unavailable`. A `server: istio-envoy` header shows only that the"
+    },
+    {
      "title": "Prometheus Alerts Not Firing",
      "parent_document_id": "kb_f0083b36ee8f",
      "score": 0.4539,
-     "rerank_score": 0.2049,
+     "rerank_score": 0.205,
      "head": "### Cause B: Alert stays in pending and never reaches firing because `for` is longer than the condition persists\n\n**Statement:** The rule's `for` duration is lo"
+    },
+    {
+     "title": "GCE Instance Unreachable via SSH (connection refused / timeout / publickey)",
+     "parent_document_id": "kb_8e2903f84d1e",
+     "score": 0.4525,
+     "rerank_score": 0.2016,
+     "head": "## Diagnostic Steps\n\n### Step 1: Run the built-in SSH troubleshooter\n\n```bash\ngcloud compute ssh VM_NAME --zone=ZONE --troubleshoot --tunnel-through-iap\n```\n\nEx"
+    },
+    {
+     "title": "AKS cluster/node-pool upgrade fails: PDB eviction, quota, subnet, or allocation",
+     "parent_document_id": "kb_72b0e998acd8",
+     "score": 0.5258,
+     "rerank_score": 0.1465,
+     "head": "## Symptom Recognition\n\nAn `az aks upgrade` or `az aks nodepool upgrade` operation fails and the cluster/node pool enters a `Failed` provisioning state. The ope"
+    },
+    {
+     "title": "Kafka Producer Timeout and Message Loss",
+     "parent_document_id": "kb_32dcfd1a0a18",
+     "score": 0.5223,
+     "rerank_score": 0.1456,
+     "head": "### Cause D: SSL/TLS handshake failure or certificate expiry\n\n**Statement:** The producer cannot complete the TLS handshake to broker SSL listeners because of a"
     },
     {
      "title": "Jenkins build/agent failures: remoting, controller OOM, full workspace, or plugin mismatch",
@@ -1446,41 +1481,6 @@
      "score": 0.5114,
      "rerank_score": 0.1429,
      "head": "### Cause E: TLS handshake to the upstream fails\n\n**Statement:** NGINX cannot complete the TLS handshake with an HTTPS upstream because of a protocol-version mi"
-    },
-    {
-     "title": "Datadog Agent Running but No Metrics Reaching Datadog",
-     "parent_document_id": "kb_3637d971870c",
-     "score": 0.5112,
-     "rerank_score": 0.1428,
-     "head": "### Cause C: Network egress to intake blocked (forwarder dropping transactions)\n**Statement:** A firewall, proxy, or DNS failure prevents outbound HTTPS to the "
-    },
-    {
-     "title": "AWS CloudFront 502/504 errors: origin connection, SSL/cipher, timeout, and cache-behavior misrouting",
-     "parent_document_id": "kb_8069927ba5d0",
-     "score": 0.5062,
-     "rerank_score": 0.1416,
-     "head": "## Sources\n\n- [HTTP 502 status code (Bad Gateway) — Amazon CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/http-502-bad-gateway.h"
-    },
-    {
-     "title": "Elasticsearch Search Latency Spikes",
-     "parent_document_id": "kb_bd6002068e11",
-     "score": 0.5056,
-     "rerank_score": 0.1414,
-     "head": "### Cause C: Circuit breaker tripped\n\n**Statement:** A circuit breaker (`request`, `fielddata`, or `parent`) has tripped, rejecting memory-intensive operations "
-    },
-    {
-     "title": "NGINX 502 Bad Gateway",
-     "parent_document_id": "kb_717edaec5594",
-     "score": 0.4999,
-     "rerank_score": 0.14,
-     "head": "## Prevention\n\n- Use `proxy_next_upstream error timeout http_502 http_503 http_504;` with `proxy_next_upstream_tries 3;` and `proxy_next_upstream_timeout 10s;` "
-    },
-    {
-     "title": "AWS Lambda Function Timeout",
-     "parent_document_id": "kb_9373f5cf8736",
-     "score": 0.4997,
-     "rerank_score": 0.1399,
-     "head": "### Cause B: Downstream service latency blocks the handler\n\n**Statement:** A downstream dependency (database, external API, or AWS service) responds slowly or n"
     }
    ]
   },
@@ -1531,6 +1531,13 @@
      "head": "### Cause C: Insufficient Autovacuum Workers for Database Size\n\n**Statement:** The default three autovacuum workers cannot keep pace with the number and churn r"
     },
     {
+     "title": "Kafka Broker Failure and Partition Unavailability",
+     "parent_document_id": "kb_314e10076ad3",
+     "score": 0.4843,
+     "rerank_score": 0.1361,
+     "head": "## Causes\n\n### Cause A: Broker Out of Memory (JVM Heap or Kernel OOM Kill)\n\n**Statement:** The broker process ended for lack of memory: either the JVM ran out o"
+    },
+    {
      "title": "Node.js Event Loop Blocked",
      "parent_document_id": "kb_743d6cc54f1e",
      "score": 0.483,
@@ -1550,13 +1557,6 @@
      "score": 0.4801,
      "rerank_score": 0.135,
      "head": "### Cause C: Workspace / temp filesystem full on the agent\n\n**Statement:** The agent's remote-root (workspace) or `/tmp` filesystem fills with stale workspaces,"
-    },
-    {
-     "title": "Linux OOM Killer Invocation",
-     "parent_document_id": "kb_9bcf2994e9f0",
-     "score": 0.4797,
-     "rerank_score": 0.1349,
-     "head": "## Causes\n\n### Cause A: Application memory leak\n\n**Statement:** A long-running process continuously allocates memory without releasing it, exhausting physical R"
     }
    ]
   },
@@ -1568,71 +1568,71 @@
      "title": ".NET High Memory and GC Pressure: Managed Leaks, LOH Fragmentation, Excessive Gen2 GC",
      "parent_document_id": "kb_10a04f35bfb5",
      "score": 0.5117,
-     "rerank_score": 0.1916,
+     "rerank_score": 0.1906,
      "head": "### Cause D: GC heap hard limit set too low for the container memory budget\n**Statement:** `System.GC.HeapHardLimit` (or its percent variant / container default"
+    },
+    {
+     "title": "GKE Workloads Not Running: Pods Unschedulable or Crashing",
+     "parent_document_id": "kb_505ea65e4303",
+     "score": 0.5005,
+     "rerank_score": 0.1878,
+     "head": "### Cause E: Autopilot rejects the workload for violating a resource constraint\n**Statement:** On an Autopilot cluster the workload violates an Autopilot resour"
     },
     {
      "title": "Kubernetes Container OOMKilled",
      "parent_document_id": "kb_eb43dc4a0ed8",
      "score": 0.4999,
-     "rerank_score": 0.1887,
+     "rerank_score": 0.1876,
      "head": "### Cause C: Runtime heap sized larger than the container memory limit\n\n**Statement:** A managed runtime's maximum heap (`-Xmx`, `--max-old-space-size`) is clos"
     },
     {
      "title": "AWS IAM Access Denied Across AWS APIs",
      "parent_document_id": "kb_34c7ac65343c",
      "score": 0.4976,
-     "rerank_score": 0.1881,
+     "rerank_score": 0.187,
      "head": "### Cause C: Permissions boundary excludes the action\n\n**Statement:** A permissions boundary attached to the caller caps effective permissions to the intersecti"
+    },
+    {
+     "title": "Kafka Broker Failure and Partition Unavailability",
+     "parent_document_id": "kb_314e10076ad3",
+     "score": 0.4938,
+     "rerank_score": 0.1861,
+     "head": "### Step 6: Count partitions per broker to assess overload risk\n\n```bash\n# Total partition replicas assigned to each broker\nkafka-topics.sh --bootstrap-server k"
+    },
+    {
+     "title": "Kafka Producer Timeout and Message Loss",
+     "parent_document_id": "kb_32dcfd1a0a18",
+     "score": 0.4929,
+     "rerank_score": 0.1859,
+     "head": "### Step 4: Check broker-side overload and topic message-size limits\n\n```bash\n# Broker request handler idle percentage (JMX: kafka.server:type=KafkaRequestHandl"
     },
     {
      "title": "Java JVM OutOfMemoryError",
      "parent_document_id": "kb_67d7849104a4",
      "score": 0.4854,
-     "rerank_score": 0.185,
+     "rerank_score": 0.184,
      "head": "### Cause E: Container memory limit below JVM total memory footprint\n\n**Statement:** The Kubernetes container memory limit is set at or below the JVM's total me"
     },
     {
      "title": "Kubernetes PersistentVolumeClaim Stuck in Pending",
      "parent_document_id": "kb_e0a60b6a0cde",
      "score": 0.4824,
-     "rerank_score": 0.1843,
+     "rerank_score": 0.1832,
      "head": "### Cause G: PVC requests a size, type, or zone the provisioner cannot satisfy\n\n**Statement:** The PVC asks for a size outside the volume type's limits, an inva"
     },
     {
-     "title": "Kubernetes Pods Stuck in Pending State",
-     "parent_document_id": "kb_e6957136f7d3",
-     "score": 0.4782,
-     "rerank_score": 0.1832,
-     "head": "### Cause E: Namespace ResourceQuota blocks the controller from creating the pod\n\n**Statement:** The namespace's ResourceQuota is exhausted, so the API server's"
+     "title": "Kafka Broker Failure and Partition Unavailability",
+     "parent_document_id": "kb_314e10076ad3",
+     "score": 0.4798,
+     "rerank_score": 0.1826,
+     "head": "### Cause E: Partition Count Overload and File-Descriptor Exhaustion\n\n**Statement:** The broker hosted too many partition replicas relative to its OS file-descr"
     },
     {
-     "title": "Elasticsearch Search Latency Spikes",
-     "parent_document_id": "kb_bd6002068e11",
-     "score": 0.4745,
-     "rerank_score": 0.1823,
-     "head": "## Causes\n\n### Cause A: Expensive query pattern\n\n**Statement:** A query using leading wildcards, regex, unbounded terms aggregations, or Painless scripts forces"
-    },
-    {
-     "title": "Kubernetes Container OOMKilled",
-     "parent_document_id": "kb_eb43dc4a0ed8",
-     "score": 0.4735,
-     "rerank_score": 0.1821,
-     "head": "## Causes\n\n### Cause A: Memory limit set below the application's normal working set\n\n**Statement:** The application container's `resources.limits.memory` is bel"
-    },
-    {
-     "title": "Kubernetes Pods Stuck in Pending State",
-     "parent_document_id": "kb_e6957136f7d3",
-     "score": 0.4666,
-     "rerank_score": 0.1804,
-     "head": "### Step 8: Check ResourceQuota and LimitRange in the namespace\n\n```bash\nkubectl describe resourcequota -n <namespace>\nkubectl describe limitrange -n <namespace"
-    },
-    {
-     "title": "Kubernetes Pods Stuck in Pending State",
-     "parent_document_id": "kb_e6957136f7d3",
-     "score": 0.4665,
-     "rerank_score": 0.1803,
-     "head": "## Prevention\n\n- Set both `requests` and `limits` for CPU and memory on every container, and enforce defaults cluster-wide via a `LimitRange` per namespace so w"
+     "title": "GKE Workloads Not Running: Pods Unschedulable or Crashing",
+     "parent_document_id": "kb_505ea65e4303",
+     "score": 0.4796,
+     "rerank_score": 0.1825,
+     "head": "### Cause B: Pod resource requests exceed any single eligible node\n**Statement:** The pod requests more cpu, memory, or ephemeral storage than the largest machi"
     }
    ]
   },
@@ -1644,21 +1644,21 @@
      "title": "AWS EKS Cluster Authentication Failures",
      "parent_document_id": "kb_48f5b39f408f",
      "score": 0.4635,
-     "rerank_score": 0.1991,
+     "rerank_score": 0.1976,
      "head": "## Prevention\n\nUse API-based access management on every cluster whose platform version supports access entries (Kubernetes 1.28 from `eks.6`, 1.29 from `eks.1`,"
     },
     {
      "title": "AWS EKS Cluster Authentication Failures",
      "parent_document_id": "kb_48f5b39f408f",
      "score": 0.4558,
-     "rerank_score": 0.1972,
+     "rerank_score": 0.1957,
      "head": "## Sources\n\n- [AWS EKS: Troubleshoot problems with Amazon EKS clusters and nodes](https://docs.aws.amazon.com/eks/latest/userguide/troubleshooting.html) — Offic"
     },
     {
      "title": "AWS ECS tasks repeatedly stop and won't stay running",
      "parent_document_id": "kb_455caf7121af",
      "score": 0.4519,
-     "rerank_score": 0.1962,
+     "rerank_score": 0.1947,
      "head": "## Sources\n\n- [Ecs task stopped](https://repost.aws/knowledge-center/ecs-task-stopped) — top-level stopped-task troubleshooting workflow: `aws ecs list-tasks --"
     },
     {
@@ -1667,6 +1667,13 @@
      "score": 0.5046,
      "rerank_score": 0.1411,
      "head": "## Applicability\n\nAWS CLI v2+, all AWS SDKs, EKS IRSA (EKS Pod Identity is a different mechanism with no OIDC provider: Step 8 and Causes G and I do not apply t"
+    },
+    {
+     "title": "cert-manager Certificate Issuance Failure",
+     "parent_document_id": "kb_6a9e7305a7b7",
+     "score": 0.4818,
+     "rerank_score": 0.1355,
+     "head": "## Prevention\n\n- Use `ClusterIssuer` (not per-namespace `Issuer`) for shared Let's Encrypt configuration so the ACME server URL, account email, and solver defin"
     },
     {
      "title": "AWS ECS service unable to place tasks (insufficient resources, ENI/port/constraint exhaustion)",
@@ -1702,13 +1709,6 @@
      "score": 0.4702,
      "rerank_score": 0.1326,
      "head": "### Step 8: Verify OIDC provider for IRSA\n\n```bash\nOIDC_URL=$(aws eks describe-cluster --name my-cluster \\\n  --query 'cluster.identity.oidc.issuer' --output tex"
-    },
-    {
-     "title": "Kubernetes CoreDNS Resolution Failures",
-     "parent_document_id": "kb_411f0459e060",
-     "score": 0.4695,
-     "rerank_score": 0.1324,
-     "head": "## Applicability\n\n- Kubernetes 1.21+ clusters using CoreDNS as the cluster DNS provider (the steps use the `discovery.k8s.io/v1` EndpointSlice API, available si"
     }
    ]
   }
