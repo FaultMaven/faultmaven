@@ -6,17 +6,16 @@ from typing import List, Optional, Union
 def parse_comma_separated_tags(
     tags_input: Optional[Union[str, List[str]]] = None,
 ) -> List[str]:
-    """Parse comma-separated tags into a list of strings."""
-    if not tags_input:
-        return []
+    """Tags as a list of labels, from comma-separated text or a list of it.
 
+    A list entry is split as text is: a label may hold no comma, and a knowledge
+    row saved with one cannot be loaded again."""
     if isinstance(tags_input, str):
-        return [tag.strip() for tag in tags_input.split(",") if tag.strip()]
-
-    if isinstance(tags_input, list):
-        return [str(tag).strip() for tag in tags_input if str(tag).strip()]
-
-    return []
+        tags_input = [tags_input]
+    if not isinstance(tags_input, list):
+        return []
+    labels = (label.strip() for entry in tags_input for label in str(entry).split(","))
+    return [label for label in labels if label]
 
 
 def parse_comma_separated_strings(

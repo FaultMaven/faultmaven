@@ -19,6 +19,7 @@ from typing import Dict, List, Optional, Tuple
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
+from faultmaven.api.v1.utils.parsing import parse_comma_separated_tags
 from faultmaven.exceptions import (
     AuthorizationError,
     ConflictError,
@@ -2277,13 +2278,8 @@ class ConversionService:
         if fm_match:
             try:
                 raw_fm = load_frontmatter_yaml(fm_match.group(1)) or {}
-                raw_tags = raw_fm.get("tags", [])
-                # ConversionDraftModel.tags is a TagsArray TypeDecorator
-                # expecting list[str]; pass the list shape directly.
-                if isinstance(raw_tags, list):
-                    tags = [str(t) for t in raw_tags] or None
-                elif isinstance(raw_tags, str) and raw_tags:
-                    tags = [raw_tags]
+                # ``tags: a, b`` is one YAML string, and two tags.
+                tags = parse_comma_separated_tags(raw_fm.get("tags")) or None
             except Exception:
                 pass
 
@@ -2384,6 +2380,7 @@ class ConversionService:
                 content=content,
                 enterprise_id=enterprise_id,
                 document_type="runbook",
+                tags=tags,
                 source_url=f"conversion:{conversion_id}",
                 scope=scope,
                 owner_id=user_id,
