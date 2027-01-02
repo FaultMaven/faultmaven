@@ -344,7 +344,8 @@ class RunbookKnowledgeBase(BaseExternalClient):
 
     async def _admitted(self, results: Any) -> Any:
         """The raw query result less the chunks :func:`chunk_admitted` refuses
-        (another generation than its row's, or none, included, #2388): one
+        (another generation than its row's, or none, included, #2388), the
+        rest under their rows' titles: one
         ``admit`` call, none when nothing matched; what it raises propagates."""
         if not results or not results.get("ids") or not results["ids"][0]:
             return results
@@ -370,7 +371,14 @@ class RunbookKnowledgeBase(BaseExternalClient):
         # Index-aligned, a missing entry read as :meth:`_parse` reads it.
         return {
             "ids": [[ids[i] for i in keep]],
-            "metadatas": [[metadatas[i] if i < len(metadatas) else {} for i in keep]],
+            "metadatas": [
+                [
+                    admitted[chunk_parent_id(ids[i], chunk_metadata[i])].labelled(
+                        chunk_metadata[i]
+                    )
+                    for i in keep
+                ]
+            ],
             "distances": [[distances[i] if i < len(distances) else 1.0 for i in keep]],
         }
 

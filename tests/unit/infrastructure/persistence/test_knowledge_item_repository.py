@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from faultmaven.models.interfaces import AdmittedRow
 from faultmaven.modules.knowledge.domain.models.knowledge_item import (
     EMBEDDING_DIMENSIONS,
     KnowledgeItemType,
@@ -455,7 +456,7 @@ class TestIncompleteIngest:
         }
         # Nor does KB retrieval admit its chunks (#2397).
         assert await repo.admitted_generations([done.item_id, pending.item_id]) == {
-            done.item_id: done.vector_generation
+            done.item_id: AdmittedRow(done.vector_generation, done.title, ("t",))
         }
         for found in (
             await repo.search_by_tags(enterprise, ["t"]),
@@ -547,8 +548,8 @@ class TestTargetedWrite:
         self, deferring_repository
     ):
         """``admitted_generations``, the KB retrieval admission rule (#2397): a
-        complete, published row is admitted with the generation it carries
-        (#2388); an unpublished one and an absent id are not; no id asks
+        complete, published row is admitted with the generation (#2388), title
+        and tags it carries; an unpublished one and an absent id are not; no id asks
         nothing. SQLite has no roles, so ``may_update`` is always true."""
         repo = deferring_repository
         live = await repo.create(create_sample_item())
@@ -558,7 +559,7 @@ class TestTargetedWrite:
         assert await repo.may_update() is True
         assert await repo.admitted_generations(
             [live.item_id, retired.item_id, "ki_absent", ""]
-        ) == {live.item_id: live.vector_generation}
+        ) == {live.item_id: AdmittedRow(live.vector_generation, live.title)}
         assert len(live.vector_generation) == 32
         assert await repo.admitted_generations([]) == {}
 

@@ -23,7 +23,7 @@ from typing import (
     TypeVar,
 )
 
-from faultmaven.models.interfaces import AdmitParents
+from faultmaven.models.interfaces import AdmitParents, AdmittedRow
 from faultmaven.modules.knowledge.taxonomy import WITHHELD_STATUSES, status_of
 
 #: A reader deepens a thinned page by doubling its fetch, up to this many times
@@ -74,11 +74,11 @@ def chunk_parent_id(
 def chunk_admitted(
     chunk_id_: Any,
     metadata: Optional[Mapping[str, Any]],
-    admitted: Mapping[str, str],
+    admitted: Mapping[str, AdmittedRow],
 ) -> bool:
     """Whether ``admitted`` (an ``admit`` answer) admits this chunk: its parent
     is a key, and its ``metadata["vector_generation"]`` is a non-empty string
-    equal to that key's value (#2388). A chunk with no generation, or another
+    equal to that row's generation (#2388). A chunk with no generation, or another
     lifetime's, is never admitted.
 
     Nor is one whose ``metadata["status"]`` is withheld. The chunk's copy of the
@@ -87,10 +87,10 @@ def chunk_admitted(
     parent = chunk_parent_id(chunk_id_, metadata)
     generation = (metadata or {}).get("vector_generation")
     return (
-        parent is not None
+        parent in admitted
         and isinstance(generation, str)
         and bool(generation)
-        and admitted.get(parent) == generation
+        and admitted[parent].generation == generation
         and status_of((metadata or {}).get("status")) not in WITHHELD_STATUSES
     )
 
@@ -98,7 +98,8 @@ def chunk_admitted(
 async def admitted_hits(
     hits: List[Dict[str, Any]], admit: AdmitParents
 ) -> List[Dict[str, Any]]:
-    """``hits`` less every hit :func:`chunk_admitted` refuses.
+    """``hits`` less every hit :func:`chunk_admitted` refuses, each
+    under its row's title and tags (``AdmittedRow.labelled``).
 
     One ``admit`` call for the distinct parents, none for an empty list. Order
     is kept. Whatever ``admit`` raises propagates: a check that could not run
@@ -106,12 +107,12 @@ async def admitted_hits(
     """
     if not hits:
         return []
-    parents = {chunk_parent_id(hit.get("id"), hit.get("metadata")) for hit in hits}
-    parents.discard(None)
-    admitted = await admit(sorted(parents)) if parents else {}
+    parents = [chunk_parent_id(hit.get("id"), hit.get("metadata")) for hit in hits]
+    wanted = sorted({p for p in parents if p is not None})
+    admitted = await admit(wanted) if wanted else {}
     return [
-        hit
-        for hit in hits
+        {**hit, "metadata": admitted[parent].labelled(hit["metadata"])}
+        for hit, parent in zip(hits, parents)
         if chunk_admitted(hit.get("id"), hit.get("metadata"), admitted)
     ]
 

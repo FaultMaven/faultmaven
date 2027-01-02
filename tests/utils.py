@@ -1398,6 +1398,15 @@ class _AnyGeneration:
 TEST_GENERATION = "7e57" * 8
 
 
+class _AnyRow:
+    """Admits any generation and, having no row, leaves a chunk its own labels."""
+
+    generation = _AnyGeneration()
+
+    def labelled(self, metadata) -> dict:
+        return dict(metadata)
+
+
 async def admit_every_parent(parent_ids) -> dict:
     """A KB ``admit`` callback (``AdmitParents``) that admits every parent, at
     whatever generation its chunk carries (a chunk with none is still dropped).
@@ -1407,4 +1416,4 @@ async def admit_every_parent(parent_ids) -> dict:
     ``tests/integration/modules/knowledge/test_row_checked_retrieval_2397.py``
     and ``test_vector_generation_2388.py``.
     """
-    return {parent: _AnyGeneration() for parent in parent_ids}
+    return {parent: _AnyRow() for parent in parent_ids}

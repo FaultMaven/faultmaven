@@ -256,9 +256,8 @@ async def _assert_only_the_winner_is_served(world, winner, loser, old):
     winner_marker = _markers(winner.content).pop()
     assert row.vector_generation == by_marker[winner_marker]
     assert row.vector_generation not in {old, by_marker[_markers(loser.content).pop()]}
-    assert await world.service.admitted_generations([DOC]) == {
-        DOC: row.vector_generation
-    }
+    admitted = await world.service.admitted_generations([DOC])
+    assert admitted[DOC].generation == row.vector_generation
     assert await _served(world) == {winner_marker}
 
 
@@ -622,7 +621,8 @@ async def test_a_pack_row_no_chunk_serves_is_re_ingested_with_a_matching_hash(
     first = await _boot(world, pack_dir)
     (shipped,) = [p for p in _chunk_parents(world) if p.startswith("kb_")]
     await _forget_the_generation(world, shipped)
-    assert await world.service.admitted_generations([shipped]) == {shipped: "0f" * 16}
+    admitted = await world.service.admitted_generations([shipped])
+    assert admitted[shipped].generation == "0f" * 16
 
     second = await _boot(world, pack_dir)
 

@@ -1512,6 +1512,9 @@ async def update_document(
     type but not its text, and nothing is saved (#2012). A placeholder such as
     ``<password>`` or ``${DB_PASS}`` is not refused.
 
+    Search shows and ranks by a new ``title`` or new ``tags`` at once. A new
+    ``document_type`` re-indexes the document, as new ``content`` does.
+
     New ``content`` longer than a draft may be (100,000 characters) is refused
     with **422**. With ``INDEX_REQUEST_WINDOW_SECONDS`` set, content whose
     re-indexing would not fit the window is refused with **413**

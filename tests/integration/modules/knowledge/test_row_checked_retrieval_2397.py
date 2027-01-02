@@ -50,6 +50,7 @@ from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
     why_no_search,
 )
 from faultmaven.exceptions import DatabaseTimeout
+from faultmaven.infrastructure import embedding_guard
 from faultmaven.infrastructure.knowledge.admission import MAX_DEEPENING
 from faultmaven.infrastructure.knowledge.knowledge_vector_store import (
     KB_COLLECTION,
@@ -72,6 +73,7 @@ from faultmaven.modules.knowledge.api.routes import router as knowledge_router
 from faultmaven.modules.knowledge.domain.models.knowledge_item import (
     KnowledgeItem,
     KnowledgeItemType,
+    mint_vector_generation,
 )
 from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     KnowledgeService,
@@ -1089,3 +1091,94 @@ async def test_the_check_under_rls_admits_own_and_global_rows_only():
             )
         await admin.dispose()
         await drop_limited_role(superuser_url, role)
+
+
+# --- what a hit is called is its row's (#3702) --------------------------------
+
+
+async def test_a_renamed_document_is_found_and_shown_under_its_new_name(kb):
+    """An edit of the title or the tags writes the row and no vector, so each
+    door takes both from the row, never from the chunk's copy."""
+    renamed = REALS[2]  # the weakest match by vector
+    assert (await _dedup(kb))[-1] == renamed, "premise"
+
+    await kb.service.update_document_metadata(
+        renamed, principal=OWNER, title="Quokka outage", tags=["marsupial"]
+    )
+
+    found = {
+        r.parent_document_id: r
+        for r in await kb.service.search_knowledge(QUERY, limit=3, filters=SCOPE)
+    }
+    assert found[renamed].title == "Quokka outage"
+    assert found[renamed].tags == ["marsupial"]
+    assert found[REALS[0]].title == "Runbook real-0"  # the others keep theirs
+    documents = await kb.service.search_documents(
+        QUERY,
+        limit=3,
+        user=SimpleNamespace(user_id=OWNER, enterprise_id=STANDALONE_ENTERPRISE_ID),
+    )
+    titles = {r["document_id"]: r["metadata"]["title"] for r in documents["results"]}
+    assert titles[renamed] == "Quokka outage"
+    assert "Quokka outage" in await _kb_qa(kb)
+    matches = await _dedup_kb(kb).search_by_text(QUERY, scope_filter=SCOPE, top_k=5)
+    assert {m.item_id: m.title for m in matches}[renamed] == "Quokka outage"
+
+    # Ranked by it too: only the new title holds the word.
+    ranked = await kb.service.search_knowledge("quokka", limit=3, filters=SCOPE)
+    assert ranked[0].parent_document_id == renamed
+
+
+async def test_a_document_of_another_type_leaves_the_runbook_search(kb, monkeypatch):
+    """The store filters on the type, so a new type writes new vectors; the
+    same type again writes none."""
+    embed = AsyncMock(return_value=[list(REAL_VECTORS[2])])
+    monkeypatch.setattr(embedding_guard, "embed_texts_or_raise", embed)
+    changed = REALS[2]
+    before = (await kb.service.admitted_generations([changed]))[changed].generation
+    assert changed in await _dedup(kb), "premise"
+
+    async def retype(value):
+        await kb.service.update_document_metadata(
+            changed, principal=OWNER, document_type=value
+        )
+        return (await kb.service.admitted_generations([changed]))[changed].generation
+
+    assert await retype("runbook") == before
+    assert await retype("faq") != before
+    assert changed not in await _dedup(kb)
+    assert set(await _dedup(kb)) == set(REALS[:2])
+
+
+@pytest.mark.parametrize("edit", ["document_type", "content"])
+async def test_a_re_index_commits_the_text_and_type_it_indexed(kb, monkeypatch, edit):
+    """Another edit landing while this one embeds: the row still says what the
+    chunks it now serves hold, whichever of the two fields each edit changed."""
+    edited = REALS[2]
+    mine = {"document_type": "faq", "content": "# Mine\n\nRestart the pool."}[edit]
+    theirs = {
+        "document_type": {"content": "# Theirs\n\nDrain the node."},
+        "content": {"item_type": KnowledgeItemType.FAQ},
+    }[edit]
+
+    async def embed(texts, **_kwargs):
+        async with kb.service._db_session_factory() as session:
+            repo = DatabaseKnowledgeItemRepository(session)
+            assert await repo.update_fields(
+                edited, {**theirs, "vector_generation": mint_vector_generation()}
+            )
+            await session.commit()
+        return [list(REAL_VECTORS[2]) for _ in texts]
+
+    monkeypatch.setattr(embedding_guard, "embed_texts_or_raise", embed)
+    await kb.service.update_document_metadata(edited, principal=OWNER, **{edit: mine})
+
+    async with kb.service._db_session_factory() as session:
+        row = await DatabaseKnowledgeItemRepository(session).get_by_id(edited)
+    served = kb.chroma.get_collection(KB_COLLECTION).get(
+        where={"vector_generation": row.vector_generation},
+        include=["documents", "metadatas"],
+    )
+    assert served["ids"]
+    assert {m["document_type"] for m in served["metadatas"]} == {row.item_type.value}
+    assert all(text.strip() in row.content for text in served["documents"])

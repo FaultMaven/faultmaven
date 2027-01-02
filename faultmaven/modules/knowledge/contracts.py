@@ -21,6 +21,7 @@ from typing import (
 
 if TYPE_CHECKING:
     from faultmaven.models.api import Source
+    from faultmaven.models.interfaces import AdmittedRow
     from faultmaven.modules.knowledge.domain.models.knowledge_item import KnowledgeItem
 
 
@@ -53,9 +54,10 @@ class IKnowledgeService(Protocol):
 
     async def admitted_generations(
         self, document_ids: Sequence[str]
-    ) -> "Dict[str, str]":
+    ) -> "Dict[str, AdmittedRow]":
         """Of ``document_ids``, each whose row is complete, published and not
-        marked as being deleted, mapped to the ``vector_generation`` that row carries.
+        marked as being deleted, mapped to the ``vector_generation``, title and tags
+        that row carries.
 
         The one KB retrieval admission check (#2397), in ONE query: a chunk is
         served only when its parent is in the answer and the chunk carries its

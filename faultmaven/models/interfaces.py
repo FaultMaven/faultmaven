@@ -11,6 +11,7 @@ from typing import (
     Iterable,
     List,
     Mapping,
+    NamedTuple,
     Optional,
     Sequence,
     Tuple,
@@ -477,13 +478,30 @@ class ISanitizer(ABC):
         pass
 
 
+class AdmittedRow(NamedTuple):
+    """What the KB admission check reads from a document's row."""
+
+    #: The ``vector_generation`` the document's served chunks carry (#2388).
+    generation: str
+    title: str
+    tags: Tuple[str, ...] = ()
+
+    def labelled(self, metadata: Mapping[str, Any]) -> Dict[str, Any]:
+        """A chunk's ``metadata`` under this row's title and tags, never the
+        chunk's copies: an edit of either writes no vector (#3702). Held as the
+        writer holds them: the tags as one string, and no key for an empty one."""
+        labels = {"title": self.title, "tags": ",".join(self.tags)}
+        kept = {k: v for k, v in metadata.items() if k not in labels}
+        return {**kept, **{k: v for k, v in labels.items() if v}}
+
+
 #: The KB admission check (#2397): of the parent ids a query's chunks name, the
 #: ones whose ``knowledge_items`` row is complete and published, each mapped to
-#: the ``vector_generation`` that row carries (#2388); a reader keeps a chunk
-#: only when it carries its parent's value (``admission.chunk_admitted``).
+#: its :class:`AdmittedRow`; a reader keeps a chunk only when it carries its
+#: parent's generation (``admission.chunk_admitted``).
 #: Supplied by ``IKnowledgeService.admitted_generations``; it raises when it
 #: cannot answer.
-AdmitParents = Callable[[Sequence[str]], Awaitable[Mapping[str, str]]]
+AdmitParents = Callable[[Sequence[str]], Awaitable[Mapping[str, AdmittedRow]]]
 
 
 def require_admit(admit: Any, *, reader: str) -> None:

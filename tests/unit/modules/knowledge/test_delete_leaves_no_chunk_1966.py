@@ -269,9 +269,11 @@ async def kb(monkeypatch):
         admission check, over the real rows, against the generation its
         chunks carry."""
         admitted = await svc.admitted_generations([item_id])
-        return item_id in store.parents and admitted.get(
-            item_id
-        ) == store.generations.get(item_id)
+        return (
+            item_id in store.parents
+            and item_id in admitted
+            and admitted[item_id].generation == store.generations.get(item_id)
+        )
 
     async def listed(item_id):
         async with factory() as session:

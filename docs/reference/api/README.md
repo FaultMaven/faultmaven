@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.15.3
+**Version:** 19.15.4
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -3417,6 +3417,9 @@ provider token, an AWS key, a JWT, a bearer or basic credential) or a
 destructive command is refused with **422**, naming each one's line and
 type but not its text, and nothing is saved (#2012). A placeholder such as
 ``<password>`` or ``${DB_PASS}`` is not refused.
+
+Search shows and ranks by a new ``title`` or new ``tags`` at once. A new
+``document_type`` re-indexes the document, as new ``content`` does.
 
 New ``content`` longer than a draft may be (100,000 characters) is refused
 with **422**. With ``INDEX_REQUEST_WINDOW_SECONDS`` set, content whose

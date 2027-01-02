@@ -22,6 +22,7 @@ import yaml
 
 from faultmaven.config.constants import STANDALONE_ENTERPRISE_ID
 from faultmaven.infrastructure.knowledge import knowledge_vector_store as kvs
+from faultmaven.models.interfaces import AdmittedRow
 
 HERE = Path(__file__).resolve().parent
 PACK = HERE.parents[2] / "resources" / "knowledge" / "pack"
@@ -115,5 +116,7 @@ async def load_shipped_pack(
     return store
 
 
-async def admit_all(parent_ids: Any) -> dict[str, str]:
-    return {parent: GENERATION for parent in parent_ids}
+async def admit_all(parent_ids: Any) -> dict[str, AdmittedRow]:
+    pack = json.loads((PACK / "pack.json").read_text())
+    titles = {r["item_id"]: r["title"] for r in pack["runbooks"]}
+    return {parent: AdmittedRow(GENERATION, titles[parent]) for parent in parent_ids}
