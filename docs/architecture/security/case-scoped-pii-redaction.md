@@ -170,6 +170,15 @@ The sanitizer has two detection stages, both configurable through `ProtectionSet
 
 Both values are read from `ProtectionSettings` in the constructor. The constructor always resolves settings via `get_settings()` if none are injected.
 
+*JSON.* A tool's result is redacted as JSON, where a tab is a backslash and a `t`. To the analyzer that `t` is a letter of the word after it, so it would miss a card number there. The analyzer is therefore sent a copy of the same length (`_for_analyzer`), in which line breaks stand for the escapes of JSON text, and its offsets are applied to the text itself. JSON text is what follows `{"` up to the end of its line. An escape that writes a letter or a digit stays, and so does one of a quote, a slash or a backslash. Text outside JSON is sent as it is, and the secret finder's input is not changed.
+
+*Named limits of the analyzer's reading.*
+
+- JSON inside a JSON string, where an escape is written twice, is read as it is written: a card number after such an escape stays in clear. So does one after an escape in JSON with no `{"` before it on its line (a list of strings, JSON over several lines).
+- In plain text that follows `{"` on a line, a backslash and one of `b`, `f`, `n`, `r`, `t` read as an escape, so that letter stays in clear before a mail address (`CORP\rita@…`).
+- A mail address directly after `key=`, a path or a quote can be read with those characters, and its placeholder then stands for both.
+- A name with an accented letter has one placeholder in a prompt and another in a tool's result, where JSON writes that letter as an escape.
+
 ### The Secret Finder
 
 **Files:** `infrastructure/security/secrets/`
@@ -427,6 +436,8 @@ If a user types `<IP_ADDRESS_1>` in their message, `reverse()` would replace it 
 `tests/unit/infrastructure/security/test_secrets_*.py` hold the finder: its rules, the acceptance rows and their floors.
 
 `tests/unit/modules/agent/tools/test_search_finds_a_hidden_address_3710.py` holds what *Tool Arguments* says.
+
+`tests/unit/infrastructure/security/test_analyzer_reads_json_3731.py` holds what the analyzer is sent of JSON.
 
 `tests/unit/infrastructure/security/test_redaction_limit_callers.py` holds each caller to a limit met; `test_sanitizer_reading.py` pins the tool-result window, the turn's allowance, the threads and that our own prompts hold nothing to redact.
 

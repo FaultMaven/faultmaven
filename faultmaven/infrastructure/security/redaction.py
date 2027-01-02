@@ -29,6 +29,7 @@ import asyncio
 import contextvars
 import hashlib
 import hmac
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
@@ -64,6 +65,10 @@ _SHORT_CHARS = 20_000
 _HUGE_CHARS = 200_000
 _KEY_WORDS = frozenset(("key", "keys"))
 _UNKNOWN = object()
+#: What ``_for_analyzer`` reads as JSON: ``{"`` to the end of its line.
+_JSON_RE = re.compile(r'\{"[^\n]*')
+#: An escape in it: the two characters of an escaped backslash are one.
+_ESCAPE_RE = re.compile(r"\\(?:([bfnrt])|u([0-9a-fA-F]{4})|.)")
 
 
 async def in_redaction_pool(
@@ -89,6 +94,25 @@ def _may_be_long(data: Any) -> bool:
     if isinstance(data, list):
         return any(map(_may_be_long, data))
     return not (data is None or isinstance(data, (int, float)))
+
+
+def _for_analyzer(text: str) -> str:
+    """``text`` for the analyzer to read, every character at its own offset.
+
+    To the analyzer, the ``t`` of an escaped tab is a letter of the word after
+    it, and a card number in that word is none. So in JSON text, line breaks
+    stand for an escape, unless it writes a letter or a digit, which is part of
+    the word, or a quote, a backslash or a slash, whose own character is there.
+    Not spaces: two phone numbers with spaces between them can be read as one.
+    """
+
+    def blank(escape: re.Match[str]) -> str:
+        control, code = escape.groups()
+        if control or (code and not chr(int(code, 16)).isalnum()):
+            return "\n" * len(escape[0])
+        return escape[0]
+
+    return _JSON_RE.sub(lambda line: _ESCAPE_RE.sub(blank, line[0]), text)
 
 
 class RedactionUnavailableError(RuntimeError):
@@ -526,7 +550,9 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
 
         Uses the Presidio *analyzer* to detect entities, then performs our own
         indexed replacement (skipping the Presidio anonymizer) so that each
-        unique entity value gets a distinct, stable placeholder.
+        unique entity value gets a distinct, stable placeholder. The analyzer
+        reads a copy (:func:`_for_analyzer`); every value and every returned
+        character is taken from ``text``.
         """
         if not self.analyzer_available:
             self.logger.debug("Presidio analyzer not available, skipping PII detection")
@@ -539,7 +565,7 @@ class DataSanitizer(BaseExternalClient, ISanitizer):
             # Step 1: Analyze text for PII entities using K8s analyzer service
             def analyze_text():
                 analyze_payload = {
-                    "text": text,
+                    "text": _for_analyzer(text),
                     "language": "en",
                     "entities": self._presidio_entities,
                     "score_threshold": self._presidio_score_threshold,
