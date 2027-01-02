@@ -151,6 +151,21 @@ def validate_contract_changes(changes: tuple[ContractChange, ...]) -> None:
 
 CONTRACT_CHANGES: tuple[ContractChange, ...] = (
     ContractChange(
+        version="19.15.2",
+        level="PATCH",
+        title=(
+            "A question about the knowledge base is answered from the runbooks the "
+            "case uses."
+        ),
+        body=r"""When a message asks whether there is a runbook for something, the reply and the
+turn's `sources` no longer name a runbook that the case's `use_runbooks` and
+`use_builtin_runbooks` leave out. When none is found, the reply says so of the runbooks
+the case uses. A case that uses none searches nothing, and the reply says that it uses
+none. Until now every runbook the case's driver can read was searched.
+
+PATCH: no field, type or status changes.""",
+    ),
+    ContractChange(
         version="19.15.1",
         level="PATCH",
         title=(

@@ -22,7 +22,7 @@ There are two ingestion paths, by source. **Pre-deployed runbooks** ship in the 
 
 ## Built-in runbooks (the KB pack)
 
-Investigations leave these runbooks out until they are [turned on](#runbooks-in-investigations). The 91 built-in runbooks ship pre-chunked and pre-embedded in the KB pack and are ingested automatically on startup — no Dashboard step is required. To add or update pre-deployed runbooks, rebuild the pack in the [KB Toolkit](../architecture/knowledge-and-ai/kb-pack-architecture.md) (`kb-build-pack`) and deliver it — either vendor it as the committed baseline (live only in an image built with it: `./faultmaven.sh stop && ./faultmaven.sh start --build` with `KB_PACK_DIR` unset, not a restart of the published image) or point a running deployment's `KB_PACK_DIR` at it (local bind-mount / Kubernetes MinIO) with no app-image rebuild. Under `TENANT_PROVIDER=multi` only the `kb_seed` Job ingests the pack, from its own image. See [KB Pack Architecture](../architecture/knowledge-and-ai/kb-pack-architecture.md) §Delivery.
+Investigations leave these runbooks out until they are [turned on](#runbooks-in-investigations). The built-in runbooks, each one verified against vendor documentation, ship pre-chunked and pre-embedded in the KB pack and are ingested automatically on startup — no Dashboard step is required. To add or update pre-deployed runbooks, rebuild the pack in the [KB Toolkit](../architecture/knowledge-and-ai/kb-pack-architecture.md) (`kb-build-pack`) and deliver it — either vendor it as the committed baseline (live only in an image built with it: `./faultmaven.sh stop && ./faultmaven.sh start --build` with `KB_PACK_DIR` unset, not a restart of the published image) or point a running deployment's `KB_PACK_DIR` at it (local bind-mount / Kubernetes MinIO) with no app-image rebuild. Under `TENANT_PROVIDER=multi` only the `kb_seed` Job ingests the pack, from its own image. See [KB Pack Architecture](../architecture/knowledge-and-ai/kb-pack-architecture.md) §Delivery.
 
 ## Runbooks in investigations
 
@@ -32,8 +32,8 @@ in its place. Under each reply are the runbooks it used, and those found for a q
 you asked about the knowledge base.
 
 Two switches decide what a case's investigation may search. **Unless you change them, it
-searches your own and your teams' runbooks, and leaves out the built-in ones:** not all
-of those have been reviewed yet. With no runbooks of your own, an investigation then uses
+searches your own and your teams' runbooks, and leaves out the built-in ones.** Those
+are an optional extra, with no guarantee that they help. With no runbooks of your own, an investigation then uses
 none until you turn the built-in ones on.
 
 | Switch | On | Off |
@@ -51,8 +51,9 @@ none until you turn the built-in ones on.
   afterwards, not the ones that exist
   ([environment variables](../development/environment-variables.md)).
 
-The switches are for the investigation only. If you ask what the knowledge base holds, it
-is still searched, and the reply says which of the runbooks it names the case leaves out.
+The same goes when you ask whether there is a runbook for something: the reply looks only
+at the runbooks the case uses, and says so when it finds none. The Dashboard's Knowledge
+Base page shows every runbook you can read.
 How it works: [Knowledge Base Architecture](../architecture/knowledge-and-ai/knowledge-base-architecture.md).
 
 ## Tools the agent uses during investigation

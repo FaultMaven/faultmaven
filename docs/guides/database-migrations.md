@@ -347,6 +347,17 @@ PostgreSQL 18 with OpenSSL in FIPS mode (#2463); both gate the merge.
   SQLite rebuild of `case_archives` fails at the rename. PostgreSQL does not
   change the type of a column that a trigger names: drop its triggers first and
   create them again.
+- **New content of a case has to deal with the archived cases.** An archived
+  case's rows are removed 60 days after its archive was written, if they equal it
+  by the archive's own list of tables and columns (#3576). A migration that fills
+  a new column puts content beside that list: for a case archived before, it goes
+  with the row, no archive has it, and nothing reports that. Such a migration says
+  either that the value may be lost for a case with `archived_at` set, or how
+  those cases get a new archive before they are trimmed. A new table that is added
+  to the code's list (`archiving/content_list.py`) gives each of them a new
+  archive by itself, and so does a migration that rewrites a listed column. A
+  trimmed case has neither the rows nor the content to fill anything from
+  ([Case Archiving](../architecture/data-and-storage/case-archiving.md#the-trim)).
 - **A new column must not reach a query that is already running.** A migration
   is applied beside servers that still serve, and their pooled connections keep
   statements prepared. When a table gains a column, PostgreSQL refuses a prepared

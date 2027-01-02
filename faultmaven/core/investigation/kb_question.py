@@ -105,6 +105,8 @@ class KbLookupStatus(str, Enum):
     #: The case has no usable enterprise, so no scoped search exists for it
     #: (#1775). Not searched; retrying never changes that, unlike UNAVAILABLE.
     NOT_SEARCHABLE = "not_searchable"
+    #: The case uses no runbooks (``Case.runbook_use``), so nothing was searched.
+    NOT_USED = "not_used"
     #: The question named no topic and the case has no problem statement.
     NO_TOPIC = "no_topic"
     #: The user asked what runbooks there are; chat does not list them.
@@ -127,11 +129,6 @@ class KbLookup:
     entries: tuple[dict, ...] = field(default_factory=tuple)
     #: Further runbook titles at or above the floor that were not shown.
     other_titles: tuple[str, ...] = field(default_factory=tuple)
-    #: Ids of the entries' runbooks that the case's settings leave out of its
-    #: investigation (``Case.runbook_use``). The user's question still finds them.
-    left_out: frozenset[str] = frozenset()
-    #: The settings leave every runbook out, ``other_titles`` too.
-    all_left_out: bool = False
 
 
 def kb_question_of(intent_data: Optional[Mapping[str, Any]]) -> Optional[dict]:
@@ -212,12 +209,12 @@ _DASHBOARD_POINTER = (
 
 # Guidance only where it belongs: a troubleshooting assistant offers an
 # engineering procedure, not a recipe.
-_UNLABELLED_GUIDANCE = (
+_GENERAL_GUIDANCE = (
     "If the topic is an engineering or operations one and general guidance "
     "would help, give it after that, and say plainly that it is general "
-    "guidance, not a procedure from their knowledge base. Otherwise just say "
-    "what the knowledge base holds."
+    "guidance, not a procedure from their knowledge base."
 )
+_UNLABELLED_GUIDANCE = _GENERAL_GUIDANCE + " Otherwise just say what this lookup found."
 
 # A search the model runs itself this turn can still find what this one missed.
 _SAME_TURN_SEARCH = (
@@ -232,6 +229,13 @@ KB_NOT_SEARCHABLE_INSTRUCTION = (
     "The knowledge base cannot be searched for this case. Tell the user you "
     "cannot check the knowledge base for this case. Do NOT say no runbook "
     "exists, and do not suggest trying again later."
+)
+
+
+#: The instruction for a case that uses no runbooks.
+KB_NOT_USED_INSTRUCTION = (
+    "This case does not use runbooks, so none was looked up. Tell the user that, "
+    "and do not say whether a runbook exists."
 )
 
 
@@ -276,6 +280,9 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
         # Before the query lines: nothing was searched, so none of them is true.
         lines.append(KB_NOT_SEARCHABLE_INSTRUCTION)
         return "\n".join(lines) + "\n\n"
+    if status is KbLookupStatus.NOT_USED:
+        lines.append(KB_NOT_USED_INSTRUCTION + " " + _GENERAL_GUIDANCE)
+        return "\n".join(lines) + "\n\n"
 
     if lookup.query_source == QUERY_FROM_PROBLEM_STATEMENT:
         lines.append(
@@ -285,10 +292,10 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
     elif lookup.query_source == QUERY_FROM_MESSAGE:
         lines.append(
             "The question pointed back at the rest of the message, so the engine "
-            "searched the runbooks this user can access with it:"
+            "searched the runbooks this case uses with it:"
         )
     else:
-        lines.append("The engine searched the runbooks this user can access for:")
+        lines.append("The engine searched the runbooks this case uses for:")
     lines.append(fence.element("kb_lookup_query", lookup.query))
 
     if status is KbLookupStatus.UNAVAILABLE:
@@ -301,10 +308,9 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
     if status is KbLookupStatus.NOTHING:
         if lookup.query_source == QUERY_FROM_QUESTION:
             lines.append(
-                "Nothing in the knowledge base this user can access came close. "
-                "Say so first, plainly — e.g. \"I couldn't find a runbook for "
-                'that in the knowledge base you have access to." Never suggest '
-                "that a runbook exists. "
+                "No runbook this case uses came close. Say so first, plainly — "
+                "e.g. \"I couldn't find a runbook for that among the ones this "
+                'case uses." Never suggest that a runbook exists. '
                 + _SAME_TURN_SEARCH
                 + " "
                 + _UNLABELLED_GUIDANCE
@@ -313,10 +319,10 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
             # A description, not a named topic: the floor was set on bare
             # topics, so a miss here is weaker evidence.
             lines.append(
-                "Nothing in the knowledge base this user can access came close to "
-                "that description. Say first that you couldn't find a runbook "
-                "matching it, and offer to look again if they name the runbook or "
-                "topic they have in mind. Never suggest that a runbook exists. "
+                "No runbook this case uses came close to that description. Say "
+                "first that you couldn't find a runbook matching it among the "
+                "ones this case uses, and offer to look again if they name the "
+                "runbook or topic they have in mind. Never suggest that a runbook exists. "
                 + _SAME_TURN_SEARCH
                 + " "
                 + _UNLABELLED_GUIDANCE
@@ -329,12 +335,8 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
         "excerpt is actually about it."
     )
     for n, entry in enumerate(lookup.entries, start=1):
-        notes = []
-        if entry.get("parent_document_id") in lookup.left_out:
-            notes.append("this case's settings leave it out of the investigation")
-        if status_of(entry.get("status")) is RunbookStatus.STALE:
-            notes.append("marked stale")
-        marked = f" ({'; '.join(notes)})" if notes else ""
+        stale = status_of(entry.get("status")) is RunbookStatus.STALE
+        marked = " (marked stale)" if stale else ""
         lines.append(f"CANDIDATE {n}{marked}:")
         lines.append(fence.element("kb_runbook_title", str(entry.get("title") or "")))
         lines.append(
@@ -343,16 +345,6 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
     if lookup.other_titles:
         lines.append("Further runbooks the search returned, not shown above:")
         lines.append(fence.element("kb_runbook_titles", "\n".join(lookup.other_titles)))
-    if lookup.left_out:
-        lines.append(
-            "When you name a candidate marked as left out, add that this case's "
-            "investigation does not use it, by the case's settings."
-            + (
-                " The same goes for a further runbook."
-                if lookup.all_left_out and lookup.other_titles
-                else ""
-            )
-        )
     if any(status_of(e.get("status")) is RunbookStatus.STALE for e in lookup.entries):
         lines.append(
             "When you name a candidate marked stale, say that it is marked out of "
@@ -366,7 +358,7 @@ def render_kb_lookup_block(lookup: Optional[KbLookup], fence: Any) -> str:
         "title plainly is, name that runbook as the likely match, say its text "
         "was not retrieved here, and point them to the Dashboard. If no "
         "candidate is about it, say first that you couldn't find a runbook for "
-        "it in the knowledge base they have access to, then name the closest "
+        "it among the ones this case uses, then name the closest "
         "candidate as the nearest match and what it covers instead. "
         + _SAME_TURN_SEARCH
         + " "
@@ -386,7 +378,7 @@ def kb_lookup_verdict(
     when the full one does not fit (its block is then dropped with the rest).
 
     Carries what the reply must not get wrong — found, nothing, could not
-    search, or cannot search for this case — and the candidates' titles, never
+    search, cannot search or does not use them — and the candidates' titles, never
     their text. Empty when there is
     no lookup. ``element(name, body)`` fences the titles, which are
     caller-controlled: the fallback passes its own, so its trust rule names
@@ -411,11 +403,13 @@ def kb_lookup_verdict(
         verdict = (
             "The user asked about the knowledge base. " + KB_NOT_SEARCHABLE_INSTRUCTION
         )
+    elif status is KbLookupStatus.NOT_USED:
+        verdict = "The user asked about runbooks. " + KB_NOT_USED_INSTRUCTION
     elif status is KbLookupStatus.NOTHING:
         verdict = (
             "The user asked about the knowledge base, and a search found nothing "
-            "close: say you couldn't find a matching runbook, and never suggest "
-            "one exists."
+            "close: say you couldn't find a matching runbook among the ones this "
+            "case uses, and never suggest one exists."
         )
     else:
         titles = [

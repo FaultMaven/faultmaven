@@ -7,9 +7,11 @@ symptom_class: [oom, throughput_degradation]
 severity: high
 scope: global
 version: "2.0.0"
-last_updated: "2026-06-25"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [rabbitmq, memory, flow-control, memory-alarm, lazy-queue, publisher-blocking, quorum-queues]
 difficulty: intermediate
 ---
@@ -18,17 +20,17 @@ difficulty: intermediate
 
 - RabbitMQ Management UI shows `mem_alarm` badge on the node status panel (red highlight)
 - Publisher connections show state `blocking` or `blocked` in the Connections tab
-- `rabbitmqctl status` output includes `{mem_alarm, true}` and `memory_used` exceeding `mem_limit`
-- Publishers hang indefinitely on `basic.publish` — no exception thrown, the call blocks until memory drops
+- `rabbitmq-diagnostics status` lists `Memory alarm on node <node>` under Alarms, and its Memory section shows `Total memory used` above the value that the `Memory high watermark setting` line is `computed to`
+- Publishing stalls: the node stops reading from publishing connections, so publishes back up and eventually time out or fail; connections that only consume keep receiving deliveries
 - AMQP `connection.blocked` notification received by publisher client libraries that support it
-- RabbitMQ log line: `Memory high watermark set to X bytes. Current memory usage is Y bytes`
+- RabbitMQ log: `memory resource limit alarm set on node <node>` followed by `Publishers will be blocked until this alarm clears`
 - Prometheus metric `rabbitmq_alarms_memory_used_watermark` equals 1
 - Consumer throughput continues normally; end-to-end latency spikes because new messages stop arriving
-- Connection-level flow control shows `flow` state in the Management UI even before the full memory alarm fires
+- Not this runbook on its own: a connection in state `flow` is being slowed by per-connection flow control because it publishes faster than queues can take; that happens with no memory alarm set
 
 ## Applicability
 
-Applies to RabbitMQ 3.10 and later, including 3.12+ with quorum queues and streams. Requires shell access to run `rabbitmqctl` and `rabbitmq-diagnostics`. HTTP API diagnostics require the `rabbitmq_management` plugin enabled (default port 15672). Container deployments require additional attention to memory detection (cgroup awareness).
+Applies to RabbitMQ 3.10 and later. Three things differ by version: the default watermark is 0.4 of detected RAM up to 3.13 and 0.6 from 4.0; the lazy mode of classic queues exists only before 3.12 (from 3.12 the setting is ignored and classic queues keep few messages in memory); classic queue mirroring (`ha-*` policy keys) exists only before 4.0. Requires shell access to run `rabbitmqctl` and `rabbitmq-diagnostics`. `rabbitmqctl list_queues`, `list_policies` and `set_policy` act on one virtual host, `/` unless `-p <vhost>` is given: repeat them for each virtual host in use. HTTP API diagnostics require the `rabbitmq_management` plugin enabled (default port 15672); the `curl` examples read the user and password from a protected file (`--netrc-file`), never from the command line. In containers a node does not always detect its memory limit.
 
 ## Diagnostic Steps
 
@@ -38,10 +40,11 @@ Applies to RabbitMQ 3.10 and later, including 3.12+ with quorum queues and strea
 rabbitmq-diagnostics alarms
 ```
 
-Expected output: `Node rabbit@hostname has [memory] alarm set` if active. No output or `Node rabbit@hostname has no alarms` if cleared.
+Expected output: a line `Memory alarm on node rabbit@hostname` for each node over its watermark. With none: `Node rabbit@hostname reported no alarms, local or clusterwide`. An alarm on one node blocks publishers on every node of the cluster.
 
 ```bash
-curl -s -u guest:guest http://localhost:15672/api/nodes | \
+# <netrc-file>: a file only you can read, one line "machine localhost login <user> password <password>"
+curl -s --netrc-file <netrc-file> http://localhost:15672/api/nodes | \
   python3 -c "
 import sys, json
 for n in json.load(sys.stdin):
@@ -64,15 +67,16 @@ Expected output: A table of memory consumers — `binary`, `queue_procs`, `conne
 ### Step 3: Identify queues with the highest memory and backlog
 
 ```bash
-rabbitmqctl list_queues name messages memory consumers --sort-by memory
+# name comes last so that a queue name with a blank cannot shift the numeric columns
+rabbitmqctl list_queues --no-table-headers messages memory consumers name | sort -k2,2nr | head -20
 ```
 
-Expected output: Queues ordered by memory descending. Queues with `messages` in the millions and `consumers` of zero are stale or abandoned. Queues with growing `messages` and non-zero `consumers` indicate consumer capacity shortfall.
+Expected output: The 20 queues that use most memory, as `messages memory consumers name`. Queues with `messages` in the millions and `consumers` of zero are stale or abandoned. Queues with growing `messages` and non-zero `consumers` indicate consumer capacity shortfall.
 
 ### Step 4: Check publisher and consumer message rates
 
 ```bash
-curl -s -u guest:guest http://localhost:15672/api/overview | \
+curl -s --netrc-file <netrc-file> http://localhost:15672/api/overview | \
   python3 -c "
 import sys, json
 d = json.load(sys.stdin)
@@ -95,20 +99,23 @@ Expected output: Lines showing connections in `blocking` or `blocked` state conf
 ### Step 5: Inspect the memory watermark configuration
 
 ```bash
-rabbitmq-diagnostics status | grep -A 3 "vm_memory_high_watermark"
-rabbitmq-diagnostics environment | grep -E "total_memory|vm_memory"
+rabbitmq-diagnostics status | grep -i "memory high watermark"
+rabbitmq-diagnostics environment | grep -E "total_memory_available_override_value|vm_memory_high_watermark"
+# The node logs the limit and the total it detected when it starts and when the watermark is set
+grep "Memory high watermark set to" <rabbitmq-log-file> | tail -2
 ```
 
-Expected output: Watermark fraction (e.g., `0.4`) and the detected total memory. In containers, detected total memory may equal host RAM rather than the container memory limit, causing the alarm to never fire before an OOM kill occurs.
+Expected output: `Memory high watermark setting: 0.4 of available memory, computed to: <n> gb` (or an absolute value), and the log line `Memory high watermark set to <n> MiB (<n> bytes) of <n> MiB (<n> bytes) total`, whose last figure is the memory the node detected. The default fraction is 0.4 up to 3.13 and 0.6 from 4.0. In a container the detected total can be the host's RAM, not the container's memory limit: the alarm then never fires before the container is killed.
 
 ### Step 6: Check queue types and lazy/quorum configuration
 
 ```bash
-rabbitmqctl list_queues name type durable arguments
+rabbitmq-diagnostics server_version
+rabbitmqctl list_queues name type policy effective_policy_definition arguments
 rabbitmqctl list_policies
 ```
 
-Expected output: `type` column shows `classic`, `quorum`, or `stream`. Classic queues without `x-queue-mode: lazy` in arguments hold all messages in RAM. Policy rows showing `ha-mode: all` indicate classic mirrored queues which multiply memory usage across mirrors.
+Expected output: the server version; per queue its `type` (`classic`, `quorum` or `stream`), the one policy that applies to it and the keys in effect. Before 3.12, a classic queue with neither an `x-queue-mode: lazy` argument nor a `queue-mode` policy key keeps message bodies in memory. Before 4.0, a policy with `ha-mode` makes classic queues mirrored: each mirror holds its own copy.
 
 ## Causes
 
@@ -118,8 +125,8 @@ Expected output: `type` column shows `classic`, `quorum`, or `stream`. Classic q
 
 **Chain:**
 - root: publish rate consistently exceeds deliver rate (consumer capacity shortfall)
-- s1: each unacknowledged message is held in queue-process RAM until delivered and acked
-- s2: classic queues in default mode do not page to disk, so the in-memory backlog grows linearly
+- s1: messages that are ready, or delivered but not yet acknowledged, stay in the queue
+- s2: queue state, indices and the message bodies still held in memory grow with the backlog (most on classic queues before 3.12 that are not lazy)
 - D: in-memory backlog crosses the high watermark, triggering the memory alarm and publisher flow control (see Symptom Recognition)
 
 **Indicators:**
@@ -127,70 +134,65 @@ Expected output: `type` column shows `classic`, `quorum`, or `stream`. Classic q
 - s1: [Step 3] One or more queues show rapidly increasing `messages` count with non-zero `consumers`
 
 **Interventions:**
-- **mitigation** (root): scale consumers and raise prefetch to drain the backlog.
+- **mitigation** (root): add consumer capacity so the backlog drains.
 
   ```bash
-  # Scale consumer replicas (Kubernetes)
-  kubectl scale deployment my-consumer --replicas=10
-
-  # Temporarily increase consumer prefetch in application config:
-  # channel.basic_qos(prefetch_count=100)
+  # Note the current replica count first: it is the undo
+  kubectl get deployment <consumer> -o jsonpath='{.spec.replicas}'
+  kubectl scale deployment <consumer> --replicas=<n>
   ```
 
-  **Risk:** Scaling consumers increases load on downstream systems; validate capacity before scaling. **Duration:** Queue drains within minutes to hours depending on backlog depth and new consumer throughput. **Verification:** After scaling, `deliver_rate` should approach or exceed `publish_rate` within one polling interval; `rabbitmq-diagnostics alarms` shows no active alarms within 1–5 minutes as the backlog drains.
-- **remediation** (root): enforce backpressure and disk-backed storage so future imbalance cannot exhaust RAM.
+  **Risk:** more consumers put more load on whatever they call (database, downstream APIs): check that capacity first. A higher prefetch is a change in the consumer application, not a broker command. Undo: scale back to the noted count. **Duration:** minutes to hours, by backlog depth and consumer throughput. **Verification:** Step 4 `deliver_rate` and `ack_rate` reach or pass `publish_rate`; Step 1 reports no alarm once memory is below the watermark.
+- **remediation** (root): cap the queue's length, in the policy that already applies to the queue, so a future imbalance is refused at publish time.
 
   ```bash
-  # Set a queue length limit with backpressure to prevent unbounded future growth
-  rabbitmqctl set_policy queue-limits "^my-queue$" \
-    '{"max-length":500000,"overflow":"reject-publish"}' \
-    --apply-to queues
-
-  # Migrate high-volume queues to quorum type for disk-backed storage
-  # (requires consumer downtime for classic->quorum migration)
-  rabbitmqctl set_policy quorum-migration "^my-queue$" \
-    '{"queue-type":"quorum"}' --apply-to queues
+  # At most one policy applies to a queue: see which one does now, and its keys
+  rabbitmqctl list_queues name policy effective_policy_definition | grep -F "<queue>"
+  rabbitmqctl list_policies
+  # Declare THAT policy again (same name, pattern, priority, apply-to) with its
+  # existing keys plus the two new ones
+  rabbitmqctl set_policy <policy-name> "<its-pattern>" \
+    '{<its-existing-keys>,"max-length":<limit>,"overflow":"reject-publish"}' \
+    --apply-to queues --priority <its-priority>
   ```
 
-  **Verification:** Re-run Step 6; target queues show the length limit / quorum type. Re-run Step 1; `mem_alarm=True` no longer recurs under the same throughput imbalance.
+  A policy under a new name would not add to the old one: the one with the higher priority applies alone and the other's keys (TTL, dead-lettering, mirroring) stop applying to the queue. With `reject-publish` the newest publishes are discarded once the queue holds `<limit>` ready messages, and only a publisher that uses confirms is told (`basic.nack`): the owner of the queue's data chooses the limit and agrees first. Undo: `set_policy` again with the previous definition. If none applies: a new one for this queue only.
+
+  **Verification:** Step 6 shows the two new keys in the queue's `effective_policy_definition` beside the old ones; under the same imbalance Step 1 no longer reports a memory alarm.
 
 ### Cause B: Classic queues holding all messages in RAM
 
-**Statement:** Classic queues in default (non-lazy) mode buffer all message bodies in process memory rather than paging to disk, exhausting RAM under any significant backlog.
+**Statement:** On RabbitMQ before 3.12, classic queues that are not in lazy mode keep message bodies in memory, so a backlog on them exhausts RAM and the memory alarm fires.
 
 **Chain:**
-- root: queues are classic type with no `x-queue-mode: lazy` (default in-RAM mode)
-- s1: full message bodies are kept in Erlang binary memory until delivered
-- s2: under consumer downtime or throughput mismatch, `binary` and `queue_procs` subsystems dominate memory
-- D: in-RAM message buffering exhausts available memory and trips the watermark alarm (see Symptom Recognition)
+- root: the node runs a version before 3.12 and the backlogged queues are classic with no lazy mode (`x-queue-mode` argument or `queue-mode` policy key)
+- s1: message bodies stay in memory (the `binary` category) and queue state in `queue_procs` until delivered and acknowledged
+- s2: with consumers down or slower than publishers, those two categories dominate the node's memory
+- D: memory crosses the high watermark and the alarm blocks publishers (see Symptom Recognition)
 
 **Indicators:**
-- root: [Step 6] Queues show `type=classic` and no `x-queue-mode: lazy` in arguments
-- s2: [Step 2] `binary` or `queue_procs` is the largest memory subsystem
+- root: [Step 6] the server version is below 3.12, and the backlogged queues show `type` classic with no `x-queue-mode: lazy` argument and no `queue-mode` key in `effective_policy_definition`
+- s2: [Step 2] `binary` or `queue_procs` is the largest category
 
 **Interventions:**
-- **mitigation** (s1): enable lazy mode to page existing messages to disk immediately.
+- **mitigation** (s1): before 3.12 only (later versions ignore the setting), add `"queue-mode":"lazy"` to the policy that already applies to the backlogged queues.
 
   ```bash
-  # Apply lazy mode policy to matching queues (no restart required)
-  rabbitmqctl set_policy lazy-high-volume "^(order|event|payment)\." \
-    '{"queue-mode":"lazy"}' --apply-to queues --priority 10
+  # At most one policy applies to a queue: see which one does now, and its keys
+  rabbitmqctl list_queues name policy effective_policy_definition | grep -F "<queue>"
+  rabbitmqctl list_policies
+  # Declare THAT policy again (same name, pattern, priority, apply-to) with its
+  # existing keys plus queue-mode. If no policy applies, use a new name and a
+  # pattern that matches only the queues Step 3 named.
+  rabbitmqctl set_policy <policy-name> "<pattern>" \
+    '{<its-existing-keys>,"queue-mode":"lazy"}' \
+    --apply-to queues --priority <its-priority>
   ```
 
-  **Risk:** Low. Lazy mode pages existing messages to disk immediately, causing a disk-I/O spike; first-message delivery latency increases slightly. **Duration:** Memory reduction begins within seconds; full relief depends on queue depth (large queues may take minutes to page out). **Verification:** Re-run Step 2; `binary` and `queue_procs` decline. Check every 30 seconds for 5 minutes to confirm the trend.
-- **remediation** (root): declare queues as quorum type so message bodies are disk-backed by default.
+  **Risk:** a policy under a new name does not add to the old one: the one with the higher priority applies alone, and the other's keys (TTL, limits, dead-lettering, mirroring) stop applying. A queue that converts first writes every message it holds in memory to disk and accepts no publishes until that is done: on a deep queue this takes time and loads the disk. Undo: `set_policy` again with the previous definition. **Duration:** until the upgrade below. **Verification:** Step 6 shows `queue-mode` in the queue's `effective_policy_definition`; Step 2 `binary` and `queue_procs` fall.
+- **remediation** (root): upgrade to 3.12 or later, where classic queues write messages to disk with no setting, or have the applications declare quorum queues (`x-queue-type=quorum`). Both are planned changes for the cluster's owner and the application teams: a queue's type is fixed when it is declared and no policy changes it.
 
-  ```bash
-  # For new deployments, declare queues as quorum type (preferred over lazy classic)
-  # In application code: x-queue-type=quorum queue argument
-  # Via policy for existing consumers:
-  rabbitmqctl set_policy quorum-all ".*" \
-    '{"queue-type":"quorum"}' --apply-to queues --priority 5
-  ```
-
-  Impact: Quorum migration is cluster-wide and requires consumers to reconnect; classic queues cannot be converted in-place (drain-and-redeclare required). Rollback: `rabbitmqctl clear_policy quorum-all`.
-
-  **Verification:** Re-run Step 6; new queue declarations show `type=quorum`. Re-run Step 2; `binary` and `queue_procs` stay low under backlog.
+  **Verification:** Step 6 shows the new version, or `type` quorum for the newly declared queues; Step 2 `binary` and `queue_procs` stay low under backlog.
 
 ### Cause C: Watermark set too low or misconfigured in containers
 
@@ -204,122 +206,96 @@ Expected output: `type` column shows `classic`, `quorum`, or `stream`. Classic q
 - D: the watermark either fails to protect against OOM or fires prematurely, producing the observed alarm/blocking (see Symptom Recognition)
 
 **Indicators:**
-- root: [Step 5] Watermark fraction is below 0.35 or above 0.7
-- s2a: [Step 5] Detected `total_memory` is far larger than the container memory limit
+- root: [Step 5] the watermark setting is a fraction below the default (0.4 up to 3.13, 0.6 from 4.0), or an absolute value far below the memory the node really has
+- s2a: [Step 5] the total in the `Memory high watermark set to ... of ... total` log line is the host's RAM, far above the container's memory limit
 
 **Interventions:**
-- **mitigation** (s1): raise the watermark at runtime to clear a false alarm immediately.
+- **mitigation** (s1): where the limit is too low for the memory the node really has, raise it at runtime.
 
   ```bash
-  # Raise watermark at runtime (takes effect immediately, no restart)
-  rabbitmqctl set_vm_memory_high_watermark 0.6
-
-  # Or set an absolute value matching the container limit
-  rabbitmqctl set_vm_memory_high_watermark absolute "1536MB"
+  # Step 5 shows the value in force now: note it, it is the undo
+  # Bare metal or VM: a fraction; the vendor's recommended range is 0.4 to 0.7
+  rabbitmqctl set_vm_memory_high_watermark <fraction>
+  # Container: an absolute limit below the container's memory limit
+  rabbitmqctl set_vm_memory_high_watermark absolute "<limit, e.g. 1536MB>"
   ```
 
-  **Risk:** Low. Raising the watermark allows more memory usage before blocking; do not exceed 0.7 to retain OS headroom. **Duration:** Alarm clears immediately once the new watermark exceeds current usage; the runtime change is non-persistent and resets on restart. **Verification:** Re-run Step 1; `mem_alarm` is cleared. Re-run Step 5; the watermark fraction reflects the new value.
-- **remediation** (root): correct container memory detection in config so the watermark is computed against the real limit.
+  **Risk:** the watermark only decides when publishers are blocked; the node can use more than it. Every raise leaves less room before the kernel or the container runtime kills the node, so do not raise a fraction where Step 5 showed the host's RAM as the total (s2a): set an absolute limit there. Undo: the same command with the noted value. **Duration:** the alarm clears once usage is below the new limit; the setting lasts until the node stops. **Verification:** Step 1 shows no alarm; Step 5 shows the new setting.
+- **remediation** (root): put the limit in `rabbitmq.conf` so it survives a restart.
 
-  ```bash
-  # In rabbitmq.conf — set override for container environments:
-  # total_memory_available_override_value = 2147483648   # 2 GB in bytes
+  ```ini
+  # Containers: an absolute limit (the vendor's advice for Kubernetes)
+  vm_memory_high_watermark.absolute = <limit below the container limit, e.g. 1536MiB>
+  # Or tell the node how much memory it has and keep a relative watermark:
+  # total_memory_available_override_value = <container limit in bytes>
   # vm_memory_high_watermark.relative = 0.6
-
-  # Apply via ConfigMap in Kubernetes (requires pod restart):
-  kubectl edit configmap rabbitmq-config -n rabbitmq
-  # Add: total_memory_available_override_value = <container_limit_bytes>
   ```
 
-  Impact: Requires a RabbitMQ restart when changed via config file. Rollback: `rabbitmqctl set_vm_memory_high_watermark 0.4`.
+  The file is read when a node starts: restart the nodes one at a time. Where the RabbitMQ Cluster Operator runs the cluster it sets the memory limit itself: change the pod's memory limit there, not the file. Undo: restore the previous file and restart.
 
-  **Verification:** Re-run Step 5; `total_memory` matches the container memory limit and `vm_memory_high_watermark` is the expected fraction of the corrected total.
+  **Verification:** after the restart, Step 5 shows the new setting and, with the override, a total equal to the container's memory limit.
 
 ### Cause D: Classic mirrored queues multiplying memory across replicas
 
-**Statement:** Classic mirrored queues with `ha-mode: all` replicate every message in RAM on every mirror node, multiplying cluster memory consumption versus a single copy.
+**Statement:** On RabbitMQ before 4.0, classic queues mirrored by an `ha-mode` policy keep a copy of every message on each mirror node, multiplying the cluster's memory use compared with a single copy.
 
 **Chain:**
-- root: classic mirroring policy (`ha-mode: all`/`exactly`) is applied to high-volume queues
-- s1: the primary forwards every message body to each mirror via Erlang inter-node messaging
-- s2: each mirror holds a full in-memory copy, so aggregate RAM scales with the mirror count (a 10 GB queue on 3 nodes uses 30 GB)
-- D: duplicated in-RAM message bodies inflate cluster memory until the watermark alarm fires (see Symptom Recognition)
+- root: a policy with `ha-mode` (`all`, `exactly` or `nodes`) applies to high-volume classic queues (mirroring was removed in 4.0)
+- s1: the leader replica forwards every message to each mirror
+- s2: each mirror holds its own copy, so memory across the cluster grows with the number of mirrors
+- D: the copies push one or more nodes over the watermark; the alarm then blocks publishers on every node (see Symptom Recognition)
 
 **Indicators:**
-- root: [Step 6] `rabbitmqctl list_policies` shows policies with `ha-mode: all` or `ha-mode: exactly`
-- s2: [Step 2] Memory breakdown is proportionally high across multiple nodes with similar `queue_procs` figures
+- root: [Step 6] `list_policies` shows a definition with `ha-mode`, and the large queues carry that policy
+- s2: [Step 2] run on each node: `queue_slave_procs` (classic queue mirrors) is among the largest categories on the nodes that hold mirrors, as `queue_procs` is on the node of the leaders
 
 **Interventions:**
-- **mitigation** (root): remove the mirroring policy to reclaim mirror-node memory.
+- **mitigation** (root): show which queues are mirrored and where, and hand the decision to the owner of the queues' data. This runbook gives no command that removes mirroring.
 
   ```bash
-  # Remove mirroring policy temporarily to reduce memory pressure
-  rabbitmqctl clear_policy ha-all
-
-  # Check which queues were mirrored
-  rabbitmqctl list_queues name policy slave_pids
+  rabbitmqctl list_policies
+  rabbitmqctl list_queues name policy messages slave_pids synchronised_slave_pids
   ```
 
-  **Risk:** Medium. Removing mirroring reduces fault tolerance until quorum queues are in place. **Duration:** Memory on mirror nodes is reclaimed within seconds of policy removal. **Verification:** Re-run Step 2; `queue_procs` totals on the former mirror nodes drop sharply.
-- **remediation** (root): migrate to quorum queues, which use Raft replication with disk-backed storage and do not duplicate bodies in RAM.
+  Taking the `ha-*` keys out of the policy drops every mirror's copy: each queue is then on one node only, with nothing to fail over to if that node stops. Clearing the whole policy also removes its other keys (TTL, limits, dead-lettering) from the same queues. **Risk:** none from the two listings. **Duration:** until the owner decides. **Verification:** the owner has the list of mirrored queues with their sizes.
+- **remediation** (root): move the workload to quorum queues, which replicate through a log written to disk. A mirrored classic queue cannot be converted: applications declare new queues with `x-queue-type=quorum`, publishers move to them, and each old queue is deleted once it is drained.
 
   ```bash
-  # Migrate to quorum queues — declare new quorum queues and drain old classic ones
-  # Step 1: Create quorum replacement queue
-  # In application: declare queue with x-queue-type=quorum
-
-  # Step 2: Route new publishers to quorum queue
-  # Step 3: Wait for classic queue to drain, then delete it
-  rabbitmqctl delete_queue my-classic-queue
-
-  # Step 4: Remove the ha-mode policy
-  rabbitmqctl clear_policy ha-all
+  # The old queue must show messages 0 and consumers 0
+  rabbitmqctl list_queues name messages consumers | grep -F "<old-queue>"
+  # Refuses unless the queue is empty and has no consumers
+  rabbitmqctl delete_queue "<old-queue>" --if-empty --if-unused
   ```
 
-  Impact: Cluster-wide; all consumers must reconnect and applications redeclare queues. Rollback: `rabbitmqctl set_policy ha-all ".*" '{"ha-mode":"all"}' --apply-to queues`.
+  Deleting a queue is permanent: the queue and anything still in it are gone, which is why both guards stay on the command. The owner of the queue's data agrees before it is run; without that agreement do not run it. Nothing undoes it.
 
-  **Verification:** Re-run Step 6; migrated queues show `type=quorum`. Re-run Step 2; `queue_procs` totals across all nodes are significantly lower.
+  **Verification:** Step 6 shows the new queues with `type` quorum; Step 2 `queue_slave_procs` is lower on the former mirror nodes.
 
 ### Cause E: Erlang binary memory accumulation and fragmentation
 
-**Statement:** Erlang runtime binary memory is not reclaimed between GC cycles, so the `binary` heap grows beyond active payloads due to fragmentation or long-lived process references.
+**Statement:** Memory stays above the watermark although queues are short: the runtime's binary heap (message bodies and metadata) has not been garbage collected, or the runtime holds memory it has allocated but does not use.
 
 **Chain:**
-- root: long-lived connections with large prefetch and the management plugin's stats snapshots hold references to message binaries
-- s1: reference-counted binaries stay alive after the AMQP ack, so binary GC cannot free them
-- s2: the default allocator (mseg) fragments memory so freed binaries do not return to the OS, and the `binary` subsystem grows independently of queue depth
-- D: unreclaimed binary memory crosses the watermark even with low queue depth, firing the alarm (see Symptom Recognition)
+- root: with some workloads the binary heap is collected infrequently, and allocator behaviour can leave memory allocated but unused (fragmentation)
+- s1: the `binary` category stays high after the queues have drained
+- s2: or `allocated_unused` is a large share of the node's memory on a long-running node
+- D: the footprint stays over the watermark with little queued, so the alarm keeps publishers blocked (see Symptom Recognition)
 
 **Indicators:**
-- s2: [Step 2] `binary` memory is the dominant subsystem and does not decrease after purging queues
-- s1: [Step 3] Queue message counts are low but overall memory remains high
+- s1: [Step 2] `binary` is the largest category while [Step 3] shows few messages in every queue
+- s2: [Step 2] `allocated_unused` is among the largest categories
 
 **Interventions:**
-- **mitigation** (s1): force GC across all Erlang processes and trim management-plugin overhead.
+- **mitigation** (s1): force a garbage collection on the node.
 
   ```bash
-  # Force GC on all Erlang processes (safe, brief CPU spike)
-  rabbitmqctl eval '[garbage_collect(P) || P <- processes()].'
-
-  # Reduce management plugin memory overhead
-  rabbitmqctl eval 'application:set_env(rabbitmq_management, rates_mode, basic).'
+  rabbitmqctl force_gc
   ```
 
-  **Risk:** Low. Forcing GC on all processes is safe but causes a brief CPU spike. **Duration:** Binary memory should decrease within 30–60 seconds after forced GC. **Verification:** Re-run Step 2; `binary` drops after the forced GC.
-- **defensive_fix** (s2): change the Erlang allocator and reduce stats retention so binary memory stops fragmenting.
+  **Risk:** asks every process on the node for a full collection: a short CPU spike; no message is touched. A version without the command is too old for this step; this runbook gives no `rabbitmqctl eval` snippet. **Duration:** one-off; the memory comes back if the workload that built it up continues. **Verification:** Step 2 shows `binary` lower within a minute.
+- **defensive_fix** (s2): treat allocator settings as a tested change, not an incident step. RabbitMQ starts the runtime with `+MBas ageffcbf +MHas ageffcbf +MBlmbcs 512 +MHlmbcs 512 +MMmcs 30`; flags put in the environment variable `RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS` override them at the next node start. The vendor gives no universal value: the right set depends on the workload and the message sizes, so compare `allocated_unused` before and after on a test node. Undo: remove the added flags and restart.
 
-  ```bash
-  # In rabbitmq.conf — set allocator to reduce fragmentation:
-  # server_additional_erl_args = +MBas aobf +MBasbcs 512
-
-  # Reduce management stats retention:
-  # management.rates_mode = basic
-  # management.sample_retention_policies.global.60 = 5
-  ```
-
-  Impact: Allocator change requires a full RabbitMQ restart; `rates_mode = basic` reduces Management UI chart resolution. Rollback: remove `server_additional_erl_args` and restart.
-
-  **Verification:** Re-run Step 2; `binary` stays below 30% of total. Monitor `rabbitmq_process_resident_memory_bytes` (Prometheus) over 30 minutes to confirm it is not climbing.
+  **Verification:** over days of normal load, Step 2 shows `allocated_unused` as a smaller share and `rabbitmq_process_resident_memory_bytes` no longer climbing.
 
 ### Cause Z: Unidentified
 
@@ -329,36 +305,39 @@ Expected output: `type` column shows `classic`, `quorum`, or `stream`. Classic q
 - [Default]
 
 **Interventions:**
-- **mitigation** (D): raise the watermark to buy time, then capture a full memory snapshot and escalate to the SME.
+- **mitigation** (D): capture the memory breakdown for escalation; raise the watermark only as a stopgap with room left.
 
   ```bash
-  # Temporarily relieve blocking
-  rabbitmqctl set_vm_memory_high_watermark 0.6
-
-  # Capture a full diagnostic snapshot for escalation
   rabbitmq-diagnostics memory_breakdown --formatter json > /tmp/rmq-mem-$(date +%s).json
+  rabbitmq-diagnostics status > /tmp/rmq-status-$(date +%s).txt
+  # Stopgap, bare metal or VM only: Step 5 shows the fraction in force; go one
+  # step above it and not above 0.7
+  rabbitmqctl set_vm_memory_high_watermark <fraction>
   ```
 
-  Engage RabbitMQ support or the community mailing list with the snapshot, RabbitMQ version, and Erlang version. **Risk:** Low. Temporarily raising the watermark buys time without dropping messages. **Duration:** Immediate; re-evaluate within 30 minutes — if usage keeps climbing the watermark raise is not durable. **Verification:** Re-run Step 1; `rabbitmq-diagnostics alarms` shows no active alarms after the adjustment, and the memory trend is monitored continuously.
+  Escalate to the RabbitMQ cluster's owner or the vendor's support with both files and the RabbitMQ and Erlang versions. **Risk:** a higher watermark does not lower memory use: it delays the block and leaves less room before the kernel kills the node. Do not raise it in a container whose limit the node did not detect (Step 5). Undo: the same command with the previous fraction. **Duration:** re-evaluate within 30 minutes; if usage keeps climbing, the raise has bought nothing. **Verification:** Step 1 shows no alarm after the change, and Step 2 is re-run to follow the trend.
 
 ## Prevention
 
-- Use quorum queues for all new queue declarations — they provide Raft replication with disk-backed message storage and better memory management than classic mirrored queues.
-- Set `vm_memory_high_watermark.relative = 0.5` (or an absolute value) in `rabbitmq.conf`; keep it at or below 0.6 to retain OS and Erlang runtime headroom.
-- In all container deployments, set `total_memory_available_override_value` in `rabbitmq.conf` to match the container memory limit so the watermark calculation is correct.
-- Apply queue length limits (`x-max-length` or `x-max-length-bytes`) with `overflow: reject-publish` on all queues to enforce backpressure before memory pressure builds.
+- Use quorum queues for new replicated queues: they replicate through a Raft log and write all data to disk, and classic queue mirroring no longer exists from 4.0.
+- Keep a relative watermark within the vendor's recommended range of 0.4 to 0.7 (the default is 0.4 up to 3.13 and 0.6 from 4.0).
+- In container deployments set `vm_memory_high_watermark.absolute` below the container's memory limit (or `total_memory_available_override_value` to that limit): a node does not always detect the limit itself.
+- Apply queue length limits (`max-length` or `max-length-bytes`) where losing or refusing messages beyond the limit is acceptable; with `overflow: reject-publish` publishers must use confirms, or the refused messages are discarded without notice.
 - Set message TTL (`x-message-ttl`) on queues where stale messages should expire rather than accumulate.
 - Alert on Prometheus metric `rabbitmq_alarms_memory_used_watermark == 1` with a 1-minute `for` duration to catch alarms before they affect SLAs.
 - Alert on queue depth exceeding a threshold (e.g., 100,000 messages) with no consumers as an early warning for abandoned queues.
-- Set `basic.qos` prefetch count to 50–100 for consumers doing I/O-bound processing to maximize throughput without holding excessive unacked messages in RAM.
-- Set `management.rates_mode = basic` in production to reduce management plugin memory overhead.
-- Enable lazy queue mode on any classic queues that cannot be migrated to quorum type immediately.
+- Set a `basic.qos` prefetch on every consumer: with unlimited prefetch, unacknowledged messages grow in memory. The vendor's guide gives 100 through 300 as the range that usually offers optimal throughput.
+- Leave `management.rates_mode` at its default `basic` (`detailed` can have a large memory footprint), or set `none` where message rates are not needed.
+- Before 3.12, use lazy mode on classic queues that hold backlogs; from 3.12 the setting is ignored and classic queues keep few messages in memory.
 
 ## Sources
 
 - [RabbitMQ Documentation — Memory Alarms](https://www.rabbitmq.com/docs/memory) — watermark configuration, memory breakdown subsystems, container detection, paging behavior. Priority 1.
 - [RabbitMQ Documentation — Flow Control](https://www.rabbitmq.com/docs/flow-control) — credit-based flow control, connection states (blocking/blocked/flow), relationship to memory alarms. Priority 1.
-- [RabbitMQ Documentation — Lazy Queues](https://www.rabbitmq.com/docs/lazy-queues) — queue-mode policy, disk paging, migration from default classic queues. Priority 1.
-- [RabbitMQ Documentation — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — Raft replication, disk-backed storage, memory advantages over classic mirrored. Priority 1.
+- [RabbitMQ Documentation — Lazy Queues](https://www.rabbitmq.com/docs/lazy-queues) — lazy mode existed until 3.12 and is ignored since. Priority 1.
+- [RabbitMQ Documentation — Policies](https://www.rabbitmq.com/docs/policies) — at most one policy applies to a queue; how definitions combine. Priority 1.
+- [RabbitMQ Documentation — Reasoning About Memory Footprint](https://www.rabbitmq.com/docs/memory-use) — breakdown categories, `force_gc`, allocated but unused memory. Priority 1.
+- [RabbitMQ Documentation — Runtime Tuning](https://www.rabbitmq.com/docs/runtime) — default allocator flags and how to override them. Priority 1.
+- [RabbitMQ Documentation — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — Raft replication, all data written to disk. Priority 1.
 - [RabbitMQ Documentation — Monitoring](https://www.rabbitmq.com/docs/monitoring) — Prometheus metrics, HTTP API endpoints for memory and alarm status. Priority 1.
 - [RabbitMQ Documentation — Troubleshooting](https://www.rabbitmq.com/docs/troubleshooting) — general diagnostic tooling and memory investigation. Priority 1.

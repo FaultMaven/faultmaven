@@ -7,9 +7,11 @@ symptom_class: [deployment_failure]
 severity: high
 scope: global
 version: "1.0.1"
-last_updated: "2026-08-17"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [upgrade-failed, pod-drain-failure, quota-exceeded, subnet-is-full, allocation-failed, max-surge]
 difficulty: advanced
 ---
@@ -24,13 +26,15 @@ An `az aks upgrade` or `az aks nodepool upgrade` operation fails and the cluster
 - `Error: VMSSAgentPoolReconciler retry failed: Code='SubnetIsFull' Message='<SUBNET NAME> with address prefix <PREFIX> doesn't have enough capacity for IP addresses.'`
 - `Code: ZonalAllocationFailed Message: Allocation failed. We do not have sufficient capacity for the requested VM size in this zone.`
 - `Code: AllocationFailed Message: The VM allocation failed due to an internal error. Please retry later or try deploying to a different location.`
+- `Code: OverconstrainedAllocationRequest Message: Create or update VMSS failed. Allocation failed. VM(s) with the following constraints cannot be allocated, because the condition is too restrictive.`
+- `OutboundConnFailVMExtensionError` (exit code 50: a node cannot reach a required outbound endpoint such as `mcr.microsoft.com`), `K8SAPIServerConnFailVMExtensionError` (51: a node cannot connect to the API server), `K8SAPIServerDNSLookupFailVMExtensionError` (52: a node cannot resolve the API server name)
 
 Kubernetes events on the cluster show: `Warning Drain node/aks-... Eviction blocked by Too Many Requests (usually a pdb): <pod-name>`.
 
 ## Applicability
 
 - Azure Kubernetes Service (AKS) clusters and node pools, any supported Kubernetes version, using VMSS-backed node pools.
-- Azure CLI 2.67.0 or later for the PDB drain workflow; 2.0.65 or later for subnet/NSG workflows. Check with `az --version`.
+- Azure CLI 2.67.0 or later for the PDB drain workflow, 2.86.0 or later for the allocation workflow; the vendor's NSG page asks for the latest version. Check with `az --version`.
 - Required access: `Microsoft.ContainerService/managedClusters/agentPools/write` on the cluster, plus read on the node resource group (`MC_<rg>_<cluster>_<region>`), the VNet/subnet, and subscription quota. `kubectl` configured against the target cluster (`az aks get-credentials`).
 - Tools: `az`, `kubectl`.
 
@@ -59,10 +63,12 @@ Expected output: a table of PDBs with columns `MIN AVAILABLE`, `MAX UNAVAILABLE`
 ### Step 3: Compare current vCPU usage against the regional and family quota
 
 ```bash
-az vm list-usage --location <your-region> --output table | grep -Ei "Total Regional vCPUs|<VMFamily>"
+az vm list-usage --location <your-region> \
+  --query "[].{Code:name.value, Name:localName, CurrentValue:currentValue, Limit:limit}" \
+  --output table | grep -Ei "Total Regional vCPUs|<FamilyNameFromError>"
 ```
 
-Expected output: `CurrentValue` and `Limit` columns per quota. When `CurrentValue` equals (or is within `maxSurge` nodes of) `Limit`, the surge nodes cannot be allocated. The error text also names the family (e.g. `standardDSv3Family`) and the `(Minimum) New Limit Required`.
+Expected output: `CurrentValue` and `Limit` columns per quota; `Code` holds the family as the error spells it (for example `standardDSv3Family`), `Name` the display name. If no family row prints, run the command without the `grep` and find the family by its display name. When `CurrentValue` equals (or is within `maxSurge` nodes of) `Limit`, the surge nodes cannot be allocated. The error text also names the family (e.g. `standardDSv3Family`) and the `(Minimum) New Limit Required`.
 
 ### Step 4: Check available IP addresses in the node subnet
 
@@ -71,10 +77,10 @@ az network vnet subnet show \
   --resource-group <VNetResourceGroup> \
   --vnet-name <VNetName> \
   --name <SubnetName> \
-  --query "{prefix:addressPrefix, ipConfigs:length(ipConfigurations)}" -o table
+  --query '{prefix:addressPrefix, prefixes:addressPrefixes, ipConfigs:length(ipConfigurations || `[]`)}' -o json
 ```
 
-Expected output: the subnet's `addressPrefix` (e.g. `10.240.0.0/24` = 251 usable IPs) and the count of consumed IP configurations. When consumed IPs plus `(maxSurge nodes) × (1 + maxPods)` exceeds the prefix capacity, surge nodes fail to provision.
+Expected output: the subnet's `addressPrefix` or `addressPrefixes` (e.g. `10.240.0.0/24` = 251 usable IPs) and the count of IP configurations in it. Take the count as a minimum of what is consumed: it is not shown here that every service placed in the subnet appears in it, and Azure reserves five more addresses in every subnet (the 251 already leaves them out). When consumed IPs plus `(maxSurge nodes) × (1 + maxPods)` exceeds the prefix capacity, surge nodes fail to provision. The `(1 + maxPods)` factor is for Azure CNI with pod addresses from the node subnet; with Azure CNI Overlay pods take addresses from the separate pod CIDR and each surge node takes one subnet address.
 
 ### Step 5: Read the node pool's max-surge / max-unavailable upgrade settings
 
@@ -98,7 +104,19 @@ az vm list-skus \
   --output table
 ```
 
-Expected output: rows for the VM size with a `Restrictions` column. An entry of `NotAvailableForSubscription` or a zone listed under restrictions means the surge node's SKU cannot be allocated in that zone/region.
+Expected output: rows for the VM size with a `Restrictions` column. An entry of `NotAvailableForSubscription` or a zone listed under restrictions means the subscription cannot use the SKU in that zone/region. `None` does not show that capacity is free: an allocation error can still occur with no restriction listed.
+
+### Step 7: List the network security groups that apply to the nodes and their outbound rules
+
+```bash
+NODE_RG=$(az aks show --resource-group <ResourceGroupName> --name <AKSClusterName> --query nodeResourceGroup --output tsv)
+az network nsg list --resource-group "$NODE_RG" --output table
+SUBNET_ID=$(az aks nodepool show --resource-group <ResourceGroupName> --cluster-name <AKSClusterName> --name <NodePoolName> --query vnetSubnetId --output tsv)
+az network vnet subnet show --ids "$SUBNET_ID" --query networkSecurityGroup.id --output tsv
+az network nsg rule list --resource-group <NsgResourceGroup> --nsg-name <NsgName> --include-default --output table
+```
+
+Expected output: the AKS-managed NSG in the node resource group (applied to the node network interfaces); the id of the NSG on the node subnet when the pool uses your own virtual network (`SUBNET_ID` is empty when it does not; skip that command); then the rules of each NSG, default rules included. Run the last command once per NSG. Read the outbound rules: lower priority numbers are evaluated first, and when NSGs are associated at both levels, both must allow the traffic.
 
 ## Causes
 
@@ -106,7 +124,7 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
 **Statement:** A PodDisruptionBudget on a workload sets `ALLOWED DISRUPTIONS` to 0 (minAvailable equals running replicas, or maxUnavailable is 0), so AKS cannot evict the protected pod and the node drain phase of the upgrade fails after repeated retries.
 **Chain:**
 - root: PDB allows 0 disruptions for a workload on a node being upgraded
-- s1: kubelet/API rejects the eviction request with "Too Many Requests (usually a pdb)"
+- s1: the API server refuses the eviction request with 429 Too Many Requests
 - s2: AKS retries the drain, exhausts attempts, and marks the node pool `Failed`
 - D: the upgrade operation fails with UpgradeFailed / PodDrainFailure
 **Indicators:**
@@ -115,16 +133,18 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
 - s2: [Symptom] error contains "Cannot evict pod as it would violate the pod's disruption budget"
 - D: [Step 1] provisioningState is `Failed`
 **Interventions:**
-- **remediation** (root): Raise the workload's replica count or relax the PDB so `ALLOWED DISRUPTIONS` is at least 1, then re-run the upgrade to trigger reconciliation of the failed cluster.
+- **remediation** (root): Raise the workload's replica count or relax the PDB so `ALLOWED DISRUPTIONS` is at least 1, then re-run the upgrade, which reconciles the failed cluster. The workload's owner decides: the drain may then take down one more replica at a time. A PDB holds only one of `minAvailable` and `maxUnavailable`. The patch is for a PDB that sets `maxUnavailable: 0`; where the first command shows `minAvailable`, do not run it: lower `minAvailable` below the replica count, or scale the workload up.
 
   ```bash
+  kubectl get pdb <pdb-name> -n <pdb-namespace>
+  kubectl get pdb <pdb-name> -n <pdb-namespace> -o yaml > pdb-before.yaml
   kubectl patch pdb <pdb-name> -n <pdb-namespace> \
     --type merge -p '{"spec":{"maxUnavailable":1}}'
   az aks upgrade --name <AKSClusterName> --resource-group <ResourceGroupName>
   ```
 
-  **Verification:** `kubectl get pdb <pdb-name> -n <pdb-namespace>` shows `ALLOWED DISRUPTIONS` >= 1, and Step 1 returns `provisioningState: Succeeded`.
-- **mitigation** (s1): Back up then delete the blocking PDB so the drain can proceed, re-run the upgrade, then re-apply the PDB.
+  **Undo:** patch the field back to the value in `pdb-before.yaml`. **Verification:** `kubectl get pdb <pdb-name> -n <pdb-namespace>` shows `ALLOWED DISRUPTIONS` >= 1, and Step 1 returns `provisioningState: Succeeded`.
+- **mitigation** (s1): If the PDB cannot be edited, back up then delete the blocking PDB, re-run the upgrade, and re-apply the PDB when the upgrade has finished. Only the named PDB is deleted; its pods keep running. The workload's owner agrees first. Do not delete unless the backup file holds the PDB (`cat pdb-name-backup.yaml`): it is the only copy.
 
   ```bash
   kubectl get pdb <pdb-name> -n <pdb-namespace> -o yaml > pdb-name-backup.yaml
@@ -157,9 +177,14 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
   ```
 
   **Verification:** `az vm list-usage --location <your-region> -o table` shows `Limit` raised above `CurrentValue + surge`, and Step 1 returns `provisioningState: Succeeded`.
-- **defensive_fix** (s2): Upgrade in place using existing capacity (no surge nodes) by setting max-surge to 0 and max-unavailable to 1.
+- **defensive_fix** (s2): Upgrade in place using existing capacity (no surge nodes) by setting max-surge to 0 and max-unavailable to 1. Not for a system node pool: max unavailable cannot be set on one. Risk: no extra node is created, so one node at a time is cordoned and its pods are evicted to the other nodes of the pool; pods that do not fit stay unscheduled, and PDB drain failures become more likely. Check first that the pool can carry its pods with one node less. The setting stays on the pool after the upgrade.
 
   ```bash
+  az aks nodepool show \
+    --resource-group <ResourceGroupName> \
+    --cluster-name <AKSClusterName> \
+    --name <NodePoolName> \
+    --query "{mode:mode, upgradeSettings:upgradeSettings}" -o json
   az aks nodepool update \
     --resource-group <ResourceGroupName> \
     --cluster-name <AKSClusterName> \
@@ -168,7 +193,7 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
     --max-unavailable 1
   ```
 
-  **Verification:** `az aks nodepool show ... --query upgradeSettings` shows `maxSurge: "0"` / `maxUnavailable: "1"`; re-running the upgrade no longer requests surge vCPUs.
+  **Undo:** after the upgrade, the same update command with the `maxSurge` value the first command showed and `--max-unavailable 0`. **Verification:** `az aks nodepool show ... --query upgradeSettings` shows `maxSurge: "0"` / `maxUnavailable: "1"`; re-running the upgrade no longer requests surge vCPUs.
 
 ### Cause C: The node subnet has insufficient IP addresses for surge nodes
 **Statement:** The node pool's subnet does not have enough free IP addresses to host the surge nodes (and their pods) that the upgrade provisions, so VMSS reconciliation fails with SubnetIsFull.
@@ -183,7 +208,7 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
 - s2: [Symptom] error contains "VMSSAgentPoolReconciler retry failed"
 - D: [Symptom] error code is `SubnetIsFull`
 **Interventions:**
-- **remediation** (root): Add a new user node pool on a larger subnet (with enough IP headroom), shift workloads to it, and retire the original pool; or expand the subnet's address space (for example `/24` to `/22`) before re-running the upgrade.
+- **remediation** (root): Free IP addresses by reducing the node count, or, when that is not possible and the virtual network has room, add a new user node pool on a larger subnet (command below), scale it up and scale the original pool down; or have the network's owner expand the subnet's address space (for example `/24` to `/22`). Then re-run the upgrade. For an Azure CNI Overlay cluster whose pod CIDR is the range that is full, a larger node subnet does not help: the pod CIDR is expanded instead, by the vendor's procedure.
 
   ```bash
   az aks nodepool add \
@@ -195,17 +220,17 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
   ```
 
   **Verification:** `az network vnet subnet show ... --query addressPrefix` on the new subnet confirms ample IPs; re-running the upgrade against the relocated workload succeeds (Step 1 `Succeeded`).
-- **defensive_fix** (s1): Reduce surge-node IP demand by lowering max-pods per node (and/or max-surge) on the node pool.
+- **defensive_fix** (s1): Reduce surge-node IP demand by lowering max surge on the node pool, so the upgrade creates fewer extra nodes at a time. This helps only when Step 5 shows a `maxSurge` above one node; the upgrade takes longer. Max pods per node cannot be changed on an existing pool with this command: it is set when a pool is created (`az aks nodepool add --max-pods`), so a lower value belongs on the new pool of the remediation above.
 
   ```bash
   az aks nodepool update \
     --resource-group <ResourceGroupName> \
     --cluster-name <AKSClusterName> \
     --name <NodePoolName> \
-    --max-pods 50
+    --max-surge 1
   ```
 
-  **Verification:** recompute `(current nodes + maxSurge) × (1 + maxPods)` against the subnet free IPs from Step 4; the value now fits, and the upgrade no longer returns SubnetIsFull.
+  **Undo:** the same command with the `maxSurge` value Step 5 showed before the change. **Verification:** Step 5 shows `maxSurge: "1"`; recompute `(maxSurge nodes) × (1 + maxPods)` against the subnet's free IPs from Step 4; the value now fits, and the upgrade no longer returns SubnetIsFull.
 
 ### Cause D: Azure cannot allocate the surge node's VM SKU in the target zone or region
 **Statement:** The requested VM SKU has insufficient capacity in the cluster's zone/region (or is over-constrained), so the surge-node VMSS allocation fails with ZonalAllocationFailed / AllocationFailed / OverconstrainedAllocationRequest.
@@ -215,12 +240,12 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
 - s2: AKS cannot create surge capacity and the node pool enters `Failed`
 - D: the upgrade operation fails with an allocation error code
 **Indicators:**
-- root: [Step 6] `az vm list-skus` shows the size restricted (e.g. `NotAvailableForSubscription`) or zone-restricted in the region
+- root: [Symptom] the allocation error names the zone or the constraints; [Step 6] may also show the size restricted (e.g. `NotAvailableForSubscription`) or zone-restricted, but no restriction does not rule this Cause out
 - s1: [Symptom] error contains "We do not have sufficient capacity for the requested VM size in this zone"
 - s2: [Step 1] provisioningState is `Failed`
 - D: [Symptom] error code is `ZonalAllocationFailed`, `AllocationFailed`, or `OverconstrainedAllocationRequest`
 **Interventions:**
-- **remediation** (root): Provision a new node pool using an available SKU (or a different zone/region), or remove the over-constraining proximity placement group, then migrate the workload and retire the failing pool.
+- **remediation** (root): Create a new node pool that uses a different SKU or zone (for `OverconstrainedAllocationRequest`, one not associated with a proximity placement group), then move the workload to it. The cluster's owner decides what happens to the old pool; this runbook gives no command that deletes a node pool.
 
   ```bash
   az aks nodepool add \
@@ -233,7 +258,7 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
   ```
 
   **Verification:** `az vm list-skus --location <region> --size <AvailableVMSize> -o table` shows no blocking restriction; the new pool reaches `provisioningState: Succeeded` and the upgrade completes.
-- **defensive_fix** (s1): Upgrade in place without surge nodes (use existing capacity) so no new SKU allocation is needed.
+- **defensive_fix** (s1): Upgrade in place without surge nodes so no new SKU allocation is needed. Not for a system node pool: max unavailable cannot be set on one. Note the `maxSurge` value Step 5 shows first. Risk: one node at a time is cordoned and its pods are evicted to the other nodes of the pool; pods that do not fit stay unscheduled, and PDB drain failures become more likely. The setting stays on the pool after the upgrade.
 
   ```bash
   az aks nodepool update \
@@ -244,37 +269,32 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
     --max-unavailable 1
   ```
 
-  **Verification:** `az aks nodepool show ... --query upgradeSettings` shows `maxSurge: "0"`; re-running the upgrade cordons and drains existing nodes one at a time with no surge allocation.
+  **Undo:** after the upgrade, the same command with the `maxSurge` value noted and `--max-unavailable 0`. **Verification:** `az aks nodepool show ... --query upgradeSettings` shows `maxSurge: "0"`; re-running the upgrade cordons and drains existing nodes one at a time with no surge allocation.
 
-### Cause E: A network security group rule blocks nodes from downloading upgrade resources
-**Statement:** A custom NSG rule on the node subnet or node resource group blocks the outbound internet traffic that upgrading nodes need to fetch required packages/images, so newly surged or re-imaged nodes cannot complete bootstrap and the upgrade fails.
+### Cause E: A network security group rule blocks outbound traffic that new nodes need to bootstrap
+**Statement:** A network security group rule on the node subnet or the node network interfaces denies outbound traffic a surge or reimaged node needs to bootstrap (DNS, the API server, required endpoints such as mcr.microsoft.com), so the node never joins the cluster and the upgrade fails.
 **Chain:**
-- root: a custom NSG rule denies required outbound traffic from the AKS node subnet
-- s1: upgrading/surge nodes cannot download required resources and fail to become Ready
+- root: an outbound NSG rule denies DNS, API-server or required-endpoint traffic from the nodes
+- s1: the node's bootstrap (Custom Script Extension) fails with exit code 50, 51 or 52 and the node does not join the cluster
 - s2: AKS marks the node pool upgrade `Failed`
-- D: the upgrade operation fails with an NSG-related error
+- D: the upgrade fails with an `...VMExtensionError` code for outbound connectivity, the API server or DNS
 **Indicators:**
-- root: [Step 1] provisioningState is `Failed` and the error references an NSG rule
-- s1: [Step 1] the upgrade error shows nodes cannot reach required endpoints, and a non-default deny rule appears in `az network nsg rule list` for the MC_ NSG
-- D: [Symptom] error message indicates an NSG rule is involved
+- root: [Step 7] an outbound `Deny` rule matches the `Internet` tag or `*` on TCP 443, the API server address on TCP 443, or the DNS servers on port 53, with a lower priority number than the rules that allow it
+- s1: [Symptom] error code is `OutboundConnFailVMExtensionError`, `K8SAPIServerConnFailVMExtensionError` or `K8SAPIServerDNSLookupFailVMExtensionError`
+- D: [Step 1] provisioningState is `Failed`
 **Interventions:**
-- **remediation** (root): List the node NSG rules, remove or correct the rule that blocks outbound internet egress, then re-run the upgrade to trigger reconciliation.
+- **remediation** (root): Confirm the blocking rule with Step 7, have the rule changed, then reconcile. The three error codes do not prove an NSG: a firewall or network virtual appliance, a proxy, a user-defined route, a custom DNS server or API server authorized IP ranges block the same traffic, so rule those out when Step 7 shows no matching `Deny` rule. The change, in words: in the NSG on your own node subnet, remove or change the rule that blocks required traffic, or add a higher-priority `Allow` rule for the required destinations and ports. Risk: it opens outbound paths from every node on that subnet. The owner of the virtual network's security rules decides and makes the change. Rules AKS created in the AKS-managed NSG of the node resource group are not changed or deleted. This runbook gives no command that adds, changes or removes an NSG rule. After the change, reconcile the cluster; run the upgrade again only if the cluster is then not on the target version.
 
   ```bash
-  az network nsg list -o table
-  az network nsg rule list \
-    --resource-group MC_<ResourceGroupName>_<AKSClusterName>_<location> \
-    --nsg-name <nsg-name> --include-default -o table
-  az aks upgrade \
-    --resource-group <ResourceGroupName> \
-    --name <AKSClusterName> \
-    --kubernetes-version <KUBERNETES_VERSION>
+  az aks update --resource-group <ResourceGroupName> --name <AKSClusterName>
+  az aks nodepool list --resource-group <ResourceGroupName> --cluster-name <AKSClusterName> \
+    --query "[].{name:name, state:provisioningState, version:currentOrchestratorVersion}" -o table
   ```
 
-  **Verification:** `az network nsg rule list ... --include-default -o table` shows only the default rules (or no blocking custom rule), and Step 1 returns `provisioningState: Succeeded`.
+  **Verification:** Step 7 no longer shows an outbound `Deny` rule ahead of the required traffic, and the cluster and every node pool show `Succeeded` on the expected version.
 
 ### Cause Z: Unidentified
-**Statement:** The upgrade fails for a reason not captured by Causes A–E (for example a control-plane reconciliation defect, a transient platform incident, or an addon/extension failure).
+**Statement:** The upgrade fails for a reason this runbook does not cover (for example a control-plane reconciliation defect, a transient platform incident, or an addon/extension failure).
 **Indicators:**
 - [Default]
 **Interventions:**
@@ -293,7 +313,7 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
 ## Prevention
 
 - Set realistic PDBs: ensure every workload's PDB leaves `ALLOWED DISRUPTIONS` >= 1 (minAvailable below replica count, or maxUnavailable >= 1). Audit with `kubectl get pdb --all-namespaces` before every upgrade.
-- Pre-flight capacity: before upgrading, confirm `az vm list-usage --location <region> -o table` has headroom for current + surge nodes, and verify subnet free IPs against `(current nodes + maxSurge) × (1 + maxPods)`.
+- Pre-flight capacity: before upgrading, confirm `az vm list-usage --location <region> -o table` has headroom for current + surge nodes, and verify subnet free IPs against `(maxSurge nodes) × (1 + maxPods)`.
 - Tune upgrade settings to the cluster: keep `maxSurge=1` (default) for cost-constrained clusters, `maxSurge=33%` for production speed/cost balance; use `--max-surge 0 --max-unavailable 1` when quota/SKU capacity is tight.
 - Use Planned Maintenance windows and schedule upgrades during off-peak hours so surge SKUs are more likely to allocate.
 - Add monitoring alerts on AKS `provisioningState=Failed` and on regional/family vCPU usage approaching quota limits.
@@ -302,7 +322,7 @@ Expected output: rows for the VM size with a `Restrictions` column. An entry of 
 
 - [Troubleshoot UpgradeFailed errors due to eviction failures caused by PDBs (PodDrainFailure)](https://learn.microsoft.com/en-us/troubleshoot/azure/azure-kubernetes/create-upgrade-delete/error-code-poddrainfailure) — exact PDB drain error strings, `kubectl get pdb` / events workflow, and the three solutions (adjust PDB, back up/delete/redeploy, scale to zero).
 - [QuotaExceeded or InsufficientVCPUQuota error during creation or upgrade](https://learn.microsoft.com/en-us/troubleshoot/azure/azure-kubernetes/create-upgrade-delete/quota-exceeded-during-creation-upgrade) — exact family/regional quota error strings and quota-increase resolution.
-- [Capacity and cost planning for AKS upgrades](https://learn.microsoft.com/en-us/azure/aks/upgrade-capacity-cost-planning) — surge-node behavior, maxSurge defaults, `az vm list-usage`, IP formula, and `az aks nodepool update --max-surge/--max-unavailable/--max-pods` commands.
+- [Capacity and cost planning for AKS upgrades](https://learn.microsoft.com/en-us/azure/aks/upgrade-capacity-cost-planning) — surge-node behavior, maxSurge defaults, `az vm list-usage`, IP formula, and `az aks nodepool update --max-surge/--max-unavailable` commands (its `--max-pods` example on `update` is not used: the CLI reference has that flag on `nodepool add` only).
 - [Troubleshoot a SubnetIsFull error code during an AKS cluster upgrade](https://learn.microsoft.com/en-us/troubleshoot/azure/azure-kubernetes/create-upgrade-delete/error-code-subnetisfull-upgrade) — exact SubnetIsFull error string and the larger-subnet node-pool remediation.
 - [Troubleshoot ZonalAllocationFailed, AllocationFailed, or OverconstrainedAllocationRequest](https://learn.microsoft.com/en-us/troubleshoot/azure/azure-kubernetes/error-codes/zonalallocation-allocationfailed-error) — exact allocation error strings, SKU/zone causes, and maxUnavailable / different-SKU resolutions.
 - [AKS cluster upgrade fails because of NSG rules](https://learn.microsoft.com/en-us/troubleshoot/azure/azure-kubernetes/create-upgrade-delete/upgrade-fails-because-of-nsg-rules) — NSG-rule cause and the `az network nsg list` / `az network nsg rule list` resolution.

@@ -311,8 +311,9 @@ A listed section counts as shown, and can be cited, only once `kb_qa` has read i
 A new case starts from what its creator saved (`PUT /auth/me/preferences`), and for each
 value they left unset, from `INVESTIGATION_RUNBOOKS_DEFAULT` or
 `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT`. The second is off unless the deployment sets it,
-so a new case is `own`: a default is the safer choice, and not all of the built-in runbooks
-have been reviewed (`status: verified`). It can turn on once they have. The case's driver changes its values while it is
+so a new case is `own`: the built-in runbooks are an optional extra with no guarantee that they
+help, their set can grow or shrink, and a stronger model needs them less, so leaving them
+out is the lower risk. The case's driver changes its values while it is
 open (`PUT /cases/{case_id}/runbook-use`). That write bumps no version, so a turn that is
 running ends under the values it loaded.
 `investigation_scope` (`milestone_engine/retrieval_scope.py`) applies the value to the
@@ -321,9 +322,9 @@ turn, as an exclusion, and `none` gives no filter at all, which every reader ref
 the built-in ids cannot be read, the case searches none rather than all. Where `own` leaves
 nothing to search, as for a user with no runbooks of their own, the turn goes as under
 `none` (`why_no_search`), and its record says which of the two it was. The user's own
-question about the knowledge base and the check for a duplicate runbook are not the
-investigation, and ignore the switches; the reply to such a question says which of the
-runbooks it names the case leaves out. Each turn's record (`TurnProgress.runbooks`) keeps
+question about the knowledge base follows the switches too: a runbook the case does not
+include is not mentioned, and a miss is reported as none found among the runbooks this case
+uses. Only the check for a duplicate runbook ignores them. Each turn's record (`TurnProgress.runbooks`) keeps
 the value and what the turn did with it, as counts.
 
 **What a turn cites.** A search also returns sections about other problems, so being found
@@ -445,7 +446,7 @@ Adding a new KB tier requires:
 
 Global-tier ingestion runs automatically at API startup via the **KB bootstrap** (`faultmaven/bootstrap/kb_init.py`). The bootstrap loads the shipped **KB pack** (`faultmaven/bootstrap/kb_pack.py`) and, for each runbook in it, writes a row to `knowledge_items` plus the pack's pre-computed chunk vectors to ChromaDB via `KnowledgeService.ingest_runbook(prechunked=...)`. Because the pack ships pre-chunked and pre-embedded, startup does **no chunking and no embedding** — it is pure SQL + vector writes and completes in seconds. Idempotent: a runbook is skipped on every restart while the pack's content hash equals the one stamped on its row at ingest (`metadata.pack_content_hash`, #1966), and runbooks no longer in the pack are pruned from both stores.
 
-Tier-1-specific notes: Global runbooks are written by a single-tenant `platform_admin` or, under `TENANT_PROVIDER=multi`, only by the `kb_seed` job, and apply across all organizations. The 91 built-in runbooks ship pre-chunked and pre-embedded in the **KB pack** (`resources/knowledge/pack`, or `KB_PACK_DIR`); on startup the bootstrap ingests them directly — no separate "verify" step is needed because the platform vendor / admin is the verifier for pre-deployed content. The verify-via-Dashboard flow is reserved for case-generated and document-converted drafts that need a human gate.
+Tier-1-specific notes: Global runbooks are written by a single-tenant `platform_admin` or, under `TENANT_PROVIDER=multi`, only by the `kb_seed` job, and apply across all organizations. The built-in runbooks ship pre-chunked and pre-embedded in the **KB pack** (`resources/knowledge/pack`, or `KB_PACK_DIR`); on startup the bootstrap ingests them directly — no separate "verify" step is needed because the platform vendor / admin is the verifier for pre-deployed content. The verify-via-Dashboard flow is reserved for case-generated and document-converted drafts that need a human gate.
 
 The **conversion-drafts path** (case-generated / document-converted content, not the pack) is the one that triggers YAML frontmatter parsing, structural validation (per [runbook-content-architecture.md §4 Quality Gates](./runbook-content-architecture.md#4-quality-gates)), chunking, and embedding on ingest; both paths publish through `KnowledgeService.ingest_runbook()` — see [`kb-ingestion-architecture.md`](./kb-ingestion-architecture.md) for its write order and failure handling.
 
@@ -492,7 +493,7 @@ Team KB scope filtering is built on every retrieval path:
 - Team and organization models exist in the auth module (`modules/auth/domain/models/`)
 - `team_members` junction table supports multi-team membership per user
 - `TeamService.list_all_user_team_ids(user_id)` resolves all team memberships across orgs, excluding retired teams
-- Inside an investigation, `kb_qa`, the question lookup and the runbook dedup take one scope from `case_retrieval_scope(case)` (`core/investigation/milestone_engine/retrieval_scope.py`, #1919): the **case driver's** knowledge, global ∪ the driver's personal KB ∪ the runbooks shared to the driver's teams. The driver is the case's effective driver (`case.effective_driver_id`; the creator when none was handed the case, ADR-020, #1898), never the session user. `kb_qa` receives it as `ToolContext.kb_scope_filter`
+- Inside an investigation, `kb_qa`, the question lookup and the runbook dedup start from one scope, `case_retrieval_scope(case)` (`core/investigation/milestone_engine/retrieval_scope.py`, #1919): the **case driver's** knowledge, global ∪ the driver's personal KB ∪ the runbooks shared to the driver's teams. The driver is the case's effective driver (`case.effective_driver_id`; the creator when none was handed the case, ADR-020, #1898), never the session user. `kb_qa` receives it as `ToolContext.kb_scope_filter`
 - `search_documents` and report recommendations build the requesting user's scope with `build_kb_scope_filter`, whose team arm is `{"$and": [{"parent_document_id": {"$in": shared_ids}}, {"enterprise_id": enterprise_id}]}`
 - ChromaDB metadata stores only the immutable floor (`scope` = `global`/`personal` + `owner_id`, plus the tenant's `enterprise_id`, #1168) at ingestion time — never `team_id`; team visibility lives in the `resource_shares` table (ADR-013 §D4)
 - API endpoints (`GET /knowledge/documents`) support `scope=team` filter with team membership check

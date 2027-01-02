@@ -7,9 +7,11 @@ symptom_class: [connection_refused, timeout]
 severity: high
 scope: global
 version: "1.0.0"
-last_updated: "2026-06-24"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [cloud-sql, auth-proxy, authorized-networks, private-ip, max-connections, connection-refused]
 difficulty: intermediate
 ---
@@ -18,9 +20,9 @@ difficulty: intermediate
 
 - Client error: `could not connect to server: Connection refused` / `Is the server running on host ... and accepting TCP/IP connections on port 5432?`
 - Client error: `psql: error: connection to server ... failed: Connection timed out`
-- Cloud SQL Auth Proxy stderr: `failed to connect to instance: Dial error: failed to dial ... dial tcp 10.x.x.x:3307: i/o timeout`
-- Cloud SQL Auth Proxy stderr: `The proxy has encountered a terminal error: unable to start: ... TLS handshake`
-- PostgreSQL log: `FATAL: remaining connection slots are reserved for non-replication superuser connections`
+- Cloud SQL Auth Proxy output: `failed to connect to instance: dial error: failed to dial (connection name = "...") ... dial tcp 10.x.x.x:3307: i/o timeout` (`Dial error` in older releases)
+- Cloud SQL Auth Proxy output: `failed to get instance metadata` with `Error 403` (`notAuthorized`, or `Access Not Configured`)
+- PostgreSQL log: `FATAL: remaining connection slots are reserved for non-replication superuser connections` (15 and earlier) or `... are reserved for roles with the SUPERUSER attribute` (16 and later)
 - PostgreSQL log: `FATAL: sorry, too many clients already`
 - MySQL client: `ERROR 1040 (HY000): Too many connections`
 
@@ -37,10 +39,10 @@ difficulty: intermediate
 
 ```bash
 gcloud sql instances describe INSTANCE_ID \
-  --format="value(state, ipAddresses[].ipAddress, settings.ipConfiguration.ipv4Enabled, settings.ipConfiguration.authorizedNetworks[].value)"
+  --format="value(state, ipAddresses[].type, ipAddresses[].ipAddress, settings.ipConfiguration.ipv4Enabled, settings.ipConfiguration.authorizedNetworks[].value)"
 ```
 
-Expected output: `RUNNABLE` plus the public/private IPs and the list of authorized CIDR ranges.
+Expected output: `RUNNABLE`, the type of each address (`PRIMARY` is the public one, `PRIVATE` the private one), the addresses in the same order, whether the public IP is enabled, and the authorized CIDR ranges.
 
 ### Step 2: Test raw TCP reachability to the database port
 
@@ -57,149 +59,159 @@ Expected output: `Connected to ...`. `ping`/`traceroute` (ICMP) do NOT work with
 ./cloud-sql-proxy --port 5432 PROJECT_ID:REGION:INSTANCE_ID
 ```
 
-Expected output: `Listening on 127.0.0.1:5432` and `The proxy has started successfully and is ready for new connections!`
+Expected output: `[PROJECT_ID:REGION:INSTANCE_ID] Listening on 127.0.0.1:5432` and `The proxy has started successfully and is ready for new connections!`. The proxy dials the instance's public IP unless told otherwise: for an instance reached on its private IP add `--private-ip`, or the step fails with `instance does not have IP of type "PUBLIC"` whatever the state of the network.
 
 ### Step 4: Inspect active connection count against the configured limit
 
-```bash
-# PostgreSQL
-gcloud sql connect INSTANCE_ID --user=postgres --quiet <<'SQL'
-SELECT count(*) AS active, current_setting('max_connections')::int AS max_conn FROM pg_stat_activity;
-SQL
+```sql
+-- PostgreSQL: in a session that is already open, or through the proxy from Step 3
+SELECT count(*) AS active, current_setting('max_connections')::int AS max_conn
+FROM pg_stat_activity WHERE backend_type = 'client backend';
+-- MySQL
+SHOW GLOBAL STATUS LIKE 'Threads_connected';
+SHOW VARIABLES LIKE 'max_connections';
 ```
 
-Expected output: an `active` count and the `max_conn` limit; `active` near `max_conn` indicates exhaustion.
+Expected output: the number of client connections and the limit; a count at or near the limit indicates exhaustion. When every slot is taken no new session can be opened, and the server's error in Symptom Recognition is the evidence. `gcloud sql connect` is not used here: it authorizes your IP address on the instance for a short time.
 
-### Step 5: Verify the caller has the Cloud SQL client IAM role
+### Step 5: Verify the proxy's identity may connect and the Cloud SQL Admin API is enabled
 
 ```bash
+# Roles the identity holds on the project that contains the instance
 gcloud projects get-iam-policy PROJECT_ID \
   --flatten="bindings[].members" \
-  --filter="bindings.role=roles/cloudsql.client" \
-  --format="value(bindings.members)"
+  --filter="bindings.members:SERVICE_ACCOUNT_EMAIL" \
+  --format="value(bindings.role)"
+# Is the Cloud SQL Admin API enabled in that project?
+gcloud services list --enabled --project=PROJECT_ID | grep sqladmin
 ```
 
-Expected output: the service account / user email appears in the list of members bound to `roles/cloudsql.client`.
+Expected output: at least one of `roles/cloudsql.client`, `roles/cloudsql.editor`, `roles/cloudsql.admin` (or the legacy `roles/editor` / `roles/owner`), and a `sqladmin.googleapis.com` line. A role held through a group is listed under the group, not under this email.
 
 ## Causes
 
 ### Cause A: Client IP is not in the instance authorized networks
-**Statement:** The connecting client's public IP is outside every CIDR range in the instance's `authorizedNetworks` list, so Cloud SQL's edge drops the inbound TCP SYN for the public IP path.
+**Statement:** The client connects to the instance's public IP address from a source address that is in none of the instance's authorized networks, so the firewall on the instance does not accept the connection.
 **Chain:**
-- root: client public IP absent from `authorizedNetworks` CIDR list
-- s1: Cloud SQL edge silently drops inbound packets from the unlisted source
-- s2: client TCP connect never completes the handshake
-- D: connection refused / timed out (Symptom Recognition)
+- root: the client's public egress IP is absent from the instance's `authorizedNetworks` list
+- s1: the local firewall on the instance that implements the list does not accept packets from that source
+- s2: the client's TCP connect to the public IP on 5432 (3306 for MySQL) never completes
+- D: connection timed out or refused (Symptom Recognition)
 **Indicators:**
-- root: [Step 1] the `authorizedNetworks` values do not contain the client's egress IP/CIDR.
-- s2: [Step 2] `telnet PUBLIC_IP 5432` hangs then times out rather than connecting.
+- root: [Step 1] the client dials the instance's public IP, and no `authorizedNetworks` value contains the client's egress IP.
+- s2: [Step 2] `telnet PUBLIC_IP 5432` hangs from this client, and connects from a host whose address is on the list.
 **Interventions:**
-- **remediation** (root): add the client's egress CIDR to the authorized networks. Use valid CIDR notation; existing RFC 1918 ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) are implicit. NOTE: `--authorized-networks` REPLACES the full list, so include all current entries.
+- **remediation** (root): the client's egress range has to be on the instance's authorized networks. That changes who may reach the database, and this runbook gives no command that changes authorized networks. Collect what the decision needs (read-only):
 
   ```bash
-  gcloud sql instances patch INSTANCE_ID \
-    --authorized-networks=EXISTING_CIDR_1,EXISTING_CIDR_2,CLIENT_IP/32
+  # The list as it is now
+  gcloud sql instances describe INSTANCE_ID \
+    --format="json(settings.ipConfiguration.authorizedNetworks)"
   ```
 
-  **Verification:** re-run Step 1 and confirm `CLIENT_IP/32` appears, then re-run Step 2 and confirm `Connected to`.
-- **mitigation** (s1): connect through the Cloud SQL Auth Proxy instead, which does not require authorized networks (it tunnels over the Admin API to port 3307).
+  The change, in words: `gcloud sql instances patch --authorized-networks` with the client's egress CIDR. The value given replaces the existing list, so it has to carry every current entry plus the new one; a range left out loses its access. Risk: the database port becomes reachable over the internet from every address in the added range, and `0.0.0.0/0` opens it to any client. The instance's owner and the owner of its network security policy decide and make the change; its undo is the same command with the earlier list. **Verification:** Step 1 shows the new range and Step 2 prints `Connected to`.
+- **mitigation** (s1): connect through the Cloud SQL Auth Proxy. It connects to port 3307 of the instance with a certificate it gets from the Cloud SQL Admin API, and the public IP does not need an authorized-network entry for it. The caller needs a role with `cloudsql.instances.connect` and outbound TCP 443 and 3307.
 
   ```bash
   ./cloud-sql-proxy --port 5432 PROJECT_ID:REGION:INSTANCE_ID
   ```
 
-  **Risk:** masks the missing firewall rule; other direct clients still fail. **Duration:** until the authorized-network entry is added. **Verification:** Step 3 prints `ready for new connections` and `psql -h 127.0.0.1 -p 5432` succeeds.
+  **Risk:** none to the instance; clients that connect directly still fail. **Duration:** until the instance's owner has settled the authorized networks. **Verification:** Step 3 prints `ready for new connections` and `psql -h 127.0.0.1 -p 5432` connects.
 
 ### Cause B: Auth Proxy lacks IAM permission or the Admin API is disabled
-**Statement:** The identity running the Cloud SQL Auth Proxy is missing `roles/cloudsql.client` (or `sqladmin.googleapis.com` is disabled), so the proxy cannot fetch instance metadata or open the port-3307 tunnel.
+**Statement:** The identity the Cloud SQL Auth Proxy runs as has no role with `cloudsql.instances.connect` on the instance's project, or the Cloud SQL Admin API is not enabled there, so the proxy cannot fetch the instance's metadata and certificate.
 **Chain:**
-- root: caller missing `roles/cloudsql.client` or Admin API disabled
-- s1: proxy's Admin API metadata/ephemeral-cert call is denied
-- s2: proxy fails to establish the TLS tunnel to instance port 3307
-- D: proxy exits / client connection refused (Symptom Recognition)
+- root: proxy identity without `cloudsql.instances.connect`, or `sqladmin.googleapis.com` not enabled
+- s1: the proxy's call to the Cloud SQL Admin API is answered with HTTP 403
+- s2: the proxy has no instance metadata or ephemeral certificate and never dials the instance
+- D: connections through the proxy fail (Symptom Recognition)
 **Indicators:**
-- root: [Step 5] the caller's email is absent from the `roles/cloudsql.client` members list.
-- s2: [Step 3] proxy stderr shows `failed to dial` / `dial tcp ...:3307` or `terminal error: unable to start`.
+- root: [Step 5] the proxy's identity holds none of the Cloud SQL Client, Editor or Admin roles (nor the legacy Editor or Owner role), or `sqladmin.googleapis.com` is not in the enabled list.
+- s1: [Step 3] the proxy's output has `failed to get instance metadata` with `Error 403`: `notAuthorized` for a missing role, `Access Not Configured` for the disabled API. It has no `dial tcp ...:3307` timeout: the proxy fails before it dials.
 **Interventions:**
-- **remediation** (root): enable the Admin API and grant the client role to the proxy's service account.
+- **remediation** (root): when Step 5 shows the Cloud SQL Admin API is not enabled, enable it. This turns the API on for the whole project and grants nobody access; the project's owner decides.
 
   ```bash
-  gcloud services enable sqladmin.googleapis.com
-  gcloud projects add-iam-policy-binding PROJECT_ID \
-    --member=serviceAccount:SERVICE_ACCOUNT_EMAIL \
-    --role=roles/cloudsql.client
+  gcloud services enable sqladmin.googleapis.com --project=PROJECT_ID
   ```
 
-  **Verification:** re-run Step 5 (email now listed) and Step 3 (proxy prints `ready for new connections`).
-- **defensive_fix** (s2): pin an explicit credentials file so the proxy never silently falls back to the wrong ADC identity.
+  **Verification:** Step 5 lists `sqladmin.googleapis.com` and the proxy's output no longer has `Access Not Configured`.
+- **remediation** (root): when Step 5 shows no role, the proxy's identity needs one that includes `cloudsql.instances.connect` on the project that holds the instance; Cloud SQL Client (`roles/cloudsql.client`) is the narrowest predefined one. This runbook gives no command that grants a role: a grant lets that identity connect to every Cloud SQL instance in the project, so the owner of the project's IAM policy decides and makes it, with Step 5's output and the proxy's 403 line as the evidence. **Verification:** Step 5 lists the role and Step 3 prints `ready for new connections`.
+- **defensive_fix** (s2): name the proxy's credentials explicitly, so it cannot start under whichever Application Default Credentials the host happens to hold.
 
   ```bash
-  ./cloud-sql-proxy --credentials-file PATH_TO_KEY_FILE --port 5432 PROJECT_ID:REGION:INSTANCE_ID &
+  ./cloud-sql-proxy --credentials-file PATH_TO_KEY_FILE --port 5432 PROJECT_ID:REGION:INSTANCE_ID
   ```
 
-  **Verification:** Step 3 succeeds with the intended service account and no `Dial error` lines appear.
+  A service account key file is a long-lived secret: keep it readable by the proxy's user only. On Google Cloud, a service account attached to the workload needs no key file. **Verification:** Step 3 prints `ready for new connections` and no `failed to get instance metadata` line appears.
 
 ### Cause C: Private IP path broken — outbound firewall or VPC peering routes missing
-**Statement:** The client's VPC cannot reach the instance's private IP because either an egress firewall blocks TCP 3307 or the `cloudsql-postgres-googleapis-com` peering does not export the required routes.
+**Statement:** The client cannot reach the instance's private IP address: an egress firewall rule blocks the port, the VPC Network Peering to Cloud SQL is not active, or the client subnet's route is not exchanged over it, so the connection times out.
 **Chain:**
-- root: egress firewall blocks 3307 OR Service Networking peering missing route export
-- s1: packets to the instance private IP are dropped in the VPC
-- s2: TCP handshake to the private IP never completes
+- root: egress to the instance's private IP is blocked by a firewall rule, or the peering is not `ACTIVE` or does not carry the client subnet's route
+- s1: packets to the instance's private IP are dropped inside the VPC
+- s2: the TCP handshake to port 5432/3306 (direct) or 3307 (Auth Proxy) never completes
 - D: connection timed out (Symptom Recognition)
 **Indicators:**
-- root: [Step 1] `ipv4Enabled` is false / instance only exposes a private IP, yet the client is on a peered VPC.
-- s2: [Step 2] `telnet PRIVATE_IP 5432` (or the proxy dialing 3307) times out with no response.
+- root: the client dials the instance's private address ([Step 1] type `PRIVATE`), and the commands below show a peering state other than `ACTIVE`, no exchanged route for the client's subnet, or an egress deny rule that covers the port.
+- s2: [Step 2] `telnet PRIVATE_IP 5432` hangs; [Step 3] the proxy, started with `--private-ip`, logs `failed to dial` with `dial tcp PRIVATE_IP:3307: i/o timeout`.
 **Interventions:**
-- **remediation** (root): re-export the subnet routes (including public-IP routes) over the Service Networking peering so the private path resolves.
+- **remediation** (root): find where the path breaks (read-only), then hand the change to the VPC's network owner.
 
   ```bash
-  gcloud compute networks peerings update cloudsql-postgres-googleapis-com \
-    --network=NETWORK \
-    --export-subnet-routes-with-public-ip \
-    --project=PROJECT_ID
+  # Peerings of the client's VPC and their state
+  gcloud compute networks peerings list --network=NETWORK --project=PROJECT_ID
+  # Routes this VPC sends over the peering to Cloud SQL
+  gcloud compute networks peerings list-routes PEERING_NAME \
+    --network=NETWORK --region=REGION --direction=OUTGOING --project=PROJECT_ID
+  # Egress rules of the client's VPC
+  gcloud compute firewall-rules list --project=PROJECT_ID \
+    --filter="network:NETWORK AND direction=EGRESS"
   ```
 
-  **Verification:** re-run Step 2 against the private IP and confirm `Connected to`; the proxy (Step 3) reaches 3307.
-- **defensive_fix** (s1): add an explicit egress allow rule for the Cloud SQL admin port so future firewall changes don't silently break the path.
-
-  ```bash
-  gcloud compute firewall-rules create allow-cloudsql-proxy-egress \
-    --direction=EGRESS --action=ALLOW --rules=tcp:3307 \
-    --destination-ranges=PRIVATE_SERVICES_CIDR --network=NETWORK
-  ```
-
-  **Verification:** Step 2 / Step 3 succeed; `gcloud compute firewall-rules describe allow-cloudsql-proxy-egress` shows the rule active.
+  The change, in words, is one of: an egress allow for TCP 3307 (Auth Proxy) or the database port (direct) to the instance's private IP; a peering brought back to `ACTIVE`; for a client subnet on privately used public IP addresses only, subnet routes with public IP exported on the peering to Cloud SQL; for a client on any non-RFC 1918 address, its range added to the instance's authorized networks. Each widens what the VPC or the instance accepts. The VPC's network owner decides and makes the change. This runbook gives no command that creates a firewall rule or changes a peering, a route or the authorized networks. **Verification:** Step 2 against the private IP prints `Connected to`, and Step 3 with `--private-ip` prints `ready for new connections`.
+- **defensive_fix** (s1): keep the egress rule for TCP 3307 and the peering to Cloud SQL in the network's infrastructure code, so a later firewall change shows in review. The VPC's network owner makes that change too. **Verification:** the rule and the peering are in the repository, and the three commands above match it.
 
 ### Cause D: Connection slots exhausted — max_connections limit reached
-**Statement:** The number of established sessions has reached the instance `max_connections` flag, so the database refuses every new login until existing connections are released.
+**Statement:** The number of established sessions has reached the instance's `max_connections` limit, so the database refuses new logins until existing connections are released.
 **Chain:**
 - root: open connections reached the `max_connections` limit
-- s1: server rejects new logins, reserving the last slots for superuser
+- s1: the server rejects new logins (PostgreSQL keeps its last slots for superusers)
 - D: new client connections refused (Symptom Recognition)
 **Indicators:**
 - root: [Step 4] `active` count is at or near `max_conn`.
-- s1: [Symptom] logs show `FATAL: remaining connection slots are reserved` (PG) or `ERROR 1040 (HY000): Too many connections` (MySQL).
+- s1: [Symptom] Step 2 prints `Connected to`, and the server answers `FATAL: sorry, too many clients already` or `remaining connection slots are reserved ...` (PostgreSQL), or `ERROR 1040 (HY000): Too many connections` (MySQL).
 **Interventions:**
-- **remediation** (root): raise the `max_connections` flag (sized to instance memory) and front the DB with a pooler to cap real connections.
+- **remediation** (root): put a connection pooler in front of the database; raise `max_connections` only when the instance's memory allows it.
 
   ```bash
-  gcloud sql instances patch INSTANCE_ID --database-flags=max_connections=200
+  # Read-only: the flags set now
+  gcloud sql instances describe INSTANCE_ID --format="json(settings.databaseFlags)"
+  # Every flag from that output, plus the new max_connections
+  gcloud sql instances patch INSTANCE_ID \
+    --database-flags=EXISTING_FLAG=VALUE,max_connections=NEW_VALUE
   ```
 
-  **Verification:** after the instance restart, re-run Step 4 and confirm `max_conn` is the new value and `active` is below it; new clients connect.
-- **mitigation** (s1): free slots immediately by terminating idle sessions older than 10 minutes.
+  `--database-flags` overwrites all flags previously set: a flag left out goes back to its default, so do not run the patch when the first output cannot be read. The change restarts the instance, which ends every open connection, and read replicas whose value is lower or unset. The default depends on instance memory, so take `NEW_VALUE` above Step 4's `max_conn`. The instance's owner decides the value and the time of the restart. Undo: the same patch with the earlier list (a second restart). **Verification:** Step 4 shows the new `max_conn` with `active` below it.
+- **mitigation** (s1): free slots by ending PostgreSQL sessions idle for more than 10 minutes, once the application's owner has seen the list.
 
   ```sql
+  -- Read-only: the sessions the second statement ends
+  SELECT pid, usename, client_addr, state_change
+  FROM pg_stat_activity
+  WHERE state = 'idle' AND (now() - state_change) > interval '10 minutes'
+    AND backend_type = 'client backend';
+  -- Ends them; not run without the owner's agreement to that list
   SELECT pg_terminate_backend(pid)
   FROM pg_stat_activity
   WHERE state = 'idle' AND (now() - state_change) > interval '10 minutes'
     AND backend_type = 'client backend';
   ```
 
-  **Risk:** kills in-flight idle transactions; clients must reconnect. **Duration:** minutes — load returns until pooling/limit is fixed. **Verification:** re-run Step 4; `active` drops and new connections succeed.
+  It needs an open session and a role that is a member of each target's role or has `pg_signal_backend`. **Risk:** an `idle` session waits for a command and has no open transaction, so no uncommitted work is lost; its client gets a broken connection and loses session state (temporary tables, prepared statements). A session that turned idle between the two statements is ended too. **Duration:** the slots fill again until the leak is fixed. **Verification:** Step 4 shows `active` lower; new connections succeed.
 
 ### Cause Z: Unidentified
-**Statement:** The connection failure does not match Causes A–D after the diagnostic steps; root cause is not yet identified.
+**Statement:** The connection failure is not explained by authorized networks, the proxy's IAM role or the Admin API, the private IP path, or the connection limit after the diagnostic steps; the root cause is not yet identified.
 **Indicators:**
 - [Default]
 **Interventions:**
@@ -208,19 +220,21 @@ Expected output: the service account / user email appears in the list of members
   ```bash
   gcloud sql instances describe INSTANCE_ID > cloudsql_snapshot.txt
   gcloud sql operations list --instance=INSTANCE_ID --limit=10 >> cloudsql_snapshot.txt
-  gcloud logging read "projects/PROJECT_ID/logs/cloudsql.googleapis.com%2Fpostgres.log" --limit=50 >> cloudsql_snapshot.txt
-  ./cloud-sql-proxy --port 5432 PROJECT_ID:REGION:INSTANCE_ID 2>> cloudsql_snapshot.txt
+  # Server log of the last day: postgres.log for PostgreSQL, mysql.err for MySQL
+  gcloud logging read \
+    "resource.type=cloudsql_database AND logName=projects/PROJECT_ID/logs/cloudsql.googleapis.com%2Fpostgres.log" \
+    --project=PROJECT_ID --freshness=1d --limit=50 >> cloudsql_snapshot.txt
   ```
 
-  **Risk:** none (read-only capture). **Duration:** n/a. **Verification:** `cloudsql_snapshot.txt` contains instance state, recent operations, server logs, and proxy stderr; attach it to the escalation.
+  Add the output of the proxy from Step 3 by hand: the proxy runs until it is stopped, so it is not part of this capture. **Risk:** none (read-only capture). **Duration:** n/a. **Verification:** `cloudsql_snapshot.txt` contains instance state, recent operations and server logs; attach it and the proxy's output to the escalation.
 
 ## Prevention
 
 - Always connect via the Cloud SQL Auth Proxy or a language Connector so credentials and TLS are managed and you avoid authorized-network churn.
 - Front the database with a connection pooler (PgBouncer / Cloud SQL Managed Connection Pooling) and size `max_connections` to instance memory; alert when `active/max_connections` exceeds 0.8.
 - Grant `roles/cloudsql.client` to the workload service account (not broad admin) and keep `sqladmin.googleapis.com` enabled in CI/Terraform.
-- For private IP, codify the Service Networking peering and an explicit `tcp:3307` egress allow rule in Terraform so route exports survive network changes.
-- Implement client retry with exponential backoff and jitter; set TCP keepalive (`net.ipv4.tcp_keepalive_time = 60`) to avoid `Aborted connection` drops.
+- For private IP, keep the peering to Cloud SQL and the egress rule for `tcp:3307` that the network owner approved in Terraform, so a later network change shows in review.
+- Implement client retry with exponential backoff and jitter, and close connections properly. On Compute Engine clients, where connections time out after 10 minutes of inactivity, set TCP keepalive (`net.ipv4.tcp_keepalive_time = 60`) to keep long-lived idle connections alive.
 
 ## Sources
 
@@ -231,4 +245,9 @@ Expected output: the service account / user email appears in the list of members
 - [Authorize networks](https://docs.cloud.google.com/sql/docs/postgres/authorize-networks) — `gcloud sql instances patch --authorized-networks` syntax, CIDR rules, implicit RFC 1918 ranges.
 - [Connect auth proxy](https://docs.cloud.google.com/sql/docs/postgres/connect-auth-proxy) — cloud-sql-proxy v2 install/invocation, `--port`/`--credentials-file`, `roles/cloudsql.client`, `gcloud services enable sqladmin.googleapis.com`, IAM binding command.
 - [Debugging connectivity](https://docs.cloud.google.com/sql/docs/debugging-connectivity) — outbound firewall must allow port 3307 to the instance.
-- [1840](https://github.com/GoogleCloudPlatform/cloud-sql-proxy/issues/1840) — verbatim proxy `failed to connect to instance: Dial error: failed to dial` / port 3307 timeout error string.
+- [About the Cloud SQL Auth Proxy](https://docs.cloud.google.com/sql/docs/postgres/sql-proxy) — ports 443 and 3307, no authorized-network entry needed for the public IP, roles that include `cloudsql.instances.connect`.
+- [Configure database flags](https://docs.cloud.google.com/sql/docs/postgres/flags) — `--database-flags` overwrites all flags previously set; `max_connections` defaults by memory, restart and replica behaviour.
+- [Cloud SQL Auth Proxy README](https://github.com/GoogleCloudPlatform/cloud-sql-proxy/blob/main/README.md) — public IP by default, `--private-ip`, `--credentials-file`.
+- [Cloud SQL Go connector errors](https://github.com/GoogleCloudPlatform/cloud-sql-go-connector/blob/main/errtype/errors.go) — the proxy's `dial error: failed to dial` and `failed to get instance metadata` strings come from this library.
+- [pg_stat_activity](https://www.postgresql.org/docs/current/monitoring-stats.html) — session states (`idle`, `idle in transaction`) and `backend_type`.
+- [Server signaling functions](https://www.postgresql.org/docs/current/functions-admin.html) — `pg_terminate_backend` and who may call it.

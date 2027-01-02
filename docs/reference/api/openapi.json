@@ -8649,7 +8649,7 @@
   "info": {
     "description": "AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals",
     "title": "FaultMaven API",
-    "version": "19.15.1"
+    "version": "19.15.2"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -13486,7 +13486,7 @@
     },
     "/api/v1/cases/{case_id}/runbook-use": {
       "put": {
-        "description": "Which runbooks the case's investigation may search, from its next turn on: a turn already running ends under the earlier values. Both values are sent. Only the case's driver may change them, and only while the case is open. A question the user asks about the knowledge base itself is answered from every runbook they can read, whatever is set here. `GET /cases/{case_id}` shows the values. Going back to values sent moments ago answers 409 `DUPLICATE_REQUEST` and changes nothing: send them again after `Retry-After`.",
+        "description": "Which runbooks the case's investigation may search, from its next turn on: a turn already running ends under the earlier values. Both values are sent. Only the case's driver may change them, and only while the case is open. A question about the knowledge base itself is answered from the same runbooks. `GET /cases/{case_id}` shows the values. Going back to values sent moments ago answers 409 `DUPLICATE_REQUEST` and changes nothing: send them again after `Retry-After`.",
         "operationId": "set_case_runbook_use_api_v1_cases__case_id__runbook_use_put",
         "parameters": [
           {

@@ -1,8 +1,7 @@
 """What the row of an archived case holds once the case is trimmed (#3576).
 
-Nothing trims a case yet, so nothing calls this. The row gives
-``GET /cases/{case_id}`` the answer it gave before, and holds no text of the
-case but its title. ``docs/architecture/data-and-storage/case-archiving.md``,
+The trim writes it. The row gives ``GET /cases/{case_id}`` the answer it gave
+before, and holds no text of the case but its title. ``docs/architecture/data-and-storage/case-archiving.md``,
 *The trim*.
 """
 

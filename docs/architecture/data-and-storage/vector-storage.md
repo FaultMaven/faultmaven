@@ -194,7 +194,7 @@ Redis is not used for KB document storage. Document metadata persists in SQLite 
 # 3. Prune built-in rows no longer present in the pack.
 ```
 
-On first startup, FaultMaven ingests the 91 built-in runbooks from the **KB pack**
+On first startup, FaultMaven ingests the built-in runbooks from the **KB pack**
 in seconds (no model load on the readiness path). The pack is built by
 `faultmaven-kb-toolkit` (`kb-build-pack`). See
 [`kb-pack-architecture.md`](../knowledge-and-ai/kb-pack-architecture.md).
@@ -298,7 +298,7 @@ No query result or embedding is cached; the stores are in the [store registry](.
 **Creation**:
 
 ```bash
-# Automatic at deployment. On first startup, FaultMaven ingests the 91 built-in
+# Automatic at deployment. On first startup, FaultMaven ingests the built-in
 # runbooks from the KB pack (resources/knowledge/pack, or KB_PACK_DIR) — pre-
 # chunked + pre-embedded, no model load. See kb-pack-architecture.md.
 ```
@@ -317,7 +317,7 @@ No query result or embedding is cached; the stores are in the [store registry](.
 
 ### 5.2 Case Collections (`case_{case_id}`)
 
-**Lifecycle**: collections exist for as long as the case exists in the database. Cleanup is triggered by **case deletion** (immediate) and by a **scheduled background sweep** (every 6 hours, as a safety net for missed deletions). RESOLVED, CLOSED, and archived cases retain their evidence collections — they remain queryable via the `answer_from_case_evidence` tool.
+**Lifecycle**: collections exist for as long as the case exists in the database. Cleanup is triggered by **case deletion** (immediate) and by a **scheduled background sweep** (every 6 hours, as a safety net for missed deletions). The collection of an archived case goes when its live data is trimmed ([Case Archiving](case-archiving.md#the-trim)). RESOLVED and CLOSED cases retain their evidence collections — they remain queryable via the `answer_from_case_evidence` tool.
 
 **Creation**:
 

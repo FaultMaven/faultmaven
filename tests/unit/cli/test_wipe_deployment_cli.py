@@ -170,8 +170,8 @@ def test_identity_and_untenanted_tables_must_be_emptied():
 
 
 def test_knowledge_items_is_never_asserted():
-    """0 after the migrations and ~91 after kb_seed are both correct at their own
-    point in the sequence, so asserting either way would fail a good wipe."""
+    """0 after the migrations and the pack's count after kb_seed are both correct at
+    their own point in the sequence, so asserting either way would fail a good wipe."""
     assert "knowledge_items" in wd.INFORMATIONAL
 
 

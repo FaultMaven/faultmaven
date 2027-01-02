@@ -479,8 +479,9 @@ as `session_ttl_seconds`.
 archived in the hosted service only
 ([Case Archiving](../architecture/data-and-storage/case-archiving.md#the-mark)).
 With a date set, a case shows from 14 days before when it will be archived. From
-that date on, `fm-archive-cases` archives the cases that are due. With or
-without a date it checks the archives there are. Nothing
+that date on, `fm-archive-cases` archives the cases that are due, and with `--trim`
+removes the live data of those archived 60 days ago. With or without a date it
+checks the archives there are. Nothing
 schedules the command yet, and an archived case cannot be taken back yet: the
 undo is not built. `GET /admin/config/status` reports the date as
 `case_archiving_start_date`.
@@ -539,7 +540,7 @@ reported under `knowledge_indexing` on `GET /api/v1/admin/config/status`.
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
 | `INVESTIGATION_RUNBOOKS_DEFAULT` | bool | `true` | Whether a new case's investigation may search runbooks, unless its creator saved a preference. Read when a case is created: each case keeps its own value, so a change reaches no case that exists |
-| `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT` | bool | `false` | Whether that search includes the built-in runbooks. Off because not all of them have been reviewed yet. Also read when a case is created, and also second to a saved preference |
+| `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT` | bool | `false` | Whether that search includes the built-in runbooks. Off: they are an optional extra, with no guarantee that they help. Also read when a case is created, and also second to a saved preference |
 | `INDEX_REQUEST_WINDOW_SECONDS` | int (0, or 60–3600) | 0 | Seconds a KB write may spend indexing its document. `0` refuses nothing up front; the embedding guard (180 s for a model load plus twice the estimate) still bounds the embed. Set it below the fronting proxy's read timeout, less the rest of the request: for example 600 under an ingress `proxy-read-timeout` of 660 s |
 
 ## Entity Registry

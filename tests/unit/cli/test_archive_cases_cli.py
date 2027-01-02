@@ -34,6 +34,8 @@ class _Archiver:
     def __init__(self):
         self.due, self.no_end, self.archived = {}, [], []
         self.marked, self.since, self.checked = {}, YESTERDAY, []
+        self.trims, self.cleared, self.trimmed = {}, ArchivingEnd("cleared"), []
+        self.clear_again = {}  # when each trimmed case was cleared last
 
     async def without_an_end(self, enterprise_id):
         return self.no_end
@@ -50,10 +52,30 @@ class _Archiver:
         return await end() if callable(end) else end
 
     async def marked_cases(self, enterprise_id):
-        return [MarkedCase(True, self.since, id, enterprise_id) for id in self.marked]
+        written = TODAY - timedelta(days=61)
+        return [
+            MarkedCase(
+                True, self.since, id, enterprise_id, id in self.trims and written
+            )
+            for id in self.marked | self.trims
+        ] + [
+            MarkedCase(True, TODAY, id, enterprise_id, written, written, at)
+            for id, at in self.clear_again.items()
+        ]
 
-    async def check(self, case_id, enterprise_id, *, renew, accept_missing):
+    async def trim(self, case_id, enterprise_id, *, remove):
+        self.trimmed.append((case_id, remove))
+        end = self.trims[case_id]
+        only_compared = end.kind == "trimmed" and not remove
+        return ArchivingEnd("trimmable") if only_compared else end
+
+    async def clear(self, case_id, enterprise_id):
+        return self.cleared
+
+    async def check(self, case_id, enterprise_id, *, renew, accept_missing, wrong=""):
         self.checked.append((case_id, renew, accept_missing))
+        if case_id in self.trims or case_id in self.clear_again:
+            return ArchivingEnd("renewed" if wrong else "good", wrong)
         end = self.marked[case_id]
         if end.kind in ("renewed", "refused") and not renew:
             return ArchivingEnd("bad", "why")
@@ -175,6 +197,72 @@ def test_the_report_has_the_checks(deployment, monkeypatch, capsys):
         "refused, uploads that are not in storage: file_1",
         "Case case_4: its archive, the only copy, is not good, case.txt differs",
     ]
+
+
+def test_the_report_has_the_trims(deployment, monkeypatch, capsys):
+    """Without ``--trim`` nothing is removed: the cases are named."""
+    deployment.archiver.trims = {
+        "case_1": ArchivingEnd("trimmed"),
+        "case_2": ArchivingEnd("trimmed"),
+        "case_3": ArchivingEnd("later"),
+    }
+    assert _main(monkeypatch) == 0
+    assert deployment.archiver.trimmed == [(f"case_{n}", False) for n in (1, 2, 3)]
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "Trimmed: 0  Would be trimmed: 2  Not good: 0  Later: 1  Refused: 0  "
+        "Failed: 0  Left by a limit: 0",
+        "Case case_1: would be trimmed",
+        "Case case_2: would be trimmed",
+        "Archives checked: Good: 3  Not good: 0  New: 0  Damaged: 0  Later: 0  "
+        "Refused: 0  Failed: 0  Left by the time: 0",
+    ]
+
+    deployment.archiver.trims["case_4"] = ArchivingEnd("bad", "case.txt differs")
+    deployment.archiver.cleared = ArchivingEnd("failed", "traces was not cleared")
+    assert _main(monkeypatch, "--trim", "--limit", "1") == 1
+    assert deployment.archiver.trimmed[3:] == [("case_1", True)]
+    assert capsys.readouterr().out.splitlines()[1:3] == [
+        "Trimmed: 1  Would be trimmed: 0  Not good: 0  Later: 0  Refused: 0  "
+        "Failed: 0  Left by a limit: 3",
+        "Other stores of trimmed cases: Cleared: 0  Later: 0  Failed: 1  Left: 0",
+    ]
+
+
+@pytest.mark.parametrize("days, code", [(6, 0), (8, 1)])
+def test_the_report_has_the_clearing_that_waits(
+    deployment, monkeypatch, capsys, days, code
+):
+    written = TODAY - timedelta(days=days)
+    monkeypatch.setattr(task, "CLEARED_FOR", timedelta(days=90))
+    deployment.archiver.clear_again = {"case_1": written, "case_2": YESTERDAY}
+    deployment.archiver.cleared = ArchivingEnd("later")
+    assert _main(monkeypatch, "--trim") == code
+    out, err = capsys.readouterr()
+    assert out.splitlines()[1::2] == [
+        "Other stores of trimmed cases: Cleared: 0  Later: 2  Failed: 0  Left: 0",
+        f"The trimmed case not cleared for longest: {days} days",
+    ]
+    assert err == ""
+
+
+def test_a_store_that_only_the_clearing_needs_is_named(deployment, monkeypatch, capsys):
+    deployment.archiver.clear_again = {"case_1": YESTERDAY, "case_2": YESTERDAY}
+    monkeypatch.setattr(task, "CLEARED_FOR", timedelta(days=90))
+    down = ArchivingEnd("failed", "traces was not cleared", "traces")
+    deployment.archiver.cleared = down
+    assert _main(monkeypatch, "--trim") == 1
+    out, err = capsys.readouterr()
+    assert "Cleared: 0  Later: 0  Failed: 1  Left: 1" in out
+    assert "The clearing ended early: traces failed." in err
+    assert "The run ended early" not in err
+
+
+@pytest.mark.parametrize("start", [None, TODAY.date() + timedelta(days=1)])
+def test_trim_removes_nothing_before_the_start(deployment, monkeypatch, start):
+    deployment.archiver.trims = {"case_1": ArchivingEnd("trimmed")}
+    deployment.settings.case.archiving_start_date = start
+    assert _main(monkeypatch, "--trim") == 0
+    assert deployment.archiver.trimmed == []
 
 
 @pytest.mark.parametrize(

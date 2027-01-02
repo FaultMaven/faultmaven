@@ -7,9 +7,11 @@ symptom_class: [service_unavailable]
 severity: critical
 scope: global
 version: "1.0.1"
-last_updated: "2026-08-17"
-verified_by: "kb-researcher"
-status: draft
+last_updated: "2027-01-01"
+verified_by: "claude-fable-5-2 (AI review against vendor documentation; commands not executed)"
+verification_method: documentation-review
+verified_on: "2027-01-01"
+status: verified
 tags: [kernel-panic, fstab, emergency-mode, waagent, serial-console, az-vm-repair]
 difficulty: advanced
 ---
@@ -20,14 +22,14 @@ difficulty: advanced
 - Boot diagnostics / serial console log ends with a kernel panic line, e.g. `Kernel panic - not syncing: VFS: Unable to mount root fs on unknown-block(0,0)` or `Kernel panic - not syncing: Attempted to kill init!`.
 - Serial console shows the systemd emergency prompt: `Welcome to emergency mode!` / `You are in emergency mode.` with `Give root password for maintenance`.
 - Boot log shows `Timed out waiting for device ...`, `Dependency failed for Local File Systems`, and `Failed to mount /<mountpoint>`.
-- Filesystem errors in the boot log: `EXT4-fs (sda1): ... Marking fs in need of filesystem check`, `XFS (sdc1): Unmount and run xfs_repair`, `[FAILED] Failed to mount /data`.
+- Filesystem errors in the boot log: `EXT4-fs warning (device sda1): ext4_clear_journal_err:4532: Marking fs in need of filesystem check.`, `XFS (sdc1): Unmount and run xfs_repair`, `[FAILED] Failed to mount /data`.
 - waagent log shows `An error occurred while retrieving the goal state` (`/var/log/waagent.log`).
 
 ## Applicability
 
 - Azure Linux VMs (Ubuntu, RHEL, CentOS, SLES, Oracle Linux, etc.), Generation 1 and Generation 2, managed-disk based, ARM deployment model.
 - Required access: an Azure role with read/write/delete on the resource group containing the target VM (Contributor or Owner at the resource group scope — VM Contributor is insufficient for `az vm repair`).
-- Tools: Azure CLI 2.0.67 or later (`az --version`), the `vm-repair` CLI extension, and serial console enabled on the VM.
+- Tools: Azure CLI 2.0.67 or later (`az --version`), the `vm-repair` and `serial-console` CLI extensions, and serial console enabled on the VM. The serial console needs boot diagnostics enabled on the VM and the Virtual Machine Contributor role or higher on it.
 - Outbound port 443 from the repair VM is required for `az vm repair run`. A single repair script can run for at most 90 minutes and cannot be canceled.
 
 ## Diagnostic Steps
@@ -35,10 +37,11 @@ difficulty: advanced
 ### Step 1: Capture the serial / boot diagnostics log
 
 ```bash
-az vm boot-diagnostics enable --name myVM --resource-group myResourceGroup \
-  --storage https://mystor.blob.core.windows.net/
+az vm show --name myVM --resource-group myResourceGroup --query diagnosticsProfile.bootDiagnostics
 az vm boot-diagnostics get-boot-log --name myVM --resource-group myResourceGroup | tail -n 120
 ```
+
+The first command shows whether boot diagnostics is enabled (`"enabled": true`). Only where it is not, enable it with `az vm boot-diagnostics enable --name myVM --resource-group myResourceGroup`; this changes the VM's configuration, and with no `--storage` it uses managed storage. The serial console of Step 2 needs it as well.
 
 Expected output: the last screens of the boot console. A healthy VM ends at a login prompt; a failing VM ends at a `Kernel panic`, `emergency mode`, or `Failed to mount` line.
 
@@ -54,11 +57,12 @@ Expected output: an interactive serial console. Scroll to the end of the boot ou
 
 ```bash
 az extension add -n vm-repair
-az vm repair create -g myResourceGroup -n myVM \
-  --repair-username azureuser --repair-password 'P@ssw0rd1234!' --verbose
+az vm repair create -g myResourceGroup -n myVM --verbose
 # SSH into the repair VM, then identify the attached copy of the OS disk:
 sudo lsblk -f
 ```
+
+This step changes the subscription: it creates a new resource group with a repair VM of the same size and region as the failed VM, and a copy of the failed VM's OS disk attached to it. They are billed until they are deleted. The command prompts for the repair VM's admin user name and password and whether it gets a public IP; let it prompt, so the password is not on a command line or in shell history. `-g` and `-n` name the failed VM here and in every later `az vm repair` command, in the same letter case.
 
 Expected output: `az vm repair create` reports the new repair resource group and repair VM name; `lsblk -f` lists the attached OS disk partitions, their FSTYPE (ext4/xfs/LVM2_member), UUIDs, and mountpoints.
 
@@ -67,7 +71,7 @@ Expected output: `az vm repair create` reports the new repair resource group and
 ```bash
 sudo systemctl status walinuxagent || sudo systemctl status waagent
 sudo tail -n 50 /var/log/waagent.log
-curl http://168.63.129.16/?comp=versions
+curl --max-time 10 'http://168.63.129.16/?comp=versions'
 ```
 
 Expected output: `Active: active (running)` for a healthy agent; the `curl` to the WireServer returns an XML version list. A failing agent is `inactive`/`failed`, or `waagent.log` shows `An error occurred while retrieving the goal state`, or the `curl` hangs/fails.
@@ -81,7 +85,7 @@ Expected output: `Active: active (running)` for a healthy agent; the `curl` to t
 - s1: kernel cannot locate the root block device at boot
 - D: VM panics before init and never reaches a login prompt
 **Indicators:**
-- root: [Step 2] serial console shows the panic referencing a missing root fs / initramfs
+- root: [Step 2] the panic line is `VFS: Unable to mount root fs on unknown-block(0,0)`, or GRUB reports `error: file '/initramfs-<version>.img' not found`; `Attempted to kill init!` alone has other origins (SELinux, missing files, libraries or partitions) and is not this Cause
 - s1: [Step 1] boot log ends at the kernel panic banner
 - D: [Symptom] VM Agent status is not Ready and SSH is unreachable
 **Interventions:**
@@ -94,17 +98,14 @@ Expected output: `Active: active (running)` for a healthy agent; the `curl` to t
   ```
 
   **Risk:** boots an older kernel that may miss security fixes; default kernel is unchanged so the next reboot panics again. **Duration:** until the broken kernel is fixed or removed. **Verification:** VM reaches a login prompt; `uname -r` shows the previous kernel.
-- **remediation** (root): regenerate the initramfs / reinstall the kernel on the OS disk via the repair VM, then swap it back.
+- **remediation** (root): regenerate the initramfs on the copy of the OS disk that the repair VM from Step 3 holds, with the vendor's ALAR action `initrd`, then swap the repaired copy in. `az vm repair restore` replaces the VM's OS disk with the repaired copy; the VM's owner decides before it is run. Neither the original disk nor the copy is deleted by it. It asks before it deletes the repair resources.
 
   ```bash
-  az vm repair run -g myResourceGroup -n myVM --run-on-repair --run-id lin-hello-world --verbose
-  # Or perform it manually inside the chroot on the repair VM, e.g. on RHEL:
-  #   dracut -f /boot/initramfs-$(uname -r).img $(uname -r)
-  # on Ubuntu/Debian:  update-initramfs -u -k all   (and reinstall the kernel package)
+  az vm repair run -g myResourceGroup -n myVM --run-id linux-alar2 --parameters initrd --run-on-repair --verbose
   az vm repair restore -g myResourceGroup -n myVM --verbose
   ```
 
-  **Verification:** re-run Step 1; the boot log reaches a login prompt and no `Kernel panic` line is present.
+  By hand instead of the script: in a chroot of the copied disk on the repair VM, regenerate the initramfs for the kernel version the panic names, written out (`uname -r` there gives the repair VM's own kernel). On RHEL: `depmod -a VERSION`, then `dracut -f /boot/initramfs-VERSION.img VERSION`; then regenerate the GRUB configuration. **Undo:** the original OS disk is kept in the VM's resource group; putting it back is another OS-disk swap, which the VM's owner decides. **Verification:** re-run Step 1; the boot log reaches a login prompt and no `Kernel panic` line is present.
 
 ### Cause B: Invalid /etc/fstab entry blocks systemd local-fs target
 **Statement:** An `/etc/fstab` entry references a device/UUID that is wrong or absent and lacks the `nofail` option, so systemd waits for the device, fails the local-filesystems target, and drops the VM into emergency mode.
@@ -114,15 +115,16 @@ Expected output: `Active: active (running)` for a healthy agent; the `curl` to t
 - s2: boot is diverted into emergency mode requiring a root password
 - D: VM never reaches multi-user; SSH unreachable and agent not Ready
 **Indicators:**
-- root: [Step 2] fstab review shows an entry pointing at a non-existent device/UUID without `nofail`
-- s1: [Step 1] boot log shows the dependency failure for local filesystems
+- root: [Step 2] at the serial console's root prompt, `cat /etc/fstab` beside `blkid` shows an entry pointing at a device/UUID that `blkid` does not list, without `nofail`
+- s1: [Step 1] boot log shows `Timed out waiting for device` and then `Dependency failed for Local File Systems`; the second line alone does not separate this Cause, since a mount that fails on an `EXT4-fs` or `XFS` error (filesystem corruption) prints it too
 - s2: [Step 2] serial console shows the emergency-mode banner
 - D: [Symptom] VM Agent status is not Ready
 **Interventions:**
-- **mitigation** (s2): in single-user/emergency mode over the serial console, comment out the offending line and reboot.
+- **mitigation** (s2): in single-user/emergency mode over the serial console, comment out the offending line and reboot. Where the `cp` reports `Read-only file system`, make root writable first with `mount -o remount,rw /`, then repeat it.
 
   ```bash
-  vi /etc/fstab          # comment out (#) the failing data-disk line
+  cp -p /etc/fstab /etc/fstab.before-edit
+  vi /etc/fstab          # comment out (#) the failing data-disk line; do not delete it
   mount -a               # validate remaining entries report no errors
   reboot -f
   ```
@@ -152,17 +154,17 @@ Expected output: `Active: active (running)` for a healthy agent; the `curl` to t
 - s2: [Step 2] serial console shows `You are in emergency mode.`
 - D: [Symptom] VM Agent status is not Ready
 **Interventions:**
-- **remediation** (root): take a snapshot, then repair the unmounted filesystem (use the repair VM from Step 3 for root/`/usr`).
+- **remediation** (root): take a snapshot of the disk, then repair the filesystem while it is not mounted. The repair changes the data on the disk and data loss may occur (ext4 puts files it cannot place into `lost+found`); the snapshot is the only way back, so the data's owner agrees before the repair runs. For root or `/usr`, work on the repair VM from Step 3 and do not mount the problem disk's volumes there. `DEVICE` is the partition or logical volume that `lsblk -f` shows with the failing filesystem and no mountpoint. Do not repair a device that shows a mountpoint or that you cannot match to the boot log's error.
 
   ```bash
-  # ext4 (run until it reports "clean"):
-  fsck -y /dev/sdc1
-  # xfs (check first, then repair; -L only as a last resort — it discards the log and risks data loss):
-  xfs_repair -n /dev/rootvg/homelv
-  xfs_repair /dev/rootvg/homelv
+  az snapshot create -g myResourceGroup -n before-fs-repair --source DISK_RESOURCE_ID
+  lsblk -f
+  fsck -y DEVICE          # ext4: repeat until it reports "clean"
+  xfs_repair -n DEVICE    # xfs: check only, changes nothing
+  xfs_repair DEVICE       # xfs: repair
   ```
 
-  **Verification:** `fsck` exits with a `clean` status (or `xfs_repair` completes without errors); after `az vm repair restore`, re-run Step 1 and confirm the VM boots to a login prompt.
+  Where `xfs_repair` refuses because of a dirty log, the remaining option, `xfs_repair -L`, discards the log and often results in data loss; this runbook gives no command for it, and the data's owner decides. **Verification:** `fsck` exits with a `clean` status (or `xfs_repair` completes without errors); after `az vm repair restore`, re-run Step 1 and confirm the VM boots to a login prompt.
 
 ### Cause D: Azure Linux Agent cannot reach the WireServer, so provisioning never completes
 **Statement:** The Azure Linux Agent (waagent) is stopped or is blocked from reaching the host WireServer at 168.63.129.16 (firewall/iptables/proxy on ports 80, 443, 32526), so the VM Agent never reports Ready even though the OS itself boots.
@@ -175,12 +177,12 @@ Expected output: `Active: active (running)` for a healthy agent; the `curl` to t
 - root: [Step 4] WireServer connectivity probe fails
 - D: [Symptom] VM Agent status in the portal is not Ready
 **Interventions:**
-- **remediation** (root): restart the agent and restore outbound access to the host IP.
+- **remediation** (root): restart the agent (start it where it is stopped) and wait a few minutes. Where the probe below still fails, something blocks 168.63.129.16 on port 80, 443 or 32526: a local firewall on the VM (iptables or another product) or a proxy. The change, in words: the rule that drops this traffic is removed or an allow rule for 168.63.129.16 is put before it. The owner of the VM's firewall policy decides and makes it. This runbook gives no command that changes a firewall rule.
 
   ```bash
   sudo systemctl restart walinuxagent || sudo systemctl restart waagent
-  sudo iptables -L -n | grep -E '168.63.129.16|:80|:443|:32526'   # ensure not blocked
-  curl http://168.63.129.16/?comp=versions                        # must return XML versions
+  sudo iptables -S                                  # read only: policies and rules, look for DROP/REJECT
+  curl --max-time 10 'http://168.63.129.16/?comp=versions'   # must return XML versions
   ```
 
   **Verification:** re-run Step 4; `systemctl status` shows `active (running)`, the `curl` succeeds, and the portal VM Agent status returns to Ready.
@@ -191,7 +193,7 @@ Expected output: `Active: active (running)` for a healthy agent; the `curl` to t
   sudo systemctl restart walinuxagent || sudo systemctl restart waagent
   ```
 
-  **Verification:** `grep AutoUpdate.Enabled /etc/waagent.conf` returns `AutoUpdate.Enabled=y` and the agent restarts cleanly.
+  **Verification:** `grep -n '^AutoUpdate\.' /etc/waagent.conf` returns `AutoUpdate.Enabled=y` and the agent restarts cleanly. Where it also returns an `AutoUpdate.UpdateToLatestVersion` line (agent 2.10.0.8 and later), that line overrides this one: it is the one to set to `y` by hand. No output means the file has no active line for the setting (commented out or absent) and the `sed` changed nothing; the line is then added by hand.
 
 ### Cause Z: Unidentified
 **Statement:** The boot failure does not match any known cause above and requires a full diagnostic capture before escalation.

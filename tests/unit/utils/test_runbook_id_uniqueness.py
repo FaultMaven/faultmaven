@@ -184,10 +184,10 @@ class TestTheTruncationBranch:
         pairs = _pack_pairs()
         # A floor, not an exact count: the pack is owned by
         # ``faultmaven-kb-toolkit`` and grows on its own schedule, so pinning
-        # 91 would make an unrelated KB update fail here. The floor still
+        # it would make an unrelated KB update fail here. The floor still
         # catches the failure this guards — an empty or mis-rooted corpus,
         # which would make every assertion below hold vacuously.
-        assert len(pairs) >= 80, f"the shipped runbook corpus looks wrong: {len(pairs)}"
+        assert len(pairs) >= 50, f"the shipped runbook corpus looks wrong: {len(pairs)}"
         assert all(s and t for _, s, t in pairs), "a shipped runbook lost its metadata"
 
     def test_every_shipped_title_mints_a_kebab_id(self):

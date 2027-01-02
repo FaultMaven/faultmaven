@@ -2,8 +2,7 @@
 row in ``case_archives`` whose ``trimmed_at`` is set.
 
 On SQLite and on PostgreSQL (CI's postgres job), there as a role with the deployed
-grants that row security applies to. Nothing in the product trims a case yet, so
-:func:`_trim` does here what the job will do, in its order.
+grants that row security applies to. :func:`_trim` is the trim's own steps.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import insert, select, text, update
+from sqlalchemy import insert, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -35,10 +34,9 @@ from faultmaven.infrastructure.persistence.user_repository import (
     SessionlessUserRepository,
 )
 from faultmaven.modules.agent.jobs import storage_cleanup
+from faultmaven.modules.case.infrastructure.archiving import marking, trimming
+from faultmaven.modules.case.infrastructure.archiving.archive import Archive
 from faultmaven.modules.case.infrastructure.archiving.content_list import CASE_CONTENT
-from faultmaven.modules.case.infrastructure.archiving.emptied_row import (
-    emptied_case_row,
-)
 from tests.integration.security.conftest import database_of_its_own
 from tests.integration.test_archived_case_3576 import _in_sql
 from tests.integration.test_case_archives_schema_3576 import steps_down_and_up
@@ -67,39 +65,22 @@ on_postgresql = pytest.mark.parametrize(
 )
 on_sqlite = pytest.mark.parametrize("world", ["sqlite"], indirect=True)
 
-_SET_TRIMMED = "UPDATE case_archives SET trimmed_at = :now WHERE case_id = :c"
+_ITS_ARCHIVE = """SELECT archive_id, enterprise_id, case_id, manifest_hash, written_at
+    FROM case_archives WHERE case_id = :c"""
 _MESSAGES = "SELECT count(*) FROM case_messages WHERE case_id = :c"
 
 
 async def _trim(conn, case_id: str) -> None:
-    """The trim's one transaction, which the caller commits: lock the case's row,
-    delete its rows, empty its own, and last say that it is trimmed. As the design
-    page has it, *The trim*, but for the locks on the other rows, the check of the
-    case and the comparison."""
-    of_case = {"c": case_id}
+    """The steps of the trim's one transaction, which the caller commits, but for the
+    check of the case and the comparison."""
     if conn.dialect.name == "sqlite":
         await conn.exec_driver_sql("BEGIN IMMEDIATE")
     else:
         lock = "SELECT 1 FROM cases WHERE case_id = :c FOR UPDATE"
-        await conn.execute(text(lock), of_case)
-    for name in sorted(_JOINS):
-        ((key, parent),) = (
-            (c, t)
-            for c, t in _cascades_from(_TABLES[name]).items()
-            if t in _BY_CASE_ID - {"evidence"}
-        )
-        of_parent = f"SELECT {key} FROM {parent} WHERE case_id = :c"
-        await conn.execute(
-            text(f"DELETE FROM {name} WHERE {key} IN ({of_parent})"), of_case
-        )
-    for name in sorted(_BY_CASE_ID - {"case_archives"}):
-        await conn.execute(text(f"DELETE FROM {name} WHERE case_id = :c"), of_case)
-    cases = _TABLES["cases"]
-    of_row = cases.c.case_id == case_id
-    row = (await conn.execute(select(cases).where(of_row))).mappings().one()
-    values = emptied_case_row(row) | {"version": cases.c.version + 1}
-    await conn.execute(update(cases).where(of_row).values(values))
-    await conn.execute(text(_SET_TRIMMED), of_case | {"now": NOW})
+        await conn.execute(text(lock), {"c": case_id})
+    row = (await conn.execute(text(_ITS_ARCHIVE), {"c": case_id})).one()
+    locked = await trimming.lock_rows(conn, case_id)
+    await trimming.remove_rows(conn, Archive(*row), locked, NOW)
 
 
 async def _trimmed(world, case_id: str) -> None:  # noqa: F811
