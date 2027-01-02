@@ -60,7 +60,7 @@ class FindEntityTool(AgentTool):
                     "type": "string",
                     "description": (
                         "The exact value to look up "
-                        "(case-sensitive). Example: '10.0.0.5'."
+                        "(case-sensitive). Example: '10.0.0.5'. " + self.HIDDEN_ADDRESS
                     ),
                 },
                 "entity_type": {
@@ -98,6 +98,8 @@ class FindEntityTool(AgentTool):
                 error="entity_value is required and must be a non-empty string.",
             )
         entity_value = raw_value.strip()
+        # Only the store is given the address: the result names what was sent.
+        looked_up, hidden_note = context.redaction_ctx.address_named(entity_value)
 
         type_arg: Optional[EntityType] = None
         raw_type = params.get("entity_type")
@@ -116,7 +118,7 @@ class FindEntityTool(AgentTool):
         try:
             rows = await self.case_repository.find_entity(
                 case_id=context.case_id,
-                entity_value=entity_value,
+                entity_value=looked_up,
                 entity_type=type_arg,
             )
         except Exception as e:
@@ -138,7 +140,7 @@ class FindEntityTool(AgentTool):
                 "matches": [
                     {
                         "entity_type": r.entity_type.value,
-                        "entity_value": r.entity_value,
+                        "entity_value": entity_value,
                         "evidence_id": r.evidence_id,
                         "mention_count": r.mention_count,
                         "in_error_context": r.in_error_context,
@@ -148,7 +150,8 @@ class FindEntityTool(AgentTool):
                     }
                     for r in rows
                 ],
-                "note": (
+                "note": hidden_note
+                or (
                     "Rows ordered by mention_count desc. Empty list "
                     "means this value was never extracted for the case "
                     "— either it isn't present or its data type isn't "

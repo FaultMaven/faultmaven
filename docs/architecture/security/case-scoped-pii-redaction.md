@@ -51,7 +51,8 @@ MilestoneEngine._process_turn_impl()      (handed the same context)
   ├─ Context builder assembles the prompt from evidence, uploads, user message, history (raw)
   ├─ Redact the prompt with the case-scoped registry              (StructuredOutputGenerator)
   ├─ Send to LLM
-  ├─ LLM calls tool → execute → redact result with SAME registry → return to LLM
+  ├─ LLM calls tool → execute (a search of our own stores finds the address a
+  │  placeholder stands for) → redact result with SAME registry → return to LLM
   │  (a tool that calls a model itself — case_evidence_search,
   │  deep_analysis — sends through the SAME context, via ToolContext)
   ├─ LLM responds with placeholders
@@ -95,6 +96,8 @@ class CaseRedactionContext:
     async def save()       # Read the stored registry, merge missing entries in (HSETNX), refresh the TTL
     def sanitize(text)     # Redact PII using case-scoped registry
     def reverse(text)      # Replace placeholders with originals
+    async def sought_in(text, query)  # Find in a stored text the addresses a query's placeholders hide
+    def address_named(argument)       # The same for an exact lookup
     async def cleanup()    # Delete Redis key (case closed)
 ```
 
@@ -104,7 +107,7 @@ class CaseRedactionContext:
 - `reverse()` is one pass over the text whatever the registry's size (#3116): each `<...>` token is looked up in the reverse map, a token that is not a key is left as it is, and a replaced value is not scanned again, so an original that holds another placeholder keeps it
 - Redis key: `redaction:registry:{case_id}`, a HASH: field `json.dumps([entity_type, value])`, value the placeholder. TTL: configurable (default 7 days), refreshed on every save of a case that has entries — so an active case's registry lives the TTL past its last turn
 - If Redis is unavailable: works in-memory (consistent within turn, not across turns)
-- If `enabled=False`: both methods return input unchanged (zero overhead)
+- If `enabled=False`: every method returns its input unchanged (zero overhead)
 - `save()` MERGES (#1956). It reads the stored registry into the context, then writes each entry the context holds that is not stored with `HSETNX`, and refreshes the TTL with `EXPIRE`, the writes and the `EXPIRE` in one MULTI/EXEC transaction (a dropped connection cannot leave a registry with no TTL). The stored registry only grows, and an entry already there is never replaced, so contexts on one case key — two concurrent turns, a turn and the case title, a context whose `load()` failed — never drop each other's entries, in any save order, with no lock and no retry: Redis writes each field atomically. Reading first also restores entries the key lost when it expired under a live context. A save with nothing new writes no field but still refreshes the TTL. It used to write the context's whole registry as one JSON value, so the later of two saves erased the other's new entries.
 
 Built through one loader, `load_case_redaction(case_id, sanitizer, redis_client)` (enabled by `should_redact()`, TTL from `redaction_registry_ttl_hours`); the send sites use two helpers, `case_redacted(text, ctx)` and `case_redacted_messages(messages, ctx)`, which pass through when there is no context.
@@ -249,6 +252,15 @@ These all reach the model through the router (`llm_provider`); none goes to the 
 
 A deployment whose posture is fail-open (`SANITIZE_PII=false` or `PROTECTION_FAIL_OPEN=true`) accepts secrets-only detection while the analyzer errors, as every other redaction path does. Otherwise the gate fails closed. If the sanitizer is missing, raises, or answers with something that is not text, no title is written, and `POST /cases/{id}/title` answers 503.
 
+### Tool Arguments
+
+The model holds only placeholders, so its tool calls carry them, and the stored files hold the values. Three tools, which read this deployment's own stores, find the address behind an IP, MAC or mail placeholder of the case (#3710). Every other tool is given the placeholder, `web_search` above all: its query leaves the deployment.
+
+- **`search_file` and `deep_analysis`** match lines in a copy of the file (`sought_in()`): each address the query names becomes a marker, one private character three times, and the query carries the same marker. An IP or MAC address counts where the redactor's own shape (`secrets/network.py`) reads exactly it, in any letter case and with either MAC separator, and a mail address where no address character touches it. So `10.0.0.5` is not found in `110.0.0.5`.
+- **The copy only says which lines match.** Every text of a result, and the sections sent to `deep_analysis`'s own model, are the file's, redacted as in any prompt: what stands in an address's place can keep the redactor from reading a secret beside it (`10.0.0.5 password: …`). The markers that a result would show (`matched_keywords`, an invalid pattern's error) are turned back into placeholders (`search_file_worker.write_texts`).
+- **`find_entity`** looks up the address when its whole argument is the placeholder (`address_named()`), and its result names the argument as it was sent.
+- **The result's note** (`hidden_value_note`; `note` for `find_entity`) names the placeholders that were not looked for (a secret's, one this case did not register, a part of one), so that an empty search does not read as "the file does not hold it". It also says when the file writes the address in another way, since such a line shows another placeholder.
+
 ### MilestoneEngine Integration
 
 **Files:** `core/investigation/milestone_engine/turn_generation.py` (the main turn path) and
@@ -374,6 +386,7 @@ If a user types `<IP_ADDRESS_1>` in their message, `reverse()` would replace it 
 | `core/investigation/milestone_engine/generation.py` | Redacts the prompt and each tool result (`StructuredOutputGenerator`); puts the context on `ToolContext` |
 | `core/investigation/milestone_engine/turn_completion.py` | Saves the registry (`_finalize_turn`) |
 | `core/investigation/milestone_engine/terminal_turns.py` | The terminal Q&A path, on the turn's context |
+| `modules/agent/tools/search_file_tool.py`, `find_entity_tool.py` | Find the address a placeholder stands for, as `deep_analysis` does (*Tool Arguments*) |
 | `modules/agent/tools/document_qa_tool.py`, `core/preprocessing/tier2/local_service.py` | `case_evidence_search` synthesis and `deep_analysis`, sent through the turn's context |
 | `core/investigation/intent_resolver.py`, `modules/agent/domain/services/out_of_band.py` | The intent classifier and the out-of-band triage and answer, sent through the turn's context |
 | `modules/case/api/title_generation.py` | The case title: its own context through the loader; never reversed |
@@ -411,6 +424,8 @@ If a user types `<IP_ADDRESS_1>` in their message, `reverse()` would replace it 
 - `TestPasswordRegexWordBoundary` (5 tests): verifies compound tokens like `failed_password: 520` survive sanitization intact, while standalone `password=secret` is still redacted
 
 `tests/unit/infrastructure/security/test_secrets_*.py` hold the finder: its rules, the acceptance rows and their floors.
+
+`tests/unit/modules/agent/tools/test_search_finds_a_hidden_address_3710.py` holds what *Tool Arguments* says.
 
 `tests/unit/infrastructure/security/test_redaction_limit_callers.py` holds each caller to a limit met; `test_sanitizer_reading.py` pins the tool-result window, the turn's allowance, the threads and that our own prompts hold nothing to redact.
 

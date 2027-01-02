@@ -99,7 +99,8 @@ class DeepAnalysisTool(AgentTool):
                     "type": "string",
                     "description": (
                         "A focused question about the file contents. "
-                        "Be specific (e.g., 'What errors appear between 14:00 and 14:30?')"
+                        "Be specific (e.g., 'What errors appear between 14:00 and 14:30?'). "
+                        + self.HIDDEN_ADDRESS
                     ),
                 },
             },
@@ -252,6 +253,7 @@ class DeepAnalysisTool(AgentTool):
             return ToolResult(
                 success=True,
                 data={
+                    **({"hidden_value_note": result.note} if result.note else {}),
                     "answer": result.answer,
                     "excerpts": excerpts_text,
                     "confidence": result.confidence,

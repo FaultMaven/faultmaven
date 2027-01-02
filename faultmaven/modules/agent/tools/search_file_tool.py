@@ -433,7 +433,7 @@ class SearchFileTool(AgentTool):
                     "description": (
                         "Search query: keywords for keyword mode (at most "
                         f"{KEYWORD_QUERY_MAX_CHARS} characters), regex pattern "
-                        "for regex mode"
+                        "for regex mode. " + self.HIDDEN_ADDRESS
                     ),
                 },
                 "search_type": {
@@ -549,21 +549,28 @@ class SearchFileTool(AgentTool):
             # The model's pattern runs in its worker (#2686); keyword search, a
             # substring test the system wrote, stays here, linear in the file
             # under the query's limit (#3116 B6). Either gives the capped
-            # results and their total.
+            # results and their total, and ``names`` marks a copy (``sought_in``).
+            text, terms, names, note = await context.redaction_ctx.sought_in(
+                content, query, words=search_type != "regex"
+            )
+            hidden = {"hidden_value_note": note} if note else {}
             if search_type == "regex":
                 searched = await self._regex_in_worker(
-                    content, query, output_format, effective_max_results, context
+                    text, terms, output_format, effective_max_results, context
                 )
                 if isinstance(searched, ToolResult):
                     return searched
             elif output_format == "count":
                 searched = search_file_worker.keyword_lines(
-                    content, query, effective_max_results
+                    text, terms, effective_max_results
                 )
             else:
                 searched = search_file_worker.keyword_excerpts(
-                    content, query, self.context_lines, effective_max_results
+                    text, terms, self.context_lines, effective_max_results
                 )
+            if names:
+                write = search_file_worker.write_texts
+                await asyncio.to_thread(write, content, searched[0], names)
 
             # Route by output format
             if output_format == "count":
@@ -576,6 +583,7 @@ class SearchFileTool(AgentTool):
                     effective_max_results,
                     searched,
                     context.in_memory_case,
+                    hidden,
                 )
 
             # --- Excerpts format (default) ---
@@ -603,6 +611,7 @@ class SearchFileTool(AgentTool):
                     success=True,
                     data={
                         **_unread_this_turn(context.in_memory_case, evidence_id),
+                        **hidden,
                         "evidence_id": evidence_id,
                         "label": display_name,
                         "search_type": search_type,
@@ -623,6 +632,7 @@ class SearchFileTool(AgentTool):
                 )
 
             data = {
+                **hidden,
                 "evidence_id": evidence_id,
                 "label": display_name,
                 "search_type": search_type,
@@ -660,6 +670,7 @@ class SearchFileTool(AgentTool):
         effective_max_results: int,
         searched: tuple[list[dict[str, Any]], int],
         live_case: Any,
+        hidden: dict[str, str],
     ) -> ToolResult:
         """Count format: compact matched lines for counting/aggregation queries.
 
@@ -695,6 +706,7 @@ class SearchFileTool(AgentTool):
                 success=True,
                 data={
                     **_unread_this_turn(live_case, evidence_id),
+                    **hidden,
                     "evidence_id": evidence_id,
                     "label": display_name,
                     "search_type": search_type,
@@ -718,6 +730,7 @@ class SearchFileTool(AgentTool):
         matched_lines = [m["content"] for m in returned]
 
         data: dict[str, Any] = {
+            **hidden,
             "evidence_id": evidence_id,
             "label": display_name,
             "search_type": search_type,
