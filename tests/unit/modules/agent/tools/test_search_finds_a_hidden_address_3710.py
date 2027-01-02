@@ -162,7 +162,10 @@ async def test_search_file_finds_the_hidden_address(value, search_type, fmt):
     [
         (IP, ["10.0.0.50", "110.0.0.5", "210.0.0.5", "10.0.0.5.1", "1.10.0.0.5"]),
         (MAC, [f"FF:{MAC}", "00:1A:2B:3C:4D:5F"]),
-        (MAIL, [f"jo{MAIL}", f"jo.{MAIL}", f"{MAIL}.org", f"{MAIL}-x.org"]),
+        (
+            MAIL,
+            [f"jo{MAIL}", f"jo.{MAIL}", f"jo+{MAIL}", f"{MAIL}.org", f"{MAIL}-x.org"],
+        ),
     ],
 )
 async def test_a_neighbour_of_the_address_never_matches(
@@ -192,8 +195,73 @@ async def test_every_spelling_is_found_and_the_result_says_so():
         )
 
 
+@each_mode
+@pytest.mark.parametrize("before", "+-.%")
+async def test_a_mail_address_is_found_where_a_line_starts_with_a_sign(
+    before, search_type, fmt
+):
+    """A diff line: the redactor reads the address after its sign."""
+    redaction = _redaction()
+    placeholder = await redaction.asanitize(MAIL)
+    line = f"{before}{MAIL} added"
+    assert await redaction.asanitize(line) == f"{before}{placeholder} added"
+    result = await _search(redaction, line, placeholder, search_type, fmt)
+    assert _found(result.data) == [line]
+
+
+@pytest.mark.parametrize("joined", ["{}", '"{}",', "({})?"])
+async def test_two_spellings_of_one_address_are_one_address(joined):
+    redaction = _redaction()
+    for value, other in (
+        (MAC, MAC.replace(":", "-").lower()),
+        (MAIL, "Ann.Lee@SHOP.example"),
+    ):
+        first, second = [await redaction.asanitize(v) for v in (value, other)]
+        assert first != second, "premise: the model is shown two placeholders"
+        text = f"a {value}\nb {other}\nc {second}\nd"
+        for query in (first, second, f"{first} {second}"):
+            result = await _search(redaction, text, joined.format(query))
+            assert _found(result.data) == text.split("\n")[:3]
+        assert "hidden_value_note" not in result.data, "the query names both"
+        pattern = await _search(redaction, text, f"^b {first}", "regex")
+        assert _found(pattern.data) == [f"b {other}"]
+
+
 @pytest.mark.parametrize(
-    "written", ["{}?", "({})", "{}, and", "{}'s", "why ({})?", r"\{}"]
+    "query, finds",
+    [
+        ("SRC={}", ["SRC=10.0.0.5 DST=10.0.0.9"]),
+        ("(DST={}),", ["SRC=10.0.0.9 DST=10.0.0.5"]),
+        ("{}:443", ["to 10.0.0.5:443"]),
+        ("{}:443?", ["to 10.0.0.5:443"]),
+        ("443 {}", ["443 from 10.0.0.5", "to 10.0.0.5:443"]),
+    ],
+)
+async def test_a_word_keeps_what_it_holds_beside_the_address(query, finds):
+    redaction = _redaction()
+    query = query.format(await redaction.asanitize(IP))
+    lines = ["SRC=10.0.0.9 DST=10.0.0.5", "SRC=10.0.0.5 DST=10.0.0.9"]
+    lines += ["443 from 10.0.0.5", "to 10.0.0.5:443"]
+    for fmt in ("count", "excerpts"):
+        result = await _search(redaction, "\n".join(lines), query, fmt=fmt)
+        assert sorted(_found(result.data)) == sorted(finds)
+    data, _ = await _analyze(redaction, "\n".join(lines), query.replace("443 ", ""))
+    assert all(line in data["excerpts"] for line in finds)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "{}?",
+        '"{}",',
+        "({})",
+        "{}, and",
+        "{}'s",
+        "`{}`'s",
+        "“{}”’s",
+        "why ({})?",
+        r"\{}",
+    ],
 )
 async def test_what_touches_a_placeholder_does_not_hide_it(written):
     redaction = _redaction()
@@ -222,6 +290,10 @@ async def test_an_address_late_in_a_long_question_is_looked_for():
         (r"^from {0}? port \d+$", True),
         (r"(?:{0} ){{2}}", False),
         (r"^[{0}]$", False),
+        (r"\b{0}\b", True),
+        (r"\W{0}\W", True),
+        (r"\w{0}|{0}\w", False),
+        (r"from\b{0}", False),
     ],
 )
 async def test_a_pattern_acts_on_the_placeholder_not_on_its_digits(pattern, finds):
@@ -258,7 +330,7 @@ async def test_a_secret_after_the_address_stays_hidden(search_type, fmt):
 
 @pytest.mark.parametrize(
     "pattern",
-    ["(?P<a>x)(?P<a>{})", "(?P{}>x)", "[{}-a]", "(?P<{}>x)", "(?P<a>x)(?P={})"],
+    ["(?P<a>x)(?P<a>{})", "(?P{}>x)", "[{}-a]", "(?P<a {}>x)", "(?P<a>x)(?P={})"],
 )
 @pytest.mark.parametrize("fmt", ["count", "excerpts"])
 async def test_an_invalid_pattern_is_answered_with_the_placeholder(pattern, fmt):
@@ -267,7 +339,7 @@ async def test_an_invalid_pattern_is_answered_with_the_placeholder(pattern, fmt)
     result = await _search(redaction, IP, pattern, "regex", fmt)
     shown = json.dumps(result.data, ensure_ascii=False)
     assert "Invalid regex" in shown
-    assert "\U00100000" not in shown and "U00100000" not in shown
+    assert "\U00010600" not in shown and "U00010600" not in shown
 
 
 async def test_matched_keywords_name_the_placeholder():
@@ -276,8 +348,9 @@ async def test_matched_keywords_name_the_placeholder():
     for query, keywords in (
         (f"Refused {placeholder}", [placeholder, "refused"]),
         (f"{placeholder} absent", [placeholder]),
+        (f"FROM={placeholder}", [f"from={placeholder}"]),
     ):
-        result = await _search(redaction, f"refused {IP}", query, fmt="excerpts")
+        result = await _search(redaction, f"refused from={IP}", query, fmt="excerpts")
         assert result.data["results"][0]["matched_keywords"] == keywords
 
 
@@ -303,10 +376,92 @@ def test_no_secret_type_is_taken_for_an_address():
         assert value == secret and secret in note
 
 
-@pytest.mark.parametrize("query", ["<IP_ADDRESS_[0-9a-f]+>", "MAC_ADDRESS_3d58"])
-async def test_a_part_of_a_placeholder_is_said_not_to_be_looked_for(query):
-    result = await _search(_redaction(), f"from {IP}", query, "regex")
-    assert "a part of a placeholder" in result.data["hidden_value_note"]
+#: Pieces of ``{0}``, a placeholder of the case (``{1}`` its digits), and patterns.
+PIECES = [
+    "<ip_address_{1}>",
+    "IP_ADDRESS_{1}",
+    "{1}",
+    "<IP_ADDRESS_{1:.5}",
+    "<ip_address_5cf1ab12cd34ef56>",
+    "MAC_ADDRESS_3d58",
+    "<IP_ADDRESS_",
+    "<IP_ADDRESS.*?>",
+    "<IP_ADDRESS_[0-9a-f]+>",
+    "<PASSWORD_[0-9a-f]+>",
+    r"<(?:IP|MAC)_ADDRESS_\w+>",
+    r"<\w+_[a-f0-9]{{16}}>",
+]
+NOT_PIECES = [
+    "SMTP_EMAIL_ADDRESS_FROM",
+    "HOST_IP_ADDRESS_MISSING",
+    "<ip_address>",
+    "server.ip_address.v4",
+    "<body.*?>",
+    "ip_address_list",
+    "ip_address[0]",
+    r"ip_address\s*=\s*(\S+)",
+    "IP_ADDRESS_1=",
+    "<ITEM_1>",
+    "req_[0-9a-f]+ 20270102",
+]
+
+
+@pytest.mark.parametrize("query, noted", [(q, True) for q in PIECES])
+async def test_a_piece_of_a_placeholder_is_said_not_to_be_looked_for(query, noted):
+    await _assert_noted(query, noted)
+
+
+@pytest.mark.parametrize("query, noted", [(q, False) for q in NOT_PIECES])
+async def test_a_query_without_a_placeholder_gets_no_note(query, noted):
+    await _assert_noted(query, noted)
+
+
+async def _assert_noted(query: str, noted: bool) -> None:
+    redaction = _redaction()
+    placeholder = await redaction.asanitize(IP)
+    if noted:
+        digits = placeholder.rpartition("_")[2][:-1]
+        query = query.format(placeholder, digits)
+    for search_type, fmt in MODES:
+        data = (await _search(redaction, "idle", query, search_type, fmt)).data
+        said = "not written as it is shown" in data.get("hidden_value_note", "")
+        assert said is noted, (search_type, fmt)
+    data, _ = await _analyze(redaction, "idle", query)
+    assert ("hidden_value_note" in data) is noted
+    store = AsyncMock(find_entity=AsyncMock(return_value=[]))
+    result = await FindEntityTool(store).execute_with_context(
+        {"entity_value": query}, _context(redaction)
+    )
+    assert result.data["note"].startswith("Not searched" if noted else "Rows ordered")
+
+
+async def test_what_is_not_searched_for_does_not_displace_the_question():
+    """``deep_analysis`` reads 128 characters of words: five placeholders."""
+    redaction = _redaction()
+    unknown = " ".join(f"<PASSWORD_{n:016x}>" for n in range(6))
+    question = f"timeouts {unknown} {await redaction.asanitize(IP)}"
+    data, _ = await _analyze(redaction, f"timeouts\nidle\n{IP}", question)
+    assert "\ntimeouts\n" in data["excerpts"] and f"\n{IP}\n" in data["excerpts"]
+
+
+async def test_more_addresses_than_there_are_markers_are_named():
+    redaction = _redaction()
+    values = [f"10.1.{n // 250}.{n % 250}" for n in range(302)]
+    shown = (await redaction.asanitize(" ".join(values))).split()
+    _, query, names, note = await redaction.sought_in("", "|".join(shown), False)
+    assert len(names) == 300
+    assert all(c.isalpha() and c.lower() == c for c in names), "a word character"
+    assert note.startswith(f"Not searched for: {shown[300]}, {shown[301]}.")
+    assert query.endswith(f"{shown[300]}|{shown[301]}")
+
+
+async def test_a_line_that_holds_a_mail_address_as_a_password_shows_the_secret_only():
+    redaction = _redaction()
+    placeholder = await redaction.asanitize(MAIL)
+    result = await _search(redaction, f"password={MAIL}", placeholder)
+    assert _found(result.data) == [f"password={MAIL}"]
+    relayed = await _relayed(result, "search_file", redaction)
+    assert MAIL not in relayed and "password=<PASSWORD_" in relayed
 
 
 async def test_deep_analysis_carries_the_note():
@@ -442,7 +597,7 @@ async def test_no_address_and_no_marker_in_anything_written(
         ours = {k: v for k, v in result.data.items() if k not in texts}
         aside = json.dumps([ours, requests, caplog.text]).lower()
         assert value.lower() not in aside
-        assert not re.search("[\U00100000-\U0010ffff]", whole + caplog.text)
+        assert not re.search("[\U00010600-\U0001077f]", whole + caplog.text)
 
 
 async def test_the_copy_is_never_longer_and_keeps_its_lines():

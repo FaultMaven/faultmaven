@@ -216,11 +216,11 @@ def write_texts(
 ) -> None:
     """Make the ``results`` of a search over a marked copy of ``content`` (#3710)
     the file's: each text is written from ``content`` by its line numbers, and each
-    marker, raw or as ``re`` escapes it in an error, is its placeholder again."""
+    marker, whole or as ``re`` cuts it in an error, is its placeholder again."""
 
     def named(text: str) -> str:
         for char, name in names.items():
-            text = re.sub(rf"(?:{char}|\\U{ord(char):08x})+", name, text)
+            text = re.sub(f"{char}{{1,3}}", name, text)
         return text
 
     windows = []

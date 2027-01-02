@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from faultmaven.infrastructure.security.redaction import in_redaction_pool
 from faultmaven.infrastructure.security.secrets import reading
+from faultmaven.infrastructure.security.secrets.marks import TYPES
 from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -47,27 +48,50 @@ _REVERSE_TOKEN_RE = re.compile(r"<[^<>]+>")
 
 #: A placeholder in a query, its brackets escaped or not.
 _QUERIED_RE = re.compile(rf"\\?({REDACTION_PLACEHOLDER_RE.pattern[:-1]})\\?>")
+#: A piece of a placeholder (its type, few digits or none), or a pattern over one.
+_ADDRESS = r"(?:\b(?:IP|MAC|EMAIL)|[)+*])_ADDRESS"
+_PIECE_RE = re.compile(
+    rf"\b(?:{'|'.join(TYPES)})_\[[^][]*[Aa]-[Ff]"
+    r"|<[A-Z][A-Z0-9_]*_(?!\w)|<(?:[^<>\sa-z]|\\w)*_\[[^][]*[Aa]-[Ff]"
+    rf"|<{_ADDRESS}(?:[.*([]|\\[wS])|{_ADDRESS}_(?:[0-9a-f]{{4,}})?(?!\w)"
+    rf"|(?i:<{_ADDRESS}_(?!\w)|{_ADDRESS}_(?:[0-9a-f]{{8}}|\[[^][]*a-f))"
+)
 _NETWORK_SHAPES = {shape.type: shape.regex for shape in NETWORK}
+#: The markers a query can have: letters of Linear A, which no log holds. ``re``
+#: counts one as a word character, as an address's own ends are.
+_MARKERS = 300
+_AROUND = "\"'`()[]{}<>,;:?!.*“”‘’"
+_POSSESSIVE_RE = re.compile("[\"`)*”]{0,3}['’]s$")
 
 
 def _fold(address: str) -> str:
     return address.lower().replace("-", ":")
 
 
-def _marked(text: str, named: Dict[str, tuple]) -> Tuple[str, Set[str]]:
+def _marked(
+    text: str, named: Dict[str, Tuple[str, "re.Pattern[str]"]], marks: Dict[str, str]
+) -> Tuple[str, Set[str]]:
     """``text`` with each address of ``named``, and its placeholder, as its marker;
-    and the placeholders of those written otherwise than registered."""
-    varied = set()
-    for placeholder, (marker, value, shape) in named.items():
-        key = _fold(value)
+    and the placeholders of those it also writes as none of ``named`` does."""
+    values, varied = {value for value, _ in named.values()}, set()
+    by_key = {_fold(value): p for p, (value, _) in named.items()}
 
-        def mark(match: "re.Match[str]") -> str:
-            if _fold(match[0]) == key and match[0] != value:
-                varied.add(placeholder)
-            return marker if _fold(match[0]) == key else match[0]
+    def mark(match: "re.Match[str]") -> str:
+        placeholder = by_key.get(_fold(match[0]))
+        if placeholder and match[0] not in values:
+            varied.add(placeholder)
+        return marks[placeholder] if placeholder else match[0]
 
-        lines = text.replace(placeholder, marker).split("\n")
-        text = "\n".join([shape.sub(mark, x) if key in _fold(x) else x for x in lines])
+    lines = text.split("\n")
+    for shape in dict.fromkeys(shape for _, shape in named.values()):
+        keys = {_fold(value) for value, its in named.values() if its is shape}
+        for n, line in enumerate(lines):
+            folded = _fold(line)
+            if any(key in folded for key in keys):
+                lines[n] = shape.sub(mark, line)
+    text = "\n".join(lines)
+    for placeholder, marker in marks.items():
+        text = text.replace(placeholder, marker)
     return text, varied
 
 
@@ -374,30 +398,41 @@ class CaseRedactionContext:
         self, text: str, query: str, words: bool = True
     ) -> Tuple[str, str, Dict[str, str], str]:
         """How to find the addresses ``query`` names by their placeholders (#3710):
-        the text to match lines in, the query for it, each marker's character with its
-        placeholder, and a note for the result. With a marker (a private character,
-        three times) for an address the text is a copy, which only finds lines: a
-        secret beside a marker can escape redaction. ``words``: each placeholder is a
-        word, before the others."""
+        the text to match in, the query for it, each marker's character with its
+        placeholder, and a note for the result. A text with markers only finds lines:
+        a secret beside a marker can escape redaction. ``words``: those that name an
+        address come first, without the punctuation ``_AROUND`` them."""
         if not self.enabled:
             return text, query, {}, ""
-        marks = {f"{m[1]}>": f"{m[1]}>" for m in _QUERIED_RE.finditer(query)}
-        named = {}
-        for p in marks:
-            if address := self._address(p):
-                marks[p] = chr(0x100000 + len(named)) * 3
-                named[p] = (marks[p], *address)
-        note = self._not_sought(query, [p for p in marks if p not in named])
-        if words and marks:
-            query = " ".join([*marks.values(), _QUERIED_RE.sub(" ", query)])
-        elif named:
-            query = _QUERIED_RE.sub(lambda m: marks[f"{m[1]}>"], query)
-        if named:
-            text, varied = await asyncio.to_thread(_marked, text, named)
-            if varied:
-                note += f"The file also writes {', '.join(sorted(varied))} another way "
-                note += "(case, separators), which shows as another placeholder."
-        return text, query, {marks[p][0]: p for p in named}, note
+        named, by_key = {}, {}
+        for m in _QUERIED_RE.finditer(query):
+            address = self._address(f"{m[1]}>")
+            if address and len(by_key) < _MARKERS:
+                named[f"{m[1]}>"] = address
+                by_key.setdefault(_fold(address[0]), chr(0x10600 + len(by_key)) * 3)
+        marks = {  # every spelling's placeholder, for a file that holds one
+            p: by_key[_fold(value)]
+            for p, value in self._reverse.items()
+            if "_ADDRESS_" in p and _fold(value) in by_key
+        }
+        note = self._not_sought(query, marks)
+        if not named:
+            return text, query, {}, note
+        names = {marks[p][0]: p for p in reversed(named)}
+        query = _QUERIED_RE.sub(lambda m: marks.get(f"{m[1]}>", m[0]), query)
+        if words:
+            first, rest = [], []
+            for word in query.split():
+                if names.keys().isdisjoint(word):
+                    rest.append(word)
+                else:
+                    first.append(_POSSESSIVE_RE.sub("", word.strip(_AROUND)))
+            query = " ".join(first + rest)
+        text, varied = await asyncio.to_thread(_marked, text, named, marks)
+        if varied:
+            note += f"The file also writes {', '.join(sorted(varied))} another way "
+            note += "(case, separators), which shows as another placeholder."
+        return text, query, names, note
 
     def address_named(self, argument: str) -> Tuple[str, str]:
         """For an exact lookup: the address ``argument`` is the placeholder of, or
@@ -406,29 +441,35 @@ class CaseRedactionContext:
             return argument, ""
         if address := self._address(argument):
             return address[0], ""
-        held = REDACTION_PLACEHOLDER_RE.findall(argument)
-        return argument, self._not_sought(argument, held)
+        return argument, self._not_sought(argument, {})
 
     def _address(self, placeholder: str) -> "Optional[Tuple[str, re.Pattern[str]]]":
         """The address of this case behind ``placeholder``, and what finds it."""
         value = self._reverse.get(placeholder, "")
         if value and placeholder.startswith("<EMAIL_ADDRESS_"):
-            mail = rf"(?<![\w.%+-]){re.escape(value)}(?![-.]?\w)"
+            mail = rf"(?<!\w)(?<!\w[.%+-]){re.escape(value)}(?![-.]?\w)"
             return value, re.compile(mail, re.IGNORECASE)
         shape = _NETWORK_SHAPES.get(placeholder[1:].rpartition("_")[0])
         return (value, shape) if shape and shape.fullmatch(value) else None
 
-    @staticmethod
-    def _not_sought(query: str, missed: List[str]) -> str:
-        """The note on the ``missed`` placeholders, and on parts of one."""
-        if re.search(r"(?:IP|MAC|EMAIL)_ADDRESS_", _QUERIED_RE.sub(" ", query)):
-            missed.append("a part of a placeholder")
+    def _not_sought(self, query: str, sought: Dict[str, str]) -> str:
+        """The note on the placeholders in ``query`` that are not in ``sought``, and on
+        pieces of one. One of no case of ours (``<ITEM_1>``) is not a placeholder."""
+        held = " ".join(self._reverse)
+        missed = [
+            p
+            for p in dict.fromkeys(f"{m[1]}>" for m in _QUERIED_RE.finditer(query))
+            if p not in sought
+            and (p in held or re.search(r"_ADDRESS_|_[0-9a-f]{16}>", p))
+        ]
+        rest = _QUERIED_RE.sub(" ", query)
+        digits = re.findall(r"_[0-9a-f]{6,}|[0-9a-f]{8,}", rest.lower())
+        if _PIECE_RE.search(rest) or any(d in held.lower() for d in digits):
+            missed.append("a placeholder not written as it is shown")
         if not missed:
             return ""
-        return (
-            f"Not searched for: {', '.join(missed)}. What is stored may still hold the "
-            "hidden value: search by the words around it. "
-        )
+        note = f"Not searched for: {', '.join(missed)}. What is stored may still hold "
+        return note + "the hidden value: search by the words around it. "
 
     def _rebuild_reverse(self) -> None:
         """Rebuild reverse mapping from forward registry.
