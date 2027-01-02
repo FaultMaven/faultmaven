@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.15.3",
+  "contractVersion": "19.15.4",
   "entries": [
+    {
+      "body": "`PUT /knowledge/documents/{document_id}` with a new `title` or `tags` and no\n`content` changed the document, but searches and a turn's `sources` kept the old ones\nuntil the text was next edited. They now use the current ones at once, and rank by the\ncurrent title. Sources already stored with a message keep the title they had.\n\nA new `document_type` now re-indexes the document, so it can answer the same 413 and 503\nas new `content`, and then nothing is saved.\n\nPATCH: no field, type or status changes.",
+      "level": "PATCH",
+      "title": "Search shows a knowledge document's current title, tags and type after an edit that leaves its text alone (#3702).",
+      "version": "19.15.4"
+    },
     {
       "body": "Making a runbook from a resolved case, and\n`GET /cases/{case_id}/report-recommendations`, look for a similar runbook first. Neither\nnames a built-in runbook any more unless the case's `use_runbooks` and\n`use_builtin_runbooks` are both true. Personal and team runbooks are always checked.\n\nPATCH: no field, type or status changes.",
       "level": "PATCH",

@@ -79,6 +79,7 @@ from faultmaven.models.exceptions import (
 )
 from faultmaven.models.interfaces import (
     KB_QUERY_MAX_CHARS,
+    AdmittedRow,
     IKnowledgeVectorStore,
     ILLMProvider,
     ISanitizer,
@@ -3072,9 +3073,11 @@ class KnowledgeService(DocumentDeletionMixin):
         """See ``IKnowledgeService.holds_any``."""
         return await self._vector_store.holds_any(where)
 
-    async def admitted_generations(self, document_ids: Sequence[str]) -> Dict[str, str]:
+    async def admitted_generations(
+        self, document_ids: Sequence[str]
+    ) -> Dict[str, AdmittedRow]:
         """Of ``document_ids``, each whose row is complete, published and not marked,
-        mapped to the ``vector_generation`` it carries: the KB retrieval
+        mapped to the generation, title and tags it carries: the KB retrieval
         admission check every door applies (#2397, #2388), in one SELECT with
         no caller identity (under RLS the session's read policy can only
         narrow it).
@@ -3621,8 +3624,8 @@ class KnowledgeService(DocumentDeletionMixin):
         """Update a published runbook's fields in knowledge_items.
 
         Loads the row (source of truth), applies title/content/tags/category/
-        document_type/version updates, re-indexes ChromaDB when content
-        changed, and only then persists the row. Returns the updated DTO, or
+        document_type/version updates, re-indexes ChromaDB when the content or
+        the type changed, and only then persists the row. Returns the updated DTO, or
         ``None`` when the document is not found, is marked, or its ingest never
         completed (#2394), before anything is embedded.
 
@@ -3724,13 +3727,6 @@ class KnowledgeService(DocumentDeletionMixin):
                 )
                 return None
 
-            # Gated on a wired vector store as well as on the content change:
-            # with no store there is nothing to index, and building the index
-            # model anyway would make a deployment that never indexes start
-            # dereferencing `item.scope` / `item.item_type` on a path that used
-            # to skip them entirely.
-            needs_reindex = content_changed and bool(self._vector_store)
-
             # Apply the requested changes ONCE, as data. The same values are
             # applied twice — to the snapshot, to build what gets embedded, and
             # to a freshly re-read row at commit time. Computing them once is
@@ -3786,6 +3782,13 @@ class KnowledgeService(DocumentDeletionMixin):
                     meta["version"] = kwargs["version"]
                     target.metadata = meta
 
+            # Only with a wired vector store: without one there is nothing to
+            # index. A new type is a new index too, because the store filters on
+            # the chunk's type. A new title or new tags are not: every read takes
+            # those from the row (#3702).
+            retyped = updates.get("item_type", item.item_type) != item.item_type
+            needs_reindex = (content_changed or retyped) and bool(self._vector_store)
+
             _apply(item)
 
             # Index the new content BEFORE the row is written, under the
@@ -3805,6 +3808,10 @@ class KnowledgeService(DocumentDeletionMixin):
                 )
 
                 item.updated_at = datetime.now(timezone.utc)
+                # The row takes the content and the type these chunks hold,
+                # whatever another edit commits while they are embedded.
+                updates["content"] = item.content
+                updates["item_type"] = item.item_type
                 updates["vector_generation"] = mint_vector_generation()
                 # Admitted to the indexing slot first (#2055): a 413 or 503
                 # refusal has written nothing, so the row and its vectors are
