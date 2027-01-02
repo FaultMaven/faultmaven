@@ -670,10 +670,10 @@ def test_each_blocker_kind_reopens_by_its_own_rule():
 #: the text says what comes first instead of banning cause work.
 _STAGE_DIGESTS_ON_MAIN = {
     ("mitigation", "tools"): (
-        "673ba620004550cf7359aab31561f6fe64d4ce8a89ecf859b2df40c271dad20c"  # pragma: allowlist secret
+        "ce32aea2475722ed18f845e8f920f6992195973a35e7a013282926274e17c2a9"  # pragma: allowlist secret
     ),
     ("mitigation", "toolless"): (
-        "e41fa537695c5e5df991b26086ccb8fe8e28d21539f0b1614714b18758bd3d19"  # pragma: allowlist secret
+        "a6d433c9e1f35dcd88d947d5bf2d3422f8ba781a1281a7137a4d6a6bf3151bfb"  # pragma: allowlist secret
     ),
     ("treatment", "tools"): (
         "45b57d0407799e1619f41f70fbf32b89293561e9deddb97a1a96e1af3f8393c9"  # pragma: allowlist secret

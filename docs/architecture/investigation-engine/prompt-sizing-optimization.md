@@ -386,9 +386,9 @@ and not a full split of it.
 | Runbook Causes, attribution and conflicts | 662 | when a runbook was retrieved | Yes, on other DIAGNOSIS turns |
 | `_HYPOTHESIS_EVIDENCE_ORDERING_BLOCK` (296; also in MITIGATION and TREATMENT while cause work is live) and `_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK` | 571 | once the symptom is verified | Yes, before it is |
 | Compliance detection | 343 | once a fix is proposed | Yes, on earlier DIAGNOSIS turns |
-| **`_CHAIN_EMISSION_BLOCK`** | 2,168 | DIAGNOSIS, once the symptom is verified; MITIGATION and TREATMENT while cause work is live | Yes, before it is |
+| **`_CHAIN_EMISSION_BLOCK`** | 2,171 | DIAGNOSIS, once the symptom is verified; MITIGATION and TREATMENT while cause work is live | Yes, before it is |
 | **`zone_1_procedure`** | 453 / 591 | DIAGNOSIS, until the symptom is verified | No, unless the case record cannot be read |
-| **`mitigation_instructions`** | 3,761 / 3,773 | MITIGATION | No |
+| **`mitigation_instructions`** | 3,774 / 3,786 | MITIGATION | No |
 | **`treatment_instructions`** | 6,166 / 6,183 | TREATMENT | No |
 | Failure path (extended diagnosis) | 886 | when the fix failed | Yes, on other TREATMENT turns |
 | **`knowledge_query_instructions`** | 86 / 140 | a knowledge question that reaches this template | No |

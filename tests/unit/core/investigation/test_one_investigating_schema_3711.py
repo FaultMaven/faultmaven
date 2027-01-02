@@ -349,6 +349,33 @@ def _then_held(case):
     bound_row(case, _GONE, turn=10)
 
 
+def _still_failing(case):
+    """The fix was run and the problem is still there: no verdict without a
+    re-check of the cause."""
+    _fix(case, 5)
+    bound_row(case, _SHOWN, turn=6)
+
+
+def _second_still_failing(case):
+    _then_unobserved(case)
+    bound_row(case, _SHOWN, turn=9)
+
+
+def _shown_and_gone_in_one_turn(case):
+    _still_failing(case)
+    bound_row(case, _GONE, turn=6)
+
+
+def _shown_then_gone(case):
+    _still_failing(case)
+    bound_row(case, _GONE, turn=7)
+
+
+def _failed_then_gone(case):
+    _failed(case, 5)
+    bound_row(case, _GONE, turn=8)
+
+
 def _under_a_mitigation(case):
     _failed(case, 5)
     mitigated(case, attempt=8)
@@ -363,6 +390,11 @@ def _under_a_mitigation(case):
         (CauseState.IDENTIFIED, None, False),
         (CauseState.IDENTIFIED, lambda case: _fix(case, 5), False),
         (CauseState.IDENTIFIED, lambda case: _failed(case, 5), True),
+        (CauseState.IDENTIFIED, _failed_then_gone, True),
+        (CauseState.IDENTIFIED, _still_failing, True),
+        (CauseState.IDENTIFIED, _second_still_failing, True),
+        (CauseState.IDENTIFIED, _shown_and_gone_in_one_turn, True),
+        (CauseState.IDENTIFIED, _shown_then_gone, False),
         (CauseState.IDENTIFIED, _then_unobserved, True),
         (CauseState.IDENTIFIED, _then_held, False),
         (CauseState.IDENTIFIED, _under_a_mitigation, True),
@@ -373,6 +405,11 @@ def _under_a_mitigation(case):
         "identified",
         "fix not observed",
         "fix failed",
+        "failed, then gone with no new fix",
+        "problem still there, cause not re-checked",
+        "failed, then problem still there after a second",
+        "problem there and gone in one turn",
+        "problem there, then gone",
         "failed, then one not observed",
         "failed, then one that held",
         "failed, under a mitigation",
@@ -388,6 +425,19 @@ def test_when_cause_work_is_live(state, seen, live):
 
 
 # --- what the prompt shows --------------------------------------------------------
+
+
+def test_the_failure_path_has_the_cause_rules_when_a_second_fix_does_not_work():
+    """The second window has no verdict: the cause was not re-checked in it."""
+    case = _case(ProblemStatus.VERIFIED)
+    ensure_subjects(case)
+    _second_still_failing(case)
+    case.current_turn = 10
+    case.progress.cause_state = CauseState.IDENTIFIED
+    assert case.current_stage == InvestigationStage.TREATMENT, "premise"
+    prompt = get_prompt_for_case(case, "still failing")
+    for part in ("FAILURE PATH", "**CAUSAL CHAINS (", "\n<causal_graph>\n"):
+        assert part in prompt, part
 
 
 def _shown(stage, live: bool) -> Case:
@@ -481,8 +531,9 @@ def test_mitigation_puts_its_own_work_and_re_check_first():
         "One ask about the cause may go with it as the turn's second request"
         " (ONE PRIMARY ASK), never in its place",
         "that is its ask: FaultMaven asks",
-        "What a note in the case says is still missing on a cause is asked for in"
-        " this order too",
+        "What a note in the case, or any other rule of this prompt, says to ask for"
+        " or seek about a cause is asked for in this order too",
+        "With clients failing now and no mitigation in place, offer renewing it",
         "When the user asks what else you need, list all of it",
     ):
         assert rule in prompt

@@ -2467,14 +2467,25 @@ def latest_decided_fix_window(case: "Case") -> FixWindow | None:
 
 
 def cause_work_live(case: "Case") -> bool:
-    """Whether the cause is still to be worked out (#3711): it is not
-    identified, or the latest fix anyone looked at FAILED. A newer fix that
-    nobody has observed yet does not end it. The prompt and its context read
-    it, at every investigating stage."""
+    """Whether the cause is still to be worked out (#3711), read by the prompt and
+    its context: it is not identified, or in the latest observed fix window the
+    problem was last seen present, or the window FAILED.
+
+    Seen present and gone in one turn counts as present, where ``fix_windows``
+    reads gone: the cause rules shown when not needed cost only room, while hidden
+    they leave TREATMENT's FAILURE PATH without them. A fix nobody has observed yet
+    does not end it, and a relief that only interrupts the effect opens no window
+    of its own."""
     if case.progress.cause_state != CauseState.IDENTIFIED:
         return True
     observed = [w for w in carried_fix_windows(case) if w.observed]
-    return bool(observed) and observed[-1].state == FIX_FAILED
+    if not observed:
+        return False
+    last = observed[-1]
+    return last.state == FIX_FAILED or (
+        bool(last.persistence_turns)
+        and max(last.persistence_turns) >= max(last.gone_turns, default=-1)
+    )
 
 
 def confirming_window(

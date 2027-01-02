@@ -67,16 +67,16 @@ _TOOLS = {"no-tools": frozenset(), "every-tool": _EVERY_TOOL}
 #: are pinned with the cause identified (``-identified``) and not: their text ends
 #: with the cause rules while cause work is live (#3711).
 CEILINGS = {
-    ("diagnosis", "no-tools"): 25_044,
-    ("diagnosis", "every-tool"): 26_023,
-    ("diagnosis-verified", "no-tools"): 24_536,
-    ("diagnosis-verified", "every-tool"): 25_378,
-    ("mitigation", "no-tools"): 20_235,
-    ("mitigation", "every-tool"): 20_744,
-    ("mitigation-identified", "no-tools"): 17_650,
-    ("mitigation-identified", "every-tool"): 18_159,
-    ("treatment", "no-tools"): 22_929,
-    ("treatment", "every-tool"): 23_440,
+    ("diagnosis", "no-tools"): 25_051,
+    ("diagnosis", "every-tool"): 26_030,
+    ("diagnosis-verified", "no-tools"): 24_542,
+    ("diagnosis-verified", "every-tool"): 25_385,
+    ("mitigation", "no-tools"): 20_252,
+    ("mitigation", "every-tool"): 20_761,
+    ("mitigation-identified", "no-tools"): 17_661,
+    ("mitigation-identified", "every-tool"): 18_170,
+    ("treatment", "no-tools"): 22_936,
+    ("treatment", "every-tool"): 23_446,
     ("treatment-identified", "no-tools"): 20_344,
     ("treatment-identified", "every-tool"): 20_854,
 }

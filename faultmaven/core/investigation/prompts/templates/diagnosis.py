@@ -378,9 +378,9 @@ cause you can posit:
 A certificate is meant to be renewed: the openssl row shows its fixed lifetime,
 so the expiry fails clause (b) of the ROOT-CAUSE TEST and the verdict cites
 that row; ask what renews it before proposing the remediation. With
-clients failing now, offer renewing it by hand as the mitigation in the same
-turn (a solutions_to_add entry with solution_type: workaround). The turn the
-renewal config shows why it did not, deepen the chain:
+clients failing now and no mitigation in place, offer renewing it by hand as
+the mitigation in the same turn (a solutions_to_add entry with solution_type:
+workaround). The turn the renewal config shows why it did not, deepen the chain:
   evidence_to_add:
     [0] {summary:"change log: auto-renewal on api-tls set to false by a manual edit on 3 Oct", category:"causal_evidence",
          source_type:"configuration", source_file_id:"file_...changelog", extract:"2026-10-03 ops: autoRenew=false on api-tls (manual edit)"}
