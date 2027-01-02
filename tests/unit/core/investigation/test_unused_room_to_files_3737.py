@@ -248,10 +248,20 @@ def test_a_case_with_nothing_to_show_is_built_once(builds, ended):
 def test_there_is_no_second_build_without_room(builds):
     a_case = _case("inquiry", 2)
     used = _count(_before(a_case).prompt)
-    for spare, rooms in ((0, [0]), (100, [0, 100])):
+    for spare, rooms, fallback in (
+        (0, [0], "none"),
+        (100, [0, 100], "none"),
+        (-3_000, [0], "starvation"),
+    ):
         builds.clear()
-        built = _built(a_case, target_tokens=used + MARGIN + spare)
-        assert builds == rooms and built.report.allocation.fallback_reason == "none"
+        report = templates.PromptReport()
+        replay.prompt_for(
+            replay.Moment(a_case, "What next?", NOW),
+            processing_mode="directed_analysis",
+            target_tokens=used + MARGIN + spare,
+            prompt_report=report,
+        )
+        assert (builds, report.fallback_reason) == (rooms, fallback)
 
 
 def _after_gathering():
@@ -263,7 +273,7 @@ def _after_gathering():
     return case(8, files, rows)
 
 
-@pytest.mark.parametrize("room", [3_000, 6_000, 12_362])
+@pytest.mark.parametrize("room", [3_000, 6_000, 16_562])
 @pytest.mark.parametrize(
     "build",
     [

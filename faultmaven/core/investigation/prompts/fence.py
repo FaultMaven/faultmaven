@@ -79,10 +79,10 @@ per prompt ASSEMBLY and shared by every caller-controlled block that assembly
 renders. An assembly can build its sections more than once, and each build mints its
 own, but for the last: the larger build that gives the case's files more room (#3737)
 first tries the token of the build it grows, so that every other section is the same
-bytes. Both checks run on all of its own content, and a hit, or the corrective retry,
-mints a new one. Trying it again is safe: the first build has not left the process, so
-nothing the larger one shows can have been written knowing its token. On the
-main prompt those blocks are ``<problem_context>`` (case title /
+bytes, but for the clock. Both checks run on all of its own content, and a hit, or the
+corrective retry, mints a new one. Trying it again is safe: the first build has not
+left the process, so nothing the larger one shows can have been written knowing its
+token. On the main prompt those blocks are ``<problem_context>`` (case title /
 description / symptom statement), ``<entity_highlights>`` (values extracted
 from file content), the ``<evidence_collected>`` envelope,
 ``<conversation_history>`` (every earlier turn replayed out of

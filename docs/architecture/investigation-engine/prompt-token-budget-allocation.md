@@ -326,8 +326,8 @@ The **reserve** is non-negotiable; everything else competes for `section_budget`
 by priority. What a small or absent section does not use flows down to the next
 one in the greedy second pass. Room can still go unused: the evidence cap leaves
 it on purpose (§5.1), and the conversation renders one of a few sizes, not the
-exact allotment (§5.2). On a step that can search no file, the case's files take it
-(§2.1, rule 4).
+exact allotment (§5.2). On a step that can search no file, the case's files take it,
+except on the answer that has the caller's room too (§2.1, rule 4; §7).
 
 ---
 
@@ -739,8 +739,8 @@ They are never added together. In one pass a larger file could take the place of
 several small ones that the caller's room alone would show. So that answer can leave
 room empty (§15, item 4).
 
-The prompt is that of the steps above, byte for byte, except for the evidence block:
-every section is sized with the block as fitted without the room, and the block is then
+The prompt is that of the steps above, byte for byte but for the clock, which each build
+reads anew, and the evidence block: every section is sized with the block as fitted without the room, and the block is then
 replaced by that fit with the room added to it. So no file, row or quote is shown less
 fully for it. The larger build also tries the fence value of the one it grows, and has
 another only when its content holds that one or needs the corrective retry
@@ -758,8 +758,18 @@ so a single cut file is enough for a step to use it.
 **What a schema sent as text costs.** A provider that is sent the schema as text receives
 it beyond the target. A step that can search no file now fills the target where it left
 room before. So a server whose input limit lies below the target plus the schema rejects
-more turns than before, and each is tried once more with the fallback prompt (§7.1). The
-remedy is the model's entry in `MODEL_CONTEXT_WINDOWS`, or a lower `PROMPT_TARGET_TOKENS`.
+more turns than before, and each is tried once more with the fallback prompt (§7.1).
+
+The remedy is an entry for the model in `MODEL_CONTEXT_WINDOWS` whose `response_reserve`
+covers the schema as well as the reply, or a `PROMPT_TARGET_TOKENS` no higher than the
+window less both. A reserve for the reply alone is not enough. An example at DIAGNOSIS, in
+the production model's tokens (`azure`), with a window of 48,000, a reply of 8,000 and a
+schema of 16,562: a reserve of 8,000 leaves the target at 32,000, and a full prompt, the
+schema and the reply come to about 56,000. A reserve of 24,600 lowers the target to
+23,400, and the request fits. But that target is below the DIAGNOSIS template ("Where the
+boundary is", above), so the step gets the fallback prompt. With this schema and reply
+the full template needs a window of about 50,000.
+
 A fallback provider that needs the text after a prompt with the caller's room is sent
 both, so up to that many tokens more.
 
@@ -1045,13 +1055,15 @@ sim/playbook eval before merge.
      [Prompt-Sizing Optimization §7](./prompt-sizing-optimization.md));
    - the evidence cap's cliff on a step that has search tools. A prompt just past the
      target is built again with the template taken out of the budget, and the cap, now a
-     share of less, drops about half of the files. At DIAGNOSIS with `search_file`, in
-     authored cases with files of 3,900 characters, 3 files are shown of 6, of 8 and of
-     12. The model can search the others. Another base for the cap would change the size
-     of those prompts, which needs real data and a live test;
+     share of less, drops more than half of the files. At DIAGNOSIS with `search_file`, in
+     authored cases with files of 3,900 characters and the production model's tokens
+     (`azure`), 5 files are shown of 5, but 2 of 6, of 8 and of 12. The model can search
+     the others. Another base for the cap would change the size of those prompts, which
+     needs real data and a live test;
    - what the answer after a gathering step leaves empty beside the caller's room (§7). In
-     authored cases with 20 files of 3,900 characters it shows 15 files at DIAGNOSIS, 17
-     at MITIGATION and 17 at TREATMENT, and leaves about 3,800, 6,200 and 5,600 tokens.
+     authored cases with 20 files of 3,900 characters it shows 13 files at DIAGNOSIS, 13
+     at MITIGATION and 14 at TREATMENT. Under the target plus that room, less the margin,
+     it leaves about 5,000, 7,500 and 6,500 of the production model's tokens (`azure`).
      Giving it that room without showing another file less fully needs a second pass;
    - where a healthy reading is kept once its paste is cut. A stub names a file
      but does not keep what it showed. The reading may be kept as an evidence row
