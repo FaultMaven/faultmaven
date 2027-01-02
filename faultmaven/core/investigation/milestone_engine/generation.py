@@ -172,9 +172,9 @@ REFUSAL_OMITTED_FIELDS = frozenset({"check_readings", "evidence_trail"})
 #: Rebuilds the turn's prompt for the non-tool fallback, carrying the texts
 #: the tool loop's finding tools returned (#3253, ``_carried_results``). The
 #: answer after a gathering step also passes ``observation_tokens``, the
-#: results' own allowance beside the prompt's target, ``files_room``
-#: (``_files_room``), and ``sizing_provider`` and ``sizing_model``, the model it
-#: is sent to (#3625).
+#: results' own allowance beside the prompt's target, and ``sizing_provider``
+#: and ``sizing_model``, the model it is sent to (#3625).
+#: ``files_room`` is what its evidence section may grow by (#3726).
 FallbackPromptBuilder = Callable[..., str]
 
 
@@ -2096,7 +2096,7 @@ class StructuredOutputGenerator:
         return json.dumps(result.data)
 
     def _files_room(self, schema_model: Any) -> int:
-        """What the answer's prompt may grow by for the case's files (#3726): the
+        """What the answer's evidence section may grow by (#3726): the
         tokens of the schema's text, when its receiver is sent none; else 0."""
         receiver, model = self._tool_receiver()
         schema = response_schema(schema_model)
@@ -2104,10 +2104,8 @@ class StructuredOutputGenerator:
         provider = getattr(receiver, "primary_provider", receiver)
         if not schema_reaches_model(provider, model, shape):
             return 0
-        name, sizing_model = self._tool_loop_sizing()
-        return estimate_tokens(
-            _schema_text(schema), provider=name or "local", model=sizing_model
-        )
+        text, (name, sizing_model) = _schema_text(schema), self._tool_loop_sizing()
+        return estimate_tokens(text, provider=name or "local", model=sizing_model)
 
     async def _answer_prompt(
         self,

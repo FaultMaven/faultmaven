@@ -4,7 +4,7 @@ import logging
 import re
 import sys
 from datetime import datetime, time, timezone
-from typing import Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from faultmaven.core.investigation.coverage_trust import (
     dated_by_its_coverage,
@@ -1274,8 +1274,8 @@ def _build_evidence_context(
     ``withheld``, when given, receives the tokens left out for budget: the
     items skipped and the full renders given way to a summary, so the
     block's natural size is its render plus their sum (#3411). The fixed
-    item caps are not budget, and are not counted. ``files_room`` is what the
-    block may take beyond ``token_budget`` (:func:`_render_evidence_block`).
+    item caps are not budget, and are not counted, save where ``files_room``,
+    what the block may take beyond ``token_budget``, shows a cut file whole.
     """
     if fence is not None:
         return _render_evidence_block(
@@ -1450,9 +1450,8 @@ def _render_evidence_block(
     were. When that is past the allotment, and larger than before, the omission
     marker counts the files instead.
 
-    *files_room* is added to that fit and never changes it, so nothing is shown
-    worse for it (#3726): this turn's files are fitted again with it, and
-    :func:`_fill_to_read` spends what they leave.
+    *files_room* is added to that fit and never changes it (#3726): this turn's
+    files are fitted again with it, and :func:`_fill_to_read` spends the rest.
     """
     measure = functools.cache(measure or _chars_as_tokens)
     current_turn = getattr(case, "current_turn", 0) or 0
@@ -1627,7 +1626,7 @@ def _render_evidence_block(
         whole = now_whole = {uf.file_id for uf in in_full}
         if more:
             # Taken only if it shows all the first does as fully.
-            limit = measure(floor) + more
+            limit = measure(floor) + more - 1
             again, out, in_full = _render_files_fitted(
                 current_turn_orphans, limit, limit, *args, one_in_full=True
             )
@@ -1668,11 +1667,13 @@ def _render_evidence_block(
         refit = fit(allotment, head_limit, room)
         if measure(refit[0]) <= max(allotment, measure(text)):
             (text, head, _), grouped = refit, room
-    if files_room and not da_index_only:
+    if files_room:
         text, head, _ = fit(allotment, head_limit, grouped, files_room)
     if current_turn_head is not None:
         current_turn_head.append(head)
-    if withheld is not None and (whole := fit(sys.maxsize, None)[0]) != text:
+    if withheld is not None:
+        # With the files' room, the cut files whole too.
+        whole, *_ = fit(sys.maxsize, None, more=files_room and sys.maxsize)
         withheld.append(max(0, measure(whole) - measure(text)))
     return text
 
@@ -1873,10 +1874,6 @@ def _render_row(
     return "  " + fence.open("evidence", attrs) + body + fence.close("evidence") + "\n"
 
 
-#: The longest file shown whole, in item caps: 16,000 characters by default.
-_WHOLE_FILE_CAPS = 4
-
-
 def _fill_to_read(
     case: Case,
     fence: PromptFence,
@@ -1889,8 +1886,8 @@ def _fill_to_read(
     cited: dict,
     names_room: int,
     whole: set,
-    files_room: int = 0,
-    now_whole: Iterable[str] = (),
+    files_room: int,
+    now_whole: set,
 ) -> Tuple[str, list, int, int]:
     """What follows this turn's files on a step that reads them here (#3683).
 
@@ -1903,8 +1900,8 @@ def _fill_to_read(
     holds the files this turn's head shows in full.
 
     *files_room* then buys more and changes nothing above (#3726): the texts still
-    missing, in that order, then whole the cut files of up to ``_WHOLE_FILE_CAPS``
-    item caps. *now_whole* is *whole* with that room. Returns as
+    missing, in that order; whole, the cut files of up to four item caps; and the
+    quotes still missing. *now_whole* is *whole* with that room. Returns as
     :func:`_fill_to_search`, the inferences counted apart.
     """
     current_turn = getattr(case, "current_turn", 0) or 0
@@ -1924,6 +1921,7 @@ def _fill_to_read(
         cost = sum(map(measure, filter(None, new))) - sum(
             map(measure, filter(None, over))
         )
+        cost += seam * len(over)
         if cost > room:
             return False
         room -= cost
@@ -1933,7 +1931,7 @@ def _fill_to_read(
     apart = [
         _render_row(ev, case, fence, quoted=True) for ev in newest[:_INFERENCES_SHOWN]
     ]
-    given_room, whole = room, set(whole)
+    given_room, whole, seam = room, set(whole), 0
     quoted: set[int] = set()
 
     def claim() -> Tuple[list, list]:
@@ -1979,6 +1977,8 @@ def _fill_to_read(
     }
 
     def show(uf, text: str) -> None:
+        if elements.get(uf.file_id) == text:
+            return
         # Its text replaces its name line, and what its rows say of it.
         cites = [ev for ev in shown if ev.source_file_id == uf.file_id]
         over = [elements.get(uf.file_id, ""), *map(line, cites)]
@@ -2000,12 +2000,13 @@ def _fill_to_read(
     quote(shown[EVIDENCE_CONTEXT_RECENT_COUNT:])
 
     if files_room:
-        # Not added to what is left unspent: the block grows by this at most.
-        room = files_room
+        # Not added to what is left unspent: the block grows by this at most, so a
+        # piece that goes frees only its text, not the token counted for its seam.
+        room, seam = files_room, 1
         whole.update(now_whole)
         for uf in in_order:
             show(uf, texts[uf.file_id])
-        longest = _WHOLE_FILE_CAPS * EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
+        longest = 4 * EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
         in_order.sort(key=lambda uf: len(uf.structural_index))
         in_order.sort(key=lambda uf: uf.uploaded_at_turn != current_turn - 1)
         for uf in in_order:
@@ -2015,6 +2016,7 @@ def _fill_to_read(
                     uf, current_turn, fence=fence, given=given, **adds
                 )
                 show(uf, full)
+        quote([ev for ev in shown if id(ev) not in quoted])
 
     text = "".join([*map(line, shown), *inferred])
     text += "".join(elements.get(uf.file_id, "") for uf in earlier)

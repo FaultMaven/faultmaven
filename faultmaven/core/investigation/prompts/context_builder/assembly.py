@@ -1,5 +1,6 @@
 """Assembles the investigation prompt from its sections within a token budget."""
 
+import functools
 import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -768,8 +769,6 @@ def _allocate_sections(
     tool_results_str: str = "",
     # tokens of the budget that are theirs alone (#3625)
     tool_results_room: int = 0,
-    # tokens of the budget that evidence has first, beyond its bounds (#3726)
-    files_room: int = 0,
     # the tokens the evidence renderer left out for budget (#3411)
     evidence_withheld: int = 0,
     allocation: Optional[SectionAllocation] = None,
@@ -842,8 +841,7 @@ def _allocate_sections(
     # past the cap (this turn's files and the ids naming those left out put it
     # there), the whole block, which the renderer kept within the head limit
     # (#3252).
-    bounds = _evidence_bounds(max(0, section_budget - files_room), compact_tokens)
-    evidence_cap, head_limit = (bound + files_room for bound in bounds)
+    evidence_cap, head_limit = _evidence_bounds(section_budget, compact_tokens)
     evidence_head = evidence_str[:evidence_head_chars]
     head_tokens = budget.count(evidence_head) if evidence_head else 0
     evidence_floor = max(
@@ -1444,8 +1442,8 @@ def build_investigation_context(
     ``ctx["tool_results"]`` for the non-tool fallback (#3253); empty, as on
     every other build, it renders nothing. ``tool_results_room`` is the part of
     the budget kept for them alone; the other sections are sized without it.
-    ``files_room`` is the part of it the case's files have first, on top of the
-    evidence block they get without it (#3726).
+    ``files_room`` is what the evidence block then grows by at most, beyond the
+    budget; every other section is what it is without it (#3726).
 
     ``kb_rendered``, when given, is refilled with the ``kb_results`` sections
     that survived the section budget, still marked as not declared used
@@ -1646,12 +1644,13 @@ def build_investigation_context(
             if text
         )
         token_budget, head_limit = _evidence_bounds(
-            max(0, budget.limit_tokens - reserve - tool_results_room - files_room),
+            max(0, budget.limit_tokens - reserve - tool_results_room),
             budget.count(_fenced["conversation_floor"]),
         )
         evidence_head.clear()
         evidence_withheld.clear()
-        _fenced["evidence"] = _build_evidence_context(
+        evidence = functools.partial(
+            _build_evidence_context,
             case,
             processing_mode=processing_mode,
             user_query=user_message_safe,
@@ -1666,8 +1665,10 @@ def build_investigation_context(
             # token a piece covers a merge across a seam.
             measure=lambda text: budget.count(text) + 1,
             withheld=evidence_withheld,
-            files_room=files_room,
         )
+        _fenced["evidence"] = evidence()
+        if files_room:
+            _fenced["evidence_with_room"] = evidence(files_room=files_room)
         # Tool output is file and web content (#3253).
         _fenced["tool_results"] = _render_gathered_results(gathered_results, fence)
         # Checked as one corpus; the parts are what the templates interpolate.
@@ -1933,10 +1934,17 @@ def build_investigation_context(
         evidence_head_chars=evidence_head[0] if evidence_head else 0,
         tool_results_str=_fenced["tool_results"],
         tool_results_room=tool_results_room,
-        files_room=files_room,
-        evidence_withheld=sum(evidence_withheld),
+        evidence_withheld=sum(evidence_withheld[:1]),
         allocation=allocation,
     )
+    if files_room and ctx["evidence"] == evidence_str:
+        # After the sizing, so that no other section changes (#3726).
+        ctx["evidence"] = _fenced["evidence_with_room"]
+        if allocation is not None:
+            allocation.cuts.pop("evidence", None)
+            size = budget.count(ctx["evidence"])
+            natural = size + sum(evidence_withheld[1:])
+            allocation.offer("evidence", natural=natural, allotted=size, rendered=size)
     if ctx["tool_results"] == _SECTION_DROPPED_MARKER:
         ctx["tool_results"] = GATHERED_RESULTS_DROPPED
     if ctx["tool_results"]:  # its slot sits on the line before another block's

@@ -537,8 +537,7 @@ class LLMRouter(BaseExternalClient, ILLMProvider):
             warned about here rather than silently given headroom this layer
             cannot correctly guess.
 
-        schema_text: the reply schema as text, which the send adds to the prompt
-            of a provider that needs it (#3726). Not in the cache key or telemetry.
+        schema_text: the reply schema, for the send to add (#3726). Not in the cache key.
 
         conversion_id: the document conversion this call carries the text of
             (#2575). With ``case_id`` and the enterprise it tags the call's

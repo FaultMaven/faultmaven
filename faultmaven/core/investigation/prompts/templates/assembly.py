@@ -707,9 +707,9 @@ def get_prompt_for_case(
             the prompt's target, as the tool loop's messages do (#3625): the
             target rises by what they need of it, never past the model's
             window, and that room is theirs. 0: they share the target.
-        files_room: The most the prompt may grow by, never past the model's
-            window, for the text of the case's files first (#3726): the tokens
-            of the reply schema's text, where the send leaves it out.
+        files_room: The most the evidence section, and so the prompt, may grow
+            by, never past the model's window (#3726): the tokens of the reply
+            schema's text, where the send leaves it out.
         runbooks: False when the case has no runbook to search
             (``why_no_search``). The prompt then gives no instruction about
             runbooks or the knowledge base; the description of FaultMaven
@@ -1279,18 +1279,13 @@ def _assemble_allocated(
             },
         )
 
-    # The files' room (#3726) is the most the prompt grows by. The sections after
-    # the files have what they leave, unless that takes unused budget too.
+    # The files' room (#3726): the same build, with more in the evidence block only.
     room = files_room if ceiling is None else min(files_room, ceiling - total)
-    more = room - margin - _GATHERED_WRAP_TOKENS
-    for _ in range(2 if more > 0 else 0):
-        grown = build_ctx(limit + more, files_room=more)
-        longer = render(grown)
-        if (size := count(longer)) <= total + room:
-            resolved = dataclasses.replace(resolved, prompt_target=target + more)
-            ctx, prompt, total = grown, longer, size
-            break
-        more = min(more, count(grown["evidence"]) - count(ctx["evidence"]))
+    if room > 0:
+        resolved = dataclasses.replace(resolved, prompt_target=target + room)
+        ctx = build_ctx(limit, files_room=room)
+        prompt = render(ctx)
+        total = count(prompt)
 
     logger.debug(
         "prompt_budget_ok",

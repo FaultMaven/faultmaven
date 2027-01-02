@@ -328,9 +328,8 @@ async def send_to_model(
     _fit_to_provider(provider, kwargs)
     model = kwargs.pop("model", None)
     prompt, schema_text = plain_text(prompt), kwargs.pop("schema_text", None)
-    if schema_text and not schema_reaches_model(
-        provider, model, kwargs.get("response_format")
-    ):
+    shape = kwargs.get("response_format")
+    if schema_text and not schema_reaches_model(provider, model, shape):
         prompt += schema_text
     try:
         return await provider._generate(

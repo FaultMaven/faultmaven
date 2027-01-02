@@ -102,16 +102,14 @@ class StructuredOutputStrategy:
             self.extra_config = {}
 
 
-def schema_reaches_model(
-    provider: Any, model: Optional[str], response_format: Any
-) -> bool:
-    """Whether ``model`` is shown the schema in ``response_format``, so the call
+def schema_reaches_model(provider: Any, model: Optional[str], shape: Any) -> bool:
+    """Whether ``model`` is shown the schema in ``shape``, the format, so the call
     needs no copy of it as text (#3726): a strict one, on a model the provider
     declares STRICT and answers ``shows_strict_schema`` for."""
     return (
-        type(response_format) is dict
-        and response_format.get("type") == "json_schema"
-        and response_format.get("json_schema", {}).get("strict") is True
+        type(shape) is dict
+        and shape.get("type") == "json_schema"
+        and shape.get("json_schema", {}).get("strict") is True
         and provider.shows_strict_schema(model) is True
         and provider.get_structured_output_capability(model)
         is StructuredOutputCapability.STRICT

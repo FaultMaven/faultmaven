@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import functools
 import json
 import random
 from datetime import datetime, timezone
@@ -18,10 +17,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from freezegun import freeze_time
 
+from faultmaven.core.investigation.kb_prompt import PromptSection
 from faultmaven.core.investigation.milestone_engine import turn_generation
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.prompts import fence
 from faultmaven.core.investigation.prompts.context_builder import evidence
+from faultmaven.core.investigation.prompts.templates.assembly import PromptReport
 from faultmaven.infrastructure.llm.providers.azure_provider import AzureProvider
 from faultmaven.infrastructure.llm.providers.base import ProviderConfig
 from faultmaven.infrastructure.llm.providers.registry import (
@@ -31,7 +32,12 @@ from faultmaven.infrastructure.llm.providers.registry import (
 from faultmaven.infrastructure.llm.router import LLMRouter
 from faultmaven.models.interfaces import ToolResult
 from faultmaven.modules.agent.tools.base import KbCitations
-from faultmaven.modules.case.contracts import CaseState
+from faultmaven.modules.case.contracts import (
+    CaseState,
+    MessageRowKind,
+    append_message_row,
+)
+from faultmaven.modules.case.domain.models.documentation import JournalEntry
 from faultmaven.utils import model_context
 from faultmaven.utils.token_estimation import estimate_tokens
 from tests.eval.prompt_composition import replay, scores
@@ -53,15 +59,16 @@ from tests.unit.core.investigation.test_answer_after_gathering_3625 import (
     _answer,
     _response,
 )
+from tests.utils import sanitize_pii_pinned
 
 pytestmark = pytest.mark.unit
 
 #: How the reply schema's text starts.
 SCHEMA_TEXT = "You MUST respond with valid JSON matching this exact schema:"
 #: The tokens of a diagnosis reply's schema.
-ROOM = 16_545
+ROOM = 16_544
 RANK = (scores.ABSENT, scores.GROUPED, scores.NAMED, scores.CUT, scores.WHOLE)
-#: One that holds a file cut at the item cap, and seven shown by name only.
+#: One that holds a file longer than the item cap, and some shown by name only.
 TURN = 20
 
 
@@ -122,6 +129,8 @@ async def _sent(scenario: str, receiver: type) -> list[dict]:
         ),
         patch.object(turn_generation, "_should_force_tools", lambda *a, **k: False),
         freeze_time(moment.now, real_asyncio=True),
+        # The files are compared as sent, not as placeholders (the cloud job's).
+        sanitize_pii_pinned(False),
     ):
         router = LLMRouter()
         engine = MilestoneEngine(
@@ -174,11 +183,11 @@ async def test_the_room_goes_to_the_files_of_the_answer_after_gathering():
 
     assert _count(answer) <= _count(kept), "never a larger request"
     before, after = _states(kept.partition(SCHEMA_TEXT)[0]), _states(answer)
-    assert set(before.values()) == {scores.WHOLE, scores.CUT, scores.NAMED}
+    assert scores.NAMED in before.values()
     assert set(after.values()) == {scores.WHOLE}
     files = {f.file_id: f for f in replay.case_at(TURN).case.uploaded_files}
-    (cut,) = (i for i, state in before.items() if state == scores.CUT)
-    assert len(files[cut].structural_index) == 5_285
+    short = [files[i].structural_index for i, s in before.items() if s != scores.WHOLE]
+    assert max(map(len, short)) > evidence.EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
 
 
 def _grown(moment, room=ROOM):
@@ -208,6 +217,49 @@ def _drawn(seed: int) -> tuple[list, int]:
     return _sizes(*groups), draw.choice([400, 2_983, 11_248, ROOM])
 
 
+def _quote(n: int, times: int) -> str:
+    """As the prompt shows it, which strips it."""
+    return " ".join([f"worker-{n} refused {n * 7_919} calls"] * times)
+
+
+def _told(a_case, seed: int) -> list[PromptSection]:
+    """Gives the case a conversation and a journal; returns runbook sections."""
+    draw = random.Random(seed)
+    words = lambda most: " ".join(f"word{draw.randint(0, 999)}" for _ in range(most))
+    for turn in range(1, a_case.current_turn):
+        for kind in (MessageRowKind.USER_TURN, MessageRowKind.AGENT_ANSWER):
+            text = words(draw.choice([10, 150, 900]))
+            append_message_row(a_case, kind, text, turn_number=turn)
+    a_case.investigation_journal = [
+        JournalEntry(turn=1, entry_type="finding", content=words(20))
+        for _ in range(draw.choice([5, 60]))
+    ]
+    return [
+        PromptSection(
+            f"kb{n}", f"[kb{n}] Runbook {n} (global)\n{words(size)}", {"n": n}
+        )
+        for n, size in enumerate(draw.choices([100, 600, 1_500], k=2), start=1)
+    ]
+
+
+def _built(a_case, **options) -> SimpleNamespace:
+    """The answer's prompt, what is in it beside the evidence section, the runbook
+    sections it says it shows, and its report."""
+    runbooks, report = [], PromptReport()
+    prompt = replay.prompt_for(
+        replay.Moment(a_case, "What next?", NOW),
+        processing_mode="directed_analysis",
+        kb_rendered=runbooks,
+        prompt_report=report,
+        **options,
+    )
+    before, rest = prompt.split(f'<evidence_collected fence="{replay.FENCE}">')
+    _, after = rest.split(f'</evidence_collected fence="{replay.FENCE}">')
+    return SimpleNamespace(
+        prompt=prompt, others=(before, after), runbooks=runbooks, report=report
+    )
+
+
 def _shown(prompt: str, a_case) -> dict:
     """How fully the prompt shows each file, this turn's too, and each row: with
     its quote, without, or not at all."""
@@ -234,27 +286,54 @@ def _shown(prompt: str, a_case) -> dict:
         *[pytest.param(8, *_drawn(seed), id=f"drawn {seed}") for seed in range(40)],
     ],
 )
-def test_nothing_is_shown_less_fully_for_the_room(turn, sizes, room):
+@pytest.mark.parametrize("target", [None, 28_000], ids=["default", "smaller"])
+def test_the_room_changes_the_evidence_section_alone_and_nothing_there_is_lost(
+    monkeypatch, target, turn, sizes, room
+):
     """Rows cite every third earlier file, but for the three built cases, where
     the room once let large files take the place of small ones."""
+    resolve = model_context.resolve_model_budget
+    if target:
+        smaller = lambda *a: dataclasses.replace(resolve(*a), prompt_target=target)
+        monkeypatch.setattr(model_context, "resolve_model_budget", smaller)
     files = [file(n, sent, _output(n, size)) for n, (sent, size) in enumerate(sizes, 1)]
-    quotes = [f"worker-{n} refused {n * 7_919} calls " * 9 for n in range(len(files))]
+    quotes = [_quote(n, 9) for n in range(len(files))]
     rows = [
         row(n + 1, source, extract=quotes[n])
         for n, source in enumerate(files)
         if turn > 3 and n % 3 == 0 and source.uploaded_at_turn < turn
     ]
     a_case = case(turn, files, [*rows, row(999, None, extract="The pool is full.")])
-    moment = replay.Moment(a_case, "What next?", NOW)
-    build = functools.partial(
-        replay.prompt_for, moment, processing_mode="directed_analysis"
+    sections = _told(a_case, seed=room + len(sizes))
+    plain, roomy = (
+        _built(a_case, files_room=n, kb_results=sections, gathered_results=("ok",))
+        for n in (0, room)
     )
 
-    plain, roomy = build(), build(files_room=room)
-
+    assert roomy.others == plain.others and roomy.runbooks == plain.runbooks
+    plain, roomy = plain.prompt, roomy.prompt
     before, after = _shown(plain, a_case), _shown(roomy, a_case)
     assert {key: after[key] for key in before if after[key] < before[key]} == {}
     assert _count(roomy) - _count(plain) <= room
+
+
+def test_the_quotes_still_missing_are_bought_last_and_the_report_counts_the_rest():
+    files = [file(n, 3, _output(n, 400)) for n in range(1, 16)]
+    files += [file(n, 9, _output(n, 9_000)) for n in range(16, 20)]
+    rows = [row(n, files[n % 15], extract=_quote(n, 24)) for n in range(1, 46)]
+    a_case = case(10, files, rows)
+    missing, cut = [], []
+    for room in (0, 22_000, 28_000):
+        built = _built(a_case, files_room=room)
+        missing.append([ev.extract for ev in rows if ev.extract not in built.prompt])
+        cut.append(built.report.allocation.sections.get("evidence"))
+
+        states = scores.files_shown(built.prompt, replay.Moment(a_case, "", NOW))
+        assert (set(states.values()) == {scores.WHOLE}) is (room > 0)
+
+    assert len(missing[0]) > len(missing[1]) > len(missing[2]) == 0
+    assert cut[2] is None
+    assert cut[1].natural - cut[1].allotted >= sum(map(_count, missing[1]))
 
 
 def test_a_cut_file_is_shown_whole_up_to_four_item_caps(monkeypatch):
