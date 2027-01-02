@@ -1561,13 +1561,18 @@ case to where it was, records the wording, and tells the model which staged
 work it discarded.
 
 **(c) False alarm.** The LLM sends `verification_updates.problem_invalidated`
-with `symptom_absence_evidence` from where and when the symptom was reported.
+with `symptom_absence_evidence` from where and when the symptom was reported. Such
+a row re-checks nothing, so it names no `rechecks`, also when its data is uploaded
+after a mitigation or a fix (#3734).
 "Not happening right now" is not a false alarm, and neither is missing data. The
 guard refuses it once the problem was acted on (the same bar as (b)), while the
 case record holds a bound row showing the problem present after the mitigation
 ("the problem was observed present after the mitigation (turn p)", #3053), or
 when a cause was confirmed eliminated (a `causal_absence` row bound to the
-case's cause, #1906 D1): each proves the problem existed. The case moves
+case's cause, #1906 D1): each proves the problem existed. It also refuses a
+finding whose every cited row is a re-check made at or after the first dated
+mitigation or fix attempt: such a row shows the problem gone after a change, not
+that it was never there (#3734). The case moves
 to `invalidated`, the engine offers the close once (INV-46), and resolution is
 not eligible. Declined, the case holds: no hypotheses, updates, chains,
 solutions or mitigations, and no mitigation or solution signal is accepted;
@@ -2315,7 +2320,7 @@ the progress monitor and the disposition writer read it through
 
 Root cause analysis is sometimes infeasible — not because of urgency, but because of **boundary constraints**: the system is a black box, is being decommissioned, or has a known intractable condition where a workaround is the accepted permanent strategy.
 
-The `rca_infeasible` field on `ProblemVerification` captures this as an **advisory signal** — a boolean set by the LLM during verification, paired with a rationale string explaining why.
+The `rca_infeasible` field on `ProblemVerification` captures this as an **advisory signal** — a boolean set by the LLM, during verification or later, paired with a rationale string explaining why.
 
 #### 2.4.1 How It's Set
 
@@ -2326,7 +2331,7 @@ The LLM evaluates diagnostic feasibility during INQUIRY/verification when it det
 - **Known intractable conditions**: Transient jitters, flaky behaviors where retry/workaround is accepted policy
 - **User explicitly declines RCA**: User states "just need a workaround" or "don't want to debug this"
 
-The LLM sets `rca_infeasible=True` and populates `rca_infeasible_rationale` with the reason.
+The LLM sets `rca_infeasible=True` and populates `rca_infeasible_rationale` with the reason. To take it back it sends `False` with what changed in the rationale, which clears both. An answer without a rationale erases nothing: `False` alone changes nothing, and `True` alone keeps a stored rationale (#3734).
 
 #### 2.4.2 What It Does NOT Do
 

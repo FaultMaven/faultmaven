@@ -1220,8 +1220,11 @@ class ResponseApplier:
             return
         pv = case.problem_verification
         if pv is not None and vu.rca_infeasible is not None:
-            pv.rca_infeasible = bool(vu.rca_infeasible)
-            pv.rca_infeasible_rationale = vu.rca_infeasible_rationale
+            why = (vu.rca_infeasible_rationale or "").strip()
+            if why or vu.rca_infeasible:  # a bare ``false`` is an empty answer
+                why = why or pv.rca_infeasible_rationale
+                pv.rca_infeasible = vu.rca_infeasible
+                pv.rca_infeasible_rationale = why if vu.rca_infeasible else None
         if pv is None:
             return
 

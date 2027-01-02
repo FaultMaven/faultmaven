@@ -631,8 +631,10 @@ def test_the_id_line_does_not_say_only_marked_items_can_be_read(tools):
 
 
 #: Tokens added to every prompt since ``main``'s output was taken, on purpose: #3697's
-#: rule on when to name an output.
+#: rule on when to name an output. MITIGATION's also hold #3734's item on correcting
+#: the problem statement.
 ADDED_SINCE = 115
+ADDED_TO_MITIGATION = 210
 
 
 def test_the_fixed_text_is_no_longer_than_it_was():
@@ -641,7 +643,10 @@ def test_the_fixed_text_is_no_longer_than_it_was():
         (name, tools): count - ORACLE["fixed_tokens"][name][tools]
         for name, row_ in now.items()
         for tools, count in row_.items()
-        if count > ORACLE["fixed_tokens"][name][tools] + ADDED_SINCE
+        if count
+        > ORACLE["fixed_tokens"][name][tools]
+        + ADDED_SINCE
+        + ADDED_TO_MITIGATION * name.startswith("mitigation/")
     }
     assert longer == {}
 

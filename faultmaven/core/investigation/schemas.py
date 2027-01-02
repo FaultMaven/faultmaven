@@ -794,7 +794,9 @@ class ProblemVerificationUpdate(NullTolerantModel):
     withdrawal_basis: Optional[str] = Field(
         None, description="What the user said that disputes the finding."
     )
-    rca_infeasible: Optional[bool] = None
+    rca_infeasible: Optional[bool] = Field(
+        None, description="False takes it back, with what changed in the next field."
+    )
     rca_infeasible_rationale: Optional[str] = None
 
 
@@ -2317,6 +2319,7 @@ class InvestigationResponse_Mitigation(OpenCaseResponse, ChecksReadFirst):
 
     class MitigationStateUpdate(NullTolerantModel):
         milestones: Optional[MilestoneUpdates] = None
+        verification_updates: Optional[ProblemVerificationUpdate] = None
         evidence_to_add: Optional[List[EvidenceToAdd]] = Field(default_factory=list)
         evidence_need_updates: Optional[List[EvidenceNeedUpdate]] = Field(
             default_factory=list,

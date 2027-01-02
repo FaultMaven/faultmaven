@@ -2881,12 +2881,14 @@ def refuse_on_invalidated(case: Case, signals: Any, metadata: dict[str, Any]) ->
     return signals.model_copy(update=dict.fromkeys(off))
 
 
-def mitigation_answer_names(milestones: Any) -> tuple[str, ...]:
+def mitigation_answer_names(case: Case, milestones: Any) -> tuple[str, ...]:
     """The held answers a discarded workaround takes with it: the mitigation
     answers, and ``relief: unavailable``, which answers one offer. A decline is
-    case-wide and stands."""
+    case-wide and stands, as an accepted mitigation's verdict and disposition do."""
+    record = case.progress.mitigation
+    names = RELIEF_ANSWERS[: 1 if record is not None and record.accepted else 3]
     unavailable = (milestones or {}).get("relief") == "unavailable"
-    return RELIEF_ANSWERS if unavailable else RELIEF_ANSWERS[:3]
+    return (*names, "relief") if unavailable else names
 
 
 def held_relief_names(milestones: Any) -> list[str]:
@@ -2914,7 +2916,7 @@ def _may_be_workaround(entry: Any) -> bool:
 
 
 def discards_mitigation(
-    milestones: Any, discarded: Sequence[Any], turn: int, metadata: dict[str, Any]
+    case: Case, milestones: Any, discarded: Sequence[Any], turn: int, metadata: dict
 ) -> bool:
     """Whether a bundle's mitigation answers are discarded, one line naming
     those ``milestones`` holds: a ``discarded`` bundle at or before it holds a
@@ -2926,7 +2928,7 @@ def discards_mitigation(
         for entry in held.updates.get("solutions_to_add") or ()
     ):
         return False
-    kept = set(RELIEF_ANSWERS) - set(mitigation_answer_names(milestones))
+    kept = set(RELIEF_ANSWERS) - set(mitigation_answer_names(case, milestones))
     dropped = held_relief_names({**(milestones or {}), **dict.fromkeys(kept)})
     if dropped:
         _add_system_feedback(
@@ -2972,8 +2974,8 @@ def apply_held_relief(
         metadata.setdefault("validation_repairs", []).append(
             f"Held {', '.join(lost)} from turn {bundle.turn} could not be read"
         )
-    if discards_mitigation(answers, discarded, bundle.turn, metadata):
-        gone = mitigation_answer_names(answers)
+    if discards_mitigation(case, answers, discarded, bundle.turn, metadata):
+        gone = mitigation_answer_names(case, answers)
         answers = {k: v for k, v in answers.items() if k not in gone}
     if not answers:
         return

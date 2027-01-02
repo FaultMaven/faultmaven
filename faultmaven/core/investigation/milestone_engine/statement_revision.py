@@ -182,9 +182,9 @@ async def confirm_revision(
             apply_held_relief(case, bundle, metadata, discarded=dropped)
             continue
         milestones = bundle.updates.get("milestones")
-        if discards_mitigation(milestones, dropped, bundle.turn, metadata):
+        if discards_mitigation(case, milestones, dropped, bundle.turn, metadata):
             updates.milestones = updates.milestones and updates.milestones.model_copy(
-                update=dict.fromkeys(mitigation_answer_names(milestones))
+                update=dict.fromkeys(mitigation_answer_names(case, milestones))
             )
         bundle_metadata: dict[str, Any] = {
             "milestones_completed": [],
