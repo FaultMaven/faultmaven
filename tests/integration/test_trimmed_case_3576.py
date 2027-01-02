@@ -382,6 +382,11 @@ async def test_the_cleanup_reads_which_cases_are_archived(
 ):
     monkeypatch.setattr(storage_cleanup, "_IDS_PER_STATEMENT", 1)
     asked = {case["case_id"], world.other["case_id"], f"case_{uuid4().hex[:8]}"}
+    both = {case["case_id"], world.other["case_id"]}  # not marked, and with a row
+    assert await storage_cleanup.load_archived_case_ids(asked) == both
+    for case_id in both:
+        rows = "DELETE FROM case_archives WHERE case_id = :c"
+        await world.run(rows, {"c": case_id})
     assert await storage_cleanup.load_archived_case_ids(asked) == set()
     mark = "UPDATE cases SET archived_at = :now WHERE case_id = :c"
     await world.run(mark, {"now": NOW, "c": case["case_id"]})

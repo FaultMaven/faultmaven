@@ -1,8 +1,8 @@
 # Case Archiving
 
-**Status:** being built. *The mark*, *The job*, *The archive*, *Reading the record* and *The trim*
-describe what the code does. The undo is not built, and until it is, `--trim` is not to be used. No
-case is archived yet: no start date is set, and nothing schedules the job. The work is
+**Status:** being built. *The mark*, *The job*, *The archive*, *Reading the record*, *The trim* and
+*The undo* describe what the code does. No case is archived yet: no start date is set, and nothing
+schedules the job. The work is
 [#3576](https://github.com/FaultMaven/faultmaven/issues/3576), in stages. It is off by default, and
 stays so: the hosted service switches it on after the last stage.
 
@@ -50,7 +50,8 @@ hand-off, a resume and a conversion. Two stay allowed, unsharing and deleting. A
 as being deleted too answers writes with the delete's code. A driver who leaves the team or is
 deactivated is still released, and an account's deletion and an operator's reassignment keep
 working. The operator's command that backfills the case outcome passes over a marked case and lists
-it. A runbook conversion that ends after the mark leaves no notice in the case.
+it; after an undo its next run writes the case. A runbook conversion that ends after the mark leaves
+no notice in the case.
 
 Its link still works. Whoever may read the case may read the record, checked at every read. From the
 mark on, `GET /cases/{id}` keeps its shape and adds `archive`. Its description is a fixed text, its
@@ -63,8 +64,9 @@ the people the case can be handed to can still be read, and so can the runbook d
 which are not part of the case.
 
 The operator's list of cases keeps marked cases, because an operator must find a case to undo its
-archiving. The operator's audited reads of a case and of its messages answer 409 `CASE_ARCHIVED` from
-the mark on, after the access is recorded: after the trim they would show an emptied case as the case.
+archiving. It does not show which are marked. The operator's audited reads of a case and of its
+messages answer 409 `CASE_ARCHIVED` from the mark on, after the access is recorded: after the trim
+they would show an emptied case as the case.
 
 The mark is written only if the case's version is the one that was checked, and it raises that
 version, so a save that began before it fails, and a save of a case loaded with the mark is refused.
@@ -175,19 +177,28 @@ write a new archive of it, and from its 60 days on at every run that compares it
 back from a backup. Beside a good archive it is not seen before those 60 days, as the check reads no
 uploads.
 
+The same holds for a case that is archived again after an undo: its archive from before knows what
+the uploads were. While one differs, the case is refused and named at every run, and stays live.
+
 What was archived is known by the manifest of the archive that counts. An older archive of the case is
 not asked, even if it still knows the hash. Three kinds of upload are not compared, and the new
 archive takes them as they are:
 
 - Without a manifest that can be used, all of them. The report says of the case that its uploads were
-  not compared, and so does a line of the log.
+  not compared, and so does a line of the log, and the run exits 1. Of a case that never had an
+  archive nothing is said.
 - An upload that the manifest names as missing, which an operator had accepted, and that is in storage
   again.
-- An upload that the manifest does not name, which a write that lands after the mark can leave.
+- An upload that the manifest does not name. A write that lands after the mark can leave one, and a
+  case can get one while it is live after an undo.
 
-The report does not say of the last two that they were not compared. Where the archive is damaged, it
-names the damage alone. Where it is whole, they are what the trim finds: the report then gives the
-upload that is there again by its id, or says that the case's content differs.
+When a case is archived again after an undo, the report and the log name each upload of the second
+kind as not compared, and the run exits 1: whether it is the file that was lost, nobody can say. Of
+the third kind nothing is said, and the trim finds no fault with it.
+
+Without an undo, the report does not say of the last two that they were not compared. Where the
+archive is damaged, it names the damage alone. Where it is whole, they are what the trim finds: the
+report then gives the upload that is there again by its id, or says that the case's content differs.
 
 A storage error says nothing about an object. Where another object of the archive is not good, the
 one that could not be read is named beside it as not read, and storage is not asked whether it
@@ -336,11 +347,11 @@ The table and the sentence below it begin after the caller is authenticated:
 Any other failure of the database is a 500 on this route: a connection lost in the middle of a query
 is one.
 
-A missing or changed record is therefore an error, never an empty record. A delete, an undo or a
-repair can take the archive away during a read, so on an error the case and the newest row are read
-once more, and the answer follows from them. An error is logged, with the ids of the case and the
-archive, only when the second look finds the same archive, or none again, and no delete of the case
-runs.
+A missing or changed record is therefore an error, never an empty record. During a read a delete can
+take the archive away, an undo can clear the mark, and a new archive can count. So on an error the
+case and the newest row are read once more, and the answer follows from them. An error is logged,
+with the ids of the case and the archive, only when the second look finds the same archive, or none
+again, and no delete of the case runs.
 
 Three things are not offered:
 
@@ -371,9 +382,10 @@ left, it clears again the stores of the cases cleared before. Of one case, under
    | An upload that the manifest names as missing still is | it goes on |
    | Any other upload is missing or differs | it reports the case as refused, at every run that compares it |
 
-   An upload lost or altered since the archive was written is put back from a backup, or the operator
-   undoes the archiving, and the next archive names a lost one as missing. Until then no run writes a
-   new archive of a case with an altered one, also when the archive is damaged (*A new archive*).
+   An upload lost or altered since the archive was written is put back from a backup. A lost one can
+   also be accepted: the operator undoes the archiving, and archives the case with
+   `--accept-missing-uploads` when it is due again. The new archive names it as missing. For an
+   altered one an undo does not help: no run writes a new archive of the case (*A new archive*).
 2. **One transaction,** at `READ COMMITTED` and without a savepoint.
    1. It locks the case's row `FOR UPDATE`, asks whether it still holds the gate, and locks every
       other row of the case, in each table after the ones that its rows name. A new row needs a lock
@@ -411,7 +423,7 @@ left, it clears again the stores of the cases cleared before. Of one case, under
 
 **If the content differs,** the transaction changes nothing. The job writes a new archive from the
 live case, as the check of the archives does, and the 60 days start again. The run names the case
-and exits 1. The replaced archive and its row stay, and go only with the case or an undo, so that a
+and exits 1. The replaced archive and its row stay, and go only with the case, so that a
 damaged live case can still be compared with it and repaired. A listed table or column that is gone
 counts as a difference, and so does a migration that rewrites content, and a table that the code's
 list gained since.
@@ -422,8 +434,9 @@ the archive was written is one: it is not a difference, and what a migration put
 ([Database Migrations](../../guides/database-migrations.md)).
 
 **What stays:** the case's row; the case's shares, so that links still lead to the record; the
-uploads and the archive. The orphan clean-up passes over every upload of a marked case. It asks the
-database which cases are marked before it deletes anything, and deletes nothing if it cannot ask.
+uploads and the archive. The orphan clean-up passes over every upload of a case that is marked or
+has an archive's row, as a live case has after an undo. It asks the database which cases these are
+before it deletes anything, and deletes nothing if it cannot ask.
 
 The row holds what `GET /cases/{id}` shows of an archived case:
 
@@ -459,10 +472,40 @@ it, the content is lost, and the alert ends when the case is deleted.
 
 ## The undo
 
-Until the trim, an operator can undo the archiving. One transaction checks that the case is marked
-and not trimmed, clears the mark, deletes its archive rows and stores the time of the undo. The case
-returns to the lists as it was, the 90 days start again, and its archives are removed. After the
-trim there is no undo, because a restore from the archive is not built.
+Until the trim, an operator can undo the archiving of a case, by its id and its enterprise's:
+`fm-undo-case-archiving`, with `--dry-run` or `--yes`. It runs as the application's database role.
+The case is then a live case again. It is back in the lists, its driver can write to it, and its 90
+days start again.
+
+Under the case's gate, one transaction:
+
+1. locks the case's row, and looks whether it still holds the gate;
+2. refuses a case that is not found, is being deleted or is trimmed;
+3. clears the mark, stores the time of the undo and raises the version;
+4. writes a row in `user_audit_log`: the case, when it was archived, and the account and host that
+   ran the command, which nobody has authenticated.
+
+All of it commits, or none. The undo reads and writes no storage, and writes no row of
+`case_archives`.
+
+**The archives of the case stay,** rows and objects, until the case is deleted or its enterprise is
+erased. The next archiving writes a new one, which is then the newest and counts. Those from before
+are never served. So a report that is deleted or rewritten in the live case stays in them until the
+case is deleted.
+
+| | The command |
+|---|---|
+| The case is not archived | Says so, changes nothing and exits 0 |
+| It is refused, or in use, or an error came before the commit | Changes nothing and exits 1 |
+| The commit was not answered | Reads the case again under its lock. It is undone if the mark is clear and the stored time is the one it wrote; if not, nothing was changed, and it exits 1. If that cannot be read, it says so and exits 1, and a second run does no harm |
+
+A dry run is one read, without the gate. It says when the case was archived, when it can be trimmed
+at the earliest, and the ids of its archives.
+
+**Not brought back:** a driver's release, an unshare and a reassignment made while the case was
+archived, and the notice in the case of a runbook conversion that ended then.
+
+After the trim there is no undo, because a restore from the archive is not built.
 
 ## Delete, erasure and backups
 
@@ -471,8 +514,21 @@ under the case's prefix.
 
 After a restore from backup the job decides from what it finds. A marked case that is not trimmed
 and has no archive gets a new one; a trimmed case never does, as *The trim* says. A case that is no
-longer marked is archived again when it is due, and loses its old archive then. An undo made after that
-backup was taken is lost with it, and the operator repeats it. A deleted case stays deleted.
+longer marked is archived again when it is due, and loses then each old archive that no row names. An
+undo made after that backup was taken is lost with it, and the operator repeats it. A deleted case
+stays deleted.
+
+**A row of `case_archives` that is lost alone** is put back by hand.
+
+- **The case is trimmed.** It is still known as trimmed: the trim leaves the case's own row in a form
+  that no save writes. Each run that looks at it reports it as damaged, with the reason that no
+  archive's row says that it is trimmed, and exits 1. No archive of it is written and nothing of it
+  is removed, and an undo is refused. The database's triggers go by the lost row and refuse nothing.
+  The record cannot be read, or it is that of an archive from before whose row is left. With the
+  row back, its `trimmed_at` included, the case is good again. A row from a backup made before the
+  trim has none: the case stays reported as damaged, and an undo stays refused.
+- **The case is not trimmed.** It still has its content. Once it gets another archive, what no row
+  names can go.
 
 ## Not in the first version
 

@@ -2,12 +2,16 @@
 the case's enterprise. Plain SQL for both databases, like ``case_driver_sql.py``: an
 ORM update would write ``updated_at``. A time comes back as the driver gives it."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from sqlalchemy import String, bindparam, text
 
+from faultmaven.infrastructure.persistence.models import UserAuditLogModel
+from faultmaven.models.interfaces_user import AuditCategory, AuditEventType
 from faultmaven.modules.case.infrastructure.archiving.archive import Archive
+from faultmaven.modules.case.infrastructure.archiving.emptied_row import IS_EMPTIED
 from faultmaven.utils.datetime import parse_utc_timestamp
 
 #: SQLite compares times as texts. Two spellings of one time can differ by a day
@@ -30,6 +34,11 @@ _MARK = """
     WHERE case_id = :case_id AND version = :version
     AND archived_at IS NULL AND deleting_since IS NULL
 """
+_CLEAR_THE_MARK = """
+    UPDATE cases
+    SET archived_at = NULL, archive_undone_at = :now, version = version + 1
+    WHERE case_id = :case_id AND archived_at IS NOT NULL
+"""
 _RECORD = """
     INSERT INTO case_archives
     (archive_id, enterprise_id, case_id, manifest_hash, written_at)
@@ -37,8 +46,8 @@ _RECORD = """
     FROM cases WHERE case_id = :case_id AND enterprise_id = :enterprise_id
     AND archived_at IS NOT NULL AND deleting_since IS NULL
 """
-_WITH_ARCHIVES = """
-    SELECT c.case_id, c.version, c.archived_at,
+_WITH_ARCHIVES = f"""
+    SELECT c.case_id, c.version, c.archived_at, ({IS_EMPTIED}) AS emptied,
         a.archive_id, a.written_at, a.trimmed_at, a.cleared_at, a.checked_at
     FROM cases c JOIN enterprises e ON e.enterprise_id = c.enterprise_id
     LEFT JOIN case_archives a ON a.case_id = c.case_id
@@ -73,13 +82,17 @@ class FinishedCase(NamedTuple):
 
 
 class CaseArchives(NamedTuple):
-    """A case of an open enterprise that is not marked as being deleted, and what
-    the rows of its archives say."""
+    """A case of an open enterprise that is not marked as being deleted, when it was
+    marked as archived, and what the rows of its archives say: a live case has some
+    once its archiving was undone. ``last_written`` is when the newest was. A case
+    without its content is ``trimmed`` also when no row says so: ``unrecorded``."""
 
     version: int
-    marked: bool
+    marked: Optional[datetime]
     archive_ids: Set[str]
     trimmed: bool
+    last_written: Optional[datetime]
+    unrecorded: bool
 
 
 async def cases_without_an_end(session: Any, enterprise_id: str) -> List[str]:
@@ -148,8 +161,11 @@ async def case_archives(
     if not rows:
         return None
     ids = {row.archive_id for row in rows if row.archive_id}
-    trimmed = any(row.trimmed_at for row in rows)
-    return CaseArchives(rows[0].version, bool(rows[0].archived_at), ids, trimmed)
+    recorded, emptied = any(row.trimmed_at for row in rows), bool(rows[0].emptied)
+    marked = _utc(rows[0].archived_at) if rows[0].archived_at else None
+    written = max((_utc(r.written_at) for r in rows if r.written_at), default=None)
+    trims = {"trimmed": recorded or emptied, "unrecorded": emptied and not recorded}
+    return CaseArchives(rows[0].version, marked, ids, last_written=written, **trims)
 
 
 async def lock_case(session: Any, case_id: str) -> bool:
@@ -168,6 +184,34 @@ async def mark_archived(session: Any, case: FinishedCase, now: datetime) -> None
     """Mark the case as archived and raise its version."""
     of_it = {"case_id": case.case_id, "version": case.version}
     await _write_one(session, _MARK, now=now, **of_it)
+
+
+async def clear_mark(
+    session: Any, case: Tuple[str, str], marked: datetime, actor: str, now: datetime
+) -> None:
+    """Make the case a live case again, and write who did it. No archive is changed."""
+    enterprise_id, case_id = case
+    await _write_one(session, _CLEAR_THE_MARK, case_id=case_id, now=now)
+    details = {"tool": "fm-undo-case-archiving", "archived_at": str(marked)}
+    audit = UserAuditLogModel(
+        user_id=None,  # nobody is authenticated: ``actor`` is what the host says
+        enterprise_id=enterprise_id,
+        event_type=AuditEventType.CASE_ARCHIVING_UNDONE.value,
+        event_category=AuditCategory.ADMINISTRATION.value,
+        resource_type="case",
+        resource_id=case_id,
+        details=json.dumps(details | {"actor": actor}),
+        created_at=now,
+    )
+    session.add(audit)
+    await session.flush()  # so that only the commit is left
+
+
+async def was_undone(session: Any, case_id: str, at: datetime) -> bool:
+    """Whether the undo of that time was committed. Raises when the case is gone."""
+    query = "SELECT archived_at, archive_undone_at FROM cases WHERE case_id = :case_id"
+    marked, undone = (await _run(session, query, case_id=case_id)).one()
+    return not marked and bool(undone) and _utc(undone) == at
 
 
 async def record_archive(session: Any, archive: Archive, now: datetime) -> None:

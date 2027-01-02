@@ -53,6 +53,13 @@ OUTCOME_TEXTS: dict[str, Any] = {
     "closure": {"statement"},
 }
 
+#: SQL on ``cases c``: the trim has removed the case's content. ``emptied_case_row``
+#: writes both columns. Who types this description has other metadata: every save
+#: stores the offer record there.
+IS_EMPTIED = (
+    f"c.description = '{ARCHIVED_DESCRIPTION}' AND CAST(c.metadata AS TEXT) = '{{}}'"
+)
+
 
 def emptied_case_row(stored: Mapping[str, Any]) -> dict[str, Any]:
     """The values that empty the case's row, for ``update()`` of its table.

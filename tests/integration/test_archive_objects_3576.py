@@ -150,7 +150,7 @@ class _Kept:
 
     async def write(self, storage=None, **options) -> Archive:
         case, storage = self.case[::-1], storage or self.storage
-        return await write_archive(self.engine, storage, *case, **options)
+        return (await write_archive(self.engine, storage, *case, **options))[0]
 
     def key(self, archive: Archive, name: str) -> str:
         return f"{'/'.join(self.case)}/archive/{archive.archive_id}/{name}"
@@ -659,7 +659,10 @@ async def test_an_s3_error_is_an_error_not_a_lost_file(kept):
 
 
 async def test_the_orphan_sweep_leaves_the_archive(kept):
+    """Also of a case that it does not pass over, as no row names an archive of it."""
     archive = await kept.write()
+    rows = text("DELETE FROM case_archives WHERE case_id = :c")
+    await kept.world.run(rows.bindparams(c=kept.case[1]))
     entries = (await kept.manifest(archive))["uploads"]
     refs = {entry["key"] for entry in entries if entry["key"]}
     orphan = (await kept.storage.store_file(b"x", NAME, *kept.case, "text/plain"))[
@@ -875,7 +878,7 @@ async def test_the_writer_sets_the_enterprise_that_row_security_asks_for(
     storage = FileStorageService(backend=FilesystemStorageBackend(str(tmp_path)))
     key = world.other["case_id"], world.other["enterprise_id"]
     try:
-        archive = await write_archive(engine, storage, *key)
+        archive, _ = await write_archive(engine, storage, *key)
         content, _ = await read_archive(storage, archive)
         assert all(json.loads(content)["tables"].values())
         with pytest.raises(ArchiveContentError, match="no such case"):
