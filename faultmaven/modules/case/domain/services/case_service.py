@@ -1980,7 +1980,7 @@ class CaseService(CaseDriverMixin, ICaseService):
             limit=limit,
             offset=offset,
             source=source_filter,
-            # It serves to find any case, an archived one too.
+            # An operator has to find an archived case to undo its archiving.
             include_archived=True,
         )
 

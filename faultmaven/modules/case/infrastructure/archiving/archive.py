@@ -250,12 +250,18 @@ async def stored_archives(
     return ids
 
 
-async def archived_uploads(storage: ArchiveStorage, archive: Archive) -> dict[str, str]:
-    """The hash of each upload that was in storage for the archive, by file id.
-    ``ArchiveReadError`` when its manifest cannot be used."""
+async def read_manifest(storage: ArchiveStorage, archive: Archive) -> dict:
+    """``ArchiveReadError`` when it is missing, differs or cannot be used."""
     manifest, wrong = await _manifest(storage, archive)
     if wrong:
         raise ArchiveReadError(archive.archive_id, f"{MANIFEST} {wrong}")
+    return manifest
+
+
+async def archived_uploads(storage: ArchiveStorage, archive: Archive) -> dict[str, str]:
+    """The hash of each upload that was in storage for the archive, by file id.
+    ``ArchiveReadError`` when its manifest cannot be used."""
+    manifest = await read_manifest(storage, archive)
     return {e["file_id"]: e["sha256"] for e in manifest["uploads"] if "sha256" in e}
 
 
@@ -328,10 +334,7 @@ async def read_archive(storage: ArchiveStorage, archive: Archive) -> tuple[bytes
             object of the archive is missing or differs. The uploads are not
             looked at.
     """
-    manifest, wrong = await _manifest(storage, archive)
-    if wrong:
-        raise ArchiveReadError(archive.archive_id, f"{MANIFEST} {wrong}")
-    read = {}
+    manifest, read = await read_manifest(storage, archive), {}
     for name in (CONTENT, TEXT):
         read[name], wrong = await _fetch(storage, archive, manifest["objects"][name])
         if wrong:

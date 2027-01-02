@@ -111,10 +111,10 @@ class CaseArchiver:
 
         async def work(gate: CaseTombstone) -> ArchivingEnd:
             await self.remove_unnamed_archives(case, gate)
-            await self._mark(case, gate, start, accept_missing)
-            return ArchivingEnd("archived")
+            said = await self._mark(case, gate, start, accept_missing)
+            return ArchivingEnd("archived", said)
 
-        return await self.under_the_gate(case, work)
+        return await self._under_the_gate(case, work)
 
     async def marked_cases(self, enterprise_id: str) -> List[MarkedCase]:
         async with get_db_session() as session:
@@ -152,13 +152,12 @@ class CaseArchiver:
             archived = await self._archived_uploads(case)
             given = (gate, look, record, accept_missing, archived)
             await self._write_and_record(case, *given)
-            if archived is None:  # said here too: a run that is ended has no report
-                logger.warning("Uploads of case %s were archived uncompared", case_id)
-                found += "; its uploads were not compared"
+            if archived is None:
+                found += f"; {_uncompared(case_id)}"
             return ArchivingEnd("renewed", found)
 
         failed = "Archive of case %s was not checked: %s"
-        return await self.under_the_gate(case, work, failed)
+        return await self._under_the_gate(case, work, failed)
 
     async def trim(
         self, case_id: str, enterprise_id: str, *, remove: bool
@@ -187,7 +186,7 @@ class CaseArchiver:
             equal = "trimmed" if remove else "trimmable"
             return ArchivingEnd("bad" if wrong else equal, wrong)
 
-        return await self.under_the_gate(case, work, "Case %s was not trimmed: %s")
+        return await self._under_the_gate(case, work, "Case %s was not trimmed: %s")
 
     async def _compare_and_remove(
         self, gate: CaseTombstone, archive: Archive, manifest: Any, remove: bool
@@ -214,7 +213,7 @@ class CaseArchiver:
                 committing = True  # last: an error before it committed nothing
         except Exception as error:
             last = (case[1], archive.archive_id, True)
-            if committing and await self.is_recorded(*last):
+            if committing and await self._is_recorded(*last):
                 return ""  # it was committed, and only the answer was lost
             if trimming.was_busy(error):
                 raise _Later() from error
@@ -247,7 +246,7 @@ class CaseArchiver:
                 await marking.record_clearing(session, case_id, self.clock())
             return ArchivingEnd("cleared")
 
-        return await self.under_the_gate(case, work, "Case %s was not cleared: %s")
+        return await self._under_the_gate(case, work, "Case %s was not cleared: %s")
 
     async def _look_at_the_archive(self, case: CaseKey) -> Tuple[bool, str]:
         """Whether the marked case is trimmed, and what is wrong with the archive that
@@ -285,16 +284,19 @@ class CaseArchiver:
                 raise _ObjectsLeft(f"Archives of case {case_id} may be left")
             return ArchivingEnd("cleared")
 
-        return await self.under_the_gate(
-            case, work, "Archives of case %s were not removed: %s"
-        )
+        failed = "Archives of case %s were not removed: %s"
+        return await self._under_the_gate(case, work, failed)
 
-    async def _archived_uploads(self, case: CaseKey) -> Optional[Dict[str, str]]:
-        """Of the archive that counts, or None without one that can be used."""
+    async def _archived_uploads(
+        self, case: CaseKey, without_one: Optional[Dict[str, str]] = None
+    ) -> Optional[Dict[str, str]]:
+        """Of the archive that counts, or None when it cannot be used."""
         with suppress(ArchiveReadError):
             async with get_db_session() as session:
                 archive = await archive_that_counts(session, *case)
-            return archive and await archived_uploads(self.storage, archive)
+            if archive is None:
+                return without_one
+            return await archived_uploads(self.storage, archive)
         return None
 
     async def remove_unnamed_archives(
@@ -332,7 +334,7 @@ class CaseArchiver:
                 gone[archive_id] = False
         return gone
 
-    async def under_the_gate(
+    async def _under_the_gate(
         self,
         case: CaseKey,
         work: Callable[[CaseTombstone], Awaitable[ArchivingEnd]],
@@ -373,8 +375,9 @@ class CaseArchiver:
 
     async def _mark(
         self, case: CaseKey, gate: CaseTombstone, start: date, accept_missing: bool
-    ) -> None:
-        """Archive the case and mark it, or raise what kept it from that."""
+    ) -> str:
+        """Archive the case and mark it, or raise what kept it from that. Returns what
+        there is to say of it: an undo can have kept an archive that is no use now."""
         now = self.clock()
 
         async def look(session: Any) -> marking.FinishedCase:
@@ -387,7 +390,9 @@ class CaseArchiver:
             await marking.mark_archived(session, seen, now)
             await marking.record_archive(session, archive, now)
 
-        await self._write_and_record(case, gate, look, record, accept_missing)
+        archived = await self._archived_uploads(case, {})
+        await self._write_and_record(case, gate, look, record, accept_missing, archived)
+        return _uncompared(case[1]) if archived is None else ""
 
     async def _write_and_record(
         self,
@@ -396,7 +401,7 @@ class CaseArchiver:
         look: Callable[[Any], Awaitable[Any]],
         record: Callable[[Any, Archive, Any], Awaitable[None]],
         accept_missing: bool,
-        archived: Optional[Dict[str, str]] = None,
+        archived: Optional[Dict[str, str]],
     ) -> None:
         """Write a new archive of the case, and record it in one transaction.
 
@@ -433,7 +438,7 @@ class CaseArchiver:
                 await record(session, archive, before)
                 committing = True  # last: an error before it committed nothing
         except Exception as error:
-            if committing and await self.is_recorded(case_id, archive_id):
+            if committing and await self._is_recorded(case_id, archive_id):
                 return  # it was committed, and only the answer was lost
             left = None
             try:
@@ -447,7 +452,7 @@ class CaseArchiver:
                 raise _Later() from error  # a delete can have taken the rows
             raise
 
-    async def is_recorded(
+    async def _is_recorded(
         self, case_id: str, archive_id: str, trimmed: bool = False
     ) -> bool:
         """Whether the last transaction was committed. A commit that was not answered
@@ -479,6 +484,12 @@ class CaseArchiver:
 def _due_at(case: marking.FinishedCase, start: date) -> datetime:
     times = (case.ended_at, case.undone_at, case.user_turns)
     return archive_due_from_rows(*times, start=start)
+
+
+def _uncompared(case_id: str) -> str:
+    """Said of a new archive, in the log too: a run that is ended has no report."""
+    logger.warning("Uploads of case %s were archived uncompared", case_id)
+    return "its uploads were not compared"
 
 
 def _end_of(error: Exception) -> ArchivingEnd:

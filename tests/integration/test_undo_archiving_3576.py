@@ -1,14 +1,16 @@
 """``fm-undo-case-archiving`` makes an archived case the live case it was, or changes
-nothing, and the daily run removes what it left (#3576).
+nothing, and the daily run removes what it left (#3576). Its archives go only if the
+case was found equal to the one that counts.
 
 The databases, the storage, the gate and the steps are those of
-``test_archive_cases_3576.py``.
+``test_archive_cases_3576.py``. What both databases do alike runs on SQLite alone.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -20,9 +22,15 @@ from faultmaven.config.tenant_context import set_current_enterprise_id
 from faultmaven.exceptions import CaseRecordError
 from faultmaven.infrastructure.concurrency.inflight import (
     CaseArchiveInProgress,
+    CaseDeleteGate,
     hold_case,
 )
-from faultmaven.infrastructure.persistence.database import get_db_session, get_engine
+from faultmaven.infrastructure.persistence.database import (
+    close_database,
+    get_db_session,
+    get_engine,
+)
+from faultmaven.modules.agent.jobs.storage_cleanup import cleanup_orphaned_files
 from faultmaven.modules.case.contracts import (
     ArchivingStopped,
     MessageRowKind,
@@ -39,6 +47,13 @@ from faultmaven.modules.case.infrastructure.archiving.archive import (
     archive_that_counts,
     write_archive,
 )
+from faultmaven.modules.case.infrastructure.archiving.content_list import CASE_CONTENT
+from tests.deletion_records import RecordsInMemory
+from tests.integration.modules.knowledge.test_kb_orphan_sweep_postgres_1982 import (
+    _PW,
+    _create_maintenance_role,
+)
+from tests.integration.security.conftest import drop_role_sql, limited_url
 from tests.integration.test_archive_cases_3576 import (
     ARCHIVED,
     DAY,
@@ -57,6 +72,7 @@ from tests.integration.test_check_archives_3576 import (
     ALL,
     _bad,
     _check,
+    _damage,
     _folder,
     _lapse,
     _leftover,
@@ -67,21 +83,25 @@ from tests.integration.test_check_archives_3576 import (
     _trim,
 )
 from tests.integration.test_deletion_mark_triggers import _TABLES, _World
-from tests.integration.test_deletion_records import db  # noqa: F401 - a fixture
+from tests.integration.test_deletion_records import (
+    _POSTGRESQL,
+    _reopen,
+    db,  # noqa: F401 - a fixture
+)
 from tests.integration.test_emptied_case_row_3576 import _turns
+from tests.integration.test_trim_cases_3576 import _full, _of_case, on_sqlite
 
 pytestmark = [pytest.mark.integration]
 
 
-async def _undo(here, case, archiver=None, enterprise=0):  # noqa: F811
+async def _undo(here, case, archiver=None, enterprise=0, look=False):  # noqa: F811
     set_current_enterprise_id(here.enterprises[enterprise])
     undo = ArchivingUndo(archiver or here.archiver).undo
-    return await undo(case, here.enterprises[enterprise], "tester@host")
+    return await undo(case, here.enterprises[enterprise], "tester@host", look=look)
 
 
 async def _look(here, case):  # noqa: F811
-    set_current_enterprise_id(here.enterprises[0])
-    return await ArchivingUndo(here.archiver).look(case, here.enterprises[0])
+    return await _undo(here, case, look=True)
 
 
 async def _all_rows(here, case, but=()):  # noqa: F811
@@ -171,6 +191,7 @@ async def test_the_case_is_served_as_before_the_mark(here):  # noqa: F811
     assert await here.state(case) == ARCHIVED
 
 
+@on_sqlite
 async def test_who_undid_it_is_recorded(here):  # noqa: F811
     case = await _marked(here)
     ids = [id for id, _ in await _rows(here, case)]
@@ -181,12 +202,14 @@ async def test_who_undid_it_is_recorded(here):  # noqa: F811
     assert (kind, _time(at)) == ("case_archiving_undone", here.now)
     assert json.loads(details) == {
         "archive_ids": ids,
+        "archives_kept": "",
         "archived_at": str(marked_at),
         "tool": "fm-undo-case-archiving",
         "actor": "tester@host",
     }
 
 
+@on_sqlite
 async def test_a_look_says_since_when_and_until_when_and_writes_nothing(
     here,  # noqa: F811
 ):
@@ -196,8 +219,9 @@ async def test_a_look_says_since_when_and_until_when_and_writes_nothing(
     before, ids = await _whole(here, case), {id for id, _ in await _rows(here, case)}
     end = await _look(here, case)
     until = here.now + 60 * DAY
-    said = f"archived {marked_at}, can be trimmed from {until}, archives: "
-    assert end[:2] == ("good", said + " ".join(sorted(ids))) and len(ids) == 2
+    said = f"archived {marked_at}, can be trimmed from {until}, an undo removes "
+    said += f"archives: {' '.join(sorted(ids))}"
+    assert end[:2] == ("good", said) and len(ids) == 2
     assert await _whole(here, case) == before
     live = await here.case()
     assert (await _look(here, live))[:2] == ("cleared", "it is not archived")
@@ -216,6 +240,7 @@ async def _elsewhere(here, case):  # noqa: F811
         await here.rows(move.format(name), e=here.enterprises[1], c=case)
 
 
+@on_sqlite
 @pytest.mark.parametrize(
     "happens, why",
     [
@@ -282,8 +307,11 @@ async def _archive_of_what_is_there(here, case):  # noqa: F811
         await marking.record_archive(session, archive, here.now)
 
 
+@on_sqlite
 @pytest.mark.parametrize("asides", [(), (1, 2)])  # the second leaves no turn to count
-@pytest.mark.parametrize("rows", ["none", "an older one", "one written since"])
+@pytest.mark.parametrize(
+    "rows", ["none", "an older one", "one written since", "its own, as it was"]
+)
 async def test_a_case_without_its_content_is_trimmed_whatever_its_rows_say(
     here, rows, asides  # noqa: F811
 ):
@@ -295,12 +323,15 @@ async def test_a_case_without_its_content_is_trimmed_whatever_its_rows_say(
         text.unlink()
         assert (await _check(here, case)).kind == "renewed"
         text.write_bytes(kept)
-    only_copy = await _emptied(here, case)
+    if rows == "its own, as it was":
+        only_copy = await _put_back(here, case, "case_archives")
+    else:
+        only_copy = await _emptied(here, case)
+        assert (await here.run()).checks == {"good": 1}  # while its row is there
+        of_it = {"a": only_copy}
+        await here.rows("DELETE FROM case_archives WHERE archive_id = :a", **of_it)
     turn = "SELECT current_turn FROM cases WHERE case_id = :c"
     assert await here.rows(turn, c=case) == [(0 if asides else 2,)]
-    assert (await here.run()).checks == {"good": 1}  # while its row is there
-
-    await here.rows("DELETE FROM case_archives WHERE archive_id = :a", a=only_copy)
     if rows == "one written since":
         await _archive_of_what_is_there(here, case)
     left = _leftover(here, case)
@@ -308,13 +339,14 @@ async def test_a_case_without_its_content_is_trimmed_whatever_its_rows_say(
     assert len(await _rows(here, case)) == (rows != "none")
     assert {only_copy, left} <= set(before[1])
 
-    for _ in range(2):
-        here.now += DAY
-        run = await here.run()
-        said = "its archive, the only copy, is not good, "
-        said += "no archive's row says that the case is trimmed"
+    said = "its archive, the only copy, is not good, "
+    said += "no archive's row says that the case is trimmed"
+    for days in (1, 1, 60):  # at the last, the trim takes each that has a row
+        here.now += days * DAY
+        run = await here.run(trim=True)
         assert (run.checks, run.wrong) == ({"damaged": 1}, {case: said})
-        assert run.failed
+        assert run.failed and not run.clears
+        assert run.trims == ({"later": 1} if days == 60 and rows != "none" else {})
     for end in (await _look(here, case), await _undo(here, case)):
         assert end.kind == "refused" and "it is trimmed" in end.reason
     await _remove(here, case)
@@ -322,7 +354,8 @@ async def test_a_case_without_its_content_is_trimmed_whatever_its_rows_say(
 
 
 async def _put_back(here, case, *tables):  # noqa: F811
-    """Trim the case, then put its rows of these tables back from before the trim."""
+    """Trim the case, then put its rows of these tables back from before the trim.
+    Returns the id of its archive."""
     async with here.world.engine.begin() as conn:
         rows = {
             name: [
@@ -335,7 +368,7 @@ async def _put_back(here, case, *tables):  # noqa: F811
             ]
             for name in tables
         }
-    await _emptied(here, case)
+    archive_id = await _emptied(here, case)
     async with here.world.engine.begin() as conn:
         for name in sorted(tables):  # case_archives first: the others are refused
             table = _TABLES[name]
@@ -345,36 +378,28 @@ async def _put_back(here, case, *tables):  # noqa: F811
                 continue
             await conn.execute(delete(table).where(table.c.case_id == case))
             await conn.execute(insert(table), rows[name])
+    return archive_id
 
 
+@on_sqlite
 @pytest.mark.parametrize("asides", [(), (1, 2)])
-async def test_a_case_whose_own_row_was_put_back_without_its_messages_is_trimmed(
+async def test_a_case_whose_own_row_was_put_back_keeps_its_archive(
     here, asides  # noqa: F811
 ):
-    """Beside one of which all that the undo needs was put back: it has its content."""
+    """Nothing says that it was trimmed, so the undo goes by the comparison. Beside it
+    a case all of whose rows were put back: it has its content, and is undone."""
     rows = ("cases", "case_archives")
     case, whole = await _with_turns(here, asides), await _with_turns(here, asides)
-    await _put_back(here, case, *rows)
-    await _put_back(here, whole, *rows, "case_messages")
-    row = "SELECT description, current_turn FROM cases WHERE case_id = :c"
-    assert await here.rows(row, c=case) == await here.rows(row, c=whole)
+    only_copy = await _put_back(here, case, *rows)
+    await _put_back(here, whole, *rows, "case_messages", "uploaded_files")
     trimmed = "SELECT trimmed_at FROM case_archives WHERE case_id = :c"
     assert await here.rows(trimmed, c=case) == [(None,)]
-    _leftover(here, case)
-    before = await _whole(here, case)
-
-    said = "its archive, the only copy, is not good, "
-    said += "no archive's row says that the case is trimmed"
-    for _ in range(2):
-        here.now += DAY
-        run = await here.run()
-        assert (run.checks, run.wrong) == ({"damaged": 1, "good": 1}, {case: said})
-        assert run.failed
-    for end in (await _look(here, case), await _undo(here, case)):
-        assert end.kind == "refused" and "it is trimmed" in end.reason
-    await _remove(here, case)
-    assert await _whole(here, case) == before
+    kept = f"archives kept: {only_copy} (the case's content differs from it)"
+    assert kept in (await _look(here, case)).reason
+    assert (await _undo(here, case))[:2] == ("failed", f"it was undone; {kept}")
+    assert _stored(here, case) == {only_copy: ALL}
     assert (await _undo(here, whole)).kind == "undone"
+    assert _stored(here, whole) == {}
 
 
 async def test_a_trimmed_case_is_known_by_the_words_its_row_has(here):  # noqa: F811
@@ -387,11 +412,13 @@ async def test_a_trimmed_case_is_known_by_the_words_its_row_has(here):  # noqa: 
     assert "it is trimmed" in (await _look(here, case)).reason
 
 
+@on_sqlite
 @pytest.mark.parametrize("lost", ["the row", "its time"])
 async def test_how_an_operator_repairs_the_rows_of_a_trimmed_case(
     here, lost  # noqa: F811
 ):
-    """In the steps of ``case-archiving.md``, and what comes without the first."""
+    """These are the steps that ``case-archiving.md`` gives, and what comes without the
+    first: an operator does them by hand, and no command of this program does."""
     case = await _with_turns(here)
     if lost == "the row":
         only_copy = await _emptied(here, case)
@@ -403,7 +430,7 @@ async def test_how_an_operator_repairs_the_rows_of_a_trimmed_case(
         here.now += DAY
     else:
         ((only_copy, _),) = await _rows(here, case)
-        await _put_back(here, case, "cases", "case_archives")
+        await _put_back(here, case, "case_archives")
 
     async def repair():
         if lost == "its time":
@@ -428,8 +455,15 @@ async def test_how_an_operator_repairs_the_rows_of_a_trimmed_case(
     text.write_bytes(kept)
     assert (await _check(here, case))[:2] == ("good", "")
     assert (await _undo(here, case)).kind == "refused"
+    # Until then no run cleared the other stores of it: this one does.
+    of_it = "SELECT cleared_at FROM case_archives WHERE case_id = :c"
+    assert await here.rows(of_it, c=case) == [(None,)]
+    run = await here.run(trim=True)
+    assert (run.clears, run.wrong) == ({"cleared": 1}, {})
+    assert _time((await here.rows(of_it, c=case))[0][0]) == here.now
 
 
+@on_sqlite
 @pytest.mark.parametrize("like", ["description", "metadata"])
 async def test_a_case_with_its_content_gets_an_archive_for_a_lost_row(
     here, like  # noqa: F811
@@ -446,6 +480,7 @@ async def test_a_case_with_its_content_gets_an_archive_for_a_lost_row(
     assert (await _undo(here, case)).kind == "undone"
 
 
+@on_sqlite
 async def test_a_case_in_use_and_a_store_that_is_down(here):  # noqa: F811
     case = await _marked(here)
     before = await _whole(here, case)
@@ -462,8 +497,9 @@ async def test_a_case_in_use_and_a_store_that_is_down(here):  # noqa: F811
 
 # ------------------------------------------------- what comes between the steps
 
-#: The steps of the undo of a case, up to the commit and from it on.
-BEFORE = ["lock", "gate", "case", "unmark", "unname", "audit", "commit"]
+#: The steps of the undo of a case, up to the commit and from it on. Before them it
+#: reads the manifest of the archive that counts.
+BEFORE = ["lock", "gate", "case", "content", "unmark", "unname", "audit", "commit"]
 AFTER = ["committed", "remove", "unnamed lock", "unnamed case", "unnamed list"]
 AFTER += ["unnamed gate", "unnamed remove"]
 
@@ -475,13 +511,15 @@ async def _two_archives(here):  # noqa: F811
     return case, named, _leftover(here, case)
 
 
+@on_sqlite
 async def test_the_steps_are_these_and_a_turn_is_refused_at_each(here):  # noqa: F811
     case, *_ = await _two_archives(here)
     here.steps.seen.clear()
     await _undo(here, case)
-    assert list(dict.fromkeys(here.steps.seen)) == [*BEFORE, *AFTER]
+    first = [f"size {MANIFEST}", f"read {MANIFEST}"]
+    assert list(dict.fromkeys(here.steps.seen)) == [*first, *BEFORE, *AFTER]
 
-    for step in (*BEFORE, *AFTER):
+    for step in (*first, *BEFORE, *AFTER):
         case, *_ = await _two_archives(here)
         refused = []
 
@@ -496,6 +534,7 @@ async def test_the_steps_are_these_and_a_turn_is_refused_at_each(here):  # noqa:
         await (await hold_case(here.redis, (here.enterprises[0], case))).release()
 
 
+@on_sqlite
 async def test_an_undo_stopped_before_a_step_is_finished_by_the_next(
     here,  # noqa: F811
 ):
@@ -543,6 +582,7 @@ async def _job(here, case):  # noqa: F811
     await _check(here, case, other)
 
 
+@on_sqlite
 @pytest.mark.parametrize("happens", [_turn, _delete, _gone, _share, _job, _trim])
 async def test_what_comes_first_when_the_gate_has_lapsed(here, happens):  # noqa: F811
     """Until the row is locked the undo gives way. Once it is committed the case is
@@ -598,6 +638,7 @@ async def test_no_writer_gets_in_while_the_row_is_locked(here, step):  # noqa: F
     assert "lock" in refused[0]
 
 
+@on_sqlite
 async def test_a_gate_that_lapses_under_the_lock_changes_nothing(here):  # noqa: F811
     case = await _marked(here)
     before = await _whole(here, case)
@@ -613,6 +654,7 @@ async def test_a_gate_that_lapses_under_the_lock_changes_nothing(here):  # noqa:
 # ----------------------------------------------------------------- failures
 
 
+@on_sqlite
 @pytest.mark.parametrize("step", BEFORE)
 async def test_an_error_before_the_commit_changes_nothing(
     here, caplog, step  # noqa: F811
@@ -648,6 +690,7 @@ async def test_a_commit_whose_answer_was_lost(here):  # noqa: F811
     assert (_stored(here, case), await _rows(here, case)) == ({}, [])
 
 
+@on_sqlite
 @pytest.mark.parametrize("landed", [False, True])
 async def test_a_commit_of_which_nothing_can_be_read(here, landed):  # noqa: F811
     """Nothing is removed, and the gate is not let go: the commit can still land."""
@@ -671,16 +714,21 @@ async def test_a_commit_of_which_nothing_can_be_read(here, landed):  # noqa: F81
     assert _stored(here, case) == {}
 
 
+@on_sqlite
 @pytest.mark.parametrize("broken", ["objects", "list", "one"])
 async def test_what_storage_did_not_remove_is_said_until_it_is_gone(
     here, broken  # noqa: F811
 ):
     case, named, left = await _two_archives(here)
-    here.backend.broken = {
-        "objects": {CONTENT, TEXT, MANIFEST},
-        "list": {"list"},
-        "one": {left},
-    }[broken]
+
+    async def breaks():  # its manifest was read by then
+        here.backend.broken = {
+            "objects": {CONTENT, TEXT, MANIFEST},
+            "list": {"list"},
+            "one": {left},
+        }[broken]
+
+    here.steps["committed"] = breaks
     end = await _undo(here, case)
     removed, may_be_left = {
         "objects": ("none", " ".join([named, left])),
@@ -697,6 +745,270 @@ async def test_what_storage_did_not_remove_is_said_until_it_is_gone(
     assert (await _undo(here, case)).kind == "cleared"
     assert _stored(here, case) == {}
     assert len(await _audits(here, case)) == 1
+
+
+# ------------------------------------------- archives that an undo keeps
+
+DIFFERS = "the case's content differs from it"
+
+
+def _upload(here, case, enterprise=0):  # noqa: F811
+    """Where the upload of the case is."""
+    paths = _folder(here, case, enterprise).parent.rglob("*")
+    (upload,) = (
+        path
+        for path in paths
+        if path.is_file() and "archive" not in path.parts and path.suffix != ".json"
+    )
+    return upload
+
+
+async def _kept(here, case):  # noqa: F811
+    """Undo it, and have its archives kept: a message landed after the mark."""
+    await _turn(here, case)
+    ids = " ".join(sorted(id for id, _ in await _rows(here, case)))
+    end = await _undo(here, case)
+    assert end[:2] == ("failed", f"it was undone; archives kept: {ids} ({DIFFERS})")
+
+
+@on_sqlite
+@pytest.mark.parametrize("table", sorted(CASE_CONTENT["tables"]))
+async def test_a_case_that_differs_in_any_table_keeps_its_archives(
+    here, table  # noqa: F811
+):
+    """Rows of it that are not there, however that came about. None is in a list of
+    signs: what is found equal alone loses its archive."""
+    case = await _full(here, 0)
+    ((archive, _),) = await _rows(here, case)
+    change = f"DELETE FROM {table} WHERE {_of_case(table)}"  # noqa: S608
+    if table == "cases":
+        change = "UPDATE cases SET title = 'new' WHERE case_id = :c"
+    await here.rows(change, c=case)
+    before = await _whole(here, case)
+    kept = f"archives kept: {archive} ({DIFFERS})"
+
+    end = await _look(here, case)
+    assert end.kind == "good"
+    assert end.reason.endswith(f"an undo removes archives: none; {kept}")
+    assert await _whole(here, case) == before
+    assert (await _undo(here, case))[:2] == ("failed", f"it was undone; {kept}")
+
+    rows, stored = await _whole(here, case)
+    assert (stored, rows["case_archives"]) == (before[1], before[0]["case_archives"])
+    live = "SELECT archived_at FROM cases WHERE case_id = :c"
+    assert await here.rows(live, c=case) == [(None,)]
+    ((*_, details, _),) = await _audits(here, case)
+    said = json.loads(details)
+    assert (said["archive_ids"], said["archives_kept"]) == ([], DIFFERS)
+    for table in before[0].keys() - {"cases", "user_audit_log"}:
+        assert rows[table] == before[0][table]
+
+
+@on_sqlite
+async def test_what_may_change_in_an_archived_case_is_no_difference(
+    here,  # noqa: F811
+):
+    """A driver's release, an unshare, a reassignment, and an upload that is lost."""
+    case = await here.case()
+    await _share(here, case)
+    await _hand_off(here, case)
+    assert (await here.run()).ends == {"archived": 1}
+    await here.rows("DELETE FROM resource_shares WHERE resource_id = :c", c=case)
+    ids = {"enterprise_id": here.enterprises[0], "user_id": str(uuid4())}
+    await here.world.run(insert(_TABLES["users"]).values(here.world.row("users", ids)))
+    moved = "UPDATE cases SET driver_id = NULL, user_id = :u, version = version + 1 "
+    await here.rows(moved + "WHERE case_id = :c", u=ids["user_id"], c=case)
+    _upload(here, case).unlink()
+    assert (await _undo(here, case)).kind == "undone"
+    assert (_stored(here, case), await _rows(here, case)) == ({}, [])
+
+
+async def test_what_an_undo_kept_stays_named_and_in_storage(here):  # noqa: F811
+    """Until the case is deleted: for the daily run, for a second undo, and for the
+    undo of a later archiving, which removes the archives of that one alone."""
+    case = await _marked(here)
+    ((old, _),) = await _rows(here, case)
+    await _kept(here, case)
+    left, kept = _leftover(here, case), f"it is not archived; archives kept: {old}"
+    assert (await _look(here, case))[:2] == ("cleared", kept)
+    run = await here.run()
+    assert (run.undone, run.failed) == ({"cleared": 1}, False)
+    assert left not in _stored(here, case) and _stored(here, case) == {old: ALL}
+    end = await _undo(here, case)
+    assert end[:2] == ("cleared", f"{kept}; archives removed: none")
+
+    here.now += 90 * DAY - INSTANT
+    assert (await here.run()).due == 0
+    here.now += INSTANT
+    run = await here.run()
+    assert (run.ends, run.wrong) == ({"archived": 1}, {})
+    _, (new, _) = await _rows(here, case)
+    would = f"an undo removes archives: {new}; archives kept: {old}"
+    assert (await _look(here, case)).reason.endswith(would)
+    end = await _undo(here, case)
+    said = f"it was undone; archives kept: {old}; archives removed: {new}"
+    assert end[:2] == ("undone", said)
+    ids = [id for id, _ in await _rows(here, case)]
+    assert (ids, _stored(here, case)) == ([old], {old: ALL})
+    audits = sorted(await _audits(here, case), key=lambda row: str(row[-1]))
+    assert json.loads(audits[-1][4])["archive_ids"] == [new]
+
+    gate, uploads = CaseDeleteGate(here.redis), AsyncMock(store_name="uploads")
+    uploads.erase_case = here.files.erase_case
+    service = CaseService(
+        here.repository,
+        delete_gate=gate,
+        store_erasers=[uploads],
+        deletion_records=RecordsInMemory(),
+    )
+    creator = here.creators[here.enterprises[0]]
+    assert await service.hard_delete_case(case, creator) == "deleted"
+    assert (_stored(here, case), await _rows(here, case)) == ({}, [])
+
+
+@on_sqlite
+@pytest.mark.parametrize("how", ["missing", "content", "storage"])
+async def test_an_archive_that_cannot_be_read_is_kept(here, caplog, how):  # noqa: F811
+    """The case can be archived again, which says what it could not compare."""
+    case = await _marked(here)
+    ((old, _),) = await _rows(here, case)
+    why = f"archive {old}: {MANIFEST} {'missing' if how == 'missing' else 'differs'}"
+    if how == "storage":
+        here.backend.broken, why = {MANIFEST}, "storage did not give its manifest"
+    else:
+        _damage(_folder(here, case) / old / MANIFEST, how)
+    before = _stored(here, case)
+    said = f"it was undone; archives kept: {old} ({why})"
+    assert (await _undo(here, case))[:2] == ("failed", said)
+    here.backend.broken = set()
+    assert (await here.run()).undone == {"cleared": 1}
+    assert _stored(here, case) == before
+
+    here.now += 90 * DAY
+    run = await here.run()
+    uncompared = f"Uploads of case {case} were archived uncompared"
+    assert run.ends == {"archived": 1}
+    if how == "storage":
+        assert run.wrong == {} and uncompared not in caplog.text
+    else:
+        assert run.wrong == {case: "archived, its uploads were not compared"}
+        assert uncompared in caplog.text
+    assert (await _undo(here, case)).kind == "undone"
+    assert _stored(here, case) == before
+
+
+@on_sqlite
+async def test_an_upload_altered_since_is_not_archived_beside_the_kept_archive(
+    here, caplog  # noqa: F811
+):
+    case = await _marked(here)
+    ((old, _),) = await _rows(here, case)
+    await _kept(here, case)
+    upload = _upload(here, case)
+    was = upload.read_bytes()
+    _damage(upload, "content")
+    ((file_id,),) = await here.rows(
+        "SELECT file_id FROM uploaded_files WHERE case_id = :c", c=case
+    )
+    here.now += 90 * DAY
+    for _ in range(2):
+        here.now += DAY
+        run = await here.run()
+        assert run.wrong == {case: f"refused, uploads that differ: {file_id}"}
+        assert (run.ends, run.failed) == ({"refused": 1}, True)
+        assert _stored(here, case) == {old: ALL}
+    upload.write_bytes(was)
+    run = await here.run()
+    assert (run.ends, run.wrong) == ({"archived": 1}, {})
+    assert "uncompared" not in caplog.text and old in _stored(here, case)
+
+
+@on_sqlite
+@pytest.mark.parametrize("landed", [False, True])
+async def test_a_lost_answer_to_an_undo_that_keeps_is_not_guessed(
+    here, landed  # noqa: F811
+):
+    """No row that is gone says that it was committed, though the database answers."""
+    case = await _marked(here)
+    await _turn(here, case)
+    before = _stored(here, case)
+
+    async def lost():
+        raise _refused("server closed the connection")
+
+    here.steps["committed" if landed else "commit"] = lost
+    with pytest.raises(ArchivingStopped, match="the database"):
+        await _undo(here, case)
+    assert await here.held(case) and _stored(here, case) == before
+    assert len(await _rows(here, case)) == 1
+    await _lapse(here, case)
+    assert (await _look(here, case)).kind == ("cleared" if landed else "good")
+    assert _stored(here, case) == before
+
+
+@on_sqlite
+async def test_an_archive_written_since_the_manifest_was_read_is_left(
+    here,  # noqa: F811
+):
+    case = await _marked(here)
+    rows = []
+
+    async def renewed():
+        await _archive_of_what_is_there(here, case)
+        rows.append(await _whole(here, case))
+
+    here.steps["lock"] = renewed
+    assert (await _undo(here, case)).kind == "later"
+    assert [await _whole(here, case)] == rows
+    assert (await _undo(here, case)).kind == "undone"
+
+
+@pytest.mark.parametrize("db", [_POSTGRESQL], indirect=True)
+async def test_a_row_of_the_case_that_another_holds_is_not_waited_for(
+    here,  # noqa: F811
+):
+    case = await here.case(turns=[here.now - 101 * DAY])
+    await here.run()
+    before = await _whole(here, case)
+    async with here.world.engine.begin() as conn:
+        held = select(_TABLES["case_messages"].c.message_id)
+        of_it = _TABLES["case_messages"].c.case_id == case
+        assert (await conn.execute(held.where(of_it).with_for_update())).all()
+        assert (await _look(here, case)).kind == "later"
+        assert (await _undo(here, case)).kind == "later"
+    assert await _whole(here, case) == before
+    assert (await _undo(here, case)).kind == "undone"
+
+
+async def test_the_orphan_sweep_passes_over_what_a_kept_archive_names(
+    here, monkeypatch  # noqa: F811
+):
+    """On PostgreSQL as the sweep's own role: a role that row security applies to
+    would not see the rows, and the sweep would take the uploads without a word."""
+    cases = [await _marked(here, enterprise=n) for n in (0, 1)]
+    live, stray = await here.case(DAY), await here.case(DAY)
+    for n, case in enumerate(cases):
+        await here.rows("UPDATE cases SET title = 'new' WHERE case_id = :c", c=case)
+        assert (await _undo(here, case, enterprise=n)).kind == "failed"
+    uploads = {c: _upload(here, c, int(c == cases[1])) for c in (*cases, live, stray)}
+    for case in (*cases, stray):  # their rows are gone
+        await here.rows("DELETE FROM uploaded_files WHERE case_id = :c", c=case)
+    for path in uploads.values():
+        sidecar = {"linked": False, "uploaded_at": "2026-01-01T00:00:00+00:00"}
+        path.with_name(f"{path.name}.meta.json").write_text(json.dumps(sidecar))
+    if here.db.kind == "postgresql":
+        role = f"fm_sweep_{uuid4().hex[:8]}"
+        await _create_maintenance_role(here.db.owner, role)
+        await _reopen(monkeypatch, limited_url(here.db.owner, role, _PW))
+    refs = {str(uploads[live].relative_to(here.backend.storage_root))}
+    try:
+        swept = await cleanup_orphaned_files(here.files, 1, False, refs)
+    finally:
+        if here.db.kind == "postgresql":
+            await close_database()
+            await here.rows(drop_role_sql(role))
+    assert (swept["skipped_archived_case"], swept["deleted"]) == (2, 1)
+    assert [case for case, path in uploads.items() if not path.exists()] == [stray]
 
 
 # ------------------------------------------------------------- the daily run
@@ -738,6 +1050,7 @@ async def test_the_daily_run_removes_what_an_undo_left(here):  # noqa: F811
     assert not mine.exists()
 
 
+@on_sqlite
 async def test_neither_the_archiving_nor_the_checks_take_its_time(
     here,  # noqa: F811
 ):

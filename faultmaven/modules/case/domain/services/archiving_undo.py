@@ -1,18 +1,27 @@
 """Undoes the archiving of one case (#3576), *The undo* in
 ``docs/architecture/data-and-storage/case-archiving.md``: one transaction makes it
-live again, and only then are its archives removed from storage."""
+live again. Archives are removed after it only if it found the case equal to the one
+that counts, and only those written since the mark."""
 
 import logging
 from dataclasses import dataclass
 from typing import Optional
 
-from faultmaven.exceptions import ServiceError
+from faultmaven.exceptions import CaseStorageError, ServiceError
 from faultmaven.infrastructure.concurrency.inflight import CaseKey, CaseTombstone
 from faultmaven.infrastructure.persistence.database import get_db_session
 from faultmaven.modules.case.domain.models.archiving import TRIM_AFTER, ArchivingEnd
-from faultmaven.modules.case.domain.services.case_archiving import CaseArchiver
-from faultmaven.modules.case.infrastructure.archiving import marking, undoing
-from faultmaven.modules.case.infrastructure.archiving.archive import remove_archive
+from faultmaven.modules.case.domain.services.case_archiving import (
+    CaseArchiver,
+    _OutcomeUnknown,
+)
+from faultmaven.modules.case.infrastructure.archiving import marking, trimming, undoing
+from faultmaven.modules.case.infrastructure.archiving.archive import (
+    ArchiveReadError,
+    archive_that_counts,
+    read_manifest,
+    remove_archive,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,53 +32,74 @@ class ArchivingUndo:
 
     archiver: CaseArchiver
 
-    async def look(self, case_id: str, enterprise_id: str) -> ArchivingEnd:
-        """What an undo would find. ``good``: it can be undone."""
-        async with get_db_session() as session:
-            found = await marking.case_archives(session, enterprise_id, case_id)
-        if why := _refusal(found):
-            return ArchivingEnd("refused", why)
-        if not found.marked:
-            return ArchivingEnd("cleared", "it is not archived")
-        said = f"archived {found.marked}, can be trimmed from "
-        said += f"{found.last_written + TRIM_AFTER}, archives: "
-        return ArchivingEnd("good", said + " ".join(sorted(found.archive_ids)))
-
-    async def undo(self, case_id: str, enterprise_id: str, actor: str) -> ArchivingEnd:
-        """Undo it, and remove every archive of the case. Unless the end says that it
-        was undone, or an error that whether it was cannot be read, it was not."""
+    async def undo(
+        self, case_id: str, enterprise_id: str, actor: str, *, look: bool = False
+    ) -> ArchivingEnd:
+        """Undo it, and remove its archives if it is equal to the one that counts.
+        Unless the end says that it was undone, or an error that whether it was cannot
+        be read, it was not. ``look``: say what that would do. ``good``: it can be."""
         archiver, case = self.archiver, (enterprise_id, case_id)
 
         async def work(gate: CaseTombstone) -> ArchivingEnd:
-            ids, committing = [], False
+            archive, manifest, unread = None, {}, ""
             try:
                 async with get_db_session() as session:
-                    # In the job's order, and for its reason.
+                    archive = await archive_that_counts(session, *case)
+                manifest = archive and await read_manifest(archiver.storage, archive)
+            except ArchiveReadError as error:
+                unread = str(error)
+            except CaseStorageError:
+                unread = "storage did not give its manifest"
+            ids, why, committing = [], "", False
+            try:
+                async with get_db_session() as session:
+                    # In the order of the trim, and for its reasons.
+                    await trimming.bound_lock_waits(session)
                     await marking.lock_case(session, case_id)
                     if not await gate.held():
                         return ArchivingEnd("later")
                     found = await marking.case_archives(session, *case)
-                    if why := _refusal(found):
-                        return ArchivingEnd("refused", why)
+                    if refusal := _refusal(found):
+                        return ArchivingEnd("refused", refusal)
                     if found.marked:
-                        now = archiver.clock()
-                        await undoing.undo(session, *case, found, actor, now)
-                        ids = sorted(found.archive_ids)
+                        if await archive_that_counts(session, *case) != archive:
+                            return ArchivingEnd("later")
+                        of = (manifest, await trimming.lock_rows(session, case_id))
+                        why = unread or await trimming.difference(session, archive, *of)
+                        ids = [] if why else sorted(found.since_mark)
+                    if found.marked and not look:
+                        given = (ids, why, actor, archiver.clock())
+                        await undoing.undo(session, *case, found, *given)
                         committing = True  # last: an error before it committed nothing
-            except Exception:
-                if not committing or await archiver.is_recorded(case_id, ids[0]):
+            except Exception as error:
+                if trimming.was_busy(error):
+                    return ArchivingEnd("later")
+                if committing and not ids:  # no row that is gone would tell
+                    raise _OutcomeUnknown("the database") from error
+                if not committing or await archiver._is_recorded(case_id, ids[0]):
                     raise
                 # It was committed, and only the answer was lost.
-            return await self._remove_archives(case, gate, ids)
+            kept = " ".join(sorted(found.archive_ids - set(ids)))
+            kept = f"; archives kept: {kept}" * bool(kept) + f" ({why})" * bool(why)
+            if look and found.marked:
+                until = found.last_written + TRIM_AFTER
+                said = f"archived {found.marked}, can be trimmed from {until}, an undo"
+                said += f" removes archives: {' '.join(ids) or 'none'}"
+                return ArchivingEnd("good", said + kept)
+            if why:
+                return ArchivingEnd("failed", f"it was undone{kept}")
+            said = "it was undone" if found.marked else "it is not archived"
+            end = ArchivingEnd("undone" if found.marked else "cleared", said + kept)
+            return end if look else await self._remove_archives(case, gate, ids, end)
 
         failed = "The archiving of case %s was not undone: %s"
-        return await archiver.under_the_gate(case, work, failed)
+        return await archiver._under_the_gate(case, work, failed)
 
     async def _remove_archives(
-        self, case: CaseKey, gate: CaseTombstone, ids: list[str]
+        self, case: CaseKey, gate: CaseTombstone, ids: list[str], end: ArchivingEnd
     ) -> ArchivingEnd:
         """Remove these, also when the gate is lost: no new row can name them. Then,
-        under the gate, what else storage has. The case is live: no error is raised."""
+        under the gate, what else no row names. The case is live: no error is raised."""
         (enterprise_id, case_id), gone, more = case, {}, None
         for id in ids:
             try:
@@ -82,15 +112,13 @@ class ArchivingUndo:
         except Exception as error:  # noqa: BLE001
             logger.error("Archives of case %s may be left", case_id, exc_info=error)
         gone |= more or {}
-        removed, left = (
-            " ".join(i for i in gone if gone[i] is b) for b in (True, False)
-        )
-        said = "it was undone" if ids else "it is not archived"
-        said += f"; archives removed: {removed or 'none'}"
+        removed = " ".join(id for id in gone if gone[id])
+        left = " ".join(id for id in gone if not gone[id])
+        said = f"{end.reason}; archives removed: {removed or 'none'}"
         if more is None or left:
             said += f"; may be left in storage: {left or 'not known'}"
             return ArchivingEnd("failed", said)
-        return ArchivingEnd("undone" if ids else "cleared", said)
+        return end._replace(reason=said)
 
 
 def _refusal(found: Optional[marking.CaseArchives]) -> str:

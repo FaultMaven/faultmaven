@@ -23,7 +23,7 @@ CASE = ["--enterprise-id", "ent_1", "--case", "case_1"]
 
 @pytest.fixture
 def undo(deployment, monkeypatch):  # noqa: F811
-    made = SimpleNamespace(look=AsyncMock(), undo=AsyncMock(), bind=AsyncMock())
+    made = SimpleNamespace(undo=AsyncMock(), bind=AsyncMock())
     service = SimpleNamespace(archiving_undo=made)
     container = SimpleNamespace(
         initialize=deployment.initialize, get_case_service=lambda: service
@@ -53,18 +53,18 @@ def test_it_undoes_as_the_operator_and_says_how_it_ended(
     undo.undo.return_value = ArchivingEnd(kind, "" if kind == "later" else "why")
     assert _main(monkeypatch, *CASE, "--yes") == code
     undo.bind.assert_awaited_once_with("ent_1")
-    undo.undo.assert_awaited_once_with("case_1", "ent_1", "tester@host")
-    undo.look.assert_not_awaited()
+    given = ("case_1", "ent_1", "tester@host")
+    undo.undo.assert_awaited_once_with(*given, look=False)
     why = "it is in use" if kind == "later" else "why"
     assert capsys.readouterr().out == f"Case case_1: {kind}, {why}\n"
 
 
 @pytest.mark.parametrize("kind, code", [("good", 0), ("cleared", 0), ("refused", 1)])
 def test_a_dry_run_only_looks(undo, monkeypatch, capsys, kind, code):
-    undo.look.return_value = ArchivingEnd(kind, "why")
+    undo.undo.return_value = ArchivingEnd(kind, "why")
     assert _main(monkeypatch, *CASE, "--dry-run") == code
-    undo.look.assert_awaited_once_with("case_1", "ent_1")
-    undo.undo.assert_not_awaited()
+    given = ("case_1", "ent_1", "tester@host")
+    undo.undo.assert_awaited_once_with(*given, look=True)
     said = f"Dry run, nothing written. Case case_1: {kind}, why\n"
     assert capsys.readouterr().out == said
 

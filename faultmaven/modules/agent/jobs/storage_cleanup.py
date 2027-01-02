@@ -47,9 +47,9 @@ first armed run. Both signals must agree before anything is deleted.
 
 A case's archive names its uploads where they are, and once the case is trimmed
 (#3576) their ``uploaded_files`` rows are gone. So before it deletes anything the
-sweep asks the database once which of the remaining orphans belong to a case with
-``archived_at`` set, by the case id in the key and the one in the sidecar, and
-passes over those (``skipped_archived_case``).
+sweep asks the database once which of the remaining orphans belong to a case that
+is archived or has an archive's row, which an undo can keep, by the case id in the
+key and the one in the sidecar, and passes over those (``skipped_archived_case``).
 
 ## Sidecar pairing
 
@@ -306,7 +306,8 @@ async def load_referenced_storage_refs(container: Any) -> Set[str]:
 
 
 _ARCHIVED = text(
-    "SELECT case_id FROM cases WHERE case_id IN :ids AND archived_at IS NOT NULL"
+    "SELECT c.case_id FROM cases c WHERE c.case_id IN :ids AND (c.archived_at IS NOT "
+    "NULL OR EXISTS (SELECT 1 FROM case_archives a WHERE a.case_id = c.case_id))"
 ).bindparams(bindparam("ids", expanding=True))
 
 #: Below what either database takes as the parameters of one statement.
@@ -322,7 +323,7 @@ def _case_ids(storage_key: str, payload: dict[str, Any]) -> Set[str]:
 
 
 async def load_archived_case_ids(case_ids: Set[str]) -> Set[str]:
-    """Which of ``case_ids`` are archived (``cases.archived_at``)."""
+    """Which of ``case_ids`` are marked as archived or have an archive."""
     ids, archived = sorted(case_ids), set()
     async with get_db_session() as session:
         for start in range(0, len(ids), _IDS_PER_STATEMENT):

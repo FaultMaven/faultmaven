@@ -3,8 +3,9 @@ and its database role. The case is live again as it was, and its 90 days begin a
 
 Exit codes
 ----------
-| 0 | undone, or it was not archived, and no archive of it is left; or a dry run |
-| 1 | refused, or failed: nothing was changed unless it says so. Then run it again |
+| 0 | undone, or it was not archived: an archive that is kept is named; or a dry run |
+| 1 | refused or failed: nothing was changed unless it says so, as where the case was
+      undone and its archives were kept or may be left. Then run it again |
 | 2 | argparse usage error |
 """
 
@@ -44,10 +45,8 @@ async def undo_case_archiving(args: argparse.Namespace) -> int:
     try:
         await bind_and_load_enterprise(args.enterprise_id)
         undo = container.get_case_service().archiving_undo
-        if args.dry_run:
-            end = await undo.look(args.case, args.enterprise_id)
-        else:
-            end = await undo.undo(args.case, args.enterprise_id, _actor())
+        given = (args.case, args.enterprise_id, _actor())
+        end = await undo.undo(*given, look=args.dry_run)
     except EnterpriseRefused as exc:
         print(f"❌ {refusal_text(exc)}", file=sys.stderr)
         return 1

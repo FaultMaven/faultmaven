@@ -18,7 +18,7 @@ CLEARED_FOR = timedelta(days=60)
 #: Of a check. ``bad``: the case needs a new archive. ``renewed``: it got one.
 #: ``damaged``: the case is trimmed, and gets none.
 _OfACheck = Literal["good", "bad", "renewed", "damaged"]
-#: Of an undo: the case is live again, or it was before. No archive of it is left.
+#: Of an undo: the case is live again, or it was before. What it kept is named.
 _OfAnUndo = Literal["undone", "cleared"]
 
 #: Of a trim, which can be ``bad`` too. ``trimmable``: it would have been trimmed.

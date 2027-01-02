@@ -321,7 +321,7 @@ async def test_a_row_of_another_enterprise_does_not_count(here):  # noqa: F811
     assert await _is_good(here, case)
 
 
-async def test_a_case_whose_objects_a_failed_delete_cleared(here):  # noqa: F811
+async def test_a_case_whose_objects_a_failed_delete_cleared(here, caplog):  # noqa: F811
     """It is marked and has a row. Its upload is gone too, so it is refused, every
     day, until an operator accepts that."""
     case = await _marked(here)
@@ -335,6 +335,7 @@ async def test_a_case_whose_objects_a_failed_delete_cleared(here):  # noqa: F811
         lost += f"refused, uploads that are not in storage: {file_id}"
         assert (run.wrong, run.failed) == ({case: lost}, True)
         assert (_stored(here, case), len(await _rows(here, case))) == ({}, 1)
+    assert "archived uncompared" not in caplog.text  # nothing was archived yet
     run = await here.run(only=case, accept_missing=True)
     assert (run.checks["renewed"], run.failed) == (1, True)
     assert not (await here.run()).failed

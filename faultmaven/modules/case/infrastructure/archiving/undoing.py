@@ -5,7 +5,7 @@ import json
 from datetime import datetime
 from typing import Any, List
 
-from sqlalchemy import text
+from sqlalchemy import String, bindparam, text
 
 from faultmaven.infrastructure.persistence.models import UserAuditLogModel
 from faultmaven.models.interfaces_user import AuditCategory, AuditEventType
@@ -29,18 +29,21 @@ async def undo(
     enterprise_id: str,
     case_id: str,
     found: CaseArchives,
+    archive_ids: List[str],
+    why_kept: str,
     actor: str,
     now: datetime,
 ) -> None:
-    """Clear the mark, delete the rows of the archives, and write who did it. The mark
+    """Clear the mark, delete the rows of these archives, and write who did it. The mark
     is first: the database refuses that for a trimmed case, while its row is there."""
     of_it = {"case_id": case_id, "version": found.version, "now": now}
     marks = await session.execute(text(_CLEAR_THE_MARK).bindparams(**of_it))
-    query = "DELETE FROM case_archives WHERE case_id = :case_id"
-    rows = await session.execute(text(query), {"case_id": case_id})
-    if (marks.rowcount, rows.rowcount) != (1, len(found.archive_ids)):
+    query = "DELETE FROM case_archives WHERE case_id = :case_id AND archive_id IN :ids"
+    ids = bindparam("ids", archive_ids, String, expanding=True)  # its type, if empty
+    rows = await session.execute(text(query).bindparams(ids, case_id=case_id))
+    if (marks.rowcount, rows.rowcount) != (1, len(archive_ids)):
         raise RuntimeError("not the rows that were read")
-    details = {"archive_ids": sorted(found.archive_ids), "actor": actor}
+    details = {"archive_ids": archive_ids, "archives_kept": why_kept, "actor": actor}
     details |= {"tool": "fm-undo-case-archiving", "archived_at": str(found.marked)}
     audit = UserAuditLogModel(
         user_id=None,  # nobody is authenticated: ``actor`` is what the host says
