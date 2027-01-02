@@ -1294,7 +1294,7 @@ def _assemble_allocated(
             "provider": provider_name,
             "model": model_name,
             "assembled_tokens": total,
-            "prompt_target": target,
+            "prompt_target": resolved.prompt_target,
             "hard_ceiling": ceiling,
             "template_overhead": template_overhead,
         },

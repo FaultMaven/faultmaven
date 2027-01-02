@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
 import random
+import re
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -21,7 +23,7 @@ from faultmaven.core.investigation.kb_prompt import PromptSection
 from faultmaven.core.investigation.milestone_engine import turn_generation
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.prompts import fence
-from faultmaven.core.investigation.prompts.context_builder import evidence
+from faultmaven.core.investigation.prompts.context_builder import assembly, evidence
 from faultmaven.core.investigation.prompts.templates.assembly import PromptReport
 from faultmaven.infrastructure.llm.providers.azure_provider import AzureProvider
 from faultmaven.infrastructure.llm.providers.base import ProviderConfig
@@ -334,6 +336,65 @@ def test_the_quotes_still_missing_are_bought_last_and_the_report_counts_the_rest
     assert len(missing[0]) > len(missing[1]) > len(missing[2]) == 0
     assert cut[2] is None
     assert cut[1].natural - cut[1].allotted >= sum(map(_count, missing[1]))
+
+
+def _large_files_this_turn():
+    """Five large files sent this turn, and two from earlier ones sent again, each
+    cited by a row."""
+    again = [file(n, 1, _output(n, 3_600)) for n in (1, 2)]
+    for uf in again:
+        uf.mark_resubmitted(3)
+    files = [*again, *[file(n, 3, _output(n, 3_600)) for n in range(3, 8)]]
+    rows = [row(n, uf, extract=_quote(n, 3)) for n, uf in enumerate(again, 1)]
+    return case(3, files, rows)
+
+
+def test_the_room_shows_more_of_this_turns_files_in_full():
+    a_case = _large_files_this_turn()
+    plain, roomy = (_built(a_case, files_room=n).prompt for n in (0, ROOM))
+
+    before, after = _shown(plain, a_case), _shown(roomy, a_case)
+    whole = RANK.index(scores.WHOLE)
+    files = [uf.file_id for uf in a_case.uploaded_files]
+    assert 0 < [before[i] for i in files].count(whole) < len(files)
+    assert [after[i] for i in files] == [whole] * len(files)
+    assert all(after[key] >= before[key] for key in before)
+
+
+def test_no_row_says_a_file_is_not_shown_when_the_room_shows_it():
+    a_case = _large_files_this_turn()
+    marked = []
+    for room in (0, ROOM):
+        prompt = _built(a_case, files_room=room).prompt
+        rows = re.findall(r'<evidence [^>]*id="ev_[^>]*>', prompt)
+        assert len(rows) == 2
+        marked.append(['text="not shown"' in opening for opening in rows])
+    assert marked == [[True, True], [False, False]]
+
+
+def test_the_record_and_the_log_hold_the_target_with_the_room(caplog):
+    logger = "faultmaven.core.investigation.prompts.templates.assembly"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    a_case = _large_files_this_turn()
+    targets = [
+        _built(a_case, files_room=n).report.allocation.target_tokens for n in (0, ROOM)
+    ]
+    assert targets[1] - targets[0] == ROOM
+    lines = [r for r in caplog.records if r.getMessage() == "prompt_budget_ok"]
+    assert [line.prompt_target for line in lines] == targets
+
+
+def test_the_sections_are_sized_on_the_head_without_the_room():
+    sized, allocate = [], assembly._allocate_sections
+
+    def spy(**kwargs):
+        sized.append(kwargs["evidence_head_chars"])
+        return allocate(**kwargs)
+
+    with patch.object(assembly, "_allocate_sections", spy):
+        _built(_large_files_this_turn(), files_room=ROOM)
+    *_, plain, roomy = sized
+    assert roomy == plain > 0
 
 
 def test_a_cut_file_is_shown_whole_up_to_four_item_caps(monkeypatch):
