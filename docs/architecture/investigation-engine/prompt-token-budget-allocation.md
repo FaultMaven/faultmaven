@@ -721,8 +721,8 @@ keeps the largest render that fits. The stubs, ids, fence structure and the
 notice's own cap stay, and a cut user message is marked as cut. The measure is
 cl100k when tiktoken can load it and the UTF-8 byte count when it cannot, so it
 never understates. It covers the prompt the engine assembles: the response
-schema some providers need in the prompt is added when the call is sent, outside
-every prompt budget, the main prompt's too.
+schema and its rules, which some providers need in the prompt, are added when the
+call is sent, outside every prompt budget, the main prompt's too.
 
 **The files' room.** On a step that can search no file, room that is free goes to the
 case's files. It is one of two:
@@ -740,12 +740,12 @@ several small ones that the caller's room alone would show. So that answer can l
 room empty (§15, item 4).
 
 The prompt is that of the steps above, byte for byte but for the clock, which each build
-reads anew, and the evidence block: every section is sized with the block as fitted without the room, and the block is then
-replaced by that fit with the room added to it. So no file, row or quote is shown less
-fully for it. The larger build also tries the fence value of the one it grows, and has
-another only when its content holds that one or needs the corrective retry
-(`prompts/fence.py`, "Scope"). What the block does not use of the room stays unused. The
-fallback prompt gets no such room.
+reads anew, and the evidence block: every section is sized with the block as fitted
+without the room, and the block is then replaced by that fit with the room added to it.
+So no file, row or quote is shown less fully for it. The larger build also tries the
+fence value of the one it grows, and has another only when its content holds that one or
+needs the corrective retry (`prompts/fence.py`, "Scope"). What the block does not use of
+the room stays unused. The fallback prompt gets no such room.
 
 The room leaves the margin free under the model's window. The larger prompt is counted
 again, because a new fence value can cost more on every tag. It is sent only within the
@@ -756,19 +756,16 @@ The room also shows whole a file that the per-item cap had cut, up to four item 
 so a single cut file is enough for a step to use it.
 
 **What a schema sent as text costs.** A provider that is sent the schema as text receives
-it beyond the target. A step that can search no file now fills the target where it left
-room before. So a server whose input limit lies below the target plus the schema rejects
-more turns than before, and each is tried once more with the fallback prompt (§7.1).
+the schema and its rules beyond the target. A step that can search no file now fills the
+target where it left room before. So a server whose input limit lies below the target
+plus the schema and its rules rejects more turns than before, and each is tried once more
+with the fallback prompt (§7.1).
 
 The remedy is an entry for the model in `MODEL_CONTEXT_WINDOWS` whose `response_reserve`
-covers the schema as well as the reply, or a `PROMPT_TARGET_TOKENS` no higher than the
-window less both. A reserve for the reply alone is not enough. An example at DIAGNOSIS, in
-the production model's tokens (`azure`), with a window of 48,000, a reply of 8,000 and a
-schema of 16,562: a reserve of 8,000 leaves the target at 32,000, and a full prompt, the
-schema and the reply come to about 56,000. A reserve of 24,600 lowers the target to
-23,400, and the request fits. But that target is below the DIAGNOSIS template ("Where the
-boundary is", above), so the step gets the fallback prompt. With this schema and reply
-the full template needs a window of about 50,000.
+covers the reply and all that the send adds after the prompt is budgeted (the schema and
+its rules), or a `PROMPT_TARGET_TOKENS` no higher than the window less those. Neither
+takes the target below 2,000 tokens. A target below the stage's template gets the
+fallback prompt.
 
 A fallback provider that needs the text after a prompt with the caller's room is sent
 both, so up to that many tokens more.
