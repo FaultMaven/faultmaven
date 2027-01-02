@@ -9,7 +9,7 @@ were reached while all detector tests stayed green.
 
 These tests drive ``process_turn`` through the real ``_process_turn_impl``
 with only the LLM seam stubbed, returning a REAL
-``InvestigationResponse_Diagnosis`` — the schema production selects for an
+``InvestigationResponse`` — the schema production selects for an
 INVESTIGATING case at the default DIAGNOSIS stage (a ``_General`` stand-in
 would drift from the dispatch the real turn takes). Assertions use the
 imported notice constants, never re-typed fragments, so a wording edit can't
@@ -28,7 +28,7 @@ from faultmaven.core.investigation.milestone_engine.response_synthesis import (
     _NARRATION_OVERCLAIM_NOTICE_PENDING,
     _narration_asserts_disposition,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.modules.case.domain.models.case import Case
 from tests.case_builders import investigating_case
 
@@ -83,7 +83,7 @@ def _make_engine(prose: str) -> MilestoneEngine:
     llm.config.default_model = "test-model"
     engine = MilestoneEngine(llm, _make_repo(), investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis.model_validate(
+        return_value=InvestigationResponse.model_validate(
             {"agent_response": prose, "state_updates": {}}
         )
     )
@@ -129,7 +129,7 @@ async def test_overclaim_with_pending_transition_uses_pending_variant():
     PENDING wording to both surfaces."""
     engine = _make_engine(_OVERCLAIM_PROSE)
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis.model_validate(
+        return_value=InvestigationResponse.model_validate(
             {
                 "agent_response": _OVERCLAIM_PROSE,
                 "state_updates": {"proposed_transition": {"to_state": "resolved"}},

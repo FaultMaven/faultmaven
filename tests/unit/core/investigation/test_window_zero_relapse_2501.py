@@ -33,7 +33,7 @@ from faultmaven.core.investigation.progress_monitor import ProgressMonitor
 from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.core.investigation.terminal_transitions import (
     ResolutionReadiness,
     assess_resolution_readiness,
@@ -141,9 +141,7 @@ async def _silent_turn(case, turn: int, message: str, **process) -> dict:
     """Turn ``turn`` through ``process_turn``, the model proposing nothing."""
     engine = MilestoneEngine(MagicMock(), _make_repo(), investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
-            agent_response="Noted.", state_updates={}
-        )
+        return_value=InvestigationResponse(agent_response="Noted.", state_updates={})
     )
     case.current_turn = turn
     return await engine.process_turn(

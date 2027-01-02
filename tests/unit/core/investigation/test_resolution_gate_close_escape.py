@@ -25,7 +25,7 @@ from faultmaven.core.investigation.milestone_engine.turn_commit import TurnCommi
 from faultmaven.core.investigation.offers import remember_resolve_request
 from faultmaven.core.investigation.schemas import (
     EvidenceToAdd,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     ProposedTransition,
 )
 from faultmaven.modules.case.contracts import ProblemStatus, UploadedFile
@@ -290,7 +290,7 @@ async def test_steps_zero_ready_reproposal_stands_on_a_real_turn(model_proposes)
     _asked_last_turn(case)
     verifying, support = ensure_subjects(case)
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="Good, the index removed the full scans.",
             state_updates={
                 "evidence_to_add": [

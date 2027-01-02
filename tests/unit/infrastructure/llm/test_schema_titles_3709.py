@@ -20,9 +20,7 @@ from faultmaven.core.investigation.milestone_engine.tool_messages import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     TerminalResponse,
 )
 from faultmaven.infrastructure.llm.structured_output_capability import (
@@ -43,9 +41,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.llm]
 
 MODELS = [
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     TerminalResponse,
 ]
 _TITLE = re.compile(r'"title"\s*:\s*"([^"]*)"')

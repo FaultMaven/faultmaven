@@ -126,7 +126,7 @@ class TestSummarizeResponse:
             "content": [
                 {"type": "thinking"},
                 {"type": "text"},
-                {"type": "tool_use", "name": "InvestigationResponse_Diagnosis"},
+                {"type": "tool_use", "name": "InvestigationResponse"},
             ],
             "usage": {
                 "input_tokens": 6100,
@@ -144,7 +144,7 @@ class TestSummarizeResponse:
         assert row["blocks"] == [
             "thinking",
             "text",
-            "tool_use:InvestigationResponse_Diagnosis",
+            "tool_use:InvestigationResponse",
         ]
         assert row["elapsed_s"] == 49.0
 

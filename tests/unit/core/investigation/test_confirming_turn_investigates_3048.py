@@ -24,7 +24,7 @@ from faultmaven.core.investigation.milestone_engine.transition_consent import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
 )
 from faultmaven.modules.case.contracts import (
     CaseState,
@@ -95,9 +95,9 @@ def _inquiry_reply(*, statement=None, confirmed=False) -> InquiryResponse:
     )
 
 
-def _verifying_reply() -> InvestigationResponse_Diagnosis:
+def _verifying_reply() -> InvestigationResponse:
     """Records the symptom row from the T1 paste and claims the symptom."""
-    return InvestigationResponse_Diagnosis.model_validate(
+    return InvestigationResponse.model_validate(
         {
             "agent_response": "Your status output shows the unit failed at start.",
             "state_updates": {
@@ -163,7 +163,7 @@ async def test_the_confirming_turn_records_the_t1_paste_and_verifies(consent):
     result = await engine.process_turn(case, **consent, redaction_ctx=None)
 
     schema, prompt = seam.calls[-1]
-    assert schema is InvestigationResponse_Diagnosis
+    assert schema is InvestigationResponse
     # The T1 paste is in the T2 prompt, citable by its file_id, named by the
     # turn it arrived on.
     block = re.search(rf'<uploaded_file file_id="{PASTE_ID}"[^>]*>', prompt)
@@ -182,7 +182,7 @@ async def test_the_confirming_turn_records_the_t1_paste_and_verifies(consent):
 async def test_the_transition_runs_once_before_the_call(consent):
     seam = _Seam(
         _inquiry_reply(statement=STATEMENT),
-        InvestigationResponse_Diagnosis(agent_response="Looking.", state_updates={}),
+        InvestigationResponse(agent_response="Looking.", state_updates={}),
     )
     engine, case = await _after_t1(seam)
     states_at_call = []
@@ -291,9 +291,7 @@ async def test_the_t1_urgency_and_severity_reach_the_verification():
             },
         },
     )
-    seam = _Seam(
-        t1, InvestigationResponse_Diagnosis(agent_response="Looking.", state_updates={})
-    )
+    seam = _Seam(t1, InvestigationResponse(agent_response="Looking.", state_updates={}))
     engine, case = await _after_t1(seam)
 
     await engine.process_turn(case, **CLICK, redaction_ctx=None)
@@ -311,7 +309,7 @@ async def test_an_upload_on_the_confirming_turn_forces_the_reading_tools():
     INVESTIGATING turn with a fresh evidence-bearing upload."""
     seam = _Seam(
         _inquiry_reply(statement=STATEMENT),
-        InvestigationResponse_Diagnosis(agent_response="Looking.", state_updates={}),
+        InvestigationResponse(agent_response="Looking.", state_updates={}),
     )
     engine, case = await _after_t1(seam)
     fresh = UploadedFile(

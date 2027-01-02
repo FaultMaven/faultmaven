@@ -30,7 +30,7 @@ from sqlalchemy.pool import NullPool
 from faultmaven.api.v1.auth_dependencies import require_authentication
 from faultmaven.api.v1.dependencies import get_investigation_service
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.infrastructure.concurrency import inflight
 from faultmaven.infrastructure.concurrency.inflight import CaseDeleteGate
 from faultmaven.infrastructure.persistence.case_vector_store import CaseVectorStore
@@ -166,9 +166,7 @@ async def world(tmp_path, monkeypatch):
         conversion_service=conversion,
     )
     generate = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
-            agent_response=REPLY, state_updates={}
-        )
+        return_value=InvestigationResponse(agent_response=REPLY, state_updates={})
     )
     milestone_engine.generator.generate_structured_output = generate
     cap = MagicMock()

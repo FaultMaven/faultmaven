@@ -30,7 +30,7 @@ from faultmaven.core.investigation.narration.offers import (
 from faultmaven.core.investigation.narration.replies import closed_line
 from faultmaven.core.investigation.outcome import narration_outcome
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneUpdates,
 )
 from faultmaven.modules.case.contracts import (
@@ -533,7 +533,7 @@ class TestTheRuledTraces:
 
 
 def _deferred_turn():
-    return InvestigationResponse_Diagnosis(
+    return InvestigationResponse(
         agent_response="Noted.",
         state_updates={"milestones": MilestoneUpdates(solution_feasible="deferred")},
     )

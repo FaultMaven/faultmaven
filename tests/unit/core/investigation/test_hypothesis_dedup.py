@@ -42,7 +42,7 @@ from faultmaven.core.investigation.schemas import (
     HypothesisEvidenceLinkToAdd,
     HypothesisToAdd,
     HypothesisUpdate,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
 )
 from faultmaven.core.investigation.verification_status import work_gate_passed
 from faultmaven.modules.case.contracts import (
@@ -59,7 +59,7 @@ from tests.case_builders import investigating_case
 
 pytestmark = pytest.mark.unit
 
-_DSU = InvestigationResponse_Diagnosis.DiagnosisStateUpdate
+_DSU = InvestigationResponse.InvestigationStateUpdate
 
 
 # --------------------------------------------------------------------------

@@ -26,7 +26,7 @@ from faultmaven.core.investigation.milestone_engine.response_application import 
 )
 from faultmaven.core.investigation.schemas import (
     EvidenceTrail,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
 )
@@ -79,9 +79,9 @@ def _case() -> Case:
     return case
 
 
-def _claim(evidence_analyzed: list[str]) -> InvestigationResponse_Diagnosis:
+def _claim(evidence_analyzed: list[str]) -> InvestigationResponse:
     """``symptom_verified=True``, justified, citing ``evidence_analyzed``."""
-    return InvestigationResponse_Diagnosis(
+    return InvestigationResponse(
         agent_response="The turn-1 log confirms the latency.",
         evidence_trail=EvidenceTrail(
             evidence_analyzed=evidence_analyzed,
@@ -89,13 +89,13 @@ def _claim(evidence_analyzed: list[str]) -> InvestigationResponse_Diagnosis:
                 symptom_verified="Requests at 3.9-4.1s in the turn-1 log"
             ),
         ),
-        state_updates=InvestigationResponse_Diagnosis.DiagnosisStateUpdate(
+        state_updates=InvestigationResponse.InvestigationStateUpdate(
             milestones=MilestoneUpdates(symptom_verified=True)
         ),
     )
 
 
-async def _apply(response: InvestigationResponse_Diagnosis):
+async def _apply(response: InvestigationResponse):
     applier = ResponseApplier(deps=EngineDeps())
     return await applier.process_response_structured(
         _case(), "the latency is still there", response

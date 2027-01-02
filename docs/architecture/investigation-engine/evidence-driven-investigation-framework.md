@@ -946,7 +946,7 @@ YOUR TASK:
 #### Why This Works
 
 - **Not a sub-stage boundary**: The LLM can still complete multiple milestones in one turn. The focus zone says "prioritize this" not "only do this."
-- **No schema change**: The response schema remains `InvestigationResponse_Diagnosis` regardless of focus zone.
+- **No schema change**: The response schema remains `InvestigationResponse` regardless of focus zone.
 - **No new templates**: The instruction set is still one template with conditional emphasis.
 - **Maps to evidence categories**: Verification zone expects `SYMPTOM_EVIDENCE`, RCA zone expects `CAUSAL_EVIDENCE`, solution zone is triggered programmatically. This aligns with `CATEGORY_MILESTONE_MAP`.
 - **Non-suppressive pending hold (INV-33)**: When `solution_proposed=True`, the emphasis holds for the fix's result WITHOUT freezing diagnosis. It names the exit — new evidence, a dispute, or a competing cause reopens root-cause analysis — because the earlier absolutist "do not request further evidence" frame stranded a live diagnostic thread while a fix sat pending (#656). The `pending_action` context supplies the specific proposal; the emphasis supplies the posture. The frame is DIAGNOSIS-only: once `solution_accepted` moves the case to TREATMENT, §8.6 owns the verify/extended-diagnosis prompt and this emphasis does not render.

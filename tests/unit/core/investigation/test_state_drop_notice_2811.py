@@ -50,7 +50,7 @@ from faultmaven.core.investigation.milestone_engine.structured_output import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
 )
 from faultmaven.infrastructure.llm.providers.base import (
     LLMResponse,
@@ -548,20 +548,18 @@ def test_the_tool_loop_parser_marks_the_response():
         id="c1",
         type="function",
         function={
-            "name": "InvestigationResponse_Diagnosis",
+            "name": "InvestigationResponse",
             "arguments": json.dumps(STRING_BODY),
         },
     )
-    parsed = _parse_schema_tool_call(call, InvestigationResponse_Diagnosis)
+    parsed = _parse_schema_tool_call(call, InvestigationResponse)
     assert parsed._state_drop is StateDrop.WHOLE
 
 
 def test_the_text_parser_marks_the_response():
     from faultmaven.core.investigation.schemas import StateDrop
 
-    parsed = _parse_text_as_schema(
-        json.dumps(STRING_BODY), InvestigationResponse_Diagnosis
-    )
+    parsed = _parse_text_as_schema(json.dumps(STRING_BODY), InvestigationResponse)
     assert parsed._state_drop is StateDrop.WHOLE
 
 
@@ -587,16 +585,14 @@ def test_a_cut_reaches_the_marker_from_tool_input_only(body):
         id="c1",
         type="function",
         function={
-            "name": "InvestigationResponse_Diagnosis",
+            "name": "InvestigationResponse",
             "arguments": json.dumps(body),
         },
     )
-    tool = _parse_schema_tool_call(call, InvestigationResponse_Diagnosis, cut=True)
+    tool = _parse_schema_tool_call(call, InvestigationResponse, cut=True)
     assert state_drop_of(tool) is StateDrop.WHOLE
 
-    text = _parse_text_as_schema(
-        json.dumps(body), InvestigationResponse_Diagnosis, cut=True
-    )
+    text = _parse_text_as_schema(json.dumps(body), InvestigationResponse, cut=True)
     assert state_drop_of(text) is None
     assert text.agent_response == MODEL_TEXT
 
@@ -608,7 +604,7 @@ async def test_the_single_shot_parser_marks_the_response():
 
     engine, _ = _engine(STRING_BODY)
     parsed = await engine.generator._generate_structured_output_inner(
-        "p", InvestigationResponse_Diagnosis, redaction_ctx=disabled_redaction()
+        "p", InvestigationResponse, redaction_ctx=disabled_redaction()
     )
     assert parsed._state_drop is StateDrop.WHOLE
 
@@ -636,14 +632,14 @@ def test_whole_wins_over_partial():
     itself once its fields are valid, an error the prune step cannot place."""
     from faultmaven.core.investigation.schemas import StateDrop
 
-    class RejectingState(InvestigationResponse_Diagnosis.DiagnosisStateUpdate):
+    class RejectingState(InvestigationResponse.InvestigationStateUpdate):
         @model_validator(mode="after")
         def _reject(self):
             if any(j.content == "unplaceable" for j in self.journal_entries):
                 raise ValueError("rejected at state_updates")
             return self
 
-    class Rejecting(InvestigationResponse_Diagnosis):
+    class Rejecting(InvestigationResponse):
         state_updates: RejectingState = Field(default_factory=RejectingState)
 
     seen = []
@@ -686,7 +682,7 @@ def test_whole_wins_over_partial():
             "agent_response": MODEL_TEXT,
             "state_updates": {"evidence_need_updates": [PRUNABLE_NEED]},
         },
-        InvestigationResponse_Diagnosis,
+        InvestigationResponse,
         pre_drop=StateDrop.WHOLE,
     )
     assert parsed._state_drop is StateDrop.WHOLE
@@ -697,14 +693,14 @@ def test_the_ladders_whole_wins_over_a_partial_pre_drop():
     ladder that then drops the whole state reports ``WHOLE``."""
     from faultmaven.core.investigation.schemas import StateDrop
 
-    class RejectingState(InvestigationResponse_Diagnosis.DiagnosisStateUpdate):
+    class RejectingState(InvestigationResponse.InvestigationStateUpdate):
         @model_validator(mode="after")
         def _reject(self):
             if any(j.content == "unplaceable" for j in self.journal_entries):
                 raise ValueError("rejected at state_updates")
             return self
 
-    class Rejecting(InvestigationResponse_Diagnosis):
+    class Rejecting(InvestigationResponse):
         state_updates: RejectingState = Field(default_factory=RejectingState)
 
     unplaceable = [{"entry_type": "finding", "content": "unplaceable"}]
@@ -799,7 +795,6 @@ UNAPPLIED = (
     "evidence_quality_issues",
     "final_summary_update",
     "documentation_links",
-    "solution_feedback",
 )
 
 

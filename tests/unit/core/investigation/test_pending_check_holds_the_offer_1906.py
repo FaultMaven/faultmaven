@@ -44,7 +44,7 @@ from faultmaven.core.investigation.prompts.templates.assembly import (
 )
 from faultmaven.core.investigation.schemas import (
     EvidenceNeedUpdate,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     SuggestedFollowUp,
 )
 from faultmaven.core.investigation.terminal_transitions import (
@@ -199,7 +199,7 @@ async def _turn(
         state_updates["evidence_need_updates"] = list(needs)
     if propose:
         state_updates["proposed_transition"] = {"to_state": propose}
-    response = InvestigationResponse_Diagnosis(
+    response = InvestigationResponse(
         agent_response="The unit runs the corrected binary again.",
         state_updates=state_updates,
         suggested_follow_ups=follow_ups,

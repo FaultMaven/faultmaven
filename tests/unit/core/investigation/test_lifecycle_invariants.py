@@ -897,20 +897,18 @@ class TestINV07_NoEvidenceDuringInquiry:
         )
 
     def test_inv07_investigation_state_updates_DO_have_evidence_to_add(self):
-        """Complementary assertion: ``DiagnosisStateUpdate`` and the other
+        """Complementary assertion: ``InvestigationStateUpdate`` and the other
         investigation-stage schemas DO have ``evidence_to_add``. The
         asymmetry between INQUIRY and INVESTIGATING is intentional —
         Evidence is born during INVESTIGATING, never during INQUIRY.
         """
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
 
-        diagnosis_fields = (
-            InvestigationResponse_Diagnosis.DiagnosisStateUpdate.model_fields
-        )
+        diagnosis_fields = InvestigationResponse.InvestigationStateUpdate.model_fields
         assert "evidence_to_add" in diagnosis_fields, (
-            "DiagnosisStateUpdate is expected to carry evidence_to_add. "
+            "InvestigationStateUpdate is expected to carry evidence_to_add. "
             "If this assertion fails alongside the INQUIRY one, the "
             "investigation phase has lost its evidence channel — a much "
             "more serious regression than the INV-07 invariant."

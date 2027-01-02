@@ -28,8 +28,7 @@ from faultmaven.core.investigation.schemas import (
     EvidenceToAdd,
     EvidenceTrail,
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     MilestoneUpdates,
     PreliminaryUrgency,
     ProblemConfirmation,
@@ -274,9 +273,9 @@ def _inquiry_response_with_evidence() -> InquiryResponse:
     )
 
 
-def _investigation_verification_response() -> InvestigationResponse_Diagnosis:
+def _investigation_verification_response() -> InvestigationResponse:
     """Investigation response with milestone progress (verification stage)."""
-    return InvestigationResponse_Diagnosis(
+    return InvestigationResponse(
         agent_response=(
             "Based on the logs, I can confirm the symptoms. The connection pool "
             "is being exhausted due to leaked connections from the new deployment. "
@@ -288,7 +287,7 @@ def _investigation_verification_response() -> InvestigationResponse_Diagnosis:
                 "symptom_verified": "Connection pool exhaustion confirmed via log evidence",
             },
         ),
-        state_updates=InvestigationResponse_Diagnosis.DiagnosisStateUpdate(
+        state_updates=InvestigationResponse.InvestigationStateUpdate(
             milestones=MilestoneUpdates(
                 symptom_verified=True,
             ),
@@ -308,7 +307,7 @@ def _investigation_verification_response() -> InvestigationResponse_Diagnosis:
 
 def _investigation_propose_resolved_response(
     verifying: str | None = None, support: str | None = None
-) -> InvestigationResponse_Treatment:
+) -> InvestigationResponse:
     """Investigation response: agent proposes resolution.
 
     Co-emits the backing ``causal_absence_evidence`` and
@@ -321,7 +320,7 @@ def _investigation_propose_resolved_response(
     testing the bypass. Each row names the row it re-checks (#1906 D1):
     ``support`` for the cause, ``verifying`` for the problem.
     """
-    return InvestigationResponse_Treatment(
+    return InvestigationResponse(
         agent_response=(
             "The root cause has been identified: a connection leak in the new "
             "database connection pool configuration. Rolling back fixed the issue."
@@ -333,7 +332,7 @@ def _investigation_propose_resolved_response(
                 "solution_accepted": "Configuration reverted; p99 returned to normal",
             },
         ),
-        state_updates=InvestigationResponse_Treatment.TreatmentStateUpdate(
+        state_updates=InvestigationResponse.InvestigationStateUpdate(
             milestones=MilestoneUpdates(
                 solution_proposed=True,
                 solution_accepted=True,
@@ -373,11 +372,11 @@ def _investigation_propose_resolved_response(
     )
 
 
-def _investigation_no_progress_response() -> InvestigationResponse_Diagnosis:
+def _investigation_no_progress_response() -> InvestigationResponse:
     """Investigation response with no milestone progress (conversation only)."""
-    return InvestigationResponse_Diagnosis(
+    return InvestigationResponse(
         agent_response="Can you provide more details about the issue?",
-        state_updates=InvestigationResponse_Diagnosis.DiagnosisStateUpdate(
+        state_updates=InvestigationResponse.InvestigationStateUpdate(
             outcome=TurnOutcome.CONVERSATION,
         ),
     )
@@ -1012,7 +1011,7 @@ class TestEvidenceAccumulation:
 
         # Turn 4: More evidence (timeline)
         case.current_turn = 4
-        response_turn4 = InvestigationResponse_Diagnosis(
+        response_turn4 = InvestigationResponse(
             agent_response="Root cause confirmed: v2.1.3 deployment introduced a DB connection leak.",
             evidence_trail=EvidenceTrail(
                 evidence_analyzed=["ev_placeholder"],
@@ -1020,7 +1019,7 @@ class TestEvidenceAccumulation:
                     "symptom_verified": "500s confirmed in logs from 14:03",
                 },
             ),
-            state_updates=InvestigationResponse_Diagnosis.DiagnosisStateUpdate(
+            state_updates=InvestigationResponse.InvestigationStateUpdate(
                 # Grounded emission: identification is engine-derived (INV-35),
                 # never an LLM flag. With root_cause_likelihood >= 0.7 AND the
                 # causal evidence grounding the chain root, the engine advances

@@ -41,7 +41,7 @@ from faultmaven.core.investigation.milestone_engine.terminal_replies import (
 )
 from faultmaven.core.investigation.offer_projection import project_offers
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     TurnPayload,
 )
 from faultmaven.core.investigation.turn_budget import (
@@ -156,7 +156,7 @@ def _resolved_actions(case: Case) -> list:
 def _engine(
     repository,
     *,
-    response: Optional[InvestigationResponse_Diagnosis] = None,
+    response: Optional[InvestigationResponse] = None,
     generate=None,
     conversion_service=None,
 ) -> MilestoneEngine:
@@ -169,7 +169,7 @@ def _engine(
     )
     engine.generator.generate_structured_output = generate or AsyncMock(
         return_value=response
-        or InvestigationResponse_Diagnosis(
+        or InvestigationResponse(
             agent_response="The 503s line up with pool saturation.", state_updates={}
         )
     )

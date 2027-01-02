@@ -363,7 +363,7 @@ def _single_shot_router():
 
 
 async def test_the_single_shot(env):
-    from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+    from faultmaven.core.investigation.schemas import InvestigationResponse
     from tests.case_builders import make_case
 
     router = _single_shot_router()
@@ -374,7 +374,7 @@ async def test_the_single_shot(env):
     async def send():
         await engine.generator.generate_structured_output(
             "prompt",
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
             case=make_case(description="VM will not start"),
             user_message="hi",
             redaction_ctx=disabled_redaction(),
@@ -493,7 +493,7 @@ async def test_a_reload_between_the_prompt_and_the_precheck(env, first, then):
     the prompt to the no-tools rebuild. Named none: the turn stays single-shot
     on the prompt it built."""
     from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
-    from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+    from faultmaven.core.investigation.schemas import InvestigationResponse
     from faultmaven.exceptions import ToolCallingUnsupportedError
     from tests.case_builders import make_case
     from tests.unit.core.investigation.test_milestone_engine_tool_loop import (
@@ -516,7 +516,7 @@ async def test_a_reload_between_the_prompt_and_the_precheck(env, first, then):
         await _reload(env, STRUCTURED_OUTPUT_PROVIDER=then)
         await engine.generator.generate_structured_output(
             "prompt",
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
             investigation_tools=engine.generator.build_da_tool_schemas(),
             tool_context=MagicMock(),
             case=make_case(description="VM will not start"),

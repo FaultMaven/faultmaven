@@ -9,8 +9,8 @@ starvation fallback within about 2k of the default (#3395 follow-up).
 
 Each investigating rendering is pinned within a narrow band under a
 ceiling, so growth fails here and becomes a decision, and a cut banks its
-saving by lowering the ceiling. The reply schema a stage sends beside its
-prompt has a ceiling too (#3709). One inequality, read from the declared
+saving by lowering the ceiling. The reply schema sent beside the prompt
+has a ceiling too (#3709). One inequality, read from the declared
 defaults, ties the largest rendering to the room the case needs beside it.
 The ceilings are absolute, not a ratio of the default: a ratio would hand
 the template more room whenever the default rises.
@@ -70,13 +70,11 @@ CEILINGS = {
     ("treatment", "no-tools"): 20_311,
     ("treatment", "every-tool"): 20_821,
 }
-#: The same for each stage's reply schema, as the tool that is sent. ``cause`` sends
-#: the one of ``symptom``.
+#: The same for each reply schema, as the tool that is sent. Every investigating
+#: stage sends the one of ``symptom`` (#3711).
 SCHEMA_CEILINGS = {
     "inquiry": 2_346,
-    "symptom": 12_449,
-    "mitigation": 9_116,
-    "treatment": 11_370,
+    "symptom": 12_416,
     "terminal": 931,
 }
 #: How far under its ceiling a rendering may sit before the ceiling must be

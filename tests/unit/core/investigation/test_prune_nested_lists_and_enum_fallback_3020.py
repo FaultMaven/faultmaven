@@ -30,7 +30,7 @@ from faultmaven.core.investigation.milestone_engine.response_synthesis import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     StateDrop,
 )
 
@@ -44,11 +44,11 @@ JOURNAL = {"entry_type": "decision", "content": "Check the audience claim next."
 def _ladder(body):
     """Validate *body* through the ladder; return (parsed, outcomes)."""
     with patch.object(so, "schema_validation_total") as outcomes:
-        parsed = so._validate_with_degradation(body, InvestigationResponse_Diagnosis)
+        parsed = so._validate_with_degradation(body, InvestigationResponse)
     return parsed, [c.kwargs["outcome"] for c in outcomes.labels.call_args_list]
 
 
-def _parse_text(body, schema=InvestigationResponse_Diagnosis):
+def _parse_text(body, schema=InvestigationResponse):
     """The text parser: the enum fixer, then the ladder (a real caller)."""
     with patch.object(so, "schema_validation_total") as outcomes:
         parsed = so._parse_text_as_schema(json.dumps(body), schema)
@@ -172,12 +172,12 @@ def test_a_list_path_it_cannot_walk_is_reported_as_unhandled():
         },
     }
     with pytest.raises(ValidationError) as caught:
-        InvestigationResponse_Diagnosis.model_validate_json(json.dumps(body))
+        InvestigationResponse.model_validate_json(json.dumps(body))
     # The same error against a body whose entry is gone: nothing to walk.
     walked = {**body, "state_updates": {"evidence_need_updates": []}}
 
     _, dropped, unhandled = so._prune_invalid_sub_records(
-        walked, caught.value, InvestigationResponse_Diagnosis
+        walked, caught.value, InvestigationResponse
     )
 
     assert dropped == []

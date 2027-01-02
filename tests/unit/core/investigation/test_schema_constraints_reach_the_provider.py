@@ -39,10 +39,7 @@ from faultmaven.core.investigation.milestone_engine.tool_messages import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_General,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     TerminalResponse,
 )
 from faultmaven.infrastructure.llm.providers.gemini import GeminiProvider
@@ -58,10 +55,7 @@ pytestmark = pytest.mark.unit
 ENGINE_SCHEMAS = [
     InquiryResponse,
     TerminalResponse,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
-    InvestigationResponse_General,
+    InvestigationResponse,
 ]
 
 #: Properties of the Gemini API's ``Schema`` message, from the v1beta discovery
@@ -205,7 +199,7 @@ def test_the_parametrised_guard_is_watching_something():
     """Declare where the rule above CAN be violated, and fail if it is looking
     nowhere.
 
-    Four of the six schemas carry value constraints; ``TerminalResponse``
+    ``InvestigationResponse`` carries value constraints; ``TerminalResponse``
     carries none (it is a closing summary, all free text), and
     ``InquiryResponse`` none since its one bounded field, ``knowledge_match``,
     was removed as never read, so their parametrisations assert vacuously and
@@ -219,10 +213,7 @@ def test_the_parametrised_guard_is_watching_something():
         if _count_keywords(m.model_json_schema())
     }
     assert set(declaring) == {
-        "InvestigationResponse_Diagnosis",
-        "InvestigationResponse_Mitigation",
-        "InvestigationResponse_Treatment",
-        "InvestigationResponse_General",
+        "InvestigationResponse",
     }, f"which schemas carry value constraints has changed: {sorted(declaring)}"
     assert all(
         "minimum" in counts and "maximum" in counts for counts in declaring.values()
@@ -237,7 +228,7 @@ def test_the_engine_schemas_actually_carry_the_constraint_this_bug_was_about():
     le=1)``; stripped, all three shipped Gemini models answer ``95`` when the
     prompt talks in percentages, and ``95`` is what the Python model rejects.
     """
-    wire = _tool_path_wire_schema(InvestigationResponse_Diagnosis)
+    wire = _tool_path_wire_schema(InvestigationResponse)
 
     bounded: List[str] = []
 

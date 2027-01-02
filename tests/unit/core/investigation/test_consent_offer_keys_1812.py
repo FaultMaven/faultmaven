@@ -58,7 +58,7 @@ from faultmaven.core.investigation.offer_projection import project_offers
 from faultmaven.core.investigation.offers import answer_offer, remember_resolve_request
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
 )
 from faultmaven.modules.case.contracts import AnswerKind, AnswerVia, ProblemStatus
 from faultmaven.modules.case.domain.models.case import Case
@@ -213,7 +213,7 @@ def _keys(follow_ups) -> list:
 
 
 def _investigation_reply():
-    return InvestigationResponse_Diagnosis(agent_response=REPLY, state_updates={})
+    return InvestigationResponse(agent_response=REPLY, state_updates={})
 
 
 @pytest.fixture
@@ -450,7 +450,7 @@ class TestAClickAnswersOnlyTheOfferItNames:
         not move."""
         case = _gate1_case()
         engine = _engine(
-            InvestigationResponse_Diagnosis(
+            InvestigationResponse(
                 agent_response="Starting the investigation.", state_updates={}
             )
         )

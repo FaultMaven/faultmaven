@@ -23,7 +23,7 @@ from faultmaven.core.investigation.milestone_engine import generation
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.prompts.templates import assembly as templates
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     TerminalResponse,
 )
 from faultmaven.exceptions import ToolCallingUnsupportedError
@@ -97,7 +97,7 @@ def _case(**kw):
 
 async def _turn(engine, case=None):
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis.model_validate(
+        return_value=InvestigationResponse.model_validate(
             {"agent_response": "Checking the pool.", "state_updates": {}}
         )
     )

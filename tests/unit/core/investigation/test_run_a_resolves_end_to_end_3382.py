@@ -24,7 +24,7 @@ import pytest
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.schemas import (
     EvidenceTrail,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneJustifications,
 )
 from faultmaven.core.investigation.terminal_transitions import (
@@ -94,7 +94,7 @@ async def _turn(engine, case, turn, message, state_updates, justify=None) -> str
         else None
     )
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="Noted.", state_updates=state_updates, evidence_trail=trail
         )
     )

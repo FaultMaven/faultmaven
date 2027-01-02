@@ -140,10 +140,7 @@ TOOL_NAMES = (
 #: module through ``confidence_repair``; tied to them by the same test.
 RESPONSE_SCHEMAS = (
     "InquiryResponse",
-    "InvestigationResponse_Diagnosis",
-    "InvestigationResponse_General",
-    "InvestigationResponse_Mitigation",
-    "InvestigationResponse_Treatment",
+    "InvestigationResponse",
     "TerminalResponse",
 )
 

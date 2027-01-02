@@ -231,10 +231,7 @@ def test_the_why_open_downgrade_reason_reaches_a_prompt_with_the_rule():
 def test_a_schema_that_names_the_test_goes_only_with_an_investigating_prompt():
     """On a strict-schema provider the response schema's descriptions reach
     the model beside the prompt. Every response model whose schema names the
-    test is one ``get_schema_for_stage`` serves, the INVESTIGATING prompts
-    above."""
-    stage_schemas = {schemas.get_schema_for_stage(s) for s in InvestigationStage}
-    stage_schemas.add(schemas.get_schema_for_stage(None))
+    test is the one sent with the INVESTIGATING prompts above."""
     response_models = [
         obj
         for obj in vars(schemas).values()
@@ -247,7 +244,4 @@ def test_a_schema_that_names_the_test_goes_only_with_an_investigating_prompt():
         for model in response_models
         if _shows_the_test(json.dumps(model.model_json_schema()))
     }
-    assert naming, "no response schema names the test: the pin has lost its subject"
-    assert naming <= stage_schemas
-    assert schemas.InquiryResponse not in naming
-    assert schemas.TerminalResponse not in naming
+    assert naming == {schemas.InvestigationResponse}

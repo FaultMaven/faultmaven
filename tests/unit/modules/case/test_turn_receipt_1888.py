@@ -58,7 +58,7 @@ from faultmaven.core.investigation.milestone_engine.terminal_replies import (
     GENERATE_RUNBOOK_PAYLOAD,
 )
 from faultmaven.core.investigation.offer_projection import project_offers
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.exceptions import CASE_TERMINAL
 from faultmaven.infrastructure.concurrency import inflight
 from faultmaven.infrastructure.concurrency.request_fingerprint import (
@@ -332,9 +332,7 @@ async def world(tmp_path, monkeypatch):
         conversion_service=conversion,
     )
     generate = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
-            agent_response=REPLY, state_updates={}
-        )
+        return_value=InvestigationResponse(agent_response=REPLY, state_updates={})
     )
     milestone_engine.generator.generate_structured_output = generate
     cap = MagicMock()
@@ -706,9 +704,7 @@ class TestADuplicateInFlight:
 
         async def _slow(*_args, **_kwargs):
             await gate.park()
-            return InvestigationResponse_Diagnosis(
-                agent_response=REPLY, state_updates={}
-            )
+            return InvestigationResponse(agent_response=REPLY, state_updates={})
 
         world.generate.side_effect = _slow
         first = asyncio.create_task(world.post(QUERY))
@@ -788,9 +784,7 @@ class TestADuplicateInFlight:
 
         async def _slow(*_args, **_kwargs):
             await gate.park()
-            return InvestigationResponse_Diagnosis(
-                agent_response=REPLY, state_updates={}
-            )
+            return InvestigationResponse(agent_response=REPLY, state_updates={})
 
         world.generate.side_effect = _slow
         real_lookup = world.repository.get_turn_receipt
@@ -956,9 +950,7 @@ class TestWithoutAClaim:
 
         async def _slow(*_args, **_kwargs):
             await gate.park()
-            return InvestigationResponse_Diagnosis(
-                agent_response=REPLY, state_updates={}
-            )
+            return InvestigationResponse(agent_response=REPLY, state_updates={})
 
         world.generate.side_effect = _slow
         real_lookup = world.repository.get_turn_receipt

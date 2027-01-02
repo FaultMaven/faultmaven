@@ -29,7 +29,7 @@ from faultmaven.core.investigation.milestone_engine.turn_records import (
     REFUSED_EVIDENCE_SLOT,
 )
 from faultmaven.core.investigation.problem_status import pending_revision
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.modules.case.contracts import (
     Case,
     EvidenceStance,
@@ -122,7 +122,7 @@ def _apply(engine, case, updates):
 
 def test_a_refused_row_creates_nothing_and_keeps_its_slot(engine):
     case = _case([_file()])
-    updates = InvestigationResponse_Diagnosis.DiagnosisStateUpdate.model_validate(
+    updates = InvestigationResponse.InvestigationStateUpdate.model_validate(
         {
             "evidence_to_add": [
                 _row(_MISSING_FILE_ID, "refused: names no file of the case"),
@@ -167,7 +167,7 @@ def test_a_ref_past_a_refused_row_lands_on_its_own_row(engine):
         rationale="test",
     )
     case.hypotheses[hypothesis.hypothesis_id] = hypothesis
-    updates = InvestigationResponse_Diagnosis.DiagnosisStateUpdate.model_validate(
+    updates = InvestigationResponse.InvestigationStateUpdate.model_validate(
         {
             "evidence_to_add": [
                 _row(_MISSING_FILE_ID, "refused"),
@@ -203,7 +203,7 @@ def test_a_revision_citing_a_row_past_a_refused_one_is_proposed(engine):
     refused for citing nothing because the first row was refused (#1930)."""
     case = _case([_file()])
     case.progress.problem_status = ProblemStatus.VERIFIED
-    updates = InvestigationResponse_Diagnosis.DiagnosisStateUpdate.model_validate(
+    updates = InvestigationResponse.InvestigationStateUpdate.model_validate(
         {
             "evidence_to_add": [
                 _row(_MISSING_FILE_ID, "refused"),

@@ -40,7 +40,7 @@ from faultmaven.core.investigation.prompts.templates.fallback import (
     get_fallback_prompt_for_case,
 )
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneUpdates,
     SolutionToAdd,
 )
@@ -381,7 +381,7 @@ async def test_a_decline_is_no_milestone():
     meta = await _turn(eng, case, 6, relief="declined")
     assert meta["milestones_completed"] == []
 
-    response = InvestigationResponse_Diagnosis(
+    response = InvestigationResponse(
         agent_response="Understood.",
         state_updates=_DSU(milestones=MilestoneUpdates(relief="declined")),
     )
@@ -395,7 +395,7 @@ async def test_an_off_enum_value_costs_the_field_and_is_reported():
         "agent_response": "Noted.",
         "state_updates": {"milestones": {"relief": "refused"}},
     }
-    parsed = _validate_with_degradation(body, InvestigationResponse_Diagnosis)
+    parsed = _validate_with_degradation(body, InvestigationResponse)
     assert parsed.state_updates.milestones.relief is None
     _case, meta = await eng.responses.process_response_structured(
         case, "no thanks", parsed

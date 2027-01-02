@@ -24,7 +24,7 @@ from faultmaven.core.investigation.prompts.templates.treatment import (
 )
 from faultmaven.core.investigation.schemas import (
     EvidenceTrail,
-    InvestigationResponse_Mitigation,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
 )
@@ -409,10 +409,10 @@ async def test_a_declared_mitigation_offers_the_close_in_its_own_words():
 
 
 def _response(value: str, justification: str | None):
-    updates = InvestigationResponse_Mitigation.MitigationStateUpdate(
+    updates = InvestigationResponse.InvestigationStateUpdate(
         milestones=MilestoneUpdates(mitigation_disposition=value)
     )
-    return InvestigationResponse_Mitigation(
+    return InvestigationResponse(
         agent_response="Noted.",
         state_updates=updates,
         evidence_trail=EvidenceTrail(

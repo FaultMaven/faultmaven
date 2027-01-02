@@ -750,7 +750,7 @@ class TestStructuredOutputDegradation:
 
     def test_prunes_invalid_evidence_keeps_valid(self):
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
 
         eng = self._engine()
@@ -779,7 +779,7 @@ class TestStructuredOutputDegradation:
                 ]
             },
         }
-        parsed = _validate_with_degradation(content, InvestigationResponse_Diagnosis)
+        parsed = _validate_with_degradation(content, InvestigationResponse)
         assert parsed.agent_response == "Here is my analysis."
         # the invalid entry is pruned; the valid one survives
         summaries = [e.summary for e in parsed.state_updates.evidence_to_add]
@@ -787,19 +787,19 @@ class TestStructuredOutputDegradation:
 
     def test_valid_response_passes_unchanged(self):
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
 
         eng = self._engine()
         content = {"agent_response": "All good.", "state_updates": {}}
-        parsed = _validate_with_degradation(content, InvestigationResponse_Diagnosis)
+        parsed = _validate_with_degradation(content, InvestigationResponse)
         assert parsed.agent_response == "All good."
 
     def test_conversational_fallback_drops_state_updates(self):
         # All evidence entries invalid -> after pruning, state_updates still has
         # the (now empty) list; the turn survives with the response text intact.
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
 
         eng = self._engine()
@@ -817,7 +817,7 @@ class TestStructuredOutputDegradation:
                 ]
             },
         }
-        parsed = _validate_with_degradation(content, InvestigationResponse_Diagnosis)
+        parsed = _validate_with_degradation(content, InvestigationResponse)
         assert parsed.agent_response == "Survives as conversation."
         assert parsed.state_updates.evidence_to_add == []
 
@@ -831,7 +831,7 @@ class TestStructuredOutputDegradation:
         import logging
 
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
 
         eng = self._engine()
@@ -852,9 +852,7 @@ class TestStructuredOutputDegradation:
         with caplog.at_level(
             logging.WARNING, logger="faultmaven.core.investigation.milestone_engine"
         ):
-            parsed = _validate_with_degradation(
-                content, InvestigationResponse_Diagnosis
-            )
+            parsed = _validate_with_degradation(content, InvestigationResponse)
         assert parsed.agent_response == ""  # structural only, no wording here
         # the model's valid work survives — state_updates are NOT dropped here
         summaries = [e.summary for e in parsed.state_updates.evidence_to_add]
@@ -868,12 +866,12 @@ class TestStructuredOutputDegradation:
         # unrepairable state_updates error. The turn must still survive — the
         # answer is blanked and the bad state is dropped, never a 500.
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
 
         eng = self._engine()
         content = {"state_updates": {"evidence_to_add": "should-be-a-list"}}
-        parsed = _validate_with_degradation(content, InvestigationResponse_Diagnosis)
+        parsed = _validate_with_degradation(content, InvestigationResponse)
         assert parsed.agent_response == ""  # blanked, no 500
 
     def test_fallback_logs_non_prunable_errors(self, caplog):
@@ -889,7 +887,7 @@ class TestStructuredOutputDegradation:
         from pydantic import ValidationError
 
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
 
         eng = self._engine()
@@ -900,9 +898,7 @@ class TestStructuredOutputDegradation:
         with caplog.at_level(
             logging.WARNING, logger="faultmaven.core.investigation.milestone_engine"
         ):
-            parsed = _validate_with_degradation(
-                content, InvestigationResponse_Diagnosis
-            )
+            parsed = _validate_with_degradation(content, InvestigationResponse)
         assert parsed.agent_response == "hi"  # turn survives, no 500
         degraded = [
             r for r in caplog.records if "structured_output_degraded" in r.getMessage()
@@ -912,7 +908,7 @@ class TestStructuredOutputDegradation:
         assert non_prunable, "fallback must log the non-prunable errors"
         assert any(loc == ["state_updates"] for loc, error_type in non_prunable)
         with pytest.raises(ValidationError) as raised:
-            InvestigationResponse_Diagnosis.model_validate_json(json.dumps(content))
+            InvestigationResponse.model_validate_json(json.dumps(content))
         messages = [
             e["msg"] for e in raised.value.errors() if e["loc"] == ("state_updates",)
         ]

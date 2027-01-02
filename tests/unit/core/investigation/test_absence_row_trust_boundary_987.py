@@ -1282,7 +1282,7 @@ def _engine_for_incident(emission: dict):
 
     from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
     from faultmaven.core.investigation.schemas import (
-        InvestigationResponse_Diagnosis,
+        InvestigationResponse,
     )
 
     llm = MagicMock()
@@ -1296,7 +1296,7 @@ def _engine_for_incident(emission: dict):
     repo.get = AsyncMock(side_effect=lambda cid: None)
     engine = MilestoneEngine(llm, repo, investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis.model_validate(emission)
+        return_value=InvestigationResponse.model_validate(emission)
     )
     return engine
 

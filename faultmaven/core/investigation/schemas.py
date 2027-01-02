@@ -10,7 +10,7 @@ Design Reference:
 - Investigation Architecture v2.0
 
 Key Features:
-- Stage-specific schemas (Dynamic Views) to minimize token usage
+- One schema per case state; every investigating stage sends the same one
 - Strict validation fields
 - Integration with Case domain models
 - Optional[List[T]] pattern for all list fields to handle LLM returning null
@@ -76,7 +76,6 @@ from faultmaven.modules.case.contracts import (
     EvidenceStance,
     HypothesisCategory,
     HypothesisState,
-    InvestigationStage,
     MitigationDisposition,
     NeedObtainability,
     NeedPriority,
@@ -373,7 +372,7 @@ class NullTolerantModel(BaseModel):
     and those are the harmless half — a validation error is loud. The dangerous
     half is silent: ``Optional[List[X]] = Field(default_factory=list)`` accepts
     the ``null``, so the field lands as ``None`` where every previous turn gave
-    it ``[]``. Extending the four ``InvestigationResponse_*`` schemas to strict
+    it ``[]``. Extending the investigating schemas to strict
     exposed 47 such fields at once — ``evidence_to_add``, ``hypotheses_to_add``,
     ``causal_nodes_to_add`` and the rest of the state-update payload. Keying on
     the default covers both halves with one rule: where a default exists, it is
@@ -2184,7 +2183,7 @@ class TerminalResponse(BaseInteractionResponse):
 
 
 # =============================================================================
-# Investigation Schemas (Dynamic Views)
+# Investigation Schema
 # =============================================================================
 
 
@@ -2215,7 +2214,7 @@ class CheckReading(NullTolerantModel):
     )
 
 
-# Every ``InvestigationResponse_*`` names this LAST among its bases: pydantic
+# ``InvestigationResponse`` names this LAST among its bases: pydantic
 # collects fields from the last base first, so ``check_readings`` is the first
 # property a provider is sent, ahead of ``agent_response`` (#3597). A model
 # writes in that order, so it reads its checks before it writes the reply.
@@ -2235,10 +2234,10 @@ class ChecksReadFirst(BaseModel):
     )
 
 
-class InvestigationResponse_Diagnosis(OpenCaseResponse, ChecksReadFirst):
-    """Schema for DIAGNOSIS stage — covers symptom verification, hypothesis work, and solution proposal."""
+class InvestigationResponse(OpenCaseResponse, ChecksReadFirst):
+    """The reply of every investigating turn, whatever its stage (#3711)."""
 
-    class DiagnosisStateUpdate(NullTolerantModel):
+    class InvestigationStateUpdate(NullTolerantModel):
         milestones: Optional[MilestoneUpdates] = None
         verification_updates: Optional[ProblemVerificationUpdate] = None
         evidence_to_add: Optional[List[EvidenceToAdd]] = Field(default_factory=list)
@@ -2274,10 +2273,7 @@ class InvestigationResponse_Diagnosis(OpenCaseResponse, ChecksReadFirst):
         )
         evidence_need_updates: Optional[List[EvidenceNeedUpdate]] = Field(
             default_factory=list,
-            description=(
-                "Demand-side updates: create / update evidence needs. "
-                "See docs/architecture/investigation-engine/evidence-needs-design.md."
-            ),
+            description="Create or update evidence needs.",
         )
         solutions_to_add: Optional[List[SolutionToAdd]] = Field(default_factory=list)
         working_conclusion: Optional[WorkingConclusionUpdate] = None
@@ -2311,198 +2307,4 @@ class InvestigationResponse_Diagnosis(OpenCaseResponse, ChecksReadFirst):
         None,
         description="REQUIRED when completing milestones, otherwise optional. The evidence behind each state change, given BEFORE state_updates.",
     )
-    state_updates: DiagnosisStateUpdate
-
-
-class InvestigationResponse_Mitigation(OpenCaseResponse, ChecksReadFirst):
-    """Schema for MITIGATION stage — applying and verifying temporary fix."""
-
-    class MitigationStateUpdate(NullTolerantModel):
-        milestones: Optional[MilestoneUpdates] = None
-        verification_updates: Optional[ProblemVerificationUpdate] = None
-        evidence_to_add: Optional[List[EvidenceToAdd]] = Field(default_factory=list)
-        evidence_need_updates: Optional[List[EvidenceNeedUpdate]] = Field(
-            default_factory=list,
-            description=(
-                "Demand-side updates: typically used to mark FULFILLED "
-                "symptom needs with absence-evidence fulfillments "
-                "(SYMPTOM_ABSENCE_EVIDENCE) in MITIGATION."
-            ),
-        )
-        solutions_to_add: Optional[List[SolutionToAdd]] = Field(default_factory=list)
-        solution_feedback: Optional[str] = None
-        working_conclusion: Optional[WorkingConclusionUpdate] = None
-        journal_entries: Optional[List[JournalEntryOutput]] = Field(
-            default_factory=list,
-            description="Key findings or decisions to record in the investigation journal. "
-            "Only include entries for significant insights — not every turn needs one.",
-        )
-        missing_critical_data: Optional[MissingCriticalData] = Field(
-            None,
-            description="Proactive blocker detection. Flags data quality issues via system feedback.",
-        )
-        evidence_quality_issues: Optional[List[EvidenceQualityIssue]] = Field(
-            default_factory=list,
-            description="Quality issues with evidence that may limit investigation.",
-        )
-        proposed_transition: Optional[ProposedTransition] = Field(
-            None,
-            description=(
-                "Propose a terminal transition (RESOLVED/CLOSED) for user confirmation. "
-                "The transition is NOT executed until the user explicitly confirms."
-            ),
-        )
-        outcome: Optional[TurnOutcome] = Field(
-            default=TurnOutcome.CONVERSATION,
-            description="Classification of this turn's outcome. Server recomputes from actual state changes; omit if unsure.",
-        )
-
-    evidence_trail: Optional[EvidenceTrail] = Field(
-        None,
-        description="REQUIRED when completing milestones, otherwise optional. The evidence behind each state change, given BEFORE state_updates.",
-    )
-    state_updates: MitigationStateUpdate
-
-
-class InvestigationResponse_Treatment(OpenCaseResponse, ChecksReadFirst):
-    """Schema for TREATMENT stage — verifying fix, extended diagnosis if fix fails."""
-
-    class TreatmentStateUpdate(NullTolerantModel):
-        milestones: Optional[MilestoneUpdates] = None
-        verification_updates: Optional[ProblemVerificationUpdate] = None
-        evidence_to_add: Optional[List[EvidenceToAdd]] = Field(default_factory=list)
-        hypotheses_to_add: Optional[List[HypothesisToAdd]] = Field(default_factory=list)
-        hypotheses_to_update: Optional[List[HypothesisUpdate]] = Field(
-            default_factory=list,
-            description=(
-                "Updates to EXISTING hypotheses. Each entry names its target in "
-                "hypothesis_id."
-            ),
-        )
-        hypothesis_evidence_links: Optional[List[HypothesisEvidenceLinkToAdd]] = Field(
-            default_factory=list
-        )
-        causal_nodes_to_add: Optional[List[CausalNodeToAdd]] = Field(
-            default_factory=list
-        )
-        causal_edges_to_add: Optional[List[CausalEdgeToAdd]] = Field(
-            default_factory=list
-        )
-        node_evidence_links: Optional[List[NodeEvidenceLinkToAdd]] = Field(
-            default_factory=list
-        )
-        evidence_need_updates: Optional[List[EvidenceNeedUpdate]] = Field(
-            default_factory=list,
-            description=(
-                "Demand-side updates: typically used to re-check FULFILLED "
-                "needs with absence-evidence fulfillments "
-                "(CAUSAL_ABSENCE_EVIDENCE + SYMPTOM_ABSENCE_EVIDENCE)."
-            ),
-        )
-        solutions_to_add: Optional[List[SolutionToAdd]] = Field(default_factory=list)
-        solution_feedback: Optional[str] = None
-        working_conclusion: Optional[WorkingConclusionUpdate] = None
-        root_cause_conclusion: Optional[RootCauseConclusionUpdate] = None
-        journal_entries: Optional[List[JournalEntryOutput]] = Field(
-            default_factory=list,
-            description="Key findings or decisions to record in the investigation journal. "
-            "Only include entries for significant insights — not every turn needs one.",
-        )
-        proposed_transition: Optional[ProposedTransition] = Field(
-            None,
-            description=(
-                "Propose a terminal transition (RESOLVED/CLOSED) for user confirmation. "
-                "The transition is NOT executed until the user explicitly confirms."
-            ),
-        )
-        outcome: Optional[TurnOutcome] = Field(
-            default=TurnOutcome.CONVERSATION,
-            description="Classification of this turn's outcome. Server recomputes from actual state changes; omit if unsure.",
-        )
-
-    evidence_trail: Optional[EvidenceTrail] = Field(
-        None,
-        description="REQUIRED when completing milestones, otherwise optional. The evidence behind each state change, given BEFORE state_updates.",
-    )
-    state_updates: TreatmentStateUpdate
-
-
-class InvestigationResponse_General(OpenCaseResponse, ChecksReadFirst):
-    """Fallback 'Full' schema if stage is ambiguous or degraded."""
-
-    class GeneralStateUpdate(NullTolerantModel):
-        milestones: Optional[MilestoneUpdates] = None
-        verification_updates: Optional[ProblemVerificationUpdate] = None
-        evidence_to_add: Optional[List[EvidenceToAdd]] = Field(default_factory=list)
-        hypotheses_to_add: Optional[List[HypothesisToAdd]] = Field(default_factory=list)
-        hypotheses_to_update: Optional[List[HypothesisUpdate]] = Field(
-            default_factory=list,
-            description=(
-                "Updates to EXISTING hypotheses. Each entry names its target in "
-                "hypothesis_id."
-            ),
-        )
-        hypothesis_evidence_links: Optional[List[HypothesisEvidenceLinkToAdd]] = Field(
-            default_factory=list
-        )
-        causal_nodes_to_add: Optional[List[CausalNodeToAdd]] = Field(
-            default_factory=list
-        )
-        causal_edges_to_add: Optional[List[CausalEdgeToAdd]] = Field(
-            default_factory=list
-        )
-        node_evidence_links: Optional[List[NodeEvidenceLinkToAdd]] = Field(
-            default_factory=list
-        )
-        evidence_need_updates: Optional[List[EvidenceNeedUpdate]] = Field(
-            default_factory=list,
-            description=(
-                "Demand-side updates. Engine's path-conditional emission "
-                "backstop gates causal-purpose needs by state at apply-time."
-            ),
-        )
-        solutions_to_add: Optional[List[SolutionToAdd]] = Field(default_factory=list)
-        working_conclusion: Optional[WorkingConclusionUpdate] = None
-        root_cause_conclusion: Optional[RootCauseConclusionUpdate] = None
-        journal_entries: Optional[List[JournalEntryOutput]] = Field(
-            default_factory=list,
-            description="Key findings or decisions to record in the investigation journal. "
-            "Only include entries for significant insights — not every turn needs one.",
-        )
-        missing_critical_data: Optional[MissingCriticalData] = Field(
-            None,
-            description="Proactive blocker detection. Flags data quality issues via system feedback.",
-        )
-        evidence_quality_issues: Optional[List[EvidenceQualityIssue]] = Field(
-            default_factory=list,
-            description="Quality issues with evidence that may limit investigation.",
-        )
-        proposed_transition: Optional[ProposedTransition] = Field(
-            None,
-            description=(
-                "Propose a terminal transition (RESOLVED/CLOSED) for user confirmation. "
-                "The transition is NOT executed until the user explicitly confirms."
-            ),
-        )
-        outcome: Optional[TurnOutcome] = Field(
-            default=TurnOutcome.CONVERSATION,
-            description="Classification of this turn's outcome. Server recomputes from actual state changes; omit if unsure.",
-        )
-
-    evidence_trail: Optional[EvidenceTrail] = Field(
-        None,
-        description="REQUIRED when completing milestones, otherwise optional. The evidence behind each state change, given BEFORE state_updates.",
-    )
-    state_updates: GeneralStateUpdate
-
-
-def get_schema_for_stage(stage: Optional[InvestigationStage]) -> Any:
-    """Factory to get the appropriate Pydantic model for the current stage."""
-    if stage == InvestigationStage.DIAGNOSIS:
-        return InvestigationResponse_Diagnosis
-    elif stage == InvestigationStage.MITIGATION:
-        return InvestigationResponse_Mitigation
-    elif stage == InvestigationStage.TREATMENT:
-        return InvestigationResponse_Treatment
-    else:
-        return InvestigationResponse_General
+    state_updates: InvestigationStateUpdate

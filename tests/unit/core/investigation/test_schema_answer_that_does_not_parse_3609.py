@@ -24,7 +24,7 @@ from faultmaven.core.investigation.milestone_engine import generation
 from faultmaven.core.investigation.milestone_engine.errors import MilestoneEngineError
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     TerminalResponse,
 )
 from faultmaven.exceptions import PROVIDER_REFUSED, RawModelContentRefused
@@ -48,9 +48,7 @@ FOUND = "node-3 imagefs is 97% full"
 REBUILT, MINIMAL = "REBUILT PROMPT", "MINIMAL FALLBACK PROMPT"
 
 
-def _answer(
-    arguments: str, stop=StopReason.TOOL_CALLS, schema=InvestigationResponse_Diagnosis
-):
+def _answer(arguments: str, stop=StopReason.TOOL_CALLS, schema=InvestigationResponse):
     reply = _reply(tool=schema.__name__, stop=stop)
     reply.tool_calls[0].function["arguments"] = arguments
     return reply
@@ -67,7 +65,7 @@ UNPAIRED = '{"state_updates": {}, "agent_response": "S3609 \\ud800"}'
 SURROGATE = _answer(UNPAIRED)
 
 
-async def _generate(engine, schema=InvestigationResponse_Diagnosis):
+async def _generate(engine, schema=InvestigationResponse):
     """One structured call with the fallback builder and the #662 retry armed:
     the answer, or the exception it ended in."""
     engine.deps.investigation_tools.execute_tool = AsyncMock(

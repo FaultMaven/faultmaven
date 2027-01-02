@@ -122,28 +122,25 @@ def _normalise(text: str) -> str:
 
 CONVERTERS = (pydantic_to_openai_tools, pydantic_to_strict_openai_tools)
 
-#: The six schemas the rule is known to cover. Discovery must find them all.
+#: The three schemas the rule is known to cover. Discovery must find them all.
 KNOWN_SCHEMAS = {
     "InquiryResponse",
     "TerminalResponse",
-    "InvestigationResponse_Diagnosis",
-    "InvestigationResponse_Mitigation",
-    "InvestigationResponse_Treatment",
-    "InvestigationResponse_General",
+    "InvestigationResponse",
 }
 
 
 def _discovered() -> list[type]:
     """Every schema ``turn_generation`` can choose for a turn."""
-    found = {turn_generation.InquiryResponse, turn_generation.TerminalResponse}
-    found |= {
-        turn_generation.get_schema_for_stage(stage)
-        for stage in [*InvestigationStage, None]
+    found = {
+        turn_generation.InquiryResponse,
+        turn_generation.InvestigationResponse,
+        turn_generation.TerminalResponse,
     }
     found |= {
         obj
         for name, obj in vars(schemas).items()
-        if name.startswith("InvestigationResponse_") and isinstance(obj, type)
+        if name.startswith("InvestigationResponse") and isinstance(obj, type)
     }
     return sorted(found, key=lambda cls: cls.__name__)
 
@@ -278,7 +275,7 @@ def _drift(table: dict[tuple, tuple]) -> list[str]:
 # pydantic_to_strict_openai_tools.
 # ``required[]`` rows are strict-only where the plain schema leaves the field
 # optional. The bases: #1768's live check sent InquiryResponse and
-# InvestigationResponse_Diagnosis to the three models (Diagnosis reached only
+# InvestigationResponse to the three models (Diagnosis reached only
 # claude-opus-5 and claude-opus-5-5; claude-fable-5-1's credit ran out), and
 # #1751's bisection sent InquiryResponse, TerminalResponse, Diagnosis's
 # state_updates alone, and the full Diagnosis schema with only the old subtree
@@ -291,68 +288,11 @@ state_updates.proposed_transition                           | description | reas
 suggested_follow_ups[].body                                 | description | reason       | b9369e54eb23 | 1 1
 # TerminalResponse (1): tool_use on claude-opus-5-5 in #1751's bisection
 suggested_follow_ups[].body                                 | description | reason       | b9369e54eb23 | 1 1
-# InvestigationResponse_Diagnosis (24): tool_use on claude-opus-5 and claude-opus-5-5 in #1768's live check, and in #1751's bisection
+# InvestigationResponse (24): tool_use on claude-opus-5 and claude-opus-5-5 in #1768's live check, and in #1751's bisection
 state_updates.causal_edges_to_add[]                         | required[]  | reason       | 0c4d01e81bb3 | 0 1
 state_updates.causal_edges_to_add[].reasoning               | key         | reason       | 0c4d01e81bb3 | 1 1
 state_updates.deductive_validations[]                       | required[]  | rationale    | 609bcec6c9a3 | 1 1
 state_updates.deductive_validations[].exhaustive_rationale  | key         | rationale    | 98273c1a80c5 | 1 1
-state_updates.evidence_need_updates[]                       | required[]  | rationale    | f350895acb59 | 0 1
-state_updates.evidence_need_updates[]                       | required[]  | reason       | eec86fb17b2e | 0 1
-state_updates.evidence_need_updates[].rationale             | description | rationale    | 8ba2dcb32a9c | 1 1
-state_updates.evidence_need_updates[].rationale             | key         | rationale    | f350895acb59 | 1 1
-state_updates.evidence_need_updates[].state                 | description | reason       | 13a9c6522149 | 1 1
-state_updates.evidence_need_updates[].superseded_reason     | key         | reason       | 05c55fa70218 | 1 1
-state_updates.hypotheses_to_add[]                           | required[]  | rationale    | f350895acb59 | 1 1
-state_updates.hypotheses_to_add[].rationale                 | key         | rationale    | f350895acb59 | 1 1
-state_updates.hypotheses_to_update[]                        | description | reason       | 4c53faaa6606 | 2 2
-state_updates.hypotheses_to_update[]                        | required[]  | reason       | 1e7baccbb097 | 0 1
-state_updates.hypotheses_to_update[].refutation_reason      | key         | reason       | ee73da7edee0 | 1 1
-state_updates.hypothesis_evidence_links[]                   | required[]  | reason       | 0c4d01e81bb3 | 1 1
-state_updates.hypothesis_evidence_links[].reasoning         | key         | reason       | 0c4d01e81bb3 | 1 1
-state_updates.node_evidence_links[]                         | description | step-by-step | 862ce8401aa4 | 1 1
-state_updates.node_evidence_links[]                         | required[]  | reason       | 0c4d01e81bb3 | 1 1
-state_updates.node_evidence_links[].reasoning               | key         | reason       | 0c4d01e81bb3 | 1 1
-state_updates.proposed_transition                           | description | reason       | 9e2de6d7389b | 1 1
-state_updates.verification_updates                          | required[]  | rationale    | 620a5898364c | 0 1
-state_updates.verification_updates.rca_infeasible_rationale | key         | rationale    | b28c2f0137cc | 1 1
-suggested_follow_ups[].body                                 | description | reason       | b9369e54eb23 | 1 1
-# InvestigationResponse_Mitigation (10): not sent live; each hit is Diagnosis's text at the same path
-state_updates.evidence_need_updates[]                       | required[]  | rationale    | f350895acb59 | 0 1
-state_updates.evidence_need_updates[]                       | required[]  | reason       | eec86fb17b2e | 0 1
-state_updates.evidence_need_updates[].rationale             | description | rationale    | 8ba2dcb32a9c | 1 1
-state_updates.evidence_need_updates[].rationale             | key         | rationale    | f350895acb59 | 1 1
-state_updates.evidence_need_updates[].state                 | description | reason       | 13a9c6522149 | 1 1
-state_updates.evidence_need_updates[].superseded_reason     | key         | reason       | 05c55fa70218 | 1 1
-state_updates.proposed_transition                           | description | reason       | 9e2de6d7389b | 1 1
-state_updates.verification_updates                          | required[]  | rationale    | 620a5898364c | 0 1
-state_updates.verification_updates.rca_infeasible_rationale | key         | rationale    | b28c2f0137cc | 1 1
-suggested_follow_ups[].body                                 | description | reason       | b9369e54eb23 | 1 1
-# InvestigationResponse_Treatment (22): not sent live; each hit is Diagnosis's text at the same path
-state_updates.causal_edges_to_add[]                         | required[]  | reason       | 0c4d01e81bb3 | 0 1
-state_updates.causal_edges_to_add[].reasoning               | key         | reason       | 0c4d01e81bb3 | 1 1
-state_updates.evidence_need_updates[]                       | required[]  | rationale    | f350895acb59 | 0 1
-state_updates.evidence_need_updates[]                       | required[]  | reason       | eec86fb17b2e | 0 1
-state_updates.evidence_need_updates[].rationale             | description | rationale    | 8ba2dcb32a9c | 1 1
-state_updates.evidence_need_updates[].rationale             | key         | rationale    | f350895acb59 | 1 1
-state_updates.evidence_need_updates[].state                 | description | reason       | 13a9c6522149 | 1 1
-state_updates.evidence_need_updates[].superseded_reason     | key         | reason       | 05c55fa70218 | 1 1
-state_updates.hypotheses_to_add[]                           | required[]  | rationale    | f350895acb59 | 1 1
-state_updates.hypotheses_to_add[].rationale                 | key         | rationale    | f350895acb59 | 1 1
-state_updates.hypotheses_to_update[]                        | description | reason       | 4c53faaa6606 | 2 2
-state_updates.hypotheses_to_update[]                        | required[]  | reason       | 1e7baccbb097 | 0 1
-state_updates.hypotheses_to_update[].refutation_reason      | key         | reason       | ee73da7edee0 | 1 1
-state_updates.hypothesis_evidence_links[]                   | required[]  | reason       | 0c4d01e81bb3 | 1 1
-state_updates.hypothesis_evidence_links[].reasoning         | key         | reason       | 0c4d01e81bb3 | 1 1
-state_updates.node_evidence_links[]                         | description | step-by-step | 862ce8401aa4 | 1 1
-state_updates.node_evidence_links[]                         | required[]  | reason       | 0c4d01e81bb3 | 1 1
-state_updates.node_evidence_links[].reasoning               | key         | reason       | 0c4d01e81bb3 | 1 1
-state_updates.proposed_transition                           | description | reason       | 9e2de6d7389b | 1 1
-state_updates.verification_updates                          | required[]  | rationale    | 620a5898364c | 0 1
-state_updates.verification_updates.rca_infeasible_rationale | key         | rationale    | b28c2f0137cc | 1 1
-suggested_follow_ups[].body                                 | description | reason       | b9369e54eb23 | 1 1
-# InvestigationResponse_General (22): not sent live; each hit is Diagnosis's text at the same path
-state_updates.causal_edges_to_add[]                         | required[]  | reason       | 0c4d01e81bb3 | 0 1
-state_updates.causal_edges_to_add[].reasoning               | key         | reason       | 0c4d01e81bb3 | 1 1
 state_updates.evidence_need_updates[]                       | required[]  | rationale    | f350895acb59 | 0 1
 state_updates.evidence_need_updates[]                       | required[]  | reason       | eec86fb17b2e | 0 1
 state_updates.evidence_need_updates[].rationale             | description | rationale    | 8ba2dcb32a9c | 1 1
@@ -400,7 +340,7 @@ ALLOWLIST = _parse_allowlist(_ALLOWLIST_TABLE)
 _MEASURED = {
     "InquiryResponse",
     "TerminalResponse",
-    "InvestigationResponse_Diagnosis",
+    "InvestigationResponse",
 }
 
 
@@ -413,16 +353,16 @@ def test_the_walk_reaches_every_part_of_the_tool():
     """Guard the guard: text behind a ``$ref`` would be invisible to the walk,
     and a walk that skipped the subtree, the tool description or a key kind
     would pass vacuously."""
-    tool = _real_tools()[("InvestigationResponse_Diagnosis", 0)]
+    tool = _real_tools()[("InvestigationResponse", 0)]
     assert "$ref" not in repr(tool) and "$defs" not in repr(tool)
     seen = {(kind, text) for _, kind, text in _walk_tool(tool)}
     assert ("key", "evidence_trail") in seen
     assert ("key", "observation") in seen  # array items inside anyOf
     assert ("title", "EvidenceConclusion") in seen
-    assert ("function.name", "InvestigationResponse_Diagnosis") in seen
+    assert ("function.name", "InvestigationResponse") in seen
     assert any(kind == "function.description" for kind, _ in seen)
     assert any(kind == "enum[]" for kind, _ in seen)
-    strict = _real_tools()[("InvestigationResponse_Diagnosis", 1)]
+    strict = _real_tools()[("InvestigationResponse", 1)]
     assert any(kind == "required[]" for _, kind, _ in _walk_tool(strict))
 
 
@@ -449,7 +389,7 @@ def test_unmeasured_schemas_carry_only_measured_text():
         for path, kind, text in _walk_tool(tool):
             if VOCABULARY.search(_probe(kind, text)):
                 texts.setdefault(name, {}).setdefault((path, kind), set()).add(text)
-    measured = texts["InvestigationResponse_Diagnosis"]
+    measured = texts["InvestigationResponse"]
     for name, found in texts.items():
         if name in _MEASURED:
             continue
@@ -479,7 +419,7 @@ def _conclusion_items(tool):
 
 
 def _diagnosis(tools):
-    return tools[("InvestigationResponse_Diagnosis", 0)]
+    return tools[("InvestigationResponse", 0)]
 
 
 def _set_trail_description(text):
@@ -528,7 +468,7 @@ def _follow_up_body(tool):
 def _rewrite_measured_body(tools):
     """The edit as a source change would make it: under both converters."""
     for converter in range(len(CONVERTERS)):
-        body = _follow_up_body(tools[("InvestigationResponse_Diagnosis", converter)])
+        body = _follow_up_body(tools[("InvestigationResponse", converter)])
         assert body["description"] == _MEASURED_BODY
         body["description"] = _REWRITTEN_BODY
 

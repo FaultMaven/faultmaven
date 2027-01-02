@@ -40,7 +40,7 @@ from faultmaven.core.investigation.schemas import (
     CausalNodeToAdd,
     EvidenceToAdd,
     HypothesisUpdate,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     NodeEvidenceLinkToAdd,
 )
 from faultmaven.core.investigation.terminal_transitions import (
@@ -248,9 +248,9 @@ async def _failure_and_deepening_in_one_turn():
     deeper = "pgbouncer caps the pool at 20 connections"
     engine = _turn_engine()
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Treatment(
+        return_value=InvestigationResponse(
             agent_response="Noted.",
-            state_updates=InvestigationResponse_Treatment.TreatmentStateUpdate(
+            state_updates=InvestigationResponse.InvestigationStateUpdate(
                 evidence_to_add=[
                     _obs(
                         _C.SYMPTOM_EVIDENCE,

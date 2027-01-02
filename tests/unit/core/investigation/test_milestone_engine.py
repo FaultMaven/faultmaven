@@ -460,7 +460,7 @@ class TestMilestoneEngine:
         from faultmaven.core.investigation.schemas import (
             EvidenceConclusion,
             EvidenceTrail,
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
         from faultmaven.modules.case.contracts import (
             Evidence,
@@ -488,7 +488,7 @@ class TestMilestoneEngine:
         )
 
         # Create response with a proper evidence trail
-        response = InvestigationResponse_Diagnosis(
+        response = InvestigationResponse(
             agent_response="Symptom verified",
             evidence_trail=EvidenceTrail(
                 evidence_analyzed=["ev_001122334455"],
@@ -504,7 +504,7 @@ class TestMilestoneEngine:
                 },
                 uncertainties=[],
             ),
-            state_updates=InvestigationResponse_Diagnosis.DiagnosisStateUpdate(
+            state_updates=InvestigationResponse.InvestigationStateUpdate(
                 milestones=MilestoneUpdates(symptom_verified=True),
                 outcome="milestone_completed",
             ),
@@ -522,14 +522,14 @@ class TestMilestoneEngine:
             validate_reasoning_first,
         )
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
             MilestoneUpdates,
         )
 
         # Create response with milestone but NO evidence trail
-        response = InvestigationResponse_Diagnosis(
+        response = InvestigationResponse(
             agent_response="Symptom verified",
-            state_updates=InvestigationResponse_Diagnosis.DiagnosisStateUpdate(
+            state_updates=InvestigationResponse.InvestigationStateUpdate(
                 milestones=MilestoneUpdates(symptom_verified=True),
                 outcome="milestone_completed",
             ),

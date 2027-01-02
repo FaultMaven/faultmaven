@@ -21,10 +21,7 @@ from pydantic import ValidationError
 
 from faultmaven.core.investigation.schemas import (
     EvidenceNeedUpdate,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_General,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     SuggestedFollowUp,
 )
 from faultmaven.modules.case.contracts import (
@@ -224,24 +221,12 @@ class TestNewIndexCoercion:
 
 @pytest.mark.unit
 class TestEvidenceNeedUpdateStageHooks:
-    """``evidence_need_updates`` is hooked into each non-INQUIRY stage
+    """``evidence_need_updates`` is a field of the investigating
     schema (per design §8.6). ``InquiryStateUpdate`` deliberately does
     not carry it (INV-07)."""
 
-    def test_diagnosis_stage_has_field(self):
-        fields = InvestigationResponse_Diagnosis.DiagnosisStateUpdate.model_fields
-        assert "evidence_need_updates" in fields
-
-    def test_mitigation_stage_has_field(self):
-        fields = InvestigationResponse_Mitigation.MitigationStateUpdate.model_fields
-        assert "evidence_need_updates" in fields
-
-    def test_treatment_stage_has_field(self):
-        fields = InvestigationResponse_Treatment.TreatmentStateUpdate.model_fields
-        assert "evidence_need_updates" in fields
-
-    def test_general_stage_has_field(self):
-        fields = InvestigationResponse_General.GeneralStateUpdate.model_fields
+    def test_investigating_schema_has_field(self):
+        fields = InvestigationResponse.InvestigationStateUpdate.model_fields
         assert "evidence_need_updates" in fields
 
     def test_inquiry_stage_does_not_have_field(self):
@@ -254,7 +239,7 @@ class TestEvidenceNeedUpdateStageHooks:
     def test_field_default_is_empty_list_not_none(self):
         """Field uses ``Optional[List[T]] = Field(default_factory=list)``
         so LLM-emitted null becomes [], not None."""
-        sup = InvestigationResponse_Diagnosis.DiagnosisStateUpdate(milestones=None)
+        sup = InvestigationResponse.InvestigationStateUpdate(milestones=None)
         # default_factory=list means default value is [], not None
         assert sup.evidence_need_updates == []
 

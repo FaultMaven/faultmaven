@@ -27,10 +27,7 @@ from faultmaven.core.investigation.milestone_engine.tool_messages import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_General,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
     NullTolerantModel,
@@ -48,18 +45,15 @@ from faultmaven.utils.schema_converter import (
 
 pytestmark = pytest.mark.unit
 
-#: Every response schema the engine sends. All six carry native enforcement as
-#: of fm#1057; before it the four `InvestigationResponse_*` held free-form
+#: Every response schema the engine sends. All carry native enforcement as
+#: of fm#1057; before it the investigating schemas held free-form
 #: `Dict[str, Any]` fields and fell back to an unenforced tool, which left the
 #: whole INVESTIGATING flow — the bulk of the turns — on the fm#1051 failure
 #: mode. Adding a schema here is how it earns enforcement.
 STRICT_CAPABLE = (
     InquiryResponse,
     TerminalResponse,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
-    InvestigationResponse_General,
+    InvestigationResponse,
 )
 
 
@@ -203,14 +197,6 @@ def test_a_nullable_nested_object_keeps_its_properties_inside_the_union():
     assert set(obj["required"]) == set(obj["properties"])
 
 
-INVESTIGATION_RESPONSES = (
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
-    InvestigationResponse_General,
-)
-
-
 def _unmarked_objects(schema) -> list[str]:
     """Paths of every object the strict subset would reject."""
     return [
@@ -221,15 +207,12 @@ def _unmarked_objects(schema) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("model", INVESTIGATION_RESPONSES, ids=lambda m: m.__name__)
-def test_every_object_under_defs_is_strict_in_the_single_shot_response_format(
-    model,
-):
+def test_every_object_under_defs_is_strict_in_the_single_shot_response_format():
     """The defect, counted rather than spot-checked.
 
     Pydantic puts every nested model under ``$defs``; the rewrite walked only
     the root's ``properties`` and left those definitions untouched — 23 unmarked
-    objects in ``InvestigationResponse_Diagnosis``. The API's rule is stated in
+    objects in ``InvestigationResponse``. The API's rule is stated in
     its own 400: ``'additionalProperties' is required to be supplied and to be
     false`` on EVERY object. This is the schema the engine's non-tool fallback
     (``ToolCallingUnsupportedError``, or no investigation tools registered)
@@ -241,7 +224,7 @@ def test_every_object_under_defs_is_strict_in_the_single_shot_response_format(
     )
 
     strategy = create_strategy_for_capability(
-        StructuredOutputCapability.STRICT, model.model_json_schema()
+        StructuredOutputCapability.STRICT, InvestigationResponse.model_json_schema()
     )
     json_schema = strategy.response_format["json_schema"]
 
@@ -483,7 +466,7 @@ def test_a_nulled_list_field_arrives_as_a_list_not_none():
     ``"evidence_to_add": null``, Pydantic accepts it because the field is
     Optional, and the engine iterates ``None``.
     """
-    state = InvestigationResponse_Diagnosis.DiagnosisStateUpdate.model_validate(
+    state = InvestigationResponse.InvestigationStateUpdate.model_validate(
         {
             "evidence_to_add": None,
             "hypotheses_to_add": None,
@@ -502,7 +485,7 @@ def test_a_nulled_list_field_arrives_as_a_list_not_none():
 def test_a_genuinely_optional_field_keeps_its_none():
     """Where the default IS None, the value and the absence coincide — there is
     nothing to restore, and inventing something would be a fabrication."""
-    state = InvestigationResponse_Diagnosis.DiagnosisStateUpdate.model_validate(
+    state = InvestigationResponse.InvestigationStateUpdate.model_validate(
         {"milestones": None, "verification_updates": None}
     )
 
@@ -568,7 +551,7 @@ def test_the_reasoning_gate_still_rejects_an_unjustified_milestone():
     )
 
     case = _case_in_investigating_with_evidence()
-    response = InvestigationResponse_Diagnosis.model_validate(
+    response = InvestigationResponse.model_validate(
         {
             "agent_response": "Symptom confirmed.",
             "evidence_trail": {
@@ -599,7 +582,7 @@ def test_the_reasoning_gate_accepts_a_justified_milestone():
     )
 
     case = _case_in_investigating_with_evidence()
-    response = InvestigationResponse_Diagnosis.model_validate(
+    response = InvestigationResponse.model_validate(
         {
             "agent_response": "Symptom confirmed.",
             "evidence_trail": {

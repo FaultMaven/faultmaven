@@ -39,7 +39,7 @@ from faultmaven.core.investigation.schemas import (
     HypothesisEvidenceLinkToAdd,
     HypothesisToAdd,
     HypothesisUpdate,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
     NodeEvidenceLinkToAdd,
@@ -71,7 +71,7 @@ from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 impo
 pytestmark = pytest.mark.unit
 
 _FILE_ID = "file_0123456789ab"
-_DSU = InvestigationResponse_Diagnosis.DiagnosisStateUpdate
+_DSU = InvestigationResponse.InvestigationStateUpdate
 _UPDATES = "faultmaven.core.investigation.milestone_engine.hypothesis_updates"
 
 _CAUSE = "chronyd is disabled on app-02 and its clock runs 247 s fast"

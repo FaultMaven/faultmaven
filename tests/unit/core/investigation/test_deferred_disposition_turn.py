@@ -20,7 +20,7 @@ import pytest
 
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneUpdates,
     ProposedTransition,
 )
@@ -62,7 +62,7 @@ def _make_repo():
 
 def _deferred_response():
     """A real response whose milestones declare the fix out-of-band."""
-    return InvestigationResponse_Diagnosis(
+    return InvestigationResponse(
         agent_response=LLM_ANALYSIS,
         state_updates={"milestones": MilestoneUpdates(solution_feasible="deferred")},
     )
@@ -180,7 +180,7 @@ async def test_confirmed_case_is_offered_resolve_not_close():
 
 def _deferred_response_with(model_proposes: str):
     """The deferred turn, with the model's own transition beside it."""
-    return InvestigationResponse_Diagnosis(
+    return InvestigationResponse(
         agent_response=LLM_ANALYSIS,
         state_updates={
             "milestones": MilestoneUpdates(solution_feasible="deferred"),
@@ -210,9 +210,7 @@ async def test_the_models_same_turn_proposal_leaves_the_signed_offer(model_propo
 
     case.current_turn += 1
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
-            agent_response="ok", state_updates={}
-        )
+        return_value=InvestigationResponse(agent_response="ok", state_updates={})
     )
     await engine.process_turn(case=case, user_message="no", redaction_ctx=None)
     (decline,) = case.offer_record.answers

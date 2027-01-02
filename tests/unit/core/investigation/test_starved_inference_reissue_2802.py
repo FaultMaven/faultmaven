@@ -27,7 +27,7 @@ from faultmaven.core.investigation.milestone_engine.generation import (
     STRUCTURED_OUTPUT_MAX_TOKENS,
     TOOLLESS_INFERENCE_OUTPUT_FLOOR,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.exceptions import LLMErrorCategory, LLMException, LLMOutputFloorError
 from faultmaven.infrastructure.llm.providers import ReasoningIntent, StopReason
 from faultmaven.infrastructure.llm.providers.base import LLMResponse
@@ -119,7 +119,7 @@ async def _single_shot(engine, **intent):
     ):
         return await engine.generator.generate_structured_output(
             "why do first requests after login get 401?",
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
             case=case,
             user_message="first requests after login get 401",
             redaction_ctx=disabled_redaction(),

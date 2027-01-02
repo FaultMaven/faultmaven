@@ -35,9 +35,7 @@ from faultmaven.core.investigation.prompts.templates.investigation import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     TerminalResponse,
 )
 from faultmaven.modules.case.contracts import CaseState
@@ -52,10 +50,10 @@ from tests.unit.core.investigation.prompts import (
 #: The reply schema each stage's calls send.
 SCHEMAS = {
     "inquiry": InquiryResponse,
-    "symptom": InvestigationResponse_Diagnosis,
-    "cause": InvestigationResponse_Diagnosis,
-    "mitigation": InvestigationResponse_Mitigation,
-    "treatment": InvestigationResponse_Treatment,
+    "symptom": InvestigationResponse,
+    "cause": InvestigationResponse,
+    "mitigation": InvestigationResponse,
+    "treatment": InvestigationResponse,
     "terminal": TerminalResponse,
 }
 

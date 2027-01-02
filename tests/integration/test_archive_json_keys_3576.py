@@ -45,7 +45,7 @@ from faultmaven.core.investigation.offer_projection import project_offers
 from faultmaven.core.investigation.problem_status import hold_premature_absence
 from faultmaven.core.investigation.schemas import (
     Attachment,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     TurnPayload,
 )
 from faultmaven.infrastructure.persistence.models import Base
@@ -213,9 +213,7 @@ async def _written(session: AsyncSession) -> None:
     llm.route = AsyncMock(return_value=None)
     engine = MilestoneEngine(llm, repository, investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
-            agent_response="", state_updates={}
-        )
+        return_value=InvestigationResponse(agent_response="", state_updates={})
     )
 
     # What the engine writes on a case outside a turn's own rows.

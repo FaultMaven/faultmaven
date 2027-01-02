@@ -23,7 +23,7 @@ import pytest
 
 from faultmaven.core.investigation.evidence_processor import validate_milestone_claims
 from faultmaven.core.investigation.prompts.templates.assembly import get_prompt_for_case
-from faultmaven.core.investigation.schemas import EvidenceTrail, get_schema_for_stage
+from faultmaven.core.investigation.schemas import EvidenceTrail, InvestigationResponse
 from faultmaven.modules.case.contracts import (
     Case,
     CaseState,
@@ -116,11 +116,8 @@ def _inquiry_case() -> Case:
 
 class TestSchemaAgreesWithParser:
     @pytest.mark.parametrize("converter", CONVERTERS, ids=lambda c: c.__name__)
-    @pytest.mark.parametrize(
-        "stage", [*InvestigationStage, None], ids=lambda s: s.value if s else "general"
-    )
-    def test_provider_tool_describes_turn_references(self, converter, stage):
-        descriptions = list(_tool_descriptions(converter(get_schema_for_stage(stage))))
+    def test_provider_tool_describes_turn_references(self, converter):
+        descriptions = list(_tool_descriptions(converter(InvestigationResponse)))
         assert descriptions, "the schema tool carries no evidence_analyzed"
         for description in descriptions:
             assert _flat(description).lower().startswith("turn references")

@@ -25,7 +25,7 @@ from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngin
 from faultmaven.core.investigation.schemas import (
     Attachment,
     ChatDataBlock,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     StateReport,
     TurnPayload,
 )
@@ -94,7 +94,7 @@ async def _names_the_message(prompt, schema_model, **kwargs):
     when it holds no pod listing, else the listing."""
     message = kwargs["user_message"]
     lines = (_OUTPUT if _OUTPUT in message else message).splitlines()
-    return InvestigationResponse_Diagnosis(
+    return InvestigationResponse(
         agent_response="Looking at the data.",
         state_updates={},
         chat_data_blocks=[ChatDataBlock(first_line=lines[0], last_line=lines[-1])],
@@ -179,7 +179,7 @@ class TestATurnCarryingOnlyDataOffersNothing:
         rig.case.chat_data_offers.append(waiting)
         rig.engine.generator.generate_structured_output.side_effect = None
         rig.engine.generator.generate_structured_output.return_value = (
-            InvestigationResponse_Diagnosis(
+            InvestigationResponse(
                 agent_response="Looking at the data.",
                 state_updates={},
                 system_state_report=StateReport(request="the output of chronyc"),
@@ -216,7 +216,7 @@ class TestTypedOutputIsStillOffered:
 def _reports_a_state(prompt, schema_model, **kwargs):
     """The model reads the message as a report of the system's state, with no
     output showing it, and names the output that would."""
-    return InvestigationResponse_Diagnosis(
+    return InvestigationResponse(
         agent_response="Good to hear.",
         state_updates={},
         system_state_report=StateReport(request="the output of kubectl get pods"),

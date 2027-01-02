@@ -36,7 +36,7 @@ from faultmaven.core.investigation.milestone_engine.turn_completion import (
 from faultmaven.core.investigation.prompts.templates.assembly import PromptReport
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
 )
 from faultmaven.exceptions import TOKEN_LIMIT
 from faultmaven.modules.case.contracts import CaseState
@@ -225,7 +225,7 @@ def _investigating():
 
 
 def _diagnosis(text: str):
-    return InvestigationResponse_Diagnosis.model_validate(
+    return InvestigationResponse.model_validate(
         {"agent_response": text, "state_updates": {}}
     )
 

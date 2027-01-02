@@ -24,7 +24,7 @@ from faultmaven.core.investigation.offers import standing_false_alarm_decline
 from faultmaven.core.investigation.schemas import (
     EvidenceToAdd,
     EvidenceTrail,
-    InvestigationResponse_Mitigation,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
     ProblemVerificationUpdate,
@@ -281,9 +281,9 @@ def _rca_case():
     return case
 
 
-def _mitigation_verified(case) -> InvestigationResponse_Mitigation:
+def _mitigation_verified(case) -> InvestigationResponse:
     """The model's verify, on a re-check bound to the problem (#2100)."""
-    return InvestigationResponse_Mitigation(
+    return InvestigationResponse(
         agent_response="The failover held.",
         state_updates={
             "milestones": MilestoneUpdates(mitigation_verified=True),

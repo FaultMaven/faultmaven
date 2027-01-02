@@ -31,7 +31,7 @@ from faultmaven.core.investigation.cause_identification import (
     cause_identification_leg,
 )
 from faultmaven.core.investigation.offers import remember_resolve_request
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.core.investigation.terminal_transitions import (
     ResolutionReadiness,
     assess_closure_readiness,
@@ -217,7 +217,7 @@ async def _step_zero_ready(leg: bool):
         case, ["confirmation the problem is now resolved"]
     )
     case.current_turn = 4
-    response = InvestigationResponse_Diagnosis(
+    response = InvestigationResponse(
         agent_response=LLM_ANALYSIS,
         state_updates={
             "evidence_to_add": [

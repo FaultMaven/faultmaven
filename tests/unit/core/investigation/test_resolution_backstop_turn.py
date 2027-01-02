@@ -27,7 +27,7 @@ import pytest
 from faultmaven.core.investigation.cause_assurance import ENGINE_EVIDENCE_AUTHOR
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.offers import remember_resolve_request
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.core.investigation.terminal_transitions import (
     ResolutionReadiness,
     assess_resolution_readiness,
@@ -80,9 +80,7 @@ def _silent_response():
     backstop exists for. ``solution_feasible`` stays at its ``NOW`` default, so
     the deferred proposer is not what fires in any of these tests.
     """
-    return InvestigationResponse_Diagnosis(
-        agent_response=LLM_ANALYSIS, state_updates={}
-    )
+    return InvestigationResponse(agent_response=LLM_ANALYSIS, state_updates={})
 
 
 def _file() -> UploadedFile:
@@ -247,7 +245,7 @@ async def test_offer_contradicts_an_over_claiming_narration():
     """
     case = _confirmed_case()
     engine = _engine(
-        InvestigationResponse_Diagnosis(
+        InvestigationResponse(
             agent_response="Case resolved. The audience mismatch is corrected.",
             state_updates={},
         )
@@ -361,7 +359,7 @@ async def test_decline_of_an_llm_opened_offer_also_silences_the_backstop():
     engine = MilestoneEngine(MagicMock(), _make_repo(), investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
         side_effect=[
-            InvestigationResponse_Diagnosis(
+            InvestigationResponse(
                 agent_response="Sounds like the fix held — I'll propose resolving.",
                 state_updates={"proposed_transition": {"to_state": "resolved"}},
             ),
@@ -474,7 +472,7 @@ async def test_offer_returns_on_the_next_turn():
 def _recording(category: str, summary: str, extract: str, rechecks: str):
     """A REAL response that records one absence row, naming the row it
     re-checks (#1906 D1), and proposes nothing."""
-    return InvestigationResponse_Diagnosis(
+    return InvestigationResponse(
         agent_response=LLM_ANALYSIS,
         state_updates={
             "evidence_to_add": [

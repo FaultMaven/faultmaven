@@ -21,7 +21,7 @@ from faultmaven.core.investigation.prompts.templates.investigation import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     TerminalResponse,
 )
 
@@ -34,7 +34,7 @@ def _instruction(schema: dict) -> str:
 @pytest.mark.unit
 class TestSchemaPromptInstruction:
     def test_investigation_schema_gets_field_documentation(self):
-        schema = InvestigationResponse_Diagnosis.model_json_schema()
+        schema = InvestigationResponse.model_json_schema()
         text = _instruction(schema)
         assert SCHEMA_INSTRUCTIONS in text
         assert "You MUST respond with valid JSON" in text

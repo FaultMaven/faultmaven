@@ -44,7 +44,7 @@ from faultmaven.core.investigation.prompts.templates.fallback import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
 )
 from faultmaven.infrastructure.llm.prompt_cache import CACHE_BOUNDARY
 from faultmaven.models.common import SearchResult
@@ -562,7 +562,7 @@ class TestTheEngine:
         """A case with no files takes the tool-less route; the lookup needs no
         tool, so the block is there anyway."""
         engine = _engine(
-            InvestigationResponse_Diagnosis(agent_response="ok", state_updates={}),
+            InvestigationResponse(agent_response="ok", state_updates={}),
             [_hit("rb_kafka", 0.68, title="Kafka Consumer Lag")],
         )
         result = await engine.process_turn(
@@ -581,7 +581,7 @@ class TestTheEngine:
 
     async def test_no_question_means_no_search(self):
         engine = _engine(
-            InvestigationResponse_Diagnosis(agent_response="ok", state_updates={}),
+            InvestigationResponse(agent_response="ok", state_updates={}),
             [_hit("rb_kafka", 0.9)],
         )
         await engine.process_turn(

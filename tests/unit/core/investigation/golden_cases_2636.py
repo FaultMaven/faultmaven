@@ -195,7 +195,7 @@ from faultmaven.core.investigation.prompts.templates.assembly import (
 )
 from faultmaven.core.investigation.schemas import (
     HypothesisUpdate,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneUpdates,
     ProblemVerificationUpdate,
 )
@@ -1362,7 +1362,7 @@ def _through_a_turn(case, state_updates, message: str = "ok"):
     itself)."""
     engine = MilestoneEngine(MagicMock(), _make_repo(), investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="Noted.", state_updates=state_updates
         )
     )
@@ -1705,7 +1705,7 @@ def _whole_turn(case, state_updates, message: str = "it works now") -> dict:
     """One turn through ``process_turn``: the reply, and the offer it left."""
     engine = MilestoneEngine(MagicMock(), _make_repo(), investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="Noted.", state_updates=state_updates
         )
     )

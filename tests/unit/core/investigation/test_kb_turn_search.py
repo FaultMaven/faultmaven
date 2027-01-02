@@ -34,7 +34,7 @@ from faultmaven.core.investigation.prompts.templates.assembly import get_prompt_
 from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     TerminalResponse,
 )
 from faultmaven.exceptions import RawModelContentRefused
@@ -129,9 +129,7 @@ async def _turn(
         llm, repo, investigation_tools=registry, knowledge_service=knowledge
     )
     schema = (
-        InquiryResponse
-        if case.state == CaseState.INQUIRY
-        else InvestigationResponse_Diagnosis
+        InquiryResponse if case.state == CaseState.INQUIRY else InvestigationResponse
     )
     engine.generator.generate_structured_output = AsyncMock(
         return_value=schema(

@@ -61,7 +61,7 @@ from faultmaven.core.investigation.schemas import (
     EvidenceTrail,
     HypothesisEvidenceLinkToAdd,
     HypothesisUpdate,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
     ProblemVerificationUpdate,
@@ -209,7 +209,7 @@ async def _process(eng, case, turn, *, justified, **updates) -> dict:
     """One turn through ``process_response_structured``: the reasoning check,
     the verdict, then the apply."""
     case.current_turn = turn
-    response = InvestigationResponse_Treatment(
+    response = InvestigationResponse(
         agent_response="Noted.",
         evidence_trail=EvidenceTrail(
             evidence_analyzed=[],
@@ -1410,7 +1410,7 @@ async def test_a_replayed_mitigation_attempt_keeps_the_replays_message():
     eng, case = _identified()
     _revise(case)
     case.current_turn = 6
-    response = InvestigationResponse_Treatment(
+    response = InvestigationResponse(
         agent_response="Noted.",
         evidence_trail=EvidenceTrail(
             evidence_analyzed=[],

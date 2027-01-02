@@ -31,7 +31,7 @@ from faultmaven.core.investigation.prompts.templates import blocks, diagnosis
 from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.infrastructure.llm.providers import StopReason
 from faultmaven.modules.agent.tools.base import KbCitations
 from faultmaven.modules.case.contracts import CaseState, TurnRunbooks
@@ -374,7 +374,7 @@ class TestTheTurnsRecord:
 
     async def test_a_reply_the_engine_wrote_declares_nothing(self):
         """What was in front of the model still counts."""
-        reply = InvestigationResponse_Diagnosis(
+        reply = InvestigationResponse(
             agent_response="", state_updates={}, kb_sections_used=["kb1"]
         )
         reply = _synthesize_agent_response(reply, StopReason.STOP)
