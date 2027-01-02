@@ -361,32 +361,6 @@ class TestEvidenceClassificationDecisionTreeExtension:
 
 
 @pytest.mark.unit
-class TestMitigationCausalNeedsGatingExtension:
-    """The existing MITIGATION 'do not form hypotheses' line was
-    extended to also forbid causal-purpose evidence_need_updates. The
-    constraint is symmetric with hypothesis gating because causal
-    needs presuppose a hypothesis to anchor."""
-
-    def test_causal_evidence_need_updates_explicitly_gated(self):
-        assert "causal-purpose\n  evidence_need_updates" in mitigation_instructions(
-            DEFAULT_GIVEN
-        ) or "causal-purpose evidence_need_updates" in mitigation_instructions(
-            DEFAULT_GIVEN
-        )
-
-    def test_fresh_symptom_needs_still_allowed_clarified(self):
-        """The gating note also clarifies symptom needs remain
-        allowed if new symptoms emerge during mitigation work — the
-        LLM shouldn't over-restrict itself."""
-        assert "symptom-purpose needs are still allowed" in mitigation_instructions(
-            DEFAULT_GIVEN
-        ) or (
-            "symptom" in mitigation_instructions(DEFAULT_GIVEN).lower()
-            and "still allowed" in mitigation_instructions(DEFAULT_GIVEN)
-        )
-
-
-@pytest.mark.unit
 class TestStageEvidenceTypeListingsIncludeAbsence:
     """The per-stage ``EVIDENCE TYPES FOR THIS STAGE:`` enumerations in
     MITIGATION and TREATMENT must list the absence variants now that

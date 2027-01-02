@@ -14,8 +14,8 @@ The classifier is not something a unit test can call, so this file pins the
 wording; the live INVESTIGATING turns recorded on the pull request prove it.
 
 **What the census walks.** Every structured response schema the engine sends
-as a tool — ``InquiryResponse``, ``TerminalResponse`` and every
-``InvestigationResponse_*``, discovered from where the engine chooses a turn's
+as a tool — ``InquiryResponse``, ``TerminalResponse`` and
+``InvestigationResponse``, discovered from where the engine chooses a turn's
 schema (``turn_generation``) — through BOTH tool converters,
 ``pydantic_to_openai_tools`` and ``pydantic_to_strict_openai_tools``. It reads
 every key (split on ``_``) and every string value: the tool's name and

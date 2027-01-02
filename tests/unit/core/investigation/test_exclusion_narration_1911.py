@@ -72,7 +72,7 @@ from faultmaven.modules.case.domain.models.problem import (
     InquiryData,
     InvestigationStage,
 )
-from faultmaven.modules.case.domain.models.progress import MitigationRecord
+from faultmaven.modules.case.domain.models.progress import CauseState, MitigationRecord
 from tests.case_builders import investigating_case
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN
 from tests.unit.core.investigation.test_m6_cause_gone_problem_persists_1927 import (
@@ -103,6 +103,9 @@ def _case(stage=InvestigationStage.DIAGNOSIS, *, key_refuted: bool) -> Case:
     elif stage == InvestigationStage.TREATMENT:
         case.progress.solution_accepted = True
     assert case.current_stage == stage
+    if stage != InvestigationStage.DIAGNOSIS:
+        # No cause work is live, so the stage condenses the graph (#3711).
+        case.progress.cause_state = CauseState.IDENTIFIED
     for h_id, statement, state, reason in (
         (_CAUSE, "app-02's clock runs 247 s fast", HypothesisState.VALIDATED, None),
         (
@@ -161,7 +164,7 @@ def test_the_graph_names_what_is_excluded_on_record():
 )
 def test_a_condensed_stage_block_keeps_the_exclusions(stage):
     """The charter-1 challenge came after the fix, in TREATMENT, whose block
-    shows only the validated cause. The refuted competitor and the summary
+    shows the standing causes. The refuted competitor and the summary
     must survive the condensing, or the answer is re-derived from scratch."""
     working = _working(_case(stage, key_refuted=True))
     assert f"[{_KEY}] app-02 signs with a stale signing key (REFUTED)" in working

@@ -15,7 +15,10 @@ from typing import Callable, Optional, TypeVar
 
 from faultmaven.core.investigation.causal_graph.projection import standing_hypotheses
 from faultmaven.core.investigation.causal_graph.queries import chain_evidence_links
-from faultmaven.core.investigation.cause_assurance import ENGINE_EVIDENCE_AUTHOR
+from faultmaven.core.investigation.cause_assurance import (
+    ENGINE_EVIDENCE_AUTHOR,
+    cause_work_live,
+)
 from faultmaven.core.investigation.lifecycle_metrics import (
     case_outcome_write_failures_total,
 )
@@ -87,8 +90,8 @@ class NarrationFold:
     """One prompt assembly's narration fold: the record, computed at most
     once, on the first request, and cached with its failure; the needs
     pool's view (``needs``), computed once and cached, a raise not cached;
-    and the fresh inputs (``fresh``, ``currency_note``, ``fix_confirmed``),
-    each read on its first request and cached with its failure.
+    and the fresh inputs (``fresh``, ``currency_note``, ``fix_confirmed``,
+    ``cause_work_live``), each read on its first request and cached with its failure.
     ``get_prompt_for_case`` makes one per assembly and hands it to the
     fallback prompt it may return instead, so the context it builds up to
     three times, and every candidate fallback render, fold once and read the
@@ -153,6 +156,11 @@ class NarrationFold:
         """``fix_confirmed``, read where the exclusion reminder is decided. A
         raise propagates, as on ``main``."""
         return self._once(_fix_confirmed)()
+
+    def cause_work_live(self) -> bool:
+        """``cause_work_live``, one value for the stage's instructions and the
+        context beside them (#3711). A raise propagates."""
+        return self._once(cause_work_live)()
 
     def _once(self, read: Callable[[Case], _T]) -> Callable[[], _T]:
         def ask() -> _T:

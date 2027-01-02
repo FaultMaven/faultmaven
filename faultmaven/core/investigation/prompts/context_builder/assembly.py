@@ -1089,20 +1089,21 @@ def _allocate_sections(
     return ctx
 
 
-def _working_hypotheses(
-    case: Case, standing: list, count: Callable[[str], int], *, verdict: bool
-) -> str:
+def _working_hypotheses(case: Case, count: Callable[[str], int]) -> str:
     """The condensed ``<working_hypotheses>`` block a later stage shows in
-    place of the causal graph: the standing causes it keeps, each with its
+    place of the causal graph once no cause work is live: every active or
+    validated hypothesis, the validated ones marked and first, each with its
     chain's node ids (#3395), then what the record excludes (#1911). The
     exclusions stay in every stage, because a user can question an
     alternative at any point, and the answer must come from the record rather
-    than be re-derived. Empty when there is neither. ``verdict`` marks each
-    cause VALIDATED (TREATMENT's one validated cause). Reserved with the
-    graph, so held to the same cap by whole lines."""
+    than be re-derived. Empty when there is neither. Reserved with the graph,
+    so held to the same cap by whole lines."""
     nodes = case.causal_nodes or {}
     lines = []
-    for h in standing:
+    by_state = {"validated": [], "active": []}
+    for h in case.hypotheses.values():
+        by_state.get(h.state.value, []).append(h)
+    for h in by_state["validated"] + by_state["active"]:
         chain = [
             nid
             for nid in (h.path or ([h.root_node_id] if h.root_node_id else []))
@@ -1111,7 +1112,7 @@ def _working_hypotheses(
         lines.append(
             f"- [{h.hypothesis_id}] {_one_line(h.statement)} "
             f"(Confidence: {h.likelihood * 100:.0f}%"
-            + (", VALIDATED)" if verdict else ")")
+            + (", VALIDATED)" if h.state.value == "validated" else ")")
             + (f" — chain: {', '.join(chain)}" if chain else "")
         )
     exclusions = exclusion_record(case, list_refuted=True)
@@ -1696,7 +1697,8 @@ def build_investigation_context(
     # node-identity-loop rationale (render ids back so the LLM extends rather
     # than re-emits) — within its own reserved budget, ids kept (#3395). The
     # stage-specific loading below REPLACES it with a condensed
-    # <working_hypotheses> block in MITIGATION and TREATMENT. Only the
+    # <working_hypotheses> block in MITIGATION and TREATMENT while no cause
+    # work is live. Only the
     # INVESTIGATING template shows it, so no other state reserves it.
     hypothesis_str = (
         render_causal_graph(case, narration_fold, budget.count)
@@ -1816,35 +1818,21 @@ def build_investigation_context(
     exclusions_str = exclusions_reminder(case, narration_fold)
 
     # 9. Stage-Specific Context Loading (Gap #10: Section 11.4)
-    # Once diagnosis is complete, MITIGATION and TREATMENT show the standing
-    # causes in place of the whole graph, each with its chain's node ids, which
-    # a fix names in ``node_ref`` (#3395). DIAGNOSIS keeps the graph on every
-    # turn: the state summary a long case switches to lists hypothesis ids
-    # only, so condensing the graph there took the node ids and the per-root
-    # notes off the prompt.
-    if enable_stage_specific_loading and case.state == CaseState.INVESTIGATING:
-        stage = case.current_stage or InvestigationStage.DIAGNOSIS
-
-        if stage == InvestigationStage.MITIGATION:
-            logger.debug("Stage-specific loading: MITIGATION - condensing hypotheses")
-            standing = [
-                h
-                for h in case.hypotheses.values()
-                if h.state.value in ("active", "validated")
-            ]
-            hypothesis_str = _working_hypotheses(
-                case, standing, budget.count, verdict=False
-            )
-
-        elif stage == InvestigationStage.TREATMENT:
-            logger.debug("Stage-specific loading: TREATMENT - condensing hypotheses")
-            validated = [
-                h for h in case.hypotheses.values() if h.state.value == "validated"
-            ]
-            best = max(validated, key=lambda h: h.likelihood) if validated else None
-            hypothesis_str = _working_hypotheses(
-                case, [best] if best else [], budget.count, verdict=True
-            )
+    # MITIGATION and TREATMENT keep the whole graph while cause work is live,
+    # beside the instructions for it (``cause_work_live``, #3711). Otherwise
+    # they show the standing causes in its place, each with its chain's node
+    # ids, which a fix names in ``node_ref`` (#3395). DIAGNOSIS keeps the graph
+    # on every turn: the state summary a long case switches to lists hypothesis
+    # ids only, so condensing the graph there took the node ids and the
+    # per-root notes off the prompt.
+    if (
+        enable_stage_specific_loading
+        and case.state == CaseState.INVESTIGATING
+        and case.current_stage
+        in (InvestigationStage.MITIGATION, InvestigationStage.TREATMENT)
+        and not narration_fold.cause_work_live()
+    ):
+        hypothesis_str = _working_hypotheses(case, budget.count)
 
     # 10. INQUIRY State — surfaces an unconfirmed proposed_problem_statement
     # to the LLM with ONE rule, not a fork.

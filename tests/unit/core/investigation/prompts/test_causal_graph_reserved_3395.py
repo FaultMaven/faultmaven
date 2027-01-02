@@ -174,8 +174,9 @@ async def test_a_long_diagnosis_prompt_keeps_the_graph_its_node_ids_and_notes():
 def test_a_later_stage_lists_each_standing_causes_chain_node_ids(stage):
     """A fix names its target in ``node_ref`` by ``cn_`` id; MITIGATION and
     TREATMENT show the standing causes in place of the graph, so each one
-    carries its chain's node ids."""
+    carries its chain's node ids. So it is once no cause work is live (#3711)."""
     from faultmaven.modules.case.domain.models.hypothesis import HypothesisState
+    from faultmaven.modules.case.domain.models.progress import CauseState
 
     case = _with_roots(
         _case_with_hypotheses(
@@ -186,6 +187,7 @@ def test_a_later_stage_lists_each_standing_causes_chain_node_ids(stage):
             states=(HypothesisState.VALIDATED, HypothesisState.ACTIVE),
         )
     )
+    case.progress.cause_state = CauseState.IDENTIFIED
 
     ctx = build_investigation_context(case, "what next?", provider_name="openai")
 

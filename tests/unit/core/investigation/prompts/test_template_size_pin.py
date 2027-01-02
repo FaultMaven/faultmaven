@@ -31,7 +31,11 @@ from faultmaven.config.settings import (
 from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
-from faultmaven.modules.case.contracts import MitigationRecord, ProblemStatus
+from faultmaven.modules.case.contracts import (
+    CauseState,
+    MitigationRecord,
+    ProblemStatus,
+)
 from faultmaven.utils.schema_converter import pydantic_to_openai_tools
 from tests.case_builders import investigating_case
 from tests.unit.core.investigation.prompts.prompt_variants import SCHEMAS
@@ -59,16 +63,22 @@ _TOOLS = {"no-tools": frozenset(), "every-tool": _EVERY_TOOL}
 #: Lower one when a cut lands; raising one is the decision this file exists to
 #: surface. DIAGNOSIS is pinned on a symptom-verified case too: Zone 1's
 #: procedure renders in the per-turn tail only until the symptom is verified
-#: (#3405), and the squeezed late turns are verified ones.
+#: (#3405), and the squeezed late turns are verified ones. MITIGATION and TREATMENT
+#: are pinned with the cause identified (``-identified``) and not: their text ends
+#: with the cause rules while cause work is live (#3711).
 CEILINGS = {
     ("diagnosis", "no-tools"): 25_049,
     ("diagnosis", "every-tool"): 26_028,
     ("diagnosis-verified", "no-tools"): 24_541,
     ("diagnosis-verified", "every-tool"): 25_383,
-    ("mitigation", "no-tools"): 17_457,
-    ("mitigation", "every-tool"): 17_966,
-    ("treatment", "no-tools"): 20_311,
-    ("treatment", "every-tool"): 20_821,
+    ("mitigation", "no-tools"): 20_150,
+    ("mitigation", "every-tool"): 20_659,
+    ("mitigation-identified", "no-tools"): 17_560,
+    ("mitigation-identified", "every-tool"): 18_069,
+    ("treatment", "no-tools"): 22_934,
+    ("treatment", "every-tool"): 23_445,
+    ("treatment-identified", "no-tools"): 20_344,
+    ("treatment-identified", "every-tool"): 20_854,
 }
 #: The same for each reply schema, as the tool that is sent. Every investigating
 #: stage sends the one of ``symptom`` (#3711).
@@ -97,7 +107,10 @@ def _size(stage: str, tools: frozenset, monkeypatch) -> int:
     if stage == "diagnosis-verified":
         case.progress.problem_status = ProblemStatus.VERIFIED
         stage = "diagnosis"
-    elif stage == "mitigation":
+    elif stage.endswith("-identified"):
+        case.progress.cause_state = CauseState.IDENTIFIED
+        stage = stage.removesuffix("-identified")
+    if stage == "mitigation":
         case.progress.mitigation = MitigationRecord(proposed_at_turn=1, accepted=True)
     elif stage == "treatment":
         case.progress.solution_accepted = True

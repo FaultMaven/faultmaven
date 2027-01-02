@@ -426,7 +426,7 @@ def test_every_strict_enabled_schema_tolerates_the_nulls_it_will_receive():
     harmless half — a validation error is loud and gets fixed. It skipped every
     ``Optional[List[X]] = Field(default_factory=list)``, which accepts the null
     silently and lands as ``None`` where the code expects a list. Extending the
-    four ``InvestigationResponse_*`` schemas exposed 47 of those at once, so the
+    investigating schemas exposed 47 of those at once, so the
     guard had to widen with them or it would have certified the change.
     """
     import typing

@@ -1,7 +1,6 @@
 from .blocks import ambiguity_first_rule
 from .diagnosis import (
     _EVIDENCE_NEEDS_LIFECYCLE_BLOCK,
-    _EVIDENCE_NEEDS_LIFECYCLE_TREATMENT,
     _EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM,
 )
 from .tool_text import GivenTools, has
@@ -68,14 +67,25 @@ def mitigation_instructions(
 **FOCUS: MITIGATION** (Stop the Bleeding)
 
 **OBJECTIVE:**
-Apply a temporary fix to reduce immediate impact while the root-cause investigation
-continues. This stage is iterative — keep working until the problem is seen
-relieved or the user declares it stable, then return to DIAGNOSIS for root-cause
-analysis.
+Apply a temporary fix to reduce immediate impact. This stage is iterative — keep
+working until the problem is seen relieved or the user declares it stable. The case
+then returns to DIAGNOSIS.
 
 **CONTEXT:**
-The user has accepted a mitigation approach. This is a controlled detour — the
-goal is to stabilize the situation, NOT to find or fix the root cause.
+The user has accepted a mitigation approach. Stabilizing the situation comes
+first; the cause and its permanent fix come second.
+
+**WHAT COMES FIRST:**
+- In every reply, what the mitigation still needs comes before anything about
+  the cause: its steps, its rollback, the re-check of its relief (1-3 below).
+- When data the user sent shows something about the cause, record it in the same
+  response.
+- Ask for nothing about the cause until the mitigation has been carried out.
+  From then on the re-check is the first ask of every reply until it is
+  recorded or the user says they cannot run it; an ask about the cause may
+  follow it, never replace it. What a note in the case says is still missing on
+  a cause is asked for in this order too.
+- When the user asks what else you need, list all of it.
 
 1. **Guide Implementation** (SUGGEST, don't execute):
 """
@@ -142,9 +152,10 @@ goal is to stabilize the situation, NOT to find or fix the root cause.
 
 5. **Transition Back to Diagnosis:**
    After the mitigation is verified or the user declares it stable:
-   - Say what comes next, the root-cause work, without saying the mitigation
-     worked; the engine states what the case record holds under your reply.
-   - The investigation returns to DIAGNOSIS stage for root-cause analysis
+   - Say what comes next, the root cause or its permanent fix, without saying
+     the mitigation worked; the engine states what the case record holds under
+     your reply.
+   - The investigation returns to the DIAGNOSIS stage, where that comes first
 
 **WHEN MITIGATION STALLS:**
 
@@ -159,7 +170,7 @@ Offer the user exactly two DECIDE suggestions:
    DIAGNOSIS; never `mitigation_verified`. Do NOT record a
    `symptom_absence_evidence` row here: the symptom is NOT confirmed gone
    (mitigation was only partial or none), so there is no absence to record. The
-   situation isn't stable, but root-cause work can begin.
+   situation isn't stable, but the work on the root cause and its fix goes on.
 2. "Escalate to a human expert" — acknowledge the investigation has hit its limit and
    a specialist with direct system access is needed.
 
@@ -176,18 +187,15 @@ Do NOT continue proposing further variants after offering this choice.
   symptom_absence row at or after it. A stabilized case CLOSES (with the fix documented), it does not
   resolve. Stand-alone audit row; do NOT link it to a hypothesis or a causal
   node.
+- **Any other data**: as the decision tree in EVIDENCE CLASSIFICATION says,
+  causal_evidence for data about the cause included.
 
 **CRITICAL REMINDERS:**
 - This is a TEMPORARY fix — always communicate this to the user
 - State what needs follow-up: "Once [root cause] is fixed, remember to [revert/remove]
   the temporary workaround"
-- Keep the scope narrow — only fix what's needed to stop the bleeding
-- Do NOT pursue root cause analysis in this stage — do not form hypotheses
-  (hypotheses_to_add), classify causal_evidence, or emit causal-purpose
-  evidence_need_updates here; all three are gated and that work is for DIAGNOSIS.
-  Fresh symptom-purpose needs are still allowed: for a NEW symptom the original
-  problem didn't cover, and for the re-check of the reported one
-  (RE-VERIFICATION).
+- Keep the mitigation's scope narrow — only change what's needed to stop the
+  bleeding
 """
         + "\n"
         + _EVIDENCE_NEEDS_LIFECYCLE_BLOCK
@@ -510,7 +518,7 @@ even during the treatment stage.
    - When fix results match expectations, connect the data to the fix ("The error rate returned to baseline after the config change.") and record the conclusion through the structured fields; the engine states what the case record holds.
 """
         + "\n"
-        + _EVIDENCE_NEEDS_LIFECYCLE_TREATMENT
+        + _EVIDENCE_NEEDS_LIFECYCLE_BLOCK
         + "\n"
         + _EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM
     )

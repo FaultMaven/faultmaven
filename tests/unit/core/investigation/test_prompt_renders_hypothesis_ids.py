@@ -43,7 +43,7 @@ from faultmaven.modules.case.domain.models.problem import (
     InvestigationStage,
     ProblemVerification,
 )
-from faultmaven.modules.case.domain.models.progress import MitigationRecord
+from faultmaven.modules.case.domain.models.progress import CauseState, MitigationRecord
 
 
 def _case_with_hypotheses(
@@ -123,8 +123,8 @@ def _corpus(case: Case) -> str:
     return "\n".join(str(v) for v in ctx.values())
 
 
-# The two ``<working_hypotheses>`` branches of ``build_investigation_context``
-# (MITIGATION, TREATMENT) each render their own line. A mutation run against
+# MITIGATION and TREATMENT condense the graph to ``<working_hypotheses>`` once no
+# cause work is live (#3711), each with its own line. A mutation run against
 # the first revision of this file showed stripping the id from every branch
 # left the suite green: the assembled-context test above runs at turn 3 with
 # no stage, so only the causal-graph renderer was covered.
@@ -184,6 +184,7 @@ def test_mitigation_branch_prefixes_ids():
         stage=InvestigationStage.MITIGATION,
         states=(HypothesisState.VALIDATED, HypothesisState.ACTIVE),
     )
+    case.progress.cause_state = CauseState.IDENTIFIED
     corpus = _corpus(case)
     working = corpus[
         corpus.find("<working_hypotheses>") : corpus.find("</working_hypotheses>")
@@ -201,6 +202,7 @@ def test_treatment_branch_prefixes_the_validated_id():
         likelihoods=(0.9, 0.4),
         states=(HypothesisState.VALIDATED, HypothesisState.ACTIVE),
     )
+    case.progress.cause_state = CauseState.IDENTIFIED
     corpus = _corpus(case)
     working = corpus[
         corpus.find("<working_hypotheses>") : corpus.find("</working_hypotheses>")

@@ -40,7 +40,6 @@ from faultmaven.core.investigation.prompts.templates.blocks import (
 )
 from faultmaven.core.investigation.prompts.templates.diagnosis import (
     _EVIDENCE_NEEDS_LIFECYCLE_BLOCK,
-    _EVIDENCE_NEEDS_LIFECYCLE_TREATMENT,
     _EVIDENCE_REQUEST_FORMAT_BLOCK,
     _URGENCY_RECOGNITION_BLOCK,
     rca_diagnosis_block,
@@ -667,13 +666,14 @@ def test_each_blocker_kind_reopens_by_its_own_rule():
 #: LISTED FILES says. The two with-tools rows were recaptured when the runbook
 #: search became the model's choice, and both TREATMENT rows for #3709, which cut
 #: what that stage's schema or prompt lacks. #3734 recaptured both MITIGATION rows:
-#: one item says when to correct the problem statement.
+#: one item says when to correct the problem statement. #3711 recaptured them again:
+#: the text says what comes first instead of banning cause work.
 _STAGE_DIGESTS_ON_MAIN = {
     ("mitigation", "tools"): (
-        "706b67a7af9559e516eec06df9aa91d3d7ade565b2161e3525bccede35768d9a"  # pragma: allowlist secret
+        "747a02106af1278c56b98c2aa81ae8eca2f4e3a7fff45191f7ce127b78ca1c4c"  # pragma: allowlist secret
     ),
     ("mitigation", "toolless"): (
-        "b1fcdaf3eed19a14fa83a45ae68b778de26ad4a0f6ca3e2e9e7498c4fb756c89"  # pragma: allowlist secret
+        "3a62c427ca6bea809b76bfbd0fcaf91a6a77a8bf1b9edb4496f62d86c6df359a"  # pragma: allowlist secret
     ),
     ("treatment", "tools"): (
         "45b57d0407799e1619f41f70fbf32b89293561e9deddb97a1a96e1af3f8393c9"  # pragma: allowlist secret
@@ -685,19 +685,14 @@ _STAGE_DIGESTS_ON_MAIN = {
 
 
 @pytest.mark.parametrize(
-    "stage, render, shared",
-    [
-        ("mitigation", mitigation_instructions, _EVIDENCE_NEEDS_LIFECYCLE_BLOCK),
-        ("treatment", treatment_instructions, _EVIDENCE_NEEDS_LIFECYCLE_TREATMENT),
-    ],
+    "stage, render",
+    [("mitigation", mitigation_instructions), ("treatment", treatment_instructions)],
 )
 @pytest.mark.parametrize(
     "given, label", [(DEFAULT_GIVEN, "tools"), (NO_TOOLS, "toolless")]
 )
-def test_mitigation_and_treatment_text_is_unchanged(
-    stage, render, shared, given, label
-):
-    text = render(given)
+def test_mitigation_and_treatment_text_is_unchanged(stage, render, given, label):
+    text, shared = render(given), _EVIDENCE_NEEDS_LIFECYCLE_BLOCK
     assert text.count(shared) == 1
     masked = text.replace(shared, "<<SHARED>>")
     digest = hashlib.sha256(masked.encode()).hexdigest()

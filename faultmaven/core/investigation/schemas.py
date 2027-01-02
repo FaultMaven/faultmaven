@@ -2235,7 +2235,7 @@ class ChecksReadFirst(BaseModel):
 
 
 class InvestigationResponse(OpenCaseResponse, ChecksReadFirst):
-    """The reply of every investigating turn, whatever its stage (#3711)."""
+    """The reply of every investigating turn, whatever its stage."""
 
     class InvestigationStateUpdate(NullTolerantModel):
         milestones: Optional[MilestoneUpdates] = None
