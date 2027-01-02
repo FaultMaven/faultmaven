@@ -60,7 +60,7 @@ from faultmaven.modules.case.contracts import (
     EvidenceCategory,
     MitigationRecord,
 )
-from faultmaven.utils.schema_converter import pydantic_to_openai_tools, response_schema
+from faultmaven.utils.schema_converter import pydantic_to_openai_tools
 from tests.case_builders import inquiry_case, investigating_case
 from tests.unit.core.investigation.given_tools import DEFAULT_GIVEN, NO_TOOLS
 from tests.unit.core.investigation.prompts import evidence_fill_cases_3683 as cases
@@ -295,6 +295,9 @@ def requests() -> dict[str, dict[str, int]]:
     """The size of each request with every tool there is, in each form it is sent:
     with tools; only to gather; and without tools, the schema in the prompt, as the
     answer after gathering and a model without tool calls are asked."""
+    # Here, because the script also renders commits that do not have it.
+    from faultmaven.utils.schema_converter import response_schema
+
     definitions = _tool_definitions()
     finish = definitions.pop(FINISH_GATHERING_TOOL)
     every = frozenset(definitions)
