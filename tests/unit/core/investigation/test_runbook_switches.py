@@ -10,8 +10,10 @@ the real ``kb_qa`` adapter; only the store and the model call are doubles.
 
 from __future__ import annotations
 
+import functools
+import re
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -25,6 +27,10 @@ from faultmaven.core.investigation.milestone_engine.response_synthesis import (
 from faultmaven.core.investigation.milestone_engine.structured_output import (
     _synthesize_agent_response,
 )
+from faultmaven.core.investigation.prompts.templates import blocks, diagnosis
+from faultmaven.core.investigation.prompts.templates.assembly import (
+    get_prompt_for_case,
+)
 from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
 from faultmaven.infrastructure.llm.providers import StopReason
 from faultmaven.modules.agent.tools.base import KbCitations
@@ -32,6 +38,9 @@ from faultmaven.modules.case.contracts import CaseState, TurnRunbooks
 from faultmaven.modules.case.domain.services.case_service import CaseService
 from tests.case_builders import inquiry_case, make_case
 from tests.model_content import disabled_redaction
+from tests.unit.core.investigation.prompts import (
+    evidence_fill_cases_3683 as prompt_cases,
+)
 from tests.unit.core.investigation.test_kb_pointers import (
     CAN_SEARCH,
     FIX,
@@ -67,6 +76,30 @@ def _switched(case, **switches):
     for name, value in switches.items():
         setattr(case, name, value)
     return case
+
+
+#: What may still name runbooks when the case has none to search: FaultMaven's
+#: description of itself, the fence rule's examples of quoted text, and the
+#: runbook a resolved case can be made into. None is an instruction to use one.
+STANDING = set(
+    "\n".join(
+        (
+            blocks._ADVISOR_ROLE_CONSTRAINT,
+            blocks._SELF_REFERENCE_RULE,
+            blocks.AGENT_META_INSTRUCTIONS,
+            blocks._PROMPT_FENCE_RULE,
+            diagnosis._CHAIN_EMISSION_BLOCK,
+        )
+    ).splitlines()
+)
+STANDING |= {line.removeprefix("- ") for line in STANDING}
+
+
+def _runbook_lines(prompt) -> list[str]:
+    """The prompt's lines that name runbooks or the knowledge base, but ``STANDING``."""
+    named = re.compile(r"runbook|knowledge.?base|knowledge_context|kb_qa|\bKB\b", re.I)
+    lines = (x.removeprefix("- ") for x in prompt.splitlines())
+    return [x for x in lines if named.search(x) and x not in STANDING]
 
 
 def _record(result):
@@ -105,16 +138,39 @@ class TestRunbooksOff:
         on = _registry(_chunk("rb_a", text=FIX))
         _, prompt = await _turn(build(), on, **kwargs)
         assert "kb_qa" in prompt or BLOCK in prompt, "premise"
+        assert len(_runbook_lines(prompt)) > 5, "premise"
 
         off = _registry(_chunk("rb_a", text=FIX))
         result, prompt = await _turn(_switched(build(), **NONE), off, **kwargs)
-        assert "kb_qa" not in prompt and BLOCK not in prompt
+        assert _runbook_lines(prompt) == [] and BLOCK not in prompt
         assert off.executed == []
         off.store.hybrid_search.assert_not_awaited()
         off.store.read_documents.assert_not_awaited()
         record = _record(result)
         assert (record.use, record.withheld) == ("none", "off")
         assert (record.offered, record.searches) == (False, 0)
+
+    async def test_an_engine_with_no_tools_has_none_to_search_either(self):
+        """Whatever the switch says: the engine's own search needs the tools too."""
+        _, prompt = await _turn(_investigating(), None)
+        assert _runbook_lines(prompt) == []
+
+    @pytest.mark.parametrize("tools", ["no knowledge base", "none", "carried"])
+    @pytest.mark.parametrize("mode", prompt_cases.MODES)
+    @pytest.mark.parametrize("stage", prompt_cases.STAGES)
+    def test_no_stage_or_mode_mentions_them(self, stage, mode, tools):
+        """The results a failed tool call left are introduced by a line that says what
+        a knowledge-base or web result is; it instructs nothing about runbooks."""
+        build = functools.partial(get_prompt_for_case, runbooks=False)
+        with patch.object(prompt_cases, "get_prompt_for_case", build):
+            prompt = prompt_cases.fixed_prompt(stage, mode, tools)
+        lines = [x for x in _runbook_lines(prompt) if "TOOL RESULTS FROM" not in x]
+        assert lines == []
+        if stage == "inquiry":
+            task = prompt.split("YOUR TASK (when")[1].split("ON SUBSEQUENT TURNS")[0]
+            assert re.findall(r"^(\d)\. ", task, re.M) == ["1", "2", "3", "4"]
+            assert "beside step 2's relief sentence" in prompt
+            assert prompt.count("tep 4's question") == 2
 
     async def test_the_model_is_sent_every_tool_but_the_search(self):
         engine = MilestoneEngine(
@@ -257,7 +313,7 @@ class TestNothingElseToSearch:
         registry = _registry(_chunk("rb_a", text=FIX))
         case = _switched(_case([_source("rb_a")]), **OWN)
         result, prompt = await _turn(case, registry, knowledge=knowledge, **kwargs)
-        assert "kb_qa" not in prompt and BLOCK not in prompt
+        assert _runbook_lines(prompt) == [] and BLOCK not in prompt
         assert registry.executed == []
         registry.store.read_documents.assert_not_awaited()
         record = _record(result)

@@ -10,7 +10,14 @@ from .tool_text import GivenTools, has
 # tool only when this turn gives it, and otherwise renders a tool-less wording.
 
 
-def _mitigation_runbook_step(given: GivenTools, carried: bool = False) -> str:
+def _mitigation_runbook_step(
+    given: GivenTools, carried: bool = False, runbooks: bool = True
+) -> str:
+    if not runbooks:
+        return (
+            "   - Suggest steps from general knowledge of the stack, known workarounds "
+            "included.\n"
+        )
     if has(given, "kb_qa"):
         return (
             "   - When a known workaround could change the steps you suggest, search "
@@ -51,9 +58,11 @@ def _specific_patterns(given: GivenTools, carried: bool = False) -> str:
     )
 
 
-def mitigation_instructions(given: GivenTools, carried: bool = False) -> str:
+def mitigation_instructions(
+    given: GivenTools, carried: bool = False, runbooks: bool = True
+) -> str:
     """The MITIGATION stage instructions, naming only the tools ``given``;
-    ``carried`` as in ``evidence_grounding_block``."""
+    ``carried`` and ``runbooks`` as in ``evidence_grounding_block``."""
     return (
         """
 **FOCUS: MITIGATION** (Stop the Bleeding)
@@ -70,7 +79,7 @@ goal is to stabilize the situation, NOT to find or fix the root cause.
 
 1. **Guide Implementation** (SUGGEST, don't execute):
 """
-        + _mitigation_runbook_step(given, carried)
+        + _mitigation_runbook_step(given, carried, runbooks)
         + """   - Emit a SolutionToAdd record in solutions_to_add with solution_type: workaround
      describing the specific temporary fix (description, estimated_impact, risks, commands).
      The backend uses this to track the proposed action and open the verification gate —

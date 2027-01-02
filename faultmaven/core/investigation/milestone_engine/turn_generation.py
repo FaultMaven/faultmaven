@@ -176,6 +176,7 @@ async def _generate_turn_response(
             gathered_results=gathered_results,
             observation_tokens=observation_tokens,
             files_room=files_room,
+            runbooks=bool(investigation_tools) and not runbooks.withheld,
         )
 
     def _build_tool_loop_base(
