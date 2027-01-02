@@ -77,11 +77,12 @@ async def test_the_share_lookup_is_asked_for_the_enterprise_not_the_billing_org(
     team_service.list_all_user_team_ids = AsyncMock(return_value=["team-1"])
     service = ReportRecommendationService(
         runbook_kb=MagicMock(),
+        knowledge_service=None,
         team_service=team_service,
         share_repository=share_repository,
     )
 
-    scope = await service._resolve_requester_scope(REQUESTER, ENTERPRISE)
+    scope = await service._resolve_requester_scope(_case(), REQUESTER, ENTERPRISE)
 
     assert (
         share_repository.list_resource_ids.await_args.kwargs["enterprise_id"]
@@ -108,8 +109,8 @@ async def test_the_route_hands_the_service_the_bound_enterprise():
     captured = {}
 
     class _Recording:
-        def __init__(self, **_kwargs):
-            pass
+        def __init__(self, **kwargs):
+            captured["lists_builtin"] = kwargs["knowledge_service"]
 
         async def get_available_report_types(self, case, **kwargs):
             captured.update(kwargs)
@@ -145,4 +146,5 @@ async def test_the_route_hands_the_service_the_bound_enterprise():
         svc.ReportRecommendationService = original
 
     assert captured.get("requester_enterprise_id") == ENTERPRISE
+    assert captured["lists_builtin"] is request.app.state.knowledge_service
     assert BILLING_ORG not in captured.values()

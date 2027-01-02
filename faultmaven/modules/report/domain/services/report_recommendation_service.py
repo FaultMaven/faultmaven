@@ -35,6 +35,7 @@ from faultmaven.modules.case.contracts import (
 from faultmaven.modules.knowledge.domain.services.knowledge_service import (
     build_kb_scope_filter,
     resolve_shared_kb_ids,
+    without_builtin_runbooks,
 )
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -74,6 +75,7 @@ class ReportRecommendationService:
         self,
         runbook_kb: RunbookKnowledgeBase,
         *,
+        knowledge_service: Any,
         team_service: Any = None,
         share_repository: Any = None,
     ):
@@ -82,12 +84,15 @@ class ReportRecommendationService:
 
         Args:
             runbook_kb: RunbookKnowledgeBase for similarity search
+            knowledge_service: ``IKnowledgeService``, which lists the built-in
+                runbooks a case may leave out.
             team_service: Optional team-membership resolver for the requester's
                 team arm. None in standalone — teams do not exist there, so the
                 arm is empty by construction (a skip, not a narrowed search).
             share_repository: Optional ``IShareRepository`` backing that arm.
         """
         self.runbook_kb = runbook_kb
+        self._knowledge_service = knowledge_service
         self._team_service = team_service
         self._share_repository = share_repository
 
@@ -181,14 +186,18 @@ class ReportRecommendationService:
         return recommendation
 
     async def _resolve_requester_scope(
-        self, requester_user_id: str, requester_enterprise_id: Optional[str]
+        self,
+        case: Case,
+        requester_user_id: str,
+        requester_enterprise_id: Optional[str],
     ) -> dict:
         """Resolve the requester's KB read scope for the similarity search.
 
         global ∪ the requester's own items ∪ items shared to the requester's
         teams — the same allowlist shape as KB retrieval (ADR-011 D3), built
         from the caller's OWN ids so a filter built for user A can never
-        surface user B's personal runbooks.
+        surface user B's personal runbooks. The built-in runbooks are left out
+        unless the case includes them (``Case.runbook_use``).
 
         A team-arm resolution failure, or a requester with no usable
         enterprise (each arm carries the enterprise conjunct, #1775), is
@@ -217,12 +226,15 @@ class ReportRecommendationService:
             shared_ids = await resolve_shared_kb_ids(
                 self._share_repository, team_ids, requester_enterprise_id
             )
-            return build_kb_scope_filter(
+            scope = build_kb_scope_filter(
                 requester_user_id,
                 shared_ids,
                 enterprise_id=requester_enterprise_id,
                 refuse_unusable=True,
             )
+            if case.runbook_use == "all":
+                return scope
+            return await without_builtin_runbooks(scope, self._knowledge_service)
         except Exception as e:
             logger.warning(
                 f"Requester scope resolution failed for runbook dedup: {exception_log_name(e)}",
@@ -252,7 +264,7 @@ class ReportRecommendationService:
             List of similar runbooks sorted by similarity score (descending)
         """
         scope_filter = await self._resolve_requester_scope(
-            requester_user_id, requester_enterprise_id
+            case, requester_user_id, requester_enterprise_id
         )
 
         # No try/except around this. Every failure mode here — an unavailable
@@ -338,7 +350,7 @@ class ReportRecommendationService:
                 action="generate",
                 existing_runbook=None,
                 similarity_score=None,
-                reason="No similar runbooks found. Generate new runbook.",
+                reason="No similar runbook among those checked. Generate new runbook.",
             )
 
         # Get best match (highest similarity)

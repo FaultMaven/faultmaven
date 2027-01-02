@@ -45,10 +45,13 @@ async def investigation_scope(
     could not be listed: each reader then refuses, and never searches more than
     the case allows. ``raise_on_failure`` raises that last one, and a failed
     team lookup, instead: a user's own question about the knowledge base must
-    not hear "not found" from a search that did not run whole. The runbook
-    duplicate check is not the investigation and uses the whole scope.
+    not hear "not found" from a search that did not run whole. The check for a
+    similar runbook has its own scope (:func:`similar_runbook_scope`).
     """
     from faultmaven.config.tenant_context import usable_tenant_id
+    from faultmaven.modules.knowledge.domain.services.knowledge_service import (
+        without_builtin_runbooks,
+    )
 
     if case.runbook_use == "none":
         return None
@@ -63,7 +66,7 @@ async def investigation_scope(
     if case.runbook_use != "own":
         return scope
     try:
-        builtin = await knowledge_service.builtin_document_ids()
+        return await without_builtin_runbooks(scope, knowledge_service)
     except Exception as exc:  # noqa: BLE001
         if raise_on_failure:
             raise
@@ -72,9 +75,36 @@ async def investigation_scope(
             exception_log_name(exc),
         )
         return None
-    if not builtin:
+
+
+async def similar_runbook_scope(
+    case: Any,
+    *,
+    team_service: Optional[Any],
+    share_repository: Optional[Any],
+    knowledge_service: Optional[Any],
+) -> Dict[str, Any]:
+    """Where a runbook similar to the one this case would make is looked for.
+
+    The driver's knowledge, less the built-in runbooks unless the case includes
+    them: one it does not include is not named. A case that uses no runbooks is
+    still checked against personal and team ones, so none is saved twice. Raises
+    when any part cannot be read: a narrowed search would back a "nothing
+    similar" it did not establish.
+    """
+    from faultmaven.modules.knowledge.domain.services.knowledge_service import (
+        without_builtin_runbooks,
+    )
+
+    scope = await case_retrieval_scope(
+        case,
+        team_service=team_service,
+        share_repository=share_repository,
+        raise_on_failure=True,
+    )
+    if case.runbook_use == "all":
         return scope
-    return {"$and": [scope, {"parent_document_id": {"$nin": builtin}}]}
+    return await without_builtin_runbooks(scope, knowledge_service)
 
 
 async def why_no_search(

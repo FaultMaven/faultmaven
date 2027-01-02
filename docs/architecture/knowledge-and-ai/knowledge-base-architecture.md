@@ -324,8 +324,10 @@ nothing to search, as for a user with no runbooks of their own, the turn goes as
 `none` (`why_no_search`), and its record says which of the two it was. The user's own
 question about the knowledge base follows the switches too: a runbook the case does not
 include is not mentioned, and a miss is reported as none found among the runbooks this case
-uses. Only the check for a duplicate runbook ignores them. Each turn's record (`TurnProgress.runbooks`) keeps
-the value and what the turn did with it, as counts.
+uses. The check for a similar runbook leaves the built-in ones out unless the case is
+`all`, and always searches personal and team ones, so that none is saved twice
+([runbook-dedup.md](./runbook-dedup.md)). Each turn's record (`TurnProgress.runbooks`)
+keeps the value and what the turn did with it, as counts.
 
 **What a turn cites.** A search also returns sections about other problems, so being found
 is not being used. Each section carries a short id, the reply declares the ids it drew on
