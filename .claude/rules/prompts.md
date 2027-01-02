@@ -14,4 +14,6 @@ Before you change a sentence, ask:
 - Does anything else the model is sent pull the other way?
 - Is it said twice, or no longer needed?
 
-To see what a change does to every variant, run `scripts/compare_prompt_renders.py`.
+The model receives the whole request: prompt, reply schema, tool message and tool
+definitions. Judge the change on that. Before it goes to a live test, compare the full
+renders of both commits with `scripts/compare_prompt_renders.py`.

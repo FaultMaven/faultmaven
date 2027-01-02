@@ -630,6 +630,17 @@ def test_the_id_line_does_not_say_only_marked_items_can_be_read(tools):
         assert line[1] == "pass the id of an item"
 
 
+def test_the_fixed_text_is_no_longer_than_it_was():
+    now = cases.fixed_tokens()
+    longer = {
+        (name, tools): count - ORACLE["fixed_tokens"][name][tools]
+        for name, row_ in now.items()
+        for tools, count in row_.items()
+        if count > ORACLE["fixed_tokens"][name][tools]
+    }
+    assert longer == {}
+
+
 def test_the_digest_counts_files_and_findings_and_keeps_pasted_text():
     files = [file(1, 1, output(1)), file(2, 2, output(2))]
     pasted = row(1, files[0], summary="The pool is at 20 of 20.")

@@ -248,34 +248,37 @@ MODES = ("triage", "directed_analysis", "knowledge_query", "agent_meta")
 STAGES = ("inquiry", "symptom", "cause", "mitigation", "treatment")
 
 
-def fixed_case(stage: str):
-    """A case at *stage* that holds nothing."""
+def fixed_prompt(stage: str, mode: str, tools: str) -> str:
+    """A prompt on a case that holds nothing: what it says is fixed text."""
     if stage == "inquiry":
-        return inquiry_case(case_id="case_3683aaaaaaaa", current_turn=3)
-    status = None if stage == "symptom" else ProblemStatus.VERIFIED
-    a_case = investigating_case(
-        case_id="case_3683aaaaaaaa", current_turn=3, problem_status=status
-    )
+        a_case = inquiry_case(case_id="case_3683aaaaaaaa", current_turn=3)
+    else:
+        status = None if stage == "symptom" else ProblemStatus.VERIFIED
+        a_case = investigating_case(
+            case_id="case_3683aaaaaaaa", current_turn=3, problem_status=status
+        )
     if stage == "mitigation":
         a_case.progress.mitigation = MitigationRecord(proposed_at_turn=2, accepted=True)
     if stage == "treatment":
         a_case.progress.solution_accepted = True
-    return a_case
-
-
-def fixed_prompt(
-    stage: str, mode: str, tools: str, given: Optional[GivenTools] = None, **sizes
-) -> str:
-    """A prompt on a case that holds nothing: what it says is fixed text."""
     with freeze_time(NOW), patch.object(fence, "mint_token", lambda: TOKEN):
         return get_prompt_for_case(
-            fixed_case(stage),
+            a_case,
             "What next?",
             processing_mode=mode,
-            given_tools=TOOL_SETS[tools] if given is None else given,
+            given_tools=TOOL_SETS[tools],
             gathered_results=("one line",) if tools == "carried" else (),
-            **sizes,
         )
+
+
+def fixed_tokens() -> dict[str, dict[str, int]]:
+    return {
+        f"{stage}/{mode}": {
+            tools: count(fixed_prompt(stage, mode, tools)) for tools in TOOL_SETS
+        }
+        for stage in STAGES
+        for mode in MODES
+    }
 
 
 def captured() -> dict:
@@ -283,6 +286,7 @@ def captured() -> dict:
         "recorded": recorded_sections(),
         "built": built_sections(),
         "empty head": empty_head_sections(),
+        "fixed_tokens": fixed_tokens(),
     }
 
 

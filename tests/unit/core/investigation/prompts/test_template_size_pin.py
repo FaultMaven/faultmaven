@@ -9,13 +9,16 @@ starvation fallback within about 2k of the default (#3395 follow-up).
 
 Each investigating rendering is pinned within a narrow band under a
 ceiling, so growth fails here and becomes a decision, and a cut banks its
-saving by lowering the ceiling. One inequality, read from the declared
+saving by lowering the ceiling. The reply schema a stage sends beside its
+prompt has a ceiling too (#3709). One inequality, read from the declared
 defaults, ties the largest rendering to the room the case needs beside it.
 The ceilings are absolute, not a ratio of the default: a ratio would hand
 the template more room whenever the default rises.
 """
 
 from __future__ import annotations
+
+import json
 
 import pytest
 from freezegun import freeze_time
@@ -29,7 +32,9 @@ from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
 from faultmaven.modules.case.contracts import MitigationRecord, ProblemStatus
+from faultmaven.utils.schema_converter import pydantic_to_openai_tools
 from tests.case_builders import investigating_case
+from tests.unit.core.investigation.prompts.prompt_variants import SCHEMAS
 
 #: The default tools plus the entity and reclassify tools: the largest
 #: rendering, so the one the inequality reads.
@@ -48,21 +53,29 @@ _EVERY_TOOL = frozenset(
 )
 _TOOLS = {"no-tools": frozenset(), "every-tool": _EVERY_TOOL}
 
-#: Ceilings in tokens (``len // 4``), set from the measured sizes (in
-#: brackets) after #3709's cuts. Lower one when a cut lands; raising
-#: one is the decision this file exists to surface. DIAGNOSIS is pinned on a
-#: symptom-verified case too: Zone 1's procedure renders in the per-turn tail
-#: only until the symptom is verified (#3405), and the squeezed late turns are
-#: verified ones.
+#: Ceilings in tokens (``len // 4``): the sizes measured after #3709's cuts.
+#: Lower one when a cut lands; raising one is the decision this file exists to
+#: surface. DIAGNOSIS is pinned on a symptom-verified case too: Zone 1's
+#: procedure renders in the per-turn tail only until the symptom is verified
+#: (#3405), and the squeezed late turns are verified ones.
 CEILINGS = {
-    ("diagnosis", "no-tools"): 25_000,  # [24,926]
-    ("diagnosis", "every-tool"): 26_000,  # [25,905]
-    ("diagnosis-verified", "no-tools"): 24_500,  # [24,418]
-    ("diagnosis-verified", "every-tool"): 25_350,  # [25,261]
-    ("mitigation", "no-tools"): 17_200,  # [17,105]
-    ("mitigation", "every-tool"): 17_750,  # [17,614]
-    ("treatment", "no-tools"): 20_200,  # [20,188]
-    ("treatment", "every-tool"): 20_750,  # [20,699]
+    ("diagnosis", "no-tools"): 24_926,
+    ("diagnosis", "every-tool"): 25_905,
+    ("diagnosis-verified", "no-tools"): 24_418,
+    ("diagnosis-verified", "every-tool"): 25_261,
+    ("mitigation", "no-tools"): 17_105,
+    ("mitigation", "every-tool"): 17_614,
+    ("treatment", "no-tools"): 20_188,
+    ("treatment", "every-tool"): 20_699,
+}
+#: The same for each stage's reply schema, as the tool that is sent. ``cause`` sends
+#: the one of ``symptom``.
+SCHEMA_CEILINGS = {
+    "inquiry": 2_346,
+    "symptom": 12_430,
+    "mitigation": 8_503,
+    "treatment": 11_352,
+    "terminal": 931,
 }
 #: How far under its ceiling a rendering may sit before the ceiling must be
 #: lowered to bank the cut.
@@ -111,6 +124,16 @@ def test_each_investigating_template_holds_its_measured_size(stage, tools, monke
     assert size >= ceiling - _BAND, (
         f"{stage}/{tools} shrank to {size} tokens: lower its ceiling to bank "
         "the cut."
+    )
+
+
+@pytest.mark.parametrize("stage", SCHEMA_CEILINGS)
+def test_each_reply_schema_stays_under_its_ceiling(stage):
+    size = len(json.dumps(pydantic_to_openai_tools(SCHEMAS[stage]))) // 4
+    assert size <= SCHEMA_CEILINGS[stage], (
+        f"The {stage} schema grew to {size} tokens, past its ceiling "
+        f"{SCHEMA_CEILINGS[stage]}. Every turn of the stage sends it: cut "
+        "elsewhere in it, or raise the ceiling as a decision."
     )
 
 

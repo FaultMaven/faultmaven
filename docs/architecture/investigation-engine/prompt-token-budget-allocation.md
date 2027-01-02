@@ -212,8 +212,9 @@ earlier file with a usable index or a row (rule 2), and asks as that statement s
 
 What the rules leave open is in §15.
 
-**Rules for the text.** They hold for everything fixed that a turn sends: the
-templates, the tool messages, the reply schemas and the tool definitions.
+**Rules for the text.** What the model receives is the whole request: the prompt, the
+reply schema, the tool message and the tool definitions. The rules hold for all of it,
+and a change is judged on the whole request.
 
 1. **A behaviour is stated in one place.** Other texts point to it.
 2. **An instruction gives the purpose and the next step,** not a ban on a result.
@@ -222,25 +223,15 @@ templates, the tool messages, the reply schemas and the tool definitions.
    sentence that needs another is rendered only where that is given (§2.2 of
    [Prompt Assembly](./prompt-assembly-architecture.md) does this for tools).
 4. **New text removes what it replaces.**
-5. **The whole text is read again, every variant in full,** before the live test of
-   each later stage of #3643. One request is read again in full when what it carries
-   (its prompt, and the schema, tool message and tool definitions sent with it) has
-   grown since its last read by more than 5% and by more than 250 tokens.
+5. **A reader compares the full renders** before a prompt change goes to a live test:
+   `python scripts/compare_prompt_renders.py BASE HEAD OUT_DIR` writes the texts of
+   `prompt_variants.py` in full for both commits, and a summary of what differs.
 
-`test_prompt_text_3709.py` (`tests/unit/core/investigation/prompts/`) checks rule 3 for
-fields and sections, in the prompts of a case that holds nothing and in each focus text
-(the DIAGNOSIS zones, the problem holds, the declined resolution). The passages that
-break it today are listed there (#3711). It does not check the text that only what a
-case holds brings in: the engine's notes and feedback, the notes beside the causal
-graph, the evidence, the needs and the fix's checks, and the runbook blocks.
-
-It checks the growth in rule 5 against `prompt_reads.json`, which holds each request's
-size, with every tool given, at its last full read. That file is written by hand, after
-the read. `prompt_ledger.json` holds the size of each text and is regenerated.
-
-To compare two commits, run
-`python scripts/compare_prompt_renders.py BASE HEAD OUT_DIR`: it writes the texts of
-`prompt_variants.py` in full for both, and a summary of what differs.
+Two tests in `tests/unit/core/investigation/prompts/` hold part of this.
+`test_prompt_text_3709.py` checks rule 3 for the fields of the reply schema; its
+docstring says which texts it reads, and the passages that break the rule today are
+listed in it (#3711). `test_template_size_pin.py` holds a ceiling on the size of each
+investigating template and of each reply schema.
 
 ---
 
