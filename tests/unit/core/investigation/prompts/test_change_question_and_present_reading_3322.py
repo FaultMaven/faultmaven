@@ -52,7 +52,6 @@ from faultmaven.core.investigation.prompts.templates.fallback import (
     FALLBACK_CHANGE_QUESTION,
     get_fallback_prompt_for_case,
 )
-from faultmaven.core.investigation.prompts.templates.inquiry import INQUIRY_TEMPLATE
 from faultmaven.core.investigation.prompts.templates.investigation import (
     INVESTIGATION_BASE,
 )
@@ -122,8 +121,12 @@ def _zone_1_question(given) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _inquiry_text() -> str:
+    return _flat(get_prompt_for_case(inquiry_case(), "hi", given_tools=DEFAULT_GIVEN))
+
+
 def _inquiry_step() -> str:
-    return _section(_flat(INQUIRY_TEMPLATE), "5. ASK WHAT CHANGED.", "ON SUBSEQUENT")
+    return _section(_inquiry_text(), "5. ASK WHAT CHANGED.", "ON SUBSEQUENT")
 
 
 def test_inquiry_asks_on_the_first_propose_turn_only():
@@ -157,7 +160,7 @@ def test_the_first_propose_turn_is_the_one_without_inquiry_state():
 
 
 def test_an_inquiry_answer_is_a_lead_and_never_asked_again():
-    text = _flat(INQUIRY_TEMPLATE)
+    text = _inquiry_text()
     pending = _section(
         text, "TURNS WHERE STATEMENT IS PROPOSED BUT NOT YET CONFIRMED", "The user may"
     )
@@ -177,7 +180,7 @@ def test_an_inquiry_answer_is_a_lead_and_never_asked_again():
 
 def test_inquiry_asks_the_question_in_one_place():
     """No other INQUIRY text puts the question: step 5 is its one statement."""
-    text = _flat(INQUIRY_TEMPLATE)
+    text = _inquiry_text()
     assert text.count("since it last worked") == 1
     assert "since it last worked" in _inquiry_step()
 

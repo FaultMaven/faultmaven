@@ -174,6 +174,7 @@ async def _generate_turn_response(
             prompt_report=prompt_report,
             gathered_results=gathered_results,
             observation_tokens=observation_tokens,
+            runbooks=not runbooks.withheld,
         )
 
     def _build_tool_loop_base(

@@ -53,6 +53,7 @@ from faultmaven.modules.case.contracts import (
 from .blocks import (
     _DIAGNOSTIC_REASONING_BLOCK,
     _OBSERVATION_TIME_BLOCK,
+    _RUNBOOK_PROCEDURES,
     AGENT_META_INSTRUCTIONS,
     evidence_grounding_block,
     knowledge_query_instructions,
@@ -64,9 +65,9 @@ from .diagnosis import _CHAIN_EMISSION_BLOCK, rca_diagnosis_block, zone_1_proced
 from .fallback import _FallbackCaps, get_fallback_prompt_for_case
 from .inquiry import (
     INQUIRY_TEMPLATE,
-    inquiry_knowledge_check,
     inquiry_knowledge_help,
     inquiry_reading_uploaded_files,
+    inquiry_task_steps,
 )
 from .investigation import (
     INVESTIGATION_BASE,
@@ -577,10 +578,10 @@ def _focus_emphasis(
 
 
 def _select_diagnosis_block(
-    case: Case, given: GivenTools, carried: bool = False
+    case: Case, given: GivenTools, carried: bool = False, runbooks: bool = True
 ) -> str:
     """The RCA diagnosis block for a diagnosing turn, naming only the tools
-    ``given``; ``carried`` as in ``evidence_grounding_block``.
+    ``given``; ``carried`` and ``runbooks`` as in ``evidence_grounding_block``.
 
     Diagnosis has no path fork (redesign R5): hypothesis formulation and
     evidence-needs run as a single opportunistic flow. Stage guidance is
@@ -598,7 +599,7 @@ def _select_diagnosis_block(
     prefix. It renders as ``{focus_emphasis}`` at the top of the per-turn
     tail instead (``get_prompt_for_case``).
     """
-    return rca_diagnosis_block(given, carried) + _CHAIN_EMISSION_BLOCK
+    return rca_diagnosis_block(given, carried, runbooks) + _CHAIN_EMISSION_BLOCK
 
 
 def _page_capture_hint(source: "str | None") -> str:
@@ -644,6 +645,7 @@ def get_prompt_for_case(
     prompt_report: Optional[PromptReport] = None,
     gathered_results: Sequence[str] = (),
     observation_tokens: int = 0,
+    runbooks: bool = True,
 ) -> str:
     """Build the final prompt based on case state and stage.
 
@@ -704,6 +706,10 @@ def get_prompt_for_case(
             the prompt's target, as the tool loop's messages do (#3625): the
             target rises by what they need of it, never past the model's
             window, and that room is theirs. 0: they share the target.
+        runbooks: False when the case has no runbook to search
+            (``why_no_search``). The prompt then gives no instruction about
+            runbooks or the knowledge base; the description of FaultMaven
+            itself still names both.
 
     Returns:
         Formatted prompt for the LLM
@@ -770,6 +776,8 @@ def get_prompt_for_case(
         # Both templates that render a cut, elided or omitted item (#2401).
         ctx["unseen_text"] = unseen_text_rule(given_tools, carried)
 
+        ctx["knowledge_matches"] = ", knowledge base matches" if runbooks else ""
+
         # What the gate decided about the message the model is about to read
         # (#3651), in every state an offer can be open in and every mode.
         ctx["offer_set_aside"] = offer_set_aside_line(case)
@@ -785,9 +793,12 @@ def get_prompt_for_case(
         if case.state == CaseState.INQUIRY:
             return INQUIRY_TEMPLATE.format(
                 knowledge_help=inquiry_knowledge_help(
-                    given_tools, carried, builtin=case.runbook_use == "all"
+                    given_tools,
+                    carried,
+                    builtin=case.runbook_use == "all",
+                    runbooks=runbooks,
                 ),
-                knowledge_check=inquiry_knowledge_check(given_tools, carried),
+                **inquiry_task_steps(given_tools, carried, runbooks),
                 reading_uploaded_files=inquiry_reading_uploaded_files(
                     given_tools, carried
                 ),
@@ -813,18 +824,22 @@ def get_prompt_for_case(
             # (``_focus_emphasis``, #2811 S2b-1c-i).
             steered = processing_mode != "knowledge_query" and not is_agent_meta
             if processing_mode == "knowledge_query":
-                adaptive_instr = knowledge_query_instructions(given_tools, carried)
+                adaptive_instr = knowledge_query_instructions(
+                    given_tools, carried, runbooks
+                )
             elif is_agent_meta:
                 adaptive_instr = AGENT_META_INSTRUCTIONS
             # Dispatch to stage instructions (derived display stage)
             elif stage == InvestigationStage.DIAGNOSIS:
-                adaptive_instr = _select_diagnosis_block(case, given_tools, carried)
+                adaptive_instr = _select_diagnosis_block(
+                    case, given_tools, carried, runbooks
+                )
             elif stage == InvestigationStage.MITIGATION:
-                adaptive_instr = mitigation_instructions(given_tools, carried)
+                adaptive_instr = mitigation_instructions(given_tools, carried, runbooks)
             elif stage == InvestigationStage.TREATMENT:
                 adaptive_instr = treatment_instructions(given_tools, carried)
             else:
-                adaptive_instr = rca_diagnosis_block(given_tools, carried)
+                adaptive_instr = rca_diagnosis_block(given_tools, carried, runbooks)
             focus_emphasis = _focus_emphasis(
                 narration_fold,
                 case.current_turn,
@@ -862,11 +877,16 @@ def get_prompt_for_case(
                     given_tools,
                     carried,
                     flags_data_gaps=stage != InvestigationStage.TREATMENT,
+                    runbooks=runbooks,
                 )
             )
             diagnostic_reasoning = (
                 "" if waive_grounding else _DIAGNOSTIC_REASONING_BLOCK
             )
+            if not runbooks:
+                diagnostic_reasoning = diagnostic_reasoning.replace(
+                    _RUNBOOK_PROCEDURES, ""
+                )
 
             # Only the answer after a gathering step passes its results' own
             # room (#3625). A turn that records nothing about the case is not
