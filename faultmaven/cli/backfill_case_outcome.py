@@ -76,7 +76,8 @@ and every other case is left alone, so the command is idempotent: a run straight
 after a writing run (not ``--dry-run``) that exited 0 writes nothing. A run that
 skipped or failed cases leaves them for the next. A case being deleted takes
 no write and is passed over, as one deleted since the list was read is. An
-archived case is passed over too, counted and listed: no later run writes it.
+archived case is passed over too, counted and listed: no later run writes it,
+unless its archiving is undone first.
 
 Under ``TENANT_PROVIDER=multi`` RLS scopes every case read to the enterprise
 bound in the tenant context, so ``--enterprise-id`` is required and the command

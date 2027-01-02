@@ -26,7 +26,8 @@ Exit codes
       early by a store's failure or SIGTERM, or its clearing by the failure of a store
       that only that needs; a case failed or was refused, as when an upload is not in
       storage, or differs from the one archived when the case is to be trimmed or to
-      get a new archive; a finished case has no end time; an archive was not good,
+      get a new archive; a new archive took the uploads without comparing them; a
+      finished case has no end time; an archive was not good,
       also when a new one was written, or was not checked for 7 days; a store was not
       cleared of a trimmed case, or the case, which was to be cleared, was not for 7
       days; and, unless it only counts, no enterprise was seen, or a case was left
@@ -60,8 +61,8 @@ _SUMMARY = (
 )
 
 
-async def archive_cases(args: argparse.Namespace) -> int:
-    """Run once. Returns the process exit code."""
+async def compose() -> Any:
+    """Compose what archiving and its undo need: the settings, or None if refused."""
     from faultmaven.config.deployment_coherence import (
         DeploymentCoherenceError,
         validate_deployment_coherence,
@@ -71,7 +72,6 @@ async def archive_cases(args: argparse.Namespace) -> int:
     from faultmaven.infrastructure.persistence.rls_role_guard import (
         assert_app_db_role_enforces_rls,
     )
-    from faultmaven.infrastructure.tasks import archive_cases as task
     from faultmaven.providers.tenancy.factory import BUILTIN_MULTI, coerce_provider_name
 
     settings = get_settings()
@@ -79,7 +79,7 @@ async def archive_cases(args: argparse.Namespace) -> int:
         # Under the second, this process would not see the API's work on a case.
         why = "it needs DEPLOYMENT_MODE=cloud, without SKIP_SERVICE_CHECKS."
         print(f"❌ Refusing to run: {why}", file=sys.stderr)
-        return 1
+        return None
     tenancy = coerce_provider_name(settings.providers.tenant_provider)
     try:
         validate_deployment_coherence(settings)
@@ -87,6 +87,17 @@ async def archive_cases(args: argparse.Namespace) -> int:
         await assert_app_db_role_enforces_rls(is_multi_tenant=tenancy == BUILTIN_MULTI)
     except DeploymentCoherenceError as exc:
         print(f"❌ Refusing to run: {refusal_text(exc)}", file=sys.stderr)
+        return None
+    return settings
+
+
+async def archive_cases(args: argparse.Namespace) -> int:
+    """Run once. Returns the process exit code."""
+    from faultmaven.container import container
+    from faultmaven.infrastructure.tasks import archive_cases as task
+
+    settings = await compose()
+    if settings is None:
         return 1
     start = settings.case.archiving_start_date
     # A cancelled run lets its case go. By default the signal ends the process there.

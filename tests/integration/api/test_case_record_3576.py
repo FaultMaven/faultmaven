@@ -117,7 +117,7 @@ class _Record:
         await self.kept.world.run(row)
 
     async def drop(self, archive):
-        """Its row and its objects, as an undo removes them."""
+        """Its row and its objects, as a delete removes them."""
         await self.kept.world.run(
             text("DELETE FROM case_archives WHERE archive_id = :a").bindparams(
                 a=archive.archive_id
@@ -434,7 +434,7 @@ async def test_the_newest_archive_counts_and_then_the_greater_id(record):
 
 
 async def _undone(record, written):
-    await record.drop(written)
+    record.path(written, TEXT).write_text("x")
     await record.mark(archived_at=None)
     return NO_RECORD
 

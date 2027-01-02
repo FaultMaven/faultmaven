@@ -659,7 +659,10 @@ async def test_an_s3_error_is_an_error_not_a_lost_file(kept):
 
 
 async def test_the_orphan_sweep_leaves_the_archive(kept):
+    """Also of a case that it does not pass over, as no row names an archive of it."""
     archive = await kept.write()
+    rows = text("DELETE FROM case_archives WHERE case_id = :c")
+    await kept.world.run(rows.bindparams(c=kept.case[1]))
     entries = (await kept.manifest(archive))["uploads"]
     refs = {entry["key"] for entry in entries if entry["key"]}
     orphan = (await kept.storage.store_file(b"x", NAME, *kept.case, "text/plain"))[

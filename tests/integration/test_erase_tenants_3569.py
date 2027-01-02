@@ -156,7 +156,7 @@ class _World:
         await self.add("users", ids, **who, **sso)
 
     async def contents(self, enterprise):
-        """A case with an archive's row, a document, a conversion with its source, an
+        """A live case with an archive, a document, a conversion with its source, an
         organization, a team, and an audit row."""
         user = self.here.creators[enterprise]
         own = {"enterprise_id": enterprise, "user_id": user}
@@ -183,6 +183,8 @@ class _World:
             files = self.erasers.files
             if not await files.backend.list_keys(prefix=f"{enterprise}/"):
                 await files.store_file(b"x", "a.log", *source)
+                key = files.archive_key(enterprise, case, str(uuid4()), "case.txt")
+                await files.store_archive_object(*source[:2], key, b"x", "text/plain")
             user = self.here.creators[enterprise]
             await self.erasers.sessions.set(f"s-{user}", {"user_id": user})
             item = self.kept[f"{enterprise}-item"]

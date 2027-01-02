@@ -47,9 +47,10 @@ first armed run. Both signals must agree before anything is deleted.
 
 A case's archive names its uploads where they are, and once the case is trimmed
 (#3576) their ``uploaded_files`` rows are gone. So before it deletes anything the
-sweep asks the database once which of the remaining orphans belong to a case with
-``archived_at`` set, by the case id in the key and the one in the sidecar, and
-passes over those (``skipped_archived_case``).
+sweep asks the database once which of the remaining orphans belong to a case that
+is archived or has an archive, as a live case has once its archiving was undone. It
+goes by the case id in the key and the one in the sidecar, and passes over those
+(``skipped_archived_case``).
 
 ## Sidecar pairing
 
@@ -205,7 +206,7 @@ def _inc(counter: Any) -> None:
 JOB_DESCRIPTION = (
     "Delete stored files that no uploaded_files row references, whose sidecar "
     "shows linked=False, whose uploaded_at is older than the TTL, and whose "
-    "case is not archived "
+    "case is not archived and has no archive "
     "(PLAN-evidence-failure-modes M1)."
 )
 # The sweep asks the DATABASE whether an object is still referenced before
@@ -306,7 +307,8 @@ async def load_referenced_storage_refs(container: Any) -> Set[str]:
 
 
 _ARCHIVED = text(
-    "SELECT case_id FROM cases WHERE case_id IN :ids AND archived_at IS NOT NULL"
+    "SELECT c.case_id FROM cases c WHERE c.case_id IN :ids AND (c.archived_at IS NOT "
+    "NULL OR EXISTS (SELECT 1 FROM case_archives a WHERE a.case_id = c.case_id))"
 ).bindparams(bindparam("ids", expanding=True))
 
 #: Below what either database takes as the parameters of one statement.
@@ -322,7 +324,7 @@ def _case_ids(storage_key: str, payload: dict[str, Any]) -> Set[str]:
 
 
 async def load_archived_case_ids(case_ids: Set[str]) -> Set[str]:
-    """Which of ``case_ids`` are archived (``cases.archived_at``)."""
+    """Which of ``case_ids`` are archived or have an archive."""
     ids, archived = sorted(case_ids), set()
     async with get_db_session() as session:
         for start in range(0, len(ids), _IDS_PER_STATEMENT):
@@ -392,7 +394,7 @@ async def cleanup_orphaned_files(
         # database said otherwise, and the database won. Non-zero means
         # #1232's failure is live and would have destroyed data.
         "skipped_db_referenced": 0,
-        # Orphans by both signals whose case is archived: its archive names them.
+        # Orphans by both signals whose case is archived or has an archive.
         "skipped_archived_case": 0,
         # Standing classification of the whole candidate corpus against the
         # authority, independent of any deletion decision. This is the
@@ -562,7 +564,7 @@ async def cleanup_orphaned_files(
             continue
 
         # Candidate for deletion: unreferenced by the DB AND unlinked AND
-        # past TTL AND of no archived case.
+        # past TTL AND of no case that is archived or has an archive.
         result["found"] += 1
         _inc(EVIDENCE_ORPHAN_FILES_FOUND_TOTAL)
 

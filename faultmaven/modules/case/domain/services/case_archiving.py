@@ -111,8 +111,8 @@ class CaseArchiver:
 
         async def work(gate: CaseTombstone) -> ArchivingEnd:
             await self.remove_unnamed_archives(case, gate)
-            await self._mark(case, gate, start, accept_missing)
-            return ArchivingEnd("archived")
+            said = await self._mark(case, gate, start, accept_missing)
+            return ArchivingEnd("archived", said)
 
         return await self._under_the_gate(case, work)
 
@@ -152,9 +152,8 @@ class CaseArchiver:
             archived = await self._archived_uploads(case)
             given = (gate, look, record, accept_missing, archived)
             await self._write_and_record(case, *given)
-            if archived is None:  # said here too: a run that is ended has no report
-                logger.warning("Uploads of case %s were archived uncompared", case_id)
-                found += "; its uploads were not compared"
+            if archived is None:
+                found += f"; {_uncompared(case_id)}"
             return ArchivingEnd("renewed", found)
 
         failed = "Archive of case %s was not checked: %s"
@@ -270,12 +269,16 @@ class CaseArchiver:
                     raise _Later()
         return found.trimmed, wrong
 
-    async def _archived_uploads(self, case: CaseKey) -> Optional[Dict[str, str]]:
-        """Of the archive that counts, or None without one that can be used."""
+    async def _archived_uploads(
+        self, case: CaseKey, without_one: Optional[Dict[str, str]] = None
+    ) -> Optional[Dict[str, str]]:
+        """Of the archive that counts, or None when it cannot be used."""
         with suppress(ArchiveReadError):
             async with get_db_session() as session:
                 archive = await archive_that_counts(session, *case)
-            return archive and await archived_uploads(self.storage, archive)
+            if archive is None:
+                return without_one
+            return await archived_uploads(self.storage, archive)
         return None
 
     async def remove_unnamed_archives(self, case: CaseKey, gate: CaseTombstone) -> None:
@@ -348,8 +351,9 @@ class CaseArchiver:
 
     async def _mark(
         self, case: CaseKey, gate: CaseTombstone, start: date, accept_missing: bool
-    ) -> None:
-        """Archive the case and mark it, or raise what kept it from that."""
+    ) -> str:
+        """Archive the case and mark it, or raise what kept it from that. Returns what
+        there is to say of it. An archive from before an undo knows its uploads."""
         now = self.clock()
 
         async def look(session: Any) -> marking.FinishedCase:
@@ -362,7 +366,9 @@ class CaseArchiver:
             await marking.mark_archived(session, seen, now)
             await marking.record_archive(session, archive, now)
 
-        await self._write_and_record(case, gate, look, record, accept_missing)
+        archived = await self._archived_uploads(case, {})
+        await self._write_and_record(case, gate, look, record, accept_missing, archived)
+        return _uncompared(case[1]) if archived is None else ""
 
     async def _write_and_record(
         self,
@@ -371,7 +377,7 @@ class CaseArchiver:
         look: Callable[[Any], Awaitable[Any]],
         record: Callable[[Any, Archive, Any], Awaitable[None]],
         accept_missing: bool,
-        archived: Optional[Dict[str, str]] = None,
+        archived: Optional[Dict[str, str]],
     ) -> None:
         """Write a new archive of the case, and record it in one transaction.
 
@@ -454,6 +460,12 @@ class CaseArchiver:
 def _due_at(case: marking.FinishedCase, start: date) -> datetime:
     times = (case.ended_at, case.undone_at, case.user_turns)
     return archive_due_from_rows(*times, start=start)
+
+
+def _uncompared(case_id: str) -> str:
+    """Said of a new archive, in the log too: a run that is ended has no report."""
+    logger.warning("Uploads of case %s were archived uncompared", case_id)
+    return "its uploads were not compared"
 
 
 def _end_of(error: Exception) -> ArchivingEnd:

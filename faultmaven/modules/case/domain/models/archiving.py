@@ -23,6 +23,9 @@ _OfACheck = Literal["good", "bad", "renewed", "damaged"]
 #: ``cleared``: the other stores were cleared of a trimmed case.
 _OfATrim = Literal["trimmed", "trimmable", "cleared"]
 
+#: Of an undo. ``undoable``: it would have been undone. ``live``: it is not archived.
+_OfAnUndo = Literal["undone", "undoable", "live"]
+
 
 class ArchivingEnd(NamedTuple):
     """What became of a due case, or of the work on a marked one. ``left``: a limit of
@@ -31,7 +34,9 @@ class ArchivingEnd(NamedTuple):
     what is wrong, with ids alone. ``down``: a store that only the clearing needs,
     and that does not answer."""
 
-    kind: Literal["archived", "left", "later", "refused", "failed", _OfACheck, _OfATrim]
+    kind: Literal[
+        "archived", "left", "later", "refused", "failed", _OfACheck, _OfATrim, _OfAnUndo
+    ]
     reason: str = ""
     down: str = ""
 
