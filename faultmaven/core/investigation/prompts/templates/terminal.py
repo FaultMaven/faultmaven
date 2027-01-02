@@ -92,7 +92,6 @@ TERMINAL_TEMPLATE = (
 
 {tools_this_turn}
 
-STATE: {state_upper}
 {identity}
 """
     # <problem_context> is fenced here too (#1228) — the case title and

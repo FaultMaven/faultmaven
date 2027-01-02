@@ -858,7 +858,11 @@ def get_prompt_for_case(
             evidence_grounding = (
                 _OBSERVATION_TIME_BLOCK
                 if waive_grounding
-                else evidence_grounding_block(given_tools, carried)
+                else evidence_grounding_block(
+                    given_tools,
+                    carried,
+                    flags_data_gaps=stage != InvestigationStage.TREATMENT,
+                )
             )
             diagnostic_reasoning = (
                 "" if waive_grounding else _DIAGNOSTIC_REASONING_BLOCK
@@ -869,7 +873,15 @@ def get_prompt_for_case(
             # told to.
             save = observation_tokens > 0 and not waive_grounding
 
+            # The base points at the section only where the stage holds it.
+            compliance_rule = (
+                " per the COMPLIANCE DETECTION\n  rule"
+                if "**COMPLIANCE DETECTION" in adaptive_instr
+                else ""
+            )
+
             return INVESTIGATION_BASE.format(
+                compliance_rule=compliance_rule,
                 save_before_answering=SAVE_BEFORE_ANSWERING if save else "",
                 fetch_next_data_point=next_data_point_fetch(given_tools, carried),
                 adaptive_instructions=adaptive_instr,
@@ -890,7 +902,6 @@ def get_prompt_for_case(
             if kb_rendered is not None:
                 kb_rendered[:] = lookup_entries_only(kb_rendered)
             return TERMINAL_TEMPLATE.format(
-                state_upper=case.state.value.upper(),
                 state_lower=case.state.value,
                 summary_kind=summary_kind,
                 summary_request_rule=terminal_summary_rule(

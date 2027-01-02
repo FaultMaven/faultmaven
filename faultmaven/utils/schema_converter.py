@@ -12,10 +12,28 @@ import logging
 from typing import Any, Dict, Iterable, Iterator, Type, get_args, get_origin
 
 from pydantic import BaseModel
+from pydantic.json_schema import GenerateJsonSchema
 
 from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
+
+
+class _WithoutPropertyTitles(GenerateJsonSchema):
+    """Pydantic's schema without the title it makes for each property."""
+
+    def field_title_should_be_set(self, schema: Any) -> bool:
+        return False
+
+
+def response_schema(model: Type[BaseModel]) -> Dict[str, Any]:
+    """The JSON schema of *model* as a model provider is sent it.
+
+    A property's automatic title repeats its key, so it is left out. The title
+    of a class stays: a request names its format by the root's, and the prompt
+    uses two of the others.
+    """
+    return model.model_json_schema(schema_generator=_WithoutPropertyTitles)
 
 
 def _inline_refs(schema: Dict[str, Any]) -> Dict[str, Any]:
@@ -319,7 +337,7 @@ def pydantic_to_openai_function(
     # server-side resolver raises an AttributeError on the lookup.
     # Inlining all refs eliminates that whole class of bug and keeps the
     # tool's parameters schema self-contained.
-    schema = _inline_refs(model.model_json_schema())
+    schema = _inline_refs(response_schema(model))
 
     # Convert to OpenAI function format
     function_schema = {

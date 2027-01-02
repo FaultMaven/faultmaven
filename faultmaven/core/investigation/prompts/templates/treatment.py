@@ -1,6 +1,7 @@
-from .blocks import _AMBIGUITY_FIRST_RULE
+from .blocks import ambiguity_first_rule
 from .diagnosis import (
     _EVIDENCE_NEEDS_LIFECYCLE_BLOCK,
+    _EVIDENCE_NEEDS_LIFECYCLE_TREATMENT,
     _EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM,
 )
 from .tool_text import GivenTools, has
@@ -292,9 +293,9 @@ The process:
    - When the user runs the revised fix, set `solution_accepted` with
      `accepted_action_ref` naming its ACTION_ID: after an earlier fix, an
      acceptance registers only the fix it names.
-   - See HYPOTHESIS-EVIDENCE ORDERING — hypothesis must precede causal_evidence
+   - Hypothesis must precede causal_evidence
    - After proposing the revised fix, halt. You are back in a waiting state for user
-     compliance. Do not set solution_verified=True or narrate a transition — wait
+     compliance. Do not narrate a transition — wait
      for the user to execute the new fix and submit results before looping back to Verify.
 
 **EVIDENCE TYPES FOR THIS STAGE:**
@@ -374,8 +375,8 @@ record a VERIFICATION — never a mere application or a bare request:
 
 This is a two-step process. You MUST follow these steps exactly:
 
-**TURN WHERE YOU DETECT SOLUTION SUCCESS (solution_verified is not yet True):**
-Set state_updates.proposed_transition = {{ "to_state": "resolved" }} when
+**TURN WHERE YOU DETECT SOLUTION SUCCESS:**
+Set state_updates.proposed_transition = { "to_state": "resolved" } when
 verification evidence shows the fix has held and the case meets the
 resolution criteria, and no symptom check you asked for is still open.
 
@@ -398,7 +399,7 @@ claim, so it holds the case open while the user reads "resolved" — a false
 statement the engine then has to append a correction beneath.
   CORRECT: prose describing what the new data shows + evidence_to_add
     [causal_absence_evidence, symptom_absence_evidence] + proposed_transition
-    {{ "to_state": "resolved" }}.
+    { "to_state": "resolved" }.
   WRONG: prose "Case resolved." with no absence rows and no
     proposed_transition.
   WRONG: the service is shown running again, the check the user reported is
@@ -417,11 +418,11 @@ analysis, is requesting a state change. Route this through the structured
 field; do not narrate the transition.
 
 """
-        + _AMBIGUITY_FIRST_RULE
+        + ambiguity_first_rule("proposed_transition")
         + """
 
 - INVESTIGATING → RESOLVED:
-  Set state_updates.proposed_transition = {{ "to_state": "resolved" }} ONLY IF
+  Set state_updates.proposed_transition = { "to_state": "resolved" } ONLY IF
   the user explicitly directs you to mark the case resolved (e.g., "mark
   as resolved", "the fix worked", "issue is gone"), and not while a symptom
   check you asked for is still open: the engine refuses it, so say the check
@@ -435,7 +436,7 @@ field; do not narrate the transition.
   transition has already occurred.
 
 - INVESTIGATING → CLOSED:
-  Set state_updates.proposed_transition = {{ "to_state": "closed" }} ONLY IF
+  Set state_updates.proposed_transition = { "to_state": "closed" } ONLY IF
   the user explicitly directs you to stop investigating without a solution
   (e.g., "abandon this", "give up", "escalate this case", "close as
   unresolved").
@@ -486,7 +487,7 @@ even during the treatment stage.
    - When fix results match expectations, connect the data to the fix ("The error rate returned to baseline after the config change.") and record the conclusion through the structured fields; the engine states what the case record holds.
 """
         + "\n"
-        + _EVIDENCE_NEEDS_LIFECYCLE_BLOCK
+        + _EVIDENCE_NEEDS_LIFECYCLE_TREATMENT
         + "\n"
         + _EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM
     )

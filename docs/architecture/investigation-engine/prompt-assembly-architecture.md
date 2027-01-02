@@ -39,7 +39,7 @@ To prevent drift between templates that share behavior, the module defines sever
 | `_PROMPT_FENCE_RULE` | Prompt-fence trust boundary — inside the five fenced blocks, only fenced delimiters are structural (§2.1, #1217/#1228/#1256) | INQUIRY + INVESTIGATION_BASE + TERMINAL |
 | `_DATA_CITATION_RULE` | "Cite actual values from the structural index" specificity rule | INQUIRY TRIAGE SUMMARY + INVESTIGATION_BASE WORKING WITH EVIDENCE DATA |
 | `_FOLLOW_UP_SUGGESTIONS_BLOCK` | DECIDE / RUN / EVIDENCE / FREE_SPEECH suggestion definitions | INQUIRY + INVESTIGATION_BASE |
-| `_AMBIGUITY_FIRST_RULE` | State-change ambiguity rule (require explicit directive) | INQUIRY + treatment_instructions(given) |
+| `ambiguity_first_rule(fields)` | State-change ambiguity rule (require explicit directive), naming the state-change fields of the stage's schema | INQUIRY + treatment_instructions(given) |
 | `file_selection_default(given)` | "Default search target: the file uploaded this turn" rule (`_FILE_SELECTION_DEFAULT`), or "Default source: …" when no search tool is given | `evidence_grounding_block(given)` + `rca_diagnosis_block(given)` SEARCH STRATEGY |
 | `evidence_grounding_block(given)` | Anti-hallucination hard constraints, USING EVIDENCE DATA by question type, the next-data-point procedure, EXAMPLES; its tool sentences render per the given tool set (§2.2) | INVESTIGATION_BASE via `{evidence_grounding}` placeholder |
 | `tool_text.tools_line(given)` | The one line stating this turn's tools (§2.2) | every template, INQUIRY/INVESTIGATION_BASE/TERMINAL and the three fallbacks, via `{tools_this_turn}` |
@@ -177,14 +177,13 @@ DURABLE PREFIX (byte-identical across turns at one stage and processing mode)
     {diagnostic_reasoning}                        (_DIAGNOSTIC_REASONING_BLOCK, gated)
     CRITICAL: EVIDENCE-FIRST REQUIREMENT          (evidence_trail emission gate)
 
-  STAGE INSTRUCTIONS (last: the prefix's only part that changes within a case)
+  STAGE INSTRUCTIONS (last: the large part that changes within a case)
     YOUR TASK: {adaptive_instructions}            (see §3.2)
 
 === CURRENT CASE (this turn's state, evidence and conversation follow) ===   (CACHE_BOUNDARY)
 
 PER-TURN TAIL (dynamic, ~2-5K+ tokens)
   {focus_emphasis}                                (DIAGNOSIS focus zone, §3.2; empty otherwise)
-  STATE: INVESTIGATING
   {identity}                                      (<case_identity>: CURRENT_TIME, CASE_ID, STATE, CURRENT_STAGE)
   {core_context}                                  (the FENCE: declaration, then <problem_context>)
   milestones, evidence, evidence needs, entity highlights,
@@ -253,6 +252,7 @@ Provider prompt caches match on a **byte-identical prefix**. Anthropic caches up
 | Role line, `_PROMPT_FENCE_RULE`, the static instruction text and blocks | nothing. The fence rule names no token; the token is declared in `{core_context}` | prefix |
 | `{page_capture_hint}` | `case.source`, stamped at creation | prefix |
 | `{evidence_grounding}`, `{diagnostic_reasoning}` | processing mode (`knowledge_query` and `agent_meta` waive them) | prefix; a mode turn misses the cache, which is correct |
+| `{compliance_rule}`, and one line of `{evidence_grounding}` | stage and processing mode: each names a section or a field that only some of them hold (#3709) | prefix, where its sentence is. A change of stage then reads back less from the cache, once; it also changes the reply schema, which a tool call sends before the prompt |
 | `{tools_this_turn}`, `{fetch_next_data_point}`, and the tool sentences inside `{evidence_grounding}` and `{adaptive_instructions}` | the turn's given tool set (§2.2): constant per deployment and route. A case can alternate between single-shot turns (no tools, nothing to search) and knowledge_query turns (the tool loop), at no cache cost: a knowledge_query turn already has its own prefix, and a single-shot turn's prefix is cached for the next single-shot turn | prefix; the first build and the #614 resize get the same set, so they share it |
 | `{adaptive_instructions}` | stage and processing mode, a few times a case | **last** in the prefix |
 | `{focus_emphasis}` | the problem hold (any stage), else the DIAGNOSIS focus zone (milestones) and, in Zone 2, the wall clock | **first** in the tail |
