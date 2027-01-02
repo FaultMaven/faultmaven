@@ -51,6 +51,7 @@ from tests.integration.security.conftest import (
     database_of_its_own,
     limited_url,
 )
+from tests.integration.test_alembic_migrations import prepare_database
 from tests.integration.test_deletion_mark_triggers import _TABLES, _World
 from tests.utils import reset_settings_singleton
 
@@ -86,8 +87,7 @@ async def _database(kind, tmp_path, monkeypatch, shared_role):
     if kind == "sqlite":
         owner = f"sqlite+aiosqlite:///{tmp_path / 'records.db'}"
         url = owner
-        result = alembic_on(owner, "upgrade head")
-        assert result.returncode == 0, result.stderr
+        prepare_database("head", owner)
     else:
         role = await shared_role.ready(owner, "fm_rec_pw", _GRANT)
         url = limited_url(owner, role, "fm_rec_pw")

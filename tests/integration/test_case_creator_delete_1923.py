@@ -33,7 +33,7 @@ from faultmaven.infrastructure.persistence.user_repository import (
 )
 from faultmaven.modules.auth.api import auth as auth_routes
 from faultmaven.modules.auth.exceptions import AccountOwnsCasesError
-from tests.integration.security.conftest import alembic_on
+from tests.integration.test_alembic_migrations import prepare_database
 
 pytestmark = [pytest.mark.integration]
 
@@ -77,8 +77,7 @@ async def world(request, tmp_path):
     """An enterprise of its own with a CREATOR, whose case a DRIVER drives."""
     if request.param == "sqlite":
         path = tmp_path / "creator.db"
-        result = alembic_on(f"sqlite:///{path}", "upgrade head")
-        assert result.returncode == 0, result.stderr[-2000:]
+        prepare_database("head", f"sqlite:///{path}")
         engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
 
         @event.listens_for(engine.sync_engine, "connect")

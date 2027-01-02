@@ -189,6 +189,9 @@ def alembic_on(url: str, command: str) -> subprocess.CompletedProcess:
     any letter case, so an exported ``database_url`` left beside it could win
     and point the run at the lane's shared database. ``PYTHONPATH`` leads with
     the checkout, so ``alembic/env.py`` imports the tree under test.
+
+    A test that only needs a migrated SQLite file takes a copy of one from
+    ``prepare_database`` (``test_alembic_migrations.py``): this starts a process.
     """
     env = os.environ.copy()
     set_env_var(env, "DATABASE_URL", url)
