@@ -150,6 +150,11 @@ class TestRunbooksOff:
         assert (record.use, record.withheld) == ("none", "off")
         assert (record.offered, record.searches) == (False, 0)
 
+    async def test_an_engine_with_no_tools_has_none_to_search_either(self):
+        """Whatever the switch says: the engine's own search needs the tools too."""
+        _, prompt = await _turn(_investigating(), None)
+        assert _runbook_lines(prompt) == []
+
     @pytest.mark.parametrize("tools", ["no knowledge base", "none", "carried"])
     @pytest.mark.parametrize("mode", prompt_cases.MODES)
     @pytest.mark.parametrize("stage", prompt_cases.STAGES)
