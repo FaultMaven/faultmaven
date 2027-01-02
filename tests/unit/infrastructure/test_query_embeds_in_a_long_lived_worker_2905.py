@@ -583,6 +583,41 @@ def test_a_loop_change_kills_the_previous_worker(monkeypatch):
         os.kill(old.pid, 0)
 
 
+def test_a_killed_worker_is_collected_by_asyncio_alone(monkeypatch):
+    """The process has ended before ``kill_now`` returns, and asyncio's own wait
+    for it is held until then: asyncio still reads the kill's exit status
+    (#3740)."""
+    monkeypatch.setattr(query_embedder, "_QUERY_WORKER", _STUB)
+    monkeypatch.setenv("FM_QUERY_STUB", "echo")
+    real_wait, real_kill, release = os.waitpid, os.kill, threading.Event()
+
+    def held_wait(pid, options):
+        if options == 0:  # asyncio's blocking wait
+            release.wait()
+        return real_wait(pid, options)
+
+    def kill_and_see_it_end(pid, sig):
+        real_kill(pid, sig)
+        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)  # leaves it uncollected
+
+    monkeypatch.setattr(os, "waitpid", held_wait)
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(query_embedder.start())
+        proc = _worker().proc
+        monkeypatch.setattr(os, "kill", kill_and_see_it_end)
+        _worker().kill_now()
+        release.set()
+        loop.run_until_complete(proc.communicate())
+    finally:
+        release.set()
+        loop.close()
+
+    assert proc.returncode == -signal.SIGKILL
+    with pytest.raises(ProcessLookupError):
+        real_kill(proc.pid, 0)
+
+
 async def test_the_lifespan_preload_awaits_ready_and_the_stop_reaps(stub):
     settings = SimpleNamespace(
         embedding=SimpleNamespace(

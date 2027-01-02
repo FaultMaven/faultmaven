@@ -307,7 +307,8 @@ class QueryWorker:
             await self._reap(self.proc)
 
     def kill_now(self) -> None:
-        """Synchronously: kill the worker and reap it if it has ended."""
+        """Synchronously: kill the worker. asyncio started the process and alone
+        collects it: a ``waitpid`` here would take the exit status from it."""
         self._stopped = True
         if self._respawn is not None:
             self._respawn.cancel()
@@ -315,8 +316,7 @@ class QueryWorker:
         if proc is not None and proc.returncode is None:
             try:
                 os.kill(proc.pid, signal.SIGKILL)
-                os.waitpid(proc.pid, os.WNOHANG)
-            except (ProcessLookupError, ChildProcessError):
+            except ProcessLookupError:
                 pass
 
 
