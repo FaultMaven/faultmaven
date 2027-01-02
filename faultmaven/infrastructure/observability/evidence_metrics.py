@@ -219,6 +219,8 @@ EVIDENCE_ROW_REFUSED_TOTAL = Counter(
 # for the user to declare. event=offered: an offer of output blocks was
 # made (one per message); state_requested: a message reported the state of
 # the user's system with no data, and its output was asked for;
+# state_request_dropped: that request was not made, because three already
+# wait or one waits in the same words (#3697);
 # block_unmatched: a block the model named was not found in the message and
 # was dropped; block_user_prose: a block the model named is the user speaking
 # to the assistant around a quote, and was dropped (#2718); saved: the user
@@ -226,12 +228,13 @@ EVIDENCE_ROW_REFUSED_TOTAL = Counter(
 CHAT_DATA_OFFER_EVENTS_TOTAL = Counter(
     "faultmaven_chat_data_offer_events_total",
     "Chat-data offer lifecycle events: offered, state_requested, "
-    "block_unmatched, block_user_prose, saved.",
+    "state_request_dropped, block_unmatched, block_user_prose, saved.",
     ["event"],
     label_values={
         "event": (
             "offered",
             "state_requested",
+            "state_request_dropped",
             "block_unmatched",
             "block_user_prose",
             "saved",
