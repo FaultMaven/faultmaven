@@ -345,12 +345,14 @@ async def test_an_invalid_pattern_is_answered_with_the_placeholder(pattern, fmt)
 async def test_matched_keywords_name_the_placeholder():
     redaction = _redaction()
     placeholder = await redaction.asanitize(IP)
+    text = f"refused from={IP}{placeholder}"
     for query, keywords in (
         (f"Refused {placeholder}", [placeholder, "refused"]),
         (f"{placeholder} absent", [placeholder]),
         (f"FROM={placeholder}", [f"from={placeholder}"]),
+        (f"{placeholder}" * 2, [f"{placeholder}" * 2]),
     ):
-        result = await _search(redaction, f"refused from={IP}", query, fmt="excerpts")
+        result = await _search(redaction, text, query, fmt="excerpts")
         assert result.data["results"][0]["matched_keywords"] == keywords
 
 
@@ -388,12 +390,16 @@ PIECES = [
     "<IP_ADDRESS.*?>",
     "<IP_ADDRESS_[0-9a-f]+>",
     "<PASSWORD_[0-9a-f]+>",
+    "PASSWORD_[0-9a-f]+",
+    r"<PASSWORD_\w+>",
+    r"<IP_ADDRESS\w+>",
     r"<(?:IP|MAC)_ADDRESS_\w+>",
     r"<\w+_[a-f0-9]{{16}}>",
 ]
 NOT_PIECES = [
     "SMTP_EMAIL_ADDRESS_FROM",
     "HOST_IP_ADDRESS_MISSING",
+    "HOST_IP_ADDRESS_.*",
     "<ip_address>",
     "server.ip_address.v4",
     "<body.*?>",
@@ -458,10 +464,15 @@ async def test_more_addresses_than_there_are_markers_are_named():
 async def test_a_line_that_holds_a_mail_address_as_a_password_shows_the_secret_only():
     redaction = _redaction()
     placeholder = await redaction.asanitize(MAIL)
-    result = await _search(redaction, f"password={MAIL}", placeholder)
+    secret = (await redaction.asanitize(f"password={MAIL}")).partition("=")[2]
+    assert secret.startswith("<PASSWORD_"), "premise: the same text, as a secret"
+    text = f"password={MAIL}\nstored {secret}"
+    result = await _search(redaction, text, placeholder)
     assert _found(result.data) == [f"password={MAIL}"]
     relayed = await _relayed(result, "search_file", redaction)
-    assert MAIL not in relayed and "password=<PASSWORD_" in relayed
+    assert MAIL not in relayed and f"password={secret}" in relayed
+    result = await _search(redaction, text, f"{placeholder}|{secret}", "regex")
+    assert f"Not searched for: {secret}." in result.data["hidden_value_note"]
 
 
 async def test_deep_analysis_carries_the_note():
