@@ -583,17 +583,17 @@ def test_a_loop_change_kills_the_previous_worker(monkeypatch):
         os.kill(old.pid, 0)
 
 
-def test_a_killed_worker_is_collected_by_asyncio_alone(monkeypatch):
-    """The process has ended before ``kill_now`` returns, and asyncio's own wait
-    for it is held until then: asyncio still reads the kill's exit status
-    (#3740)."""
+def test_a_killed_worker_is_collected_by_its_own_loop(monkeypatch):
+    """The process has ended before ``kill_now`` returns, and its loop's wait for
+    it is held until then: the loop, still running, reads the kill's exit status
+    (#3740). The hold has a bound, so a worker that fails to start ends the test."""
     monkeypatch.setattr(query_embedder, "_QUERY_WORKER", _STUB)
     monkeypatch.setenv("FM_QUERY_STUB", "echo")
     real_wait, real_kill, release = os.waitpid, os.kill, threading.Event()
 
     def held_wait(pid, options):
-        if options == 0:  # asyncio's blocking wait
-            release.wait()
+        if options == 0:  # the loop's blocking wait
+            release.wait(30)
         return real_wait(pid, options)
 
     def kill_and_see_it_end(pid, sig):
