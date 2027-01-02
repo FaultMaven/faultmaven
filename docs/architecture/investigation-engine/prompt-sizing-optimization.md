@@ -177,12 +177,11 @@ tool-less build keeps the full extract (safety verified). A playbook-S9 eval sho
     if even the head cannot fit beside it. The payload differs by iteration: all
     tools on the tool iterations, the schema tool alone on the last. No request
     goes out whose *estimated* prompt plus requested completion exceeds a known
-    window; one that would is refused before it is sent. Measured on
-    2026-12-29 at commit c0cf23b79 (cl100k), the schema tool is 982
-    (`TerminalResponse`), 2,472 (`InquiryResponse`), 9,252 / 12,741 / 13,361 / 13,905
-    (`InvestigationResponse_Mitigation` / `_Treatment` / `_General` /
-    `_Diagnosis`, strict form), and the six investigation tools the DA registry
-    can hold 1,179 (`web_search` among them is 121) — not the ~2,400 an earlier
+    window; one that would is refused before it is sent. Measured after
+    #3711 (cl100k, strict form), the schema tool is 1,005 (`TerminalResponse`),
+    2,407 (`InquiryResponse`) and 13,021 (`InvestigationResponse`, which every
+    investigating stage sends). Measured on 2026-12-29 at commit c0cf23b79, the
+    six investigation tools the DA registry can hold are 1,179 (`web_search` among them is 121) — not the ~2,400 an earlier
     measurement quoted.
   - **The head is fitted to the window before the first call**
     (`_fit_tool_loop_base`). The base task arrives assembled for the route the
@@ -344,7 +343,9 @@ the large win is in not re-paying for the stable prefix every tool iteration.
 
 This sizes a later trim (#3643) and proposes none. Tokens are tiktoken
 `cl100k_base` counts of the template text at `370d33a82`, before its slots are
-filled, with no tools given; a second figure is with every tool. §4.3's figures
+filled, with no tools given; a second figure is with every tool. The MITIGATION,
+TREATMENT and chain-emission rows, and where the cause rules are sent, are as
+after #3711. §4.3's figures
 are from an earlier date, and
 [`prompt-token-budget-allocation.md`](./prompt-token-budget-allocation.md) §7
 counts by `len // 4`. `get_prompt_for_case` (`templates/assembly.py`) decides
@@ -383,12 +384,12 @@ and not a full split of it.
 | Propose Solution (progression step 4) | 992 | once there is relief or a fix to propose | Yes, on earlier DIAGNOSIS turns |
 | `_URGENCY_RECOGNITION_BLOCK` | 723 | once the problem is verified and is hurting users now | Yes, on other DIAGNOSIS turns |
 | Runbook Causes, attribution and conflicts | 662 | when a runbook was retrieved | Yes, on other DIAGNOSIS turns |
-| `_HYPOTHESIS_EVIDENCE_ORDERING_BLOCK` and `_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK` | 571 | once the symptom is verified | Yes, before it is |
+| `_HYPOTHESIS_EVIDENCE_ORDERING_BLOCK` (296; also in MITIGATION and TREATMENT while cause work is live) and `_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK` | 571 | once the symptom is verified | Yes, before it is |
 | Compliance detection | 343 | once a fix is proposed | Yes, on earlier DIAGNOSIS turns |
-| **`_CHAIN_EMISSION_BLOCK`** | 2,174 | DIAGNOSIS, once the symptom is verified | Yes, before it is |
+| **`_CHAIN_EMISSION_BLOCK`** | 2,171 | DIAGNOSIS, once the symptom is verified; MITIGATION and TREATMENT while cause work is live | Yes, before it is |
 | **`zone_1_procedure`** | 453 / 591 | DIAGNOSIS, until the symptom is verified | No, unless the case record cannot be read |
-| **`mitigation_instructions`** | 3,370 / 3,389 | MITIGATION | No |
-| **`treatment_instructions`** | 6,191 / 6,188 | TREATMENT | No |
+| **`mitigation_instructions`** | 3,774 / 3,786 | MITIGATION | No |
+| **`treatment_instructions`** | 6,166 / 6,183 | TREATMENT | No |
 | Failure path (extended diagnosis) | 886 | when the fix failed | Yes, on other TREATMENT turns |
 | **`knowledge_query_instructions`** | 86 / 140 | a knowledge question that reaches this template | No |
 | **`AGENT_META_INSTRUCTIONS`** | 1,159 | a question about FaultMaven that reaches this template | No |

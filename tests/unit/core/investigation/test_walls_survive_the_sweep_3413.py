@@ -29,7 +29,7 @@ from faultmaven.core.investigation.milestone_engine.turn_application import (
 from faultmaven.core.investigation.prompts.context_builder.evidence_needs import (
     _build_evidence_needs_block,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.core.investigation.verification_status import _declared_wall
 from faultmaven.modules.case.contracts import (
     EvidenceNeed,
@@ -109,9 +109,7 @@ async def _turn(case):
         attachments=None,
         case=case,
         metadata=metadata,
-        response_obj=InvestigationResponse_Diagnosis(
-            agent_response="Noted.", state_updates={}
-        ),
+        response_obj=InvestigationResponse(agent_response="Noted.", state_updates={}),
         upload_report=None,
         user_message="nothing new",
     )

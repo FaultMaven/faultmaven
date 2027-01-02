@@ -32,7 +32,7 @@ from faultmaven.core.investigation.prompts.templates.investigation import (
     INVESTIGATION_BASE,
 )
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneUpdates,
     RootCauseConclusionUpdate,
     SolutionToAdd,

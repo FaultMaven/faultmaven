@@ -33,27 +33,6 @@ LISTED = {
         "nothing to evidence_trail (where your output has one)",
         "search_file's `evidence_id` parameter",
     ],
-    # Left to #3711, which empties these two.
-    "mitigation": [
-        "add it (hypotheses_to_add); link the evidence row",
-        "stance REFUTES (hypothesis_evidence_links, new_index_N",
-        "with a refutation_reason (hypotheses_to_update)",
-        "form the hypothesis it supports (hypotheses_to_add)",
-        "a hypothesis (`hypothesis_evidence_links`) OR to a causal node"
-        " (`node_evidence_links`)",
-        "Record the verdict as root_is_terminal on",
-        "rows in terminal_basis_evidence_ids",
-        "do not form hypotheses (hypotheses_to_add)",
-        "(neither `hypothesis_evidence_links` nor `node_evidence_links`)",
-        "placeholders against `hypotheses_to_add`",
-        "(same pattern as `hypothesis_evidence_links`)",
-    ],
-    "treatment": [
-        "state_updates: missing_critical_data: blocker_type:",
-        'what_was_expected: "Complete error logs with timestamps"',
-        'what_was_found: "Logs missing timestamps and stack traces"',
-        'suggested_alternatives: ["Request logs from different source"',
-    ],
 }
 
 
@@ -138,12 +117,6 @@ def test_a_prompt_names_no_field_that_its_schema_lacks():
             "treatment",
             "(user_confirmed_investigation or proposed_transition)",
             "user_confirmed_investigation",
-        ),
-        # Listed for TREATMENT, in other words.
-        (
-            "treatment",
-            "For data never sent: use missing_critical_data",
-            "missing_critical_data",
         ),
     ],
 )

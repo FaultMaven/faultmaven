@@ -32,7 +32,7 @@ from faultmaven.core.investigation.milestone_engine.transition_consent import (
     TYPED_CONFIRMATION_LINE,
     gate1_offer_key,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputCapability,
     StructuredOutputMode,
@@ -1072,7 +1072,7 @@ class TestGate1PresentsItsStatement:
         )
         updated = result["case_updated"]
 
-        assert schemas == [InvestigationResponse_Diagnosis]
+        assert schemas == [InvestigationResponse]
         assert updated.state == CaseState.INVESTIGATING
         assert updated.inquiry.proposed_problem_statement == seen
         assert updated.description == seen

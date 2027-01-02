@@ -45,7 +45,7 @@ from faultmaven.core.investigation.schemas import (
     CausalNodeToAdd,
     HypothesisEvidenceLinkToAdd,
     HypothesisUpdate,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneUpdates,
     NodeEvidenceLinkToAdd,
     RootCauseConclusionUpdate,
@@ -300,7 +300,7 @@ async def test_the_generation_path_records_the_cause_its_apply_started_with():
     engine = _full_engine()
     await _full_turn(engine, case, "here is the pool config")
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="Noted.",
             state_updates={
                 "hypotheses_to_update": [

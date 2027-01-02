@@ -74,19 +74,10 @@ def test_a_blank_justification_does_not_count_as_one(blank):
     assert ir.milestone_justifications.as_dict() == {}
 
 
-@pytest.mark.parametrize(
-    "response_model_name",
-    [
-        "InvestigationResponse_Diagnosis",
-        "InvestigationResponse_Treatment",
-        "InvestigationResponse_General",
-    ],
-)
-def test_state_update_tolerates_null_hypotheses_to_update(response_model_name):
-    state_update_model = (
-        getattr(s, response_model_name).model_fields["state_updates"].annotation
+def test_state_update_tolerates_null_hypotheses_to_update():
+    m = s.InvestigationResponse.InvestigationStateUpdate.model_validate(
+        {"hypotheses_to_update": None}
     )
-    m = state_update_model.model_validate({"hypotheses_to_update": None})
     assert m.hypotheses_to_update == []
 
 
@@ -148,7 +139,7 @@ def test_a_non_string_justification_survives_the_real_backstop():
                 ],
             },
         },
-        s.InvestigationResponse_Diagnosis,
+        s.InvestigationResponse,
     )
 
     # Not merely "no exception": the turn's state must still be THERE. The

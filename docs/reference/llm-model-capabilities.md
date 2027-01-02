@@ -404,12 +404,11 @@ sent `adaptive` (#1756).
 
 `strict: true` is not sent on the schema tool. Strict tool use requires
 `additionalProperties: false` on every object and rejects
-`minimum`/`maximum`/`maxLength`. Of the six engine schemas as
+`minimum`/`maximum`/`maxLength`. Of the three engine schemas as
 `pydantic_to_openai_tools` builds them, none carries `additionalProperties:
-false` and five carry those constraints. Even made compatible, the four
-`InvestigationResponse_*` schemas exceed Anthropic's grammar limits: the docs
-allow 24 optional and 16 union-typed parameters per request, and these schemas
-have 61–97 and 57–90. The owner accepted the gap (#1116).
+false` and `InvestigationResponse` carries those constraints. Even made
+compatible, it exceeds Anthropic's grammar limits: the docs allow 24 optional
+and 16 union-typed parameters per request, and it has 107 and 100. The owner accepted the gap (#1116).
 
 **Thinking shape.**
 
@@ -432,7 +431,8 @@ and mode per process. The substituted shape's own guards apply.
 
 Measured 2026-10-02 by `scripts/anthropic_thinking_controls.py`. Each call
 replays a real INVESTIGATING request (case at turn 6, schema
-`InvestigationResponse_Diagnosis`, `max_tokens` 8000, about 154k characters
+`InvestigationResponse_Diagnosis`, DIAGNOSIS's own class until #3711,
+`max_tokens` 8000, about 154k characters
 with six tools) built offline by the API for that model, with no network I/O.
 The provider's per-model `tool_choice` is unchanged (`any` on Opus 5; `auto`
 plus the forcing sentence on Opus 5.5 and Fable 5.1, which 400 on forced tool
@@ -468,7 +468,7 @@ are not attributable to the control alone.
 
 **Sonnet 5.5 (#3238).** Measured 2026-12-03 on the captured iteration-0
 request of an INVESTIGATING turn that had failed live (schema
-`InvestigationResponse_Diagnosis`, `max_tokens` 8000, about 70k input tokens,
+`InvestigationResponse_Diagnosis`, as above, `max_tokens` 8000, about 70k input tokens,
 six tools, `tool_choice: auto` plus the forcing sentence), built offline by the
 API on `main` with every outbound socket blocked by a scratch harness (not
 committed, like #1800's), and sent with a one-off script, one call per control

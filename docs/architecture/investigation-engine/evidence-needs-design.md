@@ -198,20 +198,16 @@ is pre-production and the existing plumbing is dead.
 | `evidence_requests` field on `LLMResponse` in `faultmaven/models/api.py:245` | DELETED (orphan; never read in the current pipeline) |
 | `QueryIntent.evidence_id` | `QueryIntent.evidence_need_id` |
 | (no LLM schema class existed in the current pipeline) | `EvidenceNeedUpdate` in `faultmaven/core/investigation/schemas.py` |
-| (no field existed) | `evidence_need_updates: List[EvidenceNeedUpdate]` added to `DiagnosisStateUpdate`, `MitigationStateUpdate`, `TreatmentStateUpdate`, and `GeneralStateUpdate` |
+| (no field existed) | `evidence_need_updates: List[EvidenceNeedUpdate]` added to `InvestigationStateUpdate` |
 | (no domain model existed) | `EvidenceNeed` |
 | (no field existed) | `Case.evidence_needs: List[EvidenceNeed]` |
 
-**Schema-shape note (2026-05-26 audit).** The single
-`InvestigationStateUpdate` referenced in earlier drafts of this design
-no longer exists in the active pipeline — the stage-specific schemas
-(`DiagnosisStateUpdate`, `MitigationStateUpdate`, `TreatmentStateUpdate`,
-`GeneralStateUpdate`) under
-[`faultmaven/core/investigation/schemas.py`](../../../faultmaven/core/investigation/schemas.py)
-are the live targets. The legacy `InvestigationStateUpdate` in
-`faultmaven/models/llm_schemas.py` is dead code (still imported via
-`faultmaven/models/api.py` into a never-read `LLMResponse` field) and
-is removed wholesale in Phase 2. `InquiryStateUpdate` deliberately
+**Schema shape (#3711).** Every investigating stage sends one schema,
+`InvestigationResponse`, with one `InvestigationStateUpdate`
+([`faultmaven/core/investigation/schemas.py`](../../../faultmaven/core/investigation/schemas.py)).
+Between 2026-05-26 and #3711 there was one class for each stage. The legacy
+`InvestigationStateUpdate` in `faultmaven/models/llm_schemas.py` was dead code
+and is removed in Phase 2. `InquiryStateUpdate` deliberately
 does **not** carry `evidence_need_updates` because INQUIRY creates no
 evidence-side state (per INV-07).
 
@@ -855,16 +851,14 @@ class SuggestedFollowUp(BaseModel):
     )
 ```
 
-### 8.6 LLM Schema: `EvidenceNeedUpdate` + Stage Hooks
+### 8.6 LLM Schema: `EvidenceNeedUpdate`
 
 The LLM schema lives at
 [`faultmaven/core/investigation/schemas.py`](../../../faultmaven/core/investigation/schemas.py)
 alongside the existing `EvidenceToAdd` / `HypothesisToAdd` /
-`HypothesisEvidenceLinkToAdd` schemas. Per the stage-split refactor,
-`evidence_need_updates` is added as a field on the stage-specific
-state-update classes (one per non-INQUIRY stage), **not** on a single
-`InvestigationStateUpdate` (which no longer exists — the legacy class
-in `models/llm_schemas.py` is dead code removed in Phase 2):
+`HypothesisEvidenceLinkToAdd` schemas. `evidence_need_updates` is a field of
+`InvestigationResponse.InvestigationStateUpdate`, which every investigating
+stage sends (#3711):
 
 ```python
 class EvidenceNeedUpdate(BaseModel):
@@ -920,16 +914,9 @@ per-class validator. Every field whose consumer resolves a `new_index_N`
 placeholder is annotated with it; `tests/unit/core/investigation/
 test_id_ref_coercion.py` pins that pairing in both directions.
 
-Stage hooks — `evidence_need_updates` is added to each of:
-
-- `InvestigationResponse_Diagnosis.DiagnosisStateUpdate`
-- `InvestigationResponse_Mitigation.MitigationStateUpdate`
-- `InvestigationResponse_Treatment.TreatmentStateUpdate`
-- `InvestigationResponse_General.GeneralStateUpdate`
-
 `InquiryStateUpdate` deliberately does **not** carry the field —
 INQUIRY creates no evidence-side state per INV-07. Early-INVESTIGATING
-symptom needs surface via `DiagnosisStateUpdate` (symptom-validation work
+symptom needs surface via `InvestigationStateUpdate` (symptom-validation work
 is the DIAGNOSIS stage's first zone; there is no separate path-conditional
 dispatch block).
 
@@ -1339,7 +1326,7 @@ Copilot is already live.
 |---|---|
 | Domain model `EvidenceNeed` + `NeedPurpose`/`NeedState`/`NeedPriority` | `faultmaven/modules/case/domain/models/evidence_needs.py` |
 | `EvidenceCategory` enum | `faultmaven/modules/case/domain/models/evidence.py` |
-| LLM schema `EvidenceNeedUpdate` + stage hooks | `faultmaven/core/investigation/schemas.py:501`; `evidence_need_updates` on Diagnosis/Mitigation/Treatment/General state-updates (~`:1044`–`:1194`); **absent from `InquiryStateUpdate` by design (INV-07)** |
+| LLM schema `EvidenceNeedUpdate` | `faultmaven/core/investigation/schemas.py`; `evidence_need_updates` on `InvestigationStateUpdate`; **absent from `InquiryStateUpdate` by design (INV-07)** |
 | `SuggestedFollowUp.evidence_need_id` + validators | `faultmaven/core/investigation/schemas.py:897`–`929` |
 | Engine apply-layer `_apply_evidence_need_updates` | `faultmaven/core/investigation/milestone_engine/evidence_need_updates.py` `_apply_evidence_need_updates` |
 | ~~Engine backstop (path-conditional rejection)~~ | **Removed in the flow redesign** — `_path_conditional_emission_restriction` / `_RESTRICTED_STATE_BLOCK_NAMES` deleted; causal-need gating is now prompt-guided by `cause_state` (§7.3). |

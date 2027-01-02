@@ -777,7 +777,7 @@ _SCHEMA_TOOL = [
     {
         "type": "function",
         "function": {
-            "name": "InvestigationResponse_Diagnosis",
+            "name": "InvestigationResponse",
             "description": "Schema tool",
             "parameters": {
                 "type": "object",

@@ -32,7 +32,7 @@ from faultmaven.core.investigation.schemas import (
     HypothesisEvidenceLinkToAdd,
     HypothesisToAdd,
     HypothesisUpdate,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
     NodeEvidenceLinkToAdd,
@@ -60,7 +60,7 @@ _FILE_ID = "file_0123456789ab"
 
 pytestmark = pytest.mark.unit
 
-_DSU = InvestigationResponse_Diagnosis.DiagnosisStateUpdate
+_DSU = InvestigationResponse.InvestigationStateUpdate
 
 _CAUSE = "checkout-api v2.14.0 retains an unbounded orderSummaryCache"
 

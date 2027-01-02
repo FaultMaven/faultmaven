@@ -315,9 +315,9 @@ def test_the_flag_reader_is_strict_about_mocks():
 
 def _synthesized_diagnosis(reason: StopReason):
     """A real schema instance, synthesized by the real step."""
-    from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+    from faultmaven.core.investigation.schemas import InvestigationResponse
 
-    blank = InvestigationResponse_Diagnosis(agent_response="", state_updates={})
+    blank = InvestigationResponse(agent_response="", state_updates={})
     engine = MilestoneEngine.__new__(MilestoneEngine)
     engine.deps = EngineDeps()
     return _synthesize_agent_response(blank, reason)
@@ -394,7 +394,7 @@ class TestThroughAProcessedTurn:
         record the next prompt reads must not present an empty summary as an
         ordinary turn."""
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
         from faultmaven.modules.case.contracts import (
             MESSAGE_METADATA_AGENT_SYNTHESIZED,
@@ -404,7 +404,7 @@ class TestThroughAProcessedTurn:
 
         case = _case(absence=EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE)
         result = await _turn_engine(
-            InvestigationResponse_Diagnosis(agent_response="", state_updates={})
+            InvestigationResponse(agent_response="", state_updates={})
         ).process_turn(
             case=case, user_message="failover is holding for now", redaction_ctx=None
         )
@@ -708,10 +708,10 @@ async def test_engine_prose_on_a_placeholder_turn_is_the_whole_reply(site):
         # Round-trippable, which the summary site's validated copy needs.
         case.inquiry.proposed_problem_statement = "pods cannot assume the role"
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
 
-        blank = InvestigationResponse_Diagnosis(agent_response="", state_updates={})
+        blank = InvestigationResponse(agent_response="", state_updates={})
     response = _synthesize_agent_response(blank, StopReason.CONTENT_FILTER)
     assert response.agent_response == RESPONSE_WITHHELD_TEXT
 

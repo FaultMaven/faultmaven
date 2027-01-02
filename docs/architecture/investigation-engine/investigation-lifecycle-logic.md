@@ -2444,10 +2444,10 @@ See [Evidence Model](./evidence-driven-investigation-framework.md#5-evidence-mod
 
 | Category | Description | Used In Stage |
 | --- | --- | --- |
-| `SYMPTOM_EVIDENCE` | Data showing the problem exists (verifies symptoms, scope, timeline, changes) | DIAGNOSIS, TREATMENT |
-| `CAUSAL_EVIDENCE` | Data explaining why the problem happened (requires hypothesis to exist) | DIAGNOSIS, TREATMENT |
+| `SYMPTOM_EVIDENCE` | Data showing the problem exists (verifies symptoms, scope, timeline, changes) | every stage |
+| `CAUSAL_EVIDENCE` | Data explaining why the problem happened (requires hypothesis to exist) | every stage |
 | `SYMPTOM_ABSENCE_EVIDENCE` | Confirmation the symptom is gone — after a workaround (cause may persist), or after the fix, where it is the problem leg of a resolution | MITIGATION, TREATMENT |
-| `CAUSAL_ABSENCE_EVIDENCE` | Confirmation the root cause is eliminated after the fix (the cause leg; RESOLVED also needs the symptom row at or after it) | TREATMENT |
+| `CAUSAL_ABSENCE_EVIDENCE` | Confirmation the root cause is eliminated after the fix (the cause leg; RESOLVED also needs the symptom row at or after it) | TREATMENT; MITIGATION for a permanent fix's result |
 
 ### 3.2 Turn Recording and Progress Detection
 

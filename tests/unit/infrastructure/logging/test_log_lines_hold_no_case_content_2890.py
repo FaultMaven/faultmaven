@@ -1300,11 +1300,11 @@ async def test_a_failed_reasoning_validation_names_its_errors_and_ref_length(lin
     from unittest.mock import AsyncMock, MagicMock
 
     from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
-    from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+    from faultmaven.core.investigation.schemas import InvestigationResponse
     from tests.unit.core.investigation.test_hypothesis_dedup import _case as dedup_case
 
     # A turn reference the model wrote is quoted into the validation error.
-    response = InvestigationResponse_Diagnosis.model_validate(
+    response = InvestigationResponse.model_validate(
         {
             "agent_response": "The symptom is confirmed.",
             "evidence_trail": {

@@ -29,7 +29,7 @@ from faultmaven.core.investigation.milestone_engine.structured_output import (
     _recover_leaked_json,
 )
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     StateDrop,
     SuggestedFollowUp,
 )
@@ -37,7 +37,7 @@ from faultmaven.infrastructure.llm.providers.base import ToolCall
 
 pytestmark = pytest.mark.unit
 
-SCHEMA = InvestigationResponse_Diagnosis
+SCHEMA = InvestigationResponse
 DROP_EVENT = "structured_output_state_updates_dropped"
 
 # The shape of two sonnet-5-5 captures, trimmed: two state fields, then the

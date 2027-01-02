@@ -406,9 +406,9 @@ class TestReviewRound:
 def test_six_named_blocks_do_not_fail_the_response():
     """No cap on the list in the schema: a provider that ignores maxItems must
     not fail the whole turn; the engine reads the first five."""
-    from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+    from faultmaven.core.investigation.schemas import InvestigationResponse
 
-    response = InvestigationResponse_Diagnosis.model_validate(
+    response = InvestigationResponse.model_validate(
         {
             "agent_response": "x",
             "state_updates": {},

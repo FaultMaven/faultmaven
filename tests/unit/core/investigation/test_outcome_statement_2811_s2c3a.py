@@ -77,8 +77,7 @@ from faultmaven.core.investigation.problem_status import (
 )
 from faultmaven.core.investigation.schemas import (
     EvidenceTrail,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
     ProblemVerificationUpdate,
@@ -1056,9 +1055,7 @@ async def test_a_pre_empted_prose_key_states_nothing_for_the_statement():
         metadata=metadata,
         plan=MagicMock(),
         redaction_ctx=None,
-        response_obj=InvestigationResponse_Diagnosis(
-            agent_response="Noted.", state_updates={}
-        ),
+        response_obj=InvestigationResponse(agent_response="Noted.", state_updates={}),
         stagnation_str="",
         summary_failed=False,
         summary_payload=None,
@@ -1093,13 +1090,13 @@ def test_the_statement_site_reads_the_record_alone():
 # Through process_turn
 # ---------------------------------------------------------------------------
 
-_TSU = InvestigationResponse_Treatment.TreatmentStateUpdate
+_TSU = InvestigationResponse.InvestigationStateUpdate
 _FIX_TEXT = "cap the orders pool at 50 connections"
 
 
 def _response(*, text="Noted.", why=None, **updates):
     """The model's response: Treatment, so a fix can be carried out with it."""
-    return InvestigationResponse_Treatment(
+    return InvestigationResponse(
         agent_response=text,
         evidence_trail=EvidenceTrail(
             evidence_analyzed=[],

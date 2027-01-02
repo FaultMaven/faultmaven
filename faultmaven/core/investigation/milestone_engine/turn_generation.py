@@ -20,13 +20,12 @@ from faultmaven.core.investigation.prompts.templates.tool_text import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
+    InvestigationResponse,
     TerminalResponse,
-    get_schema_for_stage,
 )
 from faultmaven.infrastructure.llm.providers import ReasoningIntent
 from faultmaven.modules.case.contracts import (
     CaseState,
-    InvestigationStage,
     TurnRunbooks,
 )
 from faultmaven.utils.exception_name import exception_log_name
@@ -256,7 +255,7 @@ async def _generate_turn_response(
 
     prompt = _build_prompt(given)
 
-    # Determine schema based on status/stage. A turn whose Gate 1 section 0c
+    # Determine schema based on the case state. A turn whose Gate 1 section 0c
     # committed is INVESTIGATING here: the engine transitioned it before the
     # prompt (#3048). Only a Gate 1 the model's own flag commits is answered
     # on ``InquiryResponse``, and transitions after the response.
@@ -273,9 +272,7 @@ async def _generate_turn_response(
             f"state={case.state.value}, schema=TerminalResponse"
         )
     else:
-        schema_model = get_schema_for_stage(
-            case.current_stage or InvestigationStage.DIAGNOSIS
-        )
+        schema_model = InvestigationResponse
         logger.info(
             f"Turn {case.current_turn} schema selection: "
             f"state={case.state.value}, stage={case.current_stage}, "

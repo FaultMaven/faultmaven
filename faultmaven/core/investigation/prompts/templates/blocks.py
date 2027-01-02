@@ -753,7 +753,7 @@ def file_selection_default(given: GivenTools) -> str:
 
 def ambiguity_first_rule(fields: str) -> str:
     """The Ambiguity-First Rule, which INQUIRY and TREATMENT share; ``fields``
-    names the state changes the stage's schema has. Each template lists its own
+    names the state changes of the schema that is sent. Each template lists its own
     transitions below the rule."""
     return f"""\
 **Ambiguity-First Rule:**
@@ -999,12 +999,10 @@ _DATA_NEVER_SENT = (
 def evidence_grounding_block(
     given: GivenTools,
     carried: bool = False,
-    flags_data_gaps: bool = True,
     runbooks: bool = True,
 ) -> str:
     """The ``{evidence_grounding}`` block for a case-investigating turn.
     ``carried``: the prompt gives no tool and carries this turn's results.
-    ``flags_data_gaps``: the stage's schema has ``missing_critical_data``.
     ``runbooks``: the case has runbooks to search; without, none is mentioned."""
     sf = has(given, "search_file")
     readers = " / ".join(present(given, "search_file", "deep_analysis"))
@@ -1136,7 +1134,7 @@ def evidence_grounding_block(
             "next iteration — do not give up and do not report to the user that the\n"
             "file is inaccessible.\n\n"
         )
-    return block + _EVIDENCE_EXAMPLES + (_DATA_NEVER_SENT if flags_data_gaps else "")
+    return block + _EVIDENCE_EXAMPLES + _DATA_NEVER_SENT
 
 
 # =============================================================================

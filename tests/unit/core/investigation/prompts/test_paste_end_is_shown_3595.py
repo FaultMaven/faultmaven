@@ -40,7 +40,7 @@ from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
 from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.infrastructure.security import redaction
 from faultmaven.infrastructure.security.redaction import DataSanitizer
 from faultmaven.infrastructure.security.secrets.engine import Reading
@@ -720,9 +720,7 @@ def _engine() -> MilestoneEngine:
     registry.get_all_tools.return_value = [tool]
     engine = MilestoneEngine(provider, repo, investigation_tools=registry)
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
-            agent_response="ok", state_updates={}
-        )
+        return_value=InvestigationResponse(agent_response="ok", state_updates={})
     )
     return engine
 

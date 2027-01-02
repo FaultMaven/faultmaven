@@ -387,7 +387,7 @@ def validate_reasoning_first(
     Reference: Prompt Engineering Guide Section 13 (lines 3236-3281)
 
     Args:
-        response_obj: LLM's structured response (InquiryResponse, InvestigationResponse_*, or TerminalResponse)
+        response_obj: LLM's structured response (InquiryResponse, InvestigationResponse, or TerminalResponse)
         case: Current case state
 
     Returns:
@@ -538,7 +538,7 @@ def _post_process_llm_response(
     layer that cannot understand context.
 
     Args:
-        updates: Parsed LLM response (InquiryResponse or InvestigationResponse_*)
+        updates: Parsed LLM response (InquiryResponse or InvestigationResponse)
         user_message: Original user message (retained for future use / logging)
         case: Current case state
 

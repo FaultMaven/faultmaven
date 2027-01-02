@@ -1213,7 +1213,7 @@ class TestTheLinkedNeedCommitsWithItsTurn:
             commit_turn_plan,
         )
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
             SuggestedFollowUp,
         )
         from faultmaven.modules.case.domain.models.case import Case
@@ -1250,7 +1250,7 @@ class TestTheLinkedNeedCommitsWithItsTurn:
         ask = "Share the connection pool metrics for the 09:00 window."
         engine = MilestoneEngine(MagicMock(), store, investigation_tools=MagicMock())
         engine.generator.generate_structured_output = AsyncMock(
-            return_value=InvestigationResponse_Diagnosis(
+            return_value=InvestigationResponse(
                 agent_response="The 503s line up with pool saturation.",
                 state_updates={},
                 suggested_follow_ups=[

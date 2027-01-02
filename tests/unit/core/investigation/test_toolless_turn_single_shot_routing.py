@@ -18,7 +18,7 @@ from faultmaven.core.investigation.milestone_engine.generation import (
 from faultmaven.core.investigation.milestone_engine.stage_gates import (
     _route_toolless_turn_single_shot,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.infrastructure.llm.providers import ReasoningIntent
 from faultmaven.infrastructure.llm.providers.base import LLMResponse
 from faultmaven.modules.case.domain.models.case import Case
@@ -103,7 +103,7 @@ def _engine_with_recording_provider():
     provider = MagicMock()
     provider.provider_name = "openai"
     provider.config = MagicMock(default_model="gpt-5.6-luna")
-    schema = InvestigationResponse_Diagnosis.model_json_schema()
+    schema = InvestigationResponse.model_json_schema()
     from faultmaven.infrastructure.llm.structured_output_capability import (
         StructuredOutputCapability,
         create_strategy_for_capability,
@@ -142,7 +142,7 @@ async def test_single_shot_call_carries_intent_and_floor_when_declared():
     engine, provider = _engine_with_recording_provider()
     await engine.generator.generate_structured_output(
         "prompt",
-        InvestigationResponse_Diagnosis,
+        InvestigationResponse,
         case=_case(),
         user_message="hi",
         reasoning_intent=ReasoningIntent.INFERENCE,
@@ -162,13 +162,13 @@ async def test_single_shot_call_sends_the_schema_without_property_titles():
     engine, provider = _engine_with_recording_provider()
     await engine.generator.generate_structured_output(
         "prompt",
-        InvestigationResponse_Diagnosis,
+        InvestigationResponse,
         case=_case(),
         user_message="hi",
         redaction_ctx=disabled_redaction(),
     )
     asked = provider.get_structured_output_strategy.call_args.args[0]
-    assert asked["title"] == "InvestigationResponse_Diagnosis"
+    assert asked["title"] == "InvestigationResponse"
     assert asked["properties"]["agent_response"]["description"]
     for shown in (json.dumps(asked), provider.route.call_args.kwargs["prompt"]):
         assert "agent_response" in shown
@@ -181,7 +181,7 @@ async def test_single_shot_call_sends_no_intent_when_not_declared():
     engine, provider = _engine_with_recording_provider()
     await engine.generator.generate_structured_output(
         "prompt",
-        InvestigationResponse_Diagnosis,
+        InvestigationResponse,
         case=_case(),
         user_message="hi",
         redaction_ctx=disabled_redaction(),
@@ -233,7 +233,7 @@ def _tool_engine() -> MilestoneEngine:
     tools.get_all_tools.return_value = [search_file]
     engine = MilestoneEngine(MagicMock(), repo, investigation_tools=tools)
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="Checking the mount.", state_updates={}
         )
     )
@@ -293,7 +293,7 @@ async def test_single_shot_path_prunes_an_invalid_list_entry_instead_of_failing_
     )
     parsed = await engine.generator.generate_structured_output(
         "prompt",
-        InvestigationResponse_Diagnosis,
+        InvestigationResponse,
         case=_case(),
         user_message="hi",
         redaction_ctx=disabled_redaction(),

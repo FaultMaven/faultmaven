@@ -86,10 +86,7 @@ pytestmark = pytest.mark.unit
 ENGINE_SCHEMAS = [
     schemas.InquiryResponse,
     schemas.TerminalResponse,
-    schemas.InvestigationResponse_Diagnosis,
-    schemas.InvestigationResponse_Mitigation,
-    schemas.InvestigationResponse_Treatment,
-    schemas.InvestigationResponse_General,
+    schemas.InvestigationResponse,
 ]
 
 #: Every [0, 1] confidence field and its ROLE, exactly as the ruling assigns it.
@@ -422,7 +419,7 @@ class _Case(typing.NamedTuple):
     sibling_survives: Callable[[Any], bool]
 
 
-D = schemas.InvestigationResponse_Diagnosis
+D = schemas.InvestigationResponse
 
 CASES: dict[tuple[str, str], _Case] = {
     ("EvidenceConclusion", "confidence"): _Case(

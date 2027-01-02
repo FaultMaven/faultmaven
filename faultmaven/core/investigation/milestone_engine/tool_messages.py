@@ -18,10 +18,8 @@ def _build_schema_tool(schema_model: Any, provider: Any) -> list[dict]:
     """The structured-output tool, strict-enforced where that is available.
 
     Returns the plain (unenforced) tool when the provider does not report
-    STRICT, or when the schema has no strict representation — the four
-    ``InvestigationResponse_*`` schemas carry ``Dict[str, Any]`` fields that
-    OpenAI's subset cannot express, and forcing them would guarantee empty
-    milestone justifications rather than merely unenforced ones. Capability
+    STRICT, or when the schema has no strict representation: a
+    ``Dict[str, Any]`` field is one OpenAI's subset cannot express. Capability
     detection failing is treated as "not strict": the unenforced tool is the
     behaviour this path has always had, so it cannot regress a turn.
     """

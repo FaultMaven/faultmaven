@@ -29,7 +29,7 @@ from faultmaven.core.investigation.problem_status import (
 )
 from faultmaven.core.investigation.schemas import (
     HypothesisToAdd,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     JournalEntryOutput,
 )
 from faultmaven.modules.case.contracts import (
@@ -172,7 +172,7 @@ async def test_a_bare_int_ref_survives_validation_and_resolves():
     state["journal_entries"] = [{**entry, "hypothesis_id": 0, "evidence_id": 0}]
     parsed = _validate_with_degradation(
         {"agent_response": "Noted.", "state_updates": state},
-        InvestigationResponse_Diagnosis,
+        InvestigationResponse,
     )
     (je,) = parsed.state_updates.journal_entries
     assert (je.hypothesis_id, je.evidence_id) == ("new_index_0", "new_index_0")

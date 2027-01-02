@@ -523,7 +523,8 @@ exceeding the hard limit).
 - **`hypotheses`** (#3395) is the turn's id surface: the schema lets the model
   write against its `cn_...` and `[hyp_...]` ids, and a turn that cannot see
   them restates causes as duplicate nodes. In DIAGNOSIS it is the whole
-  `<causal_graph>` on every turn; in MITIGATION and TREATMENT, the standing
+  `<causal_graph>` on every turn, and in MITIGATION and TREATMENT while cause
+  work is live (`cause_work_live`, #3711); otherwise those two show the standing
   causes, each with its chain's node ids. It is capped at
   `CAUSAL_GRAPH_MAX_TOKENS` by whole lines, never by a head cut, and a
   per-root note is never dropped while the notes fit: over the cap each
@@ -634,15 +635,17 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
 
 **Where the boundary is.** The fallback is for a target the template cannot
 fit. The template is most of the jar: on a minimal case (`len // 4`, through
-`get_prompt_for_case`, after #3734) the investigating templates
-measure 25,049 (DIAGNOSIS), 17,457 (MITIGATION) and 20,311 (TREATMENT) tokens
-with no tools, and 26,028, 17,966 and 20,821 with every tool name. DIAGNOSIS on
+`get_prompt_for_case`, after #3711) the investigating templates
+measure 25,051 (DIAGNOSIS), 20,252 (MITIGATION) and 22,936 (TREATMENT) tokens
+with no tools, and 26,030, 20,761 and 23,446 with every tool name. MITIGATION and
+TREATMENT end with the cause rules while cause work is live; once it is not they
+measure 17,661 and 20,344 with no tools, 18,170 and 20,854 with every tool name. DIAGNOSIS on
 a symptom-verified case, as every squeezed late turn of the stored corpus was,
-measures 24,541 and 25,383:
+measures 24,542 and 25,385:
 Zone 1's procedure renders only until the symptom is verified. The smallest
 target that emits the main template on a minimal case is 11,360 (INQUIRY),
-19,160 (MITIGATION), 22,014 (TREATMENT) and 26,752 (DIAGNOSIS; 27,731 with
-tools).
+21,957 (MITIGATION), 24,641 (TREATMENT) and 26,755 (DIAGNOSIS; 27,734 with
+tools); with no cause work live, 19,365 (MITIGATION) and 22,049 (TREATMENT).
 Below those, every turn runs on the fallback (about 560 tokens), so a target
 chosen to fit a small model's window gives investigations no evidence,
 conversation or KB context: serve the model with a larger window instead.
@@ -1056,11 +1059,17 @@ sim/playbook eval before merge.
      (`azure`), 5 files are shown of 5, but 2 of 6, of 8 and of 12. The model can search
      the others. Another base for the cap would change the size of those prompts, which
      needs real data and a live test;
-   - what the answer after a gathering step leaves empty beside the caller's room (§7). In
-     authored cases with 20 files of 3,900 characters it shows 13 files at DIAGNOSIS, 13
-     at MITIGATION and 14 at TREATMENT. Under the target plus that room, less the margin,
-     it leaves about 5,000, 7,500 and 6,500 of the production model's tokens (`azure`).
-     Giving it that room without showing another file less fully needs a second pass;
+   - what the answer after a gathering step leaves empty beside the caller's room (§7). That
+     room is the same at every investigating stage, which all send one schema (#3711): about
+     16,500 of the production model's tokens (`azure`). In authored cases with 20 files of
+     3,900 characters it shows 13 files at DIAGNOSIS, 15 at MITIGATION and 14 at TREATMENT;
+     once no cause work is live (`cause_work_live`), 16 at MITIGATION and 15 at TREATMENT.
+     Under the target plus that room, less the margin, it leaves about 5,000, 6,500 and
+     5,500 tokens, and then 7,500 and 6,500.
+     Giving it that room without showing another file less fully needs a second pass. On
+     209 stored cases, giving it in one pass helps about 20 to 36 cases at each stage, but
+     shows a file less fully than before #3711 in 7 at TREATMENT with cause work live and in
+     6 at DIAGNOSIS;
    - where a healthy reading is kept once its paste is cut. A stub names a file
      but does not keep what it showed. The reading may be kept as an evidence row
      or as a journal `finding`; nothing guarantees either, and the narrative

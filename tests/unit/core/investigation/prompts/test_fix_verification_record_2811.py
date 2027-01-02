@@ -569,8 +569,8 @@ async def test_a_failure_omits_only_the_block(monkeypatch, failures, where):
 async def test_a_fold_failure_also_omits_the_checklist(monkeypatch, failures):
     """The fold is shared with ``<evidence_needs>`` (S2b-1b-ii) and the
     prompt-state lines (S2b-1c-i): its failure omits this block, that block's
-    checklist, the milestone status and the focus emphasis, each its declared
-    line, and the exclusion rule's action half; the rest of the prompt is
+    checklist, the graph's notes (shown while cause work is live, #3711), the
+    milestone status and the focus emphasis, each its declared line, and the exclusion rule's action half; the rest of the prompt is
     unchanged, and it is counted once."""
     from faultmaven.core.investigation.narration.prompt_state import (
         MILESTONES_OMITTED,
@@ -596,8 +596,14 @@ async def test_a_fold_failure_also_omits_the_checklist(monkeypatch, failures):
     prompt = _prompt(case)
     assert _block(prompt) == _OMITTED
     assert failures == [WritePoint.NARRATION]
+    graph, graph_omitted = (
+        re.search(r"\n<causal_graph>\n.*?</causal_graph>", text, re.S)[0]
+        for text in (whole, prompt)
+    )
+    assert "could not be read this turn" in graph_omitted
     want = (
         whole.replace(needs, omitted)
+        .replace(graph, graph_omitted)
         .replace(places["milestones"], MILESTONES_OMITTED)
         .replace(_ACTION_HALF, "")
         .replace(

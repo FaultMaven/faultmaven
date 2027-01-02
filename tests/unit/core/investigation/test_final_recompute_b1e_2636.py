@@ -54,7 +54,7 @@ from faultmaven.core.investigation.problem_status import (
 from faultmaven.core.investigation.progress_monitor import ProgressCheckResult
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     SuggestedFollowUp,
     TerminalResponse,
 )
@@ -489,7 +489,7 @@ async def _turn(monkeypatch, case, response=None, **state_updates) -> tuple:
     engine = MilestoneEngine(MagicMock(), _make_repo(), investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
         return_value=response
-        or InvestigationResponse_Diagnosis(
+        or InvestigationResponse(
             agent_response="Case resolved.",
             state_updates=_DSU(**state_updates),
             suggested_follow_ups=[
@@ -621,9 +621,7 @@ async def test_momentum_is_what_main_records():
     case.turns_without_progress = 4
     engine = MilestoneEngine(MagicMock(), _make_repo(), investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
-            agent_response="Noted.", state_updates={}
-        )
+        return_value=InvestigationResponse(agent_response="Noted.", state_updates={})
     )
     await engine.process_turn(case=case, user_message="ok", redaction_ctx=None)
     assert case.turns_without_progress == 5

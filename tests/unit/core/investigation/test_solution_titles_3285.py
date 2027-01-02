@@ -15,7 +15,7 @@ from faultmaven.core.investigation import terminal_transitions as tt
 from faultmaven.core.investigation.milestone_engine.cause_state import (
     _get_solution_summary,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.modules.case.contracts import (
     Solution,
     SolutionType,
@@ -59,7 +59,7 @@ def _case_with(*solutions):
 async def test_the_solutions_step_mints_titles_a_reader_can_tell_apart():
     engine, case = t1895._engine(), investigating_case(current_turn=3)
     texts = ("Restart **pgbouncer**, then retry", "Route reads to the replica")
-    response = InvestigationResponse_Diagnosis.model_validate(
+    response = InvestigationResponse.model_validate(
         {
             "agent_response": "Two ways to relieve it.",
             "state_updates": {

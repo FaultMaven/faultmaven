@@ -174,8 +174,9 @@ _REWORDED = {
     # sentence saying the mitigation worked.
     "mitigation_transition_back": (
         "mitigation",
-        "   - Say what comes next, the root-cause work, without saying the mitigation\n"
-        "     worked; the engine states what the case record holds under your reply.",
+        "   - Say what comes next, the root cause or its permanent fix, without saying\n"
+        "     the mitigation worked; the engine states what the case record holds under\n"
+        "     your reply.",
         "things are stabilizing",
     ),
     "grounding_never_state": (

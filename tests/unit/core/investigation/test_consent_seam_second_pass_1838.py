@@ -48,7 +48,7 @@ from faultmaven.core.investigation.milestone_engine.turn_records import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     SuggestedFollowUp,
 )
 from faultmaven.core.investigation.terminal_transitions import (
@@ -427,9 +427,7 @@ class TestOneStrictGrammar:
 
 
 def _processing_engine() -> MilestoneEngine:
-    return _engine(
-        InvestigationResponse_Diagnosis(agent_response=REPLY, state_updates={})
-    )
+    return _engine(InvestigationResponse(agent_response=REPLY, state_updates={}))
 
 
 class TestTheShapeRowsThroughTheEngine:
@@ -711,7 +709,7 @@ class TestTheCardRule:
         label."""
         case = _investigating()
         engine = _engine(
-            InvestigationResponse_Diagnosis(
+            InvestigationResponse(
                 agent_response=REPLY,
                 state_updates={},
                 suggested_follow_ups=[_card("Check the pool config", "Proceed")],

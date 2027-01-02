@@ -16,7 +16,7 @@ from faultmaven.core.investigation.cause_assurance import (
 from faultmaven.core.investigation.milestone_engine.response_synthesis import (
     _NARRATION_OVERCLAIM_NOTICE_PENDING,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from tests.case_builders import investigating_case
 from tests.unit.core.investigation import (
     test_declined_resolution_binds_the_model_1895 as t1895,
@@ -48,7 +48,7 @@ def _thin_case():
 async def _propose(case, to_state, narration, *, placeholder=False):
     """A turn whose model reply is ``narration`` and proposes ``to_state``."""
     engine = t1895._engine()
-    response = InvestigationResponse_Diagnosis(
+    response = InvestigationResponse(
         agent_response=narration,
         state_updates={"proposed_transition": {"to_state": to_state}},
     )

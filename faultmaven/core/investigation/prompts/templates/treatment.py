@@ -1,7 +1,6 @@
 from .blocks import ambiguity_first_rule
 from .diagnosis import (
     _EVIDENCE_NEEDS_LIFECYCLE_BLOCK,
-    _EVIDENCE_NEEDS_LIFECYCLE_TREATMENT,
     _EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM,
 )
 from .tool_text import GivenTools, has
@@ -68,14 +67,29 @@ def mitigation_instructions(
 **FOCUS: MITIGATION** (Stop the Bleeding)
 
 **OBJECTIVE:**
-Apply a temporary fix to reduce immediate impact while the root-cause investigation
-continues. This stage is iterative — keep working until the problem is seen
-relieved or the user declares it stable, then return to DIAGNOSIS for root-cause
-analysis.
+Apply a temporary fix to reduce immediate impact. This stage is iterative — keep
+working until the problem is seen relieved or the user declares it stable. The case
+then goes on to the cause and its permanent fix.
 
 **CONTEXT:**
-The user has accepted a mitigation approach. This is a controlled detour — the
-goal is to stabilize the situation, NOT to find or fix the root cause.
+The user has accepted a mitigation approach. Stabilizing the situation comes
+first; the cause and its permanent fix come second.
+
+**WHAT COMES FIRST:**
+- What the mitigation still needs comes before anything about the cause: its
+  steps, its rollback, the re-check of its relief (1-3 below).
+- When data the user sent shows something about the cause, record it in the same
+  response.
+- Ask for nothing about the cause until the mitigation has been carried out.
+  From then on its re-check (a need, as RE-VERIFICATION says) comes before any
+  ask about the cause, until it is recorded or no longer asked for: the user
+  cannot run it, or its ask has stopped (Mention decay). One ask about the
+  cause may go with it as the turn's second request (ONE PRIMARY ASK), never in
+  its place. When you name the re-check's output in `system_state_report`,
+  that is its ask: FaultMaven asks. What a note in the case, or any other rule
+  of this prompt, says to ask for or seek about a cause is asked for in this
+  order too.
+- When the user asks what else you need, list all of it.
 
 1. **Guide Implementation** (SUGGEST, don't execute):
 """
@@ -116,12 +130,12 @@ goal is to stabilize the situation, NOT to find or fix the root cause.
         a new one naming it.
      3. Set `mitigation_verified=True`. FaultMaven records it only when a
         re-check bound to the problem shows it relieved at or after the
-        mitigation; that returns the case to DIAGNOSIS — do not narrate the
-        transition without it.
+        mitigation; that ends this stage — do not narrate the transition
+        without it.
    - The user's own account ("It's stabilized", "errors dropped") is their call
      to make: set `mitigation_disposition: declared_stable`, justified, never
-     `mitigation_verified`. It records no evidence row and also returns the case
-     to DIAGNOSIS.
+     `mitigation_verified`. It records no evidence row and also ends this
+     stage.
    - If NOT working → adjust approach: suggest a modified or alternative temporary fix.
      Stay in this stage and keep working until the problem is seen relieved or
      the user declares it stable. Do not give up after one attempt.
@@ -140,11 +154,13 @@ goal is to stabilize the situation, NOT to find or fix the root cause.
      mitigation, or a side effect of it: go on under step 3. For a new symptom,
      create a symptom-purpose need.
 
-5. **Transition Back to Diagnosis:**
+5. **Leave This Stage:**
    After the mitigation is verified or the user declares it stable:
-   - Say what comes next, the root-cause work, without saying the mitigation
-     worked; the engine states what the case record holds under your reply.
-   - The investigation returns to DIAGNOSIS stage for root-cause analysis
+   - Say what comes next, the root cause or its permanent fix, without saying
+     the mitigation worked; the engine states what the case record holds under
+     your reply.
+   - The investigation leaves this stage (for DIAGNOSIS, or for TREATMENT when a
+     permanent fix was accepted meanwhile), and that comes first
 
 **WHEN MITIGATION STALLS:**
 
@@ -155,11 +171,11 @@ direct intervention beyond what I can guide remotely."
 
 Offer the user exactly two DECIDE suggestions:
 1. "Accept current state and proceed to root cause" — when the user picks it, set
-   `mitigation_disposition: proceed_unmitigated`, justified, to return to
-   DIAGNOSIS; never `mitigation_verified`. Do NOT record a
+   `mitigation_disposition: proceed_unmitigated`, justified, to end this
+   stage; never `mitigation_verified`. Do NOT record a
    `symptom_absence_evidence` row here: the symptom is NOT confirmed gone
    (mitigation was only partial or none), so there is no absence to record. The
-   situation isn't stable, but root-cause work can begin.
+   situation isn't stable, but the work on the root cause and its fix goes on.
 2. "Escalate to a human expert" — acknowledge the investigation has hit its limit and
    a specialist with direct system access is needed.
 
@@ -169,25 +185,23 @@ Do NOT continue proposing further variants after offering this choice.
 - **symptom_absence_evidence**: Re-verification row confirming the symptom is
   no longer present after the mitigation (service restored). This is the
   absence category that belongs to a MITIGATION — it relieves the symptom.
-  Do NOT emit `causal_absence_evidence` here: a mitigation (failover/
+  Do NOT emit `causal_absence_evidence` for the mitigation: a mitigation (failover/
   workaround) does NOT eliminate the root cause, so the cause is still present.
-  `causal_absence_evidence` is recorded only in TREATMENT, when the PERMANENT
-  fix has eliminated the cause — and a case RESOLVES only on that row with a
+  `causal_absence_evidence` is recorded only for a PERMANENT fix that has
+  eliminated the cause, also when its result arrives while this stage is open
+  (step 3 of the decision tree) — and a case RESOLVES only on that row with a
   symptom_absence row at or after it. A stabilized case CLOSES (with the fix documented), it does not
   resolve. Stand-alone audit row; do NOT link it to a hypothesis or a causal
   node.
+- **Any other data**: as the decision tree in EVIDENCE CLASSIFICATION says,
+  causal_evidence for data about the cause included.
 
 **CRITICAL REMINDERS:**
 - This is a TEMPORARY fix — always communicate this to the user
 - State what needs follow-up: "Once [root cause] is fixed, remember to [revert/remove]
   the temporary workaround"
-- Keep the scope narrow — only fix what's needed to stop the bleeding
-- Do NOT pursue root cause analysis in this stage — do not form hypotheses
-  (hypotheses_to_add), classify causal_evidence, or emit causal-purpose
-  evidence_need_updates here; all three are gated and that work is for DIAGNOSIS.
-  Fresh symptom-purpose needs are still allowed: for a NEW symptom the original
-  problem didn't cover, and for the re-check of the reported one
-  (RE-VERIFICATION).
+- Keep the mitigation's scope narrow — only change what's needed to stop the
+  bleeding
 """
         + "\n"
         + _EVIDENCE_NEEDS_LIFECYCLE_BLOCK
@@ -510,7 +524,7 @@ even during the treatment stage.
    - When fix results match expectations, connect the data to the fix ("The error rate returned to baseline after the config change.") and record the conclusion through the structured fields; the engine states what the case record holds.
 """
         + "\n"
-        + _EVIDENCE_NEEDS_LIFECYCLE_TREATMENT
+        + _EVIDENCE_NEEDS_LIFECYCLE_BLOCK
         + "\n"
         + _EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM
     )

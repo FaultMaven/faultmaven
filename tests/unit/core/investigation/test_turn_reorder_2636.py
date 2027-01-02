@@ -43,7 +43,7 @@ from faultmaven.core.investigation.progress_monitor import (
 from faultmaven.core.investigation.schemas import (
     EvidenceTrail,
     HypothesisUpdate,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
 )
@@ -135,7 +135,7 @@ async def test_pin_4_a_turn_that_refuses_then_retires_renders_one_text(monkeypat
     engine = MilestoneEngine(MagicMock(), _make_repo(), investigation_tools=MagicMock())
     monkeypatch.setattr(engine.deps.progress_monitor, "check_progress", _deadlock)
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="Noted.",
             evidence_trail=EvidenceTrail(
                 evidence_analyzed=[],
@@ -198,9 +198,7 @@ async def test_the_turn_record_reads_what_main_read_at_step_6(monkeypatch):
     )
     engine = MilestoneEngine(MagicMock(), _make_repo(), investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
-            agent_response="Noted.", state_updates={}
-        )
+        return_value=InvestigationResponse(agent_response="Noted.", state_updates={})
     )
     await engine.process_turn(case=case, user_message="ok", redaction_ctx=None)
     record = case.turn_history[-1]

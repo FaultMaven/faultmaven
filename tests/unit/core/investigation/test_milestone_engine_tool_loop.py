@@ -32,7 +32,7 @@ from faultmaven.core.investigation.milestone_engine.tool_messages import (
 from faultmaven.core.investigation.milestone_engine.turn_commit import TurnCommitPlan
 from faultmaven.core.investigation.prompts.templates.tool_text import NO_TOOLS
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     TerminalResponse,
 )
 from faultmaven.infrastructure import index_slot
@@ -1099,7 +1099,7 @@ class TestParseNestedJson:
             "state_updates": {"hypotheses_to_add": json.dumps([json.dumps(hyp)])},
         }
 
-        result = _parse_nested_json(obj, InvestigationResponse_Diagnosis)
+        result = _parse_nested_json(obj, InvestigationResponse)
 
         assert result["state_updates"]["hypotheses_to_add"] == [hyp]
 
@@ -1685,10 +1685,10 @@ def _diagnosis_turn_provider(provider_name: str):
             }
         )
         names = [t["function"]["name"] for t in kwargs["tools"]]
-        if names == ["InvestigationResponse_Diagnosis"]:
+        if names == ["InvestigationResponse"]:
             return _make_schema_response(
                 {"agent_response": "done", "state_updates": {}},
-                schema_name="InvestigationResponse_Diagnosis",
+                schema_name="InvestigationResponse",
             )
         n = len(calls)
         return LLMResponse(
@@ -1737,14 +1737,14 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
     )
     async def test_default_config_elides_exactly_what_main_did(self, monkeypatch, da):
         """The regression pin. On a full-size diagnosis turn — a 32,000-token
-        base, the real Diagnosis schema tool and the six investigation tools
+        base, the real investigating schema tool and the six investigation tools
         (sizes: prompt-sizing-optimization.md §4.3) — every call sends exactly
         what origin/main sent, both to a receiver whose window is unknown and
         to a large-window DA model. Counting the tools against the soft cap
         would take their size out of the room for observations."""
         from faultmaven.config.settings import get_settings
         from faultmaven.core.investigation.schemas import (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
         )
         from faultmaven.utils.model_context import resolve_model_budget
 
@@ -1778,7 +1778,7 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
 
         await engine.generator._tool_augmented_generate(
             prompt=vetted("B" * (4 * 32_000)),
-            schema_model=InvestigationResponse_Diagnosis,
+            schema_model=InvestigationResponse,
             investigation_tools=engine.generator.build_da_tool_schemas(),
             tool_context=MagicMock(),
             redaction_ctx=disabled_redaction(),

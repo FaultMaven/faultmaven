@@ -36,8 +36,6 @@ Why: [diagnostic value]"
 """
 
 
-_ALSO_ON_BAD_DATA = " — also when you raise\n    `missing_critical_data`"
-
 # Universal evidence-needs lifecycle rules — composed into the
 # INVESTIGATING dispatch blocks (_RCA_DIAGNOSIS_BLOCK,
 # MITIGATION_INSTRUCTIONS, TREATMENT_INSTRUCTIONS).
@@ -49,8 +47,7 @@ _ALSO_ON_BAD_DATA = " — also when you raise\n    `missing_critical_data`"
 # is NOT restated here — context_builder/evidence_needs.py renders it once at the top
 # of the <evidence_needs> block (design §6.1). Restating it would burn
 # tokens for no signal.
-_EVIDENCE_NEEDS_LIFECYCLE_BLOCK = (
-    """\
+_EVIDENCE_NEEDS_LIFECYCLE_BLOCK = """\
 **EVIDENCE NEEDS (demand-side pool):**
 The case carries a pool of needs — what data would advance the
 investigation. You see it in <evidence_needs>; you mutate it via
@@ -121,9 +118,8 @@ investigation. You see it in <evidence_needs>; you mutate it via
   `journal_entries` with `entry_type: "blocker"`:
   - when output the user shared shows a check cannot run in their
     environment (its tool is missing, access is denied): record it that
-    turn, quoting the item and the reason"""
-    + _ALSO_ON_BAD_DATA
-    + """;
+    turn, quoting the item and the reason — also when you raise
+    `missing_critical_data`;
   - for a refusal no `causal_verification` need carries: quote the item
     refused and what the refusal covers (the item, or the boundary it
     states).
@@ -136,11 +132,6 @@ investigation. You see it in <evidence_needs>; you mutate it via
   evidence on record at any time, earlier included. Otherwise ask for a
   source still available.
 """
-)
-#: The same block for TREATMENT, whose schema has no ``missing_critical_data``.
-_EVIDENCE_NEEDS_LIFECYCLE_TREATMENT = _EVIDENCE_NEEDS_LIFECYCLE_BLOCK.replace(
-    _ALSO_ON_BAD_DATA, ""
-)
 
 
 # RCA addendum — three-step pool evaluation at hypothesis creation.
@@ -175,10 +166,8 @@ existing pool against it in the SAME turn:
 # in those stages — NOT FULFILLED needs (those are gap-rare and would
 # leave the checklist incomplete).
 #
-# Causal-need gating is stage-specific (gated in MITIGATION, permitted
-# in TREATMENT's failure path under extended diagnosis), so it lives
-# inline at each stage's existing "no hypothesis formation" anchor
-# rather than in this shared addendum.
+# When an ask about the cause goes out is the stage's to say: MITIGATION puts
+# its re-check before the cause ("WHAT COMES FIRST"), TREATMENT asks on its failure path.
 _EVIDENCE_NEEDS_REVERIFICATION_ADDENDUM = """\
 **RE-VERIFICATION:**
 <evidence_needs> renders a "Re-verification checklist" in this stage —
@@ -297,7 +286,8 @@ is obvious.
 
 
 # Chain-emission addendum (Two-Dimensional Hypothesis Methodology §5/S3).
-# Always appended to the DIAGNOSIS instructions by ``_select_diagnosis_block``.
+# Always appended to the DIAGNOSIS instructions by ``_select_diagnosis_block``,
+# and to MITIGATION's and TREATMENT's while ``cause_work_live`` (#3711).
 # It layers ON TOP of the hypotheses_to_add + hypothesis-evidence ordering flow
 # above: the chain IS the hypothesis's structure — every hypothesis carries its
 # root cause as a node, not optional scaffolding beside a flat guess. (The engine
@@ -388,10 +378,9 @@ cause you can posit:
 A certificate is meant to be renewed: the openssl row shows its fixed lifetime,
 so the expiry fails clause (b) of the ROOT-CAUSE TEST and the verdict cites
 that row; ask what renews it before proposing the remediation. With
-clients failing now, offer renewing it by hand as the mitigation in the same
-turn (URGENCY RECOGNITION: a solutions_to_add entry with
-solution_type: workaround). The turn the renewal config shows why it did not,
-deepen the chain:
+clients failing now and no mitigation in place, offer renewing it by hand as
+the mitigation in the same turn (a solutions_to_add entry with solution_type:
+workaround). The turn the renewal config shows why it did not, deepen the chain:
   evidence_to_add:
     [0] {summary:"change log: auto-renewal on api-tls set to false by a manual edit on 3 Oct", category:"causal_evidence",
          source_type:"configuration", source_file_id:"file_...changelog", extract:"2026-10-03 ops: autoRenew=false on api-tls (manual edit)"}

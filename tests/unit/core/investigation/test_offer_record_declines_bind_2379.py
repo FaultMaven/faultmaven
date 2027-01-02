@@ -28,7 +28,7 @@ from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngin
 from faultmaven.core.investigation.narration.notices import DECLINED_RESOLVE_FEEDBACK
 from faultmaven.core.investigation.schemas import (
     EvidenceToAdd,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneUpdates,
     ProblemVerificationUpdate,
     ProposedTransition,
@@ -70,7 +70,7 @@ from tests.unit.core.investigation.bound_rows import (
 pytestmark = pytest.mark.unit
 
 _FILE_ID = "file_0123456789ab"
-_DSU = InvestigationResponse_Diagnosis.DiagnosisStateUpdate
+_DSU = InvestigationResponse.InvestigationStateUpdate
 
 RESOLVE_PAIR = ["Yes, mark as resolved", "Not yet, continue investigating"]
 #: The "Mark it resolved" chip, as the reply labels it.
@@ -136,7 +136,7 @@ async def _turn(engine, case, message: str, dsu=None, **kw) -> dict:
     """One real turn: the model answers ``dsu`` (nothing, when None)."""
     case.current_turn += 1
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="Noted.", state_updates=dsu or _DSU()
         )
     )

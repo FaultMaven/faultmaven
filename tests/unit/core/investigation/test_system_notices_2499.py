@@ -41,7 +41,7 @@ from faultmaven.core.investigation.prompts.context_builder.assembly import (
 from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.modules.case.contracts import (
     MAX_SYSTEM_NOTICE_CHARS,
     MAX_SYSTEM_NOTICES,
@@ -281,10 +281,10 @@ def test_8_the_record_keeps_nineteen_and_says_how_many_it_dropped():
     )
 
 
-def _unjustified_mitigation() -> InvestigationResponse_Diagnosis:
+def _unjustified_mitigation() -> InvestigationResponse:
     """A response the reasoning-first strip refuses: its EVIDENCE VALIDATION
     line is the live turn's prepended notice."""
-    return InvestigationResponse_Diagnosis(
+    return InvestigationResponse(
         agent_response="Noted.",
         state_updates={"milestones": {"mitigation_accepted": True}},
     )

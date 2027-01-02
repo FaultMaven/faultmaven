@@ -36,7 +36,7 @@ from faultmaven.core.investigation.milestone_engine.structured_output import (
 )
 from faultmaven.core.investigation.reliability_metrics import STATE_UPDATES_REPAIRS
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     TerminalResponse,
 )
 from faultmaven.infrastructure.llm.providers import StopReason
@@ -108,7 +108,7 @@ def _body(state_updates, **extra) -> dict:
             {"documentation_links": ["https://x"]},
         ),
         (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
             '<parameter name="milestones">{"symptom_verified": true}',
             {"milestones": {"symptom_verified": True}},
         ),
@@ -133,7 +133,7 @@ def test_recovers_the_leaked_parameter(schema, state_updates, expected):
         (TerminalResponse, '<parameter name="final_summary_update">x</parameter>'),
         (TerminalResponse, '<parameter name="agent_response">x'),
         (
-            InvestigationResponse_Diagnosis,
+            InvestigationResponse,
             '<parameter name="milestones"><parameter name="symptom_verified">true',
         ),
         (
@@ -577,7 +577,7 @@ _HYP = {
 }
 _BAD_HYP = {**_HYP, "statement": "net", "likelihood": 500}
 _MILESTONES = {"milestones": {"symptom_verified": True}}
-_D = InvestigationResponse_Diagnosis
+_D = InvestigationResponse
 
 
 @pytest.mark.parametrize(
@@ -1067,11 +1067,11 @@ def test_a_json_string_list_of_models_decodes_and_its_text_stays_text():
         id="c1",
         type="function",
         function={
-            "name": "InvestigationResponse_Diagnosis",
+            "name": "InvestigationResponse",
             "arguments": json.dumps(args),
         },
     )
-    parsed = _parse_schema_tool_call(call, InvestigationResponse_Diagnosis)
+    parsed = _parse_schema_tool_call(call, InvestigationResponse)
     added = parsed.state_updates.hypotheses_to_add
     assert [h.statement for h in added] == ["[2] pods restarted"]
 
@@ -1106,9 +1106,7 @@ def test_a_json_string_list_with_a_raw_newline_in_a_string_decodes():
     with pytest.raises(json.JSONDecodeError):
         json.loads(raw)  # the strict parse refuses it
     args = {"agent_response": "x", "state_updates": {"hypotheses_to_add": raw}}
-    parsed = _parse_schema_tool_call(
-        _tool_call_of(args, "InvestigationResponse_Diagnosis"), _D
-    )
+    parsed = _parse_schema_tool_call(_tool_call_of(args, "InvestigationResponse"), _D)
     added = parsed.state_updates.hypotheses_to_add
     assert [h.rationale for h in added] == ["line1\nline2"]
 
@@ -1138,9 +1136,7 @@ def test_an_id_ref_spelled_null_is_absent_and_a_digit_stays_text(
     assert decoded["state_updates"]["evidence_need_updates"][0]["need_id"] == (
         after_parse
     )
-    parsed = _parse_schema_tool_call(
-        _tool_call_of(args(), "InvestigationResponse_Diagnosis"), _D
-    )
+    parsed = _parse_schema_tool_call(_tool_call_of(args(), "InvestigationResponse"), _D)
     needs = parsed.state_updates.evidence_need_updates
     assert [n.need_id for n in needs] == [validated]
 

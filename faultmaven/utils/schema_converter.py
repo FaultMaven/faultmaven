@@ -111,7 +111,7 @@ class StrictSchemaUnsupported(Exception):
 #:    response_format 'r': In context=('properties', 'tags'), 'uniqueItems' is
 #:    not permitted.`` (gpt-4o-mini and gpt-5.6-luna, 2026-09-17). It was
 #:    MISSING from this list, so a schema emitting it would have been a 400.
-#:    None of the six response schemas do, so adding it closes a latent case
+#:    None of the response schemas do, so adding it closes a latent case
 #:    rather than changing behaviour.
 #: 2. ``default``, ``examples``, ``format`` — accepted, but dropped on purpose.
 #:    ``default`` is meaningless once every property is required; ``examples``
@@ -205,7 +205,7 @@ def to_strict_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
     **``$defs`` are inlined first, not marked in place.** Pydantic emits every
     nested model as a ``$ref`` into a sibling ``$defs`` map. Walking only the
     root's ``properties`` marked the root and left every definition untouched —
-    23 unmarked objects in ``InvestigationResponse_Diagnosis`` — and OpenAI
+    23 unmarked objects in ``InvestigationResponse`` — and OpenAI
     answers that with ``400 Invalid schema for response_format ...
     'additionalProperties' is required to be supplied and to be false``. The
     tool converter never hit it because :func:`pydantic_to_strict_openai_tools`

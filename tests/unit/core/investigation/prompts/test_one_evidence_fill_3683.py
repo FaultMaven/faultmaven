@@ -632,13 +632,20 @@ def test_the_id_line_does_not_say_only_marked_items_can_be_read(tools):
 
 #: Tokens added to every prompt since ``main``'s output was taken, on purpose: #3697's
 #: rule on when to name an output. MITIGATION's also hold #3734's item on correcting
-#: the problem statement.
+#: the problem statement and #3711's rule on what comes first. The cases hold no cause,
+#: so MITIGATION's and TREATMENT's own texts end with the cause rules too (#3711).
 ADDED_SINCE = 115
-ADDED_TO_MITIGATION = 210
+ADDED_TO_MITIGATION = 369
+CAUSE_RULES = 2_469
 
 
 def test_the_fixed_text_is_no_longer_than_it_was():
     now = cases.fixed_tokens()
+    with_cause_rules = {
+        f"{stage}/{mode}"
+        for stage in ("mitigation", "treatment")
+        for mode in ("triage", "directed_analysis")
+    }
     longer = {
         (name, tools): count - ORACLE["fixed_tokens"][name][tools]
         for name, row_ in now.items()
@@ -647,6 +654,7 @@ def test_the_fixed_text_is_no_longer_than_it_was():
         > ORACLE["fixed_tokens"][name][tools]
         + ADDED_SINCE
         + ADDED_TO_MITIGATION * name.startswith("mitigation/")
+        + CAUSE_RULES * (name in with_cause_rules)
     }
     assert longer == {}
 

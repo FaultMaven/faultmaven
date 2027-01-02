@@ -61,7 +61,7 @@ from faultmaven.core.investigation.schemas import (
     HypothesisEvidenceLinkToAdd,
     HypothesisToAdd,
     HypothesisUpdate,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
     NodeEvidenceLinkToAdd,
@@ -123,7 +123,7 @@ _FILE_ID = "file_0123456789ab"
 
 pytestmark = pytest.mark.unit
 
-_DSU = InvestigationResponse_Diagnosis.DiagnosisStateUpdate
+_DSU = InvestigationResponse.InvestigationStateUpdate
 
 STATEMENT = "The checkout database is slow"
 REVISED = "API requests to /orders time out after 30s; database latency is normal"
@@ -224,7 +224,7 @@ def _engine(agent_response: str = "Noted.") -> MilestoneEngine:
     repo.get = AsyncMock(side_effect=lambda cid: None)
     engine = MilestoneEngine(MagicMock(), repo, investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response=agent_response, state_updates={}
         )
     )
@@ -1196,7 +1196,7 @@ class TestStagingAcrossTheHandshake:
         engine, case = _engine(), _case()
         _propose(case)
         engine.generator.generate_structured_output = AsyncMock(
-            return_value=InvestigationResponse_Diagnosis(
+            return_value=InvestigationResponse(
                 agent_response="Understood.",
                 state_updates={
                     "hypotheses_to_add": [
@@ -1760,9 +1760,7 @@ class TestFalseAlarmCloseFollowsItsFinding:
 
 def _respond(engine: MilestoneEngine, dsu: _DSU) -> None:
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
-            agent_response="Noted.", state_updates=dsu
-        )
+        return_value=InvestigationResponse(agent_response="Noted.", state_updates=dsu)
     )
 
 

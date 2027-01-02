@@ -61,7 +61,12 @@ from .blocks import (
     tool_results_note,
     unseen_text_rule,
 )
-from .diagnosis import _CHAIN_EMISSION_BLOCK, rca_diagnosis_block, zone_1_procedure
+from .diagnosis import (
+    _CHAIN_EMISSION_BLOCK,
+    _HYPOTHESIS_EVIDENCE_ORDERING_BLOCK,
+    rca_diagnosis_block,
+    zone_1_procedure,
+)
 from .fallback import _FallbackCaps, get_fallback_prompt_for_case
 from .inquiry import (
     INQUIRY_TEMPLATE,
@@ -859,6 +864,17 @@ def get_prompt_for_case(
                 adaptive_instr = treatment_instructions(given_tools, carried)
             else:
                 adaptive_instr = rca_diagnosis_block(given_tools, carried, runbooks)
+            # The cause rules DIAGNOSIS always carries, last, so the text
+            # before them stays cached when cause work starts or ends (#3711).
+            if (
+                steered
+                and stage
+                in (InvestigationStage.MITIGATION, InvestigationStage.TREATMENT)
+                and narration_fold.cause_work_live()
+            ):
+                adaptive_instr += (
+                    "\n" + _HYPOTHESIS_EVIDENCE_ORDERING_BLOCK + _CHAIN_EMISSION_BLOCK
+                )
             focus_emphasis = _focus_emphasis(
                 narration_fold,
                 case.current_turn,
@@ -895,7 +911,6 @@ def get_prompt_for_case(
                 else evidence_grounding_block(
                     given_tools,
                     carried,
-                    flags_data_gaps=stage != InvestigationStage.TREATMENT,
                     runbooks=runbooks,
                 )
             )

@@ -449,18 +449,8 @@ def test_the_prompt_makes_the_post_fix_check_a_need(stage):
     prompt = _flat(_prompt(_case(stage)))
     for clause in _NEED_RULE:
         assert clause in prompt
-    # The MITIGATION gate allows the re-check's need; the text it replaced
-    # allowed a new symptom only.
-    assert (
-        "Fresh symptom-purpose needs are still allowed if mitigation work "
-        "surfaces a NEW symptom" not in prompt
-    )
     if stage == "mitigation":
-        assert (
-            "Fresh symptom-purpose needs are still allowed: for a NEW symptom "
-            "the original problem didn't cover, and for the re-check of the "
-            "reported one (RE-VERIFICATION)." in prompt
-        )
+        assert "For a new symptom, create a symptom-purpose need." in prompt
 
 
 def test_the_treatment_prompt_holds_the_proposal_on_the_open_check():

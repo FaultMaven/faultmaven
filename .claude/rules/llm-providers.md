@@ -140,8 +140,8 @@ OpenAI's strict subset admits no optional keys and no free-form objects, so
 `utils/schema_converter.to_strict_schema` rewrites a schema to fit — every
 property required, formerly-optional ones rendered as null unions,
 `additionalProperties: false` throughout — and **refuses** when it cannot. All
-six response schemas are enforced: `InquiryResponse`, `TerminalResponse` and the
-four `InvestigationResponse_*`. The refusal valve remains for any schema that
+three response schemas are enforced: `InquiryResponse`, `TerminalResponse` and
+`InvestigationResponse`, which every investigating stage sends. The refusal valve remains for any schema that
 later grows a construct outside the subset — a free-form `Dict[str, Any]` is the
 one the project hit, and it is refused rather than sent with a `strict: true`
 the API rejects. Enforcement is scoped to the schema tool; investigation tools

@@ -34,7 +34,7 @@ from faultmaven.core.investigation.milestone_engine.response_application import 
 )
 from faultmaven.core.investigation.schemas import (
     ChatDataBlock,
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     OpenCaseResponse,
     StateReport,
 )
@@ -517,7 +517,7 @@ class TestTheReplayCannotMint:
         assert "chat_data_blocks" not in _STAGED_FIELDS
         assert (
             "chat_data_blocks"
-            not in InvestigationResponse_Diagnosis.DiagnosisStateUpdate.model_fields
+            not in InvestigationResponse.InvestigationStateUpdate.model_fields
         )
 
 
@@ -543,7 +543,7 @@ def _engine(blocks) -> MilestoneEngine:
     repo.get = AsyncMock(side_effect=lambda cid: None)
     engine = MilestoneEngine(MagicMock(), repo, investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="The pod is crash-looping.",
             state_updates={},
             chat_data_blocks=blocks,

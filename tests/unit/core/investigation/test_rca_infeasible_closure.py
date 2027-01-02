@@ -27,7 +27,7 @@ from faultmaven.core.investigation.offers import answer_offer, open_terminal_off
 from faultmaven.core.investigation.schemas import (
     EvidenceToAdd,
     EvidenceTrail,
-    InvestigationResponse_Mitigation,
+    InvestigationResponse,
     MilestoneJustifications,
     MilestoneUpdates,
     ProposedTransition,
@@ -242,7 +242,7 @@ def _turn_engine(model_proposes: str | None, case: Case) -> MilestoneEngine:
             to_state=model_proposes
         )
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Mitigation(
+        return_value=InvestigationResponse(
             agent_response="The failover held.",
             state_updates=state_updates,
             evidence_trail=EvidenceTrail(

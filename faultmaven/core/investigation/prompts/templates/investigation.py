@@ -50,9 +50,10 @@ INVESTIGATION_BASE = (
     # matches on a byte-identical prefix, so everything above CACHE_BOUNDARY
     # must render the same bytes on every turn of a case at one stage and
     # processing mode: no turn number, no STATE/STAGE, no timestamp, no fence
-    # token, no case data. {adaptive_instructions} changes with the stage and
-    # the mode, so it is the LAST thing in the prefix ({compliance_rule} and a
-    # line of {evidence_grounding} change with it). The DIAGNOSIS focus
+    # token, no case data. {adaptive_instructions} changes with the stage, the
+    # mode and, at its end, whether cause work is live, so it is the LAST thing
+    # in the prefix ({compliance_rule} changes with the stage,
+    # {evidence_grounding} with the mode). The DIAGNOSIS focus
     # emphasis moves with the milestones and the wall clock, so it opens the
     # tail as {focus_emphasis}. {tools_this_turn} and
     # {fetch_next_data_point} vary only with the turn's given tool set, which is

@@ -48,7 +48,7 @@ from faultmaven.core.investigation.problem_status import (
     propose_revision,
 )
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneUpdates,
 )
 from faultmaven.modules.agent.domain.services.orientation import (
@@ -166,7 +166,7 @@ def _engine(response=None) -> MilestoneEngine:
     engine = MilestoneEngine(MagicMock(), _repo(), investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
         return_value=response
-        or InvestigationResponse_Diagnosis(agent_response="Noted.", state_updates={})
+        or InvestigationResponse(agent_response="Noted.", state_updates={})
     )
     return engine
 
@@ -289,7 +289,7 @@ async def _rca_infeasible_close():
 async def _deferred_disposition(*, resolvable: bool):
     """terminal_proposals.py: the deferred-disposition proposer, both targets."""
     case = _investigating(cause=True, absence=resolvable)
-    response = InvestigationResponse_Diagnosis(
+    response = InvestigationResponse(
         agent_response="The fix is documented.",
         state_updates={"milestones": MilestoneUpdates(solution_feasible="deferred")},
     )

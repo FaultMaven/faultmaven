@@ -24,7 +24,7 @@ from faultmaven.core.investigation.milestone_engine.statement_revision import (
     confirm_revision,
 )
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     JournalEntryOutput,
 )
 from faultmaven.infrastructure.persistence.models import Base
@@ -105,9 +105,7 @@ def _engine(*responses) -> MilestoneEngine:
     repo.save = AsyncMock(side_effect=lambda c, **_: c)
     engine = MilestoneEngine(llm, repo, investigation_tools=MagicMock())
     engine.generator.generate_structured_output = AsyncMock(
-        side_effect=[
-            InvestigationResponse_Diagnosis.model_validate(r) for r in responses
-        ]
+        side_effect=[InvestigationResponse.model_validate(r) for r in responses]
     )
     return engine
 

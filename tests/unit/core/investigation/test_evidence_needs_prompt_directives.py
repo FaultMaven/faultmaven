@@ -252,11 +252,8 @@ class TestReVerificationAddendumLocation:
         assert _REVERIFICATION_PROBE not in rca_diagnosis_block(DEFAULT_GIVEN)
 
     def test_addendum_does_not_claim_causal_gating(self):
-        """Causal-need gating is stage-specific (gated in MITIGATION,
-        permitted in TREATMENT's failure path under extended
-        diagnosis). The shared addendum stays neutral; gating notes
-        live at each stage's existing 'no hypothesis formation'
-        anchor."""
+        """The shared addendum says nothing about when a causal need may
+        be created: neither the purpose nor a rule on its creation."""
         # ``causal_absence_evidence`` does mention the word causal —
         # the gating-claim guard is about causal_verification *needs*,
         # not the absence-evidence category. Check the precise rule
@@ -316,7 +313,7 @@ class TestReVerificationSuccessCaseDirective:
 
 
 # ============================================================
-# MITIGATION causal-need gating extension at the existing anchor
+# Classification decision tree: both absence categories
 # ============================================================
 
 
@@ -358,32 +355,6 @@ class TestEvidenceClassificationDecisionTreeExtension:
         site_block = INVESTIGATION_BASE[site_idx : site_idx + 500]
         assert "symptom_absence_evidence" in site_block
         assert "causal_absence_evidence" in site_block
-
-
-@pytest.mark.unit
-class TestMitigationCausalNeedsGatingExtension:
-    """The existing MITIGATION 'do not form hypotheses' line was
-    extended to also forbid causal-purpose evidence_need_updates. The
-    constraint is symmetric with hypothesis gating because causal
-    needs presuppose a hypothesis to anchor."""
-
-    def test_causal_evidence_need_updates_explicitly_gated(self):
-        assert "causal-purpose\n  evidence_need_updates" in mitigation_instructions(
-            DEFAULT_GIVEN
-        ) or "causal-purpose evidence_need_updates" in mitigation_instructions(
-            DEFAULT_GIVEN
-        )
-
-    def test_fresh_symptom_needs_still_allowed_clarified(self):
-        """The gating note also clarifies symptom needs remain
-        allowed if new symptoms emerge during mitigation work — the
-        LLM shouldn't over-restrict itself."""
-        assert "symptom-purpose needs are still allowed" in mitigation_instructions(
-            DEFAULT_GIVEN
-        ) or (
-            "symptom" in mitigation_instructions(DEFAULT_GIVEN).lower()
-            and "still allowed" in mitigation_instructions(DEFAULT_GIVEN)
-        )
 
 
 @pytest.mark.unit

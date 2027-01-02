@@ -38,7 +38,7 @@ from faultmaven.core.investigation.prompts.templates.tool_text import (
     tools_line,
 )
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     TerminalResponse,
 )
 from faultmaven.exceptions import TOKEN_LIMIT
@@ -103,7 +103,7 @@ def _engine(*names: str, capable: bool = True, response=None) -> MilestoneEngine
     engine = MilestoneEngine(provider, repo, investigation_tools=_registry(*names))
     engine.generator.generate_structured_output = AsyncMock(
         return_value=response
-        or InvestigationResponse_Diagnosis(agent_response="ok", state_updates={})
+        or InvestigationResponse(agent_response="ok", state_updates={})
     )
     return engine
 

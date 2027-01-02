@@ -27,10 +27,7 @@ from faultmaven.core.investigation.milestone_engine.generation import (
     StructuredOutputGenerator,
 )
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_General,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
 )
 from faultmaven.exceptions import PROVIDER_REFUSED
 from faultmaven.infrastructure.llm.providers import ReasoningIntent, StopReason
@@ -44,12 +41,6 @@ from tests.model_content import disabled_redaction, vetted
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
-SCHEMAS = [
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
-    InvestigationResponse_General,
-]
 SEARCH = {"type": "function", "function": {"name": "search_file", "parameters": {}}}
 ARGS = {"agent_response": "disk", "state_updates": {}}
 LAST = StructuredOutputGenerator.MAX_TOOL_ITERATIONS
@@ -82,7 +73,7 @@ REFUSED = _reply("", stop=StopReason.CONTENT_FILTER)
 SEARCHED = _reply(tool="search_file", stop=StopReason.TOOL_CALLS)
 
 
-def _answer(schema=InvestigationResponse_Diagnosis):
+def _answer(schema=InvestigationResponse):
     return _reply(tool=schema.__name__, stop=StopReason.TOOL_CALLS)
 
 
@@ -132,7 +123,7 @@ def _case():
     return case
 
 
-async def _turn(engine, schema=InvestigationResponse_Diagnosis, tools=True):
+async def _turn(engine, schema=InvestigationResponse, tools=True):
     """One structured call, with the #662 degrade armed (case + user message)."""
     kwargs = (
         dict(investigation_tools=[SEARCH], tool_context=MagicMock())
@@ -173,19 +164,18 @@ def _names(call):
 # --- The tool loop -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("schema", SCHEMAS)
-async def test_a_refused_iteration_is_reissued_once_on_the_da_provider(schema):
+async def test_a_refused_iteration_is_reissued_once_on_the_da_provider():
     engine = _engine(StructuredOutputCapability.STRICT)  # the strict schema tool
-    engine.deps.da_target()[0]._generate, sent = _queue([REFUSED, _answer(schema)])
+    engine.deps.da_target()[0]._generate, sent = _queue([REFUSED, _answer()])
     engine.deps.llm_provider.route = AsyncMock()
 
-    result = await _turn(engine, schema)
+    result = await _turn(engine)
 
     assert result.agent_response == "disk" and result.evidence_trail is None
     first, second = sent
     engine.deps.llm_provider.route.assert_not_called()  # no no-tools fallback
     assert second["messages"] == first["messages"]  # no nudge appended
-    assert _names(second) == _names(first) == ["search_file", schema.__name__]
+    assert _names(second) == _names(first) == ["search_file", "InvestigationResponse"]
     assert (second["tool_choice"], second["max_tokens"]) == (
         first["tool_choice"],
         first["max_tokens"],
@@ -215,7 +205,7 @@ async def test_a_refusal_on_the_final_iteration_is_still_reissued():
     assert (await _turn(engine)).agent_response == "disk"
     assert len(sent) == LAST + 2
     refused, reissued = sent[-2:]
-    assert _names(reissued) == _names(refused) == ["InvestigationResponse_Diagnosis"]
+    assert _names(reissued) == _names(refused) == ["InvestigationResponse"]
     assert reissued["tool_choice"] == "required"
     assert reissued["messages"] == refused["messages"]
     engine.deps.llm_provider.route.assert_not_called()
@@ -229,7 +219,7 @@ async def test_a_refusal_on_a_forced_schema_iteration_is_still_reissued():
 
     assert (await _turn(engine)).agent_response == "disk"
     _, refused, reissued = sent
-    assert _names(reissued) == _names(refused) == ["InvestigationResponse_Diagnosis"]
+    assert _names(reissued) == _names(refused) == ["InvestigationResponse"]
     assert reissued["messages"] == refused["messages"]
     engine.deps.llm_provider.route.assert_not_called()
 
@@ -279,7 +269,6 @@ async def test_a_single_shot_refusal_is_reissued_once_past_the_cache(content):
     assert second["reasoning_intent"] is ReasoningIntent.INFERENCE
 
 
-@pytest.mark.parametrize("schema", SCHEMAS)
 @pytest.mark.parametrize(
     "capability",
     [
@@ -288,13 +277,13 @@ async def test_a_single_shot_refusal_is_reissued_once_past_the_cache(content):
         StructuredOutputCapability.FUNCTION_CALLING,
     ],
 )
-async def test_the_reduced_request_carries_no_trace_of_the_fields(capability, schema):
+async def test_the_reduced_request_carries_no_trace_of_the_fields(capability):
     """Through the real strategy: prompt, ``response_format`` and tools."""
     engine = _engine(capability)
     engine.deps.llm_provider.route, sent = _queue([REFUSED, REFUSED])
 
     with pytest.raises(MilestoneEngineError):
-        await _turn(engine, schema, tools=False)
+        await _turn(engine, tools=False)
 
     full, reduced = sent
     found = _omitted_names_in(full)
@@ -463,7 +452,7 @@ async def test_the_reissue_is_the_refused_request_even_over_the_token_ceiling(
         == _names(first)
         == [
             "search_file",
-            "InvestigationResponse_Diagnosis",
+            "InvestigationResponse",
         ]
     )
     assert second["tool_choice"] == first["tool_choice"]
@@ -550,7 +539,7 @@ async def test_the_reissue_is_held_to_the_turn_token_ceiling(monkeypatch):
     finally:
         active_token_tracker.reset(token)
 
-    assert _names(sent[2]) == ["InvestigationResponse_Diagnosis"]
+    assert _names(sent[2]) == ["InvestigationResponse"]
 
 
 async def test_the_reissue_runs_at_the_refused_calls_own_cap():

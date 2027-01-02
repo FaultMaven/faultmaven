@@ -236,7 +236,7 @@ from unittest.mock import create_autospec
 import pytest
 
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.models.interfaces import IAgentToolRegistry, ILLMProvider
 from faultmaven.modules.case.contracts import ICaseRepository
 from tests.case_builders import investigating_case
@@ -258,7 +258,7 @@ class TestMilestoneEngine:
         )
         engine.generator.generate_structured_output = create_autospec(
             engine.generator.generate_structured_output,
-            return_value=InvestigationResponse_Diagnosis.model_validate(
+            return_value=InvestigationResponse.model_validate(
                 {"agent_response": "Check the pool size next.", "state_updates": {}}
             )
         )

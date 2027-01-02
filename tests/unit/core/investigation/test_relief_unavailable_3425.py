@@ -32,7 +32,7 @@ from faultmaven.core.investigation.prompts.templates.diagnosis import (
 from faultmaven.core.investigation.prompts.templates.fallback import (
     fallback_relief_line,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.modules.case.contracts import (
     NO_SYMPTOM_EVIDENCE_DOWNGRADE_REASON,
     AnswerVia,
@@ -112,7 +112,7 @@ async def test_the_schema_reads_unavailable():
         "agent_response": "Understood.",
         "state_updates": {"milestones": {"relief": "unavailable"}},
     }
-    parsed = _validate_with_degradation(body, InvestigationResponse_Diagnosis)
+    parsed = _validate_with_degradation(body, InvestigationResponse)
     assert parsed.state_updates.milestones.relief == "unavailable"
 
 

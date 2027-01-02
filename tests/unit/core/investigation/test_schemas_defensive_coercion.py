@@ -27,10 +27,7 @@ from pydantic import ValidationError
 
 from faultmaven.core.investigation.schemas import (
     HypothesisEvidenceLinkToAdd,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_General,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     SuggestedFollowUp,
 )
 from faultmaven.modules.case.contracts import EvidenceStance, TurnOutcome
@@ -38,16 +35,6 @@ from faultmaven.modules.case.contracts import EvidenceStance, TurnOutcome
 # ============================================================
 # Helpers
 # ============================================================
-
-
-# Pairs (Response class, state_updates key) so the parametrised tests can
-# iterate every schema that carries the Optional ``outcome`` field.
-RESPONSE_CASES = [
-    (InvestigationResponse_Diagnosis, "DiagnosisStateUpdate"),
-    (InvestigationResponse_Mitigation, "MitigationStateUpdate"),
-    (InvestigationResponse_Treatment, "TreatmentStateUpdate"),
-    (InvestigationResponse_General, "GeneralStateUpdate"),
-]
 
 
 def _minimal_payload(extra_state: dict | None = None) -> dict:
@@ -71,28 +58,25 @@ def _minimal_payload(extra_state: dict | None = None) -> dict:
 class TestOutcomeOptional:
     """``state_updates.outcome`` must accept absence without raising."""
 
-    @pytest.mark.parametrize("response_cls,_state_name", RESPONSE_CASES)
-    def test_outcome_omitted_defaults_to_conversation(self, response_cls, _state_name):
+    def test_outcome_omitted_defaults_to_conversation(self):
         """LLM omits ``outcome`` entirely → defaults to ``CONVERSATION``."""
-        parsed = response_cls.model_validate(_minimal_payload())
+        parsed = InvestigationResponse.model_validate(_minimal_payload())
         assert parsed.state_updates.outcome == TurnOutcome.CONVERSATION
 
-    @pytest.mark.parametrize("response_cls,_state_name", RESPONSE_CASES)
-    def test_outcome_explicit_value_preserved(self, response_cls, _state_name):
+    def test_outcome_explicit_value_preserved(self):
         """LLM-provided outcome value still flows through (server may override
         downstream, but the schema preserves what the LLM said)."""
         payload = _minimal_payload({"outcome": "milestone_completed"})
-        parsed = response_cls.model_validate(payload)
+        parsed = InvestigationResponse.model_validate(payload)
         assert parsed.state_updates.outcome == TurnOutcome.MILESTONE_COMPLETED
 
-    @pytest.mark.parametrize("response_cls,_state_name", RESPONSE_CASES)
-    def test_outcome_invalid_enum_still_rejected(self, response_cls, _state_name):
+    def test_outcome_invalid_enum_still_rejected(self):
         """Optional-with-default does NOT mean "anything goes" — an invalid
         enum value is still a validation error. Defensive coercion is for
         the omission case only."""
         payload = _minimal_payload({"outcome": "not_a_real_outcome"})
         with pytest.raises(ValidationError):
-            response_cls.model_validate(payload)
+            InvestigationResponse.model_validate(payload)
 
 
 # ============================================================
@@ -104,7 +88,7 @@ class TestOutcomeOptional:
 class TestSuggestedFollowUpsCoercion:
     """The ``mode="before"`` validator parses JSON strings into lists.
 
-    Tested on ``InvestigationResponse_General`` since the validator lives
+    Tested on ``InvestigationResponse`` since the validator lives
     on ``BaseInteractionResponse`` — every concrete response class
     inherits it.
     """
@@ -117,7 +101,7 @@ class TestSuggestedFollowUpsCoercion:
         }
         payload = _minimal_payload()
         payload["suggested_follow_ups"] = [suggestion]
-        parsed = InvestigationResponse_General.model_validate(payload)
+        parsed = InvestigationResponse.model_validate(payload)
         assert parsed.suggested_follow_ups is not None
         assert len(parsed.suggested_follow_ups) == 1
         assert parsed.suggested_follow_ups[0].label == "Anything else to share?"
@@ -137,7 +121,7 @@ class TestSuggestedFollowUpsCoercion:
         )
         payload = _minimal_payload()
         payload["suggested_follow_ups"] = suggestions_str
-        parsed = InvestigationResponse_General.model_validate(payload)
+        parsed = InvestigationResponse.model_validate(payload)
         assert parsed.suggested_follow_ups is not None
         assert len(parsed.suggested_follow_ups) == 1
         assert parsed.suggested_follow_ups[0].label == "What logs are available?"
@@ -147,12 +131,12 @@ class TestSuggestedFollowUpsCoercion:
         are advisory UI affordances; a bad payload must not fail the turn."""
         payload = _minimal_payload()
         payload["suggested_follow_ups"] = "this is not json {{ broken"
-        parsed = InvestigationResponse_General.model_validate(payload)
+        parsed = InvestigationResponse.model_validate(payload)
         assert parsed.suggested_follow_ups is None
 
     def test_omission_is_none_by_default(self):
         """Baseline: field is Optional with default=None — absence is fine."""
-        parsed = InvestigationResponse_General.model_validate(_minimal_payload())
+        parsed = InvestigationResponse.model_validate(_minimal_payload())
         assert parsed.suggested_follow_ups is None
 
 

@@ -21,7 +21,7 @@ from faultmaven.core.investigation.milestone_engine.transitions import (
 )
 from faultmaven.core.investigation.narration.notices import DECLINED_RESOLVE_FEEDBACK
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     ProblemVerificationUpdate,
     ProposedTransition,
 )
@@ -101,7 +101,7 @@ async def _turn(
     if propose:
         updates["proposed_transition"] = {"to_state": propose}
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="Noted.", state_updates=updates
         )
     )
@@ -242,7 +242,7 @@ class TestTheModelsProposalIsQuiet:
         case = _false_alarm_case(model_close=False)
         engine = _false_alarm_engine()
         engine.generator.generate_structured_output = AsyncMock(
-            return_value=InvestigationResponse_Diagnosis(
+            return_value=InvestigationResponse(
                 agent_response="Noted.",
                 state_updates=_DSU(
                     verification_updates=ProblemVerificationUpdate(

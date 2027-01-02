@@ -155,8 +155,8 @@ def _synthesize_agent_response(parsed: Any, stop_reason: StopReason) -> Any:
 #: State fields the server never applies (#2811): ``outcome`` is recomputed by
 #: ``determine_turn_outcome``, which takes no model value; the engine builds
 #: ``case.working_conclusion`` itself; ``evidence_quality_issues`` is only
-#: logged; and nothing reads ``final_summary_update``, ``documentation_links``
-#: or ``solution_feedback``. A prune of one loses nothing, so it is not a
+#: logged; and nothing reads ``final_summary_update`` or
+#: ``documentation_links``. A prune of one loses nothing, so it is not a
 #: ``PARTIAL`` drop.
 _UNAPPLIED_STATE_FIELDS = frozenset(
     {
@@ -165,7 +165,6 @@ _UNAPPLIED_STATE_FIELDS = frozenset(
         "evidence_quality_issues",
         "final_summary_update",
         "documentation_links",
-        "solution_feedback",
     }
 )
 

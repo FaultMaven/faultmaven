@@ -3,9 +3,8 @@
 The request sweep's counterpart: a scripted reply that holds a marker is answered
 to a turn of the booted app at ``DEBUG``. The places come from the response
 schemas and from the parameters of the tools the turn offers, so a new field is
-swept with no edit here. Each place of each schema is marked in a turn that asks
-for that schema: which code handles a place depends on the case's stage too, so
-one that two schemas share is marked in both. A place that :func:`_decides` names
+swept with no edit here. Each place of a schema is marked in a turn of each case
+that asks for it: which code handles a place depends on the case's stage too. A place that :func:`_decides` names
 has a turn of its own; one turn holds all the others of a schema, each with a
 marker that no other has.
 """
@@ -46,15 +45,23 @@ def _investigating(**progress):
     }
 
 
-#: Every schema a turn asks a reply in, and the rows of a case that gets it.
+#: The rows of a case in each state, and while investigating in each stage, and the
+#: schema its turn asks a reply in.
 CASES = {
-    schemas.InquiryResponse: {"cases": {"state": "inquiry", "inquiry": "{}"}},
-    schemas.TerminalResponse: SETTLED,
-    schemas.InvestigationResponse_Diagnosis: _investigating(),
-    schemas.InvestigationResponse_Mitigation: _investigating(
-        mitigation={"accepted": True}
+    "inquiry": (
+        schemas.InquiryResponse,
+        {"cases": {"state": "inquiry", "inquiry": "{}"}},
     ),
-    schemas.InvestigationResponse_Treatment: _investigating(solution_accepted=True),
+    "terminal": (schemas.TerminalResponse, SETTLED),
+    "diagnosis": (schemas.InvestigationResponse, _investigating()),
+    "mitigation": (
+        schemas.InvestigationResponse,
+        _investigating(mitigation={"accepted": True}),
+    ),
+    "treatment": (
+        schemas.InvestigationResponse,
+        _investigating(solution_accepted=True),
+    ),
 }
 QUESTION = {
     "method": "POST",
@@ -195,14 +202,16 @@ def turn(send, monkeypatch):  # noqa: F811
     """Runs one turn of a case; who logged a line that held a marker, and its unit."""
     model = _Model()
     monkeypatch.setattr(LLMRouter, "route", lambda _, *a, **k: model.route(*a, **k))
-    for schema in CASES:  # a third of a turn's time, and the same each time
+    # A third of a turn's time, and the same each time.
+    for schema in {schema for schema, _ in CASES.values()}:
         published = schema.model_json_schema()
         monkeypatch.setattr(
             schema, "model_json_schema", lambda p=published, **_: copy.deepcopy(p)
         )
 
-    def run(schema, reply, call=None, unit=re.compile(UNIT)):
-        send.fresh(QUESTION["url"], CASES[schema])
+    def run(name, reply, call=None, unit=re.compile(UNIT)):
+        schema, rows = CASES[name]
+        send.fresh(QUESTION["url"], rows)
         model.reply, model.call = reply, call
         model.asked.clear()
         answer, lines = send(QUESTION)
@@ -215,20 +224,19 @@ def turn(send, monkeypatch):  # noqa: F811
     return run
 
 
-def test_every_schema_a_turn_asks_for_is_swept():
-    asked = {schemas.get_schema_for_stage(stage) for stage in InvestigationStage}
-    assert asked <= set(CASES)
+def test_every_stage_is_swept():
+    assert {stage.value for stage in InvestigationStage} <= set(CASES)
 
 
-@pytest.mark.parametrize("schema", CASES, ids=lambda schema: schema.__name__)
-def test_no_line_holds_a_field_of_a_reply(turn, schema):
-    declared = schema.model_json_schema()
+@pytest.mark.parametrize("name", CASES)
+def test_no_line_holds_a_field_of_a_reply(turn, name):
+    declared = CASES[name][0].model_json_schema()
     plain = _document(declared)
     places = list(dict.fromkeys(_places("", declared)))
     alone = [at for at in places if _decides(declared, at)]
     own = {f"q{n:02x}z": at for n, at in enumerate(places) if at not in alone}
     documents = [_document(declared, at, unit * 4) for unit, at in own.items()]
-    found = turn(schema, _merged(plain, documents), unit=OWN)
+    found = turn(name, _merged(plain, documents), unit=OWN)
     held = {(logged, own[unit]) for logged, unit in found}
     for at in alone:
         sent = [_document(declared, at, MARKER)]
@@ -238,28 +246,28 @@ def test_no_line_holds_a_field_of_a_reply(turn, schema):
             slotted = _document(declared, at, slot, entry_type="blocker")
             if not _beside(sent[0], slotted, at):
                 sent.append(slotted)
-        held |= {(who, at) for reply in sent for who, _ in turn(schema, reply)}
+        held |= {(who, at) for reply in sent for who, _ in turn(name, reply)}
     assert held == set()
 
 
 def test_no_line_holds_what_a_reply_calls_a_tool_with(turn):
-    schema = schemas.InvestigationResponse_Diagnosis
-    reply = _document(schema.model_json_schema())
-    turn(schema, reply)
+    name = "diagnosis"
+    reply = _document(CASES[name][0].model_json_schema())
+    turn(name, reply)
     assert "search_file" in turn.model.tools
     calls = {
         (MARKER, "{}"): "a name no tool has",
         ("search_file", "{}", MARKER): "the id",
         ("search_file", MARKER): "text that is no document",
     }
-    for name, parameters in turn.model.tools.items():
+    for tool, parameters in turn.model.tools.items():
         for at in _places("", parameters):
             for member in (0, -1):
                 arguments = json.dumps(_document(parameters, at, MARKER, member))
-                calls[name, arguments] = f"{name} {at} {member}"
+                calls[tool, arguments] = f"{tool} {at} {member}"
     held = {
         (logged, given)
         for call, given in calls.items()
-        for logged, _ in turn(schema, reply, _call(*call))
+        for logged, _ in turn(name, reply, _call(*call))
     }
     assert held == set()

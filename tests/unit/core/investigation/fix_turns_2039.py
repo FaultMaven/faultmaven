@@ -10,7 +10,7 @@ turn 6, the cause and the problem seen gone at 7, the problem gone again at 12.
 from faultmaven.core.investigation.cause_assurance import ENGINE_EVIDENCE_AUTHOR
 from faultmaven.core.investigation.schemas import (
     EvidenceToAdd,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     MilestoneUpdates,
     SolutionToAdd,
 )
@@ -34,7 +34,7 @@ from tests.unit.core.investigation.test_refutation_needs_data_1911 import (
     _engine,
 )
 
-_TSU = InvestigationResponse_Treatment.TreatmentStateUpdate
+_TSU = InvestigationResponse.InvestigationStateUpdate
 _CAUSE_GONE = EvidenceCategory.CAUSAL_ABSENCE_EVIDENCE
 _GONE = EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
 _PRESENT = EvidenceCategory.SYMPTOM_EVIDENCE

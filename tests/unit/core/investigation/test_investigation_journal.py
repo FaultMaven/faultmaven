@@ -13,10 +13,7 @@ from faultmaven.core.investigation.prompts.context_builder.assembly import (
     build_investigation_context,
 )
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_General,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     JournalEntryOutput,
 )
 from faultmaven.modules.case.contracts import (
@@ -297,29 +294,17 @@ class TestJournalContextBuilder:
 
 
 class TestSchemaJournalEntries:
-    """Test journal_entries field exists on all investigation state_updates."""
+    """Test journal_entries field exists on the investigation state_updates."""
 
-    def test_diagnosis_has_journal_entries(self):
-        schema = InvestigationResponse_Diagnosis.DiagnosisStateUpdate
-        assert "journal_entries" in schema.model_fields
-
-    def test_mitigation_has_journal_entries(self):
-        schema = InvestigationResponse_Mitigation.MitigationStateUpdate
-        assert "journal_entries" in schema.model_fields
-
-    def test_treatment_has_journal_entries(self):
-        schema = InvestigationResponse_Treatment.TreatmentStateUpdate
-        assert "journal_entries" in schema.model_fields
-
-    def test_general_has_journal_entries(self):
-        schema = InvestigationResponse_General.GeneralStateUpdate
+    def test_the_state_update_has_journal_entries(self):
+        schema = InvestigationResponse.InvestigationStateUpdate
         assert "journal_entries" in schema.model_fields
 
     def test_journal_entries_defaults_to_empty_list(self):
         """journal_entries should default to [] (consistent with other list fields)."""
         from faultmaven.core.investigation.schemas import TurnOutcome
 
-        state = InvestigationResponse_Diagnosis.DiagnosisStateUpdate(
+        state = InvestigationResponse.InvestigationStateUpdate(
             outcome=TurnOutcome.MILESTONE_COMPLETED,
         )
         assert state.journal_entries == []
@@ -330,7 +315,7 @@ class TestSchemaJournalEntries:
         entries = [
             JournalEntryOutput(entry_type="finding", content="OOM errors found"),
         ]
-        state = InvestigationResponse_Diagnosis.DiagnosisStateUpdate(
+        state = InvestigationResponse.InvestigationStateUpdate(
             outcome=TurnOutcome.MILESTONE_COMPLETED,
             journal_entries=entries,
         )
@@ -349,7 +334,7 @@ class TestSchemaJournalEntries:
         """
         from faultmaven.core.investigation.schemas import TurnOutcome
 
-        state = InvestigationResponse_Diagnosis.DiagnosisStateUpdate.model_validate(
+        state = InvestigationResponse.InvestigationStateUpdate.model_validate(
             {
                 "outcome": TurnOutcome.MILESTONE_COMPLETED,
                 "journal_entries": None,

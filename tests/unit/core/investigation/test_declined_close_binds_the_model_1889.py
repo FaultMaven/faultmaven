@@ -35,7 +35,7 @@ from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
+    InvestigationResponse,
     MilestoneUpdates,
     ProblemVerificationUpdate,
     ProposedTransition,
@@ -93,7 +93,7 @@ def _respond(
     engine: MilestoneEngine, dsu: _DSU, *, follow_ups: list | None = None
 ) -> None:
     engine.generator.generate_structured_output = AsyncMock(
-        return_value=InvestigationResponse_Diagnosis(
+        return_value=InvestigationResponse(
             agent_response="Noted.",
             state_updates=dsu,
             suggested_follow_ups=follow_ups,

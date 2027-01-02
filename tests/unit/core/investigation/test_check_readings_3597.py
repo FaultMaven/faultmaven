@@ -38,10 +38,7 @@ from faultmaven.core.investigation.milestone_engine.structured_output import (
 )
 from faultmaven.core.investigation.schemas import (
     InquiryResponse,
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_General,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
+    InvestigationResponse,
     OpenCaseResponse,
     StateDrop,
     TerminalResponse,
@@ -67,12 +64,6 @@ from tests.unit.core.investigation.test_refusal_reduced_retry_1770 import (
 
 pytestmark = pytest.mark.unit
 
-INVESTIGATING = [
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Mitigation,
-    InvestigationResponse_Treatment,
-    InvestigationResponse_General,
-]
 MARK = "zz-check-reading-mark"
 READING = {
     "check": f"curl of the orders API with no token {MARK}",
@@ -106,10 +97,9 @@ FORMS = {
 }
 
 
-@pytest.mark.parametrize("model", INVESTIGATING)
 @pytest.mark.parametrize("form", FORMS)
-def test_a_provider_is_sent_the_field_first_and_the_reply_next(form, model):
-    schema = FORMS[form](model)
+def test_a_provider_is_sent_the_field_first_and_the_reply_next(form):
+    schema = FORMS[form](InvestigationResponse)
     assert list(schema["properties"])[:2] == ["check_readings", "agent_response"]
     if form == "strict":
         assert schema["required"][:2] == ["check_readings", "agent_response"]
@@ -201,7 +191,7 @@ async def _outcome(parse, model, members, cut):
 @pytest.fixture
 def schemas_built_once(monkeypatch):
     """Every parse builds its model's JSON schema; hundreds of parses share one."""
-    for model in (InvestigationResponse_Diagnosis, InquiryResponse):
+    for model in (InvestigationResponse, InquiryResponse):
         build = partial(copy.deepcopy, model.model_json_schema())
         monkeypatch.setattr(model, "model_json_schema", lambda *_, _b=build, **__: _b())
 
@@ -211,7 +201,7 @@ def schemas_built_once(monkeypatch):
 @pytest.mark.parametrize("value", VALUES)
 async def test_a_response_with_the_field_reads_as_the_one_without_it(value, parse):
     field = f'"check_readings": {VALUES[value]}'
-    for model in (InvestigationResponse_Diagnosis, InquiryResponse):
+    for model in (InvestigationResponse, InquiryResponse):
         for name, rest in REST.items():
             for cut in (False, True):
                 without = await _outcome(parse, model, rest, cut)
@@ -223,7 +213,7 @@ async def test_a_response_with_the_field_reads_as_the_one_without_it(value, pars
 @pytest.mark.parametrize("parse", [_by_tool_call, _by_text, _by_single_shot])
 async def test_the_rests_compared_come_out_in_different_ways(parse):
     """Positive control for the comparison above."""
-    model = InvestigationResponse_Diagnosis
+    model = InvestigationResponse
     got = {n: await _outcome(parse, model, rest, False) for n, rest in REST.items()}
 
     assert got["whole"][0]["agent_response"] == "The reply."
@@ -250,7 +240,7 @@ async def test_the_readings_alone_end_as_an_empty_answer_does(stop, text, drop, 
     """Through ``generate_structured_output``: tool input that holds only the
     readings is named by its stop reason, as ``{}`` is, for as many sends."""
     for args in ({}, {"check_readings": [READING]}):
-        model = InvestigationResponse_Diagnosis
+        model = InvestigationResponse
         reply = _reply(stop=stop)
         reply.tool_calls = [_tool_call(model, json.dumps(args))]
         engine = _engine()
@@ -276,9 +266,7 @@ async def test_the_readings_alone_end_as_an_empty_answer_does(stop, text, drop, 
 
 def _with_readings():
     """A response that holds the field, built directly: a parse drops it."""
-    reply = InvestigationResponse_Diagnosis.model_validate(
-        {"check_readings": [READING], **REPLY}
-    )
+    reply = InvestigationResponse.model_validate({"check_readings": [READING], **REPLY})
     assert reply.check_readings[0].model_dump() == READING
     return reply
 
@@ -354,7 +342,7 @@ async def test_a_cut_inside_the_field_gets_a_bigger_cap(cut, fence):
     engine.deps.llm_provider.route = AsyncMock(side_effect=_route)
     result = await engine.generator._generate_structured_output_inner(
         prompt="why 401?",
-        schema_model=InvestigationResponse_Diagnosis,
+        schema_model=InvestigationResponse,
         redaction_ctx=disabled_redaction(),
     )
 

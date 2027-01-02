@@ -30,7 +30,7 @@ from faultmaven.core.investigation.problem_status import (
     commit_revision,
     current_statement,
 )
-from faultmaven.core.investigation.schemas import InvestigationResponse_Diagnosis
+from faultmaven.core.investigation.schemas import InvestigationResponse
 from faultmaven.modules.case.contracts import (
     AnswerVia,
     CaseState,
@@ -162,10 +162,8 @@ async def confirm_revision(
     dropped: list = []
     for bundle in pending.staged:
         try:
-            updates = (
-                InvestigationResponse_Diagnosis.DiagnosisStateUpdate.model_validate(
-                    bundle.updates
-                )
+            updates = InvestigationResponse.InvestigationStateUpdate.model_validate(
+                bundle.updates
             )
         except Exception as exc:  # noqa: BLE001 — a stale shape is dropped, not fatal
             logger.warning(

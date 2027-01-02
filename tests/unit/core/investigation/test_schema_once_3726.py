@@ -68,7 +68,7 @@ pytestmark = pytest.mark.unit
 
 #: How the reply schema's text starts.
 SCHEMA_TEXT = "You MUST respond with valid JSON matching this exact schema:"
-#: The tokens of a diagnosis reply's schema.
+#: About the tokens of the reply schema, which every investigating stage sends (#3711).
 ROOM = 16_544
 RANK = (scores.ABSENT, scores.GROUPED, scores.NAMED, scores.CUT, scores.WHOLE)
 #: One that holds a file longer than the item cap, and some shown by name only.

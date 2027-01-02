@@ -54,6 +54,7 @@ from faultmaven.modules.case.contracts import (
     CONFIRMED_ESTABLISHED_BY,
     DECLARED_STABLE,
     CauseAssuranceGrade,
+    CauseState,
     ConfidenceLevel,
     EvidenceCategory,
     EvidenceStance,
@@ -113,6 +114,7 @@ __all__ = [
     "cached_content_tokens",
     "cause_elimination_rows",
     "cause_pool_empty_reason",
+    "cause_work_live",
     "conclusion_overclaims",
     "confirm_root_from_resolution_absence",
     "confirmation_stamp_rows",
@@ -2462,6 +2464,24 @@ def latest_decided_fix_window(case: "Case") -> FixWindow | None:
         if window.state != FIX_UNKNOWN:
             return window
     return None
+
+
+def cause_work_live(case: "Case") -> bool:
+    """Whether the cause is still to be worked out (#3711), read by the prompt and
+    its context: it is not identified, or the latest fix anyone looked at FAILED,
+    or the problem was seen present after it and its window has not SUCCEEDED. No
+    relief alone ends it, as in ``fix_windows``: a newer fix that was looked at
+    can, or, unless the window FAILED, its success. Staying live longer than
+    needed costs room only."""
+    if case.progress.cause_state != CauseState.IDENTIFIED:
+        return True
+    observed = [w for w in carried_fix_windows(case) if w.observed]
+    if not observed:
+        return False
+    last = observed[-1]
+    return last.state == FIX_FAILED or (
+        last.state != FIX_SUCCEEDED and bool(last.persistence_turns)
+    )
 
 
 def confirming_window(

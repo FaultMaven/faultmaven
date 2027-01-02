@@ -1284,6 +1284,7 @@ CARRIED_VIEW_SITES: dict[tuple[str, str], int] = {
             "attempt_window",
             "carried_fix_windows",
             "cause_recheck_status",
+            "cause_work_live",
             "confirming_window",
             "latest_decided_fix_window",
             "latest_fix_window",

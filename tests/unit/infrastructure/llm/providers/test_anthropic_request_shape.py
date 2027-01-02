@@ -75,7 +75,7 @@ def _tool(name: str) -> dict:
     }
 
 
-SCHEMA_NAME = "InvestigationResponse_Diagnosis"
+SCHEMA_NAME = "InvestigationResponse"
 SCHEMA_TOOL = _tool(SCHEMA_NAME)
 SEARCH_TOOL = _tool("search_file")
 
@@ -84,7 +84,7 @@ _TOOL_USE_RESP = {
         {
             "type": "tool_use",
             "id": "toolu_01",
-            "name": "InvestigationResponse_Diagnosis",
+            "name": "InvestigationResponse",
             "input": {"query": "x"},
         }
     ],
@@ -214,9 +214,7 @@ class TestRequestShapeTable:
             assert body["system"] == [
                 {
                     "type": "text",
-                    "text": ONE_TOOL_INSTRUCTION.format(
-                        name="InvestigationResponse_Diagnosis"
-                    ),
+                    "text": ONE_TOOL_INSTRUCTION.format(name="InvestigationResponse"),
                 }
             ]
 
@@ -374,7 +372,7 @@ class TestInstructionPlacement:
         }
         assert body["system"][-1] == {
             "type": "text",
-            "text": ONE_TOOL_INSTRUCTION.format(name="InvestigationResponse_Diagnosis"),
+            "text": ONE_TOOL_INSTRUCTION.format(name="InvestigationResponse"),
         }
         assert len(body["system"]) == 2
 

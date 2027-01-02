@@ -19,8 +19,7 @@ from faultmaven.core.investigation.prompts.templates.assembly import (
     get_prompt_for_case,
 )
 from faultmaven.core.investigation.schemas import (
-    InvestigationResponse_Diagnosis,
-    InvestigationResponse_Mitigation,
+    InvestigationResponse,
 )
 from faultmaven.modules.case.contracts import (
     Case,
@@ -141,7 +140,7 @@ def _said_to_be_revised(case: Case) -> list[str]:
 async def _reply(engine, case: Case, sent: dict) -> dict:
     """Apply ``sent`` as the reply of a MITIGATION turn."""
     assert case.current_stage == InvestigationStage.MITIGATION
-    schema = InvestigationResponse_Mitigation.MitigationStateUpdate
+    schema = InvestigationResponse.InvestigationStateUpdate
     return await _apply(engine, case, schema.model_validate(sent))
 
 
@@ -231,7 +230,7 @@ async def test_what_waits_on_the_revision_is_applied_once_when_it_is_confirmed()
         "here is the gateway log",
         {**_revision(), "solutions_to_add": [_WORKAROUND]},
     )
-    assert schema is InvestigationResponse_Mitigation
+    assert schema is InvestigationResponse
     assert case.solutions == []
     (shown,) = _said_to_be_revised(case)
 
@@ -246,7 +245,7 @@ async def test_what_waits_on_the_revision_is_applied_once_when_it_is_confirmed()
     case.current_turn = 7
     schema, result = await _turn(engine, case, "yes")
     case = result["case_updated"]
-    assert schema is InvestigationResponse_Diagnosis, "the mitigation has settled"
+    assert schema is InvestigationResponse, "the mitigation has settled"
     assert case.description == REVISED
     assert case.progress.problem_status == ProblemStatus.VERIFIED
     (held,) = case.solutions
@@ -273,7 +272,7 @@ async def test_a_settled_mitigation_still_refuses_a_correction(settled, correcti
     assert case.current_stage == InvestigationStage.DIAGNOSIS, "premise: settled"
 
     case.current_turn = 6
-    schema = InvestigationResponse_Diagnosis.DiagnosisStateUpdate
+    schema = InvestigationResponse.InvestigationStateUpdate
     meta = await _apply(engine, case, schema.model_validate(correction()))
     assert case.progress.problem_status == ProblemStatus.VERIFIED
     assert "against the current statement" in "\n".join(meta["system_notices"])
