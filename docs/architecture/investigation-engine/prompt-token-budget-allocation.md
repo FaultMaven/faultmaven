@@ -763,9 +763,8 @@ with the fallback prompt (§7.1).
 
 The remedy is an entry for the model in `MODEL_CONTEXT_WINDOWS` whose `response_reserve`
 covers the reply and all that the send adds after the prompt is budgeted (the schema and
-its rules), or a `PROMPT_TARGET_TOKENS` no higher than the window less those. Neither
-takes the target below 2,000 tokens. A target below the stage's template gets the
-fallback prompt.
+its rules). It never takes the target below 2,000 tokens. A target below the stage's
+template gets the fallback prompt.
 
 A fallback provider that needs the text after a prompt with the caller's room is sent
 both, so up to that many tokens more.
