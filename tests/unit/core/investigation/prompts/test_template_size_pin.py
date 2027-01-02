@@ -54,20 +54,20 @@ _EVERY_TOOL = frozenset(
 _TOOLS = {"no-tools": frozenset(), "every-tool": _EVERY_TOOL}
 
 #: Ceilings in tokens (``len // 4``): the sizes measured after #3709's cuts,
-#: then raised about 127 for #3697's rule on naming an output again.
+#: then raised about 123 for #3697's rule on when to name an output.
 #: Lower one when a cut lands; raising one is the decision this file exists to
 #: surface. DIAGNOSIS is pinned on a symptom-verified case too: Zone 1's
 #: procedure renders in the per-turn tail only until the symptom is verified
 #: (#3405), and the squeezed late turns are verified ones.
 CEILINGS = {
-    ("diagnosis", "no-tools"): 25_053,
-    ("diagnosis", "every-tool"): 26_032,
-    ("diagnosis-verified", "no-tools"): 24_545,
-    ("diagnosis-verified", "every-tool"): 25_388,
-    ("mitigation", "no-tools"): 17_232,
-    ("mitigation", "every-tool"): 17_741,
-    ("treatment", "no-tools"): 20_315,
-    ("treatment", "every-tool"): 20_826,
+    ("diagnosis", "no-tools"): 25_049,
+    ("diagnosis", "every-tool"): 26_028,
+    ("diagnosis-verified", "no-tools"): 24_541,
+    ("diagnosis-verified", "every-tool"): 25_383,
+    ("mitigation", "no-tools"): 17_227,
+    ("mitigation", "every-tool"): 17_736,
+    ("treatment", "no-tools"): 20_311,
+    ("treatment", "every-tool"): 20_821,
 }
 #: The same for each stage's reply schema, as the tool that is sent. ``cause`` sends
 #: the one of ``symptom``.

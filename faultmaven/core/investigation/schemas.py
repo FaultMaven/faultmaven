@@ -2077,10 +2077,10 @@ class OpenCaseResponse(BaseInteractionResponse):
     system_state_report: Optional[StateReport] = Field(
         default=None,
         description=(
-            "Set when the user's CURRENT message reports the state of their "
-            "system (it works, it still fails) and, since the system was last "
-            "changed, they neither submitted output showing it nor were asked "
-            "to. Leave empty otherwise."
+            "Set only when the CURRENT message reports the system's state (it "
+            "works, it fails) and, since the last fix or other change, if any, the "
+            "user neither submitted a file showing that state nor was asked for "
+            "one not yet sent."
         ),
     )
 

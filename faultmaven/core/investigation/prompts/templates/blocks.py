@@ -459,12 +459,12 @@ shown to you with a file_id.
   it this turn, set `system_state_report.request` to the output that would show
   it: name the check or command, in one short phrase.
 - Wherever these instructions say to name an output in `system_state_report`,
-  leave the field empty if the user was already asked to submit that output and
-  has not, or submitted it and says it still reads the same, and in either case
-  nothing was changed on the system since. After a change, such as an applied
-  fix, name it again, as taken after the change: only that data can record the
-  result. Until it arrives, work from the earlier file as the user's account, not
-  as the result of the change.
+  leave the field empty if, since the last change to the system (an applied fix
+  is one; there may be none), the user submitted output that shows the state they
+  now report, or was asked to submit that output and has not. Output from before
+  a change does not show its result, even when the user says a new run printed
+  the same: that is their account, and the output to name is one taken after the
+  change.
 - Reason from what the user wrote this turn as their account of what they saw.
   Do not ask them for that output in your reply, and do not mention saving,
   buttons or re-submitting: FaultMaven asks and offers the choices itself.\

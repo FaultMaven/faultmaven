@@ -196,7 +196,7 @@ earlier file with a usable index or a row (rule 2), and asks as that statement s
 | `UNSEEN TEXT` and `LISTED FILES` (`unseen_text_rule`) | evidence | Holds (rule 3) |
 | "User implies new data … ask for it, as LISTED FILES says, unless they say it printed the same, or the message itself holds the output or reports the state" (`INVESTIGATION_BASE`); "they submitted no data showing it this turn" (`_CHAT_DATA_BLOCK`) | this turn's files and message; the first exception reads evidence | The first exception holds by `LISTED FILES`, the others read this turn's message. The rest holds for a file shown, or counted as this turn's. **Fails** for one that is neither (rule 2) |
 | "do not repeat the request", "repeat the ruled-out step" (`INVESTIGATION_BASE`); "Asking again for something the user has already declined" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "Do NOT repeat a previous approach without new input" (`treatment_instructions`); "If they ask again after you have answered" (`_EXCLUSION_GROUNDS_BLOCK`) | conversation | **Fails after a cut,** unless a standing fact still shown records it, or `<user_changes>` still shows it as an action the user reported carrying out |
-| "already asked to submit that output and has not", with "nothing was changed on the system since" (`_CHAT_DATA_BLOCK`) | conversation | **Fails after a cut,** by design (#3697): asking again for an old request is right, and the engine bounds how many wait |
+| "since the last change to the system … was asked to submit that output and has not" (`_CHAT_DATA_BLOCK`) | conversation | **Fails after a cut,** by design (#3697): asking again for an old request is right, and the engine bounds how many wait |
 | Ask once: "at most once in total per outside operator", "ask once what access they have" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "ask once how it was issued or set" (`_ROOT_CAUSE_TEST_BLOCK`); "Ask once what drives that mechanism" (`HOLD_ASK_ONCE_EXIT`, in the graph's notes) | conversation | **Fails after a cut,** unless a need or a standing fact still shown records it |
 | "for an offer awaiting an answer read the conversation, `<standing_facts>`, the journal and the milestones" (`_URGENCY_RECOGNITION_BLOCK`) | conversation, journal | **Fails after a cut,** when `<pending_action>` shows another action and no standing fact still shown records the offer |
 | A dismissed problem: "do not re-propose it"; a declined investigation: "Do NOT re-propose investigation in subsequent turns" (`INQUIRY_TEMPLATE`) | conversation | **Fails after a cut:** `<inquiry_state>` records neither |
@@ -631,13 +631,13 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
 **Where the boundary is.** The fallback is for a target the template cannot
 fit. The template is most of the jar: on a minimal case (`len // 4`, through
 `get_prompt_for_case`, after #3697) the investigating templates
-measure 25,053 (DIAGNOSIS), 17,232 (MITIGATION) and 20,315 (TREATMENT) tokens
-with no tools, and 26,032, 17,741 and 20,826 with every tool name. DIAGNOSIS on
+measure 25,049 (DIAGNOSIS), 17,227 (MITIGATION) and 20,311 (TREATMENT) tokens
+with no tools, and 26,028, 17,736 and 20,821 with every tool name. DIAGNOSIS on
 a symptom-verified case, as every squeezed late turn of the stored corpus was,
-measures 24,545 and 25,388:
+measures 24,541 and 25,383:
 Zone 1's procedure renders only until the symptom is verified. The smallest
-target that emits the main template on a minimal case is 11,364 (INQUIRY),
-18,935 (MITIGATION), 22,018 (TREATMENT) and 26,756 (DIAGNOSIS; 27,735 with
+target that emits the main template on a minimal case is 11,360 (INQUIRY),
+18,930 (MITIGATION), 22,014 (TREATMENT) and 26,752 (DIAGNOSIS; 27,731 with
 tools).
 Below those, every turn runs on the fallback (about 560 tokens), so a target
 chosen to fit a small model's window gives investigations no evidence,

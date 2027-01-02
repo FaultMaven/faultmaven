@@ -35,6 +35,7 @@ from faultmaven.core.investigation.milestone_engine.response_application import 
 from faultmaven.core.investigation.schemas import (
     ChatDataBlock,
     InvestigationResponse_Diagnosis,
+    OpenCaseResponse,
     StateReport,
 )
 from faultmaven.modules.case.contracts import (
@@ -411,10 +412,11 @@ class TestTheStateRequest:
         assert offer.blocks == [_PODS] and offer.request is None
         assert events == ["state_request_dropped", "offered"]
 
-    def test_a_change_ends_both_cases_wherever_the_block_renders(self):
-        """The engine compares words only, so the prompt says when two requests
-        are one. A change on the system ends both cases: the output is named
-        again, or a request ignored before a fix would silence the one after."""
+    def test_the_prompt_and_the_field_state_one_condition(self):
+        """The engine compares words only, so the model is told when to name no
+        output: in every prompt that carries the block, and by the field itself,
+        which the fallback prompt has alone. Only what came after the last change
+        counts, or a request ignored before a fix would silence the one after."""
         carry = {
             f"{row}/{tools}": " ".join(text.split())
             for row, columns in prompt_variants.prompts().items()
@@ -425,13 +427,21 @@ class TestTheStateRequest:
         assert stages >= {"inquiry", "symptom", "cause", "mitigation", "treatment"}
         for row, text in carry.items():
             assert (
-                "Wherever these instructions say to name an output in"
-                " `system_state_report`, leave the field empty if the user was"
-                " already asked to submit that output and has not, or submitted it"
-                " and says it still reads the same, and in either case nothing was"
-                " changed on the system since. After a change, such as an applied"
-                " fix, name it again, as taken after the change"
+                "- Wherever these instructions say to name an output in"
+                " `system_state_report`, leave the field empty if, since the last"
+                " change to the system (an applied fix is one; there may be none),"
+                " the user submitted output that shows the state they now report,"
+                " or was asked to submit that output and has not. Output from"
+                " before a change does not show its result, even when the user says"
+                " a new run printed the same: that is their account, and the output"
+                " to name is one taken after the change. -"
             ) in text, row
+        assert OpenCaseResponse.model_fields["system_state_report"].description == (
+            "Set only when the CURRENT message reports the system's state (it works,"
+            " it fails) and, since the last fix or other change, if any, the user"
+            " neither submitted a file showing that state nor was asked for one not"
+            " yet sent."
+        )
 
     def test_not_asked_again_while_the_same_request_waits(self):
         """The user who keeps saying "still stable" is not asked every turn;
