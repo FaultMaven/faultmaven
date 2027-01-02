@@ -26,6 +26,7 @@ What is Azure's own:
 to Azure deployments, which run the shape-based defaults.
 """
 
+import re
 from typing import Optional
 from urllib.parse import urlsplit, urlunsplit
 
@@ -68,8 +69,17 @@ class AzureProvider(OpenAIProvider):
     #: the model dispatch reads statically for its own reports (#1998).
     LABEL = "azure"
 
-    #: As the prompt cache's counts show (``schema_reaches_model``, #3726).
-    SHOWS_STRICT_SCHEMA = True
+    #: An OpenAI family as a word of its own: ``deepseek-demo1`` holds no ``o1``.
+    _OPENAI_FAMILY_RE = re.compile(
+        r"(?<![a-z0-9])(%s)(?![a-z0-9])"
+        % "|".join(map(re.escape, OpenAIProvider._STRICT_MODEL_INDICATORS))
+    )
+
+    def shows_strict_schema(self, model: Optional[str] = None) -> bool:
+        """For a deployment named after an OpenAI model, as the prompt cache's
+        counts show (#3726); Azure serves other models too."""
+        name = self.get_effective_model(model).lower()
+        return self._OPENAI_FAMILY_RE.search(name) is not None
 
     @property
     def provider_name(self) -> str:

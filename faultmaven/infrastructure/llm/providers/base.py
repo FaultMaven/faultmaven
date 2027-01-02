@@ -982,6 +982,11 @@ class BaseLLMProvider(ABC):
         self._discard_router_kwargs(kwargs, model=model)
         payload.update({k: v for k, v in kwargs.items() if v is not None})
 
+    def shows_strict_schema(self, model: Optional[str] = None) -> bool:
+        """Whether this server is known to show the model a strict format's schema
+        (``schema_reaches_model``, #3726). Default False: it is sent as text too."""
+        return False
+
     def tools_disable_reasoning(self, model: Optional[str] = None) -> bool:
         """Whether this adapter turns the model's reasoning OFF on a call that
         carries function tools, where the same call without tools reasons.

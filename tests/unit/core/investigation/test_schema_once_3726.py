@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import functools
 import json
+import random
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -34,6 +36,12 @@ from faultmaven.utils import model_context
 from faultmaven.utils.token_estimation import estimate_tokens
 from tests.eval.prompt_composition import replay, scores
 from tests.model_content import disabled_redaction
+from tests.unit.core.investigation.prompts.evidence_fill_cases_3683 import (
+    NOW,
+    case,
+    file,
+    row,
+)
 from tests.unit.core.investigation.prompts.test_prompt_composition_set_3647 import (
     _files,
     _output,
@@ -59,6 +67,9 @@ TURN = 20
 
 class KeepsText(AzureProvider):
     """A receiver not known to show its model a strict format's schema."""
+
+    def shows_strict_schema(self, model=None):
+        return False
 
 
 SCENARIOS = ("gathers", "no tools", "terminal")
@@ -180,18 +191,70 @@ def _grown(moment, room=ROOM):
     return _count(roomy) - _count(plain), *states
 
 
-@pytest.mark.parametrize("room", [300, 2_983, ROOM])
+def _sizes(*groups):
+    """Each of ``groups``: a turn, how many files it sent, their characters."""
+    return [(turn, chars) for turn, n, chars in groups for _ in range(n)]
+
+
+def _drawn(seed: int) -> tuple[list, int]:
+    """Files of mixed sizes, many on the previous turn or on this one, which is
+    the eighth, and a room."""
+    draw = random.Random(seed)
+    small, large = draw.choice([200, 500, 900]), draw.choice([3_900, 9_000, 15_000])
+    groups = [(turn, draw.randint(0, 4), small) for turn in range(1, 6)]
+    groups += [(6, draw.randint(0, 12), draw.choice([small, large]))]
+    groups += [(7, draw.randint(0, 25), draw.choice([small, large]))]
+    groups += [(8, draw.choice([0, 1, 6, 30]), size) for size in (small, large)]
+    return _sizes(*groups), draw.choice([400, 2_983, 11_248, ROOM])
+
+
+def _shown(prompt: str, a_case) -> dict:
+    """How fully the prompt shows each file, this turn's too, and each row: with
+    its quote, without, or not at all."""
+    sent = [
+        f for f in a_case.uploaded_files if f.uploaded_at_turn == a_case.current_turn
+    ]
+    later = {"current_turn": a_case.current_turn + 1, "uploaded_files": sent}
+    found = {}
+    for part in (a_case, a_case.model_copy(update=later)):
+        states = scores.files_shown(prompt, replay.Moment(part, "", NOW))
+        found |= {key: RANK.index(state) for key, state in states.items()}
+    for ev in a_case.evidence:
+        found[ev.evidence_id] = (ev.evidence_id in prompt) + (ev.extract in prompt)
+    return found
+
+
 @pytest.mark.parametrize(
-    "sizes",
-    [[30_000, 5_000, 900], [1_500] * 60, [9_000] * 12, [15_000] * 3 + [700] * 90],
-    ids=["one over the limit", "many small", "many cut", "mixed"],
+    "turn,sizes,room",
+    [
+        pytest.param(3, _sizes((1, 12, 500), (2, 25, 3_600)), 11_248, id="previous"),
+        pytest.param(3, _sizes((1, 12, 500), (3, 30, 3_900)), ROOM, id="this turn"),
+        pytest.param(3, _sizes((1, 12, 500), (3, 30, 3_900)), 2_983, id="less room"),
+        pytest.param(95, [(n, 15_000 if n < 4 else 700) for n in range(1, 94)], ROOM),
+        *[pytest.param(8, *_drawn(seed), id=f"drawn {seed}") for seed in range(40)],
+    ],
 )
-def test_no_file_is_shown_worse_and_the_room_is_not_exceeded(sizes, room):
-    moment = _files(*[_output(turn, n) for turn, n in enumerate(sizes, start=1)])
-    growth, before, after = _grown(moment, room)
-    assert all(RANK.index(b) <= RANK.index(a) for b, a in zip(before, after))
-    assert growth <= room
-    assert room < ROOM or after != before
+def test_nothing_is_shown_less_fully_for_the_room(turn, sizes, room):
+    """Rows cite every third earlier file, but for the three built cases, where
+    the room once let large files take the place of small ones."""
+    files = [file(n, sent, _output(n, size)) for n, (sent, size) in enumerate(sizes, 1)]
+    quotes = [f"worker-{n} refused {n * 7_919} calls " * 9 for n in range(len(files))]
+    rows = [
+        row(n + 1, source, extract=quotes[n])
+        for n, source in enumerate(files)
+        if turn > 3 and n % 3 == 0 and source.uploaded_at_turn < turn
+    ]
+    a_case = case(turn, files, [*rows, row(999, None, extract="The pool is full.")])
+    moment = replay.Moment(a_case, "What next?", NOW)
+    build = functools.partial(
+        replay.prompt_for, moment, processing_mode="directed_analysis"
+    )
+
+    plain, roomy = build(), build(files_room=room)
+
+    before, after = _shown(plain, a_case), _shown(roomy, a_case)
+    assert {key: after[key] for key in before if after[key] < before[key]} == {}
+    assert _count(roomy) - _count(plain) <= room
 
 
 def test_a_cut_file_is_shown_whole_up_to_four_item_caps(monkeypatch):

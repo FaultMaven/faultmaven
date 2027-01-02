@@ -705,14 +705,11 @@ def _min_viable_tokens() -> int:
         return 1500
 
 
-def _evidence_bounds(
-    section_budget: int, compact_tokens: int, files_cap: Optional[int] = None
-) -> Tuple[int, int]:
+def _evidence_bounds(section_budget: int, compact_tokens: int) -> Tuple[int, int]:
     """The evidence block's two bounds in tokens, the one statement of them
     that the renderer fits to and the allocator grants (#3252 review):
 
-    - the cap: ``files_cap`` when given (#3726), else its fraction of the
-      section budget, and no more than pass B
+    - the cap: its fraction of the section budget, and no more than pass B
       can grant beside the conversation's compact floor, which pass A
       reserves before evidence's extra;
     - the head limit, for this turn's files: what leaves the conversation its
@@ -724,7 +721,7 @@ def _evidence_bounds(
     item = EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM // 4
     continuity = min(compact_tokens, max(0, _min_viable_tokens() - item))
     cap = min(
-        files_cap or int(section_budget * _evidence_fraction()),
+        int(section_budget * _evidence_fraction()),
         section_budget - min(compact_tokens, section_budget),
     )
     return (
@@ -771,8 +768,8 @@ def _allocate_sections(
     tool_results_str: str = "",
     # tokens of the budget that are theirs alone (#3625)
     tool_results_room: int = 0,
-    # the evidence block's cap in place of its fraction (#3726)
-    files_cap: Optional[int] = None,
+    # tokens of the budget that evidence has first, beyond its bounds (#3726)
+    files_room: int = 0,
     # the tokens the evidence renderer left out for budget (#3411)
     evidence_withheld: int = 0,
     allocation: Optional[SectionAllocation] = None,
@@ -845,9 +842,8 @@ def _allocate_sections(
     # past the cap (this turn's files and the ids naming those left out put it
     # there), the whole block, which the renderer kept within the head limit
     # (#3252).
-    evidence_cap, head_limit = _evidence_bounds(
-        section_budget, compact_tokens, files_cap
-    )
+    bounds = _evidence_bounds(max(0, section_budget - files_room), compact_tokens)
+    evidence_cap, head_limit = (bound + files_room for bound in bounds)
     evidence_head = evidence_str[:evidence_head_chars]
     head_tokens = budget.count(evidence_head) if evidence_head else 0
     evidence_floor = max(
@@ -1427,7 +1423,7 @@ def build_investigation_context(
     narration_fold: Optional[NarrationFold] = None,
     gathered_results: Sequence[str] = (),
     tool_results_room: int = 0,
-    files_cap: Optional[int] = None,
+    files_room: int = 0,
     evidence_needs_cap: int = EVIDENCE_NEEDS_MAX_TOKENS,
     working_conclusion_cap: int = WORKING_CONCLUSION_MAX_TOKENS,
     user_message_cap: Optional[int] = None,
@@ -1448,8 +1444,8 @@ def build_investigation_context(
     ``ctx["tool_results"]`` for the non-tool fallback (#3253); empty, as on
     every other build, it renders nothing. ``tool_results_room`` is the part of
     the budget kept for them alone; the other sections are sized without it.
-    ``files_cap``, when given, is the evidence block's cap in place of its
-    fraction, and a file cut in it may be shown whole (#3726).
+    ``files_room`` is the part of it the case's files have first, on top of the
+    evidence block they get without it (#3726).
 
     ``kb_rendered``, when given, is refilled with the ``kb_results`` sections
     that survived the section budget, still marked as not declared used
@@ -1650,9 +1646,8 @@ def build_investigation_context(
             if text
         )
         token_budget, head_limit = _evidence_bounds(
-            max(0, budget.limit_tokens - reserve - tool_results_room),
+            max(0, budget.limit_tokens - reserve - tool_results_room - files_room),
             budget.count(_fenced["conversation_floor"]),
-            files_cap,
         )
         evidence_head.clear()
         evidence_withheld.clear()
@@ -1671,7 +1666,7 @@ def build_investigation_context(
             # token a piece covers a merge across a seam.
             measure=lambda text: budget.count(text) + 1,
             withheld=evidence_withheld,
-            whole_files=files_cap is not None,
+            files_room=files_room,
         )
         # Tool output is file and web content (#3253).
         _fenced["tool_results"] = _render_gathered_results(gathered_results, fence)
@@ -1938,7 +1933,7 @@ def build_investigation_context(
         evidence_head_chars=evidence_head[0] if evidence_head else 0,
         tool_results_str=_fenced["tool_results"],
         tool_results_room=tool_results_room,
-        files_cap=files_cap,
+        files_room=files_room,
         evidence_withheld=sum(evidence_withheld),
         allocation=allocation,
     )

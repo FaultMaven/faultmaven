@@ -1225,8 +1225,10 @@ def _assemble_allocated(
     # but skip the re-assembly when the first cut already fits the target (small
     # cases): the sections didn't use their full allotment, so re-sizing is a
     # wasted second assembly + tokenization.
+    limit = target
     section_budget = target - template_overhead - margin
     if total > target and section_budget < target:
+        limit = section_budget
         ctx = build_ctx(section_budget)
         prompt = render(ctx)
         total = count(prompt)
@@ -1237,6 +1239,7 @@ def _assemble_allocated(
         if retry_budget >= min_viable:
             # Only re-assemble if there's viable room; otherwise go straight to
             # the fallback rather than build a prompt that can't fit anyway.
+            limit = retry_budget
             ctx = build_ctx(retry_budget)
             prompt = render(ctx)
             total = count(prompt)
@@ -1276,16 +1279,18 @@ def _assemble_allocated(
             },
         )
 
-    # The files' room (#3726) is added to what the prompt takes without it, so the
-    # prompt grows by no more than the room, and the other sections keep theirs.
+    # The files' room (#3726) is the most the prompt grows by. The sections after
+    # the files have what they leave, unless that takes unused budget too.
     room = files_room if ceiling is None else min(files_room, ceiling - total)
-    slack = margin + _GATHERED_WRAP_TOKENS  # what the sizing below leaves unused
-    if room > slack:
-        files_cap = count(ctx["evidence"]) + room - slack
-        resolved = dataclasses.replace(resolved, prompt_target=total + room)
-        ctx = build_ctx(total + room - template_overhead - margin, files_cap=files_cap)
-        prompt = render(ctx)
-        total = count(prompt)
+    more = room - margin - _GATHERED_WRAP_TOKENS
+    for _ in range(2 if more > 0 else 0):
+        grown = build_ctx(limit + more, files_room=more)
+        longer = render(grown)
+        if (size := count(longer)) <= total + room:
+            resolved = dataclasses.replace(resolved, prompt_target=target + more)
+            ctx, prompt, total = grown, longer, size
+            break
+        more = min(more, count(grown["evidence"]) - count(ctx["evidence"]))
 
     logger.debug(
         "prompt_budget_ok",

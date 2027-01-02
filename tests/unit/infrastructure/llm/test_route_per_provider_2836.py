@@ -262,12 +262,16 @@ class _NewAdapter(OpenAIProvider):
     LABEL = "new"
 
 
-def _adapter(cls, model, failure=None):
+OPENAI = "https://api.openai.com/v1"
+AZURE = "https://example.services.ai.azure.com/openai/v1"
+
+
+def _adapter(cls, model, failure=None, base_url=OPENAI):
     """A real adapter for ``model`` whose transport records, and sends nothing."""
     config = ProviderConfig(
         name=cls.LABEL,
         api_key="test-key-not-real",
-        base_url="https://api.example.com/v1",
+        base_url=base_url,
         models=[model],
         default_model=model,
     )
@@ -328,6 +332,39 @@ async def test_text_that_cannot_be_sent_is_refused(call):
     with pytest.raises(RawModelContentRefused, match="schema_text"):
         route_model_call(AsyncMock(), schema_text=text, **call)
     provider._generate.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "cls,model,base_url,texts",
+    [
+        (OpenAIProvider, "gpt-6-luna", "https://eu.api.openai.com/v1", 0),
+        (OpenAIProvider, "gpt-6-luna", "https://proxy.example.com/v1", 1),
+        (OpenAIProvider, "gpt-6-luna", "http://localhost:4000/api.openai.com", 1),
+        (OpenAIProvider, "gpt-6-luna", "https://api.openai.com.example.com/v1", 1),
+        (OpenAIProvider, "gpt-6-luna", "https://notapi.openai.com/v1", 1),
+        (OpenAIProvider, "gpt-6-luna", "https://api.openai.com@example.com/v1", 1),
+        (AzureProvider, "prod-gpt-4o", None, 0),
+        (AzureProvider, "team_o3-mini", None, 0),
+        (AzureProvider, "deepseek-demo1", None, 1),
+        (AzureProvider, "mistral-prod", None, 1),
+    ],
+)
+async def test_the_text_is_left_out_only_for_openais_models_where_they_are_served(
+    cls, model, base_url, texts
+):
+    provider = _adapter(cls, model, base_url=base_url or AZURE)
+    capability = provider.get_structured_output_capability(model)
+    assert (capability is Cap.STRICT) is (model != "mistral-prod")
+    await send_to_model(
+        provider,
+        prompt=vetted("q"),
+        schema_text=vetted(SCHEMA_TEXT),
+        response_format=STRICT_SCHEMA,
+    )
+    received = provider._generate.await_args.kwargs
+    assert received["prompt"] == "q" + SCHEMA_TEXT * texts
+    if capability is Cap.STRICT:
+        assert received["response_format"] == STRICT_SCHEMA
 
 
 async def test_a_fallback_is_sent_the_text_the_primary_was_not():

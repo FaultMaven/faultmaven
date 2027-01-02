@@ -33,8 +33,9 @@ Instead of hardcoding provider-specific logic throughout the codebase, this syst
 
 5. **`dispatch.py`** (`send_to_model`) - Adds that text to the prompt of the provider it sends to, unless
    `schema_reaches_model()` says the model is shown the schema in `response_format`: a strict `json_schema`, a
-   model declared STRICT, and an adapter whose own class sets `SHOWS_STRICT_SCHEMA` (OpenAI's and Azure's). A
-   subclass or a new adapter keeps the text until it is measured and says so (#3726).
+   model declared STRICT, and an adapter whose `shows_strict_schema(model)` says so (#3726). OpenAI's does for
+   OpenAI's own host, not for another server at `OPENAI_API_BASE`; Azure's for a deployment whose name holds an
+   OpenAI model family as a word of its own. Every other adapter and name keeps the text.
 
 ### Capability Levels
 
@@ -187,7 +188,7 @@ if "response_format" in kwargs:
 - Easy to verify behavior across providers
 
 ### 5. Performance Optimization
-- STRICT models on OpenAI and Azure: no schema in the prompt, because the model is shown the format's
+- STRICT OpenAI models on OpenAI's own host or Azure: no schema in the prompt, because the model is shown the format's
 - Every other model answering without a tool: the schema in the prompt
 - Optimal approach for each provider/model
 

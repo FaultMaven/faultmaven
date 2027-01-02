@@ -88,8 +88,7 @@ class StructuredOutputStrategy:
     # Mode to use for requests
     mode: StructuredOutputMode
 
-    # Whether the call carries the schema's text, which the send puts in the prompt
-    # unless the receiver shows the model the format's (``schema_reaches_model``)
+    # Whether the call carries the schema's text (sent or not: ``schema_reaches_model``)
     include_schema_in_prompt: bool
 
     # response_format value to send (if applicable)
@@ -108,13 +107,12 @@ def schema_reaches_model(
 ) -> bool:
     """Whether ``model`` is shown the schema in ``response_format``, so the call
     needs no copy of it as text (#3726): a strict one, on a model the provider
-    declares STRICT, of an adapter whose own class, not a parent, says
-    ``SHOWS_STRICT_SCHEMA``."""
+    declares STRICT and answers ``shows_strict_schema`` for."""
     return (
         type(response_format) is dict
         and response_format.get("type") == "json_schema"
         and response_format.get("json_schema", {}).get("strict") is True
-        and vars(type(provider)).get("SHOWS_STRICT_SCHEMA") is True
+        and provider.shows_strict_schema(model) is True
         and provider.get_structured_output_capability(model)
         is StructuredOutputCapability.STRICT
     )

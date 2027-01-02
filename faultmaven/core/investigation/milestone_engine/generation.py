@@ -2484,9 +2484,8 @@ class StructuredOutputGenerator:
             if not strategy.include_schema_in_prompt:
                 # Function calling: the schema is the tool's.
                 return strategy, prompt, None
-            # The case prompt, minted above, plus the rules for the fields; and
-            # the schema's text, which the send adds where it is needed (#3726).
-            # Both are fixed text built from the response schema (#1998).
+            # The case prompt, minted above, plus two fixed texts built from the
+            # schema (#1998); the send adds the second where needed (#3726).
             rules = non_case_text(_schema_rules(shape_schema))
             return strategy, prompt + rules, non_case_text(_schema_text(shape_schema))
 

@@ -239,10 +239,11 @@ The budget is a share of the prompt's own target, not a fixed character count.
   char≈token/4 fallback when a tokenizer is unavailable. The per-item cap
   (`max_chars_per_item`) still bounds any one structural index, except where the
   prompt has the files' room
-  ([Prompt Token Budget §7](./prompt-token-budget-allocation.md), #3726): there, once
-  every file has what it gets without that exception, each earlier file that was cut
-  is shown whole if it fits and is at most four item caps long, the previous turn's
-  first, then the smallest. What the cap keeps
+  ([Prompt Token Budget §7](./prompt-token-budget-allocation.md), #3726): there,
+  everything is shown at least as fully as without that room, which then buys, in
+  turn: this turn's files in place of stubs, the texts of earlier files without one, and
+  whole, each earlier file that was cut, if it fits and is at most four item caps
+  long, the previous turn's first, then the smallest. What the cap keeps
   (`_cut_to_item_cap`, `context_builder/evidence.py`, #3595): an extractor's
   index and a page capture keep their start, because the extractor or the
   relevance rerank put what matters first. Raw text, such as pasted command

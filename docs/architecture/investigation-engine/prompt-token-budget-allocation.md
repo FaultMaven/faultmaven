@@ -722,9 +722,12 @@ every prompt budget, the main prompt's too.
 **The files' room (#3726).** A model that is shown the schema in the request's
 format is not sent it as text (`schema_reaches_model`). On the answer after a
 gathering step, which can open no file, the room that leaves goes to the case's
-files: once the prompt is built as above, it is built again with what it took plus
-the tokens of that text, never past the model's window, and the evidence block's cap
-grows by the same. What the files leave goes to the other sections in §5's order.
+files: once the prompt is built as above, it is built again with that budget plus
+the room, the tokens of that text less the margin and never past the model's window.
+The evidence block is fitted as before, without the room, and the room is added to
+that fit, so no file, row or quote is shown less fully for it. What the files leave
+goes to the other sections in §5's order, or to none when the prompt would then grow
+by more than the room.
 The fallback prompt gets no such room. A fallback provider that needs the text is
 sent the larger prompt and the text, so up to that many tokens more than before.
 

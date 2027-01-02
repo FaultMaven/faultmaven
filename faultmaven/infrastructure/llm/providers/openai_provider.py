@@ -8,6 +8,7 @@ import asyncio
 import json
 import re
 from typing import Any, Dict, List, Optional, Set
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -60,10 +61,6 @@ class OpenAIProvider(BaseLLMProvider):
     #: ``llm_requests_total`` and ``llm_provider_calls_total`` carry, and what
     #: the model dispatch reads statically for its own reports (#1998).
     LABEL = "openai"
-
-    #: The model is shown a strict ``response_format``'s schema, as on Azure. A
-    #: subclass says it for itself (``schema_reaches_model``, #3726).
-    SHOWS_STRICT_SCHEMA = True
 
     @property
     def provider_name(self) -> str:
@@ -371,6 +368,12 @@ class OpenAIProvider(BaseLLMProvider):
         """True on the families ``_generate`` pins to ``reasoning_effort:
         "none"`` beside function tools (``_defaults_reasoning``)."""
         return self._defaults_reasoning(self.get_effective_model(model))
+
+    def shows_strict_schema(self, model: Optional[str] = None) -> bool:
+        """On OpenAI's own API only, not a subclass for another service or another
+        server at ``OPENAI_API_BASE``."""
+        host = f".{urlsplit(self.config.base_url or '').hostname}"
+        return type(self) is OpenAIProvider and host.endswith(".api.openai.com")
 
     @classmethod
     def _capability_for_model_name(cls, model_name: str) -> StructuredOutputCapability:
