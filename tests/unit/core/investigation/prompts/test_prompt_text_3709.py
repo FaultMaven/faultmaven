@@ -4,10 +4,12 @@ Only ``prompt_variants.prompts()`` is read: the prompts of a case that holds not
 stage, mode and tool set, with the fallback and the ended case. A field is a name of two
 words or more, such as ``evidence_to_add``, that is a property of another reply schema.
 
-So these are not read: the focus texts of ``FocusZone`` other than ``VERIFY`` and
-``CAUSE``; the problem holds and the declined resolution; the state summary, which starts
-past ``STATE_SUMMARY_TURN_THRESHOLD``; ``DEGRADED_NO_TOOLS_NOTICE``; the tool messages
-and definitions; and the schemas' own descriptions.
+Nothing else is read. Not read, for example: what only some cases bring into a prompt
+(the focus texts of ``FocusZone`` other than ``VERIFY`` and ``CAUSE``, the problem holds,
+the declined resolution, a pending action, and the state summary, which starts past
+``STATE_SUMMARY_TURN_THRESHOLD``); what only some calls carry
+(``SCHEMA_INSTRUCTIONS``, ``SAVE_BEFORE_ANSWERING``, ``DEGRADED_NO_TOOLS_NOTICE``); the
+tool messages and definitions; and the schemas' own descriptions.
 """
 
 from __future__ import annotations
