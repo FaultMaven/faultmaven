@@ -1496,7 +1496,7 @@ class CaseModel(Base):
     # the row and to the case's rows, and only the delete itself follows.
     deleting_since = Column(DateTime(timezone=True), nullable=True)
     # When the case was archived, and when an operator last undid that (ADR-014).
-    # ``fm-archive-cases`` sets the first (#3576), and no save of a case may.
+    # ``fm-archive-cases`` and its undo alone write them (#3576): no save of a case may.
     archived_at = Column(DateTime(timezone=True), nullable=True)
     archive_undone_at = Column(DateTime(timezone=True), nullable=True)
 

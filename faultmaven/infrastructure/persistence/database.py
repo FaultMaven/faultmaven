@@ -422,7 +422,7 @@ async def get_db_session(
                 raise refusal() from failure
         # A timeout out of a session is the database's (#2280): a session body
         # awaits nothing else, with two exceptions. The record of a case delete:
-        # its own timeout arrives as DeletionRecordsError. And the archiving job's
+        # its own timeout arrives as DeletionRecordsError. And archiving's
         # question to Redis, whose client raises a timeout class of its own, which
         # is no builtin TimeoutError. Named here, at the one door every repository
         # goes through, so the callers above can tell it from their own timeouts by

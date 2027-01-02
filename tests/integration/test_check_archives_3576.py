@@ -78,7 +78,6 @@ async def _trim(here, case):  # noqa: F811
 
 
 async def _undo(here, case):  # noqa: F811
-    await here.rows("DELETE FROM case_archives WHERE case_id = :c", c=case)
     undo = "UPDATE cases SET archived_at = NULL, archive_undone_at = :n, "
     await here.rows(undo + "version = version + 1 WHERE case_id = :c", n=NOW, c=case)
 
@@ -251,7 +250,7 @@ async def test_a_manifest_that_cannot_be_used_is_not_good(
     said = "an unknown format" + ("" if trimmed else NOT_COMPARED)
     assert run.wrong[case].endswith(said)
     assert (
-        f"Uploads of case {case} were archived uncompared" in caplog.text
+        f"Case {case} was archived, its uploads uncompared" in caplog.text
     ) != trimmed
 
 
@@ -693,7 +692,7 @@ async def test_what_lands_once_the_gate_lapsed_is_not_written_over(
         trimmed = happens is _trim and step == "case"
         assert end.kind == ("damaged" if trimmed else "later"), step
         rows = [id for id, _ in await _rows(here, case)]
-        assert rows == ([] if happens in (_gone, _undo) else [named]), step
+        assert rows == ([] if happens is _gone else [named]), step
         # Nothing but the one without a row is ever removed, and only under the gate.
         early = step in STEPS[: STEPS.index("unnamed remove")]
         assert set(_stored(here, case)) == ({named, left} if early else {named}), step
@@ -752,7 +751,7 @@ async def test_an_archive_about_to_be_recorded_is_not_removed(
 
 
 @pytest.mark.parametrize("marked", [False, True])
-@pytest.mark.parametrize("way", ["stopped", "not removed", "commit not read", "undone"])
+@pytest.mark.parametrize("way", ["stopped", "not removed", "commit not read"])
 async def test_what_a_run_left_goes_with_the_next_archive(
     here, way, marked, caplog  # noqa: F811
 ):
@@ -774,21 +773,15 @@ async def test_what_a_run_left_goes_with_the_next_archive(
         raise _refused("server closed the connection")
 
     named = {id for id, _ in await _rows(here, case)}
-    if way == "undone":  # it stopped once it had committed
-        if not marked:
-            await here.run()
-        await _undo(here, case)
-        named, here.now = set(), here.now + 91 * DAY
-    else:
-        step, happens = {
-            "stopped": ("lock", stop),
-            "not removed": ("gate", cannot_remove),
-            "commit not read": ("commit", not_answered),
-        }[way]
-        here.steps[step] = happens
-        run = asyncio.create_task(here.run())
-        ended = (await asyncio.gather(run, return_exceptions=True))[0]
-        assert isinstance(ended, asyncio.CancelledError) or ended.failed
+    step, happens = {
+        "stopped": ("lock", stop),
+        "not removed": ("gate", cannot_remove),
+        "commit not read": ("commit", not_answered),
+    }[way]
+    here.steps[step] = happens
+    run = asyncio.create_task(here.run())
+    ended = (await asyncio.gather(run, return_exceptions=True))[0]
+    assert isinstance(ended, asyncio.CancelledError) or ended.failed
     assert ("may be left" in caplog.text) == (way == "not removed")
     assert set(_stored(here, case)) > named
 
@@ -816,9 +809,11 @@ async def test_of_which_cases_an_archive_without_a_row_is_removed(here):  # noqa
     async def no_row(here, case):
         await here.rows("DELETE FROM case_archives WHERE case_id = :c", c=case)
 
-    async def unmarked(here, case):
-        undo = "UPDATE cases SET archived_at = NULL WHERE case_id = :c"
-        await here.rows(undo, c=case)
+    async def restored(here, case):
+        """From a backup of before it was archived."""
+        await no_row(here, case)
+        unmark = "UPDATE cases SET archived_at = NULL WHERE case_id = :c"
+        await here.rows(unmark, c=case)
 
     async def other_tenant(here, case):
         """Row security hides the case."""
@@ -826,13 +821,13 @@ async def test_of_which_cases_an_archive_without_a_row_is_removed(here):  # noqa
     kept = [no_row, _trim, _delete, _gone, _erasure]
     if here.db.kind == "postgresql":
         kept.insert(0, other_tenant)
-    for happens in (_lapse, unmarked, _undo, *kept):
+    for happens in (_lapse, _undo, restored, *kept):
         case = await _marked(here)
         ((named, _),) = await _rows(here, case)
         left = _leftover(here, case)
         await happens(here, case)
         await _remove(here, case, bound=int(happens is other_tenant))
-        stays = {named} if happens is not _undo else set()
+        stays = {named} if happens is not restored else set()
         stays |= {left} if happens in kept else set()
         assert set(_stored(here, case)) == stays, happens
 

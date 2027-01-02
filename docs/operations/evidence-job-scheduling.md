@@ -42,7 +42,8 @@ revisited, and it goes stale in *both* directions:
 **An archived case's files are passed over**, and counted as
 `skipped_archived_case` (#3576): once such a case is trimmed, no
 `uploaded_files` row names its uploads, but its archive does. The run asks once
-which of the orphans it found belong to an archived case, before it deletes any.
+which of the orphans it found belong to a case that is archived or has an
+archive, as a live case has after an undo, before it deletes any.
 
 **Fail-closed refusals.** The run deletes nothing and reports
 `status="failed"` when it cannot ask the authority (no DI container, no case

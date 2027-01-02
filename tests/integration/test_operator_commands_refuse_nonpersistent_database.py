@@ -102,6 +102,10 @@ ARGV: dict[str, list[list[str]]] = {
     ],
     "fm-migrate": [[]],
     "fm-archive-cases": [[], ["--case", "case_1", "--accept-missing-uploads"]],
+    "fm-undo-case-archiving": [
+        [*_ENT, "--case", "case_1", "--dry-run"],
+        [*_ENT, "--case", "case_1", "--yes"],
+    ],
     "fm-finish-deletes": [[]],
     "fm-erase-tenant": [
         ["--subject", "user_01H"],
