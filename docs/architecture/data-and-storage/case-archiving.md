@@ -414,8 +414,8 @@ left, it clears again the stores of the cases cleared before. Of one case, under
 
    An upload lost or altered since the archive was written is put back from a backup. Only where that
    cannot be done the operator undoes the archiving, which does not look at uploads (*The undo*): the
-   next archive then names a lost one as missing, and takes an altered one as it is. Until then no run
-   writes a new archive of a case with an altered one, also when the archive is damaged (*A new
+   next archive then names a lost one as missing, and takes an altered one as it is if no archive was
+   kept. Until then no run writes a new archive of a case with an altered one, also when the archive is damaged (*A new
    archive*).
 2. **One transaction,** at `READ COMMITTED` and without a savepoint.
    1. It locks the case's row `FOR UPDATE`, asks whether it still holds the gate, and locks every
@@ -539,8 +539,8 @@ archives and exits 1. A late write can be such a difference, and so can a loss: 
 what the live case has not. A driver's release, an unshare and a reassignment are none.
 
 **The undo does not look at uploads.** A lost or an altered one is no difference to it, and the
-archive that knew the hash goes. So an altered upload is put back first. Otherwise the altered file is
-what is archived next time, and nothing says so.
+archive that knew the hash goes. So an altered upload is put back first. Otherwise, if no other archive
+was kept to compare it with, the altered file is what is archived next time, and nothing says so.
 
 **An older archive is never removed,** also where the case is equal to the newest. It can hold what the
 live case lost before the newest was written from it. The undo names it as not compared and exits 0.
