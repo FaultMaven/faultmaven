@@ -54,14 +54,16 @@ _QUERIED_RE = re.compile(rf"({REDACTION_PLACEHOLDER_RE.pattern[:-1]})\\?>")
 #: What reads as a placeholder, a part of one or a pattern over some.
 _TYPES = "|".join((*TYPES, "(?:IP|MAC|EMAIL)(?:_ADDRESS)?"))
 _LIKE_ONE_RE = re.compile(
-    rf"<[^\w\s<>]*(?:{_TYPES})(?![A-Za-z0-9])|(?<![A-Za-z0-9])(?:{_TYPES})_(?!\w)"
+    rf"(?<!\(\?)(?<!\(\?P)<[^\w\s<>]*(?:{_TYPES})(?![A-Za-z0-9])"
+    rf"|(?<![A-Za-z0-9])(?:{_TYPES})_(?!\w)"
     r"|<[^<>\s]*_\[[^][]*[Aa]-[Ff]|<[A-Z][A-Z0-9_]*_[0-9a-f]{16}>"
     r"|<\[A-Z(?!a-z)|_ADDRESS_(?!\w)|(?i:_ADDRESS_[0-9a-f]{4})"
 )
 _NOT_SOUGHT = (
-    "A file holds the values, not their placeholders. Searched for: an IP, MAC or mail "
-    f"address of this case named by its whole placeholder, at most {_MARKERS} in a "
-    "query. Find anything else that is hidden by the words around it. "
+    "A file normally holds the values, not their placeholders. Searched for: a private "
+    "IP, MAC or mail address of this case that the query names by its whole placeholder, "
+    f"exactly as shown, at most {_MARKERS}. No other hidden value is searched for: find "
+    "it by the words around it. "
 )
 _NETWORK_SHAPES = {shape.type: shape.regex for shape in NETWORK}
 _AROUND = "\"'`()[]{}<>,;:?!.*“”‘’\\"
@@ -450,14 +452,12 @@ class CaseRedactionContext:
 
     def _address(self, placeholder: str) -> "Optional[Tuple[str, re.Pattern[str]]]":
         """The address of this case behind ``placeholder``, and what finds it."""
-        entity_type, value = placeholder[1:].rpartition("_")[0], ""
-        if entity_type in ("IP_ADDRESS", "MAC_ADDRESS", "EMAIL_ADDRESS"):
-            value = self._reverse.get(placeholder, "")
-        shape = _NETWORK_SHAPES.get(entity_type)
-        if not (shape and shape.fullmatch(value)):  # a mail or a public IP address
-            whole = rf"(?<!\w)(?<!\w[.%+-]){re.escape(value)}(?![-.]?\w)"
-            shape = re.compile(whole, re.IGNORECASE)
-        return (value, shape) if value else None
+        value = self._reverse.get(placeholder, "")
+        if value and placeholder.startswith("<EMAIL_ADDRESS_"):
+            mail = rf"(?<!\w)(?<!\w[.%+-]){re.escape(value)}(?![-.]?\w)"
+            return value, re.compile(mail, re.IGNORECASE)
+        shape = _NETWORK_SHAPES.get(placeholder[1:].rpartition("_")[0])
+        return (value, shape) if shape and shape.fullmatch(value) else None
 
     def _not_sought(self, query: str, sought: Dict[str, str]) -> str:
         """:data:`_NOT_SOUGHT` when ``query`` holds more of placeholders than those in

@@ -53,9 +53,10 @@ IP, MAC, MAIL = "10.0.0.5", "00:1A:2B:3C:4D:5E", "ann.lee@shop.example"
 UNKNOWN = "<IP_ADDRESS_0123456789abcdef>"
 #: The note: true of every search, whatever the query, so it names nothing of it.
 NOTE = (
-    "A file holds the values, not their placeholders. Searched for: an IP, MAC or mail "
-    "address of this case named by its whole placeholder, at most 300 in a query. Find "
-    "anything else that is hidden by the words around it. "
+    "A file normally holds the values, not their placeholders. Searched for: a private "
+    "IP, MAC or mail address of this case that the query names by its whole placeholder, "
+    "exactly as shown, at most 300. No other hidden value is searched for: find it by "
+    "the words around it. "
 )
 #: A stored secret: joined, so that no scanner reads one here.
 HIDDEN = "zk8v" + "-qw3rlm"
@@ -429,6 +430,8 @@ LIKE_ONE = [
     r"<\w+_ADDRESS_\w+>",
     "<[A-Z_]+_[0-9a-f]+>",
     r"<[A-Z_]+_\w+>",
+    r"(?<=<PASSWORD_)\w+",
+    r"(?P<x><PASSWORD_\w+>)",
     # A setting's name, not a placeholder; the note is true of it as well, and
     # telling the two apart would need a guess.
     "HOST_IP_ADDRESS_.*",
@@ -450,6 +453,13 @@ ORDINARY = [
     r"ZIP_\d+",
     "password",
     "<token>",
+    "<TOKENS>",
+    "<IPv4>",
+    r"(?<=PASSWORD=)\S+",
+    r"(?<=TOKEN=)\w+",
+    r"(?<!IP)\d+",
+    r"(?P<IP>\d+)",
+    r"(?P<TOKEN>\w+)",
     "<ITEM_1>",
     "<body.*?>",
     "<html>",
@@ -492,26 +502,30 @@ async def test_the_note_is_absent_when_every_placeholder_is_searched_for():
     placeholder = await redaction.asanitize(IP)
     escaped = placeholder.replace("<", r"\<").replace(">", r"\>")
     secret = SECRETS["PASSWORD"]
+    last = "0" if placeholder[-2] != "0" else "1"
+    miscopied = f"{placeholder[:-2]}{last}>"
     for query, noted in (
         (placeholder, False),
         (f"{placeholder} timeout", False),
         (escaped, False),
         (f"{placeholder}|{secret}", True),
         (f"{placeholder} a1d14a28", True),
+        (miscopied, True),
+        (f"{placeholder}|{miscopied}", True),
     ):
         data = (await _search(redaction, "idle", query, "regex")).data
         assert data.get("hidden_value_note") == (NOTE if noted else None), query
 
 
-async def test_a_public_address_is_searched_for_as_the_note_says():
+async def test_a_public_address_is_not_searched_for_as_the_note_says():
     """The analyzer can be set to hide public IP addresses; the finder hides none."""
     redaction = _redaction()
     placeholder = "<IP_ADDRESS_0011223344556677>"
     redaction._absorb({("IP_ADDRESS", "8.8.4.4"): placeholder})
     text = "to 8.8.4.4:53\nto 8.8.4.40\nto 18.8.4.4\nto 1.8.8.4.4"
     result = await _search(redaction, text, placeholder)
-    assert _found(result.data) == ["to 8.8.4.4:53"]
-    assert "hidden_value_note" not in result.data
+    assert _found(result.data) == []
+    assert result.data["hidden_value_note"] == NOTE
 
 
 @pytest.mark.parametrize(
