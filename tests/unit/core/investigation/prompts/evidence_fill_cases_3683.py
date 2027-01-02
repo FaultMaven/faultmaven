@@ -248,26 +248,33 @@ MODES = ("triage", "directed_analysis", "knowledge_query", "agent_meta")
 STAGES = ("inquiry", "symptom", "cause", "mitigation", "treatment")
 
 
-def fixed_prompt(stage: str, mode: str, tools: str) -> str:
-    """A prompt on a case that holds nothing: what it says is fixed text."""
+def fixed_case(stage: str):
+    """A case at *stage* that holds nothing."""
     if stage == "inquiry":
-        a_case = inquiry_case(case_id="case_3683aaaaaaaa", current_turn=3)
-    else:
-        status = None if stage == "symptom" else ProblemStatus.VERIFIED
-        a_case = investigating_case(
-            case_id="case_3683aaaaaaaa", current_turn=3, problem_status=status
-        )
+        return inquiry_case(case_id="case_3683aaaaaaaa", current_turn=3)
+    status = None if stage == "symptom" else ProblemStatus.VERIFIED
+    a_case = investigating_case(
+        case_id="case_3683aaaaaaaa", current_turn=3, problem_status=status
+    )
     if stage == "mitigation":
         a_case.progress.mitigation = MitigationRecord(proposed_at_turn=2, accepted=True)
     if stage == "treatment":
         a_case.progress.solution_accepted = True
+    return a_case
+
+
+def fixed_prompt(
+    stage: str, mode: str, tools: str, given: Optional[GivenTools] = None, **sizes
+) -> str:
+    """A prompt on a case that holds nothing: what it says is fixed text."""
     with freeze_time(NOW), patch.object(fence, "mint_token", lambda: TOKEN):
         return get_prompt_for_case(
-            a_case,
+            fixed_case(stage),
             "What next?",
             processing_mode=mode,
-            given_tools=TOOL_SETS[tools],
+            given_tools=TOOL_SETS[tools] if given is None else given,
             gathered_results=("one line",) if tools == "carried" else (),
+            **sizes,
         )
 
 

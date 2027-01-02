@@ -223,14 +223,24 @@ templates, the tool messages, the reply schemas and the tool definitions.
    [Prompt Assembly](./prompt-assembly-architecture.md) does this for tools).
 4. **New text removes what it replaces.**
 5. **The whole text is read again, every variant in full,** before the live test of
-   each later stage of #3643, and when the total in the ledger has risen 5% since the
-   last read.
+   each later stage of #3643. One request is read again in full when what it carries
+   (its prompt, and the schema, tool message and tool definitions sent with it) has
+   grown since its last read by more than 5% and by more than 250 tokens.
 
 `test_prompt_text_3709.py` (`tests/unit/core/investigation/prompts/`) checks rule 3 for
-fields and sections, with the known faults listed (#3711), and rule 5's 5% against
-`prompt_ledger.json`, which holds the size of each text and the last full read. To
-compare two commits, run `python scripts/compare_prompt_renders.py BASE HEAD OUT_DIR`:
-it writes every text in full for both, and a summary of what differs.
+fields and sections, in the prompts of a case that holds nothing and in each focus text
+(the DIAGNOSIS zones, the problem holds, the declined resolution). The passages that
+break it today are listed there (#3711). It does not check the text that only what a
+case holds brings in: the engine's notes and feedback, the notes beside the causal
+graph, the evidence, the needs and the fix's checks, and the runbook blocks.
+
+It checks the growth in rule 5 against `prompt_reads.json`, which holds each request's
+size, with every tool given, at its last full read. That file is written by hand, after
+the read. `prompt_ledger.json` holds the size of each text and is regenerated.
+
+To compare two commits, run
+`python scripts/compare_prompt_renders.py BASE HEAD OUT_DIR`: it writes the texts of
+`prompt_variants.py` in full for both, and a summary of what differs.
 
 ---
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write every fixed prompt text as two commits render it, and how they differ.
+"""Write the fixed prompt texts as two commits render them, and how they differ.
 
     python scripts/compare_prompt_renders.py BASE HEAD OUT_DIR
 
