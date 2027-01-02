@@ -558,7 +558,7 @@ again at the undo.
 | The case is archived and has no archive's row | Refused. The mark and the row are one transaction, so a row was lost. The next daily run writes a new archive, and then it can be undone. While an upload of the case is not in storage that run refuses it, and the new archive takes `fm-archive-cases --case` with `--accept-missing-uploads` |
 | The case is in use, the job or a delete has its gate, or a row of it is locked | It changes nothing and exits 1 |
 | The case is not archived | There is nothing to undo. It removes what storage still has of its archives and no row names, names those that an earlier undo kept, and exits 0 |
-| The commit was not answered | It reads under the case's lock whether the rows are gone, as the job does. When that cannot be read, or when it was to keep all of them, it removes nothing, exits 1 and lets the gate lapse |
+| The commit was not answered | It reads under the case's lock whether the row is gone, as the job does. When that cannot be read, or when it was to keep all of them, it removes nothing, exits 1 and lets the gate lapse |
 
 An undo that was refused, or that failed before its commit, changed nothing. A content that has no
 form (*The form of the content*) cannot be compared, and is refused.
