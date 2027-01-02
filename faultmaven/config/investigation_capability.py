@@ -31,12 +31,12 @@ This module gates two independent axes, each with its own resolved provider:
 2. **Response-schema capacity** on the STRUCTURED_OUTPUT→CHAT model
    (``validate_structured_output_capacity``) — can the engine *record what it
    found*. A constrained-decoding backend compiles the response schema into a
-   state machine and can reject the engine's larger stage schemas outright
+   state machine and can reject the engine's large investigating schema outright
    (Gemini: ``400 ... too many states for serving``). That rejection is
    deterministic per model, so it is a capability, not a transient fault.
 
-Axis 2 is gated because the failure is otherwise both late and total: the DIAGNOSIS
-schema is only sent once a case reaches that stage, so an incompatible model
+Axis 2 is gated because the failure is otherwise both late and total: the large
+schema is only sent once a case reaches INVESTIGATING, so an incompatible model
 serves several turns of a live investigation and *then* fails every remaining
 turn. Boot is the honest place to say "this model cannot run this engine".
 
@@ -76,7 +76,7 @@ class StructuredOutputCapacityError(RuntimeError):
     Deliberately has no opt-out flag. ``ALLOW_TOOLLESS_INVESTIGATION`` exists
     because toolless operation is a *coherent degraded mode* — the engine still
     runs, on less evidence. There is no equivalent degraded mode here: every
-    investigating turn needs the stage schema, so the engine cannot record state
+    investigating turn needs the large schema, so the engine cannot record state
     at all. Booting anyway would only defer an unavoidable failure to the first
     real case."""
 
@@ -283,7 +283,7 @@ def validate_structured_output_capacity(settings: "Settings", registry: Any) -> 
         StructuredOutputCapacityError: the model has a measured, reproducible
             incompatibility with the engine's schemas.
     """
-    # The tool loop sends the stage schemas too, to its own route (#3436).
+    # The tool loop sends the engine's schemas too, to its own route (#3436).
     da_cap = resolve_schema_capacity(settings, registry, "da")
     cap = resolve_schema_capacity(settings, registry)
     cap = cap if da_cap.can_serve_schemas else da_cap
@@ -302,9 +302,9 @@ def validate_structured_output_capacity(settings: "Settings", registry: Any) -> 
     raise StructuredOutputCapacityError(
         f"Structured-output model {cap.provider}/{cap.model} cannot serve the "
         f"investigation engine's response schemas (resolved from {cap.source}). "
-        f"The engine sends a per-stage schema on every investigating turn; this "
-        f"model accepts the small INQUIRY schema and rejects the larger DIAGNOSIS "
-        f"one, so a case would advance a few turns and then fail every remaining "
+        f"The engine sends one large schema on every investigating turn; this "
+        f"model accepts the small INQUIRY schema and rejects the large one, "
+        f"so a case would advance a few turns and then fail every remaining "
         f"turn. Use a model with a larger constrained-decoding budget (for "
         f"{cap.provider}, gemini-3.5-flash is the documented default), or "
         + (

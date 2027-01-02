@@ -252,11 +252,8 @@ class TestReVerificationAddendumLocation:
         assert _REVERIFICATION_PROBE not in rca_diagnosis_block(DEFAULT_GIVEN)
 
     def test_addendum_does_not_claim_causal_gating(self):
-        """Causal-need gating is stage-specific (gated in MITIGATION,
-        permitted in TREATMENT's failure path under extended
-        diagnosis). The shared addendum stays neutral; gating notes
-        live at each stage's existing 'no hypothesis formation'
-        anchor."""
+        """The shared addendum says nothing about when a causal need may
+        be created: neither the purpose nor a rule on its creation."""
         # ``causal_absence_evidence`` does mention the word causal —
         # the gating-claim guard is about causal_verification *needs*,
         # not the absence-evidence category. Check the precise rule
@@ -316,7 +313,7 @@ class TestReVerificationSuccessCaseDirective:
 
 
 # ============================================================
-# MITIGATION causal-need gating extension at the existing anchor
+# Classification decision tree: both absence categories
 # ============================================================
 
 

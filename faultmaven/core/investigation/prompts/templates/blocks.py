@@ -753,7 +753,7 @@ def file_selection_default(given: GivenTools) -> str:
 
 def ambiguity_first_rule(fields: str) -> str:
     """The Ambiguity-First Rule, which INQUIRY and TREATMENT share; ``fields``
-    names the state changes the stage's schema has. Each template lists its own
+    names the state changes of the schema that is sent. Each template lists its own
     transitions below the rule."""
     return f"""\
 **Ambiguity-First Rule:**

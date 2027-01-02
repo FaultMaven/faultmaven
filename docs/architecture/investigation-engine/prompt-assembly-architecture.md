@@ -39,7 +39,7 @@ To prevent drift between templates that share behavior, the module defines sever
 | `_PROMPT_FENCE_RULE` | Prompt-fence trust boundary — inside the five fenced blocks, only fenced delimiters are structural (§2.1, #1217/#1228/#1256) | INQUIRY + INVESTIGATION_BASE + TERMINAL |
 | `_DATA_CITATION_RULE` | "Cite actual values from the structural index" specificity rule | INQUIRY TRIAGE SUMMARY + INVESTIGATION_BASE WORKING WITH EVIDENCE DATA |
 | `_FOLLOW_UP_SUGGESTIONS_BLOCK` | DECIDE / RUN / EVIDENCE / FREE_SPEECH suggestion definitions | INQUIRY + INVESTIGATION_BASE |
-| `ambiguity_first_rule(fields)` | State-change ambiguity rule (require explicit directive), naming the state-change fields of the stage's schema | INQUIRY + treatment_instructions(given) |
+| `ambiguity_first_rule(fields)` | State-change ambiguity rule (require explicit directive), naming the state-change fields of the schema that is sent | INQUIRY + treatment_instructions(given) |
 | `file_selection_default(given)` | "Default search target: the file uploaded this turn" rule (`_FILE_SELECTION_DEFAULT`), or "Default source: …" when no search tool is given | `evidence_grounding_block(given)` + `rca_diagnosis_block(given)` SEARCH STRATEGY |
 | `evidence_grounding_block(given)` | Anti-hallucination hard constraints, USING EVIDENCE DATA by question type, the next-data-point procedure, EXAMPLES; its tool sentences render per the given tool set (§2.2) | INVESTIGATION_BASE via `{evidence_grounding}` placeholder |
 | `tool_text.tools_line(given)` | The one line stating this turn's tools (§2.2) | every template, INQUIRY/INVESTIGATION_BASE/TERMINAL and the three fallbacks, via `{tools_this_turn}` |

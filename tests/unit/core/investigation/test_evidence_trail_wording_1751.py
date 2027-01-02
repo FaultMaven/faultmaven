@@ -279,9 +279,9 @@ def _drift(table: dict[tuple, tuple]) -> list[str]:
 # claude-opus-5 and claude-opus-5-5; claude-fable-5-1's credit ran out), and
 # #1751's bisection sent InquiryResponse, TerminalResponse, Diagnosis's
 # state_updates alone, and the full Diagnosis schema with only the old subtree
-# reworded. Mitigation, Treatment and General were not sent; every hit in them
-# is Diagnosis's text at the same path (test_unmeasured_schemas_carry_only_
-# measured_text holds that true).
+# reworded. Diagnosis's schema is InvestigationResponse now (#3711). A schema that
+# was not sent may hold only its text at the same path
+# (test_unmeasured_schemas_carry_only_measured_text).
 _ALLOWLIST_TABLE = """
 # InquiryResponse (2): tool_use on claude-opus-5, claude-opus-5-5 and claude-fable-5-1 in #1768's live check (setup turns); on claude-opus-5-5 in #1751's bisection
 state_updates.proposed_transition                           | description | reason       | 9e2de6d7389b | 1 1
@@ -344,7 +344,7 @@ _MEASURED = {
 }
 
 
-def test_discovery_covers_the_six_known_schemas():
+def test_discovery_covers_the_known_schemas():
     names = {cls.__name__ for cls in _discovered()}
     assert KNOWN_SCHEMAS <= names, sorted(KNOWN_SCHEMAS - names)
 
@@ -382,8 +382,8 @@ def test_vocabulary_census_matches_the_allowlist():
 
 
 def test_unmeasured_schemas_carry_only_measured_text():
-    """The basis of the Mitigation / Treatment / General entries: each hit is
-    the identical text at the same path as a hit in a schema sent live."""
+    """Each hit in a schema that was not sent live is the identical text at the
+    same path as a hit in one that was. Today every schema was."""
     texts: dict[str, dict[tuple[str, str], set[str]]] = {}
     for (name, _), tool in _real_tools().items():
         for path, kind, text in _walk_tool(tool):

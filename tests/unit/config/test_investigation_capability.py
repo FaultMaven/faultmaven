@@ -251,7 +251,7 @@ class _ByModelSchemaProvider:
 
 
 def test_validate_capacity_judges_the_tool_loop_model():
-    """DA_MODEL alone sends the stage schemas from the tool loop: a model that
+    """DA_MODEL alone sends the engine's schemas from the tool loop: a model that
     rejects them refuses boot though the structured-output route serves them
     (#3436)."""
     settings = _so_settings()
@@ -275,7 +275,7 @@ def test_validate_capacity_fails_open_when_inconclusive(registry):
 
 def test_capacity_gate_has_no_opt_out_flag():
     """Unlike the tooling gate, there is deliberately no bypass: without the
-    stage schema the engine cannot record state, so there is no degraded mode to
+    investigating schema the engine cannot record state, so there is no degraded mode to
     opt into. Pinned so a future 'just let it boot' flag is a conscious change."""
     settings = _so_settings("gemini", "gemini-2.5-flash")
     settings.llm.allow_toolless_investigation = True  # unrelated flag, must not help

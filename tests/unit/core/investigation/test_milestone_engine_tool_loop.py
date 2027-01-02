@@ -1737,7 +1737,7 @@ class TestToolLoopBoundSplitsSoftAndHardCaps:
     )
     async def test_default_config_elides_exactly_what_main_did(self, monkeypatch, da):
         """The regression pin. On a full-size diagnosis turn — a 32,000-token
-        base, the real Diagnosis schema tool and the six investigation tools
+        base, the real investigating schema tool and the six investigation tools
         (sizes: prompt-sizing-optimization.md §4.3) — every call sends exactly
         what origin/main sent, both to a receiver whose window is unknown and
         to a large-window DA model. Counting the tools against the soft cap

@@ -643,7 +643,7 @@ measure 17,661 and 20,344 with no tools, 18,170 and 20,854 with every tool name.
 a symptom-verified case, as every squeezed late turn of the stored corpus was,
 measures 24,542 and 25,385:
 Zone 1's procedure renders only until the symptom is verified. The smallest
-target that emits the main template on a minimal case is 11,519 (INQUIRY),
+target that emits the main template on a minimal case is 11,360 (INQUIRY),
 21,957 (MITIGATION), 24,641 (TREATMENT) and 26,755 (DIAGNOSIS; 27,734 with
 tools); with no cause work live, 19,365 (MITIGATION) and 22,049 (TREATMENT).
 Below those, every turn runs on the fallback (about 560 tokens), so a target
@@ -1066,7 +1066,10 @@ sim/playbook eval before merge.
      once no cause work is live (`cause_work_live`), 16 at MITIGATION and 15 at TREATMENT.
      Under the target plus that room, less the margin, it leaves about 5,000, 6,500 and
      5,500 tokens, and then 7,500 and 6,500.
-     Giving it that room without showing another file less fully needs a second pass;
+     Giving it that room without showing another file less fully needs a second pass. On
+     209 stored cases, giving it in one pass helps about 20 to 36 cases at each stage, but
+     shows a file less fully than before #3711 in 7 at TREATMENT with cause work live and in
+     6 at DIAGNOSIS;
    - where a healthy reading is kept once its paste is cut. A stub names a file
      but does not keep what it showed. The reading may be kept as an evidence row
      or as a journal `finding`; nothing guarantees either, and the narrative

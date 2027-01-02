@@ -1047,10 +1047,10 @@ class BaseLLMProvider(ABC):
         schema every time — so it is a *capability*, not a transient failure, and
         belongs beside ``supports_tool_calling`` where the startup gate can see it.
 
-        The engine's stage schemas are large by design (DIAGNOSIS resolves to
-        ~31 KB with ~100 leaf fields across 18 enums), and a model that cannot
-        serve them fails only once the case reaches that stage — several turns
-        into a live investigation, not at boot.
+        The schema every investigating stage sends is large by design (over 31 KB
+        resolved, with more than 100 leaf fields), and a model that cannot serve
+        it fails only once the case reaches INVESTIGATING — several turns into a
+        live investigation, not at boot.
 
         Default True: only providers with a measured, reproducible limit override.
 

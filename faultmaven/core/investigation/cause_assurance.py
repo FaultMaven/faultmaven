@@ -2471,7 +2471,7 @@ def cause_work_live(case: "Case") -> bool:
     its context: it is not identified, or the latest fix anyone looked at FAILED,
     or the problem was seen present after it and its window has not SUCCEEDED. No
     relief alone ends it, as in ``fix_windows``: a newer fix that was looked at
-    does, or, unless the window FAILED, its success. Staying live longer than
+    can, or, unless the window FAILED, its success. Staying live longer than
     needed costs room only."""
     if case.progress.cause_state != CauseState.IDENTIFIED:
         return True

@@ -897,8 +897,8 @@ class TestINV07_NoEvidenceDuringInquiry:
         )
 
     def test_inv07_investigation_state_updates_DO_have_evidence_to_add(self):
-        """Complementary assertion: ``InvestigationStateUpdate`` and the other
-        investigation-stage schemas DO have ``evidence_to_add``. The
+        """Complementary assertion: ``InvestigationStateUpdate``, which every
+        investigating stage sends, DOES have ``evidence_to_add``. The
         asymmetry between INQUIRY and INVESTIGATING is intentional —
         Evidence is born during INVESTIGATING, never during INQUIRY.
         """
