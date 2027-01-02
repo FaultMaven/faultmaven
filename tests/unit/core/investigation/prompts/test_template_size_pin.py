@@ -54,7 +54,8 @@ _EVERY_TOOL = frozenset(
 _TOOLS = {"no-tools": frozenset(), "every-tool": _EVERY_TOOL}
 
 #: Ceilings in tokens (``len // 4``): the sizes measured after #3709's cuts,
-#: then raised about 123 for #3697's rule on when to name an output.
+#: then raised about 123 for #3697's rule on when to name an output, and
+#: MITIGATION's for the correction of the problem statement (#3734).
 #: Lower one when a cut lands; raising one is the decision this file exists to
 #: surface. DIAGNOSIS is pinned on a symptom-verified case too: Zone 1's
 #: procedure renders in the per-turn tail only until the symptom is verified
@@ -64,8 +65,8 @@ CEILINGS = {
     ("diagnosis", "every-tool"): 26_028,
     ("diagnosis-verified", "no-tools"): 24_541,
     ("diagnosis-verified", "every-tool"): 25_383,
-    ("mitigation", "no-tools"): 17_227,
-    ("mitigation", "every-tool"): 17_736,
+    ("mitigation", "no-tools"): 17_408,
+    ("mitigation", "every-tool"): 17_917,
     ("treatment", "no-tools"): 20_311,
     ("treatment", "every-tool"): 20_821,
 }
@@ -74,7 +75,7 @@ CEILINGS = {
 SCHEMA_CEILINGS = {
     "inquiry": 2_346,
     "symptom": 12_430,
-    "mitigation": 8_503,
+    "mitigation": 9_097,
     "treatment": 11_351,
     "terminal": 931,
 }

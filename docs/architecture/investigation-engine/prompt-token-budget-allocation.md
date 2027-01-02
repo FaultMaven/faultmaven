@@ -630,14 +630,14 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
 
 **Where the boundary is.** The fallback is for a target the template cannot
 fit. The template is most of the jar: on a minimal case (`len // 4`, through
-`get_prompt_for_case`, after #3697) the investigating templates
-measure 25,049 (DIAGNOSIS), 17,227 (MITIGATION) and 20,311 (TREATMENT) tokens
-with no tools, and 26,028, 17,736 and 20,821 with every tool name. DIAGNOSIS on
+`get_prompt_for_case`, after #3734) the investigating templates
+measure 25,049 (DIAGNOSIS), 17,408 (MITIGATION) and 20,311 (TREATMENT) tokens
+with no tools, and 26,028, 17,917 and 20,821 with every tool name. DIAGNOSIS on
 a symptom-verified case, as every squeezed late turn of the stored corpus was,
 measures 24,541 and 25,383:
 Zone 1's procedure renders only until the symptom is verified. The smallest
 target that emits the main template on a minimal case is 11,360 (INQUIRY),
-18,930 (MITIGATION), 22,014 (TREATMENT) and 26,752 (DIAGNOSIS; 27,731 with
+19,111 (MITIGATION), 22,014 (TREATMENT) and 26,752 (DIAGNOSIS; 27,731 with
 tools).
 Below those, every turn runs on the fallback (about 560 tokens), so a target
 chosen to fit a small model's window gives investigations no evidence,

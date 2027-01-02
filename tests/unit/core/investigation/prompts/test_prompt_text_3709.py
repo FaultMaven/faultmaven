@@ -41,9 +41,6 @@ LISTED = {
         "form the hypothesis it supports (hypotheses_to_add)",
         "a hypothesis (`hypothesis_evidence_links`) OR to a causal node"
         " (`node_evidence_links`)",
-        "cite it in `verification_updates.invalidation_evidence_ids`",
-        "set `verification_updates.rca_infeasible` true with an"
-        " `rca_infeasible_rationale`",
         "Record the verdict as root_is_terminal on",
         "rows in terminal_basis_evidence_ids",
         "do not form hypotheses (hypotheses_to_add)",

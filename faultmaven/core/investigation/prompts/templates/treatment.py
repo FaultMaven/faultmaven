@@ -126,7 +126,18 @@ goal is to stabilize the situation, NOT to find or fix the root cause.
      Stay in this stage and keep working until the problem is seen relieved or
      the user declares it stable. Do not give up after one attempt.
 
-4. **Transition Back to Diagnosis:**
+4. **Correct the Problem Statement When New Data Shows It Is Wrong:**
+   Compare the data the user submits with the confirmed statement. If it shows:
+   - a different problem (another symptom, component, scope or time): send
+     `verification_updates.revised_problem_statement` (what is observed, never
+     why) with the symptom_evidence that shows it and a `revision_basis`, for
+     the user to re-confirm.
+   - that the problem was never present where and when it was reported (a false
+     alarm): send `verification_updates.problem_invalidated` with the
+     symptom_absence_evidence from that window and an `invalidation_basis`.
+   A problem the mitigation relieved was real and is neither: it goes under step 3.
+
+5. **Transition Back to Diagnosis:**
    After the mitigation is verified or the user declares it stable:
    - Say what comes next, the root-cause work, without saying the mitigation
      worked; the engine states what the case record holds under your reply.

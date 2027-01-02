@@ -2317,6 +2317,7 @@ class InvestigationResponse_Mitigation(OpenCaseResponse, ChecksReadFirst):
 
     class MitigationStateUpdate(NullTolerantModel):
         milestones: Optional[MilestoneUpdates] = None
+        verification_updates: Optional[ProblemVerificationUpdate] = None
         evidence_to_add: Optional[List[EvidenceToAdd]] = Field(default_factory=list)
         evidence_need_updates: Optional[List[EvidenceNeedUpdate]] = Field(
             default_factory=list,
