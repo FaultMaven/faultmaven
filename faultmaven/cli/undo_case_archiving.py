@@ -5,7 +5,8 @@ Exit codes
 ----------
 | 0 | undone, or it was not archived: an archive that is kept is named; or a dry run |
 | 1 | refused or failed: nothing was changed unless it says so, as where the case was
-      undone and its archives were kept or may be left. Then run it again |
+      undone and every archive kept, as it differs. Where it says that archives may be
+      left in storage, run it again |
 | 2 | argparse usage error |
 """
 

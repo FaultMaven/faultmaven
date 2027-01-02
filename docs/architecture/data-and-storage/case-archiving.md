@@ -412,9 +412,11 @@ left, it clears again the stores of the cases cleared before. Of one case, under
    | An upload that the manifest names as missing still is | it goes on |
    | Any other upload is missing or differs | it reports the case as refused, at every run that compares it |
 
-   An upload lost or altered since the archive was written is put back from a backup, or the operator
-   undoes the archiving, and the next archive names a lost one as missing. Until then no run writes a
-   new archive of a case with an altered one, also when the archive is damaged (*A new archive*).
+   An upload lost or altered since the archive was written is put back from a backup. Only where that
+   cannot be done the operator undoes the archiving, which does not look at uploads (*The undo*): the
+   next archive then names a lost one as missing, and takes an altered one as it is. Until then no run
+   writes a new archive of a case with an altered one, also when the archive is damaged (*A new
+   archive*).
 2. **One transaction,** at `READ COMMITTED` and without a savepoint.
    1. It locks the case's row `FOR UPDATE`, asks whether it still holds the gate, and locks every
       other row of the case, in each table after the ones that its rows name. A new row needs a lock
@@ -452,9 +454,9 @@ left, it clears again the stores of the cases cleared before. Of one case, under
 
 **If the content differs,** the transaction changes nothing. The job writes a new archive from the
 live case, as the check of the archives does, and the 60 days start again. The run names the case
-and exits 1. The replaced archive and its row stay, and go only with the case or an undo that finds the
-case equal to the archive that counts, so that a
-damaged live case can still be compared with it and repaired. A listed table or column that is gone
+and exits 1. The replaced archive and its row stay until the case or its enterprise is deleted,
+also when the archiving is undone, so that a damaged live case can still be compared with it and
+repaired. A listed table or column that is gone
 counts as a difference, and so does a migration that rewrites content, and a table that the code's
 list gained since.
 
@@ -506,12 +508,13 @@ it, the content is lost, and the alert ends when the case is deleted.
 Until the trim, an operator can undo the archiving of a case, by its id and its enterprise's:
 `fm-undo-case-archiving`, with `--dry-run` or `--yes`. It runs as the application's database role. A
 dry run goes the same way up to the first write. It says when the case was archived, when it can be
-trimmed at the earliest, which archives an undo would remove and which it would keep, and why. No
-title and no text of a case is printed.
+trimmed at the earliest, and of the archives that have a row which one an undo would remove and which
+it would keep, and why. What storage holds besides, and no row names, goes too, and the dry run does
+not list it. No title and no text of a case is printed.
 
 Three sentences say what becomes of the archives. A row in `case_archives` is an archive that nothing
-may take. An undo removes only those of this archiving, and only if the live case is equal to the one
-that counts. The mark only makes the case read-only.
+may take. An undo removes only the one archive that it compared with the live case and found equal,
+the one that counts. The mark only makes the case read-only.
 
 It takes the case's gate and reads the manifest of the archive that counts. One transaction then
 
@@ -520,24 +523,30 @@ It takes the case's gate and reads the manifest of the archive that counts. One 
 3. locks every other row of the case and compares the content with the archive, as the trim does
    (*The trim*, step 2), and waits for no lock longer than the trim does;
 4. clears the mark, stores the time of the undo and raises the version, and leaves `updated_at`;
-5. if the case is equal, deletes the rows of the archives that were written since the mark;
-6. writes a row in `user_audit_log`: the case, the ids of the archives that it removes or why it
-   keeps them, and the account and host that ran the command, which nobody has authenticated.
+5. if the case is equal, deletes the row of that archive, and no other;
+6. writes a row in `user_audit_log`: the case, the id of the archive that it removes or why it
+   removes none, and the account and host that ran the command, which nobody has authenticated.
 
-After the commit it removes the archives whose rows it deleted, also if the gate was lost: no new row
-can name them. Then, if it still holds the gate, it removes every archive of the case in storage that
-no row names. It prints the ids that it removed, those that it kept and those that may be left. In the
+After the commit it removes the archive whose row it deleted, also if the gate was lost: no new row
+can name it. Then, if it still holds the gate, it removes every archive of the case in storage that
+no row names. It prints the ids that it kept, those that it removed and those that may be left. In the
 last case it exits 1, and running it again finishes it, as the daily run does for 30 days (*The job*).
 
 **If the case is not found equal,** it is live again all the same, and every archive stays, with its
 row. That is so when its content differs, when the archive's list of tables is not that of the code,
 and when the manifest is missing, damaged or not given by storage. The undo says why, names the
 archives and exits 1. A late write can be such a difference, and so can a loss: then the archive has
-what the live case has not. A driver's release, an unshare, a reassignment and a lost upload are none.
+what the live case has not. A driver's release, an unshare and a reassignment are none.
 
-An archive that was kept goes only with the case's delete or the enterprise's erasure. No clean-up
-takes it, nor does a later undo: when the case was archived again, that one removes what was written
-since the new mark, and names the kept ones. Nobody can read a kept archive through the product.
+**The undo does not look at uploads.** A lost or an altered one is no difference to it, and the
+archive that knew the hash goes. So an altered upload is put back first. Otherwise the altered file is
+what is archived next time, and nothing says so.
+
+**An older archive is never removed,** also where the case is equal to the newest. It can hold what the
+live case lost before the newest was written from it. The undo names it as not compared and exits 0.
+An archive that was kept, for either reason, goes only with the case's delete or the enterprise's
+erasure. No clean-up takes it, nor does a later undo: when the case was archived again, that one
+compares and removes the newest alone. Nobody can read a kept archive through the product.
 
 The case is served as before the mark, but for a higher version and a new date: its 90 days start
 again at the undo.
@@ -571,7 +580,7 @@ longer marked is archived again when it is due. What storage has of its old arch
 row names it, and stays if one does. An undo made after that backup was taken is lost with it, and the
 operator repeats it. A deleted case stays deleted.
 
-The undo removes archives only of a case whose live rows it found equal to the archive that counts.
+The undo removes the archive that counts only if it found the case's live rows equal to it.
 Which archive counts is what `case_archives` says: the rows of a case, those of its archives included,
 are restored together and from a backup no older than storage; otherwise the case is repaired by hand
 before any command runs on it.

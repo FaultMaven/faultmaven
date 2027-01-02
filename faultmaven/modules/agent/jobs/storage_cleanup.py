@@ -205,7 +205,7 @@ def _inc(counter: Any) -> None:
 JOB_DESCRIPTION = (
     "Delete stored files that no uploaded_files row references, whose sidecar "
     "shows linked=False, whose uploaded_at is older than the TTL, and whose "
-    "case is not archived "
+    "case is not archived and has no archive "
     "(PLAN-evidence-failure-modes M1)."
 )
 # The sweep asks the DATABASE whether an object is still referenced before
@@ -563,7 +563,7 @@ async def cleanup_orphaned_files(
             continue
 
         # Candidate for deletion: unreferenced by the DB AND unlinked AND
-        # past TTL AND of no archived case.
+        # past TTL AND of no case that is archived or has an archive.
         result["found"] += 1
         _inc(EVIDENCE_ORPHAN_FILES_FOUND_TOTAL)
 

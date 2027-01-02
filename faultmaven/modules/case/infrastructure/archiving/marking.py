@@ -75,14 +75,12 @@ class FinishedCase(NamedTuple):
 
 class CaseArchives(NamedTuple):
     """A case of an open enterprise that is not marked as being deleted, and what
-    the rows of its archives say. ``since_mark``: of those written since it was marked;
-    an undo kept the others. Once emptied it is ``trimmed`` whatever they say:
-    ``unrecorded`` when none says so, as after one was lost."""
+    the rows of its archives say, those that an undo kept included. Once emptied it is
+    ``trimmed`` whatever they say: ``unrecorded`` when none says so, as after a loss."""
 
     version: int
     marked: Optional[datetime]
     archive_ids: Set[str]
-    since_mark: Set[str]
     trimmed: bool
     last_written: Optional[datetime]
     unrecorded: bool
@@ -153,15 +151,12 @@ async def case_archives(
     rows = (await _run(session, query, **given)).all()
     if not rows:
         return None
-    times = {row.archive_id: _utc(row.written_at) for row in rows if row.archive_id}
+    ids = {row.archive_id for row in rows if row.archive_id}
     recorded, emptied = any(row.trimmed_at for row in rows), bool(rows[0].emptied)
     marked = _utc(rows[0].archived_at) if rows[0].archived_at else None
-    # Compared here: SQLite compares times as texts.
-    since_mark = {id for id, at in times.items() if marked and at >= marked}
-    written = max(times.values(), default=None)
+    written = max((_utc(r.written_at) for r in rows if r.written_at), default=None)
     trims = {"trimmed": recorded or emptied, "unrecorded": emptied and not recorded}
-    given = (rows[0].version, marked, set(times), since_mark)
-    return CaseArchives(*given, last_written=written, **trims)
+    return CaseArchives(rows[0].version, marked, ids, last_written=written, **trims)
 
 
 async def lock_case(session: Any, case_id: str) -> bool:

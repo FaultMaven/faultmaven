@@ -1,6 +1,6 @@
 """``fm-undo-case-archiving`` makes an archived case the live case it was, or changes
-nothing, and the daily run removes what it left (#3576). Its archives go only if the
-case was found equal to the one that counts.
+nothing, and the daily run removes what it left (#3576). Of its archives only the one
+goes that the case was compared with and found equal to.
 
 The databases, the storage, the gate and the steps are those of
 ``test_archive_cases_3576.py``. What both databases do alike runs on SQLite alone.
@@ -45,6 +45,7 @@ from faultmaven.modules.case.infrastructure.archiving.archive import (
     MANIFEST,
     TEXT,
     archive_that_counts,
+    read_archive,
     write_archive,
 )
 from faultmaven.modules.case.infrastructure.archiving.content_list import CASE_CONTENT
@@ -58,6 +59,7 @@ from tests.integration.test_archive_cases_3576 import (
     ARCHIVED,
     DAY,
     INSTANT,
+    SECRET,
     _alone,
     _delete,
     _gone,
@@ -194,14 +196,14 @@ async def test_the_case_is_served_as_before_the_mark(here):  # noqa: F811
 @on_sqlite
 async def test_who_undid_it_is_recorded(here):  # noqa: F811
     case = await _marked(here)
-    ids = [id for id, _ in await _rows(here, case)]
+    ((archive, _),) = await _rows(here, case)
     marked_at, here.now = here.now, here.now + DAY
     await _undo(here, case)
     ((user, enterprise, kind, success, details, at),) = await _audits(here, case)
     assert (user, enterprise, bool(success)) == (None, here.enterprises[0], True)
     assert (kind, _time(at)) == ("case_archiving_undone", here.now)
     assert json.loads(details) == {
-        "archive_ids": ids,
+        "archive_id": archive,
         "archives_kept": "",
         "archived_at": str(marked_at),
         "tool": "fm-undo-case-archiving",
@@ -216,12 +218,12 @@ async def test_a_look_says_since_when_and_until_when_and_writes_nothing(
     case, _ = await _bad(here)
     marked_at, here.now = here.now, here.now + DAY
     assert (await _check(here, case)).kind == "renewed"  # its 60 days start again
-    before, ids = await _whole(here, case), {id for id, _ in await _rows(here, case)}
+    before, ((old, _), (new, _)) = await _whole(here, case), await _rows(here, case)
     end = await _look(here, case)
     until = here.now + 60 * DAY
     said = f"archived {marked_at}, can be trimmed from {until}, an undo removes "
-    said += f"archives: {' '.join(sorted(ids))}"
-    assert end[:2] == ("good", said) and len(ids) == 2
+    said += f"archives: {new}; archives kept: {old} (not compared)"
+    assert end[:2] == ("good", said)
     assert await _whole(here, case) == before
     live = await here.case()
     assert (await _look(here, live))[:2] == ("cleared", "it is not archived")
@@ -799,7 +801,7 @@ async def test_a_case_that_differs_in_any_table_keeps_its_archives(
     assert await here.rows(live, c=case) == [(None,)]
     ((*_, details, _),) = await _audits(here, case)
     said = json.loads(details)
-    assert (said["archive_ids"], said["archives_kept"]) == ([], DIFFERS)
+    assert (said["archive_id"], said["archives_kept"]) == ("", DIFFERS)
     for table in before[0].keys() - {"cases", "user_audit_log"}:
         assert rows[table] == before[0][table]
 
@@ -825,7 +827,7 @@ async def test_what_may_change_in_an_archived_case_is_no_difference(
 
 async def test_what_an_undo_kept_stays_named_and_in_storage(here):  # noqa: F811
     """Until the case is deleted: for the daily run, for a second undo, and for the
-    undo of a later archiving, which removes the archives of that one alone."""
+    undo of a later archiving, which removes the one archive that it compared."""
     case = await _marked(here)
     ((old, _),) = await _rows(here, case)
     await _kept(here, case)
@@ -843,15 +845,16 @@ async def test_what_an_undo_kept_stays_named_and_in_storage(here):  # noqa: F811
     run = await here.run()
     assert (run.ends, run.wrong) == ({"archived": 1}, {})
     _, (new, _) = await _rows(here, case)
-    would = f"an undo removes archives: {new}; archives kept: {old}"
+    would = f"an undo removes archives: {new}; archives kept: {old} (not compared)"
     assert (await _look(here, case)).reason.endswith(would)
     end = await _undo(here, case)
-    said = f"it was undone; archives kept: {old}; archives removed: {new}"
+    said = f"it was undone; archives kept: {old} (not compared); "
+    said += f"archives removed: {new}"
     assert end[:2] == ("undone", said)
     ids = [id for id, _ in await _rows(here, case)]
     assert (ids, _stored(here, case)) == ([old], {old: ALL})
     audits = sorted(await _audits(here, case), key=lambda row: str(row[-1]))
-    assert json.loads(audits[-1][4])["archive_ids"] == [new]
+    assert json.loads(audits[-1][4])["archive_id"] == new
 
     gate, uploads = CaseDeleteGate(here.redis), AsyncMock(store_name="uploads")
     uploads.erase_case = here.files.erase_case
@@ -864,6 +867,63 @@ async def test_what_an_undo_kept_stays_named_and_in_storage(here):  # noqa: F811
     creator = here.creators[here.enterprises[0]]
     assert await service.hard_delete_case(case, creator) == "deleted"
     assert (_stored(here, case), await _rows(here, case)) == ({}, [])
+
+
+async def test_an_archive_that_holds_what_the_case_lost_is_kept(
+    here,  # noqa: F811
+):
+    """The case lost its messages, and the trim had it archived again as it was then.
+    It is equal to that archive: the first one is the only copy of the messages."""
+    case = await here.case(turns=[here.now - 101 * DAY])
+    await here.run()
+    ((first, _),) = await _rows(here, case)
+    was = {p.name: p.read_bytes() for p in (_folder(here, case) / first).iterdir()}
+    await here.rows("DELETE FROM case_messages WHERE case_id = :c", c=case)
+    here.now += 60 * DAY
+    run = await here.run(trim=True)
+    assert (run.trims, run.checks["renewed"]) == ({"bad": 1}, 1)
+    _, (second, _) = await _rows(here, case)
+    would = f"removes archives: {second}; archives kept: {first} (not compared)"
+    assert (await _look(here, case)).reason.endswith(would)
+
+    end = await _undo(here, case)
+    said = f"it was undone; archives kept: {first} (not compared); "
+    assert end[:2] == ("undone", f"{said}archives removed: {second}")
+    assert (await here.run()).undone == {"cleared": 1}
+    assert [id for id, _ in await _rows(here, case)] == [first]
+    assert _stored(here, case) == {first: ALL}
+    async with get_db_session() as session:
+        archive = await archive_that_counts(session, here.enterprises[0], case)
+    content, _ = await read_archive(here.files, archive)
+    (message,) = json.loads(content)["tables"]["case_messages"]
+    assert message["content"] == SECRET
+    now = {p.name: p.read_bytes() for p in (_folder(here, case) / first).iterdir()}
+    assert now == was
+
+
+@on_sqlite
+async def test_an_archive_replaced_as_damaged_is_kept_by_an_undo(
+    here, caplog  # noqa: F811
+):
+    """And is what the next archiving compares with. It cannot, and says so once."""
+    case = await _marked(here)
+    ((old, _),) = await _rows(here, case)
+    _damage(_folder(here, case) / old / TEXT, "missing")
+    assert (await _check(here, case)).kind == "renewed"
+    _, (new, _) = await _rows(here, case)
+    end = await _undo(here, case)
+    said = f"it was undone; archives kept: {old} (not compared); archives removed: "
+    assert end[:2] == ("undone", said + new)
+    assert [id for id, _ in await _rows(here, case)] == [old]
+
+    _damage(_folder(here, case) / old / MANIFEST, "content")
+    here.now += 90 * DAY
+    run = await here.run()
+    assert run.wrong == {case: "archived, its uploads were not compared"}
+    here.now += DAY
+    assert not (await here.run()).wrong
+    assert caplog.text.count(f"Uploads of case {case} were archived uncompared") == 1
+    assert old in _stored(here, case)
 
 
 @on_sqlite
