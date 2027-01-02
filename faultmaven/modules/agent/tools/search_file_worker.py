@@ -211,6 +211,31 @@ def _fill_excerpts(content: str, windows: List[Dict[str, Any]]) -> None:
             at, text = at + 1, io.StringIO()
 
 
+def write_texts(
+    content: str, results: List[Dict[str, Any]], names: Dict[str, str]
+) -> None:
+    """Make the ``results`` of a search over a marked copy of ``content`` (#3710)
+    the file's: each text is written from ``content`` by its line numbers, and each
+    marker, whole or as ``re`` cuts it in an error, is its placeholder again."""
+
+    def named(text: str) -> str:
+        for char, name in names.items():
+            text = re.sub(f"{char}{{1,3}}", name, text)
+        return text
+
+    windows = []
+    for r in results:
+        if "matched_keywords" in r:
+            r["matched_keywords"] = [named(k) for k in r["matched_keywords"]]
+        if at := r.get("line_start") or r.get("line"):
+            windows.append({"line_start": at, "line_end": r.get("line_end", at)})
+        else:  # the one result of an invalid pattern
+            r.update({k: named(v) for k, v in r.items() if k != "line"})
+    _fill_excerpts(content, windows)
+    for r, window in zip(results, windows):
+        r["content" if "line" in r else "excerpt"] = window["excerpt"]
+
+
 def regex_lines(
     content: str, pattern: str, cap: int
 ) -> Tuple[List[Dict[str, Any]], int]:

@@ -230,6 +230,12 @@ class AgentTool(BaseTool, ABC):
     - execute(): Async execution method
     """
 
+    #: Said of each argument a tool searches this deployment's own stores with.
+    HIDDEN_ADDRESS = (
+        "Pass an address shown as a placeholder (<IP_ADDRESS_…>) as it is shown: "
+        "the tool looks for the address it stands for."
+    )
+
     @property
     @abstractmethod
     def name(self) -> str:

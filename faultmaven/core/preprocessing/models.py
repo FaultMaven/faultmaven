@@ -308,6 +308,7 @@ class DeepAnalysisResult(BaseModel):
     backend_used: str = Field(
         default="", description="Which implementation produced the result"
     )
+    note: str = Field(default="", description="On the query's placeholders")
 
 
 # =============================================================================

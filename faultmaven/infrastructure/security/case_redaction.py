@@ -20,6 +20,7 @@ Usage:
     await ctx.save()                # Persist updated registry to Redis
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -27,6 +28,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from faultmaven.infrastructure.security.redaction import in_redaction_pool
 from faultmaven.infrastructure.security.secrets import reading
+from faultmaven.infrastructure.security.secrets.marks import TYPES
+from faultmaven.infrastructure.security.secrets.network import NETWORK
 from faultmaven.utils.exception_name import exception_log_name
 
 logger = logging.getLogger(__name__)
@@ -42,6 +45,60 @@ REDACTION_PLACEHOLDER_RE = re.compile(r"<[A-Z][A-Z0-9_]*_[0-9a-f]+>")
 #: an entity type is the analyzer's answer and a stored key is absorbed as it
 #: is. Its matches cannot overlap or prefix one another.
 _REVERSE_TOKEN_RE = re.compile(r"<[^<>]+>")
+
+#: The markers a query can have: letters of Linear A, which no log holds. ``re``
+#: counts one as a word character, as an address's own ends are.
+_MARKERS = 300
+#: A placeholder in a query; the bracket that ends it can be escaped.
+_QUERIED_RE = re.compile(rf"({REDACTION_PLACEHOLDER_RE.pattern[:-1]})\\?>")
+#: What reads as a placeholder, a part of one or a pattern over some.
+_TYPES = "|".join((*TYPES, "(?:IP|MAC|EMAIL)(?:_ADDRESS)?"))
+_LIKE_ONE_RE = re.compile(
+    rf"(?<!\(\?)(?<!\(\?P)<[^\w\s<>]*(?:{_TYPES})(?![A-Za-z0-9])"
+    rf"|(?<![A-Za-z0-9])(?:{_TYPES})_(?!\w)"
+    r"|<[^<>\s]*_\[[^][]*[Aa]-[Ff]|<[A-Z][A-Z0-9_]*_[0-9a-f]{16}>"
+    r"|<\[A-Z(?!a-z)|_ADDRESS_(?!\w)|(?i:_ADDRESS_[0-9a-f]{4})"
+)
+_NOT_SOUGHT = (
+    "A file normally holds the values, not their placeholders. Searched for: a private "
+    "IP, MAC or mail address of this case that the query names by its whole placeholder, "
+    f"exactly as shown, at most {_MARKERS}. No other hidden value is searched for: find "
+    "it by the words around it. "
+)
+_NETWORK_SHAPES = {shape.type: shape.regex for shape in NETWORK}
+_AROUND = "\"'`()[]{}<>,;:?!.*“”‘’\\"
+_POSSESSIVE_RE = re.compile("[\"`)*”]{0,3}['’]s$")
+
+
+def _fold(address: str) -> str:
+    return address.lower().replace("-", ":")
+
+
+def _marked(
+    text: str, named: Dict[str, Tuple[str, "re.Pattern[str]"]], marks: Dict[str, str]
+) -> Tuple[str, Set[str]]:
+    """``text`` with each address of ``named``, and its placeholder, as its marker;
+    and the placeholders of those it also writes as none of ``named`` does."""
+    values, varied = {value for value, _ in named.values()}, set()
+    by_key = {_fold(value): p for p, (value, _) in named.items()}
+
+    def mark(match: "re.Match[str]") -> str:
+        placeholder = by_key.get(_fold(match[0]))
+        if placeholder and match[0] not in values:
+            varied.add(placeholder)
+        return marks[placeholder] if placeholder else match[0]
+
+    lines = text.split("\n")
+    for shape in dict.fromkeys(shape for _, shape in named.values()):
+        keys = {_fold(value) for value, its in named.values() if its is shape}
+        for n, line in enumerate(lines):
+            folded = _fold(line)
+            if any(key in folded for key in keys):
+                lines[n] = shape.sub(mark, line)
+    text = "\n".join(lines)
+    for placeholder, marker in marks.items():
+        text = text.replace(placeholder, marker)
+    return text, varied
 
 
 def _as_text(raw: Any) -> str:
@@ -342,6 +399,74 @@ class CaseRedactionContext:
         return _REVERSE_TOKEN_RE.sub(
             lambda match: reverse.get(match.group(), match.group()), text
         )
+
+    async def sought_in(
+        self, text: str, query: str, words: bool = True
+    ) -> Tuple[str, str, Dict[str, str], str]:
+        """How to find the addresses ``query`` names by their placeholders (#3710):
+        the text to match in, the query for it, each marker's character with its
+        placeholder, and a note for the result. A text with markers only finds lines:
+        a secret beside a marker can escape redaction. ``words``: those that name an
+        address come first, without the punctuation ``_AROUND`` them."""
+        if not self.enabled:
+            return text, query, {}, ""
+        named, by_key = {}, {}
+        for m in _QUERIED_RE.finditer(query):
+            address = self._address(f"{m[1]}>")
+            if address and len(by_key) < _MARKERS:
+                named[f"{m[1]}>"] = address
+                by_key.setdefault(_fold(address[0]), chr(0x10600 + len(by_key)) * 3)
+        marks = {  # every spelling's placeholder, for a file that holds one
+            p: by_key[_fold(value)]
+            for p, value in self._reverse.items()
+            if "_ADDRESS_" in p and _fold(value) in by_key
+        }
+        note = self._not_sought(query, marks)
+        if not named:
+            return text, query, {}, note
+        names = {marks[p][0]: p for p in reversed(named)}
+        query = _QUERIED_RE.sub(lambda m: marks.get(f"{m[1]}>", m[0]), query)
+        if words:
+            first, rest = [], []
+            for word in query.split():
+                if names.keys().isdisjoint(word):
+                    rest.append(word)
+                else:
+                    first.append(_POSSESSIVE_RE.sub("", word.strip(_AROUND)))
+            query = " ".join([*dict.fromkeys(first), *rest])
+        text, varied = await asyncio.to_thread(_marked, text, named, marks)
+        if varied:
+            note += f"The file also writes {', '.join(sorted(varied))} another way "
+            note += "(case, separators), which shows as another placeholder."
+        return text, query, names, note
+
+    def address_named(self, argument: str) -> Tuple[str, str]:
+        """For an exact lookup: the address ``argument`` is the placeholder of, or
+        ``argument`` itself; and a note, as in :meth:`sought_in`."""
+        if not self.enabled:
+            return argument, ""
+        if address := self._address(argument):
+            return address[0], ""
+        note = self._not_sought(argument, {})
+        return argument, note and f"{note}Here the placeholder must be the whole value."
+
+    def _address(self, placeholder: str) -> "Optional[Tuple[str, re.Pattern[str]]]":
+        """The address of this case behind ``placeholder``, and what finds it."""
+        value = self._reverse.get(placeholder, "")
+        if value and placeholder.startswith("<EMAIL_ADDRESS_"):
+            mail = rf"(?<!\w)(?<!\w[.%+-]){re.escape(value)}(?![-.]?\w)"
+            return value, re.compile(mail, re.IGNORECASE)
+        shape = _NETWORK_SHAPES.get(placeholder[1:].rpartition("_")[0])
+        return (value, shape) if shape and shape.fullmatch(value) else None
+
+    def _not_sought(self, query: str, sought: Dict[str, str]) -> str:
+        """:data:`_NOT_SOUGHT` when ``query`` holds more of placeholders than those in
+        ``sought``. True of every search, so one too many misleads no one."""
+        rest = _QUERIED_RE.sub(lambda m: " " if f"{m[1]}>" in sought else m[0], query)
+        held = " ".join(self._reverse)
+        digits = re.findall(r"_[0-9a-f]{6,}|[0-9a-f]{8,}", rest.lower())
+        seen = _LIKE_ONE_RE.search(rest) or any(d in held for d in digits)
+        return _NOT_SOUGHT if seen else ""
 
     def _rebuild_reverse(self) -> None:
         """Rebuild reverse mapping from forward registry.

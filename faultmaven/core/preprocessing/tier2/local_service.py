@@ -87,7 +87,10 @@ class LocalTier2Service:
             raw_content = raw_content.decode("utf-8", errors="replace")
 
         # Use keyword search to narrow down relevant sections
-        relevant_sections = self._find_relevant_sections(raw_content, query)
+        text, terms, names, note = await redaction_ctx.sought_in(raw_content, query)
+        relevant_sections = self._find_relevant_sections(
+            raw_content, terms, text if names else ""
+        )
 
         # Build prompt and send to local LLM
         prompt = self._build_analysis_prompt(
@@ -158,12 +161,16 @@ class LocalTier2Service:
             tokens_used=tokens_used,
             processing_time_ms=processing_time_ms,
             backend_used="local_llm",
+            note=note,
         )
 
-    def _find_relevant_sections(self, content: str, query: str) -> List[dict]:
+    def _find_relevant_sections(
+        self, content: str, query: str, marked: str = ""
+    ) -> List[dict]:
         """The first ``max_excerpts`` sections of ``content`` around a line
         holding any of the query's words of three or more characters, as
-        ``{"text", "start", "end"}`` (1-based, inclusive lines).
+        ``{"text", "start", "end"}`` (1-based, inclusive lines). The lines are
+        matched in ``marked``, when there is a copy (``sought_in``).
 
         Distinct words are taken in query order while they number at most
         ``DEEP_ANALYSIS_MAX_KEYWORDS`` and hold at most
@@ -189,7 +196,7 @@ class LocalTier2Service:
         spans: list[tuple[int, int, int]] = []  # each text's lines and length
         win_start = win_end = win_len = 0  # a running window, joined length + 1
 
-        for i, line in enumerate(lines):
+        for i, line in enumerate(marked.split("\n") if marked else lines):
             line_lower = line.lower()
             if not any(kw in line_lower for kw in keywords):
                 continue
