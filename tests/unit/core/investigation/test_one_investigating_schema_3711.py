@@ -10,7 +10,10 @@ import itertools
 
 import pytest
 
-from faultmaven.core.investigation.cause_assurance import cause_work_live
+from faultmaven.core.investigation.cause_assurance import (
+    carried_fix_windows,
+    cause_work_live,
+)
 from faultmaven.core.investigation.problem_status import pending_revision
 from faultmaven.core.investigation.prompts.context_builder import narration_fold
 from faultmaven.core.investigation.prompts.templates.assembly import (
@@ -366,14 +369,37 @@ def _shown_and_gone_in_one_turn(case):
     bound_row(case, _GONE, turn=6)
 
 
-def _shown_then_gone(case):
+def _then_relieved_by_a_mitigation(case):
     _still_failing(case)
-    bound_row(case, _GONE, turn=7)
-
-
-def _failed_then_gone(case):
-    _failed(case, 5)
+    mitigated(case, attempt=7)
     bound_row(case, _GONE, turn=8)
+
+
+def _then_confirmed(case):
+    _still_failing(case)
+    bound_row(case, _CAUSE_GONE, turn=7)
+    bound_row(case, _GONE, turn=8)
+
+
+def _confirmed_off_cause(case):
+    """The same, for a fix run against a root that is not the cause now: its
+    window can never succeed."""
+    _then_confirmed(case)
+    fix = case.proposed_actions[-1]
+    fix.fix_kind, fix.target_ids = "remediation", ["cn_0000000000ff"]
+    assert carried_fix_windows(case)[-1].off_cause
+
+
+def _only_the_cause_looked_at(case):
+    _fix(case, 5)
+    bound_row(case, _CAUSE_GONE, turn=6)
+
+
+def _relapse_with_no_dated_fix(case):
+    """FAILED, though no fix has a turn the problem could be seen after."""
+    bound_row(case, _CAUSE_GONE, turn=5)
+    bound_row(case, _GONE, turn=6)
+    bound_row(case, _SHOWN, turn=7)
 
 
 def _under_a_mitigation(case):
@@ -389,12 +415,15 @@ def _under_a_mitigation(case):
         (CauseState.CANDIDATES, None, True),
         (CauseState.IDENTIFIED, None, False),
         (CauseState.IDENTIFIED, lambda case: _fix(case, 5), False),
+        (CauseState.IDENTIFIED, _only_the_cause_looked_at, False),
         (CauseState.IDENTIFIED, lambda case: _failed(case, 5), True),
-        (CauseState.IDENTIFIED, _failed_then_gone, True),
+        (CauseState.IDENTIFIED, _relapse_with_no_dated_fix, True),
         (CauseState.IDENTIFIED, _still_failing, True),
         (CauseState.IDENTIFIED, _second_still_failing, True),
         (CauseState.IDENTIFIED, _shown_and_gone_in_one_turn, True),
-        (CauseState.IDENTIFIED, _shown_then_gone, False),
+        (CauseState.IDENTIFIED, _then_relieved_by_a_mitigation, True),
+        (CauseState.IDENTIFIED, _then_confirmed, False),
+        (CauseState.IDENTIFIED, _confirmed_off_cause, True),
         (CauseState.IDENTIFIED, _then_unobserved, True),
         (CauseState.IDENTIFIED, _then_held, False),
         (CauseState.IDENTIFIED, _under_a_mitigation, True),
@@ -404,12 +433,15 @@ def _under_a_mitigation(case):
         "candidates",
         "identified",
         "fix not observed",
+        "cause gone, problem not looked at",
         "fix failed",
-        "failed, then gone with no new fix",
+        "relapse with no dated fix",
         "problem still there, cause not re-checked",
         "failed, then problem still there after a second",
         "problem there and gone in one turn",
-        "problem there, then gone",
+        "problem there, then relieved by a mitigation",
+        "problem there, then fix confirmed",
+        "problem there, then confirmed for a root not the cause now",
         "failed, then one not observed",
         "failed, then one that held",
         "failed, under a mitigation",
