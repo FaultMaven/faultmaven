@@ -1037,6 +1037,7 @@ def _render_orphan_file_block(
     given: GivenTools,
     query: str = "",
     advisory: Optional[str] = None,
+    whole: bool = False,
 ) -> str:
     """Render one ``UploadedFile`` as an ``<uploaded_file>`` block.
 
@@ -1086,7 +1087,8 @@ def _render_orphan_file_block(
 
     ``query`` and ``advisory`` are for a file that evidence rows cite: a page
     capture's sections are ordered by the query before the item cap, and the
-    rows' low-confidence advisory stands above the extract.
+    rows' low-confidence advisory stands above the extract. ``whole`` lifts the
+    item cap (#3726).
 
     ``fence`` carries this render's nonce onto every delimiter (#1217): the
     ``file_extract`` / ``search_map`` / ``file_meta`` bodies below are the
@@ -1145,7 +1147,7 @@ def _render_orphan_file_block(
         )
     elif file_extract.strip():
         truncation_note = ""
-        if len(file_extract) > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM:
+        if len(file_extract) > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM and not whole:
             file_extract, truncation_note = _cut_to_item_cap(
                 file_extract,
                 uf,
@@ -1237,6 +1239,7 @@ def _build_evidence_context(
     head_limit: Optional[int] = None,
     measure: Optional[Callable[[str], int]] = None,
     withheld: Optional[List[int]] = None,
+    files_room: int = 0,
 ) -> str:
     """Render ``<evidence_collected>`` behind a nonce fence (#1217, #1228).
 
@@ -1271,7 +1274,8 @@ def _build_evidence_context(
     ``withheld``, when given, receives the tokens left out for budget: the
     items skipped and the full renders given way to a summary, so the
     block's natural size is its render plus their sum (#3411). The fixed
-    item caps are not budget, and are not counted.
+    item caps are not budget, and are not counted, save where ``files_room``,
+    what the block may take beyond ``token_budget``, shows a cut file whole.
     """
     if fence is not None:
         return _render_evidence_block(
@@ -1287,6 +1291,7 @@ def _build_evidence_context(
             head_limit=head_limit,
             measure=measure,
             withheld=withheld,
+            files_room=files_room,
         )
     return render_fenced(
         lambda f: _render_evidence_block(
@@ -1302,6 +1307,7 @@ def _build_evidence_context(
             head_limit=head_limit,
             measure=measure,
             withheld=withheld,
+            files_room=files_room,
         )
     )
 
@@ -1431,6 +1437,7 @@ def _render_evidence_block(
     head_limit: Optional[int] = None,
     measure: Optional[Callable[[str], int]] = None,
     withheld: Optional[List[int]] = None,
+    files_room: int = 0,
 ) -> str:
     """Fit ``<evidence_collected>`` to its allotment.
 
@@ -1442,6 +1449,9 @@ def _render_evidence_block(
     (#3264): the section is then fitted again with it, this turn's files as they
     were. When that is past the allotment, and larger than before, the omission
     marker counts the files instead.
+
+    *files_room* is added to that fit and never changes it (#3726): this turn's
+    files are fitted again with it, and :func:`_fill_to_read` spends the rest.
     """
     measure = functools.cache(measure or _chars_as_tokens)
     current_turn = getattr(case, "current_turn", 0) or 0
@@ -1535,12 +1545,15 @@ def _render_evidence_block(
         adds["advisory"] = _confidence_marker(ev)[1] or adds.get("advisory")
 
     def fit(
-        allotment: int, head_limit: Optional[int], grouped_room: int = 0
+        allotment: int,
+        head_limit: Optional[int],
+        grouped_room: int = 0,
+        more: int = 0,
     ) -> Tuple[str, int, list]:
         """Fit the section once, with *grouped_room* held for the grouped line
         (none: the marker counts what it would), out of what this turn's files
-        leave: its text, the length of the head that holds those files, and the
-        earlier files not named."""
+        leave, then *more*: its text, the length of the head that holds those
+        files, and the earlier files not named."""
         result = _open_evidence_collected(fence)
         # The fenced envelope, the close and the omission marker are counted up
         # front, so the block fits its allotment whole (#3252).
@@ -1579,20 +1592,16 @@ def _render_evidence_block(
             )
             return max(0, named - counted)
 
+        args = (current_turn, fence, given_tools, measure, cited)
         floor, left_out, extra, in_full = _fit_files_marking_omissions(
             current_turn_orphans,
             allotment - total,
             None if head_limit is None else head_limit - total,
             marker_room,
-            current_turn,
-            fence,
-            given_tools,
-            measure,
-            cited,
+            *args,
             one_in_full=True,
         )
         result += floor
-        head = len(result)
         # A case with no file at all pays nothing for its empty head: the counter
         # gives 1 for an empty text.
         total += (measure(floor) if files else 0) + extra
@@ -1614,13 +1623,27 @@ def _render_evidence_block(
             )
             total = measure(result) + measure(close + marker)
 
+        whole = now_whole = {uf.file_id for uf in in_full}
+        if more:
+            # Taken only if it shows all the first does as fully.
+            limit = measure(floor) + more - 1
+            again, out, in_full = _render_files_fitted(
+                current_turn_orphans, limit, limit, *args, one_in_full=True
+            )
+            full = {uf.file_id for uf in in_full}
+            if whole <= full and len(out) <= len(left_out):
+                now_whole, more = full, limit - measure(again)
+                result = _open_evidence_collected(fence) + again
+                omitted_this_turn = [str(uf.file_id) for uf in out]
+        head = len(result)
+
         room = allotment - total - grouped_room
         rest = (case, fence, scored, text_evidence, earlier, room, given_tools, measure)
         if da_index_only:
             text, unnamed, *omitted = _fill_to_search(*rest, user_query)
         else:
-            whole = {uf.file_id for uf in in_full}
-            text, unnamed, *omitted = _fill_to_read(*rest, cited, allotment // 5, whole)
+            rest += (cited, allotment // 5, whole)
+            text, unnamed, *omitted = _fill_to_read(*rest, more, now_whole)
         # INV-4: never drop evidence silently. An earlier file is named, or
         # counted in the grouped line or, in a fit without its room, in the
         # marker; what else did not fit, in the marker.
@@ -1635,6 +1658,7 @@ def _render_evidence_block(
         return result + close, head, unnamed
 
     allotment = _evidence_allotment(token_budget, provider_name, model_name)
+    grouped = 0
     text, head, unnamed = fit(allotment, head_limit)
     if unnamed:
         # Room for the widest line the files left out could need.
@@ -1642,10 +1666,14 @@ def _render_evidence_block(
         room = measure(_grouped_line(fence, turns))
         refit = fit(allotment, head_limit, room)
         if measure(refit[0]) <= max(allotment, measure(text)):
-            text, head, _ = refit
+            (text, head, _), grouped = refit, room
+    if files_room:
+        text, head, _ = fit(allotment, head_limit, grouped, files_room)
     if current_turn_head is not None:
         current_turn_head.append(head)
-    if withheld is not None and (whole := fit(sys.maxsize, None)[0]) != text:
+    if withheld is not None:
+        # With the files' room, the cut files whole too.
+        whole, *_ = fit(sys.maxsize, None, more=files_room and sys.maxsize)
         withheld.append(max(0, measure(whole) - measure(text)))
     return text
 
@@ -1858,6 +1886,8 @@ def _fill_to_read(
     cited: dict,
     names_room: int,
     whole: set,
+    files_room: int,
+    now_whole: set,
 ) -> Tuple[str, list, int, int]:
     """What follows this turn's files on a step that reads them here (#3683).
 
@@ -1867,7 +1897,11 @@ def _fill_to_read(
     in *names_room* (a fifth of the allotment); the files' own text, the
     previous turn's first, then the smallest, in place of the name line; and the
     other rows' quotes, last so that they do not keep every text out. *whole*
-    holds the files this turn's head shows in full. Returns as
+    holds the files this turn's head shows in full.
+
+    *files_room* then buys more and changes nothing above (#3726): the texts still
+    missing, in that order; whole, the cut files of up to four item caps; and the
+    quotes still missing. *now_whole* is *whole* with that room. Returns as
     :func:`_fill_to_search`, the inferences counted apart.
     """
     current_turn = getattr(case, "current_turn", 0) or 0
@@ -1887,6 +1921,7 @@ def _fill_to_read(
         cost = sum(map(measure, filter(None, new))) - sum(
             map(measure, filter(None, over))
         )
+        cost += seam * len(over)
         if cost > room:
             return False
         room -= cost
@@ -1896,7 +1931,7 @@ def _fill_to_read(
     apart = [
         _render_row(ev, case, fence, quoted=True) for ev in newest[:_INFERENCES_SHOWN]
     ]
-    given_room, whole = room, set(whole)
+    given_room, whole, seam = room, set(whole), 0
     quoted: set[int] = set()
 
     def claim() -> Tuple[list, list]:
@@ -1940,22 +1975,48 @@ def _fill_to_read(
         for uf in earlier
         if structural_index_is_searchable(uf.structural_index)
     }
-    for uf in sorted(
+
+    def show(uf, text: str) -> None:
+        if elements.get(uf.file_id) == text:
+            return
+        # Its text replaces its name line, and what its rows say of it.
+        cites = [ev for ev in shown if ev.source_file_id == uf.file_id]
+        over = [elements.get(uf.file_id, ""), *map(line, cites)]
+        whole.add(uf.file_id)
+        if take([text, *map(line, cites)], over=over):
+            elements[uf.file_id] = text
+        elif elements.get(uf.file_id) != texts[uf.file_id]:
+            whole.discard(uf.file_id)
+
+    in_order = sorted(
         (uf for uf in earlier if uf.file_id in texts),
         key=lambda uf: (
             uf.uploaded_at_turn != current_turn - 1,
             measure(texts[uf.file_id]),
         ),
-    ):
-        # Its text replaces its name line, and what its rows say of it.
-        cites = [ev for ev in shown if ev.source_file_id == uf.file_id]
-        over = [elements.get(uf.file_id, ""), *map(line, cites)]
-        whole.add(uf.file_id)
-        if take([texts[uf.file_id], *map(line, cites)], over=over):
-            elements[uf.file_id] = texts[uf.file_id]
-        else:
-            whole.discard(uf.file_id)
+    )
+    for uf in in_order:
+        show(uf, texts[uf.file_id])
     quote(shown[EVIDENCE_CONTEXT_RECENT_COUNT:])
+
+    if files_room:
+        # Not added to what is left unspent: the block grows by this at most, so a
+        # piece that goes frees only its text, not the token counted for its seam.
+        room, seam = files_room, 1
+        whole.update(now_whole)
+        for uf in in_order:
+            show(uf, texts[uf.file_id])
+        longest = 4 * EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
+        in_order.sort(key=lambda uf: len(uf.structural_index))
+        in_order.sort(key=lambda uf: uf.uploaded_at_turn != current_turn - 1)
+        for uf in in_order:
+            if uf.file_id in whole and len(uf.structural_index) <= longest:
+                adds = {**cited.get(uf.file_id, {}), "whole": True}
+                full = _render_orphan_file_block(
+                    uf, current_turn, fence=fence, given=given, **adds
+                )
+                show(uf, full)
+        quote([ev for ev in shown if id(ev) not in quoted])
 
     text = "".join([*map(line, shown), *inferred])
     text += "".join(elements.get(uf.file_id, "") for uf in earlier)

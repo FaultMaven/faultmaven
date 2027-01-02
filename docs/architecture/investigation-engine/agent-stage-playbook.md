@@ -550,7 +550,7 @@ There is no single complete prompt. Each turn assembles a prompt from a fixed ou
 
 `INVESTIGATION_BASE` accepts three injected components at runtime: `{adaptive_instructions}`, `{evidence_grounding}`, and `{diagnostic_reasoning}`. Other shells take runtime parts too; the fallback INQUIRY shell, for one, appends `FALLBACK_CHANGE_QUESTION` while no problem statement is proposed (#3322). Fallback templates are minimal and used only when the primary assembly fails (token limit, provider error).
 
-`SCHEMA_INSTRUCTIONS` is appended to the final prompt by the `StructuredOutputGenerator` collaborator (`milestone_engine/generation.py`, via `_schema_prompt_instruction` in `milestone_engine/affordances.py`) at call time — not part of any template. It is conditional: only injected when the LLM provider requires the JSON schema embedded in the prompt (providers using `json_object` or `prompt_only` structured output mode). Providers with native structured output support skip it.
+`SCHEMA_INSTRUCTIONS` is appended to the final prompt by the `StructuredOutputGenerator` collaborator (`milestone_engine/generation.py`, via `_schema_rules` in `milestone_engine/affordances.py`) at call time — not part of any template. It is conditional: only a call answered through `response_format` or plain text gets it, not one answered through the schema tool. The JSON schema itself follows it only for a model that is not shown the format's (#3726).
 
 `_READING_DISCIPLINE`, `_DATA_CITATION`, `_ADVISOR_ROLE`, and `_ACTION_IMPACT` are present in both INQUIRY and INVESTIGATION_BASE but absent from TERMINAL — terminal turns do not do diagnostic reasoning, do not propose actions, and do not need evidence grounding.
 

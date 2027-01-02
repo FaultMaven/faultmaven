@@ -8,6 +8,7 @@ import asyncio
 import json
 import re
 from typing import Any, Dict, List, Optional, Set
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -367,6 +368,12 @@ class OpenAIProvider(BaseLLMProvider):
         """True on the families ``_generate`` pins to ``reasoning_effort:
         "none"`` beside function tools (``_defaults_reasoning``)."""
         return self._defaults_reasoning(self.get_effective_model(model))
+
+    def shows_strict_schema(self, model: Optional[str] = None) -> bool:
+        """On OpenAI's own API only, not a subclass for another service or another
+        server at ``OPENAI_API_BASE``."""
+        host = f".{urlsplit(self.config.base_url or '').hostname}"
+        return type(self) is OpenAIProvider and host.endswith(".api.openai.com")
 
     @classmethod
     def _capability_for_model_name(cls, model_name: str) -> StructuredOutputCapability:

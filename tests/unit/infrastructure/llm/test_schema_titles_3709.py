@@ -13,7 +13,7 @@ import re
 import pytest
 
 from faultmaven.core.investigation.milestone_engine.affordances import (
-    _schema_prompt_instruction,
+    _schema_text,
 )
 from faultmaven.core.investigation.milestone_engine.tool_messages import (
     _build_schema_tool,
@@ -29,6 +29,7 @@ from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputMode,
 )
 from faultmaven.utils.schema_converter import response_schema
+from tests.model_content import vetted
 from tests.unit.infrastructure.llm.test_router_knobs_never_reach_a_provider import (
     _BY_LABEL,
     _LABELS,
@@ -80,9 +81,9 @@ def _single_shot(provider, model) -> dict:
     )
     if strategy.mode == StructuredOutputMode.FUNCTION_CALLING:
         return {"tools": _build_schema_tool(model, provider), "tool_choice": "required"}
-    told = strategy.include_schema_in_prompt
     return {
-        "prompt": "What next?" + (_schema_prompt_instruction(schema) if told else ""),
+        "prompt": "What next?",
+        "schema_text": vetted(_schema_text(schema)),
         "response_format": strategy.response_format,
     }
 

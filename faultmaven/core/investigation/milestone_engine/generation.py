@@ -102,6 +102,7 @@ from faultmaven.infrastructure.llm.providers import (
 )
 from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputMode,
+    schema_reaches_model,
 )
 from faultmaven.infrastructure.llm.truncation import generate_with_truncation_retry
 from faultmaven.infrastructure.security.case_redaction import CaseRedactionContext
@@ -124,9 +125,11 @@ from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.loggable_key import loggable_id
 from faultmaven.utils.model_context import prompt_sizing_identity
 from faultmaven.utils.schema_converter import omit_schema_properties, response_schema
+from faultmaven.utils.token_estimation import estimate_tokens
 
 from .affordances import (
-    _schema_prompt_instruction,
+    _schema_rules,
+    _schema_text,
 )
 from .response_synthesis import (
     schema_answer_stop_reason,
@@ -171,6 +174,7 @@ REFUSAL_OMITTED_FIELDS = frozenset({"check_readings", "evidence_trail"})
 #: answer after a gathering step also passes ``observation_tokens``, the
 #: results' own allowance beside the prompt's target, and ``sizing_provider``
 #: and ``sizing_model``, the model it is sent to (#3625).
+#: ``files_room`` is what its evidence section may grow by (#3726).
 FallbackPromptBuilder = Callable[..., str]
 
 
@@ -2091,9 +2095,22 @@ class StructuredOutputGenerator:
             return result.data
         return json.dumps(result.data)
 
+    def _files_room(self, schema_model: Any) -> int:
+        """What the answer's evidence section may grow by (#3726): the
+        tokens of the schema's text, when its receiver is sent none; else 0."""
+        receiver, model = self._tool_receiver()
+        schema = response_schema(schema_model)
+        shape = receiver.get_structured_output_strategy(schema, model).response_format
+        provider = getattr(receiver, "primary_provider", receiver)
+        if not schema_reaches_model(provider, model, shape):
+            return 0
+        text, (name, sizing_model) = _schema_text(schema), self._tool_loop_sizing()
+        return estimate_tokens(text, provider=name or "local", model=sizing_model)
+
     async def _answer_prompt(
         self,
         prompt: str,
+        schema_model: Any,
         gathering: GatheringStep,
         build: FallbackPromptBuilder,
         kb_citations: Any,
@@ -2117,6 +2134,7 @@ class StructuredOutputGenerator:
             built = build(
                 tuple(text for _, text in carried),
                 observation_tokens=_observation_tokens(),
+                files_room=self._files_room(schema_model),
                 sizing_provider=sizing_provider,
                 sizing_model=sizing_model,
             )
@@ -2364,6 +2382,7 @@ class StructuredOutputGenerator:
                     tool_loop_deadlines = MappingProxyType(dict(e.deadlines_spent))
                 prompt = await self._answer_prompt(
                     prompt,
+                    schema_model,
                     gathering,
                     fallback_prompt_builder,
                     getattr(tool_context, "kb_citations", None),
@@ -2438,10 +2457,10 @@ class StructuredOutputGenerator:
 
         schema = response_schema(schema_model)
 
-        def _request_shape(reduced: bool) -> tuple[Any, Any]:
-            """The strategy and prompt for the full schema, or for the schema
-            reduced after a refusal (#1770): reduced BEFORE the strategy and
-            the prompt-schema instruction read it, so neither carries it."""
+        def _request_shape(reduced: bool) -> tuple[Any, Any, Any]:
+            """The strategy, prompt and schema text for the full schema, or for
+            the schema reduced after a refusal (#1770): reduced BEFORE they
+            read it, so none carries it."""
             shape_schema = (
                 omit_schema_properties(schema, REFUSAL_OMITTED_FIELDS)
                 if reduced
@@ -2461,16 +2480,12 @@ class StructuredOutputGenerator:
                     shape_schema, receiver_model
                 )
             if not strategy.include_schema_in_prompt:
-                # Provider supports strict json_schema - no schema in prompt
-                return strategy, prompt
-            # Provider requires schema in prompt text (json_object or prompt_only
-            # modes). SCHEMA_INSTRUCTIONS is gated on the schema's shape inside
-            # the helper — see _schema_prompt_instruction. The case prompt,
-            # minted above, plus the schema instruction, fixed text built from
-            # the response schema (#1998).
-            return strategy, prompt + non_case_text(
-                _schema_prompt_instruction(shape_schema)
-            )
+                # Function calling: the schema is the tool's.
+                return strategy, prompt, None
+            # The case prompt, minted above, plus two fixed texts built from the
+            # schema (#1998); the send adds the second where needed (#3726).
+            rules = non_case_text(_schema_rules(shape_schema))
+            return strategy, prompt + rules, non_case_text(_schema_text(shape_schema))
 
         # The reduced shape is built only when a reduced attempt runs.
         shapes = {False: _request_shape(False)}
@@ -2545,7 +2560,7 @@ class StructuredOutputGenerator:
             reduced = refusal.seen
             if reduced not in shapes:
                 shapes[reduced] = _request_shape(reduced)
-            strategy, final_prompt = shapes[reduced]
+            strategy, final_prompt, schema_text = shapes[reduced]
             # Build generate parameters based on strategy mode
             current_max_tokens = max_tokens_state["value"]
             generate_params = {
@@ -2560,6 +2575,8 @@ class StructuredOutputGenerator:
                 # standing prefix (#613). Anthropic marks it; others pop it.
                 "cache_prompt": True,
             }
+            if schema_text is not None:
+                generate_params["schema_text"] = schema_text
             if reduced:  # nor stored, to be served to a full-schema call
                 generate_params["store_in_cache"] = False
             # fm#1116: the tool-less diagnostic call declares its reasoning

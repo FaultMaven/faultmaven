@@ -1,5 +1,6 @@
 """Assembles the investigation prompt from its sections within a token budget."""
 
+import functools
 import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -1420,6 +1421,7 @@ def build_investigation_context(
     narration_fold: Optional[NarrationFold] = None,
     gathered_results: Sequence[str] = (),
     tool_results_room: int = 0,
+    files_room: int = 0,
     evidence_needs_cap: int = EVIDENCE_NEEDS_MAX_TOKENS,
     working_conclusion_cap: int = WORKING_CONCLUSION_MAX_TOKENS,
     user_message_cap: Optional[int] = None,
@@ -1440,6 +1442,8 @@ def build_investigation_context(
     ``ctx["tool_results"]`` for the non-tool fallback (#3253); empty, as on
     every other build, it renders nothing. ``tool_results_room`` is the part of
     the budget kept for them alone; the other sections are sized without it.
+    ``files_room`` is what the evidence block then grows by at most, beyond the
+    budget; every other section is what it is without it (#3726).
 
     ``kb_rendered``, when given, is refilled with the ``kb_results`` sections
     that survived the section budget, still marked as not declared used
@@ -1645,7 +1649,8 @@ def build_investigation_context(
         )
         evidence_head.clear()
         evidence_withheld.clear()
-        _fenced["evidence"] = _build_evidence_context(
+        evidence = functools.partial(
+            _build_evidence_context,
             case,
             processing_mode=processing_mode,
             user_query=user_message_safe,
@@ -1661,6 +1666,9 @@ def build_investigation_context(
             measure=lambda text: budget.count(text) + 1,
             withheld=evidence_withheld,
         )
+        _fenced["evidence"] = evidence()
+        if files_room:
+            _fenced["evidence_with_room"] = evidence(files_room=files_room)
         # Tool output is file and web content (#3253).
         _fenced["tool_results"] = _render_gathered_results(gathered_results, fence)
         # Checked as one corpus; the parts are what the templates interpolate.
@@ -1926,9 +1934,17 @@ def build_investigation_context(
         evidence_head_chars=evidence_head[0] if evidence_head else 0,
         tool_results_str=_fenced["tool_results"],
         tool_results_room=tool_results_room,
-        evidence_withheld=sum(evidence_withheld),
+        evidence_withheld=sum(evidence_withheld[:1]),
         allocation=allocation,
     )
+    if files_room and ctx["evidence"] == evidence_str:
+        # After the sizing, so that no other section changes (#3726).
+        ctx["evidence"] = _fenced["evidence_with_room"]
+        if allocation is not None:
+            allocation.cuts.pop("evidence", None)
+            size = budget.count(ctx["evidence"])
+            natural = size + sum(evidence_withheld[1:])
+            allocation.offer("evidence", natural=natural, allotted=size, rendered=size)
     if ctx["tool_results"] == _SECTION_DROPPED_MARKER:
         ctx["tool_results"] = GATHERED_RESULTS_DROPPED
     if ctx["tool_results"]:  # its slot sits on the line before another block's

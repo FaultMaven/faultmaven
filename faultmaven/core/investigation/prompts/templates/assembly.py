@@ -645,6 +645,7 @@ def get_prompt_for_case(
     prompt_report: Optional[PromptReport] = None,
     gathered_results: Sequence[str] = (),
     observation_tokens: int = 0,
+    files_room: int = 0,
     runbooks: bool = True,
 ) -> str:
     """Build the final prompt based on case state and stage.
@@ -706,6 +707,9 @@ def get_prompt_for_case(
             the prompt's target, as the tool loop's messages do (#3625): the
             target rises by what they need of it, never past the model's
             window, and that room is theirs. 0: they share the target.
+        files_room: The most the evidence section, and so the prompt, may grow
+            by, never past the model's window (#3726): the tokens of the reply
+            schema's text, where the send leaves it out.
         runbooks: False when the case has no runbook to search
             (``why_no_search``). The prompt then gives no instruction about
             runbooks or the knowledge base; the description of FaultMaven
@@ -945,6 +949,7 @@ def get_prompt_for_case(
         build=build,
         gathered_results=gathered_results,
         observation_tokens=observation_tokens,
+        files_room=files_room,
     )
     # The overflow/starvation backstop returned the minimal fallback in place
     # of the assembled prompt.
@@ -972,6 +977,7 @@ def _budgeted_prompt(
     build: Optional["_PromptBuild"] = None,
     gathered_results: Sequence[str] = (),
     observation_tokens: int = 0,
+    files_room: int = 0,
 ) -> str:
     """Whole-prompt token-budget accountant + overflow/starvation backstop.
 
@@ -1043,6 +1049,7 @@ def _budgeted_prompt(
         kb_lookup=kb_lookup,
         narration_fold=narration_fold,
         build=build,
+        files_room=files_room,
     )
 
 
@@ -1094,6 +1101,7 @@ def _assemble_allocated(
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
     build: Optional[_PromptBuild] = None,
+    files_room: int = 0,
 ) -> str:
     """Allocator assembly: template-aware section budget + backstop (§4/§6/§7).
 
@@ -1217,8 +1225,10 @@ def _assemble_allocated(
     # but skip the re-assembly when the first cut already fits the target (small
     # cases): the sections didn't use their full allotment, so re-sizing is a
     # wasted second assembly + tokenization.
+    limit = target
     section_budget = target - template_overhead - margin
     if total > target and section_budget < target:
+        limit = section_budget
         ctx = build_ctx(section_budget)
         prompt = render(ctx)
         total = count(prompt)
@@ -1229,6 +1239,7 @@ def _assemble_allocated(
         if retry_budget >= min_viable:
             # Only re-assemble if there's viable room; otherwise go straight to
             # the fallback rather than build a prompt that can't fit anyway.
+            limit = retry_budget
             ctx = build_ctx(retry_budget)
             prompt = render(ctx)
             total = count(prompt)
@@ -1268,6 +1279,14 @@ def _assemble_allocated(
             },
         )
 
+    # The files' room (#3726): the same build, with more in the evidence block only.
+    room = files_room if ceiling is None else min(files_room, ceiling - total)
+    if room > 0:
+        resolved = dataclasses.replace(resolved, prompt_target=target + room)
+        ctx = build_ctx(limit, files_room=room)
+        prompt = render(ctx)
+        total = count(prompt)
+
     logger.debug(
         "prompt_budget_ok",
         extra={
@@ -1275,7 +1294,7 @@ def _assemble_allocated(
             "provider": provider_name,
             "model": model_name,
             "assembled_tokens": total,
-            "prompt_target": target,
+            "prompt_target": resolved.prompt_target,
             "hard_ceiling": ceiling,
             "template_overhead": template_overhead,
         },

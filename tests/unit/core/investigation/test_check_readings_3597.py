@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from faultmaven.core.investigation.milestone_engine.affordances import (
-    _schema_prompt_instruction,
+    _schema_text,
 )
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.milestone_engine.generation import (
@@ -94,7 +94,7 @@ REPLY = {
 
 
 def _prompt_text_schema(model) -> dict:
-    text = _schema_prompt_instruction(model.model_json_schema())
+    text = _schema_text(model.model_json_schema())
     return json.loads(text.split("```json\n")[1].split("\n```")[0])
 
 

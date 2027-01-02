@@ -38,7 +38,7 @@ class TestStrategyCreation:
 
         assert strategy.capability == StructuredOutputCapability.STRICT
         assert strategy.mode == StructuredOutputMode.JSON_SCHEMA_STRICT
-        assert strategy.include_schema_in_prompt is True  # Redundancy
+        assert strategy.include_schema_in_prompt is True  # The send decides (#3726)
         assert strategy.response_format is not None
         assert strategy.response_format["type"] == "json_schema"
         assert strategy.response_format["json_schema"]["strict"] is True

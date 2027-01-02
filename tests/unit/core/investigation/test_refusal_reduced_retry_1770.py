@@ -161,10 +161,8 @@ OMITTED = {"evidence_trail", "EvidenceTrail", "check_readings", "CheckReading"}
 
 
 def _omitted_names_in(request) -> set[str]:
-    text = json.dumps(
-        {k: request.get(k) for k in ("prompt", "messages", "tools", "response_format")},
-        default=str,
-    )
+    parts = ("prompt", "schema_text", "messages", "tools", "response_format")
+    text = json.dumps({k: request.get(k) for k in parts}, default=str)
     return {name for name in OMITTED if name in text}
 
 

@@ -854,7 +854,7 @@ CONTENT_VIOLATION_TARGETS = (
 )  # fmt: skip
 #: What ``security.model_content`` and ``dispatch`` name a violation by.
 CONTENT_VIOLATION_ARGUMENTS = (
-    "prompt", "system", "preamble", "stop_sequences", "kwargs", "messages",
+    "prompt", "system", "preamble", "schema_text", "stop_sequences", "kwargs", "messages",
     "messages.role", "messages.content", "messages.name",
     "messages.tool_call_id", "messages.provider_metadata", "messages.tool_calls",
     "messages.tool_calls.id", "messages.tool_calls.provider_metadata",

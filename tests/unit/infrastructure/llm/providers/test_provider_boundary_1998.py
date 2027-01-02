@@ -625,7 +625,7 @@ def test_the_closed_kwarg_set_covers_what_the_adapters_read():
 
 
 def test_the_closed_set_is_a_union_of_disjoint_parts():
-    """One classification of every keyword (#2002, #1998): the router's three
+    """One classification of every keyword (#2002, #1998): the router's four
     groups and the provider-only options are disjoint, and every accepted or
     discarded set is a union of them."""
     parts = {
@@ -633,6 +633,7 @@ def test_the_closed_set_is_a_union_of_disjoint_parts():
         "FORWARDED_KNOB_KWARGS": base.FORWARDED_KNOB_KWARGS,
         "PROVIDER_API_KWARGS": base.PROVIDER_API_KWARGS,
         "PROVIDER_OPTION_KWARGS": base.PROVIDER_OPTION_KWARGS,
+        "DISPATCH_CONSUMED_KWARGS": base.DISPATCH_CONSUMED_KWARGS,
     }
     names = sorted(parts)
     for i, a in enumerate(names):
@@ -649,7 +650,9 @@ def test_the_closed_set_is_a_union_of_disjoint_parts():
         base.ROUTER_CONSUMED_KWARGS | base.FORWARDED_KNOB_KWARGS
     )
     assert not base.GENERATE_KWARGS & base.ROUTER_CONSUMED_KWARGS
-    assert set(base.CONTENT_KWARGS) <= base.PROVIDER_OPTION_KWARGS
+    assert set(base.CONTENT_KWARGS) <= (
+        base.PROVIDER_OPTION_KWARGS | base.DISPATCH_CONSUMED_KWARGS
+    )
     assert set(base.CONTENT_LIST_KWARGS) <= base.PROVIDER_OPTION_KWARGS
     assert len(base.PROVIDER_OPTION_KWARGS) == 10
 

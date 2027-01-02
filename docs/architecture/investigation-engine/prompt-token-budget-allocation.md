@@ -717,8 +717,19 @@ keeps the largest render that fits. The stubs, ids, fence structure and the
 notice's own cap stay, and a cut user message is marked as cut. The measure is
 cl100k when tiktoken can load it and the UTF-8 byte count when it cannot, so it
 never understates. It covers the prompt the engine assembles: the response
-schema some providers need in the prompt is appended later, outside every prompt
-budget, the main prompt's too.
+schema some providers need in the prompt is added when the call is sent, outside
+every prompt budget, the main prompt's too.
+
+**The files' room (#3726).** A model that is shown the schema in the request's
+format is not sent it as text (`schema_reaches_model`). On the answer after a
+gathering step, which can open no file, the room that leaves goes to the case's
+files. The prompt is that of the steps above, byte for byte, except for the evidence
+block: every section is sized with the block as fitted without the room, and the
+block is then replaced by that fit with the room added to it. So no file, row or
+quote is shown less fully for it. The room is the tokens of that text, never past the
+model's window, and what the block does not use of it stays unused.
+The fallback prompt gets no such room. A fallback provider that needs the text is
+sent the larger prompt and the text, so up to that many tokens more than before.
 
 When the window is unknown (local/uncurated) and the caller sets no cap (§3),
 there is no hard limit to check;
@@ -834,7 +845,8 @@ evidence renderer and the backstop already hold; nothing is rendered to measure.
 
 - **Per-turn record.** One INFO `prompt_allocation` line per turn, and the same
   record on the turn history (`TurnProgress.prompt_allocation`, never rendered
-  into a prompt): the resolved target and hard ceiling, the assembled total,
+  into a prompt): the resolved target (with the files' room, §7) and hard ceiling,
+  the assembled total,
   the uncut total (assembled plus what budget cuts withheld, each up to its own
   cap), `{natural, allotted, cause}` for each section cut, the fallback reason,
   and the journal's entries and those not shown whole by `entry_type`. It is
@@ -856,8 +868,8 @@ evidence renderer and the backstop already hold; nothing is rendered to measure.
   same function.
 - Not counted: a question on a resolved or closed case, answered through its
   own build (`terminal_turns.py`). Evidence's natural size leaves out its fixed
-  item caps (the per-item character cap, the five most recent engine
-  inferences), which are not budget.
+  item caps (the per-item character cap, save where the files' room lifts it, §7, and the
+  five most recent engine inferences), which are not budget.
 
 ---
 

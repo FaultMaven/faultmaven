@@ -88,7 +88,7 @@ class StructuredOutputStrategy:
     # Mode to use for requests
     mode: StructuredOutputMode
 
-    # Whether to include full schema in prompt text
+    # Whether the call carries the schema's text (sent or not: ``schema_reaches_model``)
     include_schema_in_prompt: bool
 
     # response_format value to send (if applicable)
@@ -100,6 +100,20 @@ class StructuredOutputStrategy:
     def __post_init__(self):
         if self.extra_config is None:
             self.extra_config = {}
+
+
+def schema_reaches_model(provider: Any, model: Optional[str], shape: Any) -> bool:
+    """Whether ``model`` is shown the schema in ``shape``, the format, so the call
+    needs no copy of it as text (#3726): a strict one, on a model the provider
+    declares STRICT and answers ``shows_strict_schema`` for."""
+    return (
+        type(shape) is dict
+        and shape.get("type") == "json_schema"
+        and shape.get("json_schema", {}).get("strict") is True
+        and provider.shows_strict_schema(model) is True
+        and provider.get_structured_output_capability(model)
+        is StructuredOutputCapability.STRICT
+    )
 
 
 def create_strategy_for_capability(
@@ -149,7 +163,7 @@ def create_strategy_for_capability(
         return StructuredOutputStrategy(
             capability=capability,
             mode=StructuredOutputMode.JSON_SCHEMA_STRICT,
-            include_schema_in_prompt=True,  # Include for redundancy
+            include_schema_in_prompt=True,  # For a receiver that needs it (#3726)
             response_format={
                 "type": "json_schema",
                 "json_schema": {
