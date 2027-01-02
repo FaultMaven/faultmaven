@@ -197,6 +197,9 @@ class _Adapter:
     def get_structured_output_capability(self, model=None):
         return StructuredOutputCapability.STRICT
 
+    def shows_strict_schema(self, model=None) -> bool:
+        return False
+
     def get_structured_output_strategy(self, schema, model=None):
         return create_strategy_for_capability(StructuredOutputCapability.STRICT, schema)
 
