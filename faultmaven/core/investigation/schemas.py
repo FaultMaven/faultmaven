@@ -2077,9 +2077,9 @@ class OpenCaseResponse(BaseInteractionResponse):
     system_state_report: Optional[StateReport] = Field(
         default=None,
         description=(
-            "Set when the user's CURRENT message tells you the state of their "
-            "system (it's stable, it's working now, the error is gone, the fix "
-            "worked, it's still failing) and they submitted no data showing it. "
+            "Set when the user's CURRENT message reports the state of their "
+            "system (it works now, it's still failing), no data they sent shows "
+            "it as it is now, and you are not waiting for the output that would. "
             "Leave empty otherwise."
         ),
     )
