@@ -666,13 +666,14 @@ def test_each_blocker_kind_reopens_by_its_own_rule():
 #: both TREATMENT texts and the tool-less MITIGATION one: each asks for data as
 #: LISTED FILES says. The two with-tools rows were recaptured when the runbook
 #: search became the model's choice, and both TREATMENT rows for #3709, which cut
-#: what that stage's schema or prompt lacks.
+#: what that stage's schema or prompt lacks. #3734 recaptured both MITIGATION rows:
+#: one item says when to correct the problem statement.
 _STAGE_DIGESTS_ON_MAIN = {
     ("mitigation", "tools"): (
-        "7b05c98787f30bbe0521bc21deb702e2c0fde0a27424ad10bf3215dc0d9d2ae8"  # pragma: allowlist secret
+        "b8b907e230d07d83979d45b19e4bd91a120676a8a3fb8fd5114e8a74c0654de3"  # pragma: allowlist secret
     ),
     ("mitigation", "toolless"): (
-        "e48e87a8ff874a547d487e37e477b4dd8d922ed96b7e6cff703d72e7fa42957d"  # pragma: allowlist secret
+        "4b7a43d195a8fee50601e72f89866a0a863b99c833ee01c678e0fd53cb2115ed"  # pragma: allowlist secret
     ),
     ("treatment", "tools"): (
         "45b57d0407799e1619f41f70fbf32b89293561e9deddb97a1a96e1af3f8393c9"  # pragma: allowlist secret
