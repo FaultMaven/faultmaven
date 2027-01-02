@@ -66,7 +66,13 @@ tiny tool-call (~180 output tokens) — carries a ~22K prompt.
    is as large as the size effect. Indicative, not acceptance: simulator
    cases, short user messages, and single-shot sends with no tool recourse.
    The question is answered for this corpus. Case room is won back by
-   shrinking the fixed template, not by raising the target.
+   shrinking the fixed template, not by raising the target. The one exception is
+   the answer after a gathering step whose model is shown the reply schema in the
+   request's format (#3726): it grows by no more than the schema's text it is no
+   longer sent
+   ([Prompt Token Budget §7](./prompt-token-budget-allocation.md)). That is not the
+   36K that was tested, which grew every step's request, those that can open a file
+   too, and still sent the schema twice. This request is no larger than before.
 2. **DA-turn evidence = structural index + addressable stub only.** In
    Directed-Analysis turns the base carries the file's addressable stub (`file_id`,
    `data_type`, `file_backed`) + `search_map`, **not** the ~19K `file_extract`; the

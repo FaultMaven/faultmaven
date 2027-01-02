@@ -2,6 +2,7 @@
 
 The router shapes a call before the registry picks the provider. The dispatch
 fits a strict ``json_schema`` to the receiving provider's declared capability,
+adds the schema's text where the model is not shown the format's (#3726),
 and Fireworks refuses the tools its denylisted models cannot carry.
 """
 
@@ -10,12 +11,20 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from faultmaven.exceptions import CallShapeUnsupported, LLMException
-from faultmaven.infrastructure.llm.dispatch import send_to_model
+from faultmaven.exceptions import (
+    CallShapeUnsupported,
+    LLMException,
+    RawModelContentRefused,
+)
+from faultmaven.infrastructure.llm.dispatch import route_model_call, send_to_model
+from faultmaven.infrastructure.llm.providers.azure_provider import AzureProvider
 from faultmaven.infrastructure.llm.providers.base import LLMResponse, ProviderConfig
 from faultmaven.infrastructure.llm.providers.fireworks_provider import (
     FireworksProvider,
 )
+from faultmaven.infrastructure.llm.providers.gemini import GeminiProvider
+from faultmaven.infrastructure.llm.providers.groq_provider import GroqProvider
+from faultmaven.infrastructure.llm.providers.openai_provider import OpenAIProvider
 from faultmaven.infrastructure.llm.providers.openrouter_provider import (
     OpenRouterProvider,
 )
@@ -23,10 +32,11 @@ from faultmaven.infrastructure.llm.providers.registry import (
     ProviderRegistry,
     ProviderState,
 )
+from faultmaven.infrastructure.llm.router import LLMRouter
 from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputCapability as Cap,
 )
-from tests.model_content import vetted
+from tests.model_content import vetted, vetted_kwargs
 
 pytestmark = [pytest.mark.unit, pytest.mark.llm]
 
@@ -241,3 +251,98 @@ async def test_openrouter_receives_the_shape_its_route_declares(
         await send_to_model(provider, prompt=vetted("q"), response_format=STRICT_SCHEMA)
 
     assert session.post.call_args.kwargs["json"]["response_format"] == expected
+
+
+# --- the schema's text follows the format the receiver gets (#3726) ----------
+
+SCHEMA_TEXT = "\nAnswer with JSON matching: {...}"
+
+
+class _NewAdapter(OpenAIProvider):
+    LABEL = "new"
+
+
+def _adapter(cls, model, failure=None):
+    """A real adapter for ``model`` whose transport records, and sends nothing."""
+    config = ProviderConfig(
+        name=cls.LABEL,
+        api_key="test-key-not-real",
+        base_url="https://api.example.com/v1",
+        models=[model],
+        default_model=model,
+    )
+    provider = cls(config)
+    provider._generate = AsyncMock(side_effect=failure, return_value=_response())
+    return provider
+
+
+def _lenient():
+    shape = {**STRICT_SCHEMA["json_schema"], "strict": False}
+    return {"type": "json_schema", "json_schema": shape}
+
+
+@pytest.mark.parametrize(
+    "cls,model,sent,texts",
+    [
+        (OpenAIProvider, "gpt-6-luna", STRICT_SCHEMA, 0),
+        (AzureProvider, "gpt-6-luna-1", STRICT_SCHEMA, 0),
+        # The model does not get a strict schema.
+        (AzureProvider, "my-deployment", STRICT_SCHEMA, 1),
+        (OpenAIProvider, "gpt-6-luna", _lenient(), 1),
+        (OpenAIProvider, "gpt-6-luna", JSON_OBJECT, 1),
+        (OpenAIProvider, "gpt-6-luna", None, 1),
+        # Strict, but nobody has measured that the model is shown it.
+        (OpenRouterProvider, "openai/gpt-6-luna", STRICT_SCHEMA, 1),
+        (GroqProvider, "openai/gpt-oss-20b", STRICT_SCHEMA, 1),
+        (GeminiProvider, "gemini-3.8-flash", STRICT_SCHEMA, 1),
+        (_NewAdapter, "gpt-6-luna", STRICT_SCHEMA, 1),
+        # Best effort.
+        (FireworksProvider, "accounts/fireworks/models/x", STRICT_SCHEMA, 1),
+    ],
+)
+async def test_the_schemas_text_is_sent_where_the_model_is_not_shown_it(
+    cls, model, sent, texts
+):
+    provider = _adapter(cls, model)
+    await send_to_model(
+        provider,
+        prompt=vetted("q"),
+        schema_text=vetted(SCHEMA_TEXT),
+        response_format=sent,
+    )
+    received = provider._generate.await_args.kwargs
+    assert received["prompt"] == "q" + SCHEMA_TEXT * texts
+    assert type(received["prompt"]) is str and "schema_text" not in received
+
+
+@pytest.mark.parametrize(
+    "call", [{"prompt": "q"}, {"messages": [{"role": "user", "content": "q"}]}]
+)
+async def test_text_that_cannot_be_sent_is_refused(call):
+    """Unchecked text, and text with no prompt to add it to."""
+    call = vetted_kwargs(call)
+    text = SCHEMA_TEXT if "prompt" in call else vetted(SCHEMA_TEXT)
+    provider = _adapter(OpenAIProvider, "gpt-6-luna")
+    with pytest.raises(RawModelContentRefused, match="schema_text"):
+        await send_to_model(provider, schema_text=text, **call)
+    with pytest.raises(RawModelContentRefused, match="schema_text"):
+        route_model_call(AsyncMock(), schema_text=text, **call)
+    provider._generate.assert_not_awaited()
+
+
+async def test_a_fallback_is_sent_the_text_the_primary_was_not():
+    down = LLMException("down", status_code=503)
+    primary = _adapter(AzureProvider, "gpt-6-luna-1", failure=down)
+    fallback = _adapter(FireworksProvider, "accounts/fireworks/models/x")
+    with patch(
+        "faultmaven.infrastructure.llm.router.get_registry",
+        return_value=_registry(primary, fallback),
+    ):
+        await LLMRouter().route(
+            prompt=vetted("q"),
+            schema_text=vetted(SCHEMA_TEXT),
+            response_format=STRICT_SCHEMA,
+        )
+    assert primary._generate.await_args.kwargs["prompt"] == "q"
+    assert fallback._generate.await_args.kwargs["prompt"] == "q" + SCHEMA_TEXT
+    assert _sent_format(fallback) == JSON_OBJECT

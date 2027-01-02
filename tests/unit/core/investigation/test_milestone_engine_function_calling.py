@@ -185,6 +185,7 @@ class TestMilestoneEngineFunctionCalling:
         # Should NOT include "## RESPONSE FORMAT" section
         assert "## RESPONSE FORMAT" not in prompt
         assert "You MUST respond with valid JSON" not in prompt
+        assert "schema_text" not in call_kwargs
 
 
 if __name__ == "__main__":

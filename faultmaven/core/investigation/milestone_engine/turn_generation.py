@@ -155,6 +155,7 @@ async def _generate_turn_response(
         sizing_model: Optional[str] = model_name,
         gathered_results: Sequence[str] = (),
         observation_tokens: int = 0,
+        files_room: int = 0,
     ) -> str:
         return get_prompt_for_case(
             case,
@@ -174,6 +175,7 @@ async def _generate_turn_response(
             prompt_report=prompt_report,
             gathered_results=gathered_results,
             observation_tokens=observation_tokens,
+            files_room=files_room,
         )
 
     def _build_tool_loop_base(

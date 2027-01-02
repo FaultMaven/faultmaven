@@ -36,7 +36,7 @@ capability = provider.get_structured_output_capability(model)
 1. **Detection**: `BaseLLMProvider.get_structured_output_capability()` checks the centralized capability registry
 2. **Strategy**: `get_structured_output_strategy()` creates a strategy with appropriate mode and configuration
 3. **Execution**: `milestone_engine` uses the strategy to:
-   - Conditionally include schema in prompt (for BEST_EFFORT/NONE modes)
+   - Pass the schema's text, which the send adds to the prompt unless the model is shown the schema in `response_format` (`schema_reaches_model`, #3726)
    - Use correct response_format (json_schema vs json_object)
    - Apply provider-specific configurations
 
@@ -54,14 +54,16 @@ capability = provider.get_structured_output_capability(model)
 schema = InquiryResponse.model_json_schema()
 strategy = provider.get_structured_output_strategy(schema)
 
-# Conditionally include schema in prompt based on capability
+# The schema as text; the send adds it only for a model that needs it
+schema_text = None
 if strategy.include_schema_in_prompt:
-    prompt = f"{prompt}\n\nSchema: {json.dumps(schema)}"
+    schema_text = non_case_text(f"\n\nSchema: {json.dumps(schema)}")
 
 # Use strategy-determined response_format
 response = await send_to_model(
     provider,
     prompt=prompt,
+    schema_text=schema_text,
     response_format=strategy.response_format
 )
 ```

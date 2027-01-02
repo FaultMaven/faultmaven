@@ -11,7 +11,8 @@ first checks the call's model-bound content:
 * the content keywords (``CONTENT_KWARGS``) are minted text, and every element
   of the content-list keywords (``CONTENT_LIST_KWARGS``: ``stop_sequences``)
   is too;
-* every keyword is one an adapter reads (``GENERATE_KWARGS``).
+* every keyword is one an adapter reads (``GENERATE_KWARGS``) or this module
+  uses up (``schema_text``, added to the ``prompt`` it needs).
 
 A call that fails the check is REFUSED (:func:`refuse`): it raises
 :class:`RawModelContentRefused` before any network I/O and nothing is sent.
@@ -74,6 +75,7 @@ from faultmaven.exceptions import RawModelContentRefused
 from faultmaven.infrastructure.llm.providers.base import (
     CONTENT_KWARGS,
     CONTENT_LIST_KWARGS,
+    DISPATCH_CONSUMED_KWARGS,
     FORWARDED_KNOB_KWARGS,
     GENERATE_KWARGS,
     PROVIDER_API_KWARGS,
@@ -82,6 +84,7 @@ from faultmaven.infrastructure.llm.providers.base import (
 )
 from faultmaven.infrastructure.llm.structured_output_capability import (
     StructuredOutputCapability,
+    schema_reaches_model,
 )
 from faultmaven.infrastructure.security.model_content import (
     BAD_SHAPE,
@@ -129,11 +132,13 @@ def model_call_violations(
             violation = text_violation(kwargs[key], key, key)
             if violation is not None:
                 found.append(violation)
+    if prompt is None and kwargs.get("schema_text") is not None:
+        found.append(ContentViolation("schema_text", BAD_SHAPE, "schema_text"))
     for key in CONTENT_LIST_KWARGS:
         if key in kwargs and kwargs[key] is not None:
             found.extend(_text_list_violations(kwargs[key], key))
     for key in sorted(kwargs):
-        if key not in GENERATE_KWARGS:
+        if key not in GENERATE_KWARGS | DISPATCH_CONSUMED_KWARGS:
             found.append(ContentViolation("kwargs", UNKNOWN_KWARG, key_names([key])))
     return found
 
@@ -250,8 +255,8 @@ def _fit_to_provider(provider: Any, kwargs: Dict[str, Any]) -> None:
     may declare less.
 
     Below STRICT it becomes ``json_object`` (BEST_EFFORT and FUNCTION_CALLING
-    alike), and NONE gets no ``response_format``; the STRICT strategy already
-    puts the schema in the prompt. A ``json_object`` is never changed, and a
+    alike), and NONE gets no ``response_format``; the send then adds the schema's
+    text to the prompt. A ``json_object`` is never changed, and a
     call shaped for its own provider is unchanged. ``tools`` a provider cannot
     carry are each transport's to fit or refuse (#2016).
     """
@@ -279,7 +284,9 @@ async def send_to_model(
     concrete provider (the engine's dedicated DA provider, the connection
     check). The check runs on the values (:func:`model_call_violations`); a
     violation is refused (:func:`refuse`) before any network I/O, and the
-    call is fitted to the provider (:func:`_fit_to_provider`).
+    call is fitted to the provider (:func:`_fit_to_provider`). ``schema_text``
+    is then added to the end of the prompt, unless this provider shows the model
+    the schema in the format it is sent (``schema_reaches_model``, #3726).
     ``_generate`` then receives plain values: exact ``str`` text (unwrapped
     with ``str.__str__``) and message dicts copied only where something
     changes.
@@ -320,9 +327,14 @@ async def send_to_model(
             kwargs[key] = type(value)(plain_text(item) for item in value)
     _fit_to_provider(provider, kwargs)
     model = kwargs.pop("model", None)
+    prompt, schema_text = plain_text(prompt), kwargs.pop("schema_text", None)
+    if schema_text and not schema_reaches_model(
+        provider, model, kwargs.get("response_format")
+    ):
+        prompt += schema_text
     try:
         return await provider._generate(
-            prompt=plain_text(prompt),
+            prompt=prompt,
             model=model,
             max_tokens=kwargs.pop("max_tokens", 1000),
             temperature=kwargs.pop("temperature", 0.7),
@@ -339,11 +351,11 @@ async def send_to_model(
 _UNSET: Any = object()
 
 #: The keywords ``LLMRouter.route`` declares besides ``prompt``: the only ones
-#: the seam hands a router. Its three disjoint groups, each pinned to
+#: the seam hands a router. Its four disjoint groups, each pinned to
 #: ``route()``'s signature (``test_router_knobs_never_reach_a_provider.py``),
 #: and the set itself pinned to it (``test_route_model_call_1998.py``). Read
 #: here from the providers' module, so this module never imports the router.
-ROUTE_KWARGS: FrozenSet[str] = (
+ROUTE_KWARGS: FrozenSet[str] = DISPATCH_CONSUMED_KWARGS | (
     ROUTER_CONSUMED_KWARGS | FORWARDED_KNOB_KWARGS | PROVIDER_API_KWARGS
 )
 
@@ -372,7 +384,7 @@ def route_model_call(
     ``route()``'s, passed through unchanged; ``prompt`` reaches the router only
     when the caller passed it.
 
-    It checks the call's model-bound content — ``prompt`` and ``messages``,
+    It checks the call's model-bound content — ``prompt``, ``messages``, ``schema_text``,
     the same check ``route()`` runs at entry (:func:`model_call_violations`)
     — before any router runs, real or a test's double: a test that replaces
     the router still exercises the check, at the line it drives. And it
@@ -396,7 +408,9 @@ def route_model_call(
     refuse(
         "router",
         model_call_violations(
-            None if prompt is _UNSET else prompt, kwargs.get("messages"), {}
+            None if prompt is _UNSET else prompt,
+            kwargs.get("messages"),
+            {"schema_text": kwargs.get("schema_text")},
         )
         + _route_keyword_violations(kwargs),
     )

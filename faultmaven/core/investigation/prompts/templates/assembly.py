@@ -644,6 +644,7 @@ def get_prompt_for_case(
     prompt_report: Optional[PromptReport] = None,
     gathered_results: Sequence[str] = (),
     observation_tokens: int = 0,
+    files_room: int = 0,
 ) -> str:
     """Build the final prompt based on case state and stage.
 
@@ -704,6 +705,9 @@ def get_prompt_for_case(
             the prompt's target, as the tool loop's messages do (#3625): the
             target rises by what they need of it, never past the model's
             window, and that room is theirs. 0: they share the target.
+        files_room: The most the prompt may grow by, never past the model's
+            window, for the text of the case's files first (#3726): the tokens
+            of the reply schema's text, where the send leaves it out.
 
     Returns:
         Formatted prompt for the LLM
@@ -925,6 +929,7 @@ def get_prompt_for_case(
         build=build,
         gathered_results=gathered_results,
         observation_tokens=observation_tokens,
+        files_room=files_room,
     )
     # The overflow/starvation backstop returned the minimal fallback in place
     # of the assembled prompt.
@@ -952,6 +957,7 @@ def _budgeted_prompt(
     build: Optional["_PromptBuild"] = None,
     gathered_results: Sequence[str] = (),
     observation_tokens: int = 0,
+    files_room: int = 0,
 ) -> str:
     """Whole-prompt token-budget accountant + overflow/starvation backstop.
 
@@ -1023,6 +1029,7 @@ def _budgeted_prompt(
         kb_lookup=kb_lookup,
         narration_fold=narration_fold,
         build=build,
+        files_room=files_room,
     )
 
 
@@ -1074,6 +1081,7 @@ def _assemble_allocated(
     kb_lookup: Optional[KbLookup] = None,
     narration_fold: Optional[NarrationFold] = None,
     build: Optional[_PromptBuild] = None,
+    files_room: int = 0,
 ) -> str:
     """Allocator assembly: template-aware section budget + backstop (§4/§6/§7).
 
@@ -1247,6 +1255,17 @@ def _assemble_allocated(
                 "action": "reassembled_at_tighter_budget",
             },
         )
+
+    # The files' room (#3726) is added to what the prompt takes without it, so the
+    # prompt grows by no more than the room, and the other sections keep theirs.
+    room = files_room if ceiling is None else min(files_room, ceiling - total)
+    slack = margin + _GATHERED_WRAP_TOKENS  # what the sizing below leaves unused
+    if room > slack:
+        files_cap = count(ctx["evidence"]) + room - slack
+        resolved = dataclasses.replace(resolved, prompt_target=total + room)
+        ctx = build_ctx(total + room - template_overhead - margin, files_cap=files_cap)
+        prompt = render(ctx)
+        total = count(prompt)
 
     logger.debug(
         "prompt_budget_ok",

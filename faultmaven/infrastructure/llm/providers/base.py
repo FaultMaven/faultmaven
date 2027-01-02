@@ -29,7 +29,7 @@ from faultmaven.infrastructure.llm.structured_output_capability import (
     create_strategy_for_capability,
 )
 
-# The keywords ``LLMRouter.route`` accepts, in three groups by what happens to
+# The keywords ``LLMRouter.route`` accepts, in four groups by what happens to
 # them. Together they are the ONE place the router's call surface is declared:
 # a provider's ``_merge_extra_kwargs`` discards ``ROUTER_LEVEL_KWARGS``, and
 # ``tests/unit/infrastructure/llm/test_router_knobs_never_reach_a_provider.py``
@@ -118,8 +118,12 @@ GENERATE_KWARGS: FrozenSet[str] = (
     FORWARDED_KNOB_KWARGS | PROVIDER_API_KWARGS | PROVIDER_OPTION_KWARGS
 )
 
+# DISPATCH-CONSUMED: forwarded by the router and used up by the dispatch, so no
+# adapter receives it: the reply schema as prompt text (#3726).
+DISPATCH_CONSUMED_KWARGS: FrozenSet[str] = frozenset({"schema_text"})
+
 #: The keywords that carry text to the model: minted ``ModelText`` only.
-CONTENT_KWARGS = ("system", "preamble")
+CONTENT_KWARGS = ("system", "preamble", "schema_text")
 
 #: The keywords that carry a list of text to the model: every element a minted
 #: ``ModelText`` (a literal through ``non_case_text``), as for ``system``.

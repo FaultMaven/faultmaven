@@ -68,6 +68,9 @@ class AzureProvider(OpenAIProvider):
     #: the model dispatch reads statically for its own reports (#1998).
     LABEL = "azure"
 
+    #: As the prompt cache's counts show (``schema_reaches_model``, #3726).
+    SHOWS_STRICT_SCHEMA = True
+
     @property
     def provider_name(self) -> str:
         return self.LABEL

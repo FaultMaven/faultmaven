@@ -363,7 +363,9 @@ class TestToolResultsAreRedactedBeforeTheModelSeesThem:
 def _violations(call_kwargs: dict) -> list:
     """The model boundary's own verdict on what a call carried (#1998)."""
     return model_call_violations(
-        call_kwargs.get("prompt"), call_kwargs.get("messages"), {}
+        call_kwargs.get("prompt"),
+        call_kwargs.get("messages"),
+        {"schema_text": call_kwargs.get("schema_text")},
     )
 
 
@@ -480,8 +482,8 @@ class TestEverySendIsMinted:
         [call] = sent
         assert _violations(call) == []
         assert call["prompt"].startswith(f"PROMPT {PSEUDONYM}\n\n")
-        assert "You MUST respond with valid JSON" in call["prompt"]
         assert provenance(call["prompt"]) == ("case", True)
+        assert "You MUST respond with valid JSON" in call["schema_text"]
 
 
 # ---------------------------------------------------------------------------

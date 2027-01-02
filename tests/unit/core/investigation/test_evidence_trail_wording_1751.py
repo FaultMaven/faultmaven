@@ -31,7 +31,7 @@ on the three models, or reword it.
 
 **What it deliberately does not walk.**
 
-- The json_object / prompt-only path (``_schema_prompt_instruction``) and the
+- The json_object / prompt-only path (``_schema_text``) and the
   ``json_schema`` response_format path. Both carry the same model text, but
   they reach only non-Claude providers: Anthropic, and OpenRouter's Claude
   routes, run FUNCTION_CALLING with ``include_schema_in_prompt=False``, so a

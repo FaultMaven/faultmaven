@@ -28,8 +28,13 @@ Instead of hardcoding provider-specific logic throughout the codebase, this syst
 
 4. **`milestone_engine/generation.py`** (`StructuredOutputGenerator`) - Consumer of capability system
    - Uses `get_structured_output_strategy()` to determine approach
-   - Conditionally includes schema in prompt
+   - Passes the schema's text beside the prompt (`schema_text`), except for function calling
    - Uses strategy-determined `response_format`
+
+5. **`dispatch.py`** (`send_to_model`) - Adds that text to the prompt of the provider it sends to, unless
+   `schema_reaches_model()` says the model is shown the schema in `response_format`: a strict `json_schema`, a
+   model declared STRICT, and an adapter whose own class sets `SHOWS_STRICT_SCHEMA` (OpenAI's and Azure's). A
+   subclass or a new adapter keeps the text until it is measured and says so (#3726).
 
 ### Capability Levels
 
@@ -69,7 +74,7 @@ Instead of hardcoding provider-specific logic throughout the codebase, this syst
 │                                                                      │
 │  - capability: StructuredOutputCapability                           │
 │  - mode: StructuredOutputMode                                       │
-│  - include_schema_in_prompt: bool                                   │
+│  - include_schema_in_prompt: bool (the send decides, #3726)         │
 │  - response_format: Optional[Dict]                                  │
 │  - extra_config: Dict                                               │
 └─────────────────────────────────────────────────────────────────────┘
@@ -83,7 +88,7 @@ Instead of hardcoding provider-specific logic throughout the codebase, this syst
 # milestone_engine/engine.py - OLD APPROACH
 response_format = create_response_format_json_schema(schema_model)
 
-# PROBLEM: Always includes schema in prompt, even for STRICT-capable models
+# PROBLEM: Always includes schema in prompt, even where the format shows it
 schema_json = json.dumps(schema_model.model_json_schema(), indent=2)
 prompt_with_schema = f"{prompt}\n\nSchema: {schema_json}"
 
@@ -112,12 +117,10 @@ if effective_model not in STRICT_JSON_SCHEMA_MODELS:
 schema = schema_model.model_json_schema()
 strategy = self.llm_provider.get_structured_output_strategy(schema)
 
-# Conditionally include schema based on provider capability
-if strategy.include_schema_in_prompt:
-    schema_json = json.dumps(schema, indent=2)
-    final_prompt = f"{prompt}\n\nSchema: {schema_json}"
-else:
-    final_prompt = prompt
+# The schema's text goes beside the prompt; the send adds it where the model
+# is not shown the schema in response_format
+final_prompt = prompt + _schema_rules(schema)
+schema_text = _schema_text(schema) if strategy.include_schema_in_prompt else None
 
 # Apply strategy-specific parameters
 if strategy.mode == StructuredOutputMode.FUNCTION_CALLING:
@@ -132,6 +135,7 @@ else:
     # Use response_format (OpenAI, Groq, etc.)
     generate_params = {
         "prompt": final_prompt,
+        "schema_text": schema_text,
         "response_format": strategy.response_format
     }
 
@@ -183,8 +187,8 @@ if "response_format" in kwargs:
 - Easy to verify behavior across providers
 
 ### 5. Performance Optimization
-- STRICT-capable models: No schema in prompt (saves tokens)
-- BEST_EFFORT models: Schema in prompt only when needed
+- STRICT models on OpenAI and Azure: no schema in the prompt, because the model is shown the format's
+- Every other model answering without a tool: the schema in the prompt
 - Optimal approach for each provider/model
 
 ## Adding Support for New Providers
@@ -321,7 +325,7 @@ Different capability modes have different token overhead:
 
 | Mode | Token Overhead | Schema Location | Best For |
 |------|----------------|-----------------|----------|
-| **STRICT** | Low | In `response_format` (not counted as input) | OpenAI, Groq strict models |
+| **STRICT** | Medium | In `response_format`, which OpenAI and Azure show the model as input; also in prompt text elsewhere | OpenAI, Groq strict models |
 | **BEST_EFFORT** | Medium | In prompt text (~5-10KB for complex schemas) | Most models |
 | **FUNCTION_CALLING** | **High** | In `tools` parameter (counted as input) | Anthropic Claude |
 | **NONE** | Medium | In prompt text only | Legacy models |

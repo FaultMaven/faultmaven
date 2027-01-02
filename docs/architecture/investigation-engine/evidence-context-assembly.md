@@ -237,7 +237,12 @@ The budget is a share of the prompt's own target, not a fixed character count.
   the section budget (§2.1).
 - Accounting is in **tokens** (via `faultmaven.utils.token_estimation`), with the
   char≈token/4 fallback when a tokenizer is unavailable. The per-item cap
-  (`max_chars_per_item`) still bounds any one structural index. What it keeps
+  (`max_chars_per_item`) still bounds any one structural index, except where the
+  prompt has the files' room
+  ([Prompt Token Budget §7](./prompt-token-budget-allocation.md), #3726): there, once
+  every file has what it gets without that exception, each earlier file that was cut
+  is shown whole if it fits and is at most four item caps long, the previous turn's
+  first, then the smallest. What the cap keeps
   (`_cut_to_item_cap`, `context_builder/evidence.py`, #3595): an extractor's
   index and a page capture keep their start, because the extractor or the
   relevance rerank put what matters first. Raw text, such as pasted command

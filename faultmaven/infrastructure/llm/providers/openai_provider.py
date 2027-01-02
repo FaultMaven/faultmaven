@@ -61,6 +61,10 @@ class OpenAIProvider(BaseLLMProvider):
     #: the model dispatch reads statically for its own reports (#1998).
     LABEL = "openai"
 
+    #: The model is shown a strict ``response_format``'s schema, as on Azure. A
+    #: subclass says it for itself (``schema_reaches_model``, #3726).
+    SHOWS_STRICT_SCHEMA = True
+
     @property
     def provider_name(self) -> str:
         return self.LABEL

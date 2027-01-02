@@ -560,9 +560,9 @@ def _treatment_blocked_pending(
     return status == VerificationStatus.TREATMENT_BLOCKED
 
 
-def _schema_prompt_instruction(schema: dict) -> str:
-    """In-prompt schema block for providers that need the schema in prompt
-    text (json_object / prompt_only strategies).
+def _schema_rules(schema: dict) -> str:
+    """The rules for filling the fields of ``schema``, which end the prompt of a
+    call that is not answered through a tool.
 
     ``SCHEMA_INSTRUCTIONS`` documents the investigation-turn output shape —
     ``evidence_trail``, milestone/outcome ``state_updates``, 2-4
@@ -575,14 +575,15 @@ def _schema_prompt_instruction(schema: dict) -> str:
     gets the block iff it actually has the documented shape, rather than by
     class pedigree. The exact JSON schema remains the authority either way.
     """
-    instructions = (
-        f"{SCHEMA_INSTRUCTIONS}\n"
-        if "evidence_trail" in schema.get("properties", {})
-        else ""
-    )
+    if "evidence_trail" in schema.get("properties", {}):
+        return f"\n\n{SCHEMA_INSTRUCTIONS}\n"
+    return "\n\n"
+
+
+def _schema_text(schema: dict) -> str:
+    """``schema`` as prompt text."""
     schema_json = json.dumps(schema, indent=2)
     return (
-        f"\n\n{instructions}"
         "You MUST respond with valid JSON matching this exact schema:\n\n"
         f"```json\n{schema_json}\n```\n\n"
         "IMPORTANT:\n"

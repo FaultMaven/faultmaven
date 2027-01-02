@@ -68,9 +68,9 @@ SITES: dict[tuple[str, str], tuple[int, str]] = {
         _GENERATION,
         "StructuredOutputGenerator._generate_structured_output_inner._request_shape",
     ): (
-        1,
-        "the schema instruction (_schema_prompt_instruction), built from the "
-        "response model's JSON schema, full or reduced after a refusal (#1770)",
+        2,
+        "the field rules (_schema_rules) and the schema's text (_schema_text), "
+        "built from the response model's JSON schema, full or reduced after a refusal (#1770)",
     ),
     (_GENERATION, "StructuredOutputGenerator._redact_tool_result"): (
         2,

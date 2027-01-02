@@ -1037,6 +1037,7 @@ def _render_orphan_file_block(
     given: GivenTools,
     query: str = "",
     advisory: Optional[str] = None,
+    whole: bool = False,
 ) -> str:
     """Render one ``UploadedFile`` as an ``<uploaded_file>`` block.
 
@@ -1086,7 +1087,8 @@ def _render_orphan_file_block(
 
     ``query`` and ``advisory`` are for a file that evidence rows cite: a page
     capture's sections are ordered by the query before the item cap, and the
-    rows' low-confidence advisory stands above the extract.
+    rows' low-confidence advisory stands above the extract. ``whole`` lifts the
+    item cap (#3726).
 
     ``fence`` carries this render's nonce onto every delimiter (#1217): the
     ``file_extract`` / ``search_map`` / ``file_meta`` bodies below are the
@@ -1145,7 +1147,7 @@ def _render_orphan_file_block(
         )
     elif file_extract.strip():
         truncation_note = ""
-        if len(file_extract) > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM:
+        if len(file_extract) > EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM and not whole:
             file_extract, truncation_note = _cut_to_item_cap(
                 file_extract,
                 uf,
@@ -1237,6 +1239,7 @@ def _build_evidence_context(
     head_limit: Optional[int] = None,
     measure: Optional[Callable[[str], int]] = None,
     withheld: Optional[List[int]] = None,
+    whole_files: bool = False,
 ) -> str:
     """Render ``<evidence_collected>`` behind a nonce fence (#1217, #1228).
 
@@ -1271,7 +1274,8 @@ def _build_evidence_context(
     ``withheld``, when given, receives the tokens left out for budget: the
     items skipped and the full renders given way to a summary, so the
     block's natural size is its render plus their sum (#3411). The fixed
-    item caps are not budget, and are not counted.
+    item caps are not budget, and are not counted. ``whole_files`` lifts an
+    earlier file's where room is left (:func:`_fill_to_read`).
     """
     if fence is not None:
         return _render_evidence_block(
@@ -1287,6 +1291,7 @@ def _build_evidence_context(
             head_limit=head_limit,
             measure=measure,
             withheld=withheld,
+            whole_files=whole_files,
         )
     return render_fenced(
         lambda f: _render_evidence_block(
@@ -1302,6 +1307,7 @@ def _build_evidence_context(
             head_limit=head_limit,
             measure=measure,
             withheld=withheld,
+            whole_files=whole_files,
         )
     )
 
@@ -1431,6 +1437,7 @@ def _render_evidence_block(
     head_limit: Optional[int] = None,
     measure: Optional[Callable[[str], int]] = None,
     withheld: Optional[List[int]] = None,
+    whole_files: bool = False,
 ) -> str:
     """Fit ``<evidence_collected>`` to its allotment.
 
@@ -1620,7 +1627,8 @@ def _render_evidence_block(
             text, unnamed, *omitted = _fill_to_search(*rest, user_query)
         else:
             whole = {uf.file_id for uf in in_full}
-            text, unnamed, *omitted = _fill_to_read(*rest, cited, allotment // 5, whole)
+            rest += (cited, allotment // 5, whole, whole_files)
+            text, unnamed, *omitted = _fill_to_read(*rest)
         # INV-4: never drop evidence silently. An earlier file is named, or
         # counted in the grouped line or, in a fit without its room, in the
         # marker; what else did not fit, in the marker.
@@ -1846,6 +1854,10 @@ def _render_row(
     return "  " + fence.open("evidence", attrs) + body + fence.close("evidence") + "\n"
 
 
+#: The longest file shown whole, in item caps: 16,000 characters by default.
+_WHOLE_FILE_CAPS = 4
+
+
 def _fill_to_read(
     case: Case,
     fence: PromptFence,
@@ -1858,6 +1870,7 @@ def _fill_to_read(
     cited: dict,
     names_room: int,
     whole: set,
+    whole_files: bool = False,
 ) -> Tuple[str, list, int, int]:
     """What follows this turn's files on a step that reads them here (#3683).
 
@@ -1866,7 +1879,9 @@ def _fill_to_read(
     relevant rows; a line naming each earlier file no row names, newest first,
     in *names_room* (a fifth of the allotment); the files' own text, the
     previous turn's first, then the smallest, in place of the name line; and the
-    other rows' quotes, last so that they do not keep every text out. *whole*
+    other rows' quotes, last so that they do not keep every text out. With
+    *whole_files*, what is left then shows cut files of up to
+    ``_WHOLE_FILE_CAPS`` item caps whole, in the texts' order (#3726). *whole*
     holds the files this turn's head shows in full. Returns as
     :func:`_fill_to_search`, the inferences counted apart.
     """
@@ -1956,6 +1971,22 @@ def _fill_to_read(
         else:
             whole.discard(uf.file_id)
     quote(shown[EVIDENCE_CONTEXT_RECENT_COUNT:])
+
+    longest = _WHOLE_FILE_CAPS * EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
+    for uf in sorted(
+        (uf for uf in earlier if whole_files and uf.file_id in texts),
+        key=lambda uf: (
+            uf.uploaded_at_turn != current_turn - 1,
+            len(uf.structural_index),
+        ),
+    ):
+        adds, short = cited.get(uf.file_id, {}), texts[uf.file_id]
+        if elements.get(uf.file_id) == short and len(uf.structural_index) <= longest:
+            full = _render_orphan_file_block(
+                uf, current_turn, fence=fence, given=given, whole=True, **adds
+            )
+            if take([full], over=[short]):
+                elements[uf.file_id] = full
 
     text = "".join([*map(line, shown), *inferred])
     text += "".join(elements.get(uf.file_id, "") for uf in earlier)

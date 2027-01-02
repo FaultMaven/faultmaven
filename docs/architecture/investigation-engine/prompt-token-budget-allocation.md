@@ -716,8 +716,17 @@ keeps the largest render that fits. The stubs, ids, fence structure and the
 notice's own cap stay, and a cut user message is marked as cut. The measure is
 cl100k when tiktoken can load it and the UTF-8 byte count when it cannot, so it
 never understates. It covers the prompt the engine assembles: the response
-schema some providers need in the prompt is appended later, outside every prompt
-budget, the main prompt's too.
+schema some providers need in the prompt is added when the call is sent, outside
+every prompt budget, the main prompt's too.
+
+**The files' room (#3726).** A model that is shown the schema in the request's
+format is not sent it as text (`schema_reaches_model`). On the answer after a
+gathering step, which can open no file, the room that leaves goes to the case's
+files: once the prompt is built as above, it is built again with what it took plus
+the tokens of that text, never past the model's window, and the evidence block's cap
+grows by the same. What the files leave goes to the other sections in §5's order.
+The fallback prompt gets no such room. A fallback provider that needs the text is
+sent the larger prompt and the text, so up to that many tokens more than before.
 
 When the window is unknown (local/uncurated) and the caller sets no cap (§3),
 there is no hard limit to check;
@@ -855,8 +864,8 @@ evidence renderer and the backstop already hold; nothing is rendered to measure.
   same function.
 - Not counted: a question on a resolved or closed case, answered through its
   own build (`terminal_turns.py`). Evidence's natural size leaves out its fixed
-  item caps (the per-item character cap, the five most recent engine
-  inferences), which are not budget.
+  item caps (the per-item character cap, which the files' room can lift, §7, and the
+  five most recent engine inferences), which are not budget.
 
 ---
 

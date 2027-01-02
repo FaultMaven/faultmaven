@@ -476,6 +476,7 @@ class LLMRouter(BaseExternalClient, ILLMProvider):
         store_in_cache: bool = True,
         reasoning_intent: Optional[ReasoningIntent] = None,
         min_output_tokens: Optional[int] = None,
+        schema_text: Optional[str] = None,
     ) -> LLMResponse:
         """
         Route request through the centralized provider registry
@@ -536,6 +537,9 @@ class LLMRouter(BaseExternalClient, ILLMProvider):
             warned about here rather than silently given headroom this layer
             cannot correctly guess.
 
+        schema_text: the reply schema as text, which the send adds to the prompt
+            of a provider that needs it (#3726). Not in the cache key or telemetry.
+
         conversion_id: the document conversion this call carries the text of
             (#2575). With ``case_id`` and the enterprise it tags the call's
             trace and span, by which deleting the conversion's draft or
@@ -564,7 +568,8 @@ class LLMRouter(BaseExternalClient, ILLMProvider):
         # signature is closed, so only the content arguments need checking.
         # The registry hands the re-minted values to
         # ``dispatch.send_to_model``, which runs the same check again.
-        refuse("router", model_call_violations(prompt, messages, {}))
+        content = {"schema_text": schema_text}
+        refuse("router", model_call_violations(prompt, messages, content))
 
         # Normalize the reasoning knobs up front, loudly — a typo'd intent or a
         # nonsensical floor is a caller bug and must fail at the call site, not
@@ -650,6 +655,7 @@ class LLMRouter(BaseExternalClient, ILLMProvider):
         sanitized_messages = (
             await sanitizer_pass(messages, self.sanitizer) if messages else None
         )
+        sanitized_schema_text = await sanitizer_pass(schema_text, self.sanitizer)
         prompt_text = plain_text(sanitized_prompt)
         messages_view = plain_messages(sanitized_messages)
 
@@ -740,6 +746,7 @@ class LLMRouter(BaseExternalClient, ILLMProvider):
                 cache_prompt=cache_prompt,
                 reasoning_intent=reasoning_intent,
                 min_output_tokens=min_output_tokens,
+                schema_text=sanitized_schema_text,
                 timeout=self._resolve_timeout(),  # Later than every attempt's
                 retries=0,  # Retries handled inside each provider (rate-limit backoff) and via fallback chain
                 retry_delay=1.0,
@@ -1133,11 +1140,16 @@ class LLMRouter(BaseExternalClient, ILLMProvider):
 
         return primary_provider.supports_tool_calling(model)
 
-    def tools_disable_reasoning(self, model: Optional[str] = None) -> bool:
-        """``BaseLLMProvider.tools_disable_reasoning`` of the primary provider."""
+    @property
+    def primary_provider(self) -> Any:
+        """The first provider of the fallback chain; ``None`` without one."""
         self.registry._ensure_initialized()
         chain = self.registry.get_fallback_chain()
-        primary = self.registry._providers.get(chain[0]) if chain else None
+        return self.registry._providers.get(chain[0]) if chain else None
+
+    def tools_disable_reasoning(self, model: Optional[str] = None) -> bool:
+        """``BaseLLMProvider.tools_disable_reasoning`` of the primary provider."""
+        primary = self.primary_provider
         return primary is not None and primary.tools_disable_reasoning(model)
 
     def get_structured_output_capability(self, model: Optional[str] = None):

@@ -22,7 +22,8 @@ must be one the API accepts, and an unset one is never a value.
 Three layers are pinned here:
 
 1. ``ROUTER_CONSUMED_KWARGS`` + ``FORWARDED_KNOB_KWARGS`` +
-   ``PROVIDER_API_KWARGS`` are exactly ``route()``'s signature, so a parameter
+   ``PROVIDER_API_KWARGS`` + ``DISPATCH_CONSUMED_KWARGS`` are exactly
+   ``route()``'s signature, so a parameter
    cannot be added to the router without being classified. ``route()`` is the
    router's one call surface (#1998 removed ``LLMRouter.generate``, which used
    to filter its keywords through that union).
@@ -53,6 +54,7 @@ from faultmaven.infrastructure.llm.dispatch import (
     send_to_model,
 )
 from faultmaven.infrastructure.llm.providers.base import (
+    DISPATCH_CONSUMED_KWARGS,
     FORWARDED_KNOB_KWARGS,
     PROVIDER_API_KWARGS,
     ROUTER_CONSUMED_KWARGS,
@@ -93,14 +95,15 @@ class TestTheConstantsAreRoutesSignature:
     def test_every_route_keyword_is_classified_exactly_once(self):
         """Adding a parameter to ``route()`` fails here until it is listed as
         router-consumed, a forwarded knob (every provider then discards it
-        unless it translates it) or a provider API field (it is forwarded and
-        sent). That is the whole mechanism: the discard list cannot lag the
+        unless it translates it), a provider API field (it is forwarded and
+        sent) or used up by the dispatch. That is the whole mechanism: the discard list cannot lag the
         router."""
         route_keywords = _route_keywords()
         groups = {
             "ROUTER_CONSUMED_KWARGS": ROUTER_CONSUMED_KWARGS,
             "FORWARDED_KNOB_KWARGS": FORWARDED_KNOB_KWARGS,
             "PROVIDER_API_KWARGS": PROVIDER_API_KWARGS,
+            "DISPATCH_CONSUMED_KWARGS": DISPATCH_CONSUMED_KWARGS,
         }
         for left in groups:
             for right in groups:
@@ -112,7 +115,7 @@ class TestTheConstantsAreRoutesSignature:
         assert route_keywords - classified == set(), (
             f"route() takes keywords the provider discard list does not know: "
             f"{sorted(route_keywords - classified)} — list each in "
-            f"ROUTER_CONSUMED_KWARGS, FORWARDED_KNOB_KWARGS or PROVIDER_API_KWARGS"
+            f"one of {sorted(groups)}"
         )
         assert classified - route_keywords == set(), (
             f"constants name keywords route() no longer takes: "
@@ -807,6 +810,7 @@ def _every_route_keyword() -> dict:
         "tool_choice": "auto",
         "response_format": _JSON_OBJECT,
         "messages": vetted_messages([{"role": "user", "content": "investigate"}]),
+        "schema_text": vetted("the schema"),
     }
     assert set(values) == _route_keywords(), "route() gained a keyword: give it a value"
     return values
