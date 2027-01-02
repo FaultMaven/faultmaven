@@ -284,6 +284,7 @@ async def test_a_completed_that_is_not_confirmed_keeps_the_row(
     assert len(await here.completed()) == landed  # the table's was undone
 
     monkeypatch.setattr(here.records, "write", write)
+    monkeypatch.setattr(base, "RECORD_WRITE_SECONDS", 30)
     assert await here.run() == Pass(finished=1)
     assert await here.left(case) == GONE
 

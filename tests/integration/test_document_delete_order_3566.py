@@ -352,7 +352,10 @@ def _stop(order, patch, step, error):
         if record.state == "completed":
             hangs = step == "completed hangs" and error is not asyncio.CancelledError
             await (_hang if hangs else _raising(error))()
-        return await write(record, *args, **kwargs)
+        await write(record, *args, **kwargs)
+        # Only the hung write gets the short bound: on a busy runner a real one
+        # can outlast it.
+        patch.setattr(base, "RECORD_WRITE_SECONDS", 0.5)
 
     if step == "traces":
         patch.setattr(order.traces, "erase_conversion", _raising(error))
@@ -366,7 +369,6 @@ def _stop(order, patch, step, error):
         patch.setattr(document_deletion, "delete_drafts_naming_item", _raising(error))
     elif step.startswith("completed"):
         patch.setattr(order.records, "write", completed)
-        patch.setattr(base, "RECORD_WRITE_SECONDS", 0.5)
     else:
         name = {"mark": "_mark_deleting", "commit": "_clear_and_delete"}[step]
         _failing_commit(order, patch, name, error("s3://secret-host"))

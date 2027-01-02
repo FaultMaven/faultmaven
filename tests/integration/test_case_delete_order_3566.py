@@ -224,15 +224,16 @@ async def test_a_failure_after_the_mark_ends_in_a_deleted_case(
     async def completed(record, *args, **kwargs):
         if record.state == "completed":
             await (_hang if step == "completed hangs" else _raising())()
-        return await write(record, *args, **kwargs)
+        await write(record, *args, **kwargs)
+        # Only the hung write gets the short bound: on a busy runner a real one
+        # can outlast it.
+        patch.setattr(base, "RECORD_WRITE_SECONDS", 0.5)
 
     with monkeypatch.context() as patch:
         if step == "row":
             patch.setattr(order.repository, "delete", _raising())
         elif step.startswith("completed"):
             patch.setattr(order.records, "write", completed)
-            if step == "completed hangs":
-                patch.setattr(base, "RECORD_WRITE_SECONDS", 0.5)
         else:
             patch.setattr(order.store, "fault", second)
         if dies:
