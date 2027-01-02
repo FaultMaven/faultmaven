@@ -25,9 +25,8 @@ from faultmaven.core.investigation.kb_question import (
     section_heading,
 )
 from faultmaven.core.investigation.milestone_engine.retrieval_scope import (
-    case_retrieval_scope,
+    investigation_scope,
 )
-from faultmaven.utils.runbook_id import is_builtin_item_id
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +115,10 @@ def _query_for(case: Any, question: dict) -> tuple[str, str]:
 
 
 async def look_up_kb_question(deps: Any, case: Any, question: dict) -> KbLookup:
-    """Search the knowledge base the case's driver can read, for ``question``.
+    """Search the runbooks the case uses (``Case.runbook_use``), for ``question``.
+
+    One the case leaves out is not found, and so never named. A case that uses
+    none searches nothing: ``NOT_USED``.
 
     ``deps`` carries ``knowledge_service``, ``team_service`` and
     ``share_repository`` (the engine's dependencies). Never raises: a failure
@@ -125,6 +127,8 @@ async def look_up_kb_question(deps: Any, case: Any, question: dict) -> KbLookup:
     """
     if question["kind"] == "listing":
         return KbLookup(status=KbLookupStatus.LISTING)
+    if case.runbook_use == "none":
+        return KbLookup(status=KbLookupStatus.NOT_USED)
     query, source = _query_for(case, question)
     if not query:
         return KbLookup(status=KbLookupStatus.NO_TOPIC)
@@ -146,12 +150,13 @@ async def look_up_kb_question(deps: Any, case: Any, question: dict) -> KbLookup:
             status=KbLookupStatus.NOT_SEARCHABLE, query=query, query_source=source
         )
     try:
-        # A failed team lookup must not narrow the scope silently: a narrowed
+        # A failed read must not narrow the scope silently: a narrowed
         # search would back a "not found" it did not establish.
-        scope = await case_retrieval_scope(
+        scope = await investigation_scope(
             case,
             team_service=getattr(deps, "team_service", None),
             share_repository=getattr(deps, "share_repository", None),
+            knowledge_service=knowledge_service,
             raise_on_failure=True,
         )
         results = await knowledge_service.search_knowledge(
@@ -198,21 +203,10 @@ async def look_up_kb_question(deps: Any, case: Any, question: dict) -> KbLookup:
     for r in ranked:
         if r.title not in shown_titles and r.title not in others:
             others.append(r.title)
-    use = case.runbook_use
     return KbLookup(
         status=KbLookupStatus.CANDIDATES,
         query=query,
         query_source=source,
         entries=entries,
         other_titles=tuple(others[:KB_QUESTION_MAX_OTHER_TITLES]),
-        all_left_out=use == "none",
-        left_out=frozenset(
-            e["parent_document_id"]
-            for e in entries
-            if e["parent_document_id"]
-            and (
-                use == "none"
-                or (use == "own" and is_builtin_item_id(e["parent_document_id"]))
-            )
-        ),
     )

@@ -51,8 +51,9 @@ none until you turn the built-in ones on.
   afterwards, not the ones that exist
   ([environment variables](../development/environment-variables.md)).
 
-The switches are for the investigation only. If you ask what the knowledge base holds, it
-is still searched, and the reply says which of the runbooks it names the case leaves out.
+The same goes when you ask whether there is a runbook for something: the reply looks only
+at the runbooks the case uses, and says so when it finds none. The Dashboard's Knowledge
+Base page shows every runbook you can read.
 How it works: [Knowledge Base Architecture](../architecture/knowledge-and-ai/knowledge-base-architecture.md).
 
 ## Tools the agent uses during investigation
