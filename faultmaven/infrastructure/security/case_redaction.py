@@ -46,21 +46,25 @@ REDACTION_PLACEHOLDER_RE = re.compile(r"<[A-Z][A-Z0-9_]*_[0-9a-f]+>")
 #: is. Its matches cannot overlap or prefix one another.
 _REVERSE_TOKEN_RE = re.compile(r"<[^<>]+>")
 
-#: A placeholder in a query, its brackets escaped or not.
-_QUERIED_RE = re.compile(rf"\\?({REDACTION_PLACEHOLDER_RE.pattern[:-1]})\\?>")
-#: A piece of a placeholder (its type, few digits or none), or a pattern over one.
-_ADDRESS = r"(?:\b(?:IP|MAC|EMAIL)|[)+*])_ADDRESS"
-_PIECE_RE = re.compile(
-    rf"\b(?:{'|'.join(TYPES)})_\[[^][]*[Aa]-[Ff]"
-    r"|<[A-Z][A-Z0-9_]*_(?!\w)|<(?:[^<>\sa-z]|\\w)*_\[[^][]*[Aa]-[Ff]"
-    rf"|<{_ADDRESS}(?:[.*([]|\\[wS])|{_ADDRESS}_(?:[0-9a-f]{{4,}})?(?!\w)"
-    rf"|(?i:<{_ADDRESS}_(?!\w)|{_ADDRESS}_(?:[0-9a-f]{{8}}|\[[^][]*a-f))"
-)
-_NETWORK_SHAPES = {shape.type: shape.regex for shape in NETWORK}
 #: The markers a query can have: letters of Linear A, which no log holds. ``re``
 #: counts one as a word character, as an address's own ends are.
 _MARKERS = 300
-_AROUND = "\"'`()[]{}<>,;:?!.*“”‘’"
+#: A placeholder in a query; the bracket that ends it can be escaped.
+_QUERIED_RE = re.compile(rf"({REDACTION_PLACEHOLDER_RE.pattern[:-1]})\\?>")
+#: What reads as a placeholder, a part of one or a pattern over some.
+_TYPES = "|".join((*TYPES, "(?:IP|MAC|EMAIL)(?:_ADDRESS)?"))
+_LIKE_ONE_RE = re.compile(
+    rf"<[^\w\s<>]*(?:{_TYPES})(?![A-Za-z0-9])|(?<![A-Za-z0-9])(?:{_TYPES})_(?!\w)"
+    r"|<[^<>\s]*_\[[^][]*[Aa]-[Ff]|<[A-Z][A-Z0-9_]*_[0-9a-f]{16}>"
+    r"|<\[A-Z(?!a-z)|_ADDRESS_(?!\w)|(?i:_ADDRESS_[0-9a-f]{4})"
+)
+_NOT_SOUGHT = (
+    "A file holds the values, not their placeholders. Searched for: an IP, MAC or mail "
+    f"address of this case named by its whole placeholder, at most {_MARKERS} in a "
+    "query. Find anything else that is hidden by the words around it. "
+)
+_NETWORK_SHAPES = {shape.type: shape.regex for shape in NETWORK}
+_AROUND = "\"'`()[]{}<>,;:?!.*“”‘’\\"
 _POSSESSIVE_RE = re.compile("[\"`)*”]{0,3}['’]s$")
 
 
@@ -427,7 +431,7 @@ class CaseRedactionContext:
                     rest.append(word)
                 else:
                     first.append(_POSSESSIVE_RE.sub("", word.strip(_AROUND)))
-            query = " ".join(first + rest)
+            query = " ".join([*dict.fromkeys(first), *rest])
         text, varied = await asyncio.to_thread(_marked, text, named, marks)
         if varied:
             note += f"The file also writes {', '.join(sorted(varied))} another way "
@@ -441,35 +445,28 @@ class CaseRedactionContext:
             return argument, ""
         if address := self._address(argument):
             return address[0], ""
-        return argument, self._not_sought(argument, {})
+        note = self._not_sought(argument, {})
+        return argument, note and f"{note}Here the placeholder must be the whole value."
 
     def _address(self, placeholder: str) -> "Optional[Tuple[str, re.Pattern[str]]]":
         """The address of this case behind ``placeholder``, and what finds it."""
-        value = self._reverse.get(placeholder, "")
-        if value and placeholder.startswith("<EMAIL_ADDRESS_"):
-            mail = rf"(?<!\w)(?<!\w[.%+-]){re.escape(value)}(?![-.]?\w)"
-            return value, re.compile(mail, re.IGNORECASE)
-        shape = _NETWORK_SHAPES.get(placeholder[1:].rpartition("_")[0])
-        return (value, shape) if shape and shape.fullmatch(value) else None
+        entity_type, value = placeholder[1:].rpartition("_")[0], ""
+        if entity_type in ("IP_ADDRESS", "MAC_ADDRESS", "EMAIL_ADDRESS"):
+            value = self._reverse.get(placeholder, "")
+        shape = _NETWORK_SHAPES.get(entity_type)
+        if not (shape and shape.fullmatch(value)):  # a mail or a public IP address
+            whole = rf"(?<!\w)(?<!\w[.%+-]){re.escape(value)}(?![-.]?\w)"
+            shape = re.compile(whole, re.IGNORECASE)
+        return (value, shape) if value else None
 
     def _not_sought(self, query: str, sought: Dict[str, str]) -> str:
-        """The note on the placeholders in ``query`` that are not in ``sought``, and on
-        pieces of one. One of no case of ours (``<ITEM_1>``) is not a placeholder."""
+        """:data:`_NOT_SOUGHT` when ``query`` holds more of placeholders than those in
+        ``sought``. True of every search, so one too many misleads no one."""
+        rest = _QUERIED_RE.sub(lambda m: " " if f"{m[1]}>" in sought else m[0], query)
         held = " ".join(self._reverse)
-        missed = [
-            p
-            for p in dict.fromkeys(f"{m[1]}>" for m in _QUERIED_RE.finditer(query))
-            if p not in sought
-            and (p in held or re.search(r"_ADDRESS_|_[0-9a-f]{16}>", p))
-        ]
-        rest = _QUERIED_RE.sub(" ", query)
         digits = re.findall(r"_[0-9a-f]{6,}|[0-9a-f]{8,}", rest.lower())
-        if _PIECE_RE.search(rest) or any(d in held.lower() for d in digits):
-            missed.append("a placeholder not written as it is shown")
-        if not missed:
-            return ""
-        note = f"Not searched for: {', '.join(missed)}. What is stored may still hold "
-        return note + "the hidden value: search by the words around it. "
+        seen = _LIKE_ONE_RE.search(rest) or any(d in held for d in digits)
+        return _NOT_SOUGHT if seen else ""
 
     def _rebuild_reverse(self) -> None:
         """Rebuild reverse mapping from forward registry.

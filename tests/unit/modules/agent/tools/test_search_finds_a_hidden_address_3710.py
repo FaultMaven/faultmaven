@@ -51,6 +51,12 @@ FILE = "file_aaaaaaaaaaaa"
 IP, MAC, MAIL = "10.0.0.5", "00:1A:2B:3C:4D:5E", "ann.lee@shop.example"
 #: A placeholder that no case registered.
 UNKNOWN = "<IP_ADDRESS_0123456789abcdef>"
+#: The note: true of every search, whatever the query, so it names nothing of it.
+NOTE = (
+    "A file holds the values, not their placeholders. Searched for: an IP, MAC or mail "
+    "address of this case named by its whole placeholder, at most 300 in a query. Find "
+    "anything else that is hidden by the words around it. "
+)
 #: A stored secret: joined, so that no scanner reads one here.
 HIDDEN = "zk8v" + "-qw3rlm"
 MODES = [(s, f) for s in ("keyword", "regex") for f in ("count", "excerpts")]
@@ -367,78 +373,199 @@ async def test_a_placeholder_that_cannot_be_looked_for_is_named(
         text = f"login {HIDDEN}\nstored {query}"
         result = await _search(redaction, text, query, search_type, fmt)
         assert _found(result.data) == [f"stored {query}"], "the search still runs"
-        assert f"Not searched for: {query}." in result.data["hidden_value_note"]
-        assert HIDDEN not in json.dumps(result.data["hidden_value_note"])
+        assert result.data["hidden_value_note"] == NOTE
 
 
 def test_no_secret_type_is_taken_for_an_address():
     for entity_type in set(TYPES) - {"IP_ADDRESS", "MAC_ADDRESS", "EMAIL_ADDRESS"}:
         secret = f"<{entity_type}_0123456789abcdef>"
         value, note = _redaction(**{entity_type: secret}).address_named(secret)
-        assert value == secret and secret in note
+        assert value == secret and note.startswith(NOTE)
 
 
-#: Pieces of ``{0}``, a placeholder of the case (``{1}`` its digits), and patterns.
-PIECES = [
-    "<ip_address_{1}>",
-    "IP_ADDRESS_{1}",
-    "{1}",
-    "<IP_ADDRESS_{1:.5}",
+#: What holds a placeholder, a part of one or a pattern over some. ``DIGITS`` are
+#: those of an address of the case, which also holds the two secrets of ``SECRETS``.
+SECRETS = {
+    "PASSWORD": "<PASSWORD_a1d14a2892045ca0>",
+    "PHONE_NUMBER": "<PHONE_NUMBER_0011223344556677>",
+}
+LIKE_ONE = [
+    *SECRETS.values(),
+    "<IP_ADDRESS_ffffffffffffffff>",
+    "<EMPLOYEE_ID_0123456789abcdef>",
+    "<ip_address_DIGITS>",
+    "IP_ADDRESS_DIGITS",
+    "DIGITS",
     "<ip_address_5cf1ab12cd34ef56>",
+    "ip_address_a1b2c3d4",
     "MAC_ADDRESS_3d58",
+    "<IP_ADDRESS_a1b2c",
+    "<IP_ADDRESS",
     "<IP_ADDRESS_",
+    "IP_ADDRESS_",
+    "<PASSWORD_a1d14a2892045ca>",
+    "<PASSWORD_a1d14a289>",
+    "PASSWORD_a1d14a",
+    "a1d14a28",
+    "PASSWORD_A1D14A2892045CA0",
+    "<PHONE_NUMBER_001122334>",
     "<IP_ADDRESS.*?>",
     "<IP_ADDRESS_[0-9a-f]+>",
+    r"\<IP_ADDRESS_[a-f0-9]+\>",
+    "IP_ADDRESS_[0-9a-f]+",
+    r"<IP_ADDRESS\w+>",
+    "<IP_[^>]+>",
+    "<PASSWORD.*?>",
+    "<PASSWORD[^>]*>",
+    r"<PASSWORD\w+>",
+    r"<PASSWORD_\w+>",
     "<PASSWORD_[0-9a-f]+>",
     "PASSWORD_[0-9a-f]+",
-    r"<PASSWORD_\w+>",
-    r"<IP_ADDRESS\w+>",
+    r"<(PASSWORD|TOKEN)_\w+>",
+    "<(?:PASSWORD|SECRET)_.*?>",
     r"<(?:IP|MAC)_ADDRESS_\w+>",
-    r"<\w+_[a-f0-9]{{16}}>",
+    "<(?:IP|MAC)_ADDRESS_[0-9a-f]{16}>",
+    r"<\w+_[a-f0-9]{16}>",
+    r"<\w+_ADDRESS_\w+>",
+    "<[A-Z_]+_[0-9a-f]+>",
+    r"<[A-Z_]+_\w+>",
+    # A setting's name, not a placeholder; the note is true of it as well, and
+    # telling the two apart would need a guess.
+    "HOST_IP_ADDRESS_.*",
 ]
-NOT_PIECES = [
+ORDINARY = [
     "SMTP_EMAIL_ADDRESS_FROM",
     "HOST_IP_ADDRESS_MISSING",
-    "HOST_IP_ADDRESS_.*",
     "<ip_address>",
     "server.ip_address.v4",
-    "<body.*?>",
     "ip_address_list",
     "ip_address[0]",
+    "ip address",
     r"ip_address\s*=\s*(\S+)",
     "IP_ADDRESS_1=",
+    "PASSWORD_HASH",
+    "DB_PASSWORD=",
+    "TOKEN_EXPIRED",
+    "MAX_TOKEN",
+    r"ZIP_\d+",
+    "password",
+    "<token>",
     "<ITEM_1>",
+    "<body.*?>",
+    "<html>",
+    "<T_[a-z]+>",
+    "<T_.*>",
+    "<ERROR_(CODE|TEXT)>",
+    "List<String>",
+    "Map<String, Token>",
+    "a < b",
+    "[0-9a-f]{8}",
     "req_[0-9a-f]+ 20270102",
+    "commit 9f86d081884c",
+    "sha256:9f86d081884c7d659a2feaa0c55ad015",
+    "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
 ]
 
 
-@pytest.mark.parametrize("query, noted", [(q, True) for q in PIECES])
-async def test_a_piece_of_a_placeholder_is_said_not_to_be_looked_for(query, noted):
-    await _assert_noted(query, noted)
-
-
-@pytest.mark.parametrize("query, noted", [(q, False) for q in NOT_PIECES])
-async def test_a_query_without_a_placeholder_gets_no_note(query, noted):
-    await _assert_noted(query, noted)
-
-
-async def _assert_noted(query: str, noted: bool) -> None:
-    redaction = _redaction()
-    placeholder = await redaction.asanitize(IP)
-    if noted:
-        digits = placeholder.rpartition("_")[2][:-1]
-        query = query.format(placeholder, digits)
+@pytest.mark.parametrize(
+    "query, noted", [(q, True) for q in LIKE_ONE] + [(q, False) for q in ORDINARY]
+)
+async def test_the_note_is_there_for_what_may_be_a_placeholder(query, noted):
+    redaction = _redaction(**SECRETS)
+    digits = (await redaction.asanitize(IP)).rpartition("_")[2][:-1]
+    query = query.replace("DIGITS", digits)
     for search_type, fmt in MODES:
         data = (await _search(redaction, "idle", query, search_type, fmt)).data
-        said = "not written as it is shown" in data.get("hidden_value_note", "")
-        assert said is noted, (search_type, fmt)
+        said = data.get("hidden_value_note")
+        assert said == (NOTE if noted else None), (search_type, fmt)
     data, _ = await _analyze(redaction, "idle", query)
-    assert ("hidden_value_note" in data) is noted
+    assert data.get("hidden_value_note") == (NOTE if noted else None)
     store = AsyncMock(find_entity=AsyncMock(return_value=[]))
     result = await FindEntityTool(store).execute_with_context(
         {"entity_value": query}, _context(redaction)
     )
-    assert result.data["note"].startswith("Not searched" if noted else "Rows ordered")
+    assert result.data["note"].startswith(NOTE if noted else "Rows ordered")
+
+
+async def test_the_note_is_absent_when_every_placeholder_is_searched_for():
+    redaction = _redaction(**SECRETS)
+    placeholder = await redaction.asanitize(IP)
+    escaped = placeholder.replace("<", r"\<").replace(">", r"\>")
+    secret = SECRETS["PASSWORD"]
+    for query, noted in (
+        (placeholder, False),
+        (f"{placeholder} timeout", False),
+        (escaped, False),
+        (f"{placeholder}|{secret}", True),
+        (f"{placeholder} a1d14a28", True),
+    ):
+        data = (await _search(redaction, "idle", query, "regex")).data
+        assert data.get("hidden_value_note") == (NOTE if noted else None), query
+
+
+async def test_a_public_address_is_searched_for_as_the_note_says():
+    """The analyzer can be set to hide public IP addresses; the finder hides none."""
+    redaction = _redaction()
+    placeholder = "<IP_ADDRESS_0011223344556677>"
+    redaction._absorb({("IP_ADDRESS", "8.8.4.4"): placeholder})
+    text = "to 8.8.4.4:53\nto 8.8.4.40\nto 18.8.4.4\nto 1.8.8.4.4"
+    result = await _search(redaction, text, placeholder)
+    assert _found(result.data) == ["to 8.8.4.4:53"]
+    assert "hidden_value_note" not in result.data
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r" \\\\{}",
+        r"\s\\\\{}\\share",
+        r"^plain \<{}\>",
+        r"^(?!open).*{}",
+        r"(?<=\\){}",
+        r"{}$",
+    ],
+)
+async def test_what_stands_before_a_placeholder_keeps_its_meaning(pattern):
+    """The same lines as with the address itself in the placeholder's place."""
+    redaction = _redaction()
+    placeholder = await redaction.asanitize(IP)
+    text = f"open \\\\{IP}\\share failed\nplain {IP} here\nother {IP}0\nat {IP}"
+    given = placeholder[1:-1] if r"\<" in pattern else placeholder
+    bare = pattern.replace(r"\<", "").replace(r"\>", "")
+    for fmt in ("count", "excerpts"):
+        found, same = [
+            _found((await _search(redaction, text, query, "regex", fmt)).data)
+            for query in (
+                pattern.format(given),
+                bare.format(re.escape(IP) + r"(?!\d)"),
+            )
+        ]
+        assert found == same and found
+
+
+async def test_backslashes_around_a_word_are_punctuation():
+    redaction = _redaction()
+    placeholder = await redaction.asanitize(IP)
+    text = f"open \\\\{IP}\\share failed\nplain {IP} here"
+    result = await _search(redaction, text, f"\\\\{placeholder}\\share")
+    assert _found(result.data) == text.split("\n")[:1]
+    escaped = placeholder.replace("<", r"\<").replace(">", r"\>")
+    result = await _search(redaction, text, f"{escaped} plain")
+    assert _found(result.data) == text.split("\n")[1:]
+
+
+async def test_an_address_named_twice_is_one_keyword():
+    redaction = _redaction()
+    first, second = [
+        await redaction.asanitize(v) for v in (MAC, MAC.lower().replace(":", "-"))
+    ]
+    for query, keyword in (
+        (f"{first} {first}", first),
+        (f"{first} {second}", first),
+        (f"{second} {first}", second),
+    ):
+        result = await _search(redaction, MAC, query, fmt="excerpts")
+        assert result.data["results"][0]["matched_keywords"] == [keyword]
 
 
 async def test_what_is_not_searched_for_does_not_displace_the_question():
@@ -450,14 +577,14 @@ async def test_what_is_not_searched_for_does_not_displace_the_question():
     assert "\ntimeouts\n" in data["excerpts"] and f"\n{IP}\n" in data["excerpts"]
 
 
-async def test_more_addresses_than_there_are_markers_are_named():
+async def test_more_addresses_than_there_are_markers_get_the_note():
     redaction = _redaction()
     values = [f"10.1.{n // 250}.{n % 250}" for n in range(302)]
     shown = (await redaction.asanitize(" ".join(values))).split()
     _, query, names, note = await redaction.sought_in("", "|".join(shown), False)
     assert len(names) == 300
     assert all(c.isalpha() and c.lower() == c for c in names), "a word character"
-    assert note.startswith(f"Not searched for: {shown[300]}, {shown[301]}.")
+    assert note == NOTE
     assert query.endswith(f"{shown[300]}|{shown[301]}")
 
 
@@ -472,12 +599,12 @@ async def test_a_line_that_holds_a_mail_address_as_a_password_shows_the_secret_o
     relayed = await _relayed(result, "search_file", redaction)
     assert MAIL not in relayed and f"password={secret}" in relayed
     result = await _search(redaction, text, f"{placeholder}|{secret}", "regex")
-    assert f"Not searched for: {secret}." in result.data["hidden_value_note"]
+    assert result.data["hidden_value_note"] == NOTE
 
 
 async def test_deep_analysis_carries_the_note():
     data, _ = await _analyze(_redaction(), "idle", f"who is {UNKNOWN}")
-    assert UNKNOWN in data["hidden_value_note"]
+    assert data["hidden_value_note"] == NOTE
     data, _ = await _analyze(_redaction(), "idle", "who is there")
     assert "hidden_value_note" not in data
 
@@ -509,7 +636,8 @@ async def test_find_entity_asks_the_store_for_the_address():
     for other in (UNKNOWN, f"{placeholder}:22"):
         result = await look_up(other)
         assert store.find_entity.await_args.kwargs["entity_value"] == other
-        assert result.data["note"].startswith("Not searched for: <IP_ADDRESS_")
+        alone = "Here the placeholder must be the whole value."
+        assert result.data["note"] == NOTE + alone
 
 
 async def test_every_other_tool_gets_the_placeholder():
