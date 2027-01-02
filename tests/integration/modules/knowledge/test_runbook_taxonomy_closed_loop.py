@@ -455,3 +455,35 @@ async def test_postgres_check_admits_exactly_the_vocabulary(
     assert set(re.findall(r"'([^']*)'::", definition)) == set(
         vocabulary(enum_cls)
     ), definition
+
+
+@pytest.mark.parametrize("header", ["[postgres, pool]", "postgres, pool"])
+async def test_a_published_runbook_carries_its_headers_tags(
+    service, session_factory, tenant, header
+):
+    """Verify read the tags and wrote them to the draft only, so the published
+    item had none. ``tags: a, b`` is one YAML string, and a knowledge item
+    refuses a tag that holds a comma, so it is published as two."""
+    created = await service.create_runbook_from_template(
+        title="Connection Pool Exhausted On The API",
+        service_name="postgresql",
+        tags=["pgbouncer"],
+        user_id=tenant.owner,
+        enterprise_id=tenant.enterprise_id,
+        **BASELINE,
+        **SECTIONS,
+    )
+    conversion_id, draft_id = created["conversion_id"], created["draft"].draft_id
+    async with session_factory() as session:
+        draft = await session.get(ConversionDraftModel, draft_id)
+        text = draft.content.replace("tags: [pgbouncer]", f"tags: {header}")
+    assert f"tags: {header}" in text, "premise"
+    await service.update_draft(conversion_id, draft_id, tenant.owner, text)
+
+    verified = await service.verify_draft(
+        conversion_id, draft_id, user_id=tenant.owner, is_platform_admin=True
+    )
+
+    async with session_factory() as session:
+        item = await session.get(KnowledgeItemModel, verified.knowledge_item_id)
+    assert list(item.tags) == ["postgres", "pool"]
