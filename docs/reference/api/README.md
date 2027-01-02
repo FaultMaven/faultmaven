@@ -4,7 +4,7 @@
      app. Do not edit by hand — CI regenerates this and fails if it
      differs. -->
 
-**Version:** 19.15.1
+**Version:** 19.15.2
 
 AI-powered troubleshooting copilot for Engineers, SREs, and DevOps professionals
 
@@ -2391,7 +2391,7 @@ Returns:
 
 **Set Case Runbook Use**
 
-Which runbooks the case's investigation may search, from its next turn on: a turn already running ends under the earlier values. Both values are sent. Only the case's driver may change them, and only while the case is open. A question the user asks about the knowledge base itself is answered from every runbook they can read, whatever is set here. `GET /cases/{case_id}` shows the values. Going back to values sent moments ago answers 409 `DUPLICATE_REQUEST` and changes nothing: send them again after `Retry-After`.
+Which runbooks the case's investigation may search, from its next turn on: a turn already running ends under the earlier values. Both values are sent. Only the case's driver may change them, and only while the case is open. A question about the knowledge base itself is answered from the same runbooks. `GET /cases/{case_id}` shows the values. Going back to values sent moments ago answers 409 `DUPLICATE_REQUEST` and changes nothing: send them again after `Retry-After`.
 
 **Tags:** `cases`
 

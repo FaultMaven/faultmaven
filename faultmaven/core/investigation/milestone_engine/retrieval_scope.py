@@ -35,6 +35,7 @@ async def investigation_scope(
     team_service: Optional[Any],
     share_repository: Optional[Any],
     knowledge_service: Optional[Any],
+    raise_on_failure: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """What the case's INVESTIGATION may search: :func:`case_retrieval_scope`,
     less what the case's switches leave out (``Case.runbook_use``).
@@ -42,8 +43,10 @@ async def investigation_scope(
     ``None``, no scope at all, when it may search none, when the case has no
     usable enterprise (#1775), and when the built-in runbooks it leaves out
     could not be listed: each reader then refuses, and never searches more than
-    the case allows. A user's own question about the knowledge base and the
-    runbook duplicate check are not the investigation: they use the whole scope.
+    the case allows. ``raise_on_failure`` raises that last one, and a failed
+    team lookup, instead: a user's own question about the knowledge base must
+    not hear "not found" from a search that did not run whole. The runbook
+    duplicate check is not the investigation and uses the whole scope.
     """
     from faultmaven.config.tenant_context import usable_tenant_id
 
@@ -52,13 +55,18 @@ async def investigation_scope(
     if not usable_tenant_id(getattr(case, "enterprise_id", "")):
         return None
     scope = await case_retrieval_scope(
-        case, team_service=team_service, share_repository=share_repository
+        case,
+        team_service=team_service,
+        share_repository=share_repository,
+        raise_on_failure=raise_on_failure,
     )
     if case.runbook_use != "own":
         return scope
     try:
         builtin = await knowledge_service.builtin_document_ids()
     except Exception as exc:  # noqa: BLE001
+        if raise_on_failure:
+            raise
         logger.warning(
             "Built-in runbooks could not be listed, so the case searches none: %s",
             exception_log_name(exc),

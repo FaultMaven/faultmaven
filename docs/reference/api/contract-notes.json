@@ -1,6 +1,12 @@
 {
-  "contractVersion": "19.15.1",
+  "contractVersion": "19.15.2",
   "entries": [
+    {
+      "body": "When a message asks whether there is a runbook for something, the reply and the\nturn's `sources` no longer name a runbook that the case's `use_runbooks` and\n`use_builtin_runbooks` leave out. When none is found, the reply says so of the runbooks\nthe case uses. A case that uses none searches nothing, and the reply says that it uses\nnone. Until now every runbook the case's driver can read was searched.\n\nPATCH: no field, type or status changes.",
+      "level": "PATCH",
+      "title": "A question about the knowledge base is answered from the runbooks the case uses.",
+      "version": "19.15.2"
+    },
     {
       "body": "`use_builtin_runbooks` is now false on a new case, and under `defaults` of\n`GET /auth/me/preferences`, where nothing set it: not all of the built-in runbooks have\nbeen reviewed yet. `use_runbooks` stays true. An existing case keeps its value, and so\ndoes a preference a user saved. A user who saved none follows the deployment, so their\nnew cases change. `INVESTIGATION_BUILTIN_RUNBOOKS_DEFAULT=true` restores the earlier\ndefault for a deployment.\n\nA question about the knowledge base itself still finds the built-in runbooks.\n\nPATCH: no field, type or status changes.",
       "level": "PATCH",

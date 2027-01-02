@@ -77,11 +77,14 @@ def _hit(parent: str, score: float, title: str | None = None, text: str = "x"):
     )
 
 
-def _deps(results=None, *, raises: Exception | None = None, team_raises=False):
+def _deps(
+    results=None, *, raises: Exception | None = None, team_raises=False, builtin=()
+):
     service = MagicMock()
     service.search_knowledge = AsyncMock(
         side_effect=raises, return_value=list(results or [])
     )
+    service.builtin_document_ids = AsyncMock(side_effect=[builtin])
     team_service = None
     share_repository = None
     if team_raises:
@@ -187,27 +190,41 @@ class TestTheLookup:
         assert "rb_b" in parents
         assert lookup.other_titles == ("Runbook rb_c",)
 
-    @pytest.mark.parametrize(
-        "use, left_out",
-        [
-            ("all", set()),
-            ("own", {"kb_0123456789ab"}),
-            ("none", {"kb_0123456789ab", "rb_ours"}),
-        ],
-    )
-    async def test_it_finds_what_the_case_leaves_out_and_says_so(self, use, left_out):
-        """The user's own question searches every runbook they can read."""
-        deps = _deps([_hit("kb_0123456789ab", 0.7), _hit("rb_ours", 0.6)])
-        question = {"kind": "lookup", "topic": "kafka", "from_context": False}
-        lookup = await look_up_kb_question(deps, _case(runbook_use=use), question)
-        assert len(lookup.entries) == 2
-        assert lookup.left_out == left_out
-        block = _render(lookup)
-        marked = "(this case's settings leave it out of the investigation)"
-        assert block.count(marked) == len(left_out)
-        assert ("investigation does not use it" in block) is bool(left_out)
-        if use == "own":
-            assert f"CANDIDATE 1 {marked}:" in block
+    async def test_it_searches_only_the_runbooks_the_case_uses(self):
+        """A runbook the case leaves out is not found, so it cannot be named."""
+        everything = _deps([_hit("rb_ours", 0.6)])
+        await look_up_kb_question(everything, _case(), LOOKUP_QUESTION)
+        whole = everything.knowledge_service.search_knowledge.await_args.kwargs[
+            "filters"
+        ]
+        own = _deps([_hit("rb_ours", 0.6)], builtin=["kb_0123456789ab"])
+        lookup = await look_up_kb_question(
+            own, _case(runbook_use="own"), LOOKUP_QUESTION
+        )
+        assert lookup.status is KbLookupStatus.CANDIDATES
+        searched = own.knowledge_service.search_knowledge.await_args.kwargs["filters"]
+        left_out = {"parent_document_id": {"$nin": ["kb_0123456789ab"]}}
+        assert searched == {"$and": [whole, left_out]}
+
+    async def test_a_case_that_uses_none_searches_nothing_and_says_so(self):
+        deps = _deps([_hit("rb_ours", 0.9)])
+        lookup = await look_up_kb_question(
+            deps, _case(runbook_use="none"), LOOKUP_QUESTION
+        )
+        assert lookup.status is KbLookupStatus.NOT_USED
+        deps.knowledge_service.search_knowledge.assert_not_awaited()
+        for said in (_render(lookup), kb_lookup_verdict(lookup, lambda _, body: body)):
+            assert "This case does not use runbooks" in said
+            assert "do not say whether a runbook exists" in said
+            assert "couldn't find" not in said
+
+    async def test_unreadable_builtin_ids_are_unavailable_not_a_miss(self):
+        deps = _deps([_hit("kb_0123456789ab", 0.9)], builtin=RuntimeError("db down"))
+        lookup = await look_up_kb_question(
+            deps, _case(runbook_use="own"), LOOKUP_QUESTION
+        )
+        assert lookup.status is KbLookupStatus.UNAVAILABLE
+        deps.knowledge_service.search_knowledge.assert_not_awaited()
 
     @pytest.mark.parametrize("status", ["stale", "draft", "verified", None])
     async def test_a_stale_candidate_is_marked_and_no_other_is(self, status):
@@ -221,17 +238,6 @@ class TestTheLookup:
         assert ("CANDIDATE 1 (marked stale):" in block) is (status == "stale")
         assert ("marked out of date" in " ".join(block.split())) is (status == "stale")
         assert "draft" not in block
-
-    @pytest.mark.parametrize("use", ["all", "own", "none"])
-    async def test_a_further_runbook_is_left_out_too(self, use):
-        hits = [_hit(f"rb_{n}", 0.7 - n / 100) for n in range(5)]
-        question = {"kind": "lookup", "topic": "kafka", "from_context": False}
-        lookup = await look_up_kb_question(
-            _deps(hits), _case(runbook_use=use), question
-        )
-        assert lookup.other_titles, "premise"
-        said = "same goes for a further runbook" in _render(lookup)
-        assert said is (use == "none")
 
     async def test_an_excerpt_is_the_section_text_bounded(self):
         long_text = "## Symptom Recognition\n\n" + "lag " * 1000
@@ -740,7 +746,9 @@ def _nothing(source: str) -> str:
 class TestWhatAMissSays:
     def test_a_named_topic_gets_the_plain_not_found(self):
         block = _nothing(QUERY_FROM_QUESTION)
-        assert "couldn't find a runbook for that" in block
+        assert "couldn't find a runbook for that among the ones this case uses" in (
+            " ".join(block.split())
+        )
         assert "that description" not in block
 
     @pytest.mark.parametrize(
@@ -752,7 +760,7 @@ class TestWhatAMissSays:
         block = _nothing(source)
         assert "came close to that description" in block
         assert "offer to look again" in block
-        assert "couldn't find a runbook for that in" not in block
+        assert "couldn't find a runbook for that" not in block
         # Positive control: still never invents one.
         assert "Never suggest that a runbook exists" in block
 

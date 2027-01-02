@@ -322,9 +322,9 @@ turn, as an exclusion, and `none` gives no filter at all, which every reader ref
 the built-in ids cannot be read, the case searches none rather than all. Where `own` leaves
 nothing to search, as for a user with no runbooks of their own, the turn goes as under
 `none` (`why_no_search`), and its record says which of the two it was. The user's own
-question about the knowledge base and the check for a duplicate runbook are not the
-investigation, and ignore the switches; the reply to such a question says which of the
-runbooks it names the case leaves out. Each turn's record (`TurnProgress.runbooks`) keeps
+question about the knowledge base follows the switches too: a runbook the case does not
+include is not mentioned, and a miss is reported as none found among the runbooks this case
+uses. Only the check for a duplicate runbook ignores them. Each turn's record (`TurnProgress.runbooks`) keeps
 the value and what the turn did with it, as counts.
 
 **What a turn cites.** A search also returns sections about other problems, so being found
@@ -493,7 +493,7 @@ Team KB scope filtering is built on every retrieval path:
 - Team and organization models exist in the auth module (`modules/auth/domain/models/`)
 - `team_members` junction table supports multi-team membership per user
 - `TeamService.list_all_user_team_ids(user_id)` resolves all team memberships across orgs, excluding retired teams
-- Inside an investigation, `kb_qa`, the question lookup and the runbook dedup take one scope from `case_retrieval_scope(case)` (`core/investigation/milestone_engine/retrieval_scope.py`, #1919): the **case driver's** knowledge, global ∪ the driver's personal KB ∪ the runbooks shared to the driver's teams. The driver is the case's effective driver (`case.effective_driver_id`; the creator when none was handed the case, ADR-020, #1898), never the session user. `kb_qa` receives it as `ToolContext.kb_scope_filter`
+- Inside an investigation, `kb_qa`, the question lookup and the runbook dedup start from one scope, `case_retrieval_scope(case)` (`core/investigation/milestone_engine/retrieval_scope.py`, #1919): the **case driver's** knowledge, global ∪ the driver's personal KB ∪ the runbooks shared to the driver's teams. The driver is the case's effective driver (`case.effective_driver_id`; the creator when none was handed the case, ADR-020, #1898), never the session user. `kb_qa` receives it as `ToolContext.kb_scope_filter`
 - `search_documents` and report recommendations build the requesting user's scope with `build_kb_scope_filter`, whose team arm is `{"$and": [{"parent_document_id": {"$in": shared_ids}}, {"enterprise_id": enterprise_id}]}`
 - ChromaDB metadata stores only the immutable floor (`scope` = `global`/`personal` + `owner_id`, plus the tenant's `enterprise_id`, #1168) at ingestion time — never `team_id`; team visibility lives in the `resource_shares` table (ADR-013 §D4)
 - API endpoints (`GET /knowledge/documents`) support `scope=team` filter with team membership check
