@@ -567,12 +567,19 @@ words; the user declares what is data (#1930).
   the request: the model judged that data does not show the state, and
   the engine cannot tell which upload shows what (#1938). That data
   still answers any earlier request that was waiting.
+- The model judges whether two requests ask for the same output (#3697).
+  It names none when the user was already asked to submit that output and
+  has submitted nothing since, or when the user says an output is the same
+  as one they sent and nothing was changed on the system since then. After
+  a change, such as an applied fix, it names a fresh output even then: only
+  data from after the change can record its result.
 - The engine finds the named lines in the user's message (after
   reversing PII placeholders) and takes the full lines between them. An
   anchor that matches nothing is dropped (`block_unmatched`). A block
-  already offered on the case is never offered again, and a state
-  request is not repeated while an earlier one waits with no data
-  submitted since.
+  already offered on the case is never offered again.
+- The engine makes a request for a different output while others wait, up to
+  three waiting (`MAX_WAITING_STATE_REQUESTS`), and never one that waits in
+  the same words. It counts a request it drops (`state_request_dropped`).
 - A located block that is the user speaking to the assistant is dropped
   (`block_user_prose`, #2718): every non-blank line holds a double-quoted
   span (`"…"` or `“…”`) and opens, at its first character, with one of:
@@ -623,7 +630,7 @@ words; the user declares what is data (#1930).
   before the turn is consumed. A click that saves nothing (the offer is
   already saved, or holds no output) is answered without a model call.
 - Counter: `faultmaven_chat_data_offer_events_total{event=offered|
-  state_requested|block_unmatched|block_user_prose|saved}`.
+  state_requested|state_request_dropped|block_unmatched|block_user_prose|saved}`.
 
 ### 5.4 Evidence Creation Pipeline (single path)
 

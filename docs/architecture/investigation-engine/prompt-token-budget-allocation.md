@@ -158,7 +158,7 @@ Each rule is stated here only; other documents point here.
    decided here (#3643, stage 5). After a failed fix without output the reply asks for
    the re-check, except that it leaves the request to the engine when the user's message
    reports the state without data. The engine asks for an output when the model names one
-   in `system_state_report` and no earlier request waits
+   in `system_state_report`, within its bound on the requests that wait
    ([§5.3.1](./evidence-driven-investigation-framework.md#531-the-chat-data-offer)): on
    nine test turns where the user said that an output was the same, none of 80 replies
    named one (#3697).
@@ -191,11 +191,12 @@ earlier file with a usable index or a row (rule 2), and asks as that statement s
 | Symptom and cause: "look in `<evidence_collected>` … (or ask the user, as LISTED FILES says)" (`_symptom_signature_step`, without `search_file`); "ask as LISTED FILES says, naming the exact file, window and command" (`_search_strategy`), "asked for the same way" (`_zone_searches`), without search tools | evidence | Holds by `LISTED FILES` |
 | Changes: "look in `<evidence_collected>` for changes" (`_timeline_anchor`, without `search_file`), then "When no change on the failing path turns up — ask as LISTED FILES says" (`rca_diagnosis_block`) | evidence | Holds by `LISTED FILES` |
 | "When nothing on record excludes a competitor, leave it open and ask for the check that would settle it, as LISTED FILES says" (`_EXCLUSION_GROUNDS_BLOCK`); "Identify data the new hypothesis requires that neither the pool nor a listed file covers" (`_EVIDENCE_NEEDS_RCA_POOL_EVAL_BLOCK`) | evidence | Holds by `LISTED FILES` |
-| After a fix: "No evidence sent yet: name the output of the post-fix checks", "ask for the re-check instead" when a fix failed with no submitted output showing it (`treatment_instructions`) | evidence, `<fix_verification>` | The first holds: the engine asks, for an output named in `system_state_report`, unless an earlier request still waits (`mint_chat_data_offer`, `core/investigation/chat_data.py`). The second holds by `LISTED FILES`, which lets the reply ask for a new run; when the user's message reports the state without data, the reply leaves the request to the engine (`_CHAT_DATA_BLOCK`) |
+| After a fix: "No evidence sent yet: name the output of the post-fix checks", "ask for the re-check instead" when a fix failed with no submitted output showing it (`treatment_instructions`) | evidence, `<fix_verification>` | The first holds: the engine asks, for an output named in `system_state_report`, within its bound on the requests that wait (`mint_chat_data_offer`, `core/investigation/chat_data.py`). The second holds by `LISTED FILES`, which lets the reply ask for a new run; when the user's message reports the state without data, the reply leaves the request to the engine (`_CHAT_DATA_BLOCK`) |
 | The raw lines: `<search_map>` "FIRST", then the raw lines "only when the search_map can't answer" (`evidence_grounding_block`); "If you need specific patterns" (`_specific_patterns`) | evidence, inside an item | With `search_file` holds: the model searches the file. Without it holds by `LISTED FILES`: the reply says the file is here and asks for the lines |
 | `UNSEEN TEXT` and `LISTED FILES` (`unseen_text_rule`) | evidence | Holds (rule 3) |
 | "User implies new data … ask for it, as LISTED FILES says, unless they say it printed the same, or the message itself holds the output or reports the state" (`INVESTIGATION_BASE`); "they submitted no data showing it this turn" (`_CHAT_DATA_BLOCK`) | this turn's files and message; the first exception reads evidence | The first exception holds by `LISTED FILES`, the others read this turn's message. The rest holds for a file shown, or counted as this turn's. **Fails** for one that is neither (rule 2) |
 | "do not repeat the request", "repeat the ruled-out step" (`INVESTIGATION_BASE`); "Asking again for something the user has already declined" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "Do NOT repeat a previous approach without new input" (`treatment_instructions`); "If they ask again after you have answered" (`_EXCLUSION_GROUNDS_BLOCK`) | conversation | **Fails after a cut,** unless a standing fact still shown records it, or `<user_changes>` still shows it as an action the user reported carrying out |
+| "already asked to submit this output and has submitted nothing since" (`_CHAT_DATA_BLOCK`) | conversation | **Fails after a cut,** by design (#3697): asking again for an old request is right, and the engine bounds how many wait |
 | Ask once: "at most once in total per outside operator", "ask once what access they have" (`_EVIDENCE_NEEDS_LIFECYCLE_BLOCK`); "ask once how it was issued or set" (`_ROOT_CAUSE_TEST_BLOCK`); "Ask once what drives that mechanism" (`HOLD_ASK_ONCE_EXIT`, in the graph's notes) | conversation | **Fails after a cut,** unless a need or a standing fact still shown records it |
 | "for an offer awaiting an answer read the conversation, `<standing_facts>`, the journal and the milestones" (`_URGENCY_RECOGNITION_BLOCK`) | conversation, journal | **Fails after a cut,** when `<pending_action>` shows another action and no standing fact still shown records the offer |
 | A dismissed problem: "do not re-propose it"; a declined investigation: "Do NOT re-propose investigation in subsequent turns" (`INQUIRY_TEMPLATE`) | conversation | **Fails after a cut:** `<inquiry_state>` records neither |
@@ -629,20 +630,20 @@ The fallback is reachable by **two** triggers, not just hard-limit overflow:
 
 **Where the boundary is.** The fallback is for a target the template cannot
 fit. The template is most of the jar: on a minimal case (`len // 4`, through
-`get_prompt_for_case`, after #3709's cuts) the investigating templates
-measure 24,926 (DIAGNOSIS), 17,105 (MITIGATION) and 20,188 (TREATMENT) tokens
-with no tools, and 25,905, 17,614 and 20,699 with every tool name. DIAGNOSIS on
+`get_prompt_for_case`, after #3697) the investigating templates
+measure 25,050 (DIAGNOSIS), 17,228 (MITIGATION) and 20,311 (TREATMENT) tokens
+with no tools, and 26,029, 17,737 and 20,822 with every tool name. DIAGNOSIS on
 a symptom-verified case, as every squeezed late turn of the stored corpus was,
-measures 24,418 and 25,261:
+measures 24,541 and 25,384:
 Zone 1's procedure renders only until the symptom is verified. The smallest
-target that emits the main template on a minimal case is 11,237 (INQUIRY),
-18,808 (MITIGATION), 21,891 (TREATMENT) and 26,629 (DIAGNOSIS; 27,608 with
+target that emits the main template on a minimal case is 11,360 (INQUIRY),
+18,931 (MITIGATION), 22,014 (TREATMENT) and 26,753 (DIAGNOSIS; 27,732 with
 tools).
 Below those, every turn runs on the fallback (about 560 tokens), so a target
 chosen to fit a small model's window gives investigations no evidence,
 conversation or KB context: serve the model with a larger window instead.
 
-At the shipped default the largest rendering leaves about 4.3K tokens beside
+At the shipped default the largest rendering leaves about 4.2K tokens beside
 it. The worst stored turn's reserve takes about 2.3K, and the standing facts,
 reserved since #3413, up to about 0.85K more on stored cases (1.5K at the
 journal cap): about 3.2K together, at most. A long

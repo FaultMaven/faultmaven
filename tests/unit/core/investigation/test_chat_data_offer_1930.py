@@ -9,8 +9,8 @@ records one offer holding the blocks as the user wrote them. These pin:
   overlap, and an anchor that finds nothing dropping its block (the safe way);
 - the offer: one per message, never on a closed case or an empty message,
   placeholders reversed, a block never offered twice;
-- the state request: a reported state with no data is asked for, once, until
-  data arrives;
+- the state request: a reported state with no data is asked for, and a request
+  for another output too, within a bound, until data arrives (#3697);
 - the engine: a live turn mints it and names it in its result; the
   statement-revision replay cannot, because the blocks never enter the staged
   state.
@@ -19,7 +19,7 @@ records one offer holding the blocks as the user wrote them. These pin:
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -47,6 +47,7 @@ from faultmaven.modules.case.contracts import (
     block_key,
 )
 from tests.case_builders import investigating_case
+from tests.unit.core.investigation.prompts import prompt_variants
 
 pytestmark = pytest.mark.unit
 
@@ -347,7 +348,86 @@ class TestTheStateRequest:
         assert second.request == "the output of systemctl status api"
         assert second.decided_at_turn is None
 
-    def test_not_asked_again_while_a_request_waits(self):
+    @staticmethod
+    def _ask(case, request, **kwargs):
+        """The next turn's message reports a state, and the model names
+        ``request``: the offer made, and the events counted."""
+        case.current_turn += 1
+        with patch(
+            "faultmaven.core.investigation.chat_data.CHAT_DATA_OFFER_EVENTS_TOTAL"
+        ) as counter:
+            offer = mint_chat_data_offer(
+                case,
+                user_message=kwargs.pop("user_message", "it printed the same"),
+                named_blocks=kwargs.pop("named_blocks", None),
+                state_report=SimpleNamespace(request=request),
+                **kwargs,
+            )
+        return offer, [c.kwargs["event"] for c in counter.labels.call_args_list]
+
+    def test_another_output_is_asked_for_while_a_request_waits(self):
+        """#3697: an unrelated request is open; the user applies a fix and the
+        failing check still fails. Its output is asked for."""
+        case = _case()
+        first, _ = self._ask(case, self._REQUEST)
+        second, events = self._ask(case, "the output of curl -v https://pay/health")
+        assert second is not None, "the request for another output was dropped"
+        assert second.request == "the output of curl -v https://pay/health"
+        assert events == ["state_requested"]
+        assert first.decided_at_turn is None, "the first still waits"
+
+    def test_the_same_words_wait_once(self):
+        case = _case()
+        self._ask(case, "ping 10.4.2.17 from the node")
+        again, events = self._ask(
+            case,
+            " Ping  <IP_ADDRESS_1> from\nthe node",
+            reverse=lambda text: text.replace("<IP_ADDRESS_1>", "10.4.2.17"),
+        )
+        assert again is None and events == ["state_request_dropped"]
+
+    def test_at_most_three_wait_until_data_answers_them(self):
+        case = _case()
+        for n in range(3):
+            assert self._ask(case, f"the output of check {n}")[0] is not None
+        fourth, events = self._ask(case, "the output of check 3")
+        assert fourth is None and events == ["state_request_dropped"]
+
+        asked, _ = self._ask(case, "the output of check 3", submitted_data=True)
+        assert asked is not None and asked.decided_at_turn is None
+        *answered, last = case.chat_data_offers
+        assert last is asked and len(answered) == 3
+        assert {offer.decided_at_turn for offer in answered} == {case.current_turn}
+
+    def test_output_in_the_message_is_offered_when_the_request_is_dropped(self):
+        case = _case()
+        self._ask(case, self._REQUEST)
+        offer, events = self._ask(
+            case,
+            self._REQUEST,
+            user_message=_MESSAGE,
+            named_blocks=[_block(_PODS.splitlines()[0], _PODS.splitlines()[-1])],
+        )
+        assert offer.blocks == [_PODS] and offer.request is None
+        assert events == ["state_request_dropped", "offered"]
+
+    def test_the_rule_gives_both_cases_wherever_the_block_renders(self):
+        """The engine compares words only, so the prompt says when two requests
+        are one, and that a change calls for a fresh output."""
+        carry = {
+            f"{row}/{tools}": " ".join(text.split())
+            for row, columns in prompt_variants.prompts().items()
+            for tools, text in columns.items()
+            if "DATA IN THE USER'S MESSAGE" in text
+        }
+        stages = {row.partition("/")[0] for row in carry}
+        assert stages >= {"inquiry", "symptom", "cause", "mitigation", "treatment"}
+        for row, text in carry.items():
+            assert "already asked to submit this output" in text, row
+            assert "an output is the same as one they sent" in text, row
+            assert "After a change, such as an applied fix, name a fresh" in text, row
+
+    def test_not_asked_again_while_the_same_request_waits(self):
         """The user who keeps saying "still stable" is not asked every turn;
         a later turn that submits data answers the request."""
         case = _case()
