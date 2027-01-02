@@ -235,9 +235,9 @@ The budget is a share of the prompt's own target, not a fixed character count.
   block at a fraction (`evidence_budget_fraction`, default `0.6`) of what the
   reserved sections leave of that budget, no more than leaves the conversation
   its compact floor, and no less than one item (`max_chars_per_item`), within
-  the section budget (§2.1). On a step that can search no file, the files' room
-  then adds what the target leaves empty
-  ([Prompt Token Budget §7](./prompt-token-budget-allocation.md), #3737).
+  the section budget (§2.1). On a step that can search no file, the block
+  then takes the files' room
+  ([Prompt Token Budget §7](./prompt-token-budget-allocation.md), #3726, #3737).
 - Accounting is in **tokens** (via `faultmaven.utils.token_estimation`), with the
   char≈token/4 fallback when a tokenizer is unavailable. The per-item cap
   (`max_chars_per_item`) still bounds any one structural index, except where the

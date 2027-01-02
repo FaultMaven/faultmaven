@@ -327,8 +327,7 @@ def test_the_room_changes_the_evidence_section_alone_and_nothing_there_is_lost(
     plain, roomy = plain.prompt, roomy.prompt
     before, after = _shown(plain, a_case), _shown(roomy, a_case)
     assert {key: after[key] for key in before if after[key] < before[key]} == {}
-    unused = max(0, (target or 32_000) - 256 - _count(plain))
-    assert _count(roomy) - _count(plain) <= room + unused
+    assert _count(roomy) - _count(plain) <= room
 
 
 def test_the_quotes_still_missing_are_bought_last_and_the_report_counts_the_rest():

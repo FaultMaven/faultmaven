@@ -169,8 +169,9 @@ Each rule is stated here only; other documents point here.
 4. **The 0.6 evidence cap's reason (§5.1) covers steps that have the tools it
    pushes toward.** *Built* (#3737). On a step given no tool that searches a file
    (`EVIDENCE_SEARCH_TOOLS`) the evidence section also takes the room that no other
-   section uses, because what such a step is not shown is out of its reach. How: §7,
-   "The files' room". A step given such a tool keeps the cap as it is.
+   section uses, because what such a step is not shown is out of its reach. How, and
+   the one such step that does not: §7, "The files' room". A step given such a tool
+   keeps the cap as it is.
 
 **Audit of the prompt rules** (at `370d33a82`; the rows on evidence brought up to
 date with #3683). It was made by searching the
@@ -723,35 +724,44 @@ never understates. It covers the prompt the engine assembles: the response
 schema some providers need in the prompt is added when the call is sent, outside
 every prompt budget, the main prompt's too.
 
-**The files' room (#3726).** A model that is shown the schema in the request's
-format is not sent it as text (`schema_reaches_model`). On the answer after a
-gathering step, which can open no file, the room that leaves goes to the case's
-files. The prompt is that of the steps above, byte for byte but for its fence value, except
-for the evidence block: every section is sized with the block as fitted without the
-room, and the block is then replaced by that fit with the room added to it. So no
-file, row or quote is shown less fully for it. What the block does not use of the
-room stays unused. The fallback prompt gets no such room.
+**The files' room.** On a step that can search no file, room that is free goes to the
+case's files. It is one of two:
 
-The room has two parts:
-
-- **the caller's** (#3726): the tokens of the schema's text. The recorded target
-  rises by it, never past the model's window;
+- **the caller's** (#3726), on the answer after a gathering step. A model that is shown
+  the schema in the request's format is not sent it as text (`schema_reaches_model`),
+  and the room is the tokens of that text. The recorded target rises by it, never past
+  the model's window;
 - **what the target leaves empty** after the margin (#3737), on a step given no tool
-  that searches a file (§2.1, rule 4), when the case has files or evidence rows and
-  is not terminal. The target does not rise.
+  that searches a file (§2.1, rule 4) and no caller's room, when the case has files or
+  evidence rows and is not terminal. The target does not rise.
 
-Both leave the margin free under the model's window. The larger prompt is counted
-again, because its fence value is new and can cost more; when it is past the window,
-the prompt built before it is sent and recorded.
+They are never added together. In one pass a larger file could take the place of
+several small ones that the caller's room alone would show. So that answer can leave
+room empty (§15, item 4).
+
+The prompt is that of the steps above, byte for byte, except for the evidence block:
+every section is sized with the block as fitted without the room, and the block is then
+replaced by that fit with the room added to it. So no file, row or quote is shown less
+fully for it. The larger build also tries the fence value of the one it grows, and has
+another only when its content holds that one or needs the corrective retry
+(`prompts/fence.py`, "Scope"). What the block does not use of the room stays unused. The
+fallback prompt gets no such room.
+
+The room leaves the margin free under the model's window. The larger prompt is counted
+again, because a new fence value can cost more on every tag. It is sent only within the
+target when it took what the target left, and only within the window, when known, when it
+took the caller's room. Otherwise the prompt built before it is sent and recorded.
 
 The room also shows whole a file that the per-item cap had cut, up to four item caps,
-so a single cut file is enough for a step to use it. The prompts get longer for it,
-within the target.
+so a single cut file is enough for a step to use it.
 
-A schema sent as text is outside every budget, as said above, and the room under the
-target that used to offset part of it is now used. A fallback provider that needs the
-text after a prompt with the caller's room is sent both, so up to that many tokens
-more.
+**What a schema sent as text costs.** A provider that is sent the schema as text receives
+it beyond the target. A step that can search no file now fills the target where it left
+room before. So a server whose input limit lies below the target plus the schema rejects
+more turns than before, and each is tried once more with the fallback prompt (§7.1). The
+remedy is the model's entry in `MODEL_CONTEXT_WINDOWS`, or a lower `PROMPT_TARGET_TOKENS`.
+A fallback provider that needs the text after a prompt with the caller's room is sent
+both, so up to that many tokens more.
 
 When the window is unknown (local/uncurated) and the caller sets no cap (§3),
 there is no hard limit to check;
@@ -921,7 +931,7 @@ INV-1 to INV-5 are properties of the allocator's structure, asserted by tests
   budget within the §6 `margin` tolerance** (not exact equality, since the
   Anthropic-proxy estimate is inexact), plus the caller's files' room where there is
   one (§7). A prompt grown by the files' room is sent only when its own count is within
-  the hard limit.
+  the target, or within the hard limit when the room is the caller's.
 - **INV-4 (no silent loss):** any compaction/elision/drop leaves a marker; a
   non-empty section is never quietly removed. *As built*, the rule is keyed on
   the **outcome**, not on an allotment threshold: any variable section that had
@@ -1039,6 +1049,10 @@ sim/playbook eval before merge.
      authored cases with files of 3,900 characters, 3 files are shown of 6, of 8 and of
      12. The model can search the others. Another base for the cap would change the size
      of those prompts, which needs real data and a live test;
+   - what the answer after a gathering step leaves empty beside the caller's room (§7). In
+     authored cases with 20 files of 3,900 characters it shows 15 files at DIAGNOSIS, 17
+     at MITIGATION and 17 at TREATMENT, and leaves about 3,800, 6,200 and 5,600 tokens.
+     Giving it that room without showing another file less fully needs a second pass;
    - where a healthy reading is kept once its paste is cut. A stub names a file
      but does not keep what it showed. The reading may be kept as an evidence row
      or as a journal `finding`; nothing guarantees either, and the narrative

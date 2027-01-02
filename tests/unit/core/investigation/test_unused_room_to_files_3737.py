@@ -1,16 +1,21 @@
 """#3737: on a step that is given no tool to search a file, the prompt room that no
-section uses goes to the case's files. Every other section, and every step with such
-a tool, is what it was before; no prompt passes its target or the model's window.
+section uses goes to the case's files. Every other section, every step with such a
+tool, and the answer that has the reply schema's room (#3726) are what they were
+before; no prompt passes its target or the model's window.
 """
 
 from __future__ import annotations
 
+import random
+import re
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from freezegun import freeze_time
 
 from faultmaven.config.settings import get_settings
+from faultmaven.core.investigation.prompts import fence
 from faultmaven.core.investigation.prompts.context_builder import entity_highlights
 from faultmaven.core.investigation.prompts.templates import assembly as templates
 from faultmaven.modules.case.contracts import CaseState, MitigationRecord
@@ -73,6 +78,81 @@ def _highlights():
     found = entity_highlights.EntityHighlightRow
     rows = tuple(found(f"10.0.0.{n}", n, 1) for n in range(1, 6))
     return [entity_highlights.EntityHighlightGroup("ip", rows)]
+
+
+def _prompt(a_case, **options) -> str:
+    """As the product builds it, its fence value minted."""
+    with freeze_time(NOW):
+        return templates.get_prompt_for_case(
+            a_case,
+            "What next?",
+            provider_name=replay.PROVIDER,
+            model_name=replay.MODEL,
+            processing_mode="directed_analysis",
+            **options,
+        )
+
+
+def _tokens(text: str) -> set[str]:
+    return set(re.findall(r'fence="(\w+)"', text))
+
+
+@pytest.fixture
+def sections(monkeypatch) -> list[dict]:
+    """The sections of each build of the prompt."""
+    found, real = [], templates.build_investigation_context
+
+    def spy(*args, **kwargs):
+        found.append(dict(real(*args, **kwargs)))
+        return dict(found[-1])
+
+    monkeypatch.setattr(templates, "build_investigation_context", spy)
+    return found
+
+
+def test_the_larger_build_keeps_the_fence_value_of_the_one_it_grows(sections):
+    a_case = _case("mitigation", 15, rows=True)
+    prompts = []
+    for _ in range(2):
+        sections.clear()
+        prompts.append(
+            _prompt(a_case, kb_results=_told(a_case, 3), gathered_results=("ok",))
+        )
+        first, before, after = sections
+        resized = _tokens("".join(before.values()))
+        assert _tokens("".join(first.values())) != resized, "the others mint their own"
+        assert before.pop("evidence") != after.pop("evidence")
+        assert before == after
+        assert len(_tokens("".join([*before.values(), *after.values()]))) == 1
+    one, other = map(_tokens, prompts)
+    assert len(one) == len(other) == 1 and one != other, "never shared by two prompts"
+
+
+def test_a_file_that_holds_the_first_builds_fence_value_gets_another(
+    monkeypatch, sections
+):
+    values = iter([CHEAP, CHEAP, DEAR])
+    monkeypatch.setattr(fence, "mint_token", lambda: next(values))
+    prompt = _prompt(_holding(CHEAP, files=1))
+
+    assert _tokens("".join(sections[0].values())) == {CHEAP}
+    assert "request id" not in sections[0]["evidence"]
+    assert f"request id {CHEAP} done" in prompt, "the larger build shows the line"
+    assert prompt.count(CHEAP) == 1 and _tokens(prompt) == {DEAR}
+    assert fence.absorbed_delimiters(prompt, DEAR) == []
+
+
+def test_no_prompt_of_many_small_files_passes_the_target():
+    """Where the larger build always had a new fence value, which can cost more on
+    every tag, about one in seven of these did."""
+    draw = random.Random(33)
+    sizes = [150] * 40 + [draw.randint(5_000, 15_000) for _ in range(10)]
+    a_case = case(
+        8, [file(n, n % 6 + 1, output(n, size)) for n, size in enumerate(sizes, 1)]
+    )
+    record = MitigationRecord(proposed_at_turn=1, accepted=True)
+    a_case.progress.mitigation = record
+    assert max(_count(_prompt(a_case)) for _ in range(40)) <= TARGET
 
 
 @pytest.fixture
@@ -174,15 +254,34 @@ def test_there_is_no_second_build_without_room(builds):
         assert builds == rooms and built.report.allocation.fallback_reason == "none"
 
 
-def test_the_callers_room_and_the_unused_room_add_up():
-    a_case, room = _case("diagnosis", 20), 6_000
-    before, after = (build(a_case, files_room=room) for build in (_before, _built))
+def _after_gathering():
+    """Many small earlier files, then large ones from the previous turn, which come
+    first in the order: with both rooms at once they took the place of small ones."""
+    files = [file(n, n % 6 + 1, output(n, 700)) for n in range(1, 25)]
+    files += [file(n, 7, output(n, 3_900)) for n in range(25, 37)]
+    rows = [row(n, uf, extract=_quote(n, 9)) for n, uf in enumerate(files[::3], 1)]
+    return case(8, files, rows)
 
-    assert _whole(before.prompt, a_case) < _whole(after.prompt, a_case)
-    for built in (before, after):
-        record = built.report.allocation
-        assert record.target_tokens == TARGET + room
-        assert _count(built.prompt) == record.used_tokens <= TARGET + room
+
+@pytest.mark.parametrize("room", [3_000, 6_000, 12_362])
+@pytest.mark.parametrize(
+    "build",
+    [
+        _after_gathering,
+        lambda: _case("diagnosis", 20),
+        lambda: _case("mitigation", 30, rows=True),
+        lambda: _case("treatment", 3, 14_000),
+    ],
+    ids=["small then large", "diagnosis", "mitigation", "cut files"],
+)
+def test_a_prompt_with_the_callers_room_takes_no_more(build, room):
+    a_case = build()
+    options = dict(
+        files_room=room, kb_results=_told(a_case, 1), gathered_results=("3 lines",)
+    )
+    before, after = _before(a_case, **options), _built(a_case, **options)
+    assert after == before
+    assert after.report.allocation.target_tokens == TARGET + room
 
 
 def test_the_target_or_a_small_window_bounds_both_rooms_with_the_margin_free():
@@ -198,44 +297,62 @@ def test_the_target_or_a_small_window_bounds_both_rooms_with_the_margin_free():
         assert most - 2 * MARGIN < _count(built.prompt) <= most - MARGIN
 
 
-@pytest.mark.parametrize("fits", [True, False])
-def test_a_grown_prompt_past_the_window_is_not_sent(monkeypatch, fits):
-    """The grown build has a fence value of its own, which can cost more. Then the
-    prompt built before it is sent, and everything recorded describes that one. No
-    margin, which is a valid setting, so that the fence value alone decides."""
+def _holding(token: str, files: int, chars: int = 400):
+    """A case of ``files`` files and one that the item cap cuts, whose text holds
+    ``token`` where only the larger build reads it."""
+    a_case = _case("inquiry", files, chars)
+    lines = output(99, 14_000).splitlines()
+    lines.insert(len(lines) // 2, f"request id {token} done")
+    last = file(99, a_case.current_turn - 1, "\n".join(lines))
+    a_case.uploaded_files = [*a_case.uploaded_files, last]
+    return a_case
+
+
+@pytest.mark.parametrize("taken", [True, False], ids=["same value", "another"])
+@pytest.mark.parametrize(
+    "size,options,most",
+    [
+        ((60, 400, 3), {}, TARGET),
+        ((90, 150, 1), {"files_room": 500, "target_tokens": 30_000}, 30_000),
+    ],
+    ids=["past the target", "past the window"],
+)
+def test_a_larger_prompt_that_does_not_fit_is_not_sent(
+    monkeypatch, builds, size, options, most, taken
+):
+    """A fence value of its own can cost more on every tag. Then the prompt built
+    before it is sent, and everything recorded describes that one. No margin, which is
+    a valid setting, so that the value alone decides."""
     monkeypatch.setattr(get_settings().prompt_budget, "overhead_margin_tokens", 0)
-    a_case, window = _case("inquiry", 30), 30_000
-    sections = _told(a_case, seed=3)
-    options = dict(kb_results=sections, target_tokens=window)
-    real, grown = templates.build_investigation_context, []
+    monkeypatch.setattr(fence, "mint_token", lambda: DEAR if any(builds) else CHEAP)
+    files, chars, seed = size
+    a_case = _holding("0" * 8 if taken else CHEAP, files, chars)
+    sections = _told(a_case, seed)
+    real = templates.build_investigation_context
 
     def build(*args, **kwargs):
-        more = kwargs.get("files_room", 0) > 0
-        monkeypatch.setattr(replay, "FENCE", CHEAP if fits or not more else DEAR)
         ctx = real(*args, **kwargs)
-        if more:
-            grown.append(ctx)
-            kwargs["kb_rendered"].append({"n": "only the grown build"})
+        if kwargs.get("files_room"):
+            kwargs["kb_rendered"].append({"n": "only the larger build"})
         return ctx
 
     def sent(**more):
         runbooks, report = [], templates.PromptReport()
-        prompt = replay.prompt_for(
-            replay.Moment(a_case, "What next?", NOW),
-            processing_mode="directed_analysis",
+        prompt = _prompt(
+            a_case,
+            kb_results=sections,
             kb_rendered=runbooks,
             prompt_report=report,
-            **options,
             **more,
         )
         return prompt, runbooks, report.allocation
 
     monkeypatch.setattr(templates, "build_investigation_context", build)
     with unused_room_off():
-        before = sent()
-    assert not grown
-    after = sent(files_room=500)
-    assert len(grown) == 1
+        before = sent(**{**options, "files_room": 0})
+    assert not any(builds)
+    after = sent(**options)
+    assert any(builds)
     prompt, _, record = after
-    assert _count(prompt) == record.used_tokens <= window
-    assert (after == before) is not fits
+    assert _count(prompt) == record.used_tokens <= most
+    assert (after == before) is not taken

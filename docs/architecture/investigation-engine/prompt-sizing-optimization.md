@@ -41,7 +41,7 @@ tiny tool-call (~180 output tokens) — carries a ~22K prompt.
 
 | # | Cause | Mechanism | Provider-dependence |
 |---|---|---|---|
-| **A** | **Evidence dump in the base prompt** | The assembled base is ~22K, of which **~19K is the evidence block**. `_effective_evidence_char_budget` fills `evidence_budget_fraction (0.6) × prompt_budget × 4` chars with the file `file_extract`, even in Directed-Analysis turns where `search_file` exists to fetch specifics on demand. Today the cap is a share of the section budget, and a step that can search no file also fills what the target leaves empty ([Prompt Token Budget §2.1](./prompt-token-budget-allocation.md), rule 4). | independent (assembly) |
+| **A** | **Evidence dump in the base prompt** | The assembled base is ~22K, of which **~19K is the evidence block**. `_effective_evidence_char_budget` fills `evidence_budget_fraction (0.6) × prompt_budget × 4` chars with the file `file_extract`, even in Directed-Analysis turns where `search_file` exists to fetch specifics on demand. Today the cap is a share of the section budget, and most steps that can search no file also fill what the target leaves empty ([Prompt Token Budget §2.1](./prompt-token-budget-allocation.md), rule 4). | independent (assembly) |
 | **B** | **Tool-loop re-send multiplier** | `_tool_augmented_generate` re-sends the growing `messages` list (base + accumulated tool calls/results) on every iteration. `cache_prompt=True` is set, but only Anthropic honors it — other providers pop it, so the full ~22K base is re-sent at full price each of the ~2.8 iterations. | worse off-Anthropic |
 | **C** | **Whole-prompt jar not enforced** | The priority-greedy allocator that bounds the whole assembled prompt to `PROMPT_TARGET_TOKENS` was dark-launched behind a flag while the live path was an obsolete char-based assembly that capped sections independently, never summed them, and omitted the ~5K template — landing near budget by luck. *(Resolved: the allocator is now the only assembly path — §4.1.)* | independent |
 | **D** | **No per-turn budget** | Nothing sums the tool-loop calls against a turn-level ceiling; the ~2.8× multiplier is invisible to any control. | independent |
@@ -68,11 +68,11 @@ tiny tool-call (~180 output tokens) — carries a ~22K prompt.
    The question is answered for this corpus. Case room is won back by
    shrinking the fixed template, not by raising the target. The one exception is
    the answer after a gathering step whose model is shown the reply schema in the
-   request's format (#3726): its target rises by no more than the schema's text it
-   is no longer sent
+   request's format (#3726): it grows by no more than the schema's text it is no
+   longer sent
    ([Prompt Token Budget §7](./prompt-token-budget-allocation.md)). That is not the
    36K that was tested, which grew every step's request, those that can open a file
-   too, and still sent the schema twice. The bound on this request is what it was before.
+   too, and still sent the schema twice. This request is no larger than before.
 2. **DA-turn evidence = structural index + addressable stub only.** In
    Directed-Analysis turns the base carries the file's addressable stub (`file_id`,
    `data_type`, `file_backed`) + `search_map`, **not** the ~19K `file_extract`; the
