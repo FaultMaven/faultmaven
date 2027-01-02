@@ -53,20 +53,21 @@ _EVERY_TOOL = frozenset(
 )
 _TOOLS = {"no-tools": frozenset(), "every-tool": _EVERY_TOOL}
 
-#: Ceilings in tokens (``len // 4``): the sizes measured after #3709's cuts.
+#: Ceilings in tokens (``len // 4``): the sizes measured after #3709's cuts,
+#: then raised about 123 for #3697's rule on when to name an output.
 #: Lower one when a cut lands; raising one is the decision this file exists to
 #: surface. DIAGNOSIS is pinned on a symptom-verified case too: Zone 1's
 #: procedure renders in the per-turn tail only until the symptom is verified
 #: (#3405), and the squeezed late turns are verified ones.
 CEILINGS = {
-    ("diagnosis", "no-tools"): 24_926,
-    ("diagnosis", "every-tool"): 25_905,
-    ("diagnosis-verified", "no-tools"): 24_418,
-    ("diagnosis-verified", "every-tool"): 25_261,
-    ("mitigation", "no-tools"): 17_105,
-    ("mitigation", "every-tool"): 17_614,
-    ("treatment", "no-tools"): 20_188,
-    ("treatment", "every-tool"): 20_699,
+    ("diagnosis", "no-tools"): 25_049,
+    ("diagnosis", "every-tool"): 26_028,
+    ("diagnosis-verified", "no-tools"): 24_541,
+    ("diagnosis-verified", "every-tool"): 25_383,
+    ("mitigation", "no-tools"): 17_227,
+    ("mitigation", "every-tool"): 17_736,
+    ("treatment", "no-tools"): 20_311,
+    ("treatment", "every-tool"): 20_821,
 }
 #: The same for each stage's reply schema, as the tool that is sent. ``cause`` sends
 #: the one of ``symptom``.
@@ -74,7 +75,7 @@ SCHEMA_CEILINGS = {
     "inquiry": 2_346,
     "symptom": 12_430,
     "mitigation": 8_503,
-    "treatment": 11_352,
+    "treatment": 11_351,
     "terminal": 931,
 }
 #: How far under its ceiling a rendering may sit before the ceiling must be
