@@ -321,7 +321,9 @@ turn's filter: `own` adds the built-in runbooks' ids, read from `knowledge_items
 turn, as an exclusion, and `none` gives no filter at all, which every reader refuses. When
 the built-in ids cannot be read, the case searches none rather than all. Where `own` leaves
 nothing to search, as for a user with no runbooks of their own, the turn goes as under
-`none` (`why_no_search`), and its record says which of the two it was. The user's own
+`none` (`why_no_search`), and its record says which of the two it was. The prompt of such a
+turn gives no instruction about runbooks or the knowledge base (`get_prompt_for_case`'s
+`runbooks`); FaultMaven's description of itself still names both. The user's own
 question about the knowledge base follows the switches too: a runbook the case does not
 include is not mentioned, and a miss is reported as none found among the runbooks this case
 uses. The check for a similar runbook leaves the built-in ones out unless the case is

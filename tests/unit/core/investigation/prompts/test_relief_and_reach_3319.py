@@ -513,7 +513,7 @@ def _fallback_relief_lines() -> list[str]:
 
 
 def _inquiry_hint() -> str:
-    text = _flat(INQUIRY_TEMPLATE)
+    text = _flat(get_prompt_for_case(inquiry_case(), "hi", given_tools=DEFAULT_GIVEN))
     return _section(
         text, "3. URGENCY CLASSIFICATION", "4. PROPOSE THE PROBLEM STATEMENT"
     )
