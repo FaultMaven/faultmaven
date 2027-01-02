@@ -24,6 +24,7 @@ from faultmaven.core.investigation.milestone_engine import turn_generation
 from faultmaven.core.investigation.milestone_engine.engine import MilestoneEngine
 from faultmaven.core.investigation.prompts import fence
 from faultmaven.core.investigation.prompts.context_builder import assembly, evidence
+from faultmaven.core.investigation.prompts.templates import assembly as templates
 from faultmaven.core.investigation.prompts.templates.assembly import PromptReport
 from faultmaven.infrastructure.llm.providers.azure_provider import AzureProvider
 from faultmaven.infrastructure.llm.providers.base import ProviderConfig
@@ -192,12 +193,22 @@ async def test_the_room_goes_to_the_files_of_the_answer_after_gathering():
     assert max(map(len, short)) > evidence.EVIDENCE_CONTEXT_MAX_CHARS_PER_ITEM
 
 
+def unused_room_off():
+    """Builds leave the room that nothing uses empty (#3737), as on a step that can
+    search a file. ``create``: a build from before that change does not ask."""
+    searches = lambda *_: ["search_file"]
+    return patch.object(templates, "present", searches, create=True)
+
+
 def _grown(moment, room=ROOM):
-    """The prompt's growth in tokens, and each file's state without and with it."""
+    """The prompt's growth in tokens, and each file's state, from the build without
+    any room to the one with it."""
     build = lambda **kw: replay.prompt_for(
         moment, processing_mode="directed_analysis", **kw
     )
-    plain, roomy = build(), build(files_room=room)
+    with unused_room_off():
+        plain = build()
+    roomy = build(files_room=room)
     states = [list(scores.files_shown(p, moment).values()) for p in (plain, roomy)]
     return _count(roomy) - _count(plain), *states
 
@@ -307,10 +318,10 @@ def test_the_room_changes_the_evidence_section_alone_and_nothing_there_is_lost(
     ]
     a_case = case(turn, files, [*rows, row(999, None, extract="The pool is full.")])
     sections = _told(a_case, seed=room + len(sizes))
-    plain, roomy = (
-        _built(a_case, files_room=n, kb_results=sections, gathered_results=("ok",))
-        for n in (0, room)
-    )
+    options = dict(kb_results=sections, gathered_results=("ok",))
+    with unused_room_off():
+        plain = _built(a_case, **options)
+    roomy = _built(a_case, files_room=room, **options)
 
     assert roomy.others == plain.others and roomy.runbooks == plain.runbooks
     plain, roomy = plain.prompt, roomy.prompt
@@ -416,7 +427,8 @@ def test_the_previous_turns_cut_file_is_first_then_the_smallest():
 
 def test_a_small_window_clamps_the_room(monkeypatch):
     moment = _files(*[_output(turn, 9_000) for turn in range(1, 13)])
-    plain = _count(replay.prompt_for(moment, processing_mode="directed_analysis"))
+    with unused_room_off():
+        plain = _count(replay.prompt_for(moment, processing_mode="directed_analysis"))
     resolve = model_context.resolve_model_budget
     for left in (0, 4_000):
         monkeypatch.setattr(
