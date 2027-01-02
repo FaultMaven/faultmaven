@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from faultmaven.core.preprocessing.models import DeepAnalysisResult
 from faultmaven.modules.agent.tools.base import ToolContext
 from faultmaven.modules.agent.tools.deep_analysis_tool import DeepAnalysisTool
 from faultmaven.modules.agent.tools.search_file_tool import (
@@ -179,7 +180,7 @@ async def test_an_upload_with_no_row_is_named_and_then_analyzable():
     uploads, rows = CASES["uploads_with_no_row_only"]
     case = _case(uploads, rows)
     tier2 = AsyncMock()
-    tier2.analyze.return_value = SimpleNamespace(
+    tier2.analyze.return_value = DeepAnalysisResult(
         answer="a", excerpts=[], confidence=0.9, backend_used="t"
     )
     miss = await _miss(case, EV_INFERENCE)

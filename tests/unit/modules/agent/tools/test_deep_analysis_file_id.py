@@ -9,11 +9,11 @@ now mirrors ``search_file``'s fallback: an unknown id is resolved against
 """
 
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
+from faultmaven.core.preprocessing.models import DeepAnalysisResult
 from faultmaven.modules.agent.tools.base import ToolContext
 from faultmaven.modules.agent.tools.deep_analysis_tool import DeepAnalysisTool
 from faultmaven.modules.case.contracts import (
@@ -76,7 +76,7 @@ def _ctx(case: Case) -> ToolContext:
 
 def _fake_tier2():
     svc = AsyncMock()
-    svc.analyze.return_value = SimpleNamespace(
+    svc.analyze.return_value = DeepAnalysisResult(
         answer="The DB password env var is PG_PASSWORD.",
         excerpts=[],
         confidence=0.9,

@@ -30,6 +30,7 @@ from faultmaven.modules.knowledge.domain.services import runbook_gate
 from faultmaven.modules.preprocessing import preprocessing_service as ps
 from faultmaven.modules.preprocessing.classifier import DataClassifier
 from faultmaven.modules.preprocessing.extractors.protocol import ExtractResult
+from tests.model_content import disabled_redaction
 from tests.unit.modules.preprocessing import extraction_stubs as stubs
 from tests.unit.modules.preprocessing.test_tier1_runs_in_a_killable_worker_2637 import (
     _SAMPLES,
@@ -342,7 +343,9 @@ async def test_a_count_lists_the_workers_lines_uncopied(monkeypatch):
     params = {"evidence_id": "ev", "query": "ERROR", "search_type": "regex"}
     result = await tool.execute_with_context(
         {**params, "output_format": "count"},
-        SimpleNamespace(user_id="u1", in_memory_case=None),
+        SimpleNamespace(
+            user_id="u1", in_memory_case=None, redaction_ctx=disabled_redaction()
+        ),
     )
 
     lines = result.data["matched_lines"]
