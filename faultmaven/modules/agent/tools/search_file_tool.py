@@ -29,7 +29,12 @@ from typing import Any
 from faultmaven.infrastructure import worker_process
 from faultmaven.models.interfaces import ToolResult
 from faultmaven.modules.agent.tools import search_file_worker
-from faultmaven.modules.agent.tools.base import AgentTool, ToolContext, tool_failure
+from faultmaven.modules.agent.tools.base import (
+    HIDDEN_ADDRESS_ARGUMENT,
+    AgentTool,
+    ToolContext,
+    tool_failure,
+)
 from faultmaven.utils.exception_name import exception_log_name
 from faultmaven.utils.host_port import HOST_PORT_RE
 from faultmaven.utils.loggable_key import loggable_key, loggable_member, loggable_ref
@@ -433,7 +438,7 @@ class SearchFileTool(AgentTool):
                     "description": (
                         "Search query: keywords for keyword mode (at most "
                         f"{KEYWORD_QUERY_MAX_CHARS} characters), regex pattern "
-                        "for regex mode"
+                        "for regex mode. " + HIDDEN_ADDRESS_ARGUMENT
                     ),
                 },
                 "search_type": {
@@ -494,13 +499,19 @@ class SearchFileTool(AgentTool):
         if not query:
             return ToolResult(success=False, data=None, error="query is required")
 
-        if search_type != "regex" and len(query) > KEYWORD_QUERY_MAX_CHARS:
+        # ``search_query`` is what is searched; the answer repeats ``query``.
+        search_query, hidden_note = context.redaction_ctx.release(
+            query, re.escape if search_type == "regex" else str
+        )
+        hidden = {"hidden_value_note": hidden_note} if hidden_note else {}
+
+        if search_type != "regex" and len(search_query) > KEYWORD_QUERY_MAX_CHARS:
             return ToolResult(
                 success=False,
                 data=None,
                 error=(
                     f"A keyword query takes at most {KEYWORD_QUERY_MAX_CHARS} "
-                    f"characters; this one has {len(query)}. Use fewer or "
+                    f"characters; this one has {len(search_query)}. Use fewer or "
                     "shorter terms, or a regex search."
                 ),
             )
@@ -552,17 +563,27 @@ class SearchFileTool(AgentTool):
             # results and their total.
             if search_type == "regex":
                 searched = await self._regex_in_worker(
-                    content, query, output_format, effective_max_results, context
+                    content,
+                    search_query,
+                    output_format,
+                    effective_max_results,
+                    context,
                 )
                 if isinstance(searched, ToolResult):
                     return searched
+                if search_query != query and search_file_worker.is_invalid(searched):
+                    # The error can quote the pattern, whose escaped value the
+                    # redaction of the result does not read.
+                    return _search_error(
+                        "Invalid regex pattern. Correct it, or use a keyword search."
+                    )
             elif output_format == "count":
                 searched = search_file_worker.keyword_lines(
-                    content, query, effective_max_results
+                    content, search_query, effective_max_results
                 )
             else:
                 searched = search_file_worker.keyword_excerpts(
-                    content, query, self.context_lines, effective_max_results
+                    content, search_query, self.context_lines, effective_max_results
                 )
 
             # Route by output format
@@ -576,6 +597,7 @@ class SearchFileTool(AgentTool):
                     effective_max_results,
                     searched,
                     context.in_memory_case,
+                    hidden,
                 )
 
             # --- Excerpts format (default) ---
@@ -603,6 +625,7 @@ class SearchFileTool(AgentTool):
                     success=True,
                     data={
                         **_unread_this_turn(context.in_memory_case, evidence_id),
+                        **hidden,
                         "evidence_id": evidence_id,
                         "label": display_name,
                         "search_type": search_type,
@@ -623,6 +646,7 @@ class SearchFileTool(AgentTool):
                 )
 
             data = {
+                **hidden,
                 "evidence_id": evidence_id,
                 "label": display_name,
                 "search_type": search_type,
@@ -660,6 +684,7 @@ class SearchFileTool(AgentTool):
         effective_max_results: int,
         searched: tuple[list[dict[str, Any]], int],
         live_case: Any,
+        hidden: dict[str, str],
     ) -> ToolResult:
         """Count format: compact matched lines for counting/aggregation queries.
 
@@ -670,7 +695,8 @@ class SearchFileTool(AgentTool):
         ``display_name`` is what the LLM-facing result reports (#666).
         ``searched`` is the capped matched lines and their total. ``live_case``
         is the turn's own case, None when the tool had to reload it
-        (``_unread_this_turn``).
+        (``_unread_this_turn``). ``hidden`` is the note on what ``query``
+        hides, or empty.
         """
         returned, match_count = searched
         truncated = match_count > effective_max_results
@@ -695,6 +721,7 @@ class SearchFileTool(AgentTool):
                 success=True,
                 data={
                     **_unread_this_turn(live_case, evidence_id),
+                    **hidden,
                     "evidence_id": evidence_id,
                     "label": display_name,
                     "search_type": search_type,
@@ -718,6 +745,7 @@ class SearchFileTool(AgentTool):
         matched_lines = [m["content"] for m in returned]
 
         data: dict[str, Any] = {
+            **hidden,
             "evidence_id": evidence_id,
             "label": display_name,
             "search_type": search_type,

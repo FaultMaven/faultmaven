@@ -20,6 +20,12 @@ from faultmaven.utils.exception_name import exception_class_name, exception_log_
 
 logger = logging.getLogger(__name__)
 
+#: Said of each argument that goes through ``CaseRedactionContext.release``.
+HIDDEN_ADDRESS_ARGUMENT = (
+    "Pass an address shown as a placeholder (<IP_ADDRESS_…>) as it is shown: "
+    "the tool looks for the address it stands for."
+)
+
 
 @dataclass
 class Tool:
@@ -173,8 +179,11 @@ class ToolContext:
             that sends case content to a model itself sends it through this
             context, so the values enter the case registry and the
             placeholders in its answer can be reversed in the reply the user
-            reads. Required, by keyword, with no default (#1998): a context
-            built without it could not mint what its tools send.
+            reads. A tool that searches this deployment's own stores finds the
+            address a placeholder in its argument stands for through
+            ``release``; any other tool gets the placeholder. Required, by
+            keyword, with no default (#1998): a context built without it could
+            not mint what its tools send.
         given_tools: The tool names this turn gives the model (#1939): the
             same set every prompt of the turn names tools from. A tool that
             points the model at another tool in its RESULT (``case_evidence_search``

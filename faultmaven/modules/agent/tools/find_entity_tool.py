@@ -19,7 +19,12 @@ import logging
 from typing import Any, Dict, Optional
 
 from faultmaven.models.interfaces import ToolResult
-from faultmaven.modules.agent.tools.base import AgentTool, ToolContext, tool_failure
+from faultmaven.modules.agent.tools.base import (
+    HIDDEN_ADDRESS_ARGUMENT,
+    AgentTool,
+    ToolContext,
+    tool_failure,
+)
 from faultmaven.modules.case.domain.models.evidence import EntityType
 from faultmaven.utils.exception_name import exception_log_name
 
@@ -60,7 +65,8 @@ class FindEntityTool(AgentTool):
                     "type": "string",
                     "description": (
                         "The exact value to look up "
-                        "(case-sensitive). Example: '10.0.0.5'."
+                        "(case-sensitive). Example: '10.0.0.5'. "
+                        + HIDDEN_ADDRESS_ARGUMENT
                     ),
                 },
                 "entity_type": {
@@ -98,6 +104,7 @@ class FindEntityTool(AgentTool):
                 error="entity_value is required and must be a non-empty string.",
             )
         entity_value = raw_value.strip()
+        search_value, hidden_note = context.redaction_ctx.release(entity_value)
 
         type_arg: Optional[EntityType] = None
         raw_type = params.get("entity_type")
@@ -116,7 +123,7 @@ class FindEntityTool(AgentTool):
         try:
             rows = await self.case_repository.find_entity(
                 case_id=context.case_id,
-                entity_value=entity_value,
+                entity_value=search_value,
                 entity_type=type_arg,
             )
         except Exception as e:
@@ -148,7 +155,8 @@ class FindEntityTool(AgentTool):
                     }
                     for r in rows
                 ],
-                "note": (
+                "note": hidden_note
+                or (
                     "Rows ordered by mention_count desc. Empty list "
                     "means this value was never extracted for the case "
                     "— either it isn't present or its data type isn't "

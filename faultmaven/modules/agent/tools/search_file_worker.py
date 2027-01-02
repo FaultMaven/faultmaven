@@ -222,6 +222,11 @@ def regex_lines(
     return _matched_lines(content, regex.search, cap)
 
 
+def is_invalid(answer: Tuple[List[Dict[str, Any]], int]) -> bool:
+    """Whether a regex search's answer is that its pattern is invalid."""
+    return any("error" in result or result.get("line") == 0 for result in answer[0])
+
+
 def answer_parts(answer: Tuple[List[Dict[str, Any]], int]) -> List[str]:
     """The capped results and the total, as the head and each text raw."""
     results, total = answer

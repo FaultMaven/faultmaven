@@ -849,6 +849,6 @@ def test_the_gathering_message_asks_for_no_answer():
     tools = ["search_file", "deep_analysis", "kb_qa", "web_search"]
     text = _build_da_system_instruction(tools, FINISH_GATHERING_TOOL, gathering=True)
     assert text.startswith("THIS STEP ONLY GATHERS")
-    assert "MUST search the evidence" in text and "PII tokens" in text
+    assert "MUST search the evidence" in text and "FILE-BACKED EVIDENCE" in text
     for answering in ("structured response", "RESPONSE FORMAT", "evidence_to_add"):
         assert answering not in text

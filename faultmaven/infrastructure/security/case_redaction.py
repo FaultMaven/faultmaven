@@ -23,7 +23,7 @@ Usage:
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from faultmaven.infrastructure.security.redaction import in_redaction_pool
 from faultmaven.infrastructure.security.secrets import reading
@@ -42,6 +42,12 @@ REDACTION_PLACEHOLDER_RE = re.compile(r"<[A-Z][A-Z0-9_]*_[0-9a-f]+>")
 #: an entity type is the analyzer's answer and a stored key is absorbed as it
 #: is. Its matches cannot overlap or prefix one another.
 _REVERSE_TOKEN_RE = re.compile(r"<[^<>]+>")
+
+#: The types :meth:`CaseRedactionContext.release` turns back: those recognised
+#: by their form alone, whatever stands around them and in any letter case, so
+#: the redaction of a tool's result hides the value again. What shows a secret
+#: to be one can be the words beside it, which a result need not hold.
+RELEASED_TYPES = ("IP_ADDRESS", "MAC_ADDRESS", "EMAIL_ADDRESS")
 
 
 def _as_text(raw: Any) -> str:
@@ -128,7 +134,7 @@ class CaseRedactionContext:
             sanitizer: DataSanitizer instance for PII detection logic.
             redis_client: Async Redis client for persistence. If None,
                 registry is in-memory only (consistent within turn).
-            enabled: If False, sanitize() and reverse() are no-ops.
+            enabled: If False, sanitize(), reverse() and release() are no-ops.
             ttl_hours: Redis key TTL in hours.
         """
         self.case_id = case_id
@@ -342,6 +348,39 @@ class CaseRedactionContext:
         return _REVERSE_TOKEN_RE.sub(
             lambda match: reverse.get(match.group(), match.group()), text
         )
+
+    def release(self, text: str, encode: Callable[[str], str] = str) -> Tuple[str, str]:
+        """A tool's text argument with its hidden addresses turned back, each
+        written by ``encode``, and a note for the tool's result.
+
+        Only for a tool that reads this deployment's own stores and whose
+        result is redacted before the model reads it. Placeholders of
+        :data:`RELEASED_TYPES` are turned back. The note, empty when there is
+        nothing to say, names the placeholders of this case that are not.
+        """
+        if not self.enabled or not text:
+            return text, ""
+        released = {
+            placeholder: value
+            for entity_type in RELEASED_TYPES
+            for value, placeholder in self._forward.get(entity_type, {}).items()
+        }
+        kept: Dict[str, None] = {}
+
+        def turn_back(match: "re.Match[str]") -> str:
+            token = match.group()
+            if token in released:
+                return encode(released[token])
+            if token in self._reverse:
+                kept[token] = None
+            return token
+
+        result = _REVERSE_TOKEN_RE.sub(turn_back, text)
+        note = (
+            f"This tool cannot search for the hidden value of {', '.join(kept)}. "
+            "Search by the words around it."
+        )
+        return result, note if kept else ""
 
     def _rebuild_reverse(self) -> None:
         """Rebuild reverse mapping from forward registry.

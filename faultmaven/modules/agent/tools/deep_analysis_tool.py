@@ -13,7 +13,12 @@ from typing import Any, Dict, Optional
 from faultmaven.core.preprocessing.tier2.local_service import LocalTier2Service
 from faultmaven.exceptions import RawModelContentRefused
 from faultmaven.models.interfaces import ToolResult
-from faultmaven.modules.agent.tools.base import AgentTool, ToolContext, tool_failure
+from faultmaven.modules.agent.tools.base import (
+    HIDDEN_ADDRESS_ARGUMENT,
+    AgentTool,
+    ToolContext,
+    tool_failure,
+)
 from faultmaven.modules.agent.tools.search_file_tool import (
     IdOutcome,
     enumerate_readable_files,
@@ -99,7 +104,8 @@ class DeepAnalysisTool(AgentTool):
                     "type": "string",
                     "description": (
                         "A focused question about the file contents. "
-                        "Be specific (e.g., 'What errors appear between 14:00 and 14:30?')"
+                        "Be specific (e.g., 'What errors appear between 14:00 and 14:30?'). "
+                        + HIDDEN_ADDRESS_ARGUMENT
                     ),
                 },
             },
@@ -229,10 +235,11 @@ class DeepAnalysisTool(AgentTool):
                 case_id=context.case_id,
             )
 
-            # Invoke Tier 2
+            # Invoke Tier 2, which redacts its own model call
+            search_query, hidden_note = context.redaction_ctx.release(query)
             result = await self.tier2_service.analyze(
                 file_ref=file_ref,
-                query=query,
+                query=search_query,
                 context=analysis_context,
                 data_type=data_type,
                 redaction_ctx=context.redaction_ctx,
@@ -252,6 +259,7 @@ class DeepAnalysisTool(AgentTool):
             return ToolResult(
                 success=True,
                 data={
+                    **({"hidden_value_note": hidden_note} if hidden_note else {}),
                     "answer": result.answer,
                     "excerpts": excerpts_text,
                     "confidence": result.confidence,
