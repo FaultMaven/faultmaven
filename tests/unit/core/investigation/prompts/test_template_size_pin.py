@@ -65,8 +65,8 @@ CEILINGS = {
     ("diagnosis", "every-tool"): 26_028,
     ("diagnosis-verified", "no-tools"): 24_541,
     ("diagnosis-verified", "every-tool"): 25_383,
-    ("mitigation", "no-tools"): 17_408,
-    ("mitigation", "every-tool"): 17_917,
+    ("mitigation", "no-tools"): 17_453,
+    ("mitigation", "every-tool"): 17_962,
     ("treatment", "no-tools"): 20_311,
     ("treatment", "every-tool"): 20_821,
 }
@@ -74,9 +74,9 @@ CEILINGS = {
 #: the one of ``symptom``.
 SCHEMA_CEILINGS = {
     "inquiry": 2_346,
-    "symptom": 12_430,
-    "mitigation": 9_097,
-    "treatment": 11_351,
+    "symptom": 12_449,
+    "mitigation": 9_116,
+    "treatment": 11_370,
     "terminal": 931,
 }
 #: How far under its ceiling a rendering may sit before the ceiling must be

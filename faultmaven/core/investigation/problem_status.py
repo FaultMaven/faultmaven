@@ -308,6 +308,7 @@ def invalidation_refusal(case: Case, evidence_ids: list[str], basis: str) -> str
     from faultmaven.core.investigation.cause_assurance import (
         SUBJECT_CAUSE,
         carried_fix_windows,
+        first_change,
         mitigation_observation,
         subject_index,
     )
@@ -345,6 +346,17 @@ def invalidation_refusal(case: Case, evidence_ids: list[str], basis: str) -> str
         subjects.subject(e, windows=True) == SUBJECT_CAUSE for e in case.evidence or []
     ) or any(w.cause_rows for w in carried_fix_windows(case, subjects)):
         return "a cause was observed removed, so the problem existed"
+    change = first_change(case)
+    if change is not None and all(
+        e.rechecks_evidence_id and subjects.observed(e) >= change
+        for e in case.evidence
+        if e.evidence_id in evidence_ids
+        and e.category == EvidenceCategory.SYMPTOM_ABSENCE_EVIDENCE
+    ):
+        return (
+            "a re-check after a change shows the problem gone, not that it never "
+            "existed; cite evidence from where and when it was reported"
+        )
     return None
 
 

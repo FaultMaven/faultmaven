@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from faultmaven.core.investigation.cause_assurance import reported_turn
+from faultmaven.core.investigation.cause_assurance import first_change, reported_turn
 from faultmaven.core.investigation.kb_prompt import (
     PromptSection,
     prompt_sections,
@@ -27,6 +27,7 @@ from faultmaven.core.investigation.narration.prompt_state import (
     milestone_status,
 )
 from faultmaven.core.investigation.problem_status import (
+    cited_symptom_rows,
     pending_revision,
     problem_on_hold,
 )
@@ -324,6 +325,19 @@ def held_relief_line(case: Case) -> str:
         f"HELD WITH THE REVISION: {'; '.join(held)}. Not on the record. They are "
         "decided in this order when the user answers the revised statement. Do "
         "not send them again."
+    )
+
+
+def revision_rows_line(case: Case) -> str:
+    """After a dated change, the rows that confirming the revision makes verifying."""
+    revision = pending_revision(case)
+    if revision is None or first_change(case) is None:
+        return ""
+    rows = ", ".join(cited_symptom_rows(case, list(revision.evidence_ids)))
+    return (
+        f"ROWS OF THE REVISED STATEMENT: {rows}. In `rechecks`, name a row of the "
+        "statement whose symptom the data shows, the revised or the confirmed one. "
+        "For data that re-checks both, record one evidence row for each statement."
     )
 
 
@@ -1764,10 +1778,10 @@ def build_investigation_context(
                 pending_action_str += _IF_UNAVAILABLE
             pending_action_str += "</pending_action>"
     declined, held = relief_declined_line(case), held_relief_line(case)
-    unavailable = relief_unavailable_line(case)
+    unavailable, ids = relief_unavailable_line(case), revision_rows_line(case)
     withdrawn = withdrawn_fixes_block(case, narration_fold)
     pending_action_str = "\n".join(
-        filter(None, [pending_action_str, declined, unavailable, held, withdrawn])
+        filter(None, [pending_action_str, declined, unavailable, held, ids, withdrawn])
     )
     changes = user_changes_block(case, narration_fold)
     if changes:

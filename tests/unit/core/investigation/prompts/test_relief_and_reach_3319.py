@@ -670,10 +670,10 @@ def test_each_blocker_kind_reopens_by_its_own_rule():
 #: one item says when to correct the problem statement.
 _STAGE_DIGESTS_ON_MAIN = {
     ("mitigation", "tools"): (
-        "b8b907e230d07d83979d45b19e4bd91a120676a8a3fb8fd5114e8a74c0654de3"  # pragma: allowlist secret
+        "274acf15d47dc340a0eb5aa7e285181ff202075a700d4e684be37fd067a5b013"  # pragma: allowlist secret
     ),
     ("mitigation", "toolless"): (
-        "4b7a43d195a8fee50601e72f89866a0a863b99c833ee01c678e0fd53cb2115ed"  # pragma: allowlist secret
+        "6b43e5fcff26af4743fe2e39b535df722cec37d81790d185530077c72e73e475"  # pragma: allowlist secret
     ),
     ("treatment", "tools"): (
         "45b57d0407799e1619f41f70fbf32b89293561e9deddb97a1a96e1af3f8393c9"  # pragma: allowlist secret

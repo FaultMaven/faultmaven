@@ -127,15 +127,18 @@ goal is to stabilize the situation, NOT to find or fix the root cause.
      the user declares it stable. Do not give up after one attempt.
 
 4. **Correct the Problem Statement When New Data Shows It Is Wrong:**
-   Compare the data the user submits with the confirmed statement. If it shows:
-   - a different problem (another symptom, component, scope or time): send
+   Compare the user's data with the confirmed statement. Would work directed by
+   it look in the wrong place?
+   - Yes, the problem is another (symptom, component, scope or time; a remainder
+     may be on another component): send the symptom_evidence that shows it,
      `verification_updates.revised_problem_statement` (what is observed, never
-     why) with the symptom_evidence that shows it and a `revision_basis`, for
-     the user to re-confirm.
-   - that the problem was never present where and when it was reported (a false
+     why) and a `revision_basis`, for the user to re-confirm.
+   - Yes, the problem was never present where and when it was reported (a false
      alarm): send `verification_updates.problem_invalidated` with the
      symptom_absence_evidence from that window and an `invalidation_basis`.
-   A problem the mitigation relieved was real and is neither: it goes under step 3.
+   - No, the data adds precision, or shows the problem reduced or gone after the
+     mitigation, or a side effect of it: go on under step 3. For a new symptom,
+     create a symptom-purpose need.
 
 5. **Transition Back to Diagnosis:**
    After the mitigation is verified or the user declares it stable:

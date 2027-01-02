@@ -2625,6 +2625,12 @@ def mitigation_attempt_turn(case: "Case") -> int | None:
     return None
 
 
+def first_change(case: "Case") -> int | None:
+    """The turn of the first dated mitigation or fix attempt, or None."""
+    turns = [mitigation_attempt_turn(case), *_dated_fix_turns(case)]
+    return min((t for t in turns if t is not None), default=None)
+
+
 def mitigation_relief(
     case: "Case", subjects: "SubjectIndex | None" = None
 ) -> tuple[int | None, int | None]:

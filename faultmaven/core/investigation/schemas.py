@@ -794,7 +794,9 @@ class ProblemVerificationUpdate(NullTolerantModel):
     withdrawal_basis: Optional[str] = Field(
         None, description="What the user said that disputes the finding."
     )
-    rca_infeasible: Optional[bool] = None
+    rca_infeasible: Optional[bool] = Field(
+        None, description="False takes it back, with what changed in the next field."
+    )
     rca_infeasible_rationale: Optional[str] = None
 
 
