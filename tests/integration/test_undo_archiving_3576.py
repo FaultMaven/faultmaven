@@ -424,11 +424,12 @@ async def test_an_upload_altered_since_is_not_archived(here, caplog):  # noqa: F
 
 
 @on_sqlite
+@pytest.mark.parametrize("answer", ["given", "lost"])
 async def test_an_upload_that_was_missing_and_is_back_is_named(
-    here, caplog  # noqa: F811
+    here, caplog, answer  # noqa: F811
 ):
     """Nobody can say whether it is the one that was lost. One that the case got while
-    it was live is none of these."""
+    it was live is none of these. The same when the commit landed without an answer."""
     case = await here.case()
     upload, lost = _upload(here, case), await _table(here, "uploaded_files", case)
     upload.unlink()
@@ -439,7 +440,14 @@ async def test_an_upload_that_was_missing_and_is_back_is_named(
     here.now += 91 * DAY
     assert (await here.run()).ends == {"refused": 1}  # it is still missing
     upload.write_bytes(b"something else")
+
+    async def lost_answer():
+        raise _refused()
+
+    if answer == "lost":
+        here.steps["committed"] = lost_answer
     run = await here.run()
+    assert "committed" not in here.steps
     assert run.ends == {"archived": 1} and run.failed
     said = f"uploads {lost[0]['file_id']} "
     assert f"its {said}were not compared" in run.wrong[case]
@@ -456,7 +464,7 @@ async def test_a_trimmed_case_whose_row_is_lost_keeps_its_only_copy(
     here, older  # noqa: F811
 ):
     """Also when the row of an archive from before an undo is left, whose objects are
-    good. With its row back the case is good again."""
+    good. With its row back, ``trimmed_at`` included, the case is good again."""
     case = await _marked(here)
     if older:
         assert (await _undo(here, case)).kind == "undone"

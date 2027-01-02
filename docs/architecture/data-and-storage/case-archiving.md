@@ -524,8 +524,9 @@ stays deleted.
   that no save writes. Each run that looks at it reports it as damaged, with the reason that no
   archive's row says that it is trimmed, and exits 1. No archive of it is written and nothing of it
   is removed, and an undo is refused. The database's triggers go by the lost row and refuse nothing.
-  The record cannot be read, or it is that of an archive from before whose row is left. With the row
-  back the case is good again.
+  The record cannot be read, or it is that of an archive from before whose row is left. With the
+  row back, its `trimmed_at` included, the case is good again. A row from a backup made before the
+  trim has none: the case stays reported as damaged, and an undo stays refused.
 - **The case is not trimmed.** It still has its content. Once it gets another archive, what no row
   names can go.
 
